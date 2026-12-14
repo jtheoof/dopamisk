@@ -1,6 +1,6 @@
 //! Linux tray icon: a StatusNotifierItem served over D-Bus by ksni.
 
-use super::{dispatch, Action, ICON_32, ICON_64};
+use super::{dispatch, Action, ICON_16, ICON_22, ICON_24, ICON_32, ICON_64};
 use crate::config::LiveSettings;
 use ksni::blocking::TrayMethods;
 use ksni::menu::StandardItem;
@@ -56,7 +56,13 @@ impl ksni::Tray for SniTray {
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {
-        vec![icon(32, ICON_32), icon(64, ICON_64)]
+        vec![
+            icon(16, ICON_16),
+            icon(22, ICON_22),
+            icon(24, ICON_24),
+            icon(32, ICON_32),
+            icon(64, ICON_64),
+        ]
     }
 
     fn tool_tip(&self) -> ToolTip {

@@ -29,7 +29,7 @@ esac
 echo "[1/5] Detecting latest release..."
 RELEASE_INFO=$(curl -sL "https://api.github.com/repos/$REPO/releases/latest")
 BINARY_URL=$(echo "$RELEASE_INFO" | grep "browser_download_url.*dopamisk-linux-$ARCH\"" | cut -d '"' -f 4)
-ICON_URL=$(echo "$RELEASE_INFO" | grep "browser_download_url.*icon.png\"" | cut -d '"' -f 4)
+ICON_URL=$(echo "$RELEASE_INFO" | grep "browser_download_url.*icon.svg\"" | cut -d '"' -f 4)
 DESKTOP_URL=$(echo "$RELEASE_INFO" | grep "browser_download_url.*dopamisk.desktop\"" | cut -d '"' -f 4)
 
 if [ -z "$BINARY_URL" ]; then
@@ -45,9 +45,9 @@ mv "/tmp/$BINARY_NAME" "$INSTALL_DIR/"
 
 echo "[3/5] Installing desktop file and icon..."
 mkdir -p ~/.local/share/applications
-mkdir -p ~/.local/share/icons/hicolor/256x256/apps
+mkdir -p ~/.local/share/icons/hicolor/scalable/apps
 if [ -n "$ICON_URL" ]; then
-  curl -sL "$ICON_URL" -o ~/.local/share/icons/hicolor/256x256/apps/dopamisk.png
+  curl -sL "$ICON_URL" -o ~/.local/share/icons/hicolor/scalable/apps/dopamisk.svg
 fi
 if [ -n "$DESKTOP_URL" ]; then
   curl -sL "$DESKTOP_URL" -o ~/.local/share/applications/dopamisk.desktop

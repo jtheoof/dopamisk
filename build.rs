@@ -1,7 +1,15 @@
-// Build script: rasterize assets/icon.png for the system tray icon (all
-// targets), and on Windows generate a multi-size ICO from it and embed it
-// as the executable's icon resource so Explorer shows the Dopamisk logo
-// on dopamisk.exe.
+// Build script: rasterize the logo for the system tray icon (all targets),
+// and on Windows generate a multi-size ICO from it and embed it as the
+// executable's icon resource so Explorer shows the Dopamisk logo on
+// dopamisk.exe.
+//
+// The logo comes in two cuts, both drawn as SVG: assets/icon.svg, and
+// assets/icon-small.svg, simplified and aligned to a 16 px grid, for sizes
+// up to 32 px. The PNGs next to them are what gets built in; after editing
+// an SVG, export them again:
+//
+//   rsvg-convert -w 512 assets/icon.svg -o assets/icon.png
+//   rsvg-convert -w 1056 assets/icon-small.svg -o assets/icon-small.png
 //
 // We do the PNG→ICO conversion in Rust (image + ico crates) so there's
 // no external image tool required on the host. For the .res compile we
@@ -15,6 +23,7 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/icon.png");
+    println!("cargo:rerun-if-changed=assets/icon-small.png");
     println!("cargo:rerun-if-changed=build.rs");
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
@@ -44,35 +53,41 @@ fn main() {
     }
 }
 
-/// Write `tray-<size>.rgba`: the logo as raw RGBA, fitted (aspect ratio
-/// kept) and centred in a transparent square, which is what tray hosts
-/// expect. Decoding at build time keeps a PNG decoder out of the binary.
+/// The logo at `size` px square, from the cut drawn for that size.
+fn logo(size: u32) -> image::RgbaImage {
+    if size <= 32 {
+        // Plain averaging: the small PNG is a multiple of 16, 22, 24 and
+        // 32 px, so each gets exact pixels, where Lanczos would add halos.
+        image::load_from_memory(include_bytes!("assets/icon-small.png"))
+            .expect("decode icon-small.png")
+            .thumbnail_exact(size, size)
+            .to_rgba8()
+    } else {
+        image::load_from_memory(include_bytes!("assets/icon.png"))
+            .expect("decode icon.png")
+            .resize_exact(size, size, image::imageops::FilterType::Lanczos3)
+            .to_rgba8()
+    }
+}
+
+/// Write `tray-<size>.rgba`: the logo as raw RGBA. Decoding at build time
+/// keeps a PNG decoder out of the tray code.
 fn generate_tray_icons(out_dir: &Path) {
-    let img = image::load_from_memory(include_bytes!("assets/icon.png")).expect("decode icon.png");
-    for size in [32u32, 64] {
-        let fitted = img
-            .resize(size, size, image::imageops::FilterType::Lanczos3)
-            .to_rgba8();
-        let mut square = image::RgbaImage::new(size, size);
-        let x = (size - fitted.width()) / 2;
-        let y = (size - fitted.height()) / 2;
-        image::imageops::overlay(&mut square, &fitted, x.into(), y.into());
-        std::fs::write(out_dir.join(format!("tray-{size}.rgba")), square.into_raw())
-            .expect("write tray icon");
+    for size in [16u32, 22, 24, 32, 64] {
+        std::fs::write(
+            out_dir.join(format!("tray-{size}.rgba")),
+            logo(size).into_raw(),
+        )
+        .expect("write tray icon");
     }
 }
 
 /// Generate `dopamisk.ico` with standard Windows icon sizes.
 fn generate_ico(out: &Path) {
-    let png_bytes = include_bytes!("assets/icon.png");
-    let img = image::load_from_memory(png_bytes).expect("decode icon.png");
-
     let sizes: &[u32] = &[256, 128, 64, 48, 32, 16];
     let mut icon_dir = ico::IconDir::new(ico::ResourceType::Icon);
     for &size in sizes {
-        let resized = img.resize_exact(size, size, image::imageops::FilterType::Lanczos3);
-        let rgba = resized.to_rgba8();
-        let image = ico::IconImage::from_rgba_data(size, size, rgba.into_raw());
+        let image = ico::IconImage::from_rgba_data(size, size, logo(size).into_raw());
         icon_dir.add_entry(ico::IconDirEntry::encode(&image).expect("encode ICO entry"));
     }
 
