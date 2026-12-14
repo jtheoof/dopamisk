@@ -1,8 +1,9 @@
 [Desktop Entry]
 Name=Dopamisk
-Comment=EVE Online Multiboxing Tool
+Comment=EVE Companion: Your Daily Dose of ISK
 Exec=dopamisk start
 Icon=dopamisk
 Type=Application
 Categories=Game;Utility;
+Keywords=EVE;EVE Online;ISK;multibox;
 StartupWMClass=dopamisk
