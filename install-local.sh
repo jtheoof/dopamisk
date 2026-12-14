@@ -18,9 +18,9 @@ cp "target/release/$BINARY_NAME" "$INSTALL_DIR/"
 
 echo "[3/5] Installing desktop file and icon..."
 mkdir -p ~/.local/share/applications
-mkdir -p ~/.local/share/icons/hicolor/256x256/apps
+mkdir -p ~/.local/share/icons/hicolor/scalable/apps
 cp "$SCRIPT_DIR/assets/dopamisk.desktop" ~/.local/share/applications/
-cp "$SCRIPT_DIR/assets/icon.png" ~/.local/share/icons/hicolor/256x256/apps/dopamisk.png
+cp "$SCRIPT_DIR/assets/icon.svg" ~/.local/share/icons/hicolor/scalable/apps/dopamisk.svg
 update-desktop-database ~/.local/share/applications 2>/dev/null || true
 gtk-update-icon-cache ~/.local/share/icons/hicolor 2>/dev/null || true
 
