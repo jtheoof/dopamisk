@@ -376,7 +376,7 @@ mod tests {
         msc.insert(MiscCode::MSC_SCAN);
         let mut vdev = VirtualDevice::builder()
             .unwrap()
-            .name("nicotine-evdev-regression")
+            .name("dopamisk-evdev-regression")
             .with_switches(&switches)
             .unwrap()
             .with_msc(&msc)

@@ -30,7 +30,7 @@
 //!
 //! A snapshot (Threats tab, or `nicotine local-scan-snapshot`) saves every
 //! client's next frame, and the regions with what they found boxed,
-//! under `$XDG_STATE_HOME/nicotine/scan` (see `scan_dir`).
+//! under `$XDG_STATE_HOME/dopamisk/scan` (see `scan_dir`).
 
 pub mod alerts;
 #[cfg(unix)]
@@ -458,12 +458,12 @@ pub fn scan_dir() -> PathBuf {
     state_dir().join("scan")
 }
 
-/// `$XDG_STATE_HOME/nicotine`.
+/// `$XDG_STATE_HOME/dopamisk`.
 fn state_dir() -> PathBuf {
     #[cfg(unix)]
     return crate::paths::log_dir();
     #[cfg(not(unix))]
-    return std::env::temp_dir().join("nicotine");
+    return std::env::temp_dir().join("dopamisk");
 }
 
 /// Where the set-up tabs' label pictures are kept for the panel, as
@@ -1327,7 +1327,7 @@ mod tests {
 
     #[test]
     fn prunes_only_old_scans() {
-        let dir = std::env::temp_dir().join(format!("nicotine-prune-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("dopamisk-prune-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for f in [
             "scan-grid-A-x-alert.png",

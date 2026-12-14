@@ -17,7 +17,7 @@
 //!   GPU, so we never touch pixels on the CPU. Buffers are GPU dmabufs
 //!   (allocated with GBM on the device the session advertises, imported via
 //!   `zwp_linux_dmabuf_v1`) so the copy stays GPU-to-GPU; shm is the
-//!   fallback when that isn't available (`NICOTINE_PREVIEW_DMABUF=0`
+//!   fallback when that isn't available (`DOPAMISK_PREVIEW_DMABUF=0`
 //!   forces it).
 //! - **Active client:** `zwlr_foreign_toplevel_manager_v1` `activated` state,
 //!   matched to characters by window title.
@@ -157,10 +157,10 @@ const BTN_LEFT: u32 = 0x110;
 const WLR_STATE_ACTIVATED: u32 = 2;
 
 /// Use the Wayland-native previews when running under Hyprland on Wayland.
-/// `NICOTINE_PREVIEW_BACKEND=x11` forces the XComposite path (e.g. if EVE
+/// `DOPAMISK_PREVIEW_BACKEND=x11` forces the XComposite path (e.g. if EVE
 /// runs under XWayland and the X11 previews are preferred).
 pub fn should_use() -> bool {
-    if std::env::var("NICOTINE_PREVIEW_BACKEND").is_ok_and(|v| v.eq_ignore_ascii_case("x11")) {
+    if std::env::var("DOPAMISK_PREVIEW_BACKEND").is_ok_and(|v| v.eq_ignore_ascii_case("x11")) {
         return false;
     }
     detect_display_server() == DisplayServer::Wayland
@@ -548,7 +548,7 @@ fn refresh_fps(mhz: i32) -> u32 {
 }
 
 /// The refresh rate of previews: the setting, within what the fastest
-/// monitor can show, unless `NICOTINE_PREVIEW_FPS` overrides it.
+/// monitor can show, unless `DOPAMISK_PREVIEW_FPS` overrides it.
 fn effective_fps(setting: u32, override_fps: Option<u32>, max: u32) -> u32 {
     override_fps.unwrap_or_else(|| setting.clamp(MIN_PREVIEW_FPS, max.max(MIN_PREVIEW_FPS)))
 }
@@ -700,7 +700,7 @@ impl Manager {
         // v3: modifiers in `add`, and no feedback objects to manage.
         let dmabuf: Option<ZwpLinuxDmabufV1> = globals.bind(&qh, 3..=3, ()).ok();
         let dmabuf_disabled =
-            dmabuf.is_none() || std::env::var("NICOTINE_PREVIEW_DMABUF").is_ok_and(|v| v == "0");
+            dmabuf.is_none() || std::env::var("DOPAMISK_PREVIEW_DMABUF").is_ok_and(|v| v == "0");
         // Bind wl_outputs BEFORE the wlr toplevel manager: the compositor
         // only sends a toplevel's output_enter for outputs this client has
         // already bound, and doesn't replay them for outputs bound later.
@@ -717,7 +717,7 @@ impl Manager {
         let toplevel_list = ForeignToplevelList::new(&globals, &qh);
         let chrome_pool = SlotPool::new(512 * 1024, &shm).context("chrome shm pool")?;
 
-        let fps_override = std::env::var("NICOTINE_PREVIEW_FPS")
+        let fps_override = std::env::var("DOPAMISK_PREVIEW_FPS")
             .ok()
             .and_then(|v| v.parse::<u32>().ok())
             .filter(|f| (1..=1000).contains(f));
@@ -1152,7 +1152,7 @@ impl Manager {
             qh,
             surface,
             Layer::Overlay,
-            Some("nicotine-preview"),
+            Some("dopamisk-preview"),
             Some(&output),
         );
         layer.set_anchor(Anchor::TOP | Anchor::LEFT);
@@ -1394,7 +1394,7 @@ impl Manager {
             qh,
             surface,
             Layer::Overlay,
-            Some("nicotine-list"),
+            Some("dopamisk-list"),
             Some(&output),
         );
         layer.set_anchor(Anchor::TOP | Anchor::LEFT);
@@ -3277,7 +3277,7 @@ mod tests {
             outputs: Vec::new(),
         }));
         let font = FontSettings {
-            font: std::env::var("NICOTINE_TEST_FONT").ok(),
+            font: std::env::var("DOPAMISK_TEST_FONT").ok(),
             size_px: 14.0,
             antialias: None,
         };
@@ -3286,7 +3286,7 @@ mod tests {
             Arc::new(Mutex::new(CycleState::new())),
             live,
             font,
-            PreviewTheme::from_config(std::env::var("NICOTINE_TEST_THEME").ok().as_deref(), None),
+            PreviewTheme::from_config(std::env::var("DOPAMISK_TEST_THEME").ok().as_deref(), None),
             crate::theme::Theme::NICOTINE.panel,
         )
         .expect("bind Wayland globals");

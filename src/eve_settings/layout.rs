@@ -365,7 +365,7 @@ mod tests {
 
     #[test]
     fn profiles_and_paths() {
-        let tmp = std::env::temp_dir().join(format!("nicotine-layout-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("dopamisk-layout-{}", std::process::id()));
         let root = tmp.join("c_ccp_eve_tq_tranquility");
         std::fs::create_dir_all(root.join("settings_Default")).unwrap();
         std::fs::create_dir_all(root.join("settings_Potato")).unwrap();

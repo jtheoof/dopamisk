@@ -380,7 +380,7 @@ struct PreviewManager {
     /// previews if no EVE client is focused".
     focus_gate: FocusGate,
     /// Per-character preview positions, persisted to
-    /// `~/.config/nicotine/preview_positions.toml`. Shared with the
+    /// `~/.config/dopamisk/preview_positions.toml`. Shared with the
     /// Windows preview manager via the same TOML schema. We `Arc<Mutex>`
     /// it so background save calls from drag-end handlers can run
     /// without blocking the event loop.

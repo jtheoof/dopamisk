@@ -6,16 +6,16 @@ use interprocess::local_socket::{
 use std::io::{BufRead, BufReader, Write};
 
 #[cfg(unix)]
-const DEFAULT_SOCKET_PRINTNAME: &str = "/tmp/nicotine.sock";
+const DEFAULT_SOCKET_PRINTNAME: &str = "/tmp/dopamisk.sock";
 #[cfg(windows)]
-const DEFAULT_SOCKET_PRINTNAME: &str = "nicotine.sock";
+const DEFAULT_SOCKET_PRINTNAME: &str = "dopamisk.sock";
 
-/// Resolve the socket / named-pipe path. Honors `NICOTINE_SOCKET_PATH`
+/// Resolve the socket / named-pipe path. Honors `DOPAMISK_SOCKET_PATH`
 /// when set so integration tests can run an isolated daemon without
 /// clashing with a user's real daemon on the default path. Production
 /// callers leave the env var unset and get the original behavior.
 fn socket_printname() -> String {
-    std::env::var("NICOTINE_SOCKET_PATH").unwrap_or_else(|_| DEFAULT_SOCKET_PRINTNAME.to_string())
+    std::env::var("DOPAMISK_SOCKET_PATH").unwrap_or_else(|_| DEFAULT_SOCKET_PRINTNAME.to_string())
 }
 
 fn socket_name() -> Result<interprocess::local_socket::Name<'static>> {

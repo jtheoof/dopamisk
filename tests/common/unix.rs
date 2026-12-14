@@ -310,7 +310,7 @@ impl VirtualInput {
             keyset.insert(*k);
         }
         let mut dev = VirtualDevice::builder()?
-            .name(b"nicotine-test-vkbd")
+            .name(b"dopamisk-test-vkbd")
             .with_keys(&keyset)?
             .build()?;
         let devnode = Self::resolve_devnode(&mut dev)?;
@@ -327,7 +327,7 @@ impl VirtualInput {
             buttonset.insert(*b);
         }
         let mut dev = VirtualDevice::builder()?
-            .name(b"nicotine-test-vmouse")
+            .name(b"dopamisk-test-vmouse")
             .with_keys(&buttonset)?
             .build()?;
         let devnode = Self::resolve_devnode(&mut dev)?;

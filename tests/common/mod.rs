@@ -101,8 +101,8 @@ pub struct TestDaemon {
     /// rewrite it mid-run to exercise hot-reload behavior.
     pub config_path: PathBuf,
     /// Snapshot of the env vars we pass to every subprocess invocation
-    /// against this daemon — same NICOTINE_SOCKET_PATH /
-    /// NICOTINE_RUNTIME_DIR / XDG_CONFIG_HOME (or APPDATA on Windows)
+    /// against this daemon — same DOPAMISK_SOCKET_PATH /
+    /// DOPAMISK_RUNTIME_DIR / XDG_CONFIG_HOME (or APPDATA on Windows)
     /// so `nicotine list` and `nicotine active` hit the same isolated
     /// state.
     pub env: Vec<(String, String)>,
@@ -113,20 +113,20 @@ impl TestDaemon {
     /// until it has bound its IPC socket (or `bail!` after ~2s).
     pub fn spawn() -> anyhow::Result<Self> {
         let base_dir = std::env::temp_dir().join(format!(
-            "nicotine-daemon-{}-{}",
+            "dopamisk-daemon-{}-{}",
             std::process::id(),
             uuid::Uuid::new_v4().simple()
         ));
         let runtime_dir = base_dir.join("runtime");
         // Config isolation: write config.toml into a per-test temp
-        // dir and tell the daemon to look there via NICOTINE_CONFIG_DIR.
+        // dir and tell the daemon to look there via DOPAMISK_CONFIG_DIR.
         // We can't rely on XDG_CONFIG_HOME / APPDATA alone — on
         // Windows `dirs::config_dir()` uses SHGetKnownFolderPath which
         // ignores APPDATA env-var overrides, so the daemon would read
         // the user's real config dir instead of ours. The explicit
-        // env override is parallel to NICOTINE_SOCKET_PATH /
-        // NICOTINE_RUNTIME_DIR.
-        let config_dir = base_dir.join("nicotine");
+        // env override is parallel to DOPAMISK_SOCKET_PATH /
+        // DOPAMISK_RUNTIME_DIR.
+        let config_dir = base_dir.join("dopamisk");
         std::fs::create_dir_all(&runtime_dir)?;
         std::fs::create_dir_all(&config_dir)?;
         let config_path = config_dir.join("config.toml");
@@ -136,21 +136,21 @@ impl TestDaemon {
         // filesystem path; on Windows it's a `\\.\pipe\<name>` mapped
         // by the interprocess crate. Either way the env var honored
         // by `ipc::socket_printname()` selects this isolated name
-        // instead of the default `/tmp/nicotine.sock` / `nicotine.sock`.
+        // instead of the default `/tmp/dopamisk.sock` / `dopamisk.sock`.
         let socket_printname = if cfg!(windows) {
-            format!("nicotine-test-{}.sock", uuid::Uuid::new_v4().simple())
+            format!("dopamisk-test-{}.sock", uuid::Uuid::new_v4().simple())
         } else {
             base_dir.join("daemon.sock").to_string_lossy().into_owned()
         };
 
         let env = vec![
-            ("NICOTINE_SOCKET_PATH".to_string(), socket_printname.clone()),
+            ("DOPAMISK_SOCKET_PATH".to_string(), socket_printname.clone()),
             (
-                "NICOTINE_RUNTIME_DIR".to_string(),
+                "DOPAMISK_RUNTIME_DIR".to_string(),
                 runtime_dir.to_string_lossy().into_owned(),
             ),
             (
-                "NICOTINE_CONFIG_DIR".to_string(),
+                "DOPAMISK_CONFIG_DIR".to_string(),
                 config_dir.to_string_lossy().into_owned(),
             ),
             // Turn on the daemon's input-pipeline diagnostic log
@@ -158,7 +158,7 @@ impl TestDaemon {
             // Linux: noop today). Cheap when nothing's happening;
             // surfaces the cycle path's intermediate state when a
             // test calls `diagnostic_log()` after failure.
-            ("NICOTINE_DEBUG_INPUT".to_string(), "1".to_string()),
+            ("DOPAMISK_DEBUG_INPUT".to_string(), "1".to_string()),
         ];
 
         let mut cmd = Command::new(nicotine_binary());
@@ -378,7 +378,7 @@ impl TestDaemon {
     }
 
     /// Public accessor for the daemon's captured stderr. Tests that
-    /// need to parse the `NICOTINE_DEBUG_INPUT` diagnostic stream
+    /// need to parse the `DOPAMISK_DEBUG_INPUT` diagnostic stream
     /// (e.g. to assert on `force_activate: target=` lines) use this
     /// rather than going through `diagnostic_log` which is formatted
     /// for human reading. Only the Windows mouse-button test

@@ -616,7 +616,7 @@ fn previews_section(panel: &Panel) -> Element<'_, Message> {
         ));
         col = col.push(match fps_override {
             Some(fps) => text(format!(
-                "NICOTINE_PREVIEW_FPS={fps} is set and wins over this until Nicotine restarts \
+                "DOPAMISK_PREVIEW_FPS={fps} is set and wins over this until Nicotine restarts \
                  without it."
             ))
             .size(CAPTION_SIZE)

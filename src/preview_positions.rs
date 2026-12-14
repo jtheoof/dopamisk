@@ -2,7 +2,7 @@
 // come back where the user left them across daemon restarts. Schema is
 // platform-agnostic; both the Windows DWM thumbnail manager and the
 // Linux XComposite manager share this file at
-// `~/.config/nicotine/preview_positions.toml`.
+// `~/.config/dopamisk/preview_positions.toml`.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -24,7 +24,7 @@ pub struct PreviewPositions {
 impl PreviewPositions {
     fn config_path() -> PathBuf {
         let mut p = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-        p.push("nicotine");
+        p.push("dopamisk");
         p.push("preview_positions.toml");
         p
     }

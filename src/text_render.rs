@@ -365,7 +365,7 @@ fn resolve_eve_font(name: &str) -> Result<PathBuf> {
     let name = name.to_ascii_lowercase();
     let dirs = eve_install_dirs();
     if dirs.is_empty() {
-        bail!("no EVE install found (set NICOTINE_EVE_DIR to the CCP/EVE directory)");
+        bail!("no EVE install found (set DOPAMISK_EVE_DIR to the CCP/EVE directory)");
     }
     for dir in &dirs {
         for index in ["tq/resfileindex.txt", "sisi/resfileindex.txt"] {
@@ -402,12 +402,12 @@ fn find_eve_font_in_index<'a>(index: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
-/// Candidate `…/CCP/EVE` directories: `NICOTINE_EVE_DIR`, then Steam's
+/// Candidate `…/CCP/EVE` directories: `DOPAMISK_EVE_DIR`, then Steam's
 /// Proton prefix for EVE (app 8500) in every Steam library, then a plain
 /// Wine prefix.
 fn eve_install_dirs() -> Vec<PathBuf> {
     let mut out = Vec::new();
-    if let Ok(dir) = std::env::var("NICOTINE_EVE_DIR") {
+    if let Ok(dir) = std::env::var("DOPAMISK_EVE_DIR") {
         out.push(PathBuf::from(dir));
     }
     let home = dirs::home_dir().unwrap_or_default();

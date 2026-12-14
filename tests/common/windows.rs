@@ -53,7 +53,7 @@ impl FakeEveHarness {
     /// process-name filter accepts each child as a real EVE client.
     pub fn new(names: &[&str]) -> anyhow::Result<Self> {
         let base_dir = std::env::temp_dir().join(format!(
-            "nicotine-fake-eve-{}-{}",
+            "dopamisk-fake-eve-{}-{}",
             std::process::id(),
             uuid::Uuid::new_v4().simple()
         ));

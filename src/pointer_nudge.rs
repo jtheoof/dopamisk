@@ -100,7 +100,7 @@ fn build_device() -> Result<VirtualDevice> {
     let mut keys = AttributeSet::<KeyCode>::new();
     keys.insert(KeyCode::BTN_LEFT);
     let device = VirtualDevice::builder()?
-        .name(b"nicotine-pointer-nudge")
+        .name(b"dopamisk-pointer-nudge")
         .with_keys(&keys)?
         .with_relative_axes(&axes)?
         .build()?;

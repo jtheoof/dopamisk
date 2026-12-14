@@ -282,7 +282,7 @@ fn stop_command() {
     let _ = std::process::Command::new("pkill")
         .args(["-9", "dopamisk"])
         .output();
-    let _ = std::fs::remove_file("/tmp/nicotine.sock");
+    let _ = std::fs::remove_file("/tmp/dopamisk.sock");
     let _ = std::fs::remove_file(paths::lock_file_path());
 }
 
@@ -442,7 +442,7 @@ fn main() -> Result<()> {
         "local-scan-snapshot" => match ipc::request("local-scan-snapshot") {
             Ok(reply) if reply == "ok" => {
                 println!("Saving every EVE client's next frame for the threat watchers;");
-                println!("the daemon log says where (usually ~/.local/state/nicotine/scan).");
+                println!("the daemon log says where (usually ~/.local/state/dopamisk/scan).");
             }
             Ok(_) => println!(
                 "Nothing is captured: set `enabled = true` under [local_scan] or [grid_scan] in config.toml"

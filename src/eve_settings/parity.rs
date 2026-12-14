@@ -43,7 +43,7 @@ fn parity_with_python() {
     };
     let out_dir = PathBuf::from(std::env::var("EVE_PARITY_OUT").unwrap_or_else(|_| {
         std::env::temp_dir()
-            .join("nicotine-parity")
+            .join("dopamisk-parity")
             .display()
             .to_string()
     }));
@@ -164,7 +164,7 @@ fn graphics_parity_with_awk() {
             src.display()
         );
         let block_file =
-            std::env::temp_dir().join(format!("nicotine-parity-block-{}", std::process::id()));
+            std::env::temp_dir().join(format!("dopamisk-parity-block-{}", std::process::id()));
         std::fs::write(&block_file, &block_awk).unwrap();
         for tgt in &files {
             if tgt == src {
