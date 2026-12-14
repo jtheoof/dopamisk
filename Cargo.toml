@@ -47,15 +47,13 @@ fd-lock = "4.0"
 # which isn't in iced's default features. `image` enables the window-icon
 # decoder (iced::window::icon::from_file_data).
 iced = { version = "0.14", features = ["image", "smol"] }
-uuid = { version = "1", features = ["v4"] }
 # Direct dep so preview_x11 can rasterize the character-name title text
 # into an A8 alpha bitmap on Linux. Glyph raster lives in client memory;
 # only the resulting pixmap goes to the X server, so this is a one-shot
 # cost at preview creation, not per-frame.
 ab_glyph = "0.2"
-# Shared HTTP client used by both the version-check (Linux only) and the
-# launch telemetry ping (cross-platform). rustls-tls keeps it pure-ish
-# Rust so cargo-xwin cross-builds work without a system OpenSSL/SChannel.
+# HTTP client for the version check. rustls-tls keeps it pure-ish Rust so
+# cargo-xwin cross-builds work without a system OpenSSL/SChannel.
 reqwest = { version = "0.12", features = [
   "blocking",
   "json",
@@ -68,6 +66,10 @@ rodio = { version = "0.22", default-features = false, features = [
   "playback",
   "symphonia-mp3",
 ] }
+
+[dev-dependencies]
+# Unique socket and temp dir names for the integration tests.
+uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(unix)'.dependencies]
 x11rb = { version = "0.13", features = ["all-extensions", "cursor"] }
