@@ -57,13 +57,10 @@ fn filled(color: Color) -> container::Style {
 
 pub(super) fn header() -> Element<'static, Message> {
     container(
-        mouse_area(
-            text("Dopamisk")
-                .font(LOGO_FONT)
-                .size(LOGO_SIZE)
-                .color(on_accent()),
-        )
-        .on_press(Message::LogoClicked),
+        text("Dopamisk")
+            .font(LOGO_FONT)
+            .size(LOGO_SIZE)
+            .color(on_accent()),
     )
     .center_x(Length::Fill)
     .center_y(Length::Fixed(72.0))

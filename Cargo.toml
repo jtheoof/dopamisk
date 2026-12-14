@@ -56,13 +56,6 @@ reqwest = { version = "0.12", features = [
   "rustls-tls",
 ], default-features = false }
 
-# In-app audio for the logo easter-egg jingle. default-features off so we
-# only pull cpal playback + the mp3 decoder, not every symphonia codec.
-rodio = { version = "0.22", default-features = false, features = [
-  "playback",
-  "symphonia-mp3",
-] }
-
 [dev-dependencies]
 # Unique socket and temp dir names for the integration tests.
 uuid = { version = "1", features = ["v4"] }
