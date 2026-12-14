@@ -116,7 +116,7 @@ const DOPAMISK_GOLD: (u8, u8, u8) = (180, 155, 105);
 
 // List-view (Display Mode = List) constants. Mirror the (now-removed)
 // egui overlay's look: 2px gold border around the whole window, red
-// title strip with "Dopamisk" in Marlboro, cream body, one row per
+// title strip with "Dopamisk", cream body, one row per
 // character with the active row in Dopamisk red.
 pub(crate) const LIST_WIDTH: u16 = 220;
 pub(crate) const LIST_BORDER: u16 = 2;

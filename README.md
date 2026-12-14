@@ -1,8 +1,4 @@
-<div align="center">
-  <img src="assets/ghlogo.png" alt="Dopamisk Logo" width="600">
-</div>
-
-# Dopamisk 🚬
+# Dopamisk
 
 Your daily dose of ISK: a free EVE Online companion for Linux (X11 & Wayland) and Windows. It does multiboxing today; skills, industry and market are planned.
 

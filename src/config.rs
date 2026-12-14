@@ -21,7 +21,7 @@ pub enum DisplayMode {
     /// One DWM thumbnail window per EVE client (default).
     Previews,
     /// A single always-on-top window listing each character name. Active
-    /// character shown in Dopamisk red with a 🚬 marker.
+    /// character shown in Dopamisk red with a marker.
     List,
 }
 

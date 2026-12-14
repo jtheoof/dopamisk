@@ -270,7 +270,7 @@ fn launch(config: Config) -> Result<()> {
         println!("Dopamisk is already running; showing its window");
         return Ok(());
     }
-    println!("Starting Dopamisk 🚬");
+    println!("Starting Dopamisk");
     start_command(create_window_manager()?, config)
 }
 
@@ -483,7 +483,7 @@ fn main() -> Result<()> {
                 lock::with_cycle_lock(|| run_cycle_direct(&config, CycleOp::Switch(target)))?;
             } else {
                 println!();
-                println!("🚬 D O P A M I S K 🚬");
+                println!("D O P A M I S K");
                 println!();
                 println!("Questions or suggestions?");
                 println!("Open an issue at https://github.com/jtheoof/dopamisk/issues");
