@@ -321,6 +321,16 @@ fn stop_command() {
     let _ = std::fs::remove_file(paths::lock_file_path());
 }
 
+/// `dopamisk restart`: stop whatever runs, then start the daemon and panel.
+fn restart_command() -> Result<()> {
+    // First, so a compositor that can't be reached leaves the app running.
+    let wm = create_window_manager()?;
+    println!("Restarting Dopamisk");
+    stop_command();
+    // Read after the stop, to get the last settings the panel saved.
+    start_command(wm, Config::load()?)
+}
+
 /// Fallback cycle when no daemon answers IPC: a one-shot window manager
 /// does the switch in this process.
 fn run_cycle_direct(config: &Config, op: CycleOp) -> Result<()> {
@@ -480,6 +490,10 @@ fn main() -> Result<()> {
             println!("✓ Dopamisk stopped");
         }
 
+        "restart" => {
+            restart_command()?;
+        }
+
         "init-config" => {
             Config::save_default()?;
         }
@@ -516,6 +530,7 @@ fn main() -> Result<()> {
                 println!("Usage:");
                 println!("  dopamisk start         - Start everything (daemon + previews + control panel)");
                 println!("  dopamisk stop          - Stop all Dopamisk processes");
+                println!("  dopamisk restart       - Stop, then start everything again");
                 println!("  dopamisk stack         - Stack all EVE windows");
                 println!("  dopamisk forward       - Cycle forward");
                 println!("  dopamisk backward      - Cycle backward");
