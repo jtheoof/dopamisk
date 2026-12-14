@@ -62,6 +62,7 @@ dopamisk start    # Automatically runs in background
 ```bash
 dopamisk start          # Start everything (daemon + overlay)
 dopamisk stop           # Stop all Dopamisk processes
+dopamisk restart        # Stop, then start everything again
 dopamisk stack          # Stack all EVE windows
 dopamisk forward        # Cycle to next client
 dopamisk backward       # Cycle to previous client
