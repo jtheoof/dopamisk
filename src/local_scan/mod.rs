@@ -28,7 +28,7 @@
 //!
 //! Notify-only: nothing is ever sent to the clients.
 //!
-//! A snapshot (Threats tab, or `nicotine local-scan-snapshot`) saves every
+//! A snapshot (Threats tab, or `dopamisk local-scan-snapshot`) saves every
 //! client's next frame, and the regions with what they found boxed,
 //! under `$XDG_STATE_HOME/dopamisk/scan` (see `scan_dir`).
 
@@ -128,7 +128,7 @@ pub enum GridView {
     /// The region is unset or outside the frame.
     Outside,
     /// The tabs aren't set up: the region was applied without a
-    /// selected tab in the box, or by an older Nicotine.
+    /// selected tab in the box, or by an older Dopamisk.
     NotSetUp,
     /// No selected tab's line in the box.
     NoTab,
@@ -1162,7 +1162,7 @@ pub fn tab_name(tabs: &[OverviewTab], index: usize) -> String {
 }
 
 /// A saved tab's look; `None` when it was read another way (an older
-/// Nicotine).
+/// Dopamisk).
 pub fn tab_label(t: &OverviewTab) -> Option<overview::Label> {
     (t.version == overview::LABEL_VERSION)
         .then(|| overview::Label::from_hex(&t.grid, t.colour))
@@ -1369,7 +1369,7 @@ mod tests {
             seen(friendly, [130, 170]),
         ];
         let v = overview::LABEL_VERSION;
-        // Named before: Friendly ticked, and Combat by an older Nicotine.
+        // Named before: Friendly ticked, and Combat by an older Dopamisk.
         let saved = [
             tab("Friendly", friendly, true, v),
             tab("Combat", combat, true, 0),

@@ -27,7 +27,7 @@ use super::render::{
 };
 use super::{
     opacity_to_cardinal, DragState, MutexExt as _, PreviewManager, BORDER_WIDTH, CHROME_DARK,
-    NICOTINE_CREAM, NICOTINE_RED, PREVIEW_HEIGHT, PREVIEW_WIDTH, TITLE_FONT_PX, TITLE_STRIP_HEIGHT,
+    DOPAMISK_CREAM, DOPAMISK_RED, PREVIEW_HEIGHT, PREVIEW_WIDTH, TITLE_FONT_PX, TITLE_STRIP_HEIGHT,
     TITLE_TEXT_LEFT_PAD,
 };
 
@@ -302,7 +302,7 @@ impl PreviewManager {
             conn,
             our_window,
             title,
-            NICOTINE_CREAM,
+            DOPAMISK_CREAM,
             jetbrains_mono(),
             TITLE_FONT_PX,
             self.argb32_format,
@@ -380,14 +380,14 @@ impl PreviewManager {
     }
 
     /// Paint chrome on a preview: fill the title strip + borders with
-    /// the chrome color (Nicotine red when source is the foreground
+    /// the chrome color (Dopamisk red when source is the foreground
     /// window, dark otherwise), then composite the pre-rasterized
     /// character-name text on top of the strip.
     pub(super) fn paint_chrome(&self, preview: &OwnedPreview) -> Result<()> {
         let conn = &self.conn;
         let chrome_color = xcolor(
             if preview.is_active {
-                NICOTINE_RED
+                DOPAMISK_RED
             } else {
                 CHROME_DARK
             },

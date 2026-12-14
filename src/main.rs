@@ -138,7 +138,7 @@ enum CycleOp {
 
 /// Open a fresh log file for the daemonized process, keeping the previous
 /// run's as `<name>.old`. Falls back to /dev/null so a broken log directory
-/// never stops Nicotine from starting.
+/// never stops Dopamisk from starting.
 #[cfg(unix)]
 fn open_log(dir: &std::path::Path, name: &str) -> std::fs::File {
     let path = dir.join(name);
@@ -249,7 +249,7 @@ fn start_command(wm: Arc<dyn WindowManager>, config: Config) -> Result<()> {
     Ok(())
 }
 
-/// Ask an already-running Nicotine to show its panel (e.g. one closed to
+/// Ask an already-running Dopamisk to show its panel (e.g. one closed to
 /// the tray). True if its panel took the request, in which case this
 /// launch has nothing left to do. A headless daemon, an older version, or
 /// one that doesn't answer in time means: start a panel here as before.
@@ -264,14 +264,14 @@ fn reopen_running_panel() -> bool {
     )
 }
 
-/// `nicotine start` / no-argument launch: reuse a running instance's panel
+/// `dopamisk start` / no-argument launch: reuse a running instance's panel
 /// if there is one, otherwise start the daemon and panel.
 fn launch(config: Config) -> Result<()> {
     if reopen_running_panel() {
-        println!("Nicotine is already running; showing its window");
+        println!("Dopamisk is already running; showing its window");
         return Ok(());
     }
-    println!("Starting Nicotine 🚬");
+    println!("Starting Dopamisk 🚬");
     start_command(create_window_manager()?, config)
 }
 
@@ -370,14 +370,14 @@ fn main() -> Result<()> {
         }
 
         "daemon" => {
-            println!("Starting Nicotine daemon...");
+            println!("Starting Dopamisk daemon...");
             let live = LiveSettings::from_config(&config);
             let mut daemon = Daemon::new(create_window_manager()?, config, live);
             daemon.run()?;
         }
 
         "list" | "windows" => {
-            // Diagnostic: print the EVE clients Nicotine currently
+            // Diagnostic: print the EVE clients Dopamisk currently
             // detects, one per line as `<id>\t<title>`. Useful when a
             // user reports "my client isn't showing up" — they can
             // compare this list against what they expect to see. Also
@@ -447,13 +447,13 @@ fn main() -> Result<()> {
             Ok(_) => println!(
                 "Nothing is captured: set `enabled = true` under [local_scan] or [grid_scan] in config.toml"
             ),
-            Err(e) => println!("Nicotine isn't running ({e})"),
+            Err(e) => println!("Dopamisk isn't running ({e})"),
         },
 
         "stop" => {
-            println!("Stopping Nicotine...");
+            println!("Stopping Dopamisk...");
             stop_command();
-            println!("✓ Nicotine stopped");
+            println!("✓ Dopamisk stopped");
         }
 
         "init-config" => {
@@ -484,31 +484,31 @@ fn main() -> Result<()> {
                 lock::with_cycle_lock(|| run_cycle_direct(&config, CycleOp::Switch(target)))?;
             } else {
                 println!();
-                println!("🚬 N I C O T I N E 🚬");
+                println!("🚬 D O P A M I S K 🚬");
                 println!();
                 println!("Questions or suggestions?");
-                println!("Reach out to isomerc on Discord or open a Github issue");
+                println!("Open an issue at https://github.com/jtheoof/dopamisk/issues");
                 println!();
                 println!("Usage:");
-                println!("  nicotine start         - Start everything (daemon + previews + control panel)");
-                println!("  nicotine stop          - Stop all Nicotine processes");
-                println!("  nicotine stack         - Stack all EVE windows");
-                println!("  nicotine forward       - Cycle forward");
-                println!("  nicotine backward      - Cycle backward");
-                println!("  nicotine switch N      - Switch to client N (targeted cycling)");
-                println!("  nicotine N             - Shorthand for switch N");
-                println!("  nicotine init-config   - Create default config.toml");
+                println!("  dopamisk start         - Start everything (daemon + previews + control panel)");
+                println!("  dopamisk stop          - Stop all Dopamisk processes");
+                println!("  dopamisk stack         - Stack all EVE windows");
+                println!("  dopamisk forward       - Cycle forward");
+                println!("  dopamisk backward      - Cycle backward");
+                println!("  dopamisk switch N      - Switch to client N (targeted cycling)");
+                println!("  dopamisk N             - Shorthand for switch N");
+                println!("  dopamisk init-config   - Create default config.toml");
                 println!();
                 println!("Advanced:");
-                println!("  nicotine daemon        - Start daemon only (headless)");
-                println!("  nicotine list          - Print detected EVE clients (diagnostic)");
-                println!("  nicotine local-scan-snapshot - Save each client's frame for the threat watchers");
+                println!("  dopamisk daemon        - Start daemon only (headless)");
+                println!("  dopamisk list          - Print detected EVE clients (diagnostic)");
+                println!("  dopamisk local-scan-snapshot - Save each client's frame for the threat watchers");
                 println!(
-                    "  nicotine active        - Print currently-focused EVE client (diagnostic)"
+                    "  dopamisk active        - Print currently-focused EVE client (diagnostic)"
                 );
                 println!();
                 println!("Quick start:");
-                println!("  nicotine start         # Starts in background automatically");
+                println!("  dopamisk start         # Starts in background automatically");
             }
         }
     }

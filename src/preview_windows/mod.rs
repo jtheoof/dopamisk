@@ -98,7 +98,7 @@ unsafe extern "system" fn foreground_event_proc(
     (*ptr).update_active(hwnd_to_id(hwnd));
 }
 
-/// Whether the window with this id belongs to Nicotine's own process.
+/// Whether the window with this id belongs to Dopamisk's own process.
 fn is_own_window(id: u32) -> bool {
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(id_to_hwnd(id), Some(&mut pid)) };
@@ -134,9 +134,9 @@ fn px(n: i32) -> i32 {
     (n as f32 * dpi_scale()).round() as i32
 }
 
-const PREVIEW_CLASS: &str = "NicotinePreviewWnd\0";
-const CONTROL_CLASS: &str = "NicotinePreviewCtrl\0";
-const LIST_CLASS: &str = "NicotineListWnd\0";
+const PREVIEW_CLASS: &str = "DopamiskPreviewWnd\0";
+const CONTROL_CLASS: &str = "DopamiskPreviewCtrl\0";
+const LIST_CLASS: &str = "DopamiskListWnd\0";
 
 // Chrome dimensions below are "reference pixels" at 96 DPI. Every use
 // site wraps them in `px(...)` so they render at the correct physical
@@ -157,13 +157,13 @@ const BORDER_WIDTH: i32 = 3;
 // DRAG_THRESHOLD_PX and SNAP_THRESHOLD_PX live in `preview_common`
 // since both managers use them. Imported above.
 
-/// Win32 COLORREF is 0x00BBGGRR. Nicotine red is RGB(196, 30, 58).
-const NICOTINE_RED: COLORREF = COLORREF(0x003A_1EC4);
+/// Win32 COLORREF is 0x00BBGGRR. Dopamisk red is RGB(196, 30, 58).
+const DOPAMISK_RED: COLORREF = COLORREF(0x003A_1EC4);
 /// Dark chrome color used for inactive previews — same as the title strip
 /// so the border blends in until a client becomes active.
 const CHROME_DARK: COLORREF = COLORREF(0x0000_0000);
 /// Cream background for the list window body (RGB 252, 250, 242).
-const NICOTINE_CREAM: COLORREF = COLORREF(0x00F2_FAFC);
+const DOPAMISK_CREAM: COLORREF = COLORREF(0x00F2_FAFC);
 /// Text color for inactive rows in the list window.
 const LIST_TEXT_BLACK: COLORREF = COLORREF(0x0000_0000);
 
@@ -241,7 +241,7 @@ struct PreviewManager {
     /// Most recent foreground EVE window id. Used by the list window's
     /// paint callback to decide which row to highlight.
     active_id: u32,
-    /// Whether focus is away from EVE (and Nicotine's own windows), for
+    /// Whether focus is away from EVE (and Dopamisk's own windows), for
     /// "hide previews if no EVE client is focused".
     focus_gate: FocusGate,
     /// Names rendered in the list window on the previous reconcile, in
@@ -466,7 +466,7 @@ impl PreviewManager {
     fn create_list_window(&mut self) -> Result<()> {
         let module = unsafe { GetModuleHandleW(None) }.context("GetModuleHandleW failed")?;
         let class_name: Vec<u16> = LIST_CLASS.encode_utf16().collect();
-        let title: Vec<u16> = "Nicotine\0".encode_utf16().collect();
+        let title: Vec<u16> = "Dopamisk\0".encode_utf16().collect();
 
         let windows_len = self.state.lock().unwrap().get_windows().len();
         let height = list_window_height(windows_len);
@@ -642,7 +642,7 @@ impl PreviewManager {
             state.sync_with_active(active_id);
             state.has_window(active_id)
         };
-        // Nicotine's own windows (the panel, tray menus) keep the
+        // Dopamisk's own windows (the panel, tray menus) keep the
         // previews up like EVE does. Showing again waits for the next
         // reconcile (<= 100 ms).
         self.focus_gate
@@ -1003,7 +1003,7 @@ unsafe fn create_font(face: &str, height: i32) -> HFONT {
 
 /// JetBrains Mono for body text — character names on preview titles and
 /// on list rows. Matches the config panel's body font.
-fn nicotine_body_font() -> HFONT {
+fn dopamisk_body_font() -> HFONT {
     static SLOT: OnceLock<isize> = OnceLock::new();
     let raw = *SLOT.get_or_init(|| {
         register_embedded_fonts();
@@ -1012,9 +1012,9 @@ fn nicotine_body_font() -> HFONT {
     HFONT(raw as *mut _)
 }
 
-/// Marlboro for the list window's "NICOTINE" title strip — matches the
+/// Marlboro for the list window's "DOPAMISK" title strip — matches the
 /// config panel's header.
-fn nicotine_logo_font() -> HFONT {
+fn dopamisk_logo_font() -> HFONT {
     static SLOT: OnceLock<isize> = OnceLock::new();
     let raw = *SLOT.get_or_init(|| {
         register_embedded_fonts();
@@ -1025,7 +1025,7 @@ fn nicotine_logo_font() -> HFONT {
 
 /// Paint the preview's chrome: a title strip at the top with the
 /// character name, plus a left/right/bottom border around the thumbnail
-/// area. Border color is Nicotine red when this client is the system
+/// area. Border color is Dopamisk red when this client is the system
 /// foreground window, otherwise the same dark color as the title strip
 /// (so it blends seamlessly).
 unsafe fn paint_chrome(hwnd: HWND, character_name: &str, is_active: bool) {
@@ -1037,7 +1037,7 @@ unsafe fn paint_chrome(hwnd: HWND, character_name: &str, is_active: bool) {
     let width = rect.right - rect.left;
     let height = rect.bottom - rect.top;
 
-    let chrome_color = if is_active { NICOTINE_RED } else { CHROME_DARK };
+    let chrome_color = if is_active { DOPAMISK_RED } else { CHROME_DARK };
     let chrome_brush = CreateSolidBrush(chrome_color);
     let title_h = px(TITLE_HEIGHT);
     let border_w = px(BORDER_WIDTH);
@@ -1079,7 +1079,7 @@ unsafe fn paint_chrome(hwnd: HWND, character_name: &str, is_active: bool) {
     // White centered character name in the title strip.
     let _ = SetBkMode(hdc, TRANSPARENT);
     let _ = SetTextColor(hdc, COLORREF(0x00FF_FFFF));
-    let body_font = nicotine_body_font();
+    let body_font = dopamisk_body_font();
     let prev_font = SelectObject(hdc, body_font.into());
     let mut text: Vec<u16> = character_name.encode_utf16().collect();
     let mut text_rect = title_strip;
@@ -1102,7 +1102,7 @@ fn list_window_height(num_clients: usize) -> i32 {
 
 /// Window procedure for the single list-view window. Paints the title
 /// strip + one row per character, with the active character drawn in
-/// Nicotine red prefixed with a 🚬. Left-click drags the window.
+/// Dopamisk red prefixed with a 🚬. Left-click drags the window.
 unsafe extern "system" fn list_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -1189,7 +1189,7 @@ unsafe extern "system" fn list_wnd_proc(
 }
 
 /// Paint the list window: red title strip at the top, then one row per
-/// character on a cream background. Active row is rendered in Nicotine
+/// character on a cream background. Active row is rendered in Dopamisk
 /// red with a cigarette emoji prefix.
 unsafe fn paint_list(hwnd: HWND) {
     let mut ps = PAINTSTRUCT::default();
@@ -1204,7 +1204,7 @@ unsafe fn paint_list(hwnd: HWND) {
     let row_h = px(LIST_ROW_HEIGHT);
 
     // Cream body
-    let body_brush = CreateSolidBrush(NICOTINE_CREAM);
+    let body_brush = CreateSolidBrush(DOPAMISK_CREAM);
     let body_rect = RECT {
         left: 0,
         top: title_h,
@@ -1215,7 +1215,7 @@ unsafe fn paint_list(hwnd: HWND) {
     let _ = DeleteObject(body_brush.into());
 
     // Red title strip
-    let title_brush = CreateSolidBrush(NICOTINE_RED);
+    let title_brush = CreateSolidBrush(DOPAMISK_RED);
     let title_rect = RECT {
         left: 0,
         top: 0,
@@ -1229,9 +1229,9 @@ unsafe fn paint_list(hwnd: HWND) {
 
     // Title text — Marlboro logo font, matching the config panel header.
     let _ = SetTextColor(hdc, COLORREF(0x00FF_FFFF));
-    let logo_font = nicotine_logo_font();
+    let logo_font = dopamisk_logo_font();
     let prev_title_font = SelectObject(hdc, logo_font.into());
-    let mut title_text: Vec<u16> = "Nicotine".encode_utf16().collect();
+    let mut title_text: Vec<u16> = "Dopamisk".encode_utf16().collect();
     let mut title_draw_rect = title_rect;
     let _ = DrawTextW(
         hdc,
@@ -1258,7 +1258,7 @@ unsafe fn paint_list(hwnd: HWND) {
     };
 
     // Per-row text — JetBrains Mono, same as config panel body text.
-    let body_font = nicotine_body_font();
+    let body_font = dopamisk_body_font();
     let prev_row_font = SelectObject(hdc, body_font.into());
     let left_pad = px(10);
     let right_pad = px(6);
@@ -1271,7 +1271,7 @@ unsafe fn paint_list(hwnd: HWND) {
             format!("     {}", window.title)
         };
         let color = if is_active {
-            NICOTINE_RED
+            DOPAMISK_RED
         } else {
             LIST_TEXT_BLACK
         };
@@ -1359,7 +1359,7 @@ fn register_classes(module: HMODULE) -> Result<()> {
 
         // List window class — opaque cream background erased via
         // hbrBackground so flicker-free when text rows change.
-        let list_bg = CreateSolidBrush(NICOTINE_CREAM);
+        let list_bg = CreateSolidBrush(DOPAMISK_CREAM);
         let list_class: Vec<u16> = LIST_CLASS.encode_utf16().collect();
         let list_wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
@@ -1413,7 +1413,7 @@ fn run_manager(
     // Create the hidden message-only control window that owns the
     // reconcile timer.
     let control_class: Vec<u16> = CONTROL_CLASS.encode_utf16().collect();
-    let control_title: Vec<u16> = "NicotineControl\0".encode_utf16().collect();
+    let control_title: Vec<u16> = "DopamiskControl\0".encode_utf16().collect();
     let control_hwnd = unsafe {
         CreateWindowExW(
             Default::default(),

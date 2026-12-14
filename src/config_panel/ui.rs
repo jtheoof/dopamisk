@@ -58,7 +58,7 @@ fn filled(color: Color) -> container::Style {
 pub(super) fn header() -> Element<'static, Message> {
     container(
         mouse_area(
-            text("Nicotine")
+            text("Dopamisk")
                 .font(LOGO_FONT)
                 .size(LOGO_SIZE)
                 .color(on_accent()),
@@ -72,16 +72,7 @@ pub(super) fn header() -> Element<'static, Message> {
 }
 
 pub(super) fn footer() -> Element<'static, Message> {
-    let links = row![
-        link_button("GITHUB", "https://github.com/isomerc"),
-        text("•").size(CAPTION_SIZE).color(subtle()),
-        link_button(
-            "ILLUMINATED IS RECRUITING",
-            "https://www.illuminatedcorp.com"
-        ),
-    ]
-    .spacing(14)
-    .align_y(Alignment::Center);
+    let link = link_button("GITHUB", "https://github.com/jtheoof/dopamisk");
 
     let badge: Element<'static, Message> = match crate::version_check::get_update_status() {
         Some(crate::version_check::UpdateStatus::Outdated { version, url }) => {
@@ -96,7 +87,7 @@ pub(super) fn footer() -> Element<'static, Message> {
     };
 
     let bar =
-        container(row![links, Space::new().width(Length::Fill), badge].align_y(Alignment::Center))
+        container(row![link, Space::new().width(Length::Fill), badge].align_y(Alignment::Center))
             .width(Length::Fill)
             .padding([10, 16])
             .style(|_| filled(bg()));
@@ -261,7 +252,7 @@ fn display_mode_section(panel: &Panel) -> Element<'_, Message> {
     let mut col = column![
         section_header("Display Mode"),
         caption(
-            "How Nicotine shows your running clients on screen. Preview windows mirror each \
+            "How Dopamisk shows your running clients on screen. Preview windows mirror each \
              client live; the list view is a compact always-on-top window of names."
         ),
         row![
@@ -527,7 +518,7 @@ fn hotkeys_section(panel: &Panel) -> Element<'_, Message> {
         caption(
             "Pause threat watch stops and restarts both threat watchers (Local and the grid \
              scan) with one key, with a notification each time. It doesn't change their \
-             switches in the Threats tab, and restarting Nicotine resumes them."
+             switches in the Threats tab, and restarting Dopamisk resumes them."
         ),
         checkbox(panel.config.hotkeys_eve_focus_only)
             .label("Only when an EVE client is focused")
@@ -616,7 +607,7 @@ fn previews_section(panel: &Panel) -> Element<'_, Message> {
         ));
         col = col.push(match fps_override {
             Some(fps) => text(format!(
-                "DOPAMISK_PREVIEW_FPS={fps} is set and wins over this until Nicotine restarts \
+                "DOPAMISK_PREVIEW_FPS={fps} is set and wins over this until Dopamisk restarts \
                  without it."
             ))
             .size(CAPTION_SIZE)
@@ -759,7 +750,7 @@ fn tray_section(panel: &Panel) -> Element<'_, Message> {
     if let Some(err) = &panel.tray_error {
         col = col.push(
             text(format!(
-                "Tray icon unavailable ({err}), so closing the window still quits Nicotine."
+                "Tray icon unavailable ({err}), so closing the window still quits Dopamisk."
             ))
             .size(CAPTION_SIZE)
             .color(color(palette().danger)),

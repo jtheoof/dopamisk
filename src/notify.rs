@@ -4,7 +4,7 @@
 //! whatever notification daemon the session runs (mako, dunst, swaync,
 //! KDE, GNOME...). They carry the icon the package installs (hicolor
 //! `dopamisk`) and the desktop entry, so daemons show them as
-//! Nicotine's. Sending is best effort and never blocks the caller.
+//! Dopamisk's. Sending is best effort and never blocks the caller.
 //!
 //! Windows has no notifications yet: `send` does nothing there.
 
@@ -45,7 +45,7 @@ pub fn send(summary: &str, body: &str, urgency: Urgency) {
     };
     let mut cmd = std::process::Command::new("notify-send");
     cmd.args([
-        "--app-name=Nicotine",
+        "--app-name=Dopamisk",
         "--icon=dopamisk",
         "--hint=string:desktop-entry:dopamisk",
         urgency,

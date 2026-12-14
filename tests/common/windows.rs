@@ -10,7 +10,7 @@
 //! The "lookalike" path spawns the stub from its build path
 //! (`fake-eve-stub.exe`), without renaming, so the process image
 //! basename is *not* `exefile.exe` and the EVE-titled window it
-//! creates should be rejected by Nicotine's process-name filter.
+//! creates should be rejected by Dopamisk's process-name filter.
 
 use std::path::PathBuf;
 use std::process::{Child, Command};
@@ -30,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 /// One fake EVE client: a spawned `exefile.exe` child + its
 /// top-level HWND (stored as `u32` to match the Linux harness's
-/// XID-as-u32 representation; Nicotine itself does the same cast).
+/// XID-as-u32 representation; Dopamisk itself does the same cast).
 #[allow(dead_code)]
 pub struct FakeEveClient {
     pub name: String,
@@ -159,7 +159,7 @@ impl Drop for FakeEveHarness {
 }
 
 /// Activate one of the harness's fake EVE windows directly, bypassing
-/// Nicotine. Modern Windows denies `SetForegroundWindow` unless the
+/// Dopamisk. Modern Windows denies `SetForegroundWindow` unless the
 /// calling process meets one of several criteria — most relevantly
 /// "received a user input event recently". Our test process running
 /// under `cargo test` on a CI runner usually has none of these

@@ -66,7 +66,7 @@ static LISTENER_PAUSED: AtomicBool = AtomicBool::new(false);
 /// `config.enable_mouse_buttons` but is checked per-press, so the
 /// setting can hot-toggle without reinstalling the hook. Most users
 /// actually remap their mouse side buttons to keyboard keys via driver
-/// software (Logi Options+, etc.) and use Nicotine's keyboard
+/// software (Logi Options+, etc.) and use Dopamisk's keyboard
 /// hotkeys instead — the native XBUTTON path remains as a fallback
 /// for mice that emit raw x-button events.
 static MOUSE_CYCLE_ENABLED: AtomicBool = AtomicBool::new(false);

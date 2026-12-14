@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const MENU_ACTIONS: [(&str, &str, Action); 4] = [
-    ("open", "Open Nicotine", Action::Open),
+    ("open", "Open Dopamisk", Action::Open),
     ("toggle-previews", "Toggle previews", Action::TogglePreviews),
     ("restack", "Restack EVE windows", Action::Restack),
     ("quit", "Quit", Action::Quit),
@@ -65,7 +65,7 @@ fn build(restack_supported: bool) -> Result<TrayIcon, String> {
     let icon = tray_icon::Icon::from_rgba(ICON_32.to_vec(), 32, 32).map_err(|e| e.to_string())?;
     TrayIconBuilder::new()
         .with_icon(icon)
-        .with_tooltip("Nicotine")
+        .with_tooltip("Dopamisk")
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
         .build()

@@ -28,12 +28,12 @@ use interprocess::local_socket::GenericFilePath;
 use interprocess::local_socket::GenericNamespaced;
 use interprocess::local_socket::{prelude::*, Stream};
 
-/// Path to the built `Nicotine` binary corresponding to this test
+/// Path to the built `Dopamisk` binary corresponding to this test
 /// run. Cargo sets `CARGO_BIN_EXE_<name>` for integration tests to the
 /// exact path of each bin target (including `.exe` on Windows), so we
 /// never guess the target-dir layout: deriving it from `current_exe()`
 /// broke when Cargo 1.100 moved test binaries out of `target/<profile>/deps`.
-pub fn nicotine_binary() -> PathBuf {
+pub fn dopamisk_binary() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_dopamisk"))
 }
 
@@ -103,13 +103,13 @@ pub struct TestDaemon {
     /// Snapshot of the env vars we pass to every subprocess invocation
     /// against this daemon — same DOPAMISK_SOCKET_PATH /
     /// DOPAMISK_RUNTIME_DIR / XDG_CONFIG_HOME (or APPDATA on Windows)
-    /// so `nicotine list` and `nicotine active` hit the same isolated
+    /// so `dopamisk list` and `dopamisk active` hit the same isolated
     /// state.
     pub env: Vec<(String, String)>,
 }
 
 impl TestDaemon {
-    /// Spawn `Nicotine daemon` in an isolated environment and block
+    /// Spawn `Dopamisk daemon` in an isolated environment and block
     /// until it has bound its IPC socket (or `bail!` after ~2s).
     pub fn spawn() -> anyhow::Result<Self> {
         let base_dir = std::env::temp_dir().join(format!(
@@ -161,7 +161,7 @@ impl TestDaemon {
             ("DOPAMISK_DEBUG_INPUT".to_string(), "1".to_string()),
         ];
 
-        let mut cmd = Command::new(nicotine_binary());
+        let mut cmd = Command::new(dopamisk_binary());
         cmd.arg("daemon");
         for (k, v) in &env {
             cmd.env(k, v);
@@ -249,27 +249,27 @@ impl TestDaemon {
         Ok(reply.trim().to_string())
     }
 
-    /// Run `Nicotine <args>` against this daemon (env vars pinned to
+    /// Run `Dopamisk <args>` against this daemon (env vars pinned to
     /// the isolated state). Returns stdout as a String; panics on
     /// non-zero exit. Stderr is captured and forwarded to the test
     /// runner's stderr so debug eprintln from the binary surfaces in
     /// `--nocapture` runs.
-    pub fn nicotine_stdout(&self, args: &[&str]) -> String {
-        let mut cmd = Command::new(nicotine_binary());
+    pub fn dopamisk_stdout(&self, args: &[&str]) -> String {
+        let mut cmd = Command::new(dopamisk_binary());
         cmd.args(args);
         for (k, v) in &self.env {
             cmd.env(k, v);
         }
         let out = cmd
             .output()
-            .unwrap_or_else(|e| panic!("spawn Nicotine {:?}: {}", args, e));
+            .unwrap_or_else(|e| panic!("spawn Dopamisk {:?}: {}", args, e));
         let stderr = String::from_utf8_lossy(&out.stderr);
         if !stderr.is_empty() {
-            eprint!("[Nicotine {:?} stderr]\n{}", args, stderr);
+            eprint!("[Dopamisk {:?} stderr]\n{}", args, stderr);
         }
         assert!(
             out.status.success(),
-            "Nicotine {:?} exited {}: stderr={:?}",
+            "Dopamisk {:?} exited {}: stderr={:?}",
             args,
             out.status,
             stderr
@@ -278,12 +278,12 @@ impl TestDaemon {
     }
 
     /// Return the daemon's view of the focused EVE client, or None
-    /// if no EVE window is focused right now. The nicotine binary
+    /// if no EVE window is focused right now. The dopamisk binary
     /// prefixes informational lines like "Detected Wayland display
     /// server..." to stdout, so we filter for the tab-delimited data
     /// lines instead of taking the first line.
     pub fn active_client_name(&self) -> Option<String> {
-        let out = self.nicotine_stdout(&["active"]);
+        let out = self.dopamisk_stdout(&["active"]);
         out.lines()
             .find(|line| line.contains('\t'))?
             .split('\t')

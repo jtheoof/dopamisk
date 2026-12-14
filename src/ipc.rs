@@ -49,7 +49,7 @@ pub fn bind_listener() -> Result<interprocess::local_socket::Listener> {
 pub fn send_line(message: &str) -> Result<()> {
     let name = socket_name()?;
     let mut stream =
-        Stream::connect(name).context("Failed to connect to nicotine daemon — is it running?")?;
+        Stream::connect(name).context("Failed to connect to dopamisk daemon — is it running?")?;
     writeln!(stream, "{}", message)?;
     stream.flush()?;
     Ok(())
@@ -61,7 +61,7 @@ pub fn send_line(message: &str) -> Result<()> {
 pub fn request(message: &str) -> Result<String> {
     let name = socket_name()?;
     let mut stream =
-        Stream::connect(name).context("Failed to connect to nicotine daemon — is it running?")?;
+        Stream::connect(name).context("Failed to connect to dopamisk daemon — is it running?")?;
     writeln!(stream, "{}", message)?;
     stream.flush()?;
     let mut reply = String::new();

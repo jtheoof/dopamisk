@@ -52,7 +52,7 @@ impl ksni::Tray for SniTray {
     }
 
     fn title(&self) -> String {
-        "Nicotine".into()
+        "Dopamisk".into()
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {
@@ -61,7 +61,7 @@ impl ksni::Tray for SniTray {
 
     fn tool_tip(&self) -> ToolTip {
         ToolTip {
-            title: "Nicotine".into(),
+            title: "Dopamisk".into(),
             ..Default::default()
         }
     }
@@ -85,7 +85,7 @@ impl ksni::Tray for SniTray {
             "Show previews"
         };
         let mut items = vec![
-            item("Open Nicotine", Action::Open),
+            item("Open Dopamisk", Action::Open),
             MenuItem::Separator,
             item(previews_label, Action::TogglePreviews),
         ];
@@ -114,7 +114,7 @@ impl ksni::Tray for SniTray {
     fn watcher_offline(&self, reason: ksni::OfflineReason) -> bool {
         // Keep serving: the tray reappears if the host comes back (e.g.
         // waybar restarted), and the panel can still be reopened by
-        // launching Nicotine again.
+        // launching Dopamisk again.
         eprintln!("tray host went away: {reason:?}");
         true
     }

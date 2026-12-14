@@ -384,7 +384,7 @@ fn tabs_list(panel: &Panel) -> Column<'_, Message> {
              was applied. They stay as they are until it is applied again (Change \
              region…), e.g. after adding or moving tabs in the game. Tick Alert on the \
              tabs to watch; with none ticked, the first tab alerts. The box next to each \
-             is the name its notifications use (\"3 entries on Friendly\"): Nicotine \
+             is the name its notifications use (\"3 entries on Friendly\"): Dopamisk \
              can't read the label, so type it."
         ),
     ]

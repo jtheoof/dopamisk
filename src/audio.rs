@@ -7,7 +7,7 @@
 //! it ends. Holding it open for the whole session would keep a live stream
 //! running against a device that can disappear (headset unplugged, sound
 //! server restarted). When that happens cpal reports an error on every poll,
-//! and Nicotine used to print each one, writing gigabytes of identical lines
+//! and Dopamisk used to print each one, writing gigabytes of identical lines
 //! to its log.
 
 use std::io::Cursor;

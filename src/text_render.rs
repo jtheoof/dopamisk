@@ -71,7 +71,7 @@ impl TextFont {
         }
     }
 
-    /// The bundled Marlboro logo font ("Nicotine" wordmark).
+    /// The bundled Marlboro logo font ("Dopamisk" wordmark).
     pub fn marlboro() -> Self {
         Self {
             data: MARLBORO_FONT.to_vec(),

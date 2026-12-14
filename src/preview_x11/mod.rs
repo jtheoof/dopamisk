@@ -2,9 +2,9 @@
 //
 // Per-EVE-client always-on-top, undecorated preview windows. Live source
 // mirror via XComposite redirect + XRender server-side composite. Chrome:
-//   - Nicotine-red title strip with the character name (white text,
+//   - Dopamisk-red title strip with the character name (white text,
 //     JetBrains Mono rasterized via ab_glyph)
-//   - 3px border around the thumbnail; flips to Nicotine red when the
+//   - 3px border around the thumbnail; flips to Dopamisk red when the
 //     source is the system foreground window, dark otherwise
 //
 // override_redirect = true lifts WM management (no titlebar, no taskbar
@@ -105,19 +105,19 @@ pub(crate) const TITLE_TEXT_LEFT_PAD: i16 = 10;
 // Brand palette. Same RGB triples as the Windows preview chrome and the
 // (now-removed) Linux egui overlay so the look stays consistent across
 // platforms.
-const NICOTINE_RED: (u8, u8, u8) = (196, 30, 58);
+const DOPAMISK_RED: (u8, u8, u8) = (196, 30, 58);
 const CHROME_DARK: (u8, u8, u8) = (30, 30, 30);
-const NICOTINE_CREAM: (u8, u8, u8) = (252, 250, 242);
+const DOPAMISK_CREAM: (u8, u8, u8) = (252, 250, 242);
 const LIST_TEXT_BLACK: (u8, u8, u8) = (30, 30, 30);
 /// Brand gold used for the list-view window's perimeter border. Same
 /// hue as the (now-removed) egui overlay's frame so the list-view
-/// keeps the recognizable Nicotine look.
-const NICOTINE_GOLD: (u8, u8, u8) = (180, 155, 105);
+/// keeps the recognizable Dopamisk look.
+const DOPAMISK_GOLD: (u8, u8, u8) = (180, 155, 105);
 
 // List-view (Display Mode = List) constants. Mirror the (now-removed)
 // egui overlay's look: 2px gold border around the whole window, red
-// title strip with "Nicotine" in Marlboro, cream body, one row per
-// character with the active row in Nicotine red.
+// title strip with "Dopamisk" in Marlboro, cream body, one row per
+// character with the active row in Dopamisk red.
 pub(crate) const LIST_WIDTH: u16 = 220;
 pub(crate) const LIST_BORDER: u16 = 2;
 pub(crate) const LIST_TITLE_STRIP_HEIGHT: u16 = 44;
@@ -416,7 +416,7 @@ impl PreviewManager {
     fn run(&mut self) -> Result<()> {
         // Resolve the initial active state. PropertyNotify only fires
         // on _NET_ACTIVE_WINDOW *changes*, and the common case is the
-        // user already has EVE focused when nicotine starts — without
+        // user already has EVE focused when dopamisk starts — without
         // an explicit kickoff here the list view's active highlight
         // would stay blank until the user focused some other window
         // and came back. Errors are non-fatal; the next focus change

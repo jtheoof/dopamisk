@@ -16,12 +16,12 @@ mod ui;
 const AUTOSAVE_DEBOUNCE: Duration = Duration::from_millis(300);
 
 // ---- Colours: the configured app theme's panel palette (`theme` in
-// config.toml), fixed for the panel's lifetime. Defaults to the Nicotine
+// config.toml), fixed for the panel's lifetime. Defaults to the Dopamisk
 // brand palette if read before `run` sets it (e.g. in tests). ----
 static PALETTE: std::sync::OnceLock<PanelPalette> = std::sync::OnceLock::new();
 
 pub(super) fn palette() -> &'static PanelPalette {
-    PALETTE.get_or_init(|| crate::theme::Theme::NICOTINE.panel)
+    PALETTE.get_or_init(|| crate::theme::Theme::DOPAMISK.panel)
 }
 
 pub(super) fn color(rgb: crate::theme::Rgb) -> Color {
@@ -264,7 +264,7 @@ pub(super) struct Panel {
     /// daemon, so it outlives the window; `None` means no window is open.
     pub window: Option<iced::window::Id>,
     /// The tray icon while `config.close_to_tray` is on and a tray exists.
-    /// Closing the window keeps Nicotine running only while this is up.
+    /// Closing the window keeps Dopamisk running only while this is up.
     pub tray: Option<crate::tray::Tray>,
     /// Why the tray icon couldn't be shown, for the panel to explain.
     pub tray_error: Option<String>,
@@ -866,7 +866,7 @@ fn update(panel: &mut Panel, message: Message) -> Task<Message> {
             // The window is closing — flush a pending edit (e.g. a resize made
             // within the autosave debounce) so it isn't lost. The window opens
             // with `exit_on_close_request: false` so we control teardown: with
-            // a tray icon up, only the window closes and Nicotine keeps
+            // a tray icon up, only the window closes and Dopamisk keeps
             // running; otherwise `exit()` ends the runtime.
             panel.flush_pending_save();
             if panel.tray.is_some() {
@@ -937,7 +937,7 @@ fn view(panel: &Panel, _window: iced::window::Id) -> Element<'_, Message> {
 fn theme(_panel: &Panel, _window: iced::window::Id) -> Theme {
     let p = palette();
     Theme::custom(
-        "Nicotine".to_string(),
+        "Dopamisk".to_string(),
         iced::theme::Palette {
             background: color(p.background),
             text: color(p.text),
@@ -1428,7 +1428,7 @@ fn window_settings(config: &Config) -> iced::window::Settings {
 /// instantly.
 ///
 /// The iced runtime runs as a daemon: it doesn't exit when its last window
-/// closes, so with "close to tray" on, Nicotine keeps running behind its
+/// closes, so with "close to tray" on, Dopamisk keeps running behind its
 /// tray icon (see `Message::CloseRequested`). The panel window is opened
 /// explicitly at boot, unless "start in tray" says to start hidden.
 pub fn run(config: Config, live: Arc<Mutex<LiveSettings>>) -> iced::Result {
