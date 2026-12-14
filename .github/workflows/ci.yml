@@ -104,7 +104,7 @@ jobs:
       # compliant WM that publishes _NET_CLIENT_LIST and honors
       # _NET_ACTIVE_WINDOW ClientMessages — enough for the
       # enumeration + cycle paths to behave like a real desktop.
-      # wmctrl is a runtime dep of nicotine's KWinManager (called
+      # wmctrl is a runtime dep of Dopamisk's KWinManager (called
       # via shell), and the GL stack (libgl) is needed because
       # eframe links against it even for headless test builds.
       - name: Install X11 + WM + GL + ALSA + GBM deps
@@ -130,7 +130,7 @@ jobs:
           sudo modprobe uinput
           sudo chmod 666 /dev/uinput
           echo 'KERNEL=="event*", MODE="0666"' | \
-            sudo tee /etc/udev/rules.d/99-nicotine-test.rules
+            sudo tee /etc/udev/rules.d/99-dopamisk-test.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger
 
@@ -173,13 +173,13 @@ jobs:
       # for the binding panel labels). Linux can't exercise these.
       - name: Run unit tests
         shell: bash
-        run: cargo test --bin Nicotine
+        run: cargo test --bin dopamisk
 
       # GitHub's windows-latest runners have a graphical session
       # available by default; no Xvfb-equivalent setup needed. The
       # fake-EVE harness creates real top-level windows via
       # CreateWindowExW; the test daemon talks to them over the same
-      # Win32 enumeration path Nicotine itself uses.
+      # Win32 enumeration path Dopamisk itself uses.
       - name: Run integration tests
         shell: bash
         run: cargo test --test fake_eve -- --ignored --test-threads=1 --nocapture
@@ -262,7 +262,7 @@ jobs:
 
           export WAYLAND_DISPLAY=$WAYLAND_SOCK
           echo "Sway running, WAYLAND_DISPLAY=$WAYLAND_DISPLAY"
-          cargo test --bin Nicotine xdg_activation -- --ignored --nocapture
+          cargo test --bin dopamisk xdg_activation -- --ignored --nocapture
           STATUS=$?
           kill $SWAY_PID 2>/dev/null || true
           exit $STATUS

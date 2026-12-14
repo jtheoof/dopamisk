@@ -1,5 +1,5 @@
-# Development shell for Nicotine. Provides:
-#   - Linux build deps (matches pkgs/nicotine.nix consumer)
+# Development shell for Dopamisk. Provides:
+#   - Linux build deps
 #   - cargo-xwin + clang + llvm so `cargo xwin clippy --target
 #     x86_64-pc-windows-msvc -- -D warnings` mirrors CI locally
 #
@@ -15,8 +15,8 @@
 
 pkgs.mkShell {
   buildInputs = with pkgs; [
-    # Linux build runtime libs — same set pkgs/nicotine.nix declares so
-    # `cargo build` (Linux target) inside this shell links cleanly.
+    # Linux build runtime libs, so `cargo build` (Linux target) inside
+    # this shell links cleanly.
     pkg-config
     xorg.libX11
     xorg.libXcursor
@@ -66,7 +66,7 @@ pkgs.mkShell {
     fi
 
     cat <<'EOF'
-nicotine dev shell ready.
+dopamisk dev shell ready.
 
 Linux:    cargo build
           cargo test

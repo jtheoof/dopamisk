@@ -1,6 +1,6 @@
 // Release builds on Windows run under the GUI subsystem so Windows
 // doesn't allocate a console (or launch Windows Terminal) when the
-// user double-clicks nicotine.exe. Debug builds stay on the default
+// user double-clicks dopamisk.exe. Debug builds stay on the default
 // CONSOLE subsystem so `cargo run` / `cargo xwin run` during dev still
 // prints stdout. The tradeoff: release-binary runs from PowerShell no
 // longer show println! output in the shell. That's OK — the app is
@@ -165,7 +165,7 @@ fn start_command(wm: Arc<dyn WindowManager>, config: Config) -> Result<()> {
 
     // Daemonize so the launching terminal returns immediately while the
     // config panel + daemon thread keep running in the background — same
-    // UX as `nicotine.exe` start on Windows where the GUI process detaches
+    // UX as `dopamisk.exe` start on Windows where the GUI process detaches
     // from any console. Pipe child stdout/stderr to log files so a
     // panicking iced/winit init doesn't disappear into /dev/null.
     let log_dir = paths::log_dir();
@@ -221,7 +221,7 @@ fn start_command(wm: Arc<dyn WindowManager>, config: Config) -> Result<()> {
     version_check::spawn_check();
 
     // If a separate daemon is already running (e.g. the user invoked
-    // `nicotine.exe daemon` in headless mode), don't spawn a duplicate —
+    // `dopamisk.exe daemon` in headless mode), don't spawn a duplicate —
     // just open the config panel. Edits propagate via hot-reload.
     if !ipc::daemon_running() {
         let wm_daemon = Arc::clone(&wm);
@@ -277,17 +277,10 @@ fn launch(config: Config) -> Result<()> {
 
 #[cfg(unix)]
 fn stop_command() {
-    // pkill matches against `comm` (the kernel's short process name)
-    // which is the binary's filename. That's `Nicotine` (capital N) —
-    // the Cargo.toml renames it for Windows Explorer convention, with
-    // the install scripts dropping a lowercase symlink so the CLI verb
-    // stays lowercase. The pre-0.5 stop path was `pkill -9 nicotine`
-    // which matched case-sensitively and silently no-op'd. `-i` makes
-    // it case-insensitive so the kill works regardless of which name
-    // the user invoked. pkill excludes its own process and parent by
-    // default, so the calling `Nicotine stop` doesn't kill itself.
+    // pkill matches against `comm` (the kernel's short process name),
+    // which is the binary's filename.
     let _ = std::process::Command::new("pkill")
-        .args(["-9", "-i", "nicotine"])
+        .args(["-9", "dopamisk"])
         .output();
     let _ = std::fs::remove_file("/tmp/nicotine.sock");
     let _ = std::fs::remove_file(paths::lock_file_path());
@@ -299,7 +292,7 @@ fn stop_command() {
     let _ = ipc::send_line("quit");
     // Force-kill any stragglers that didn't respond.
     let _ = std::process::Command::new("taskkill")
-        .args(["/IM", "nicotine.exe", "/F"])
+        .args(["/IM", "dopamisk.exe", "/F"])
         .output();
     let _ = std::fs::remove_file(paths::lock_file_path());
 }

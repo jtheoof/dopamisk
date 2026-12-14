@@ -48,7 +48,7 @@ fn item(label: &str, action: Action) -> MenuItem<SniTray> {
 
 impl ksni::Tray for SniTray {
     fn id(&self) -> String {
-        "nicotine".into()
+        "dopamisk".into()
     }
 
     fn title(&self) -> String {

@@ -1414,11 +1414,11 @@ fn window_settings(config: &Config) -> iced::window::Settings {
     };
     // On Linux the titlebar/taskbar icon comes from a desktop-file match, not
     // the pixel `icon` above (Wayland has no per-window icon protocol). Setting
-    // the app_id to the `nicotine.desktop` basename lets KWin find the icon;
+    // the app_id to the `dopamisk.desktop` basename lets KWin find the icon;
     // iced feeds this to winit's `with_name` (Wayland app_id / X11 WM_CLASS).
     #[cfg(target_os = "linux")]
     {
-        window.platform_specific.application_id = "nicotine".to_string();
+        window.platform_specific.application_id = "dopamisk".to_string();
     }
     window
 }

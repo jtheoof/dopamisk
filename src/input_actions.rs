@@ -362,7 +362,7 @@ mod tests {
     /// throwaway uinput device with two obscure switches (ignored by
     /// compositors) and MSC_SCAN events; sends no keys.
     /// Needs write access to /dev/uinput (e.g. the `input` group):
-    /// `cargo test --bin Nicotine fetch_after_dropped_events_terminates -- --ignored`
+    /// `cargo test --bin dopamisk fetch_after_dropped_events_terminates -- --ignored`
     #[test]
     #[ignore = "needs /dev/uinput"]
     fn fetch_after_dropped_events_terminates() {

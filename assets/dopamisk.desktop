@@ -1,8 +1,8 @@
 [Desktop Entry]
-Name=Nicotine
+Name=Dopamisk
 Comment=EVE Online Multiboxing Tool
-Exec=nicotine start
-Icon=nicotine
+Exec=dopamisk start
+Icon=dopamisk
 Type=Application
 Categories=Game;Utility;
-StartupWMClass=nicotine
+StartupWMClass=dopamisk
