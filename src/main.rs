@@ -274,13 +274,37 @@ fn launch(config: Config) -> Result<()> {
     start_command(create_window_manager()?, config)
 }
 
+/// Pids of the other processes running under this binary's name (`comm`,
+/// the kernel's short process name).
+#[cfg(unix)]
+fn other_instances() -> Vec<i32> {
+    let comm = |pid: &str| std::fs::read_to_string(format!("/proc/{pid}/comm")).ok();
+    let (Some(own), Ok(dir)) = (comm("self"), std::fs::read_dir("/proc")) else {
+        return Vec::new();
+    };
+    dir.filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<i32>().ok())
+        .filter(|&pid| pid != std::process::id() as i32)
+        .filter(|pid| comm(&pid.to_string()).as_ref() == Some(&own))
+        .collect()
+}
+
 #[cfg(unix)]
 fn stop_command() {
-    // pkill matches against `comm` (the kernel's short process name),
-    // which is the binary's filename.
-    let _ = std::process::Command::new("pkill")
-        .args(["-9", "dopamisk"])
-        .output();
+    // Not `pkill`: it matches this process too, so `stop` would die here
+    // and leave the socket and lock files behind.
+    for pid in other_instances() {
+        let _ = nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(pid),
+            nix::sys::signal::Signal::SIGKILL,
+        );
+    }
+    // The kill is only a request: give them a moment to be gone.
+    for _ in 0..100 {
+        if other_instances().is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let _ = std::fs::remove_file("/tmp/dopamisk.sock");
     let _ = std::fs::remove_file(paths::lock_file_path());
 }
@@ -289,9 +313,10 @@ fn stop_command() {
 fn stop_command() {
     // Ask the daemon to quit cleanly; ignore errors (it may not be running).
     let _ = ipc::send_line("quit");
-    // Force-kill any stragglers that didn't respond.
+    // Force-kill any stragglers that didn't respond, but not this process.
+    let not_self = format!("PID ne {}", std::process::id());
     let _ = std::process::Command::new("taskkill")
-        .args(["/IM", "dopamisk.exe", "/F"])
+        .args(["/F", "/IM", "dopamisk.exe", "/FI", &not_self])
         .output();
     let _ = std::fs::remove_file(paths::lock_file_path());
 }
