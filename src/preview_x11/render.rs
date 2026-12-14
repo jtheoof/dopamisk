@@ -51,18 +51,6 @@ pub(super) fn jetbrains_mono() -> &'static FontRef<'static> {
     })
 }
 
-/// Marlboro display font for the list-view title strip ("Dopamisk"
-/// header). Same font the (now-removed) egui overlay used and the
-/// Windows config panel uses, so all three Dopamisk surfaces share a
-/// logo treatment.
-pub(super) fn marlboro() -> &'static FontRef<'static> {
-    static FONT: OnceLock<FontRef<'static>> = OnceLock::new();
-    FONT.get_or_init(|| {
-        FontRef::try_from_slice(include_bytes!("../../assets/fonts/Marlboro.ttf"))
-            .expect("bundled Marlboro parses")
-    })
-}
-
 /// (Width, height) of the thumbnail area within a preview window.
 /// Subtracts the title strip from the top and the border on left,
 /// right, and bottom.

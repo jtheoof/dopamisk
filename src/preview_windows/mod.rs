@@ -668,7 +668,7 @@ impl PreviewManager {
         self.apply_active_visibility();
 
         // Repaint the list window whenever the active client changes so
-        // the red + cigarette row follows the real foreground window.
+        // the red marked row follows the real foreground window.
         // berase=false because paint_list fills the full window — no
         // need to erase first (and erase + paint flickers).
         if self.active_id != active_id {
@@ -960,17 +960,16 @@ unsafe extern "system" fn preview_wnd_proc(
     }
 }
 
-/// Register JetBrains Mono + Marlboro with GDI from bytes embedded in the
-/// binary. After this runs, CreateFontIndirectW can locate both fonts by
+/// Register JetBrains Mono with GDI from bytes embedded in the
+/// binary. After this runs, CreateFontIndirectW can locate it by
 /// family name. Idempotent — GDI refcounts the underlying data on repeat
 /// calls, and the OnceLock ensures we only do it once per process.
 fn register_embedded_fonts() {
     static ONCE: OnceLock<()> = OnceLock::new();
     ONCE.get_or_init(|| {
-        const FONTS: &[&[u8]] = &[
-            include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf"),
-            include_bytes!("../../assets/fonts/Marlboro.ttf"),
-        ];
+        const FONTS: &[&[u8]] = &[include_bytes!(
+            "../../assets/fonts/JetBrainsMono-Regular.ttf"
+        )];
         for bytes in FONTS {
             let count: u32 = 0;
             unsafe {
@@ -1012,13 +1011,13 @@ fn dopamisk_body_font() -> HFONT {
     HFONT(raw as *mut _)
 }
 
-/// Marlboro for the list window's "DOPAMISK" title strip — matches the
-/// config panel's header.
+/// JetBrains Mono for the list window's "Dopamisk" title strip — matches
+/// the config panel's header.
 fn dopamisk_logo_font() -> HFONT {
     static SLOT: OnceLock<isize> = OnceLock::new();
     let raw = *SLOT.get_or_init(|| {
         register_embedded_fonts();
-        unsafe { create_font("Marlboro", px(-20)).0 as isize }
+        unsafe { create_font("JetBrains Mono", px(-20)).0 as isize }
     });
     HFONT(raw as *mut _)
 }
@@ -1102,7 +1101,7 @@ fn list_window_height(num_clients: usize) -> i32 {
 
 /// Window procedure for the single list-view window. Paints the title
 /// strip + one row per character, with the active character drawn in
-/// Dopamisk red prefixed with a 🚬. Left-click drags the window.
+/// Dopamisk red prefixed with a ▸. Left-click drags the window.
 unsafe extern "system" fn list_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -1190,7 +1189,7 @@ unsafe extern "system" fn list_wnd_proc(
 
 /// Paint the list window: red title strip at the top, then one row per
 /// character on a cream background. Active row is rendered in Dopamisk
-/// red with a cigarette emoji prefix.
+/// red with a ▸ prefix.
 unsafe fn paint_list(hwnd: HWND) {
     let mut ps = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut ps);
@@ -1227,7 +1226,7 @@ unsafe fn paint_list(hwnd: HWND) {
 
     let _ = SetBkMode(hdc, TRANSPARENT);
 
-    // Title text — Marlboro logo font, matching the config panel header.
+    // Title text, matching the config panel header.
     let _ = SetTextColor(hdc, COLORREF(0x00FF_FFFF));
     let logo_font = dopamisk_logo_font();
     let prev_title_font = SelectObject(hdc, logo_font.into());
@@ -1266,9 +1265,9 @@ unsafe fn paint_list(hwnd: HWND) {
     for window in &windows {
         let is_active = window.id == active_id;
         let text = if is_active {
-            format!("🚬 {}", window.title)
+            format!("▸ {}", window.title)
         } else {
-            format!("     {}", window.title)
+            format!("  {}", window.title)
         };
         let color = if is_active {
             DOPAMISK_RED

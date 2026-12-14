@@ -1447,7 +1447,6 @@ pub fn run(config: Config, live: Arc<Mutex<LiveSettings>>) -> iced::Result {
     .subscription(subscription)
     .default_font(iced::Font::with_name("JetBrains Mono"))
     .font(include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice())
-    .font(include_bytes!("../../assets/fonts/Marlboro.ttf").as_slice())
     .run()
 }
 

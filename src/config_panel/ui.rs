@@ -40,7 +40,6 @@ pub(super) fn danger() -> Color {
     color(palette().danger)
 }
 
-const LOGO_FONT: Font = Font::with_name("Marlboro");
 pub(super) const BOLD: Font = Font {
     weight: iced::font::Weight::Bold,
     ..Font::with_name("JetBrains Mono")
@@ -58,7 +57,7 @@ fn filled(color: Color) -> container::Style {
 pub(super) fn header() -> Element<'static, Message> {
     container(
         text("Dopamisk")
-            .font(LOGO_FONT)
+            .font(BOLD)
             .size(LOGO_SIZE)
             .color(on_accent()),
     )

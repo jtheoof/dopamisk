@@ -147,7 +147,7 @@ const DRM_FORMAT_ARGB8888: u32 = u32::from_le_bytes(*b"AR24");
 const DRM_FORMAT_MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
 /// "Dopamisk" wordmark size in the list's title strip (pixels per em;
 /// matches the X11 list's look).
-const LIST_TITLE_EM_PX: f32 = 35.6;
+const LIST_TITLE_EM_PX: f32 = 24.0;
 /// Largest row font that fits a list row.
 const LIST_ROW_MAX_EM_PX: f32 = 16.0;
 
@@ -767,7 +767,7 @@ impl Manager {
             list: None,
             list_palette,
             list_title: text_render::rasterize(
-                &TextFont::marlboro(),
+                &TextFont::bundled(),
                 "Dopamisk",
                 LIST_TITLE_EM_PX,
                 Antialias::Grayscale,
