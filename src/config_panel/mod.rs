@@ -226,8 +226,6 @@ pub(super) struct Panel {
     pub config: Config,
     /// Shared settings watched by the preview manager for live updates.
     pub live: Arc<Mutex<LiveSettings>>,
-    /// Sends a play command to the audio worker thread (logo easter egg).
-    pub audio: std::sync::mpsc::Sender<()>,
     /// Buffer for the "add character" text input.
     pub new_character_buffer: String,
     /// When `Some(..)`, the next keypress binds to this field.
@@ -282,11 +280,7 @@ impl Panel {
         live.preview_fps_max.unwrap_or(self.config.preview_fps)
     }
 
-    fn new(
-        config: Config,
-        live: Arc<Mutex<LiveSettings>>,
-        audio: std::sync::mpsc::Sender<()>,
-    ) -> Self {
+    fn new(config: Config, live: Arc<Mutex<LiveSettings>>) -> Self {
         let mut slider_text = HashMap::new();
         slider_text.insert(SliderField::PreviewWidth, config.preview_width.to_string());
         slider_text.insert(
@@ -316,7 +310,6 @@ impl Panel {
         Self {
             config,
             live,
-            audio,
             slider_text,
             aspect_ratio,
             restack_supported,
@@ -478,7 +471,6 @@ pub(super) enum Message {
     PreviewOutputChanged(OutputPick),
     LockToggled(bool),
     RestackClicked,
-    LogoClicked,
     CharacterNameChanged(usize, String),
     MoveCharacterUp(usize),
     MoveCharacterDown(usize),
@@ -558,11 +550,6 @@ fn update(panel: &mut Panel, message: Message) -> Task<Message> {
         }
         Message::RestackClicked => {
             let _ = crate::daemon::send_command("stack");
-        }
-        Message::LogoClicked => {
-            // Easter egg: (re)start the jingle. Best-effort; if the worker
-            // is gone the send just fails silently.
-            let _ = panel.audio.send(());
         }
         Message::CharacterNameChanged(i, name) => {
             if let Some(slot) = panel.config.characters.get_mut(i) {
@@ -1432,13 +1419,12 @@ fn window_settings(config: &Config) -> iced::window::Settings {
 /// tray icon (see `Message::CloseRequested`). The panel window is opened
 /// explicitly at boot, unless "start in tray" says to start hidden.
 pub fn run(config: Config, live: Arc<Mutex<LiveSettings>>) -> iced::Result {
-    let audio = crate::audio::spawn();
     let _ = PALETTE.set(crate::theme::Theme::named(config.theme.as_deref()).panel);
     crate::panel_bridge::install();
 
     iced::daemon(
         move || {
-            let mut panel = Panel::new(config.clone(), Arc::clone(&live), audio.clone());
+            let mut panel = Panel::new(config.clone(), Arc::clone(&live));
             panel.sync_tray();
             // Start hidden only if the tray actually came up, so there's
             // always a way back to the panel.
