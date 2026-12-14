@@ -10,8 +10,3 @@ pre-build = [
     "dpkg --add-architecture $CROSS_DEB_ARCH",
     "apt-get update && apt-get --assume-yes install pkg-config libasound2-dev:$CROSS_DEB_ARCH libgbm-dev:$CROSS_DEB_ARCH",
 ]
-
-# Env vars that build scripts need (here: `option_env!` for the telemetry
-# token) must be explicitly forwarded into the container.
-[build.env]
-passthrough = ["NICOTINE_TELEMETRY_TOKEN"]

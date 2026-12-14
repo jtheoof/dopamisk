@@ -48,8 +48,6 @@ jobs:
         run: cargo install cross --git https://github.com/cross-rs/cross
 
       - name: Build binary
-        env:
-          NICOTINE_TELEMETRY_TOKEN: ${{ secrets.NICOTINE_TELEMETRY_TOKEN }}
         run: cross build --release --target ${{ matrix.target }}
 
       - name: Rename and prepare binary
@@ -100,8 +98,6 @@ jobs:
           tool: cargo-xwin
 
       - name: Build binary
-        env:
-          NICOTINE_TELEMETRY_TOKEN: ${{ secrets.NICOTINE_TELEMETRY_TOKEN }}
         run: cargo xwin build --release --target x86_64-pc-windows-msvc
 
       - name: Upload artifact
