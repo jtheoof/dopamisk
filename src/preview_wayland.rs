@@ -27,7 +27,7 @@
 //! Click-to-activate goes through the daemon's `WindowManager`; drag with
 //! snap-to-dock persists to the shared `preview_positions.toml`.
 //!
-//! List display mode is one more layer surface: a "Nicotine" title strip
+//! List display mode is one more layer surface: a "Dopamisk" title strip
 //! and one row per running client in cycle order, the active one marked.
 //! It can be dragged (position saved as `list_position`) and clicking a
 //! row focuses that client.
@@ -145,7 +145,7 @@ const DRM_FORMAT_XRGB8888: u32 = u32::from_le_bytes(*b"XR24");
 const DRM_FORMAT_ARGB8888: u32 = u32::from_le_bytes(*b"AR24");
 /// `DRM_FORMAT_MOD_INVALID`: "implicit modifier" in modifier lists.
 const DRM_FORMAT_MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
-/// "Nicotine" wordmark size in the list's title strip (pixels per em;
+/// "Dopamisk" wordmark size in the list's title strip (pixels per em;
 /// matches the X11 list's look).
 const LIST_TITLE_EM_PX: f32 = 35.6;
 /// Largest row font that fits a list row.
@@ -653,7 +653,7 @@ struct Manager {
     /// List display mode window, when that mode is on.
     list: Option<ListWindow>,
     list_palette: PanelPalette,
-    /// "Nicotine" wordmark for the list's title strip.
+    /// "Dopamisk" wordmark for the list's title strip.
     list_title: TextMask,
 }
 
@@ -768,7 +768,7 @@ impl Manager {
             list_palette,
             list_title: text_render::rasterize(
                 &TextFont::marlboro(),
-                "Nicotine",
+                "Dopamisk",
                 LIST_TITLE_EM_PX,
                 Antialias::Grayscale,
             ),
@@ -2993,7 +2993,7 @@ mod tests {
     #[test]
     fn list_paints_theme_roles_and_marks_active_row() {
         for pal in [
-            crate::theme::Theme::NICOTINE.panel,
+            crate::theme::Theme::DOPAMISK.panel,
             crate::theme::Theme::NORD_DARK.panel,
         ] {
             let rows = 3;
@@ -3287,7 +3287,7 @@ mod tests {
             live,
             font,
             PreviewTheme::from_config(std::env::var("DOPAMISK_TEST_THEME").ok().as_deref(), None),
-            crate::theme::Theme::NICOTINE.panel,
+            crate::theme::Theme::DOPAMISK.panel,
         )
         .expect("bind Wayland globals");
         let qh = queue.handle();
@@ -3409,7 +3409,7 @@ mod tests {
             subpixel: false,
             data: vec![255; 4],
         };
-        let t = crate::theme::Theme::NICOTINE.preview;
+        let t = crate::theme::Theme::DOPAMISK.preview;
         paint_chrome(&mut canvas, w, h, t.inactive, t.text, t.background, &text);
         let top = (TITLE_STRIP_HEIGHT as usize - 2) / 2;
         let off = (top * w + TITLE_TEXT_LEFT_PAD as usize) * 4;

@@ -21,7 +21,7 @@ pub enum DisplayMode {
     /// One DWM thumbnail window per EVE client (default).
     Previews,
     /// A single always-on-top window listing each character name. Active
-    /// character shown in Nicotine red with a 🚬 marker.
+    /// character shown in Dopamisk red with a 🚬 marker.
     List,
 }
 
@@ -65,7 +65,7 @@ pub struct LiveSettings {
     /// a restart.
     pub hide_active_preview: bool,
     /// When true, previews (and the list) are hidden while neither an
-    /// EVE client nor Nicotine's own panel has focus. Read live.
+    /// EVE client nor Dopamisk's own panel has focus. Read live.
     pub hide_previews_unless_eve_focused: bool,
     /// Monitor (connector name, e.g. "DP-1") previews are placed on;
     /// `None` = auto (each preview follows its EVE client's monitor).
@@ -174,7 +174,7 @@ pub struct Config {
     #[serde(default = "default_hide_active_preview")]
     pub hide_active_preview: bool,
     /// When true, hide the previews (and the list) while another app has
-    /// focus, so they only float over EVE. Nicotine's own panel counts
+    /// focus, so they only float over EVE. Dopamisk's own panel counts
     /// as EVE here, so preview settings can still be tuned.
     #[serde(default)]
     pub hide_previews_unless_eve_focused: bool,
@@ -197,7 +197,7 @@ pub struct Config {
     pub toggle_previews_modifier: Option<u16>,
     /// Optional global hotkey that pauses and resumes both threat
     /// watchers (Local and the grid scan) at once. The pause isn't
-    /// saved: Nicotine starts watching.
+    /// saved: Dopamisk starts watching.
     #[serde(default)]
     pub toggle_threats_key: Option<u16>,
     /// Optional modifier for `toggle_threats_key`.
@@ -214,7 +214,7 @@ pub struct Config {
     /// reports (no stable ordering).
     #[serde(default)]
     pub characters: Vec<String>,
-    /// Which on-screen representation of running clients Nicotine shows.
+    /// Which on-screen representation of running clients Dopamisk shows.
     #[serde(default = "default_display_mode")]
     pub display_mode: DisplayMode,
     /// When true, drag is disabled on preview windows and the client
@@ -222,7 +222,7 @@ pub struct Config {
     #[serde(default)]
     pub positions_locked: bool,
     /// Map of character name → hotkey for jump-to-character. When the
-    /// configured key (plus optional modifier) fires, Nicotine activates
+    /// configured key (plus optional modifier) fires, Dopamisk activates
     /// that EVE client directly — independent of the forward/backward
     /// cycle. Keyed by name so bindings follow reorders and renames
     /// without reassigning keys.
@@ -250,7 +250,7 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview_font_antialias: Option<String>,
     /// App colour theme for the config panel and the (Linux, Wayland)
-    /// preview chrome: "nicotine" (default), "nord" / "nord-dark", or
+    /// preview chrome: "dopamisk" (default), "nord" / "nord-dark", or
     /// "nord-light". `preview_theme` is accepted as an older name.
     #[serde(
         default,
@@ -266,7 +266,7 @@ pub struct Config {
     /// follows it if the client moves. Linux Wayland previews only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview_output: Option<String>,
-    /// Keep Nicotine running with a tray icon when the panel window is
+    /// Keep Dopamisk running with a tray icon when the panel window is
     /// closed, instead of quitting. Needs a system tray (on Linux, a
     /// StatusNotifierItem host); without one, closing quits as before.
     #[serde(default)]
@@ -397,7 +397,7 @@ impl ScanSettings {
 /// `[sync]` table: what the Sync tab copies from the main.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncSettings {
-    /// Sync automatically once every client has closed after Nicotine's
+    /// Sync automatically once every client has closed after Dopamisk's
     /// "Stop EVE clients" (tray menu or Sync tab).
     #[serde(default)]
     pub after_stop: bool,
@@ -475,7 +475,7 @@ fn default_enable_mouse() -> bool {
 }
 
 // Off by default on Windows — most users remap side buttons at the
-// driver level (Logi Options+, etc.) and use Nicotine's keyboard
+// driver level (Logi Options+, etc.) and use Dopamisk's keyboard
 // hotkeys instead. When the native hook is on, it intercepts XBUTTON1/2
 // from games and browsers (back/forward) which surprises users who
 // didn't ask for cycling there.

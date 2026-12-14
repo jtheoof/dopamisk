@@ -71,7 +71,7 @@ impl Accounts {
         }
         let body = toml::to_string_pretty(self).map_err(|e| e.to_string())?;
         let text = format!(
-            "# EVE accounts and their characters, for Nicotine's settings sync.\n\
+            "# EVE accounts and their characters, for Dopamisk's settings sync.\n\
              # id: the number in core_user_<id>.dat. profile: the launcher settings\n\
              # profile the account runs with (its settings_<profile> folder); Default\n\
              # when absent.\n\n{body}"

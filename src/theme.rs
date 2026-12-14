@@ -4,7 +4,7 @@
 //! Configured in config.toml:
 //!
 //! ```toml
-//! theme = "nord"                  # nicotine (default) | nord | nord-dark | nord-light
+//! theme = "nord"                  # dopamisk (default) | nord | nord-dark | nord-light
 //!
 //! [preview_colors]                # optional preview-chrome overrides
 //! active = "#88C0D0"
@@ -81,31 +81,31 @@ mod nord {
     pub const NORD14: Rgb = (0xa3, 0xbe, 0x8c);
 }
 
-const NICOTINE_RED: Rgb = (196, 30, 58);
-const NICOTINE_CREAM: Rgb = (252, 250, 242);
-const NICOTINE_BLACK: Rgb = (30, 30, 30);
-const NICOTINE_GOLD: Rgb = (180, 155, 105);
-const NICOTINE_GREEN: Rgb = (60, 140, 70);
+const DOPAMISK_RED: Rgb = (196, 30, 58);
+const DOPAMISK_CREAM: Rgb = (252, 250, 242);
+const DOPAMISK_BLACK: Rgb = (30, 30, 30);
+const DOPAMISK_GOLD: Rgb = (180, 155, 105);
+const DOPAMISK_GREEN: Rgb = (60, 140, 70);
 
 impl Theme {
-    /// The original Nicotine look.
-    pub const NICOTINE: Self = Self {
+    /// The original Dopamisk look.
+    pub const DOPAMISK: Self = Self {
         preview: PreviewTheme {
-            active: NICOTINE_RED,
-            active_text: NICOTINE_CREAM,
-            inactive: NICOTINE_BLACK,
-            text: NICOTINE_CREAM,
+            active: DOPAMISK_RED,
+            active_text: DOPAMISK_CREAM,
+            inactive: DOPAMISK_BLACK,
+            text: DOPAMISK_CREAM,
             background: (0, 0, 0),
         },
         panel: PanelPalette {
-            background: NICOTINE_CREAM,
+            background: DOPAMISK_CREAM,
             surface: (255, 255, 255),
-            text: NICOTINE_BLACK,
-            accent: NICOTINE_RED,
-            on_accent: NICOTINE_CREAM,
-            subtle: NICOTINE_GOLD,
-            success: NICOTINE_GREEN,
-            danger: NICOTINE_RED,
+            text: DOPAMISK_BLACK,
+            accent: DOPAMISK_RED,
+            on_accent: DOPAMISK_CREAM,
+            subtle: DOPAMISK_GOLD,
+            success: DOPAMISK_GREEN,
+            danger: DOPAMISK_RED,
         },
     };
 
@@ -153,23 +153,24 @@ impl Theme {
 
     pub fn preset(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
-            "nicotine" | "default" => Some(Self::NICOTINE),
+            // "nicotine" is the name from before the rename.
+            "dopamisk" | "nicotine" | "default" => Some(Self::DOPAMISK),
             "nord" | "nord-dark" | "nord_dark" => Some(Self::NORD_DARK),
             "nord-light" | "nord_light" => Some(Self::NORD_LIGHT),
             _ => None,
         }
     }
 
-    /// The configured theme (default `nicotine`); unknown names are
+    /// The configured theme (default `dopamisk`); unknown names are
     /// reported and fall back to the default.
     pub fn named(name: Option<&str>) -> Self {
         match name {
-            None => Self::NICOTINE,
+            None => Self::DOPAMISK,
             Some(n) => Self::preset(n).unwrap_or_else(|| {
                 eprintln!(
-                    "Unknown theme '{n}' (expected nicotine, nord, nord-dark or nord-light); using nicotine"
+                    "Unknown theme '{n}' (expected dopamisk, nord, nord-dark or nord-light); using dopamisk"
                 );
-                Self::NICOTINE
+                Self::DOPAMISK
             }),
         }
     }
@@ -250,7 +251,8 @@ mod tests {
 
     #[test]
     fn presets_by_name() {
-        assert_eq!(Theme::preset("nicotine"), Some(Theme::NICOTINE));
+        assert_eq!(Theme::preset("dopamisk"), Some(Theme::DOPAMISK));
+        assert_eq!(Theme::preset("nicotine"), Some(Theme::DOPAMISK));
         assert_eq!(Theme::preset("Nord"), Some(Theme::NORD_DARK));
         assert_eq!(Theme::preset("nord-dark"), Some(Theme::NORD_DARK));
         assert_eq!(Theme::preset("nord-light"), Some(Theme::NORD_LIGHT));
@@ -275,20 +277,20 @@ mod tests {
     }
 
     #[test]
-    fn nicotine_panel_matches_original_brand_colours() {
-        let p = Theme::NICOTINE.panel;
+    fn dopamisk_panel_matches_original_brand_colours() {
+        let p = Theme::DOPAMISK.panel;
         assert_eq!(p.accent, (196, 30, 58));
         assert_eq!(p.background, (252, 250, 242));
         assert_eq!(p.subtle, (180, 155, 105));
     }
 
     #[test]
-    fn default_and_unknown_fall_back_to_nicotine() {
-        assert_eq!(Theme::named(None), Theme::NICOTINE);
-        assert_eq!(Theme::named(Some("nope")), Theme::NICOTINE);
+    fn default_and_unknown_fall_back_to_dopamisk() {
+        assert_eq!(Theme::named(None), Theme::DOPAMISK);
+        assert_eq!(Theme::named(Some("nope")), Theme::DOPAMISK);
         assert_eq!(
             PreviewTheme::from_config(None, None),
-            Theme::NICOTINE.preview
+            Theme::DOPAMISK.preview
         );
     }
 

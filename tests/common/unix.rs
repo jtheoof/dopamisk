@@ -1,8 +1,8 @@
 //! Linux-specific fake-EVE harness. Creates real X11 top-level
-//! windows whose titles match Nicotine's filter and whose
+//! windows whose titles match Dopamisk's filter and whose
 //! `_NET_WM_PID` points at forked children that have
 //! `prctl(PR_SET_NAME, "exefile.exe")`'d themselves. This is enough
-//! state to exercise the full enumeration + filtering path (Nicotine's
+//! state to exercise the full enumeration + filtering path (Dopamisk's
 //! `get_eve_windows`, `pid_is_eve_client`) without launching the
 //! actual game.
 //!
@@ -228,8 +228,8 @@ fn spawn_fake_eve_process() -> anyhow::Result<u32> {
 }
 
 /// Activate one of the harness's fake EVE windows directly via X11,
-/// bypassing nicotine. Used as the "set known starting point" step
-/// before testing what `nicotine forward` does to focus. Returns
+/// bypassing dopamisk. Used as the "set known starting point" step
+/// before testing what `dopamisk forward` does to focus. Returns
 /// only after the WM has actually applied the change (polled with a
 /// short timeout) so subsequent cycle commands see a deterministic
 /// initial state.

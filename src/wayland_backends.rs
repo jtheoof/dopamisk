@@ -782,7 +782,7 @@ fn replacement_signature(hypr_dir: &Path, current: Option<&str>) -> Option<Strin
 
 /// Point HYPRLAND_INSTANCE_SIGNATURE at a live Hyprland when the
 /// inherited one is stale, e.g. a terminal or multiplexer pane that
-/// outlived the session it was started in. Every hyprctl Nicotine spawns
+/// outlived the session it was started in. Every hyprctl Dopamisk spawns
 /// inherits the fix. Must run before other threads start, since it sets
 /// a process environment variable.
 fn use_live_hyprland_instance() {

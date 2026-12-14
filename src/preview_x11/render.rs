@@ -51,9 +51,9 @@ pub(super) fn jetbrains_mono() -> &'static FontRef<'static> {
     })
 }
 
-/// Marlboro display font for the list-view title strip ("Nicotine"
+/// Marlboro display font for the list-view title strip ("Dopamisk"
 /// header). Same font the (now-removed) egui overlay used and the
-/// Windows config panel uses, so all three Nicotine surfaces share a
+/// Windows config panel uses, so all three Dopamisk surfaces share a
 /// logo treatment.
 pub(super) fn marlboro() -> &'static FontRef<'static> {
     static FONT: OnceLock<FontRef<'static>> = OnceLock::new();

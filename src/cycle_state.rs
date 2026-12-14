@@ -2,7 +2,7 @@ use crate::window_manager::{EveWindow, WindowManager};
 use anyhow::Result;
 use std::time::{Duration, Instant};
 
-/// After Nicotine itself drives a focus change via `activate_window`, the
+/// After Dopamisk itself drives a focus change via `activate_window`, the
 /// compositor commits that focus asynchronously and only then updates
 /// `_NET_ACTIVE_WINDOW`. For this long we treat our own `current_index` as
 /// the source of truth and skip `sync_with_active`, so a fast burst of
@@ -41,7 +41,7 @@ impl CycleState {
 
     /// Live view of the configured cycle order. The Daemon used to
     /// cache its own copy here, but the hot-reload thread only updated
-    /// the copy on CycleState, not the Daemon's — `nicotine N` ended
+    /// the copy on CycleState, not the Daemon's — `dopamisk N` ended
     /// up using a snapshot from daemon startup instead of the latest
     /// panel-edited list. Callers should read this each time they
     /// need the order, never cache it for longer than a single
@@ -686,7 +686,7 @@ mod tests {
         // Regression guard for the daemon-side cycle-order staleness
         // bug. Daemon used to hold its own snapshot of the order and
         // pass it to switch_to; the hot-reload thread only refreshed
-        // the copy on CycleState, so `nicotine N` used the stale
+        // the copy on CycleState, so `dopamisk N` used the stale
         // snapshot from daemon startup. The fix routes the daemon's
         // Switch handler through this getter — so we need to know
         // that the getter sees every update.

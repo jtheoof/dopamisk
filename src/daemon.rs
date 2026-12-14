@@ -123,7 +123,7 @@ impl Daemon {
 
     pub fn run(&mut self) -> Result<()> {
         let listener = ipc::bind_listener()?;
-        println!("Nicotine daemon listening for IPC commands");
+        println!("Dopamisk daemon listening for IPC commands");
 
         // Spawn platform-specific input listeners.
         self.spawn_input_listeners();
@@ -424,7 +424,7 @@ impl Daemon {
                 }
                 Command::Stack => {
                     // Re-center every EVE client to the configured stack
-                    // geometry. Mirror of the CLI `nicotine stack` path —
+                    // geometry. Mirror of the CLI `dopamisk stack` path —
                     // same wm.stack_windows call, just driven by IPC so
                     // the config panel can fire it without spawning a
                     // new process.

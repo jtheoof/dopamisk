@@ -195,12 +195,12 @@ impl FocusGate {
     }
 }
 
-/// Title of Nicotine's own settings panel window.
-pub const PANEL_TITLE: &str = "Nicotine";
+/// Title of Dopamisk's own settings panel window.
+pub const PANEL_TITLE: &str = "Dopamisk";
 
 /// Whether a focused window with this title keeps the previews up under
 /// "hide previews if no EVE client is focused": an EVE client, or
-/// Nicotine's own panel, so preview settings can be tuned while it has
+/// Dopamisk's own panel, so preview settings can be tuned while it has
 /// focus. `None` (nothing focused) doesn't. Windows asks the window's
 /// process instead.
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -258,7 +258,7 @@ mod tests {
     fn eve_clients_and_the_panel_keep_previews_up() {
         assert!(focus_keeps_previews(Some("EVE - Ryncke")));
         assert!(focus_keeps_previews(Some(PANEL_TITLE)));
-        assert!(!focus_keeps_previews(Some("Nicotine — Mozilla Firefox")));
+        assert!(!focus_keeps_previews(Some("Dopamisk — Mozilla Firefox")));
         assert!(!focus_keeps_previews(Some("EVE")));
         assert!(!focus_keeps_previews(Some("alacritty")));
         assert!(!focus_keeps_previews(None));

@@ -1,6 +1,6 @@
 //! Requests to the config panel from outside its iced runtime: the tray
 //! icon's menu (on the tray's own thread) and the daemon's `show` IPC
-//! command (sent when Nicotine is launched again while running).
+//! command (sent when Dopamisk is launched again while running).
 //!
 //! The panel installs the channel when it starts and drains it through an
 //! iced subscription, so requests run through its normal update logic
@@ -16,7 +16,7 @@ pub enum UiRequest {
     Open,
     /// Flip preview-window visibility.
     TogglePreviews,
-    /// Quit Nicotine.
+    /// Quit Dopamisk.
     Quit,
     /// "Stop EVE clients" was sent from the tray: the Sync tab may sync
     /// once they have all closed. (Only the Linux tray has that entry.)

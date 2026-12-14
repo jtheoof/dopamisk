@@ -1,7 +1,7 @@
 //! Byte-for-byte parity with the Python `eve-settings-merge` this was
 //! ported from, on real settings files. Ignored by default (it needs the
 //! script and real files, which are never committed). The script left
-//! the dotfiles once Nicotine replaced it; take it from their history,
+//! the dotfiles once Dopamisk replaced it; take it from their history,
 //! then run with:
 //!
 //! ```sh
@@ -90,7 +90,7 @@ fn parity_with_python() {
                 }
                 let _ = std::fs::remove_file(&out);
                 let (ok, stdout) = python(&script, &[src, tgt, &out]);
-                // Nicotine keeps more than the script: compare the script's part.
+                // Dopamisk keeps more than the script: compare the script's part.
                 let rust = merge::merge_keeping(
                     &src_data,
                     &std::fs::read(tgt).unwrap(),

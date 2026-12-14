@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-/// Resolve the directory where Nicotine writes its lock file. Integration
+/// Resolve the directory where Dopamisk writes its lock file. Integration
 /// tests set `DOPAMISK_RUNTIME_DIR` to a private tmp directory so the lock
 /// file doesn't collide with a real running daemon's. In production:
 /// - Linux: `/tmp` (matches the historical hardcoded paths).
@@ -30,7 +30,7 @@ pub fn lock_file_path() -> PathBuf {
     runtime_path("dopamisk-cycle.lock")
 }
 
-/// Where `nicotine start` writes the daemonized process's stdout/stderr:
+/// Where `dopamisk start` writes the daemonized process's stdout/stderr:
 /// `$XDG_STATE_HOME/dopamisk` (default `~/.local/state/dopamisk`). Kept out
 /// of `/tmp`, which is often a size-limited tmpfs where a runaway log
 /// starves every other program writing temp files.

@@ -132,7 +132,7 @@ fn run_worker(
 /// so it's pure latency on a fast burst. Direct switches always sync.
 ///
 /// With `eve_focus_only`, the action is dropped unless the focused
-/// window is an EVE client. Inside the grace window it is: Nicotine just
+/// window is an EVE client. Inside the grace window it is: Dopamisk just
 /// focused one itself.
 pub fn run_action(
     wm: &dyn WindowManager,
@@ -294,7 +294,7 @@ mod tests {
         let wm = focused(Some(2));
         run_action(&wm, &state, None, &FORWARD, true).unwrap();
         assert_eq!(*wm.activated.lock().unwrap(), vec![3]);
-        // Right after Nicotine's own activation, focus is trusted to be
+        // Right after Dopamisk's own activation, focus is trusted to be
         // EVE even if the compositor still reports the old window.
         let lagging = focused(Some(9));
         run_action(&lagging, &state, None, &FORWARD, true).unwrap();

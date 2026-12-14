@@ -54,7 +54,7 @@ pub enum SyncMsg {
     Undo,
     ClientsPoll,
     StopClients,
-    /// Nicotine asked every client to close (tray menu or this tab).
+    /// Dopamisk asked every client to close (tray menu or this tab).
     ClientsStopping,
     AfterStopToggled(bool),
     GfxFrom(String),
@@ -85,7 +85,7 @@ pub enum DetectState {
     Failed(String),
 }
 
-/// Sync after Nicotine's "Stop EVE clients".
+/// Sync after Dopamisk's "Stop EVE clients".
 pub enum AutoSync {
     Idle,
     /// Clients asked to close at this instant; waiting for them all.
@@ -539,7 +539,7 @@ fn finish_after_stop(s: &mut SyncTab, result: Result<String, String>) {
         Ok(_) => "EVE settings have been synced.".to_string(),
         Err(e) => format!("EVE settings were not synced: {e}"),
     };
-    crate::notify::send("Nicotine", &body, crate::notify::Urgency::Normal);
+    crate::notify::send("Dopamisk", &body, crate::notify::Urgency::Normal);
     s.result = Some(
         result
             .map(|m| format!("Sync after stop: {m}"))

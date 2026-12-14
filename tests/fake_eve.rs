@@ -1,4 +1,4 @@
-//! Integration tests: drive a built `Nicotine` binary against a
+//! Integration tests: drive a built `Dopamisk` binary against a
 //! fixture of fake EVE clients (real X11 windows + real processes).
 //!
 //! Marked `#[ignore]` so `cargo test` doesn't break on machines or CI
@@ -10,22 +10,22 @@
 //!
 //!     cargo test --test fake_eve -- --ignored cycle_forward
 //!
-//! Each daemon-driven test spawns its own `Nicotine daemon` against
+//! Each daemon-driven test spawns its own `Dopamisk daemon` against
 //! an isolated socket + runtime dir + config dir, so multiple tests
 //! can run in parallel and the user's real running daemon is never
 //! disturbed.
 //!
 //! Cross-platform: the harness module (`common`) re-exports
 //! `FakeEveHarness` from its `unix` or `windows` submodule depending
-//! on the target. Test bodies assert via `nicotine list` /
-//! `nicotine active` stdout, which is identical across platforms.
+//! on the target. Test bodies assert via `dopamisk list` /
+//! `dopamisk active` stdout, which is identical across platforms.
 
 mod common;
 
 #[cfg(unix)]
 use common::VirtualInput;
 use common::{
-    activate_window_directly, nicotine_binary, skip_if_no_display, window_root_geometry,
+    activate_window_directly, dopamisk_binary, skip_if_no_display, window_root_geometry,
     FakeEveHarness, TestDaemon,
 };
 #[cfg(unix)]
@@ -40,7 +40,7 @@ fn list_command_output(binary: &std::path::Path) -> String {
         .unwrap_or_else(|e| panic!("failed to spawn {}: {}", binary.display(), e));
     assert!(
         out.status.success(),
-        "nicotine list exited {}: stderr={:?}",
+        "dopamisk list exited {}: stderr={:?}",
         out.status,
         String::from_utf8_lossy(&out.stderr)
     );
@@ -55,7 +55,7 @@ fn names_from_list_output(stdout: &str) -> HashSet<String> {
         .collect()
 }
 
-/// Ordered list of EVE client names as `nicotine list` reports them.
+/// Ordered list of EVE client names as `dopamisk list` reports them.
 /// Same enumeration the daemon will use on its NEXT tick to drive
 /// cycle / switch. The order is platform-dependent: Linux X11
 /// `_NET_CLIENT_LIST` is map-time-stable (doesn't shift when a
@@ -65,7 +65,7 @@ fn names_from_list_output(stdout: &str) -> HashSet<String> {
 /// activation so assertions match what the daemon actually sees.
 fn daemon_list_order(daemon: &TestDaemon) -> Vec<String> {
     daemon
-        .nicotine_stdout(&["list"])
+        .dopamisk_stdout(&["list"])
         .lines()
         .filter_map(|line| line.split('\t').nth(1).map(String::from))
         .collect()
@@ -81,13 +81,13 @@ fn list_enumerates_fake_eve_clients() {
     let _harness =
         FakeEveHarness::new(&["Alpha", "Beta", "Gamma"]).expect("set up fake EVE harness");
 
-    let stdout = list_command_output(&nicotine_binary());
+    let stdout = list_command_output(&dopamisk_binary());
     let names = names_from_list_output(&stdout);
 
     for expected in ["Alpha", "Beta", "Gamma"] {
         assert!(
             names.contains(expected),
-            "{expected} missing from nicotine list output:\n{stdout}"
+            "{expected} missing from dopamisk list output:\n{stdout}"
         );
     }
 }
@@ -109,7 +109,7 @@ fn list_rejects_eve_titled_non_eve_processes() {
         .add_lookalike("Lookalike Browser Tab")
         .expect("add lookalike window");
 
-    let stdout = list_command_output(&nicotine_binary());
+    let stdout = list_command_output(&dopamisk_binary());
     let names = names_from_list_output(&stdout);
 
     assert!(
@@ -277,7 +277,7 @@ fn daemon_picks_up_newly_spawned_eve_window() {
     let mut harness = FakeEveHarness::new(&["Alpha", "Beta"]).expect("initial harness");
     let daemon = TestDaemon::spawn().expect("spawn test daemon");
 
-    let before = daemon.nicotine_stdout(&["list"]);
+    let before = daemon.dopamisk_stdout(&["list"]);
     let before_names = names_from_list_output(&before);
     assert!(
         before_names.contains("Alpha") && before_names.contains("Beta"),
@@ -301,7 +301,7 @@ fn daemon_picks_up_newly_spawned_eve_window() {
     daemon.wait_for_enum_tick();
     daemon.wait_for_enum_tick();
 
-    let after = daemon.nicotine_stdout(&["list"]);
+    let after = daemon.dopamisk_stdout(&["list"]);
     let after_names = names_from_list_output(&after);
     assert!(
         after_names.contains("Gamma"),
@@ -331,7 +331,7 @@ fn list_handles_title_edge_cases() {
     ];
     let _harness = FakeEveHarness::new(names).expect("set up harness");
 
-    let stdout = list_command_output(&nicotine_binary());
+    let stdout = list_command_output(&dopamisk_binary());
     let observed = names_from_list_output(&stdout);
 
     for &expected in names {
@@ -357,7 +357,7 @@ fn stack_command_centers_all_eve_windows_at_same_geometry() {
         return;
     }
 
-    // `nicotine stack` should move every EVE client to the same x/y
+    // `dopamisk stack` should move every EVE client to the same x/y
     // and resize them to a uniform width/height (configured via
     // display_width / eve_width / panel_height). Tests that the
     // stack_windows trait impl actually issues move/resize for each
@@ -497,7 +497,7 @@ fn switch_n_out_of_range_is_a_no_op_not_a_crash() {
     let harness = FakeEveHarness::new(&["Alpha", "Beta", "Gamma"]).expect("harness");
     let daemon = TestDaemon::spawn().expect("daemon");
 
-    let order_stdout = daemon.nicotine_stdout(&["list"]);
+    let order_stdout = daemon.dopamisk_stdout(&["list"]);
     let ordered_names: Vec<String> = order_stdout
         .lines()
         .filter_map(|line| line.split('\t').nth(1).map(String::from))
@@ -519,7 +519,7 @@ fn switch_n_out_of_range_is_a_no_op_not_a_crash() {
     std::thread::sleep(std::time::Duration::from_millis(200));
 
     // Daemon still responding (no crash).
-    let after_list = daemon.nicotine_stdout(&["list"]);
+    let after_list = daemon.dopamisk_stdout(&["list"]);
     let after_names = names_from_list_output(&after_list);
     assert_eq!(
         after_names.len(),
@@ -1179,7 +1179,7 @@ fn single_eve_cycle_is_a_no_op() {
     std::thread::sleep(std::time::Duration::from_millis(200));
 
     // Daemon still responsive.
-    let after_list = daemon.nicotine_stdout(&["list"]);
+    let after_list = daemon.dopamisk_stdout(&["list"]);
     let after_names = names_from_list_output(&after_list);
     assert!(
         after_names.contains("Solo"),
@@ -1201,7 +1201,7 @@ fn show_on_headless_daemon_reports_no_panel() {
         return;
     }
 
-    // A relaunched `nicotine start` sends "show" and only exits if a
+    // A relaunched `dopamisk start` sends "show" and only exits if a
     // running panel took it. A headless daemon has no panel, so it must
     // answer "no-panel" (and the launcher then opens its own panel).
     let _harness = FakeEveHarness::new(&["Solo"]).expect("harness");
@@ -1211,7 +1211,7 @@ fn show_on_headless_daemon_reports_no_panel() {
     assert_eq!(reply, "no-panel");
 
     // Daemon still responsive afterwards.
-    let after_list = daemon.nicotine_stdout(&["list"]);
+    let after_list = daemon.dopamisk_stdout(&["list"]);
     assert!(
         names_from_list_output(&after_list).contains("Solo"),
         "daemon should still see Solo after a show request:\n{after_list}"

@@ -1,6 +1,6 @@
 //! Test helper: a Windows GUI process that, when invoked under the
 //! filename `exefile.exe`, looks identical to a real EVE Online client
-//! to Nicotine's enumeration + filter pipeline. The test harness
+//! to Dopamisk's enumeration + filter pipeline. The test harness
 //! copies this binary into a temp dir as `exefile.exe`, then spawns
 //! N instances with a `--title-suffix <name>` arg; each instance
 //! creates a top-level window titled `EVE - <name>` and pumps
@@ -11,7 +11,7 @@
 //! `exit(0)` — the Linux fake-EVE harness uses fork+prctl directly,
 //! it doesn't need this stub.
 //!
-//! Not bundled in releases: `release.yml` copies the `Nicotine`
+//! Not bundled in releases: `release.yml` copies the `Dopamisk`
 //! binary specifically, so this helper never ships to end users.
 
 fn main() {
@@ -59,7 +59,7 @@ mod windows_main {
             .unwrap_or_else(|| "Unknown".to_string());
         let title = format!("EVE - {}", suffix);
         let title_w = wide(&title);
-        let class_w = wide("NicotineFakeEveStub");
+        let class_w = wide("DopamiskFakeEveStub");
 
         unsafe {
             let hinstance_mod = GetModuleHandleW(None).expect("GetModuleHandleW");

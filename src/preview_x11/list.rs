@@ -22,10 +22,10 @@ use x11rb::COPY_DEPTH_FROM_PARENT;
 
 use super::render::{create_text_pixmap, jetbrains_mono, marlboro, xcolor};
 use super::{
-    list_window_height, DragState, MutexExt as _, PreviewManager, LIST_BORDER, LIST_ROW_FONT_PX,
-    LIST_ROW_HEIGHT, LIST_ROW_LEFT_PAD, LIST_ROW_RIGHT_PAD, LIST_ROW_TOP_PAD, LIST_TEXT_BLACK,
-    LIST_TITLE_FONT_PX, LIST_TITLE_STRIP_HEIGHT, LIST_WIDTH, NICOTINE_CREAM, NICOTINE_GOLD,
-    NICOTINE_RED,
+    list_window_height, DragState, MutexExt as _, PreviewManager, DOPAMISK_CREAM, DOPAMISK_GOLD,
+    DOPAMISK_RED, LIST_BORDER, LIST_ROW_FONT_PX, LIST_ROW_HEIGHT, LIST_ROW_LEFT_PAD,
+    LIST_ROW_RIGHT_PAD, LIST_ROW_TOP_PAD, LIST_TEXT_BLACK, LIST_TITLE_FONT_PX,
+    LIST_TITLE_STRIP_HEIGHT, LIST_WIDTH,
 };
 
 /// Owned per-row text resources for the list-view window. Active and
@@ -96,7 +96,7 @@ impl PreviewManager {
     }
 
     /// Build the list window: solid cream body, red title strip with
-    /// "Nicotine" in Marlboro, one row per character. Position pulled
+    /// "Dopamisk" in Marlboro, one row per character. Position pulled
     /// from `preview_positions.toml`'s `list_position` (cross-shared
     /// with the Windows manager) or defaults if missing.
     pub(super) fn create_list_window(&mut self) -> Result<()> {
@@ -163,7 +163,7 @@ impl PreviewManager {
         )?;
         let wm_name_atom: u32 = AtomEnum::WM_NAME.into();
         let string_atom: u32 = AtomEnum::STRING.into();
-        let title = b"Nicotine";
+        let title = b"Dopamisk";
         conn.change_property8(
             PropMode::REPLACE,
             our_window,
@@ -182,12 +182,12 @@ impl PreviewManager {
         conn.map_window(our_window)?;
         conn.sync()?;
 
-        // Pre-rasterize the "Nicotine" header (Marlboro, cream).
+        // Pre-rasterize the "Dopamisk" header (Marlboro, cream).
         let (title_pixmap, title_picture, title_text_w, title_text_h) = create_text_pixmap(
             conn,
             our_window,
-            "Nicotine",
-            NICOTINE_CREAM,
+            "Dopamisk",
+            DOPAMISK_CREAM,
             marlboro(),
             LIST_TITLE_FONT_PX,
             self.argb32_format,
@@ -269,7 +269,7 @@ impl PreviewManager {
                 &self.conn,
                 parent,
                 &active_text,
-                NICOTINE_RED,
+                DOPAMISK_RED,
                 jetbrains_mono(),
                 LIST_ROW_FONT_PX,
                 self.argb32_format,
@@ -319,7 +319,7 @@ impl PreviewManager {
     }
 
     /// Paint the list window: gold perimeter border, cream body, red
-    /// title strip with the "Nicotine" header centered, one row per
+    /// title strip with the "Dopamisk" header centered, one row per
     /// character with the active row in red. Cheap (a handful of
     /// XRender calls); called from reconcile_list every 100ms and from
     /// update_active on focus changes for instant highlight switching.
@@ -329,9 +329,9 @@ impl PreviewManager {
         };
         let conn = &self.conn;
 
-        let cream = xcolor(NICOTINE_CREAM, 0xffff);
-        let red = xcolor(NICOTINE_RED, 0xffff);
-        let gold = xcolor(NICOTINE_GOLD, 0xffff);
+        let cream = xcolor(DOPAMISK_CREAM, 0xffff);
+        let red = xcolor(DOPAMISK_RED, 0xffff);
+        let gold = xcolor(DOPAMISK_GOLD, 0xffff);
 
         // Gold full-window fill provides the outer border in a single
         // call — cream + red rects below cover everything except the
@@ -360,7 +360,7 @@ impl PreviewManager {
         };
         conn.render_fill_rectangles(PictOp::SRC, list.dst_picture, red, &[strip])?;
 
-        // Center "Nicotine" in the strip. Marlboro's glyph box has more
+        // Center "Dopamisk" in the strip. Marlboro's glyph box has more
         // descent than ascent so geometric center reads as "logo too
         // high" — bump it down a few pixels to match the visual
         // center, same offset the Windows config panel header uses.
