@@ -1,5 +1,5 @@
 {
-  description = "Nicotine — high-performance EVE Online multiboxing tool";
+  description = "Dopamisk: a free EVE Online companion";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
@@ -41,7 +41,7 @@
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
 
           shellHook = ''
-            echo "nicotine dev shell — rustc $(rustc --version | cut -d' ' -f2), wmctrl on PATH"
+            echo "dopamisk dev shell — rustc $(rustc --version | cut -d' ' -f2), wmctrl on PATH"
           '';
         };
       });

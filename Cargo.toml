@@ -1,22 +1,18 @@
 [package]
-name = "nicotine"
+name = "dopamisk"
 version = "0.6.0"
 edition = "2021"
-description = "High-performance EVE Online multiboxing tool (Linux X11/Wayland and Windows)"
+description = "EVE Online companion for skills, industry, market and multiboxing (Linux X11/Wayland and Windows)"
 license = "MIT"
-repository = "https://github.com/isomerc/nicotine"
+repository = "https://github.com/jtheoof/dopamisk"
 
-# Binary name is capitalized so Windows users see `Nicotine.exe` in
-# Explorer (standard convention for user-facing apps like Discord.exe,
-# Chrome.exe). On Linux `install-local.sh` drops a lowercase `nicotine`
-# symlink next to it so shell commands stay lowercase.
 [[bin]]
-name = "Nicotine"
+name = "dopamisk"
 path = "src/main.rs"
 
 # Test-only helper used by the Windows fake-EVE harness. Builds on
 # every cargo build but isn't bundled in releases — release.yml
-# copies the `Nicotine` binary specifically. On non-Windows it's a
+# copies the `dopamisk` binary specifically. On non-Windows it's a
 # no-op stub that just exits, so cross-compile and Linux CI don't
 # break from its presence.
 [[bin]]
@@ -78,7 +74,7 @@ nix = { version = "0.29", features = ["fs", "poll", "process", "signal"] }
 evdev = "0.13"
 # Narrow Wayland-client dep for xdg-activation tokens only. The protocol
 # is how a client hands the Wayland compositor authority to focus another
-# surface — needed to make `nicotine cycle` actually deliver subsequent
+# surface — needed to make `dopamisk cycle` actually deliver subsequent
 # clicks to the newly-active EVE client on KWin Wayland, where X11
 # _NET_ACTIVE_WINDOW alone doesn't propagate to Wayland surface focus.
 # Pure-Rust impl via wayland-backend.

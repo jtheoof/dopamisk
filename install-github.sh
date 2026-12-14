@@ -1,14 +1,14 @@
 #!/bin/bash
-# Nicotine - One-line installer
-# Usage: curl -sSL https://raw.githubusercontent.com/isomerc/nicotine/main/install-github.sh | bash
+# Dopamisk - One-line installer
+# Usage: curl -sSL https://raw.githubusercontent.com/jtheoof/dopamisk/master/install-github.sh | bash
 
 set -e
 
-REPO="isomerc/nicotine"
+REPO="jtheoof/dopamisk"
 INSTALL_DIR="$HOME/.local/bin"
-BINARY_NAME="nicotine"
+BINARY_NAME="dopamisk"
 
-echo "=== Nicotine Installer ==="
+echo "=== Dopamisk Installer ==="
 echo
 
 # Detect architecture
@@ -28,16 +28,16 @@ esac
 
 echo "[1/5] Detecting latest release..."
 RELEASE_INFO=$(curl -sL "https://api.github.com/repos/$REPO/releases/latest")
-BINARY_URL=$(echo "$RELEASE_INFO" | grep "browser_download_url.*nicotine-linux-$ARCH\"" | cut -d '"' -f 4)
+BINARY_URL=$(echo "$RELEASE_INFO" | grep "browser_download_url.*dopamisk-linux-$ARCH\"" | cut -d '"' -f 4)
 ICON_URL=$(echo "$RELEASE_INFO" | grep "browser_download_url.*icon.png\"" | cut -d '"' -f 4)
-DESKTOP_URL=$(echo "$RELEASE_INFO" | grep "browser_download_url.*nicotine.desktop\"" | cut -d '"' -f 4)
+DESKTOP_URL=$(echo "$RELEASE_INFO" | grep "browser_download_url.*dopamisk.desktop\"" | cut -d '"' -f 4)
 
 if [ -z "$BINARY_URL" ]; then
   echo "Error: Could not find release for linux-$ARCH"
   exit 1
 fi
 
-echo "[2/5] Downloading nicotine..."
+echo "[2/5] Downloading dopamisk..."
 mkdir -p "$INSTALL_DIR"
 curl -sL "$BINARY_URL" -o "/tmp/$BINARY_NAME"
 chmod +x "/tmp/$BINARY_NAME"
@@ -47,10 +47,10 @@ echo "[3/5] Installing desktop file and icon..."
 mkdir -p ~/.local/share/applications
 mkdir -p ~/.local/share/icons/hicolor/256x256/apps
 if [ -n "$ICON_URL" ]; then
-  curl -sL "$ICON_URL" -o ~/.local/share/icons/hicolor/256x256/apps/nicotine.png
+  curl -sL "$ICON_URL" -o ~/.local/share/icons/hicolor/256x256/apps/dopamisk.png
 fi
 if [ -n "$DESKTOP_URL" ]; then
-  curl -sL "$DESKTOP_URL" -o ~/.local/share/applications/nicotine.desktop
+  curl -sL "$DESKTOP_URL" -o ~/.local/share/applications/dopamisk.desktop
 fi
 update-desktop-database ~/.local/share/applications 2>/dev/null || true
 gtk-update-icon-cache ~/.local/share/icons/hicolor 2>/dev/null || true
@@ -68,7 +68,7 @@ if [[ ":$PATH:" != *":$INSTALL_DIR:"* ]]; then
   if [ -n "$SHELL_RC" ] && [ -f "$SHELL_RC" ]; then
     if ! grep -q "export PATH.*$INSTALL_DIR" "$SHELL_RC" 2>/dev/null; then
       echo "" >>"$SHELL_RC"
-      echo "# Nicotine" >>"$SHELL_RC"
+      echo "# Dopamisk" >>"$SHELL_RC"
       echo "export PATH=\"\$HOME/.local/bin:\$PATH\"" >>"$SHELL_RC"
       echo "Added to $SHELL_RC"
     fi
@@ -82,8 +82,8 @@ echo
 echo "✓ Installation complete!"
 echo
 echo "Quick start:"
-echo "  nicotine start"
+echo "  dopamisk start"
 echo
-echo "Config will be auto-generated at: ~/.config/nicotine/config.toml"
+echo "Config will be auto-generated at: ~/.config/dopamisk/config.toml"
 echo
 echo "Note: Restart your terminal first if PATH was just updated"

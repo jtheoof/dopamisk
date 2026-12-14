@@ -1,7 +1,7 @@
 // Build script: rasterize assets/icon.png for the system tray icon (all
 // targets), and on Windows generate a multi-size ICO from it and embed it
-// as the executable's icon resource so Explorer shows the Nicotine logo
-// on nicotine.exe.
+// as the executable's icon resource so Explorer shows the Dopamisk logo
+// on dopamisk.exe.
 //
 // We do the PNG→ICO conversion in Rust (image + ico crates) so there's
 // no external image tool required on the host. For the .res compile we
@@ -25,7 +25,7 @@ fn main() {
         return;
     }
 
-    let ico_path = out_dir.join("nicotine.ico");
+    let ico_path = out_dir.join("dopamisk.ico");
     generate_ico(&ico_path);
 
     match compile_res(&out_dir, &ico_path) {
@@ -62,7 +62,7 @@ fn generate_tray_icons(out_dir: &Path) {
     }
 }
 
-/// Generate `nicotine.ico` with standard Windows icon sizes.
+/// Generate `dopamisk.ico` with standard Windows icon sizes.
 fn generate_ico(out: &Path) {
     let png_bytes = include_bytes!("assets/icon.png");
     let img = image::load_from_memory(png_bytes).expect("decode icon.png");
@@ -83,8 +83,8 @@ fn generate_ico(out: &Path) {
 /// Compile a minimal .rc that references the icon into a .res. Returns
 /// the path to the .res so the caller can hand it to the linker.
 fn compile_res(out_dir: &Path, ico_path: &Path) -> Result<PathBuf, String> {
-    let rc_path = out_dir.join("nicotine.rc");
-    let res_path = out_dir.join("nicotine.res");
+    let rc_path = out_dir.join("dopamisk.rc");
+    let res_path = out_dir.join("dopamisk.res");
 
     // Resource compilers are picky about backslashes; escape them.
     let ico_rc_literal = ico_path.to_string_lossy().replace('\\', "\\\\");

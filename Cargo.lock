@@ -982,6 +982,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "dopamisk"
+version = "0.6.0"
+dependencies = [
+ "ab_glyph",
+ "anyhow",
+ "daemonize",
+ "dirs",
+ "evdev",
+ "fd-lock",
+ "gbm",
+ "iced",
+ "ico",
+ "image",
+ "interprocess",
+ "ksni",
+ "nix",
+ "reqwest",
+ "rodio",
+ "serde",
+ "serde_json",
+ "smithay-client-toolkit 0.20.0",
+ "swash",
+ "toml",
+ "tray-icon",
+ "uuid",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
+ "windows 0.59.0",
+ "x11rb",
+]
+
+[[package]]
 name = "downcast-rs"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2671,39 +2704,6 @@ name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
-
-[[package]]
-name = "nicotine"
-version = "0.6.0"
-dependencies = [
- "ab_glyph",
- "anyhow",
- "daemonize",
- "dirs",
- "evdev",
- "fd-lock",
- "gbm",
- "iced",
- "ico",
- "image",
- "interprocess",
- "ksni",
- "nix",
- "reqwest",
- "rodio",
- "serde",
- "serde_json",
- "smithay-client-toolkit 0.20.0",
- "swash",
- "toml",
- "tray-icon",
- "uuid",
- "wayland-client",
- "wayland-protocols",
- "wayland-protocols-wlr",
- "windows 0.59.0",
- "x11rb",
-]
 
 [[package]]
 name = "nix"

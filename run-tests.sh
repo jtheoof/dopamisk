@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Nicotine - Test runner
+# Dopamisk - Test runner
 #
 # Runs unit tests + the integration tests that exercise the daemon
 # end-to-end. The integration tests are marked `#[ignore]` in source
@@ -82,9 +82,9 @@ run_wayland() {
             ;;
     esac
     # The xdg_activation test lives in the bin's #[cfg(test)] module,
-    # so we route through --bin Nicotine specifically; the integration
+    # so we route through --bin dopamisk specifically; the integration
     # tests file (--test fake_eve) doesn't include it.
-    cargo test --bin Nicotine xdg_activation -- --ignored --nocapture
+    cargo test --bin dopamisk xdg_activation -- --ignored --nocapture
 }
 
 case "$MODE" in

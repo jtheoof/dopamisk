@@ -34,7 +34,7 @@ use interprocess::local_socket::{prelude::*, Stream};
 /// never guess the target-dir layout: deriving it from `current_exe()`
 /// broke when Cargo 1.100 moved test binaries out of `target/<profile>/deps`.
 pub fn nicotine_binary() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_Nicotine"))
+    PathBuf::from(env!("CARGO_BIN_EXE_dopamisk"))
 }
 
 /// Path to the built `fake-eve-stub` test helper binary. Only used by

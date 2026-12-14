@@ -3066,7 +3066,7 @@ mod tests {
 
     /// Live: a List-mode window on the running compositor gets configured
     /// and drawn. Run with
-    /// `cargo test --bin Nicotine live_hyprland_list_smoke -- --ignored --nocapture`
+    /// `cargo test --bin dopamisk live_hyprland_list_smoke -- --ignored --nocapture`
     #[test]
     #[ignore = "needs a live Hyprland session"]
     fn live_hyprland_list_smoke() {
@@ -3232,7 +3232,7 @@ mod tests {
     /// finds a native EVE toplevel, shows one preview for it (top-left of
     /// the first output for a few seconds) and waits for captured frames.
     /// Run with:
-    /// `cargo test --bin Nicotine live_hyprland_preview_smoke -- --ignored --nocapture`
+    /// `cargo test --bin dopamisk live_hyprland_preview_smoke -- --ignored --nocapture`
     #[test]
     #[ignore = "needs a live Hyprland session with an EVE client running"]
     fn live_hyprland_preview_smoke() {
