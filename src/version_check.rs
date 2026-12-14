@@ -4,7 +4,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-const GITHUB_API_URL: &str = "https://api.github.com/repos/isomerc/nicotine/releases/latest";
+const GITHUB_API_URL: &str = "https://api.github.com/repos/jtheoof/dopamisk/releases/latest";
 const TIMEOUT_SECS: u64 = 5;
 
 /// Three-state update status. `None`-wrapped at the cache layer to
@@ -48,7 +48,7 @@ pub fn get_update_status() -> Option<UpdateStatus> {
 fn fetch_status() -> Result<UpdateStatus> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(TIMEOUT_SECS))
-        .user_agent("nicotine")
+        .user_agent("dopamisk")
         .build()
         .context("Failed to build HTTP client")?;
 
