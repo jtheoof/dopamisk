@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn finds_the_saved_account() {
-        let tmp = std::env::temp_dir().join(format!("nicotine-detect-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("dopamisk-detect-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let root = tmp.join("srv");
         let def = root.join("settings_Default");

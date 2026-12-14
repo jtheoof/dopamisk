@@ -1050,7 +1050,7 @@ backward_button = 1
     vmouse.tap_xbutton(XBUTTON2_FORWARD).expect("XBUTTON2");
     std::thread::sleep(std::time::Duration::from_millis(400));
 
-    // Parse the daemon stderr (NICOTINE_DEBUG_INPUT is on) for the
+    // Parse the daemon stderr (DOPAMISK_DEBUG_INPUT is on) for the
     // last `force_activate: target=0x<hex>` line. The daemon emits
     // one per activation attempt; if cycle dispatch worked, this
     // line records the HWND the daemon TRIED to focus. Compare to

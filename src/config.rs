@@ -45,7 +45,7 @@ pub struct LiveSettings {
     /// published by the Wayland preview manager. `None` where the setting
     /// doesn't apply (the panel hides it).
     pub preview_fps_max: Option<u32>,
-    /// `NICOTINE_PREVIEW_FPS`, which wins over `preview_fps`; published
+    /// `DOPAMISK_PREVIEW_FPS`, which wins over `preview_fps`; published
     /// with `preview_fps_max` so the panel can say so.
     pub preview_fps_override: Option<u32>,
     pub display_mode: DisplayMode,
@@ -601,22 +601,22 @@ fn default_preview_font_size() -> f32 {
 impl Config {
     /// Resolve the directory holding `config.toml`. Production callers
     /// get the platform-standard config dir (XDG on Linux, Roaming
-    /// APPDATA on Windows) under a `nicotine` subdir.
+    /// APPDATA on Windows) under a `dopamisk` subdir.
     ///
-    /// Integration tests set `NICOTINE_CONFIG_DIR` to a private temp
+    /// Integration tests set `DOPAMISK_CONFIG_DIR` to a private temp
     /// directory so the test daemon reads/writes a config isolated
     /// from the user's real one. Necessary because on Windows
     /// `dirs::config_dir()` uses `SHGetKnownFolderPath`, which
     /// returns the canonical user folder regardless of the `APPDATA`
     /// env var — so env-overriding APPDATA alone doesn't isolate.
-    /// The override IS the full directory (no implicit `nicotine`
+    /// The override IS the full directory (no implicit `dopamisk`
     /// subdir suffix), matching the value the test fixture provides.
     pub(crate) fn config_dir() -> PathBuf {
-        if let Ok(dir) = std::env::var("NICOTINE_CONFIG_DIR") {
+        if let Ok(dir) = std::env::var("DOPAMISK_CONFIG_DIR") {
             return PathBuf::from(dir);
         }
         let mut path = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-        path.push("nicotine");
+        path.push("dopamisk");
         path
     }
 

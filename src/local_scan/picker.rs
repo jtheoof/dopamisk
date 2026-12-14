@@ -601,8 +601,8 @@ impl Picker {
             surface,
             Layer::Overlay,
             Some(match self.watch {
-                Watch::Local => "nicotine-local-region",
-                Watch::Grid => "nicotine-grid-region",
+                Watch::Local => "dopamisk-local-region",
+                Watch::Grid => "dopamisk-grid-region",
             }),
             Some(&output),
         );

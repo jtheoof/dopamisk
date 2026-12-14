@@ -150,11 +150,11 @@ fn force_activate(target: HWND) {
     }
 }
 
-/// Diagnostic helper gated by `NICOTINE_DEBUG_INPUT`. Used by
+/// Diagnostic helper gated by `DOPAMISK_DEBUG_INPUT`. Used by
 /// integration tests to instrument the activate path. Production
 /// users only see these lines if they explicitly set the env var.
 fn debug_input(args: std::fmt::Arguments) {
-    if std::env::var_os("NICOTINE_DEBUG_INPUT").is_some() {
+    if std::env::var_os("DOPAMISK_DEBUG_INPUT").is_some() {
         eprintln!("{}", args);
     }
 }

@@ -390,15 +390,15 @@ pub struct Applied {
     pub created: Vec<PathBuf>,
 }
 
-/// Where backups go: `$XDG_STATE_HOME/nicotine/settings-backups` on Linux,
-/// `%LOCALAPPDATA%\nicotine\settings-backups` on Windows.
+/// Where backups go: `$XDG_STATE_HOME/dopamisk/settings-backups` on Linux,
+/// `%LOCALAPPDATA%\dopamisk\settings-backups` on Windows.
 pub fn backup_root() -> PathBuf {
     #[cfg(unix)]
     let base = dirs::state_dir().or_else(dirs::data_local_dir);
     #[cfg(windows)]
     let base = dirs::data_local_dir();
     base.unwrap_or_else(std::env::temp_dir)
-        .join("nicotine")
+        .join("dopamisk")
         .join("settings-backups")
 }
 
@@ -411,7 +411,7 @@ fn timestamp() -> String {
 /// then check it reads back the same.
 fn write_file(path: &Path, data: &[u8]) -> Result<(), String> {
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".nicotine-tmp");
+    tmp.push(".dopamisk-tmp");
     let tmp = PathBuf::from(tmp);
     std::fs::write(&tmp, data).map_err(|e| format!("can't write {}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, path).map_err(|e| {
@@ -544,7 +544,7 @@ mod tests {
     /// Main (1) on account 10 (Default); Alt One (2) and Alt Two (3) on
     /// account 20 (@Potato); Loner (4) with no account.
     fn fixture(name: &str) -> Fixture {
-        let tmp = std::env::temp_dir().join(format!("nicotine-sync-{name}-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("dopamisk-sync-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let user = tmp.join("steamuser");
         let root = user.join("AppData/Local/CCP/EVE/c_ccp_eve_tq_tranquility");

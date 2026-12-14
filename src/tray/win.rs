@@ -93,7 +93,7 @@ pub fn spawn(_live: Arc<Mutex<LiveSettings>>, restack_supported: bool) -> Result
     install_handlers();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
-        .name("nicotine-tray".into())
+        .name("dopamisk-tray".into())
         .spawn(move || {
             let tray = match build(restack_supported) {
                 Ok(tray) => tray,

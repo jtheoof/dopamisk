@@ -184,7 +184,7 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
     CallNextHookEx(None, code, wparam, lparam)
 }
 
-/// Diagnostic logging gated by `NICOTINE_DEBUG_INPUT`. Used by
+/// Diagnostic logging gated by `DOPAMISK_DEBUG_INPUT`. Used by
 /// integration tests to instrument the mouse-hook -> listener ->
 /// cycle pipeline so a failing test can pinpoint which step dropped
 /// the event. Production users never see these lines unless they
@@ -193,7 +193,7 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
 /// the message-pump thread, but nothing in stdio takes locks that
 /// would re-enter the hook).
 fn debug_input(args: std::fmt::Arguments) {
-    if std::env::var_os("NICOTINE_DEBUG_INPUT").is_some() {
+    if std::env::var_os("DOPAMISK_DEBUG_INPUT").is_some() {
         eprintln!("{}", args);
     }
 }
