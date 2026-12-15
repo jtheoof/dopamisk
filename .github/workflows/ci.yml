@@ -27,6 +27,14 @@ jobs:
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
 
+      # The runner image lists packages.microsoft.com among its apt sources.
+      # Nothing here comes from it, but when it fails (a 403 in December
+      # 2026) `apt-get update` fails the whole job, so drop it first.
+      - name: Drop Microsoft's apt source
+        run: |
+          { sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list /etc/apt/sources.list.d || true; } \
+            | xargs -0r sudo rm -f
+
       # The Wayland preview backend links libgbm for dmabuf buffers.
       - name: Install GBM dev
         run: sudo apt-get update && sudo apt-get install -y libgbm-dev pkg-config
@@ -60,6 +68,14 @@ jobs:
       # iced/wgpu make cold builds slow.
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
+
+      # The runner image lists packages.microsoft.com among its apt sources.
+      # Nothing here comes from it, but when it fails (a 403 in December
+      # 2026) `apt-get update` fails the whole job, so drop it first.
+      - name: Drop Microsoft's apt source
+        run: |
+          { sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list /etc/apt/sources.list.d || true; } \
+            | xargs -0r sudo rm -f
 
       # cargo-xwin invokes `clang-cl` (provided by the `clang` package; it
       # symlinks to `clang` and switches to MSVC mode based on argv[0]).
@@ -98,6 +114,14 @@ jobs:
       # iced/wgpu make cold builds slow.
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
+
+      # The runner image lists packages.microsoft.com among its apt sources.
+      # Nothing here comes from it, but when it fails (a 403 in December
+      # 2026) `apt-get update` fails the whole job, so drop it first.
+      - name: Drop Microsoft's apt source
+        run: |
+          { sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list /etc/apt/sources.list.d || true; } \
+            | xargs -0r sudo rm -f
 
       # Xvfb gives us a headless X server; openbox is a tiny EWMH-
       # compliant WM that publishes _NET_CLIENT_LIST and honors
@@ -197,6 +221,14 @@ jobs:
       # iced/wgpu make cold builds slow.
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
+
+      # The runner image lists packages.microsoft.com among its apt sources.
+      # Nothing here comes from it, but when it fails (a 403 in December
+      # 2026) `apt-get update` fails the whole job, so drop it first.
+      - name: Drop Microsoft's apt source
+        run: |
+          { sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list /etc/apt/sources.list.d || true; } \
+            | xargs -0r sudo rm -f
 
       # Sway is a tiling Wayland compositor (wlroots-based) that has
       # advertised `xdg_activation_v1` since 1.7. The `weston`

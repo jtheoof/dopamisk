@@ -77,6 +77,14 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
+      # The runner image lists packages.microsoft.com among its apt sources.
+      # Nothing here comes from it, but when it fails (a 403 in December
+      # 2026) `apt-get update` fails the whole job, so drop it first.
+      - name: Drop Microsoft's apt source
+        run: |
+          { sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list /etc/apt/sources.list.d || true; } \
+            | xargs -0r sudo rm -f
+
       # cargo-xwin invokes `clang-cl` (provided by the `clang` package; it
       # symlinks to `clang` and switches to MSVC mode based on argv[0]).
       # `llvm` provides `llvm-rc-NN` which build.rs uses to compile the
