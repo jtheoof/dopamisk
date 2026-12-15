@@ -323,6 +323,10 @@ cargo build --release
 # Binary at: target/release/dopamisk
 ```
 
+## Credits
+
+Dopamisk is inspired by [Nicotine](https://github.com/isomerc/nicotine), the EVE multiboxing tool by [Isomerc](https://github.com/isomerc). It started as a fork of Nicotine, and its multiboxing features build on Isomerc's work. Thank you!
+
 ## License
 
-MIT, see [LICENSE](LICENSE.md). Dopamisk started as a fork of [Nicotine](https://github.com/isomerc/nicotine) by Isomerc.
+MIT, see [LICENSE](LICENSE.md), which keeps Isomerc's copyright for the code from Nicotine.
