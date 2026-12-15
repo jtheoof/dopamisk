@@ -5,11 +5,14 @@
 //
 // The logo comes in two cuts, both drawn as SVG: assets/icon.svg, and
 // assets/icon-small.svg, simplified and aligned to a 16 px grid, for sizes
-// up to 32 px. The PNGs next to them are what gets built in; after editing
-// an SVG, export them again:
+// up to 32 px. The Linux tray shows assets/icon-tray.svg instead, the same
+// pill in one light grey with the Z cut out, to sit with the other
+// monochrome tray icons. The PNGs next to them are what gets built in;
+// after editing an SVG, export them again:
 //
 //   rsvg-convert -w 512 assets/icon.svg -o assets/icon.png
 //   rsvg-convert -w 1056 assets/icon-small.svg -o assets/icon-small.png
+//   rsvg-convert -w 2112 assets/icon-tray.svg -o assets/icon-tray.png
 //
 // We do the PNG→ICO conversion in Rust (image + ico crates) so there's
 // no external image tool required on the host. For the .res compile we
@@ -24,6 +27,7 @@ use std::process::Command;
 fn main() {
     println!("cargo:rerun-if-changed=assets/icon.png");
     println!("cargo:rerun-if-changed=assets/icon-small.png");
+    println!("cargo:rerun-if-changed=assets/icon-tray.png");
     println!("cargo:rerun-if-changed=build.rs");
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
@@ -53,15 +57,39 @@ fn main() {
     }
 }
 
+/// Shrink `png` to `size` px square by averaging whole blocks of pixels.
+/// Its side is a multiple of every size asked for, so each pixel comes out
+/// exact, where Lanczos would add halos. Colours are weighted by their
+/// alpha, so the transparent black around the mark doesn't darken its
+/// edges.
+fn downscale(png: &[u8], size: u32) -> image::RgbaImage {
+    let src = image::load_from_memory(png)
+        .expect("decode icon")
+        .to_rgba8();
+    let k = src.width() / size;
+    assert_eq!(k * size, src.width(), "icon side not a multiple of {size}");
+    image::RgbaImage::from_fn(size, size, |x, y| {
+        let mut sum = [0u64; 4];
+        for dy in 0..k {
+            for dx in 0..k {
+                let p = src.get_pixel(x * k + dx, y * k + dy).0;
+                let a = u64::from(p[3]);
+                for c in 0..3 {
+                    sum[c] += u64::from(p[c]) * a;
+                }
+                sum[3] += a;
+            }
+        }
+        let n = u64::from(k * k);
+        let rgb = |c: usize| sum[c].checked_div(sum[3]).unwrap_or(0) as u8;
+        image::Rgba([rgb(0), rgb(1), rgb(2), (sum[3] / n) as u8])
+    })
+}
+
 /// The logo at `size` px square, from the cut drawn for that size.
 fn logo(size: u32) -> image::RgbaImage {
     if size <= 32 {
-        // Plain averaging: the small PNG is a multiple of 16, 22, 24 and
-        // 32 px, so each gets exact pixels, where Lanczos would add halos.
-        image::load_from_memory(include_bytes!("assets/icon-small.png"))
-            .expect("decode icon-small.png")
-            .thumbnail_exact(size, size)
-            .to_rgba8()
+        downscale(include_bytes!("assets/icon-small.png"), size)
     } else {
         image::load_from_memory(include_bytes!("assets/icon.png"))
             .expect("decode icon.png")
@@ -70,16 +98,21 @@ fn logo(size: u32) -> image::RgbaImage {
     }
 }
 
-/// Write `tray-<size>.rgba`: the logo as raw RGBA. Decoding at build time
-/// keeps a PNG decoder out of the tray code.
+/// Write the tray icons as raw RGBA, which keeps a PNG decoder out of the
+/// tray code: `tray-<size>.rgba`, the grey mark for the Linux tray, and
+/// `logo-32.rgba`, the colour logo for the Windows one, whose taskbar is
+/// often light.
 fn generate_tray_icons(out_dir: &Path) {
+    let write = |name: String, img: image::RgbaImage| {
+        std::fs::write(out_dir.join(name), img.into_raw()).expect("write tray icon");
+    };
     for size in [16u32, 22, 24, 32, 64] {
-        std::fs::write(
-            out_dir.join(format!("tray-{size}.rgba")),
-            logo(size).into_raw(),
-        )
-        .expect("write tray icon");
+        write(
+            format!("tray-{size}.rgba"),
+            downscale(include_bytes!("assets/icon-tray.png"), size),
+        );
     }
+    write("logo-32.rgba".into(), logo(32));
 }
 
 /// Generate `dopamisk.ico` with standard Windows icon sizes.

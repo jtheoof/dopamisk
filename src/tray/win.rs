@@ -4,7 +4,11 @@
 //! created the icon, so the icon lives on a dedicated thread running its
 //! own message loop rather than depending on iced's event loop.
 
-use super::{dispatch, Action, ICON_32};
+use super::{dispatch, Action};
+
+/// The colour logo as raw RGBA from build.rs. Windows' tray takes one icon
+/// and scales it.
+const ICON_32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/logo-32.rgba"));
 use crate::config::LiveSettings;
 use std::sync::{Arc, Mutex, Once};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};

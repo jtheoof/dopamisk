@@ -1,6 +1,6 @@
 //! Linux tray icon: a StatusNotifierItem served over D-Bus by ksni.
 
-use super::{dispatch, Action, ICON_16, ICON_22, ICON_24, ICON_32, ICON_64};
+use super::{dispatch, Action};
 use crate::config::LiveSettings;
 use ksni::blocking::TrayMethods;
 use ksni::menu::StandardItem;
@@ -8,6 +8,14 @@ use ksni::{Icon, MenuItem, ToolTip};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+// The grey tray mark at each size a host may ask for, as raw RGBA from
+// build.rs, so none has to scale a larger one.
+const ICON_16: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tray-16.rgba"));
+const ICON_22: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tray-22.rgba"));
+const ICON_24: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tray-24.rgba"));
+const ICON_32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tray-32.rgba"));
+const ICON_64: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tray-64.rgba"));
 
 /// How often the tray re-checks whether any EVE client is running, for
 /// hosts that don't ask for a fresh menu before showing it.
