@@ -1,0 +1,25 @@
+# Commit message rules, checked on every pull request by CI (see the
+# "Commit messages" job) with https://github.com/crate-ci/committed.
+# Every commit lands on master as is (rebase merge), and the release
+# version and changelog are derived from these messages, so each one must
+# be a Conventional Commit: `type(scope): description`, or `type!:` for a
+# breaking change. See AGENTS.md.
+style = "conventional"
+allowed_types = [
+    "feat",
+    "fix",
+    "perf",
+    "refactor",
+    "docs",
+    "test",
+    "build",
+    "ci",
+    "style",
+    "chore",
+    "revert",
+]
+# The description starts lowercase, after the type: `fix(tray): show ...`.
+subject_capitalized = false
+subject_length = 72
+line_length = 72
+merge_commit = false
