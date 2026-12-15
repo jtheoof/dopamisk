@@ -1,0 +1,73 @@
+# Working on Dopamisk
+
+Guidelines for anyone changing this repository, people and coding agents
+alike (Claude, Codex, Cursor, OpenCode or any other).
+
+## Commits
+
+Every commit is a [Conventional Commit](https://www.conventionalcommits.org/):
+
+```
+type(scope): description
+
+Body: why the change was made, wrapped at 72 columns.
+
+Footer: trailers, and `BREAKING CHANGE: ...` when needed.
+```
+
+- **type** is one of `feat`, `fix`, `perf`, `refactor`, `docs`, `test`,
+  `build`, `ci`, `style`, `chore`, `revert`.
+- **scope** is optional and names the area changed, as in past commits:
+  `tray`, `sync`, `hotkeys`, `previews`, `theme`, `cli`, `x11`, `wayland`...
+- **description** is imperative and starts lowercase:
+  `fix(tray): show the icon at 16 px`, not `Fixed the tray icon.`
+- The whole first line is at most 72 characters.
+- A breaking change adds `!` after the type or scope (`feat!: ...`,
+  `build(cli)!: ...`) and says what breaks in the body or in a
+  `BREAKING CHANGE:` footer.
+
+This is enforced: CI checks every commit of a pull request against
+`committed.toml` with [committed](https://github.com/crate-ci/committed),
+and a pull request with a non-conforming commit can't be merged. To check
+before pushing, run `committed origin/master..HEAD`.
+
+Why it matters: pull requests land with a rebase merge, so each commit
+reaches `master` as is, and release versions and the changelog are derived
+from these messages.
+
+Keep commits atomic: each one does one thing. Split a refactor or a fix
+from the feature that needs it, and make each commit build and pass the
+tests on its own.
+
+Commits written with an AI agent end with an
+`Assisted-by: <agent>:<model id>` trailer (for example
+`Assisted-by: Claude:claude-opus-5-5`), with the agent's exact model ID
+and no provider prefix, and no `Co-Authored-By` trailer.
+
+## Pull requests
+
+- Never commit to `master` directly: open a pull request.
+- Merge with **rebase and merge** only. Merge commits and squash merging
+  are turned off.
+- Merge only when CI is green, and only with the maintainer's approval.
+
+## Before pushing
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+```
+
+`./run-tests.sh` also runs the integration tests, which need a display
+(see the comment at the top of that script).
+
+## Things not to do
+
+- Don't push the `v*` tags inherited from Nicotine (`v0.6.0` and older)
+  unless the release workflow has been changed for it: pushing a `v*` tag
+  starts a release.
+- Don't copy or translate code from Rift (by Nohus). It isn't open source.
+  Features inspired by it are reimplemented from its observed behaviour.
+- Keep `Copyright (c) 2025 Isomerc` in `LICENSE.md`: Dopamisk is a fork of
+  [Nicotine](https://github.com/isomerc/nicotine).
