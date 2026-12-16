@@ -31,7 +31,7 @@ Your daily dose of ISK: a free EVE Online companion for Linux (X11 & Wayland) an
 
 ### One-Line Installer
 
-Needs a published release; there is none yet, so build from source for now.
+Installs the binary from the latest [release](https://github.com/jtheoof/dopamisk/releases/latest).
 
 ```bash
 curl -sSL https://raw.githubusercontent.com/jtheoof/dopamisk/master/install-github.sh | bash
