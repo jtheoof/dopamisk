@@ -3,7 +3,8 @@ use serde::Deserialize;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Set by build.rs: the release tag's version, not Cargo.toml's.
+const CURRENT_VERSION: &str = env!("DOPAMISK_VERSION");
 const GITHUB_API_URL: &str = "https://api.github.com/repos/jtheoof/dopamisk/releases/latest";
 const TIMEOUT_SECS: u64 = 5;
 

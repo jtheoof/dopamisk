@@ -1,5 +1,6 @@
-// Build script: rasterize the logo for the system tray icon (all targets),
-// and on Windows generate a multi-size ICO from it and embed it as the
+// Build script: work out the version the binary reports (see
+// emit_version), rasterize the logo for the system tray icon (all
+// targets), and on Windows generate a multi-size ICO from it and embed it as the
 // executable's icon resource so Explorer shows the Dopamisk logo on
 // dopamisk.exe.
 //
@@ -30,6 +31,8 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/icon-tray.png");
     println!("cargo:rerun-if-changed=build.rs");
 
+    emit_version();
+
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
     generate_tray_icons(&out_dir);
 
@@ -55,6 +58,45 @@ fn main() {
             );
         }
     }
+}
+
+/// Set `DOPAMISK_VERSION` for the crate: the version the binary reports
+/// and compares with the latest release. Releases are git tags (`v1.2.3`),
+/// made by the release workflow, and Cargo.toml's version isn't kept in
+/// step, so take the first of:
+///
+/// 1. `DOPAMISK_VERSION` from the environment: the release workflow sets
+///    it, as it builds before creating the tag;
+/// 2. the latest `v*` tag reachable from HEAD, for builds from a clone;
+/// 3. Cargo.toml's version, for builds without git history.
+fn emit_version() {
+    println!("cargo:rerun-if-env-changed=DOPAMISK_VERSION");
+    let version = std::env::var("DOPAMISK_VERSION")
+        .ok()
+        .map(|v| v.trim_start_matches('v').to_owned())
+        .filter(|v| !v.is_empty())
+        .or_else(latest_tag_version)
+        .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION"));
+    println!("cargo:rustc-env=DOPAMISK_VERSION={version}");
+}
+
+/// The version of the latest `v*` tag reachable from HEAD, without its
+/// `v`, and a rerun of this script whenever tags change.
+fn latest_tag_version() -> Option<String> {
+    let git = |args: &[&str]| -> Option<String> {
+        let out = Command::new("git").args(args).output().ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    };
+    let git_dir = PathBuf::from(git(&["rev-parse", "--git-common-dir"])?);
+    for path in [git_dir.join("refs/tags"), git_dir.join("packed-refs")] {
+        if path.exists() {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+    }
+    let tag = git(&["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"])?;
+    Some(tag.trim_start_matches('v').to_owned())
 }
 
 /// Shrink `png` to `size` px square by averaging whole blocks of pixels.

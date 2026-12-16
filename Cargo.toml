@@ -1,6 +1,9 @@
 [package]
 name = "dopamisk"
-version = "0.6.0"
+# Not kept up to date: a release is a git tag (`v1.2.3`) made by the
+# release workflow from the commit messages, and build.rs reads the
+# version from it.
+version = "0.0.0"
 edition = "2021"
 description = "EVE Online companion for skills, industry, market and multiboxing (Linux X11/Wayland and Windows)"
 license = "MIT"
