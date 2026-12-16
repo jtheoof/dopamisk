@@ -1,35 +1,58 @@
 name: Release
 
+# Every commit on master that passes CI and brings a feat, fix, perf or
+# breaking change since the last release is released: git-cliff works out
+# the version and the notes from the commit messages (cliff.toml), the
+# binaries are built with that version, and only then are the v* tag and
+# the GitHub release created. Nothing is committed back to master.
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [master]
+  # To retry a release that failed, on master's latest commit.
+  workflow_dispatch:
+
+# One release at a time, each from the tags the previous one created.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
-  verify-version:
-    # Fails fast if the git tag's version (e.g. `v0.4.3`) doesn't match
-    # `version = "..."` in Cargo.toml. Prevents shipping a binary whose
-    # baked-in CARGO_PKG_VERSION disagrees with the release label — the
-    # exact class of bug that produced the v0.4.2 loop where every
-    # installed binary showed "NEW VERSION AVAILABLE" pointing at itself.
-    name: Verify tag matches Cargo.toml version
+  version:
+    name: Work out the next version
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.next.outputs.sha }}
+      version: ${{ steps.next.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
-      - name: Compare versions
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Install git-cliff
+        uses: taiki-e/install-action@v2
+        with:
+          tool: git-cliff
+
+      - name: Next version
+        id: next
         run: |
-          CARGO_VERSION=$(grep -E '^version = ' Cargo.toml | head -1 | cut -d'"' -f2)
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          echo "Cargo.toml: $CARGO_VERSION"
-          echo "Git tag:    $TAG_VERSION"
-          if [ "$CARGO_VERSION" != "$TAG_VERSION" ]; then
-            echo "::error::Cargo.toml version ($CARGO_VERSION) does not match tag ($TAG_VERSION). Bump Cargo.toml and commit before tagging."
-            exit 1
-          fi
+          version=$(.github/scripts/next-version.sh)
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Next version: ${version:-none}"
 
   build:
     name: Build Linux release binaries
-    needs: verify-version
+    needs: version
+    if: needs.version.outputs.version != ''
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -40,6 +63,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.sha }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -49,6 +74,8 @@ jobs:
 
       - name: Build binary
         run: cross build --release --target ${{ matrix.target }}
+        env:
+          DOPAMISK_VERSION: ${{ needs.version.outputs.version }}
 
       - name: Rename and prepare binary
         run: |
@@ -65,12 +92,15 @@ jobs:
 
   build-windows:
     name: Build Windows release binary
-    needs: verify-version
+    needs: version
+    if: needs.version.outputs.version != ''
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.sha }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -99,6 +129,8 @@ jobs:
 
       - name: Build binary
         run: cargo xwin build --release --target x86_64-pc-windows-msvc
+        env:
+          DOPAMISK_VERSION: ${{ needs.version.outputs.version }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
@@ -107,33 +139,48 @@ jobs:
           path: target/x86_64-pc-windows-msvc/release/dopamisk.exe
 
   release:
-    name: Create GitHub Release
-    needs: [build, build-windows]
+    name: Tag and publish the release
+    needs: [version, build, build-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
-
+    env:
+      TAG: v${{ needs.version.outputs.version }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          fetch-depth: 0
+
+      - name: Install git-cliff
+        uses: taiki-e/install-action@v2
+        with:
+          tool: git-cliff
+
+      - name: Write the release notes
+        run: git cliff --unreleased --tag "$TAG" --strip all --output notes.md
 
       - name: Download all artifacts
         uses: actions/download-artifact@v8
         with:
           path: artifacts
 
-      - name: Create release
-        uses: softprops/action-gh-release@v3
-        with:
-          name: Dopamisk ${{ github.ref_name }}
-          draft: false
-          prerelease: false
-          generate_release_notes: true
-          files: |
-            artifacts/dopamisk-x86_64-unknown-linux-gnu/dopamisk-linux-x86_64
-            artifacts/dopamisk-aarch64-unknown-linux-gnu/dopamisk-linux-aarch64
-            artifacts/dopamisk-x86_64-pc-windows-msvc/dopamisk.exe
-            assets/icon.svg
-            assets/dopamisk.desktop
+      # Creates the tag on the released commit. A tag made with
+      # GITHUB_TOKEN starts no other workflow, which is fine: the binaries
+      # are already built.
+      - name: Create the tag and the release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.version.outputs.sha }}
+        run: |
+          gh release create "$TAG" \
+            --target "$SHA" \
+            --title "Dopamisk $TAG" \
+            --notes-file notes.md \
+            --latest \
+            artifacts/dopamisk-x86_64-unknown-linux-gnu/dopamisk-linux-x86_64 \
+            artifacts/dopamisk-aarch64-unknown-linux-gnu/dopamisk-linux-aarch64 \
+            artifacts/dopamisk-x86_64-pc-windows-msvc/dopamisk.exe \
+            assets/icon.svg \
+            assets/dopamisk.desktop

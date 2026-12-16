@@ -1,0 +1,41 @@
+# git-cliff (https://git-cliff.org) turns the commit messages into the
+# next version and its release notes, for .github/workflows/release.yml.
+# A feat bumps the minor version, a fix or perf the patch, and a breaking
+# change (`!` or a `BREAKING CHANGE:` footer) the major one.
+
+[changelog]
+# One release's notes: its commits grouped by type, with no version
+# heading, as the release's title already has it.
+body = """
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+{% for commit in commits %}
+- {% if commit.scope %}**{{ commit.scope }}:** {% endif %}\
+{{ commit.message | split(pat="\n") | first | trim }}\
+{% if commit.breaking %} **(breaking)**{% endif %}\
+{% endfor %}
+{% endfor %}
+"""
+trim = true
+
+[git]
+conventional_commits = true
+# Commits from before the commit check that aren't conventional.
+filter_unconventional = true
+commit_parsers = [
+    { message = "^feat", group = "<!-- 0 -->Features" },
+    { message = "^fix", group = "<!-- 1 -->Fixes" },
+    { message = "^perf", group = "<!-- 2 -->Performance" },
+    { message = "^revert", group = "<!-- 3 -->Reverts" },
+    { message = "^(refactor|docs|build)", group = "<!-- 4 -->Other changes" },
+    { message = "^(ci|chore|style|test)", skip = true },
+]
+# Keep a breaking change even when its type is skipped above.
+protect_breaking_commits = true
+filter_commits = true
+tag_pattern = "v[0-9].*"
+sort_commits = "oldest"
+
+[bump]
+# The first release, when the repository has no v* tag yet.
+initial_tag = "v1.0.0"
