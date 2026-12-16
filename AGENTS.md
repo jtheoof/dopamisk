@@ -32,8 +32,8 @@ and a pull request with a non-conforming commit can't be merged. To check
 before pushing, run `committed origin/master..HEAD`.
 
 Why it matters: pull requests land with a rebase merge, so each commit
-reaches `master` as is, and release versions and the changelog are derived
-from these messages.
+reaches `master` as is, and releases are made from these messages (see
+Releases below).
 
 Keep commits atomic: each one does one thing. Split a refactor or a fix
 from the feature that needs it, and make each commit build and pass the
@@ -51,6 +51,29 @@ and no provider prefix, and no `Co-Authored-By` trailer.
   are turned off.
 - Merge only when CI is green, and only with the maintainer's approval.
 
+## Releases
+
+Every commit on `master` that passes CI is released if it brings
+something users notice, with no release PR and no version commit
+(`.github/workflows/release.yml`). git-cliff works out the next version
+from the commit messages since the latest `v*` tag (`cliff.toml`):
+
+- `fix` or `perf`: patch, 1.2.3 → 1.2.4
+- `feat`: minor, 1.2.3 → 1.3.0
+- breaking change (`!` or a `BREAKING CHANGE:` footer): major, 1.2.3 → 2.0.0
+- anything else alone (`docs`, `refactor`, `ci`...): no release
+
+A breaking change means users have to change something: their config
+file, a CLI command or flag, or where Dopamisk keeps its files. Don't
+mark refactors or internal changes as breaking.
+
+The release notes are built from the same messages, so write the
+description for someone who uses Dopamisk.
+
+The version lives in the git tag, not in `Cargo.toml` (kept at 0.0.0):
+`build.rs` reads it from the latest tag, or from `DOPAMISK_VERSION` when
+the release workflow sets it. Never create or push `v*` tags by hand.
+
 ## Before pushing
 
 ```sh
@@ -64,9 +87,6 @@ cargo test --locked
 
 ## Things not to do
 
-- Don't push the `v*` tags inherited from Nicotine (`v0.6.0` and older)
-  unless the release workflow has been changed for it: pushing a `v*` tag
-  starts a release.
 - Don't copy or translate code from Rift (by Nohus). It isn't open source.
   Features inspired by it are reimplemented from its observed behaviour.
 - Keep `Copyright (c) 2025 Isomerc` in `LICENSE.md`: Dopamisk is a fork of
