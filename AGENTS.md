@@ -79,13 +79,19 @@ the release workflow sets it. Never create or push `v*` tags by hand.
 ## Before pushing
 
 ```sh
-cargo fmt --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
+scripts/check.sh
 ```
 
+It runs the checks CI runs on a pull request (commit messages, fmt,
+clippy for Linux and Windows, unit tests) and prints only what fails.
+Tools that aren't installed are skipped with a hint on how to get them.
+
 `./run-tests.sh` also runs the integration tests, which need a display
-(see the comment at the top of that script).
+(see the comment at the top of that script). They open real windows and
+send keyboard and mouse input through uinput, so on your own desktop
+they take over focus while they run: run them when you're away from the
+keyboard or in a nested compositor, and never from an agent without
+asking.
 
 ## Things not to do
 
