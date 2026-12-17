@@ -9,6 +9,9 @@
 
 mod clock;
 mod config;
+// With `panel-gpui` the gpui panel (`panel`) runs instead; the iced one
+// still builds, for the default build's sake.
+#[cfg_attr(feature = "panel-gpui", allow(dead_code))]
 mod config_panel;
 mod cycle_state;
 mod daemon;
@@ -21,13 +24,9 @@ mod lock;
 #[cfg(feature = "map")]
 mod map;
 mod notify;
-#[cfg(test)]
-// Only its tests run until the panel's window uses it.
-#[cfg_attr(feature = "panel-gpui", allow(dead_code))]
+#[cfg(any(test, feature = "panel-gpui"))]
 mod panel;
 mod panel_bridge;
-#[cfg(feature = "panel-gpui")]
-mod panel_gpui;
 mod paths;
 mod preview_common;
 mod preview_positions;
@@ -214,8 +213,13 @@ fn start_command(wm: Arc<dyn WindowManager>, config: Config) -> Result<()> {
 
     // Config panel = the visible app, like the Windows side. Blocks
     // until the user closes the window, at which point the process
-    // exits and the daemon thread terminates with it.
-    if let Err(e) = config_panel::run(config, live) {
+    // exits and the daemon thread terminates with it. Built with
+    // `panel-gpui`, the gpui panel replaces the iced one.
+    #[cfg(feature = "panel-gpui")]
+    let ran = panel::run(config, live, panel::Mode::WithDaemon);
+    #[cfg(not(feature = "panel-gpui"))]
+    let ran = config_panel::run(config, live);
+    if let Err(e) = ran {
         eprintln!("Config panel error: {}", e);
     }
     Ok(())
@@ -517,9 +521,12 @@ fn main() -> Result<()> {
             map::run(&config, region.as_deref().filter(|r| !r.is_empty()))?;
         }
 
+        // Development: the gpui panel's window alone, with no daemon and
+        // no tray, e.g. to try it in a sandbox.
         #[cfg(feature = "panel-gpui")]
         "panel-gpui" => {
-            panel_gpui::run(config)?;
+            let live = LiveSettings::from_config(&config);
+            panel::run(config, live, panel::Mode::Alone)?;
         }
 
         #[cfg(not(feature = "map"))]
@@ -582,7 +589,7 @@ fn main() -> Result<()> {
                 println!("  dopamisk init-config   - Create default config.toml");
                 println!("  dopamisk map [REGION]  - Open the region map (builds with --features map)");
                 #[cfg(feature = "panel-gpui")]
-                println!("  dopamisk panel-gpui    - Spike: the Sync tab on gpui (--features panel-gpui)");
+                println!("  dopamisk panel-gpui    - Dev: the gpui panel's window alone, no daemon (--features panel-gpui)");
                 println!();
                 println!("Advanced:");
                 println!("  dopamisk daemon        - Start daemon only (headless)");

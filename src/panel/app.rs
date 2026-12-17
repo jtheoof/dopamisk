@@ -1,0 +1,404 @@
+//! The panel as an app: the window (opened, closed to the tray, opened
+//! again), the tray icon, requests from the tray and the daemon, the
+//! config store's timers, and the screens' states, which outlive the
+//! window.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use futures::StreamExt as _;
+use gpui::{
+    prelude::*, px, size, AnyWindowHandle, App, Bounds, Context, Entity, Global, QuitMode,
+    TitlebarOptions, WindowBounds, WindowDecorations, WindowId, WindowOptions,
+};
+use gpui_component::Root;
+
+use super::chrome::Chrome;
+use super::screens::{self, AnyScreen, Shared, Status};
+use super::store::Store;
+use super::{kit, theme};
+use crate::config::{Config, LiveSettings};
+use crate::map::fonts;
+use crate::panel_bridge::{self, UiRequest};
+
+/// How often the store looks for edits to write.
+const TICK: Duration = Duration::from_millis(100);
+/// Every this many ticks: config.toml changed by someone else? the
+/// previews hotkey? the version check?
+const SLOW: u32 = 10;
+
+/// How the panel runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// `dopamisk start`: with the daemon, the tray icon and its settings.
+    WithDaemon,
+    /// `dopamisk panel-gpui`: the window alone, for development. No tray
+    /// (it would show on the desktop's real tray), and closing quits.
+    Alone,
+}
+
+/// Run the panel on this (the main) thread until it quits.
+pub fn run(config: Config, live: Arc<Mutex<LiveSettings>>, mode: Mode) -> anyhow::Result<()> {
+    panel_bridge::install();
+    let font = fonts::load_or_log("Panel");
+    gpui_platform::application()
+        .with_assets(kit::assets::Assets)
+        // Closing the window doesn't quit: with the tray up Dopamisk
+        // keeps running behind it. `Panel` quits when it should.
+        .with_quit_mode(QuitMode::Explicit)
+        .run(move |cx: &mut App| {
+            gpui_component::init(cx);
+            let family = fonts::register(font, "Panel", cx);
+            let store = cx.new(|_| Store::open(config));
+            theme::init(family, &store, cx);
+            let app = cx.new(|cx| Panel::new(store, live, mode, cx));
+            cx.set_global(PanelGlobal(app.clone()));
+            app.update(cx, |app, cx| app.start(cx));
+        });
+    Ok(())
+}
+
+/// Keeps the panel alive for as long as the app runs.
+struct PanelGlobal(#[allow(dead_code)] Entity<Panel>);
+
+impl Global for PanelGlobal {}
+
+pub struct Panel {
+    pub shared: Shared,
+    pub screens: Vec<Box<dyn AnyScreen>>,
+    /// The screen shown, an index in `screens`.
+    pub active: usize,
+    window: Option<AnyWindowHandle>,
+    opening: bool,
+    tray: Option<crate::tray::Tray>,
+    mode: Mode,
+    /// `show_previews` in the live settings at the last tick, to tell
+    /// the toggle-previews hotkey (live changed) from a hand edit of
+    /// config.toml (the config changed).
+    last_live: bool,
+    _subs: Vec<gpui::Subscription>,
+}
+
+impl Panel {
+    fn new(
+        store: Entity<Store>,
+        live: Arc<Mutex<LiveSettings>>,
+        mode: Mode,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        #[cfg(target_os = "linux")]
+        let restack_supported = crate::window_manager::restack_supported(
+            crate::window_manager::detect_display_server(),
+            crate::window_manager::detect_wayland_compositor(),
+        );
+        #[cfg(not(target_os = "linux"))]
+        let restack_supported = true;
+        let status = cx.new(|_| Status {
+            tray_error: None,
+            restack_supported,
+            with_daemon: mode == Mode::WithDaemon,
+            update: None,
+        });
+        let last_live = live.lock().map(|l| l.show_previews).unwrap_or(true);
+        let shared = Shared {
+            store: store.clone(),
+            live,
+            status,
+        };
+        let screens = screens::all(&shared, cx);
+        let subs = vec![
+            // "Keep running in the tray" may be switched on or off.
+            cx.observe(&store, |panel, _, cx| panel.sync_tray(cx)),
+            cx.on_window_closed(|cx, id| {
+                if let Some(panel) = cx.try_global::<PanelGlobal>().map(|g| g.0.clone()) {
+                    panel.update(cx, |panel, cx| panel.window_closed(id, cx));
+                }
+            }),
+        ];
+        Panel {
+            shared,
+            screens,
+            active: 0,
+            window: None,
+            opening: false,
+            tray: None,
+            mode,
+            last_live,
+            _subs: subs,
+        }
+    }
+
+    fn start(&mut self, cx: &mut Context<Self>) {
+        self.sync_tray(cx);
+        // Start hidden only if the tray came up, so there's always a way
+        // back to the window.
+        let hidden = self.tray.is_some() && self.shared.config(cx).start_in_tray;
+        if !hidden {
+            self.open_window(cx);
+        }
+        self.listen(cx);
+        self.tick(cx);
+    }
+
+    /// Requests from the tray menu and the daemon (`show`).
+    fn listen(&mut self, cx: &mut Context<Self>) {
+        let mut requests = panel_bridge::requests();
+        cx.spawn(async move |this, cx| {
+            while let Some(request) = requests.next().await {
+                if this
+                    .update(cx, |panel, cx| panel.request(request, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn request(&mut self, request: UiRequest, cx: &mut Context<Self>) {
+        match request {
+            UiRequest::Open => self.open_window(cx),
+            UiRequest::TogglePreviews => {
+                // The live flag: the hotkey may have flipped it already.
+                let mut show = true;
+                self.shared.live(|l| {
+                    l.show_previews = !l.show_previews;
+                    show = l.show_previews;
+                });
+                crate::tray::refresh();
+                self.last_live = show;
+                self.shared.edit(cx, move |c| c.show_previews = show);
+            }
+            UiRequest::Quit => self.quit(cx),
+            other => {
+                for screen in &self.screens {
+                    screen.request(&other, cx);
+                }
+            }
+        }
+    }
+
+    /// Write edits once they stop; now and then, take in changes made by
+    /// others.
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let mut n = 0u32;
+            loop {
+                cx.background_executor().timer(TICK).await;
+                n = n.wrapping_add(1);
+                if this
+                    .update(cx, |panel, cx| panel.on_tick(n.is_multiple_of(SLOW), cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn on_tick(&mut self, slow: bool, cx: &mut Context<Self>) {
+        let store = self.shared.store.clone();
+        store.update(cx, |s, cx| {
+            // A write merges what's on disk: the config may have changed.
+            if s.flush_if_due(Instant::now()) {
+                cx.notify();
+            }
+        });
+        if !slow {
+            return;
+        }
+        store.update(cx, |s, cx| {
+            if s.reload_if_changed() {
+                cx.notify();
+            }
+        });
+        self.sync_show_previews(cx);
+        let update = crate::version_check::get_update_status();
+        let status = self.shared.status.clone();
+        status.update(cx, |status, cx| {
+            if format!("{:?}", status.update) != format!("{update:?}") {
+                status.update = update;
+                cx.notify();
+            }
+        });
+    }
+
+    /// Keep `show_previews` the same in the live settings and the config.
+    /// The toggle-previews hotkey flips the live flag: save it, as if the
+    /// checkbox had been clicked. Otherwise the config wins (a hand edit
+    /// of config.toml): show it.
+    fn sync_show_previews(&mut self, cx: &mut Context<Self>) {
+        let Ok(live) = self.shared.live.lock().map(|l| l.show_previews) else {
+            return;
+        };
+        let config = self.shared.config(cx).show_previews;
+        if live != self.last_live {
+            self.last_live = live;
+            if live != config {
+                self.shared.edit(cx, move |c| c.show_previews = live);
+            }
+        } else if config != live {
+            self.shared.live(|l| l.show_previews = config);
+            self.last_live = config;
+            crate::tray::refresh();
+        }
+    }
+
+    /// Show or remove the tray icon to match "keep running in the tray".
+    fn sync_tray(&mut self, cx: &mut Context<Self>) {
+        if self.mode == Mode::Alone {
+            return;
+        }
+        let want = self.shared.config(cx).close_to_tray;
+        let error = if !want {
+            self.tray = None;
+            None
+        } else if self.tray.is_none() {
+            let restack = self.shared.status.read(cx).restack_supported;
+            match crate::tray::spawn(Arc::clone(&self.shared.live), restack) {
+                Ok(tray) => {
+                    self.tray = Some(tray);
+                    None
+                }
+                Err(e) => {
+                    eprintln!("tray icon unavailable: {e}");
+                    Some(e)
+                }
+            }
+        } else {
+            None
+        };
+        self.shared.status.update(cx, |s, cx| {
+            if s.tray_error != error {
+                s.tray_error = error;
+                cx.notify();
+            }
+        });
+    }
+
+    /// Open the window, or raise it if it's open.
+    pub fn open_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(handle) = self.window {
+            if handle
+                .update(cx, |_, window, _| window.activate_window())
+                .is_ok()
+            {
+                return;
+            }
+            self.window = None;
+        }
+        if self.opening {
+            return;
+        }
+        self.opening = true;
+        let config = self.shared.config(cx);
+        let (w, h) = (config.window_width as f32, config.window_height as f32);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                None,
+                size(px(w), px(h)),
+                cx,
+            ))),
+            titlebar: Some(TitlebarOptions {
+                // The previews tell the panel's focus by this title.
+                title: Some(crate::preview_common::PANEL_TITLE.into()),
+                ..Default::default()
+            }),
+            // The `dopamisk.desktop` basename, for the desktop's icon.
+            app_id: Some("dopamisk".into()),
+            window_min_size: Some(size(theme::size::WINDOW_MIN_W, theme::size::WINDOW_MIN_H)),
+            // Our own title bar, everywhere: no second one from KWin, and
+            // one at all on GNOME.
+            window_decorations: Some(WindowDecorations::Client),
+            ..Default::default()
+        };
+        let panel = cx.entity();
+        let opened = cx.open_window(options, move |window, cx| {
+            let chrome = cx.new(|cx| Chrome::new(panel, window, cx));
+            cx.new(|cx| Root::new(chrome, window, cx))
+        });
+        cx.spawn(async move |this, cx| {
+            let opened = opened.await;
+            let _ = this.update(cx, |panel, cx| {
+                panel.opening = false;
+                match opened {
+                    Ok(handle) => {
+                        panel.window = Some(handle.into());
+                        panel.show_active(true, cx);
+                    }
+                    Err(e) => {
+                        eprintln!("Panel: couldn't open the window: {e}");
+                        if panel.tray.is_none() {
+                            cx.quit();
+                        }
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Show another screen.
+    pub fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index == self.active || index >= self.screens.len() {
+            return;
+        }
+        self.show_active(false, cx);
+        self.active = index;
+        self.show_active(true, cx);
+        cx.notify();
+    }
+
+    fn show_active(&self, visible: bool, cx: &mut App) {
+        self.screens[self.active].shown(visible, cx);
+    }
+
+    /// What a screen is writing, if any.
+    pub fn busy(&self, cx: &App) -> Option<&'static str> {
+        self.screens.iter().find_map(|s| s.busy(cx))
+    }
+
+    /// The window's close button: refused while a screen writes (closing
+    /// mid-Apply would leave the settings half written).
+    pub fn should_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some(job) = self.busy(cx) {
+            eprintln!("Panel: not closing while busy ({job})");
+            return false;
+        }
+        self.flush(cx);
+        true
+    }
+
+    fn window_closed(&mut self, id: WindowId, cx: &mut Context<Self>) {
+        if self.window.map(|w| w.window_id()) != Some(id) {
+            return;
+        }
+        self.window = None;
+        self.show_active(false, cx);
+        // With the tray up, Dopamisk keeps running behind it.
+        if self.tray.is_none() {
+            cx.quit();
+        }
+    }
+
+    /// Quit Dopamisk, unless a screen is writing: then show the window,
+    /// whose screen says what it's doing.
+    fn quit(&mut self, cx: &mut Context<Self>) {
+        if let Some(job) = self.busy(cx) {
+            eprintln!("Panel: not quitting while busy ({job})");
+            self.open_window(cx);
+            return;
+        }
+        self.flush(cx);
+        cx.quit();
+    }
+
+    /// Write an edit still waiting for its debounce.
+    fn flush(&self, cx: &mut App) {
+        self.shared.store.update(cx, |s, _| {
+            let _ = s.flush();
+        });
+    }
+}

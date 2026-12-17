@@ -1,0 +1,389 @@
+//! The window's frame (docs/design.md, Window and Sidebar navigation): a
+//! title bar with the icon, "Dopamisk" at title size, minimize and close,
+//! the sidebar with a screen per item, the screen, and the action bar at
+//! the bottom with the GitHub link and the version check's answer.
+//! Dopamisk draws its own decorations (the title bar, a hairline border,
+//! resize edges), on every desktop, as the client does.
+
+use std::sync::{Arc, LazyLock};
+
+use gpui::{
+    div, img, prelude::*, AnyView, App, Context, CursorStyle, Decorations, Entity, Image,
+    ImageFormat, IntoElement, MouseButton, Render, ResizeEdge, SharedString, Tiling, Window,
+};
+use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::Icon;
+use gpui_kit_assets::IconName;
+
+use super::app::Panel;
+use super::kit::{frame, icons, Button, Cut, Note, Tone};
+use super::theme::{color, font, size, text, tokens};
+use crate::version_check::UpdateStatus;
+
+const REPO: &str = "https://github.com/jtheoof/dopamisk";
+
+static ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    Arc::new(Image::from_bytes(
+        ImageFormat::Png,
+        include_bytes!("../../assets/icon.png").to_vec(),
+    ))
+});
+
+pub struct Chrome {
+    panel: Entity<Panel>,
+    /// Each screen's view in this window, in sidebar order.
+    views: Vec<AnyView>,
+    _subs: Vec<gpui::Subscription>,
+}
+
+impl Chrome {
+    pub fn new(panel: Entity<Panel>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (shared, count) = {
+            let p = panel.read(cx);
+            (p.shared.clone(), p.screens.len())
+        };
+        let views = (0..count)
+            .map(|i| panel.update(cx, |p, cx| p.screens[i].view(&shared, window, cx)))
+            .collect();
+
+        let weak = panel.downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            weak.update(cx, |p, cx| p.should_close(cx)).unwrap_or(true)
+        });
+
+        let subs = vec![
+            // The tint follows focus (EVE's "Only tint active window").
+            cx.observe_window_activation(window, |_, _, cx| cx.notify()),
+            cx.observe(&panel, |_, _, cx| cx.notify()),
+            cx.observe(&shared.status, |_, _, cx| cx.notify()),
+            // Keep the window's size for next time.
+            cx.observe_window_bounds(window, move |_, window, cx| {
+                let s = window.bounds().size;
+                let (w, h) = (
+                    f32::from(s.width).round() as u32,
+                    f32::from(s.height).round() as u32,
+                );
+                let config = shared.config(cx);
+                if (w, h) != (config.window_width, config.window_height) && w > 0 && h > 0 {
+                    shared.edit(cx, move |c| {
+                        c.window_width = w;
+                        c.window_height = h;
+                    });
+                }
+            }),
+        ];
+        Chrome {
+            panel,
+            views,
+            _subs: subs,
+        }
+    }
+}
+
+impl Render for Chrome {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(window, cx);
+        let panel = self.panel.read(cx);
+        let active = panel.active;
+        let items: Vec<(&'static str, IconName)> = panel
+            .screens
+            .iter()
+            .map(|s| (s.title(), s.icon()))
+            .collect();
+        let update = panel.shared.status.read(cx).update.clone();
+        let tiling = match window.window_decorations() {
+            Decorations::Client { tiling } => Some(tiling),
+            Decorations::Server => None,
+        };
+
+        let nav = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(size::S4)
+            .w(size::SIDEBAR)
+            .h_full()
+            .p(size::NAV_INSET)
+            .bg(color(t.surface_raised))
+            .border_r_1()
+            .border_color(color(t.divider))
+            .children(items.into_iter().enumerate().map(|(i, (title, icon))| {
+                nav_item(i, title, icon, i == active, &self.panel, window, cx)
+            }));
+
+        let body = div()
+            .id("screen")
+            .flex_1()
+            .h_full()
+            .min_w_0()
+            .child(
+                div()
+                    .px(size::S24)
+                    .py(size::S16)
+                    .child(self.views[active].clone()),
+            )
+            .overflow_y_scrollbar();
+
+        let version = match update {
+            // A status, not a label: sentence case.
+            Some(UpdateStatus::UpToDate) => {
+                Some(Note::new("Up to date", Tone::Positive).into_any_element())
+            }
+            Some(UpdateStatus::Outdated { version, url }) => Some(
+                Button::new(
+                    "update",
+                    SharedString::from(format!("Get Version {version}")),
+                )
+                .primary()
+                .tall()
+                .on_click(move |_, _, cx| cx.open_url(&url))
+                .into_any_element(),
+            ),
+            None => None,
+        };
+        let footer = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_end()
+            .gap(size::S12)
+            .px(size::S12)
+            .py(size::S8)
+            .bg(color(t.surface_header))
+            .border_t_1()
+            .border_color(color(t.divider))
+            .children(version)
+            .child(
+                Button::new("github", "GitHub")
+                    .icon(icons::GITHUB)
+                    .tall()
+                    .on_click(|_, _, cx| cx.open_url(REPO)),
+            );
+
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(color(t.surface))
+            .font_family(font(cx))
+            .text_size(text::BODY)
+            .text_color(color(t.text))
+            // Our own decorations: a hairline round the window where it
+            // isn't against a screen edge or another window.
+            .when_some(tiling, |d, tiling| {
+                d.border_color(color(t.border_field))
+                    .when(!tiling.top, |d| d.border_t_1())
+                    .when(!tiling.bottom, |d| d.border_b_1())
+                    .when(!tiling.left, |d| d.border_l_1())
+                    .when(!tiling.right, |d| d.border_r_1())
+            })
+            .child(title_bar(&self.panel, window, cx))
+            .child(div().flex().flex_1().min_h_0().child(nav).child(body))
+            .child(footer)
+            .when_some(tiling, |d, tiling| d.children(resize_edges(tiling)))
+    }
+}
+
+/// The title bar: the icon and "Dopamisk" at title size. Dragging it
+/// moves the window (right-click opens the desktop's window menu), and
+/// its right end has minimize and close: Dopamisk draws its own
+/// decorations everywhere, as the client does.
+fn title_bar(panel: &Entity<Panel>, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    let t = tokens(window, cx);
+    let panel = panel.downgrade();
+    div()
+        .id("title-bar")
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(size::S8)
+        .h(size::WINDOW_HEADER)
+        .pl(size::S12)
+        .bg(color(t.surface_header))
+        .border_b_1()
+        .border_color(color(t.divider))
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+        .on_mouse_down(MouseButton::Right, |ev, window, _| {
+            window.show_window_menu(ev.position)
+        })
+        .child(img(ICON.clone()).size(size::LOGO))
+        .child(
+            div()
+                .flex_1()
+                .text_size(text::TITLE)
+                .text_color(color(t.text_strong))
+                .child("Dopamisk"),
+        )
+        .child(title_button(
+            "minimize",
+            "Minimize",
+            icons::MINIMIZE,
+            window,
+            cx,
+            |window, _| window.minimize_window(),
+        ))
+        .child(title_button(
+            "close",
+            "Close",
+            icons::CLOSE,
+            window,
+            cx,
+            move |window, cx| {
+                // As the desktop's close: refused while a screen writes,
+                // to the tray when "keep running in the tray" is on.
+                let close = panel.update(cx, |p, cx| p.should_close(cx)).unwrap_or(true);
+                if close {
+                    window.remove_window();
+                }
+            },
+        ))
+}
+
+fn title_button(
+    id: &'static str,
+    label: &'static str,
+    icon: IconName,
+    window: &mut Window,
+    cx: &mut App,
+    action: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let t = tokens(window, cx);
+    let focus = window
+        .use_keyed_state(id, cx, |_, cx| cx.focus_handle())
+        .read(cx)
+        .clone();
+    let ring = frame::shows_ring(&focus, window);
+    gpui_base::Button::new(id)
+        .track_focus(&focus)
+        .accessibility_label(label)
+        .relative()
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(size::TITLE_BUTTON)
+        .h_full()
+        .text_color(color(t.text_secondary))
+        .hover(|s| s.bg(color(t.hover)).text_color(color(t.text_strong)))
+        // Not a drag of the title bar.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .when(ring, |b| {
+            b.child(frame::focus_ring(Cut::None, color(t.border_primary)))
+        })
+        .child(Icon::new(icon).size(size::ICON))
+        .on_click(move |_, window, cx| action(window, cx))
+}
+
+/// Thin strips along the window's free edges and corners that resize it.
+fn resize_edges(tiling: Tiling) -> Vec<gpui::AnyElement> {
+    use ResizeEdge::*;
+    let e = size::RESIZE_EDGE;
+    let free = |edge: ResizeEdge| match edge {
+        Top => !tiling.top,
+        Bottom => !tiling.bottom,
+        Left => !tiling.left,
+        Right => !tiling.right,
+        TopLeft => !tiling.top && !tiling.left,
+        TopRight => !tiling.top && !tiling.right,
+        BottomLeft => !tiling.bottom && !tiling.left,
+        BottomRight => !tiling.bottom && !tiling.right,
+    };
+    [
+        Top,
+        Bottom,
+        Left,
+        Right,
+        TopLeft,
+        TopRight,
+        BottomLeft,
+        BottomRight,
+    ]
+    .into_iter()
+    .filter(|edge| free(*edge))
+    .map(|edge| {
+        let strip = div().absolute().occlude();
+        let strip = match edge {
+            Top => strip.top_0().left_0().right_0().h(e),
+            Bottom => strip.bottom_0().left_0().right_0().h(e),
+            Left => strip.left_0().top_0().bottom_0().w(e),
+            Right => strip.right_0().top_0().bottom_0().w(e),
+            TopLeft => strip.top_0().left_0().size(e * 2.),
+            TopRight => strip.top_0().right_0().size(e * 2.),
+            BottomLeft => strip.bottom_0().left_0().size(e * 2.),
+            BottomRight => strip.bottom_0().right_0().size(e * 2.),
+        };
+        let cursor = match edge {
+            Top | Bottom => CursorStyle::ResizeUpDown,
+            Left | Right => CursorStyle::ResizeLeftRight,
+            TopLeft | BottomRight => CursorStyle::ResizeUpLeftDownRight,
+            TopRight | BottomLeft => CursorStyle::ResizeUpRightDownLeft,
+        };
+        strip
+            .cursor(cursor)
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                window.start_window_resize(edge);
+            })
+            .into_any_element()
+    })
+    .collect()
+}
+
+/// A sidebar item, as the client's (EVE 145722): 44 px high, 48 apart,
+/// inset 12 px in the sidebar, a 24 px icon and the label at header
+/// size. Selected: the `selected` fill and a 1 px `selected-bar` on its
+/// left edge, text `text-strong`. Keyboard focus: the ring around it,
+/// over the layout.
+fn nav_item(
+    index: usize,
+    title: &'static str,
+    icon: IconName,
+    selected: bool,
+    panel: &Entity<Panel>,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let t = tokens(window, cx);
+    let id = ("nav", index);
+    let focus = window
+        .use_keyed_state(id, cx, |_, cx| cx.focus_handle())
+        .read(cx)
+        .clone();
+    let ring = frame::shows_ring(&focus, window);
+    let panel = panel.clone();
+    gpui_base::Button::new(id)
+        .track_focus(&focus)
+        .selected(selected)
+        .accessibility_label(title)
+        .relative()
+        .flex()
+        .flex_none()
+        .justify_start()
+        .items_center()
+        .gap(size::S12)
+        .h(size::NAV_ROW - size::S4)
+        .pl(size::S16)
+        .pr(size::S8)
+        .text_size(text::HEADER)
+        .cursor_pointer()
+        .text_color(color(if selected { t.text_strong } else { t.text }))
+        .when(selected, |b| b.bg(color(t.selected)))
+        .when(!selected, |b| b.hover(|s| s.bg(color(t.hover))))
+        .when(selected, |b| {
+            b.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(size::LINE)
+                    .bg(color(t.selected_bar)),
+            )
+        })
+        .when(ring, |b| {
+            b.child(frame::focus_ring(Cut::None, color(t.border_primary)))
+        })
+        .child(Icon::new(icon).size(size::NAV_ICON))
+        .child(title)
+        .on_click(move |_, _, cx| panel.update(cx, |p, cx| p.select(index, cx)))
+}
