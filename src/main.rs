@@ -12,6 +12,8 @@ mod config;
 mod config_panel;
 mod cycle_state;
 mod daemon;
+#[cfg(unix)]
+mod eve_fonts;
 mod eve_settings;
 mod ipc;
 mod local_scan;
