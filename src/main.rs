@@ -21,6 +21,10 @@ mod lock;
 #[cfg(feature = "map")]
 mod map;
 mod notify;
+#[cfg(test)]
+// Only its tests run until the panel's window uses it.
+#[cfg_attr(feature = "panel-gpui", allow(dead_code))]
+mod panel;
 mod panel_bridge;
 #[cfg(feature = "panel-gpui")]
 mod panel_gpui;

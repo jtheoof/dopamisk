@@ -8,7 +8,7 @@
 //! Stored in `eve_accounts.toml` next to `config.toml`.
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::layout::is_default;
 
@@ -57,15 +57,25 @@ impl Accounts {
 
     /// The saved accounts; none if there is no file yet.
     pub fn load() -> Result<Accounts, String> {
-        match std::fs::read_to_string(Self::path()) {
-            Ok(s) => toml::from_str(&s).map_err(|e| format!("{}: {e}", Self::path().display())),
+        Self::load_from(&Self::path())
+    }
+
+    /// The accounts saved in `path`; none if there is no such file.
+    pub fn load_from(path: &Path) -> Result<Accounts, String> {
+        match std::fs::read_to_string(path) {
+            Ok(s) => toml::from_str(&s).map_err(|e| format!("{}: {e}", path.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Accounts::default()),
-            Err(e) => Err(format!("{}: {e}", Self::path().display())),
+            Err(e) => Err(format!("{}: {e}", path.display())),
         }
     }
 
     pub fn save(&self) -> Result<(), String> {
-        let path = Self::path();
+        self.save_to(&Self::path())
+    }
+
+    /// Write the accounts to `path` atomically (a temporary file in the
+    /// same folder, then a rename).
+    pub fn save_to(&self, path: &Path) -> Result<(), String> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
@@ -78,7 +88,7 @@ impl Accounts {
         );
         let tmp = path.with_extension("toml.tmp");
         std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
     }
 
     pub fn get(&self, id: u64) -> Option<&Account> {
