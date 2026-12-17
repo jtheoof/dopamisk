@@ -1,0 +1,105 @@
+//! The panel's widget kit: the components of docs/design.md, drawn with
+//! the theme's tokens. Screens build their views from these and from
+//! plain `div`s; no screen styles a control itself.
+//!
+//! - [`Button`]: ours (gpui-base behaviour, our look: outlined, cut
+//!   corner, hand cursor, focus ring).
+//! - [`Checkbox`], [`Radios`], [`Slider`]: ours, over gpui-base's
+//!   unstyled widgets (focus, keys, accessibility).
+//! - [`Dropdown`] (with [`Choices`]) and [`TextInput`] (with a number
+//!   variant): GPUI Kit's `Select` and `Input` inside our field frame.
+//! - [`Section`], [`FormRow`], [`GroupHeader`], [`HelpIcon`], [`tooltip`],
+//!   [`Note`], [`ButtonRow`]:
+//!   layout and text.
+//!
+//! Widgets that keep their own state (`TextInput`, `Dropdown`, `Slider`)
+//! hold it in an entity the screen's *view* creates; see the screen
+//! pattern in `super` (mod.rs) for how to keep it in step.
+
+// The kit is for the screens still to port too: not all of it is used
+// yet.
+#![allow(dead_code, unused_imports)]
+
+mod button;
+mod checkbox;
+mod dropdown;
+pub mod frame;
+mod input;
+mod layout;
+mod radio;
+mod slider;
+
+pub use button::{Button, ButtonRow};
+pub use checkbox::Checkbox;
+pub use dropdown::{Choices, Dropdown};
+pub use frame::Cut;
+pub use input::{set_text, StepAction, TextInput};
+pub use layout::{column, row, tooltip, FormRow, GroupHeader, HelpIcon, Note, Section, Tone};
+pub use radio::Radios;
+pub use slider::Slider;
+
+pub use gpui_base::slider::{SliderEvent, SliderState, SliderValue};
+pub use gpui_component::input::{InputEvent, InputState};
+pub use gpui_component::select::{SelectEvent, SelectItem, SelectState};
+pub use gpui_component::spinner::Spinner;
+
+/// The icons the panel uses beyond GPUI Kit's default set, served with
+/// it (see `assets`).
+pub mod icons {
+    use gpui_kit_assets::IconName;
+
+    pub const DISPLAY: IconName = IconName::Monitor;
+    pub const CHARACTERS: IconName = IconName::Users;
+    pub const HOTKEYS: IconName = IconName::Keyboard;
+    pub const SYNC: IconName = IconName::RefreshCw;
+    pub const THREATS: IconName = IconName::ShieldAlert;
+    pub const HELP: IconName = IconName::CircleQuestionMark;
+    pub const GITHUB: IconName = IconName::Github;
+    pub const MINIMIZE: IconName = IconName::WindowMinimize;
+    pub const CLOSE: IconName = IconName::WindowClose;
+    /// Remove (a character from an account).
+    pub const REMOVE: IconName = IconName::Close;
+
+    /// The dropdown's arrow: a small filled `▾`, as in the client (not
+    /// Lucide's outline chevron).
+    pub fn caret_down() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::CARET_DOWN)
+    }
+}
+
+/// GPUI Kit's default icons plus the panel's own (see `icons`).
+pub mod assets {
+    use std::borrow::Cow;
+
+    use gpui::{AssetSource, Result, SharedString};
+
+    gpui_kit_assets::icon_assets!(
+        Extra,
+        [Monitor, Users, Keyboard, ShieldAlert, CircleQuestionMark]
+    );
+
+    /// Our own icons, drawn for the panel.
+    pub const CARET_DOWN: &str = "icons/dopamisk/caret-down.svg";
+    const CARET_DOWN_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M1 3h8L5 7.5z" fill="currentColor"/></svg>"#;
+
+    pub struct Assets;
+
+    impl AssetSource for Assets {
+        fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+            if path == CARET_DOWN {
+                return Ok(Some(Cow::Borrowed(CARET_DOWN_SVG)));
+            }
+            // Ours first: the Kit's set errs on a path it doesn't have.
+            match Extra.load(path)? {
+                Some(found) => Ok(Some(found)),
+                None => gpui_kit_assets::Assets.load(path),
+            }
+        }
+
+        fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+            let mut all = gpui_kit_assets::Assets.list(path)?;
+            all.extend(Extra.list(path)?);
+            Ok(all)
+        }
+    }
+}

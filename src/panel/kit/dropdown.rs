@@ -1,0 +1,194 @@
+//! Dropdown (docs/design.md, Dropdown): the field frame (`surface-sunken`
+//! fill, 1 px `border-field`, the corner cut), the value in `text`; open,
+//! a `surface-popup` list with the current item on `selected-item`.
+//! Focus turns the border to the accent; hover fills it with `hover`.
+//! The arrow is a small filled `▾`. Disabled: the value in
+//! `text-disabled`, no focus.
+//!
+//! GPUI Kit's `Select` does the work (keyboard, the popup list), drawn
+//! without its own frame and restyled through the kit theme (see
+//! `theme::restyle_kit`). Its value lives in a `SelectState` entity: use
+//! [`Choices`] to hold one and keep it in step with the screen's state.
+
+use gpui::{
+    div, prelude::*, App, Context, Entity, Focusable, IntoElement, RenderOnce, SharedString,
+    Subscription, Window,
+};
+use gpui_component::select::{Select, SelectEvent, SelectItem, SelectState};
+use gpui_component::{Icon, Sizable};
+
+use super::frame::{self, Cut};
+use super::icons;
+use crate::panel::theme::{color, kit_size, size, text, tokens};
+
+#[derive(IntoElement)]
+pub struct Dropdown<T: SelectItem + 'static> {
+    state: Entity<SelectState<Vec<T>>>,
+    items: Vec<T>,
+    placeholder: Option<SharedString>,
+    disabled: bool,
+}
+
+impl<T: SelectItem + Clone + 'static> Dropdown<T> {
+    pub fn new(choices: &Choices<T>) -> Self {
+        Dropdown {
+            state: choices.state.clone(),
+            items: choices.items.clone(),
+            placeholder: None,
+            disabled: false,
+        }
+    }
+
+    /// Shown while nothing is picked: sentence case, capital first.
+    pub fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
+        self.placeholder = Some(text.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+impl<T: SelectItem + 'static> RenderOnce for Dropdown<T>
+where
+    T::Value: PartialEq,
+{
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(window, cx);
+        let disabled = self.disabled;
+        let focused = !disabled
+            && window.is_window_active()
+            && self.state.read(cx).focus_handle(cx).is_focused(window);
+        let border = if focused {
+            t.border_primary
+        } else {
+            t.border_field
+        };
+        let frame = div()
+            .relative()
+            .flex()
+            .items_center()
+            .h(size::CONTROL)
+            .w_full()
+            .min_w_0()
+            .text_size(text::BODY)
+            .child(frame::backdrop(
+                Cut::BottomRight,
+                Some(color(t.surface_sunken)),
+                (!disabled).then(|| color(t.hover)),
+                color(border),
+            ));
+        if disabled {
+            // GPUI Kit draws a disabled value in its placeholder colour:
+            // draw it ourselves, in `text-disabled`, and take no focus.
+            let current = self.state.read(cx).selected_value();
+            let title = self
+                .items
+                .iter()
+                .find(|i| Some(i.value()) == current)
+                .map(|i| i.title())
+                .or(self.placeholder)
+                .unwrap_or_default();
+            return frame
+                .text_color(color(t.text_disabled))
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .px(size::S8)
+                        .truncate()
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .pr(size::S8)
+                        .child(Icon::new(icons::caret_down()).size(size::ICON_SMALL)),
+                );
+        }
+        frame
+            .cursor_pointer()
+            .hover(|s| s)
+            .text_color(color(t.text))
+            .child(
+                Select::new(&self.state)
+                    .appearance(false)
+                    .with_size(kit_size())
+                    .icon(icons::caret_down())
+                    .when_some(self.placeholder, |s, p| s.placeholder(p))
+                    .w_full()
+                    .h_full(),
+            )
+    }
+}
+
+/// A dropdown's state and the items it was last given, so they're only
+/// replaced when they change (replacing them closes an open list).
+pub struct Choices<T: SelectItem + 'static> {
+    state: Entity<SelectState<Vec<T>>>,
+    items: Vec<T>,
+}
+
+impl<T: SelectItem + PartialEq + Clone + 'static> Choices<T> {
+    /// A dropdown calling `on_pick` with the value picked. Keep the
+    /// subscription in the view.
+    pub fn new<V: 'static>(
+        window: &mut Window,
+        cx: &mut Context<V>,
+        on_pick: impl Fn(&mut V, T::Value, &mut Window, &mut Context<V>) + 'static,
+    ) -> (Self, Subscription)
+    where
+        T::Value: Clone,
+    {
+        let state = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let sub = cx.subscribe_in(
+            &state,
+            window,
+            move |this, _, ev: &SelectEvent<Vec<T>>, window, cx| {
+                if let SelectEvent::Confirm(Some(v)) = ev {
+                    on_pick(this, v.clone(), window, cx);
+                }
+            },
+        );
+        (
+            Choices {
+                state,
+                items: Vec::new(),
+            },
+            sub,
+        )
+    }
+
+    /// The items last given.
+    pub fn items(&self) -> &[T] {
+        &self.items
+    }
+
+    /// Show `items` with `selected` picked, touching the widget only
+    /// where it differs.
+    pub fn set(
+        &mut self,
+        items: Vec<T>,
+        selected: Option<&T::Value>,
+        window: &mut Window,
+        cx: &mut App,
+    ) where
+        T::Value: PartialEq,
+    {
+        if self.items != items {
+            self.items = items.clone();
+            self.state
+                .update(cx, |s, cx| s.set_items(items, window, cx));
+        }
+        let current = self.state.read(cx).selected_value().cloned();
+        if current.as_ref() != selected {
+            self.state.update(cx, |s, cx| match selected {
+                Some(v) => s.set_selected_value(v, window, cx),
+                None => s.set_selected_index(None, window, cx),
+            });
+        }
+    }
+}

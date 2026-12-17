@@ -37,6 +37,7 @@ impl Rgb {
     }
 
     /// WCAG relative luminance.
+    #[cfg(test)]
     pub fn luminance(self) -> f32 {
         let lin = |c: u8| {
             let c = c as f32 / 255.0;
@@ -51,6 +52,7 @@ impl Rgb {
     }
 
     /// WCAG contrast ratio between two colours, 1 to 21.
+    #[cfg(test)]
     pub fn contrast(self, other: Rgb) -> f32 {
         let (a, b) = (self.luminance(), other.luminance());
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
@@ -206,6 +208,8 @@ pub struct Tokens {
     pub control_fill: Rgb,
     pub control_fill_neutral: Rgb,
     pub primary_fill: Rgb,
+    /// The primary button under the pointer.
+    pub primary_hover: Rgb,
     pub selected_bar: Rgb,
     pub tab_underline: Rgb,
     /// The slider handle when disabled: primary at 45%.
@@ -269,6 +273,7 @@ impl Tokens {
             control_fill: surface.mix(primary, 0.08),
             control_fill_neutral: surface.mix(WHITE, 0.05),
             primary_fill: surface.mix(primary, 0.33),
+            primary_hover: surface.mix(primary, 0.40),
             selected_bar: primary,
             tab_underline: Rgb(0xb0b0b0),
             primary_disabled: surface.mix(primary, 0.45),
@@ -373,7 +378,10 @@ mod tests {
         // The primary button's label is text_strong.
         need(
             ("text_strong", t.text_strong),
-            &[("primary_fill", t.primary_fill)],
+            &[
+                ("primary_fill", t.primary_fill),
+                ("primary_hover", t.primary_hover),
+            ],
         );
         need(("text", t.text), &everywhere);
         // Subtitles, help, placeholders, captions: on the window, bars,
