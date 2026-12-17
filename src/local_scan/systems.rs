@@ -55,6 +55,15 @@ fn local_log_id(file_name: &str) -> Option<u64> {
         .ok()
 }
 
+/// When the session of a `Local_<date>_<time>_<characterID>.txt` began,
+/// as `YYYYmmdd_HHMMSS` in EVE time (UTC), which sorts by time.
+#[cfg_attr(not(feature = "map"), allow(dead_code))]
+fn session_start(file_name: &str) -> Option<&str> {
+    let stamp = file_name.strip_prefix("Local_")?.get(..15)?;
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    (stamp.as_bytes()[8] == b'_' && digits(&stamp[..8]) && digits(&stamp[9..])).then_some(stamp)
+}
+
 /// One log file read up to `offset`.
 #[derive(Debug)]
 struct Tail {
@@ -196,6 +205,27 @@ impl SystemTracker {
     pub fn system_of(&self, character: &str) -> Option<&str> {
         self.systems.get(character).map(String::as_str)
     }
+
+    /// Each character whose newest session began at or after `since`
+    /// (`YYYYmmdd_HHMMSS`, EVE time), with its system. Sessions from
+    /// before the last downtime belong to clients that have since closed.
+    #[cfg_attr(not(feature = "map"), allow(dead_code))]
+    pub fn sessions_since(&self, since: &str) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = self
+            .tails
+            .values()
+            .filter(|tail| {
+                tail.path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(session_start)
+                    .is_some_and(|start| start >= since)
+            })
+            .filter_map(|tail| Some((tail.listener.clone()?, tail.system.clone()?)))
+            .collect();
+        out.sort();
+        out
+    }
 }
 
 #[cfg(test)]
@@ -293,5 +323,32 @@ mod tests {
         std::fs::write(&new, utf16(&(HEADER.to_string() + &change("WUZ-WM")))).unwrap();
         tracker.poll();
         assert_eq!(tracker.system_of("Moona Rockaya"), Some("WUZ-WM"));
+    }
+
+    #[test]
+    fn reads_session_start_from_name() {
+        assert_eq!(
+            session_start("Local_20261128_011207_2124287637.txt"),
+            Some("20261128_011207")
+        );
+        assert_eq!(session_start("Local_2026112_011207_1.txt"), None);
+        assert_eq!(session_start("Fleet_20261128_011207_1.txt"), None);
+    }
+
+    #[test]
+    fn lists_only_sessions_since_a_time() {
+        let dir = scratch("local-since");
+        let header = |name: &str| HEADER.replace("Moona Rockaya", name);
+        let old = dir.join("Local_20261127_200000_1.txt");
+        std::fs::write(&old, utf16(&(header("Old Alt") + &change("Jita")))).unwrap();
+        let new = dir.join("Local_20261128_113000_2.txt");
+        std::fs::write(&new, utf16(&(header("Main") + &change("N2IS-B")))).unwrap();
+        let mut tracker = SystemTracker::new(dir);
+        tracker.poll();
+        assert_eq!(
+            tracker.sessions_since("20261128_110000"),
+            vec![("Main".to_string(), "N2IS-B".to_string())]
+        );
+        assert_eq!(tracker.sessions_since("20261127_000000").len(), 2);
     }
 }

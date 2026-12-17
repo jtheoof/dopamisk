@@ -500,7 +500,7 @@ fn main() -> Result<()> {
 
         #[cfg(feature = "map")]
         "map" => {
-            map::run(args.get(2).map(String::as_str))?;
+            map::run(&config, args.get(2).map(String::as_str))?;
         }
 
         #[cfg(not(feature = "map"))]
