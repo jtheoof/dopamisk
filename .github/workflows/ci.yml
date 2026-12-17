@@ -73,8 +73,8 @@ jobs:
       - name: Run the map's tests
         run: "cargo test --locked --features map --bin dopamisk map::"
 
-      # The gpui Sync tab spike isn't in releases, but keeps building.
-      - name: Run clippy with the gpui panel spike
+      # The gpui config panel isn't in releases yet, but keeps building.
+      - name: Run clippy with the gpui config panel
         run: cargo clippy --locked --all-targets --features panel-gpui -- -D warnings
 
   integration-linux:

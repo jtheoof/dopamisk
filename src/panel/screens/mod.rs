@@ -1,0 +1,173 @@
+//! The panel's screens, one file each, listed once in [`all`]. See the
+//! screen pattern in the panel's module docs (`super`) and in
+//! docs/gpui-panel.md.
+
+mod characters;
+mod display;
+mod hotkeys;
+mod sync;
+mod threats;
+
+use std::sync::{Arc, Mutex};
+
+use gpui::{prelude::*, AnyView, App, Context, Entity, IntoElement, Render, SharedString, Window};
+use gpui_kit_assets::IconName;
+
+use super::kit::{Note, Section, Tone};
+use super::store::Store;
+use crate::config::{Config, LiveSettings};
+use crate::eve_settings::accounts::Accounts;
+use crate::panel_bridge::UiRequest;
+use crate::version_check::UpdateStatus;
+
+/// The screens in the order of the sidebar. One line each.
+pub fn all(shared: &Shared, cx: &mut App) -> Vec<Box<dyn AnyScreen>> {
+    vec![
+        new::<display::Display>(shared, cx),
+        new::<characters::Characters>(shared, cx),
+        new::<hotkeys::Hotkeys>(shared, cx),
+        new::<sync::Sync>(shared, cx),
+        new::<threats::Threats>(shared, cx),
+    ]
+}
+
+/// A screen of the panel: its state, which lives as long as the app,
+/// and its view, rebuilt in each window the panel opens.
+pub trait Screen: Sized + 'static {
+    /// The sidebar label, in Title Case.
+    const TITLE: &'static str;
+    const ICON: IconName;
+    /// The screen in one window: its widgets' own state and its look.
+    type View: Render;
+
+    /// Build the state, once, when the panel starts (window or not).
+    fn new(shared: &Shared, cx: &mut Context<Self>) -> Self;
+
+    /// Build the view, each time the panel's window opens.
+    fn view(
+        state: Entity<Self>,
+        shared: &Shared,
+        window: &mut Window,
+        cx: &mut Context<Self::View>,
+    ) -> Self::View;
+
+    /// The screen was shown (its tab picked, with the window open) or
+    /// hidden: start or stop what only matters while it's seen.
+    fn shown(&mut self, _visible: bool, _cx: &mut Context<Self>) {}
+
+    /// A request from the tray or the daemon (see `panel_bridge`). The
+    /// panel handles Open, TogglePreviews and Quit; screens get the rest.
+    fn request(&mut self, _request: &UiRequest, _cx: &mut Context<Self>) {}
+
+    /// What the screen is writing, while it is: the window won't close
+    /// and the panel won't quit meanwhile.
+    fn busy(&self) -> Option<&'static str> {
+        None
+    }
+}
+
+/// What every screen gets: the config store, the settings the previews
+/// read live, and what the panel knows about its surroundings.
+#[derive(Clone)]
+pub struct Shared {
+    pub store: Entity<Store>,
+    pub live: Arc<Mutex<LiveSettings>>,
+    pub status: Entity<Status>,
+}
+
+impl Shared {
+    /// The config as it is now (with edits not written yet).
+    pub fn config<'a>(&self, cx: &'a App) -> &'a Config {
+        self.store.read(cx).config()
+    }
+
+    /// Change the config: at once for every screen (observe `store`), in
+    /// config.toml once edits stop. `edit` must set only what changed:
+    /// capture the new value, as in `move |c| c.show_previews = on`.
+    pub fn edit(&self, cx: &mut App, edit: impl Fn(&mut Config) + 'static) {
+        self.store.update(cx, |store, cx| {
+            store.edit(edit);
+            cx.notify();
+        });
+    }
+
+    /// Push a change to the running previews now (they read
+    /// `LiveSettings`, not config.toml). Save it with `edit` too.
+    pub fn live(&self, f: impl FnOnce(&mut LiveSettings)) {
+        if let Ok(mut live) = self.live.lock() {
+            f(&mut live);
+        }
+    }
+
+    /// The EVE accounts as they are on disk now.
+    pub fn accounts(&self, cx: &App) -> Result<Accounts, String> {
+        self.store.read(cx).accounts()
+    }
+}
+
+/// What the panel knows about its surroundings, for screens to show.
+pub struct Status {
+    /// Why the tray icon couldn't be shown, while "keep running in the
+    /// tray" is on.
+    pub tray_error: Option<String>,
+    /// Whether restacking EVE windows works here (not on GNOME Wayland).
+    pub restack_supported: bool,
+    /// Whether a daemon runs with this panel (`dopamisk start`), or this
+    /// is the window alone (`dopamisk panel-gpui`).
+    #[allow(dead_code)] // For the Display screen (the tray settings).
+    pub with_daemon: bool,
+    /// The version check's answer, once it came.
+    pub update: Option<UpdateStatus>,
+}
+
+/// A screen behind its type, for the panel to hold the five together.
+pub trait AnyScreen {
+    fn title(&self) -> &'static str;
+    fn icon(&self) -> IconName;
+    fn view(&self, shared: &Shared, window: &mut Window, cx: &mut App) -> AnyView;
+    fn shown(&self, visible: bool, cx: &mut App);
+    fn request(&self, request: &UiRequest, cx: &mut App);
+    fn busy(&self, cx: &App) -> Option<&'static str>;
+}
+
+fn new<S: Screen>(shared: &Shared, cx: &mut App) -> Box<dyn AnyScreen> {
+    let shared = shared.clone();
+    Box::new(cx.new(|cx| S::new(&shared, cx)))
+}
+
+impl<S: Screen> AnyScreen for Entity<S> {
+    fn title(&self) -> &'static str {
+        S::TITLE
+    }
+
+    fn icon(&self) -> IconName {
+        S::ICON
+    }
+
+    fn view(&self, shared: &Shared, window: &mut Window, cx: &mut App) -> AnyView {
+        let state = self.clone();
+        cx.new(|cx| S::view(state, shared, window, cx)).into()
+    }
+
+    fn shown(&self, visible: bool, cx: &mut App) {
+        self.update(cx, |s, cx| s.shown(visible, cx));
+    }
+
+    fn request(&self, request: &UiRequest, cx: &mut App) {
+        self.update(cx, |s, cx| s.request(request, cx));
+    }
+
+    fn busy(&self, cx: &App) -> Option<&'static str> {
+        self.read(cx).busy()
+    }
+}
+
+/// The body of a screen not ported from the iced panel yet.
+pub fn coming_soon(what: impl Into<SharedString>) -> impl IntoElement {
+    Section::new("Coming Soon").subtitle(what).child(Note::new(
+        "This screen hasn't moved to the new panel yet. Until it does, \
+             change these settings in config.toml or with the panel of a \
+             build without panel-gpui.",
+        Tone::Secondary,
+    ))
+}

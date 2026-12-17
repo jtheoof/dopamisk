@@ -1,13 +1,84 @@
-//! The config panel on gpui (feature `panel-gpui`), to replace the iced
-//! one. Built up in steps: for now its toolkit-neutral parts, its theme
-//! and its widgets.
+//! The config panel on gpui (`--features panel-gpui`), replacing the iced
+//! one (`crate::config_panel`): `dopamisk start` runs it on the main
+//! thread, next to the daemon's worker thread, and `dopamisk panel-gpui`
+//! opens the window alone. Looks: docs/design.md. Pattern: this comment
+//! and docs/gpui-panel.md.
+//!
+//! - `app`: the window's lifecycle, the tray, tray and daemon requests,
+//!   the store's timers.
+//! - `chrome`: the window's title bar (our own decorations), sidebar
+//!   and action bar.
+//! - `theme`, `tokens`, `eve_theme`: colours from the main's EVE theme,
+//!   the type scale and spacing. The only places with colour and size
+//!   literals: a test in `literals` fails on one anywhere else.
+//! - `kit`: the widgets. `store`: config.toml and eve_accounts.toml.
+//! - `screens`: one file per screen.
+//!
+//! # The screen pattern
+//!
+//! A screen is two types in its own file under `screens/`:
+//!
+//! - **The state** (`impl Screen`): built once when the panel starts, it
+//!   lives as long as the app, window open or not. It holds what the
+//!   screen knows (often a toolkit-neutral model, like `sync_model`),
+//!   handles messages in plain methods, runs background jobs and timers,
+//!   and saves. Nothing about widgets.
+//! - **The view** (`Screen::View`, `impl Render`): built each time the
+//!   window opens. It holds the widgets that keep state of their own
+//!   (`kit::TextInput`'s `InputState`, `kit::Dropdown`'s `Choices`,
+//!   `kit::Slider`'s `SliderState`) and draws the screen with the kit.
+//!
+//! Widgets that keep their own state are kept in step both ways, always
+//! the same way:
+//!
+//! - widget → state: the view subscribes to the widget's events
+//!   (`cx.subscribe_in`) and calls a method of the state;
+//! - state → widget: the view observes the state and the store
+//!   (`cx.observe_in`) and writes values back with guarded setters
+//!   (`kit::set_text`, `Choices::set`) that do nothing when the widget
+//!   already shows the value, so typing and open lists aren't disturbed.
+//!
+//! Stateless widgets (`Button`, `Checkbox`, `Radios`) take their value
+//! from the state on every render and report through a closure that
+//! updates the state entity. `render` only reads.
+//!
+//! Config: `shared.config(cx)` reads it; `shared.edit(cx, move |c| ...)`
+//! changes it. An edit sets only what changed (it runs again on the file
+//! as it is on disk when written, so the daemon's and anyone else's
+//! changes survive), shows at once to every screen that observes
+//! `shared.store`, and is written once edits stop for 300 ms. Accounts:
+//! `shared.accounts(cx)`, and `store.edit_accounts` to change them.
+//!
+//! Live settings: `shared.live(|l| l.preview_width = w)` changes what the
+//! previews show right away; `edit` the config as well to keep it.
+//!
+//! Background jobs: `cx.background_spawn` the work in the state, then
+//! `cx.spawn` to await it and update the state. While a job writes,
+//! `Screen::busy` returns what it does: the window won't close and the
+//! panel won't quit meanwhile.
+//!
+//! Tray requests meant for screens (`UiRequest::ClientsStopping`,
+//! `RegionPicked`) arrive in `Screen::request`; `Screen::shown` says when
+//! the screen is seen, for work that only matters then.
+//!
+//! See `screens/sync.rs` for a full example and docs/gpui-panel.md for a
+//! minimal one.
 
+#[cfg(feature = "panel-gpui")]
+mod app;
+#[cfg(feature = "panel-gpui")]
+mod chrome;
 mod eve_theme;
 #[cfg(feature = "panel-gpui")]
 mod kit;
 #[cfg(test)]
 mod literals;
+#[cfg(feature = "panel-gpui")]
+mod screens;
 mod store;
 #[cfg(feature = "panel-gpui")]
 mod theme;
 mod tokens;
+
+#[cfg(feature = "panel-gpui")]
+pub use app::{run, Mode};

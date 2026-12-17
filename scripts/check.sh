@@ -8,7 +8,7 @@
 #   fmt             cargo fmt --check
 #   clippy linux    cargo clippy --all-targets -D warnings, without and
 #                   with the region map (--features map), and with the
-#                   gpui Sync tab spike (--features panel-gpui)
+#                   gpui config panel (--features panel-gpui)
 #   tests           cargo test --locked --features map
 #
 # Usage:
