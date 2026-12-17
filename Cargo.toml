@@ -51,6 +51,10 @@ iced = { version = "0.14", features = ["image", "smol"] }
 # only the resulting pixmap goes to the X server, so this is a one-shot
 # cost at preview creation, not per-frame.
 ab_glyph = "0.2"
+# The channel that carries tray and IPC requests to the config panel,
+# whichever toolkit draws it (see panel_bridge.rs). Already in the tree
+# through iced and gpui.
+futures = "0.3"
 # HTTP client for the version check. rustls-tls keeps it pure-ish Rust so
 # cargo-xwin cross-builds work without a system OpenSSL/SChannel.
 reqwest = { version = "0.12", features = [

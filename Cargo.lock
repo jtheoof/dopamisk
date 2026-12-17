@@ -1465,6 +1465,7 @@ dependencies = [
  "dirs 5.0.1",
  "evdev",
  "fd-lock",
+ "futures",
  "gbm",
  "gpui",
  "gpui-component",
