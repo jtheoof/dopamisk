@@ -8,6 +8,9 @@
 //! system's. The map follows the main character (the configured main, or
 //! the first character found) from region to region until another region
 //! is picked by hand; `F` follows again.
+//!
+//! On desktops that leave decorations to the app (GNOME on Wayland), the
+//! top bar moves the window and has a close button.
 
 use super::data::MapData;
 use super::pilots::Positions;
@@ -212,7 +215,10 @@ impl MapView {
         cx.notify();
     }
 
-    fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The bar at the top. Where the desktop draws no title bar (GNOME on
+    /// Wayland), it stands in for one: drag its empty part to move the
+    /// window, and it gets a close button.
+    fn top_bar(&self, client_side: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let source = &self.data.source;
         let release = match (&source.release, source.build_number) {
             (Some(r), Some(b)) => format!("SDE {r}, build {b}"),
@@ -250,8 +256,16 @@ impl MapView {
             .child(
                 div()
                     .flex_1()
+                    .h_full()
+                    .flex()
+                    .items_center()
                     .text_size(px(12.0))
                     .text_color(rgb(DIM))
+                    .when(client_side, |d| {
+                        d.on_mouse_down(MouseButton::Left, |_, window, _| {
+                            window.start_window_move()
+                        })
+                    })
                     .child(format!(
                         "drag to pan · scroll to zoom · 0 fits · S colours by {}",
                         if self.security_colors {
@@ -267,6 +281,19 @@ impl MapView {
                     .text_color(rgb(DIM))
                     .child(format!("{colours} colours · {release}")),
             )
+            .when(client_side, |d| {
+                d.child(
+                    div()
+                        .id("close")
+                        .px(px(6.0))
+                        .text_size(px(15.0))
+                        .text_color(rgb(DIM))
+                        .hover(|s| s.text_color(rgb(TEXT)))
+                        .cursor_pointer()
+                        .child("✕")
+                        .on_click(|_, window, _| window.remove_window()),
+                )
+            })
     }
 
     fn follow_status(&self) -> impl IntoElement {
@@ -317,7 +344,11 @@ impl MapView {
 }
 
 impl Render for MapView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let client_side = matches!(
+            window.window_decorations(),
+            gpui::Decorations::Client { .. }
+        );
         let (data, map, viewport) = (self.data.clone(), self.map.clone(), self.viewport.clone());
         let scene = Scene {
             font: self.font.clone(),
@@ -401,7 +432,7 @@ impl Render for MapView {
             .font_family(self.font.clone())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.on_key(ev, cx)))
-            .child(self.top_bar(cx))
+            .child(self.top_bar(client_side, cx))
             .child(map_area)
     }
 }
