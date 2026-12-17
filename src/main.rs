@@ -16,6 +16,8 @@ mod eve_settings;
 mod ipc;
 mod local_scan;
 mod lock;
+#[cfg(feature = "map")]
+mod map;
 mod notify;
 mod panel_bridge;
 mod paths;

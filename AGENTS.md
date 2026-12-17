@@ -93,6 +93,12 @@ they take over focus while they run: run them when you're away from the
 keyboard or in a nested compositor, and never from an agent without
 asking.
 
+## Map data
+
+`assets/map/sde.json`, the region map's systems and gates, is generated
+from CCP's static data by `scripts/map-data.py`. To update it after an
+EVE patch, or to change what it holds, follow `docs/map-data.md`.
+
 ## Agents
 
 `.claude/agents/` holds subagents for Claude Code. Other tools can read
