@@ -7,7 +7,8 @@
 #   commits         commit messages since the base, with committed
 #   fmt             cargo fmt --check
 #   clippy linux    cargo clippy --all-targets -D warnings, without and
-#                   with the region map (--features map)
+#                   with the region map (--features map), and with the
+#                   gpui Sync tab spike (--features panel-gpui)
 #   clippy windows  the same for x86_64-pc-windows-msvc, with cargo-xwin
 #                   (a check only: gpui's Windows shaders need Windows to
 #                   build for real, which CI does)
@@ -60,6 +61,7 @@ fi
 step fmt cargo fmt --check
 step "clippy linux" cargo clippy --all-targets --locked -- -D warnings
 step "clippy linux map" cargo clippy --all-targets --locked --features map -- -D warnings
+step "clippy linux panel-gpui" cargo clippy --all-targets --locked --features panel-gpui -- -D warnings
 
 if ! command -v cargo-xwin >/dev/null; then
     skip "clippy windows" "install with: cargo install --locked cargo-xwin"
