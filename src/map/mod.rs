@@ -3,3 +3,4 @@
 //! panel's iced each want the main thread.
 
 pub mod data;
+pub mod fonts;
