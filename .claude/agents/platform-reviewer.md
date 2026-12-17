@@ -1,6 +1,6 @@
 ---
 name: platform-reviewer
-description: Reviews a Dopamisk diff for gaps between the X11, Wayland and Windows backends, wrong cfg gating, IPC and config compatibility, and the no-Rift rule. Use it before opening a pull request that touches window management, input, previews, the tray, IPC, config or paths. Read-only.
+description: Reviews a Dopamisk diff for gaps between the X11, Wayland and Windows backends, wrong cfg gating, IPC and config compatibility, and Rift attribution. Use it before opening a pull request that touches window management, input, previews, the tray, IPC, config or paths. Read-only.
 tools: Read, Grep, Glob, Bash
 model: opus
 ---
@@ -67,11 +67,11 @@ whole function or module a hunk touches, not just the hunk.
    and explains the migration (see Releases in `AGENTS.md`).
 5. **Input and focus.** Hotkey, mouse and focus changes on one platform
    that change what the same binding does on another.
-6. **Rift.** Translating Rift's Kotlin is allowed under the conditions
-   in `AGENTS.md` (Things not to do). Flag a file with code translated
-   from Rift that lacks the `// Translated from RIFT, ...` header, and
-   any change that would publish Dopamisk while Rift's MIT grant isn't
-   on file, such as making a release or adding a package.
+6. **Rift.** Translating Rift's Kotlin (7.0.0 and later, MIT) is
+   allowed. Translated files need no header of their own, but MIT asks
+   for Nohus's notice once: flag a change that brings in code
+   translated from Rift while `LICENSE.md` lacks
+   `Copyright (c) 2023-2026 Marcin Wisniowski (Nohus)`.
 
 ## Out of scope
 
