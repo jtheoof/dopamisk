@@ -1,12 +1,14 @@
 //! Copying one character's settings to others: the plan (what a dry run
-//! shows, with every new file already built) and applying it, with a
-//! backup of every replaced file. Ported from `eve-copy-settings`.
+//! shows, with every new file already built) and applying it, after a
+//! backup of every settings profile (see `backup`). Ported from
+//! `eve-copy-settings`.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::accounts::Accounts;
+use super::backup::{self, Backup, Store};
 use super::layout::Layout;
 use super::merge;
 
@@ -110,11 +112,13 @@ pub struct Options {
     pub fix_tags: bool,
 }
 
-/// Files to write, built in memory, with the state of every file the plan
-/// was made from, so applying can tell whether one changed since.
+/// Files to write (and remove), built in memory, with the state of every
+/// file the plan was made from, so applying can tell whether one changed
+/// since.
 #[derive(Debug, Clone, Default)]
 pub struct Staged {
     pub writes: Vec<(PathBuf, Vec<u8>)>,
+    pub removes: Vec<PathBuf>,
     stamps: Vec<(PathBuf, Option<Stamp>)>,
 }
 
@@ -135,6 +139,11 @@ impl Staged {
     pub(super) fn write(&mut self, path: PathBuf, data: Vec<u8>) {
         self.watch(&path);
         self.writes.push((path, data));
+    }
+
+    pub(super) fn remove(&mut self, path: PathBuf) {
+        self.watch(&path);
+        self.removes.push(path);
     }
 
     /// The first file that changed since the plan was made.
@@ -383,33 +392,21 @@ pub fn plan(
 /// What an apply did, to undo it.
 #[derive(Debug, Clone)]
 pub struct Applied {
-    pub backup: PathBuf,
-    /// (backup copy, original file) for every replaced file.
-    pub restore: Vec<(PathBuf, PathBuf)>,
-    /// Files that didn't exist before.
-    pub created: Vec<PathBuf>,
-}
-
-/// Where backups go: `$XDG_STATE_HOME/dopamisk/settings-backups` on Linux,
-/// `%LOCALAPPDATA%\dopamisk\settings-backups` on Windows.
-pub fn backup_root() -> PathBuf {
-    #[cfg(unix)]
-    let base = dirs::state_dir().or_else(dirs::data_local_dir);
-    #[cfg(windows)]
-    let base = dirs::data_local_dir();
-    base.unwrap_or_else(std::env::temp_dir)
-        .join("dopamisk")
-        .join("settings-backups")
-}
-
-/// The local time as `YYYYmmdd-HHMMSS`.
-fn timestamp() -> String {
-    crate::clock::LocalTime::now().compact()
+    /// The backup made just before.
+    pub backup: Backup,
+    /// Every file written or removed, relative to the settings folder.
+    pub touched: Vec<PathBuf>,
+    pub replaced: usize,
+    pub created: usize,
+    pub removed: usize,
 }
 
 /// Write `data` to `path` through a temporary file in the same folder,
 /// then check it reads back the same.
 fn write_file(path: &Path, data: &[u8]) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
+    }
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".dopamisk-tmp");
     let tmp = PathBuf::from(tmp);
@@ -436,9 +433,25 @@ fn check_clients() -> Result<(), String> {
     Ok(())
 }
 
-/// Write the staged files, backing up each one replaced into
-/// `<root>/<timestamp>/<its folder name>/`.
-pub fn apply(staged: &Staged, root: &Path) -> Result<Applied, String> {
+/// `path` relative to `settings`, if it is a file of one of its
+/// `settings_<profile>` folders (what a backup holds).
+fn profile_file(settings: &Path, path: &Path) -> Option<PathBuf> {
+    let rel = path.strip_prefix(settings).ok()?;
+    let mut parts = rel.components();
+    let profile = parts.next()?.as_os_str().to_str()?;
+    (profile.starts_with("settings_") && parts.next().is_some() && parts.next().is_none())
+        .then(|| rel.to_path_buf())
+}
+
+/// Write and remove the staged files of the settings folder `settings`,
+/// after backing up all of its profiles to `store` (`reason` says why,
+/// as "copy Main's settings").
+pub fn apply(
+    staged: &Staged,
+    settings: &Path,
+    reason: &str,
+    store: &Store,
+) -> Result<Applied, String> {
     check_clients()?;
     if let Some(p) = staged.changed() {
         return Err(format!(
@@ -446,72 +459,97 @@ pub fn apply(staged: &Staged, root: &Path) -> Result<Applied, String> {
             p.display()
         ));
     }
-    let stamp = timestamp();
-    let mut backup = root.join(&stamp);
-    let mut n = 1;
-    while backup.exists() {
-        n += 1;
-        backup = root.join(format!("{stamp}-{n}"));
-    }
-    let mut applied = Applied {
-        backup: backup.clone(),
-        restore: Vec::new(),
-        created: Vec::new(),
+    let rel = |path: &Path| {
+        profile_file(settings, path).ok_or_else(|| {
+            format!(
+                "{} isn't in a settings profile of {}. Nothing changed.",
+                path.display(),
+                settings.display()
+            )
+        })
     };
-    // Back up everything first, so a failed write leaves a full backup.
+    let mut touched: Vec<PathBuf> = Vec::new();
+    let (mut created, mut replaced, mut removed) = (Vec::new(), 0, 0);
     for (path, _) in &staged.writes {
-        if applied.restore.iter().any(|(_, p)| p == path) || applied.created.contains(path) {
+        let r = rel(path)?;
+        if touched.contains(&r) {
             continue;
         }
         if path.exists() {
-            let sub = path
-                .parent()
-                .and_then(|d| d.file_name())
-                .map(PathBuf::from)
-                .unwrap_or_default();
-            let dir = backup.join(sub);
-            std::fs::create_dir_all(&dir)
-                .map_err(|e| format!("can't create {}: {e}. Nothing changed.", dir.display()))?;
-            let copy = dir.join(path.file_name().unwrap_or_default());
-            std::fs::copy(path, &copy)
-                .map_err(|e| format!("can't back up {}: {e}. Nothing changed.", path.display()))?;
-            applied.restore.push((copy, path.clone()));
+            replaced += 1;
         } else {
-            applied.created.push(path.clone());
+            created.push(r.clone());
         }
+        touched.push(r);
+    }
+    for path in &staged.removes {
+        let r = rel(path)?;
+        if path.exists() && !touched.contains(&r) {
+            removed += 1;
+            touched.push(r);
+        }
+    }
+    let backup = store
+        .take(settings, reason, created.clone())
+        .map_err(|e| format!("{e}. Nothing changed."))?;
+    // Never change a file the backup doesn't hold.
+    if let Some(rel) = touched
+        .iter()
+        .find(|r| !created.contains(r) && !backup.files.contains(r))
+    {
+        return Err(format!(
+            "{} wasn't backed up. Nothing changed.",
+            settings.join(rel).display()
+        ));
     }
     // A client may have started since the preview: last check.
     check_clients()?;
+    let fail = |done: usize, e: String| {
+        if done == 0 {
+            format!("{e}. Nothing changed.")
+        } else {
+            format!(
+                "{e}. {done} file(s) were already changed; the backup is in {}",
+                backup.dir.display()
+            )
+        }
+    };
     for (i, (path, data)) in staged.writes.iter().enumerate() {
-        if let Err(e) = write_file(path, data) {
-            return Err(if i == 0 {
-                format!("{e}. Nothing changed.")
-            } else {
-                format!(
-                    "{e}. {i} file(s) were already written; the backup is in {}",
-                    backup.display()
+        write_file(path, data).map_err(|e| fail(i, e))?;
+    }
+    for (i, path) in staged.removes.iter().enumerate() {
+        if path.exists() {
+            std::fs::remove_file(path).map_err(|e| {
+                fail(
+                    staged.writes.len() + i,
+                    format!("can't remove {}: {e}", path.display()),
                 )
-            });
+            })?;
         }
     }
-    Ok(applied)
+    Ok(Applied {
+        backup,
+        touched,
+        replaced,
+        created: created.len(),
+        removed,
+    })
 }
 
-/// Put back what [`apply`] replaced and remove what it created.
-pub fn undo(applied: &Applied) -> Result<(), String> {
+/// Put back what [`apply`] changed, from the backup it made, and remove
+/// what it created. Only those files: the others may have changed since.
+pub fn undo(applied: &Applied, store: &Store) -> Result<Applied, String> {
     check_clients()?;
-    for (copy, original) in &applied.restore {
-        let data =
-            std::fs::read(copy).map_err(|e| format!("can't read {}: {e}", copy.display()))?;
-        write_file(original, &data)?;
+    let plan = backup::plan_restore(&applied.backup, Some(&applied.touched))?;
+    if plan.is_empty() {
+        return Err("Nothing to undo: those files are as they were before.".into());
     }
-    for path in &applied.created {
-        if path.exists() {
-            std::fs::remove_file(path)
-                .map_err(|e| format!("can't remove {}: {e}", path.display()))?;
-        }
-    }
-    Ok(())
+    apply(
+        &plan.staged,
+        &applied.backup.settings,
+        &format!("undo of: {}", applied.backup.reason),
+        store,
+    )
 }
 
 #[cfg(test)]
@@ -715,38 +753,64 @@ mod tests {
         .unwrap();
         let potato = f.scan.layout.profile_dir("Potato");
         let before = std::fs::read(potato.join("core_char_2.dat")).unwrap();
-        let root = f.tmp.join("backups");
+        let settings = &f.scan.layout.root;
+        let store = Store::at(f.tmp.join("backups"), 10);
         if !crate::eve_match::running_client_pids().is_empty() {
             // A real client is running on this machine: apply must refuse.
-            assert!(apply(&plan.staged, &root).is_err());
+            assert!(apply(&plan.staged, settings, "copy", &store).is_err());
             return;
         }
-        let applied = apply(&plan.staged, &root).unwrap();
+        let applied = apply(&plan.staged, settings, "copy Main's settings", &store).unwrap();
         assert_ne!(
             std::fs::read(potato.join("core_char_2.dat")).unwrap(),
             before
         );
         assert!(potato.join("core_char_3.dat").exists());
-        assert_eq!(applied.created, vec![potato.join("core_char_3.dat")]);
+        assert_eq!((applied.replaced, applied.created), (1, 1));
         assert_eq!(
-            std::fs::read(applied.backup.join("settings_Potato/core_char_2.dat")).unwrap(),
+            applied.backup.created,
+            vec![PathBuf::from("settings_Potato/core_char_3.dat")]
+        );
+        assert_eq!(
+            std::fs::read(applied.backup.dir.join("settings_Potato/core_char_2.dat")).unwrap(),
             before
         );
+        // Every profile was backed up, the main and the untouched too.
+        for rel in [
+            "settings_Default/core_char_1.dat",
+            "settings_Default/core_user_10.dat",
+            "settings_Default/core_char_4.dat",
+        ] {
+            assert!(applied.backup.dir.join(rel).is_file(), "{rel}");
+        }
         // Applying the same plan again: the files changed since.
-        assert!(apply(&plan.staged, &root).is_err());
-        undo(&applied).unwrap();
+        assert!(apply(&plan.staged, settings, "copy", &store).is_err());
+        // Undo leaves what changed since in other files alone.
+        let main = f.scan.layout.default_dir().join("core_char_1.dat");
+        std::fs::write(&main, b"played since").unwrap();
+        let undone = undo(&applied, &store).unwrap();
         assert_eq!(
             std::fs::read(potato.join("core_char_2.dat")).unwrap(),
             before
         );
         assert!(!potato.join("core_char_3.dat").exists());
+        assert_eq!(std::fs::read(&main).unwrap(), b"played since");
+        assert_eq!((undone.replaced, undone.removed), (1, 1));
+        // And undoing the undo puts the copy back.
+        undo(&undone, &store).unwrap();
+        assert!(potato.join("core_char_3.dat").exists());
+        assert_eq!(backup::list(&store.dir).len(), 3);
     }
 
     #[test]
-    fn timestamp_looks_right() {
-        let t = timestamp();
-        assert_eq!(t.len(), 15);
-        assert_eq!(&t[8..9], "-");
-        assert!(t.starts_with("20"));
+    fn writes_only_into_profiles() {
+        let f = fixture("outside");
+        let settings = &f.scan.layout.root;
+        let mut staged = Staged::default();
+        staged.write(settings.join("prefs.ini"), b"x".to_vec());
+        let store = Store::at(f.tmp.join("backups"), 10);
+        assert!(apply(&staged, settings, "copy", &store).is_err());
+        assert!(!settings.join("prefs.ini").exists());
+        assert!(backup::list(&store.dir).is_empty());
     }
 }
