@@ -749,10 +749,7 @@ impl Config {
         let config_path = Self::config_path();
 
         if let Ok(contents) = fs::read_to_string(&config_path) {
-            let mut config: Self =
-                toml::from_str(&contents).context("Failed to parse config.toml")?;
-            config.migrate_modifier_key();
-            return Ok(config);
+            return Self::parse(&contents);
         }
 
         println!("Generating config based on your display...");
@@ -769,6 +766,13 @@ impl Config {
         println!("Created config: {}", config_path.display());
         println!("Edit it to customize window sizes and positions");
 
+        Ok(config)
+    }
+
+    /// Read config.toml's text, migrating older settings as `load` does.
+    pub(crate) fn parse(contents: &str) -> Result<Self> {
+        let mut config: Self = toml::from_str(contents).context("Failed to parse config.toml")?;
+        config.migrate_modifier_key();
         Ok(config)
     }
 
