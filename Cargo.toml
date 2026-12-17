@@ -61,8 +61,8 @@ reqwest = { version = "0.12", features = [
 
 # Region map (`dopamisk map`), a proof of concept on gpui, Zed's UI
 # framework. Optional: it needs the latest stable Rust and adds about
-# 130 crates and 14 MB, so default builds and CI leave it out. Build it
-# with `cargo build --features map`. The map runs in its own process,
+# 190 crates and 23 MB to a stripped release binary, so default builds
+# leave it out. Build it with `cargo build --features map`. The map runs in its own process,
 # since gpui and the panel's iced each want the main thread.
 # Windows: gpui's D3D11 shaders are compiled with fxc.exe, which only
 # runs on Windows. Cross-builds from Linux (cargo xwin) panic in release
