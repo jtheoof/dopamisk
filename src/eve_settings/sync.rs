@@ -445,7 +445,7 @@ fn profile_file(settings: &Path, path: &Path) -> Option<PathBuf> {
 
 /// Write and remove the staged files of the settings folder `settings`,
 /// after backing up all of its profiles to `store` (`reason` says why,
-/// as "copy Main's settings").
+/// as "copy settings").
 pub fn apply(
     staged: &Staged,
     settings: &Path,
@@ -760,7 +760,7 @@ mod tests {
             assert!(apply(&plan.staged, settings, "copy", &store).is_err());
             return;
         }
-        let applied = apply(&plan.staged, settings, "copy Main's settings", &store).unwrap();
+        let applied = apply(&plan.staged, settings, "copy settings", &store).unwrap();
         assert_ne!(
             std::fs::read(potato.join("core_char_2.dat")).unwrap(),
             before
@@ -800,6 +800,45 @@ mod tests {
         undo(&undone, &store).unwrap();
         assert!(potato.join("core_char_3.dat").exists());
         assert_eq!(backup::list(&store.dir).len(), 3);
+    }
+
+    /// The main's settings go wrong in game and the next sync copies them
+    /// to the alts: the backup made before the last good sync still holds
+    /// the main's good settings, and syncing again after restoring it
+    /// fixes the alts.
+    #[test]
+    fn recovers_from_a_broken_main() {
+        if !crate::eve_match::running_client_pids().is_empty() {
+            return; // apply refuses while a real client runs
+        }
+        let f = fixture("broken-main");
+        let settings = &f.scan.layout.root;
+        let store = Store::at(f.tmp.join("backups"), 10);
+        let opts = Options {
+            what: What::CharOnly,
+            ..Options::default()
+        };
+        let sync = || {
+            let p = plan(&f.scan, &f.accounts, 1, &[2], opts).unwrap();
+            apply(&p.staged, settings, "copy settings", &store).unwrap()
+        };
+        let main = f.scan.layout.default_dir().join("core_char_1.dat");
+        let alt = f.scan.layout.profile_dir("Potato").join("core_char_2.dat");
+
+        let good = sync();
+        let good_main = std::fs::read(&main).unwrap();
+        let good_alt = std::fs::read(&alt).unwrap();
+
+        std::fs::write(&main, file(1, "broken")).unwrap();
+        sync();
+        assert_ne!(std::fs::read(&alt).unwrap(), good_alt);
+
+        // Restore the backup made before the good sync, then sync again.
+        let restore = backup::plan_restore(&good.backup, None).unwrap();
+        apply(&restore.staged, settings, "restore", &store).unwrap();
+        assert_eq!(std::fs::read(&main).unwrap(), good_main);
+        sync();
+        assert_eq!(std::fs::read(&alt).unwrap(), good_alt);
     }
 
     #[test]

@@ -38,8 +38,11 @@ pub fn root() -> PathBuf {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Manifest {
-    /// What was about to be written, as "copy Main's settings".
+    /// What was about to be written, as "copy settings".
     reason: String,
+    /// The main character then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    main: Option<String>,
     /// The folder holding the `settings_<profile>` folders.
     settings: PathBuf,
     /// Files the write after the backup created (relative to
@@ -53,6 +56,8 @@ struct Manifest {
 pub struct Backup {
     pub dir: PathBuf,
     pub reason: String,
+    /// The main character when it was made; `None` if not known.
+    pub main: Option<String>,
     /// The folder holding the `settings_<profile>` folders it was made
     /// from, and is restored to.
     pub settings: PathBuf,
@@ -67,9 +72,15 @@ impl Backup {
     fn load(dir: &Path) -> Option<Backup> {
         let text = std::fs::read_to_string(dir.join(MANIFEST)).ok()?;
         let m: Manifest = toml::from_str(&text).ok()?;
+        // Backups made before the main was noted named it in the reason.
+        let main = m.main.or_else(|| {
+            let (_, rest) = m.reason.split_once("copy ")?;
+            Some(rest.strip_suffix("'s settings")?.to_string())
+        });
         Some(Backup {
             dir: dir.to_path_buf(),
             reason: m.reason,
+            main,
             files: profile_files(dir),
             settings: m.settings,
             created: m.created,
@@ -82,6 +93,24 @@ impl Backup {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default()
+    }
+
+    /// When it was made, as `YYYY-mm-dd HH:MM:SS` (from its folder name).
+    pub fn when(&self) -> String {
+        let n = self.name();
+        let b = n.as_bytes();
+        if b.len() < 15 || b[8] != b'-' {
+            return n;
+        }
+        format!(
+            "{}-{}-{} {}:{}:{}",
+            &n[0..4],
+            &n[4..6],
+            &n[6..8],
+            &n[9..11],
+            &n[11..13],
+            &n[13..15]
+        )
     }
 }
 
@@ -136,6 +165,8 @@ pub fn list(dir: &Path) -> Vec<Backup> {
 pub struct Store {
     pub dir: PathBuf,
     pub keep: usize,
+    /// The main character, noted in each backup.
+    pub main: Option<String>,
 }
 
 impl Store {
@@ -148,6 +179,7 @@ impl Store {
         Store {
             dir,
             keep: keep.clamp(1, MAX_KEEP),
+            main: None,
         }
     }
 
@@ -197,6 +229,7 @@ impl Store {
             }
             let manifest = Manifest {
                 reason: reason.to_string(),
+                main: self.main.clone(),
                 settings: settings.to_path_buf(),
                 created,
             };
@@ -316,13 +349,12 @@ mod tests {
     fn backs_up_every_profile() {
         let tmp = temp("take");
         let s = settings(&tmp);
-        let store = Store::at(tmp.join("backups"), 10);
+        let store = Store {
+            main: Some("Main".into()),
+            ..Store::at(tmp.join("backups"), 10)
+        };
         let b = store
-            .take(
-                &s,
-                "copy Main's settings",
-                vec!["settings_Potato/new.dat".into()],
-            )
+            .take(&s, "copy settings", vec!["settings_Potato/new.dat".into()])
             .unwrap();
         assert_eq!(
             b.files,
@@ -334,7 +366,8 @@ mod tests {
             ]
             .map(PathBuf::from)
         );
-        assert_eq!(b.reason, "copy Main's settings");
+        assert_eq!(b.reason, "copy settings");
+        assert_eq!(b.main.as_deref(), Some("Main"));
         assert_eq!(b.settings, s);
         assert_eq!(b.created, vec![PathBuf::from("settings_Potato/new.dat")]);
         assert_eq!(
@@ -369,7 +402,8 @@ mod tests {
         let store = Store::at(tmp.join("backups"), 3);
         // A backup from an older version: no manifest, never removed.
         let old = store.dir.join("20261127-225230");
-        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(old.join("settings_Potato")).unwrap();
+        std::fs::write(old.join("settings_Potato/core_char_2.dat"), "old").unwrap();
         let made: Vec<Backup> = (0..5)
             .map(|i| store.take(&s, &format!("number {i}"), vec![]).unwrap())
             .collect();
@@ -377,6 +411,30 @@ mod tests {
         assert_eq!(kept, ["number 4", "number 3", "number 2"]);
         assert!(old.is_dir());
         assert!(!made[0].dir.exists() && !made[1].dir.exists());
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn notes_the_main() {
+        let tmp = temp("main");
+        let s = settings(&tmp);
+        let dir = tmp.join("backups");
+        // An older version's backup: not listed.
+        let old = dir.join("20261216-234948");
+        std::fs::create_dir_all(old.join("settings_Potato")).unwrap();
+        std::fs::write(old.join("settings_Potato/core_char_2.dat"), "old").unwrap();
+        // Made before the main was noted, but named in the reason.
+        let store = Store::at(dir.clone(), 10);
+        store
+            .take(
+                &s,
+                "sync after Stop EVE clients: copy Main's settings",
+                vec![],
+            )
+            .unwrap();
+        let all = list(&dir);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].main.as_deref(), Some("Main"));
         std::fs::remove_dir_all(&tmp).unwrap();
     }
 
@@ -416,5 +474,20 @@ mod tests {
         let only = [PathBuf::from("settings_Potato/core_char_2.dat")];
         assert!(plan_restore(&b, Some(&only)).unwrap().is_empty());
         std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn shows_when() {
+        let b = |name: &str| Backup {
+            dir: PathBuf::from("/b").join(name),
+            reason: String::new(),
+            main: None,
+            settings: PathBuf::new(),
+            files: vec![],
+            created: vec![],
+        };
+        assert_eq!(b("20261217-153002").when(), "2026-12-17 15:30:02");
+        assert_eq!(b("20261217-153002-2").when(), "2026-12-17 15:30:02");
+        assert_eq!(b("odd").when(), "odd");
     }
 }

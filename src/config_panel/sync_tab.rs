@@ -21,7 +21,7 @@ use iced::{Alignment, Element, Length};
 
 use crate::config::Config;
 use crate::eve_settings::accounts::Accounts;
-use crate::eve_settings::backup::{self, MAX_KEEP};
+use crate::eve_settings::backup::{self, Backup, Store, MAX_KEEP};
 use crate::eve_settings::detect::{self, Detected, Snapshot};
 use crate::eve_settings::graphics::{self, GraphicsPlan, Line};
 use crate::eve_settings::layout::{Layout, DEFAULT_PROFILE};
@@ -72,6 +72,9 @@ pub enum SyncMsg {
     AccountProfile(u64, String),
     AccountRemove(u64),
     BackupsKeep(usize),
+    RestorePick(BackupChoice),
+    RestoreApply,
+    RestoreUndo,
     AccountAddCharacter(u64, String),
     CharacterUnassign(String),
     MapAccount(u64),
@@ -114,6 +117,12 @@ pub struct SyncTab {
     gfx_plan: Option<Result<GraphicsPlan, String>>,
     gfx_result: Option<Result<String, String>>,
     gfx_applied: Option<Applied>,
+    /// Newest first.
+    backups: Vec<Backup>,
+    /// The backup folder picked to restore.
+    restore_pick: Option<PathBuf>,
+    restore_result: Option<Result<String, String>>,
+    restore_applied: Option<Applied>,
     detect: DetectState,
     detect_name: String,
     detect_error: Option<String>,
@@ -145,6 +154,10 @@ impl SyncTab {
             gfx_plan: None,
             gfx_result: None,
             gfx_applied: None,
+            backups: Vec::new(),
+            restore_pick: None,
+            restore_result: None,
+            restore_applied: None,
             detect: DetectState::Idle,
             detect_name: String::new(),
             detect_error: None,
@@ -180,6 +193,7 @@ impl SyncTab {
         self.scan = Some(Layout::discover(config.eve_settings_dir.as_deref()).map(Scan::new));
         self.plan = None;
         self.gfx_plan = None;
+        self.refresh_backups();
         self.poll_clients();
         let profiles = self.scan().map(|s| s.profiles.clone()).unwrap_or_default();
         let valid = |p: &Option<String>| p.as_ref().is_some_and(|p| profiles.contains(p));
@@ -196,6 +210,18 @@ impl SyncTab {
                 .iter()
                 .find(|p| Some(*p) != self.gfx_from.as_ref())
                 .cloned();
+        }
+    }
+
+    /// List the backups again, after one was made.
+    fn refresh_backups(&mut self) {
+        self.backups = backup::list(&backup::root());
+        if !self
+            .backups
+            .iter()
+            .any(|b| Some(&b.dir) == self.restore_pick.as_ref())
+        {
+            self.restore_pick = None;
         }
     }
 
@@ -218,6 +244,37 @@ fn main_of(config: &Config) -> Option<&str> {
         .iter()
         .find(|c| c.eq_ignore_ascii_case(main))
         .map(String::as_str)
+}
+
+/// Where backups go, how many are kept, and the main to note in them.
+fn store(config: &Config) -> Store {
+    Store {
+        main: config.main_character.clone(),
+        ..config.sync.backups()
+    }
+}
+
+/// A backup in the Restore list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupChoice {
+    dir: PathBuf,
+    label: String,
+}
+
+impl BackupChoice {
+    fn of(b: &Backup) -> Self {
+        let main = b.main.as_deref().unwrap_or("main unknown");
+        BackupChoice {
+            dir: b.dir.clone(),
+            label: format!("{} · {main} · {}", b.when(), b.reason),
+        }
+    }
+}
+
+impl std::fmt::Display for BackupChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
 }
 
 /// The cycle list without the main: the characters settings go to.
@@ -333,8 +390,7 @@ pub(super) fn update(panel: &mut Panel, msg: SyncMsg) {
             let (Some(Ok(plan)), Some(layout)) = (&s.plan, s.layout()) else {
                 return;
             };
-            let reason = format!("copy {}'s settings", plan.source);
-            match sync::apply(&plan.staged, &layout.root, &reason, &config.sync.backups()) {
+            match sync::apply(&plan.staged, &layout.root, "copy settings", &store(config)) {
                 Ok(applied) => {
                     s.result = Some(Ok(applied_summary(&applied)));
                     s.applied = Some(applied);
@@ -345,7 +401,7 @@ pub(super) fn update(panel: &mut Panel, msg: SyncMsg) {
         }
         SyncMsg::Undo => {
             let Some(applied) = &s.applied else { return };
-            match sync::undo(applied, &config.sync.backups()) {
+            match sync::undo(applied, &store(config)) {
                 Ok(undone) => {
                     s.result = Some(Ok(undone_summary(&undone)));
                     s.applied = None;
@@ -388,11 +444,12 @@ pub(super) fn update(panel: &mut Panel, msg: SyncMsg) {
                 return;
             };
             let reason = format!("copy graphics from {} to {}", plan.from, plan.to);
-            match sync::apply(&plan.staged, &layout.root, &reason, &config.sync.backups()) {
+            match sync::apply(&plan.staged, &layout.root, &reason, &store(config)) {
                 Ok(applied) => {
                     s.gfx_result = Some(Ok(applied_summary(&applied)));
                     s.gfx_applied = Some(applied);
                     s.gfx_plan = None;
+                    s.refresh_backups();
                 }
                 Err(e) => s.gfx_result = Some(Err(e)),
             }
@@ -401,11 +458,12 @@ pub(super) fn update(panel: &mut Panel, msg: SyncMsg) {
             let Some(applied) = &s.gfx_applied else {
                 return;
             };
-            match sync::undo(applied, &config.sync.backups()) {
+            match sync::undo(applied, &store(config)) {
                 Ok(_) => {
                     s.gfx_result = Some(Ok("Undone.".into()));
                     s.gfx_applied = None;
                     s.gfx_plan = None;
+                    s.refresh_backups();
                 }
                 Err(e) => s.gfx_result = Some(Err(e)),
             }
@@ -465,6 +523,58 @@ pub(super) fn update(panel: &mut Panel, msg: SyncMsg) {
         SyncMsg::BackupsKeep(n) => {
             config.sync.backups = n.clamp(1, MAX_KEEP);
             panel.last_change = Some(Instant::now());
+        }
+        SyncMsg::RestorePick(c) => {
+            s.restore_pick = Some(c.dir);
+            s.restore_result = None;
+        }
+        SyncMsg::RestoreApply => {
+            let Some(b) = s
+                .backups
+                .iter()
+                .find(|b| Some(&b.dir) == s.restore_pick.as_ref())
+            else {
+                return;
+            };
+            let when = b.when();
+            let result = backup::plan_restore(b, None).and_then(|plan| {
+                if plan.is_empty() {
+                    return Ok(None);
+                }
+                let reason = format!("restore of {when}");
+                sync::apply(&plan.staged, &b.settings, &reason, &store(config)).map(Some)
+            });
+            match result {
+                Ok(None) => {
+                    s.restore_result = Some(Ok(format!(
+                        "Nothing to restore: the settings are as they were on {when}."
+                    )))
+                }
+                Ok(Some(applied)) => {
+                    s.restore_result = Some(Ok(format!(
+                        "Restored the backup of {when}: {} file(s) put back, {} removed. \
+                         The settings before were backed up first.",
+                        applied.replaced + applied.created,
+                        applied.removed
+                    )));
+                    s.restore_applied = Some(applied);
+                    s.rescan(config);
+                }
+                Err(e) => s.restore_result = Some(Err(e)),
+            }
+        }
+        SyncMsg::RestoreUndo => {
+            let Some(applied) = &s.restore_applied else {
+                return;
+            };
+            match sync::undo(applied, &store(config)) {
+                Ok(undone) => {
+                    s.restore_result = Some(Ok(undone_summary(&undone)));
+                    s.restore_applied = None;
+                    s.rescan(config);
+                }
+                Err(e) => s.restore_result = Some(Err(e)),
+            }
         }
         SyncMsg::AccountRemove(id) => {
             s.accounts.remove(id);
@@ -531,12 +641,12 @@ fn step_after_stop(config: &Config, s: &mut SyncTab) {
                     .layout()
                     .map(|l| l.root.clone())
                     .ok_or("EVE settings not found.")?;
-                let reason = format!(
-                    "sync after Stop EVE clients: copy {}'s settings",
-                    plan.source
-                );
-                let applied =
-                    sync::apply(&plan.staged, &settings, &reason, &config.sync.backups())?;
+                let applied = sync::apply(
+                    &plan.staged,
+                    &settings,
+                    "sync after Stop EVE clients",
+                    &store(config),
+                )?;
                 let summary = applied_summary(&applied);
                 s.applied = Some(applied);
                 Ok(summary)
@@ -1036,13 +1146,15 @@ fn graphics_section(panel: &Panel) -> Element<'_, Message> {
 }
 
 fn backups_section(panel: &Panel) -> Element<'_, Message> {
+    let s = &panel.sync;
     let keep = panel.config.sync.backups.clamp(1, MAX_KEEP);
-    column![
+    let mut col = column![
         section_header("Backups"),
         super::ui::caption(
-            "Before every Apply or Undo here, and every sync after Stop EVE clients, the \
-             settings of every character and account in every profile (the main's too) \
-             are backed up, graphics included."
+            "Before every Apply, Restore or Undo here, and every sync after Stop EVE \
+             clients, the settings of every character and account in every profile (the \
+             main's too) are backed up, graphics included. Restore puts every file back as \
+             it was then; Undo after it goes back to before the restore."
         ),
         row![
             label("Keep"),
@@ -1059,8 +1171,44 @@ fn backups_section(panel: &Panel) -> Element<'_, Message> {
         .align_y(Alignment::Center),
         dim(format!("In {}", backup::root().display())),
     ]
-    .spacing(8)
-    .into()
+    .spacing(8);
+
+    if s.backups.is_empty() {
+        col = col.push(note("No backup yet."));
+    } else {
+        let choices: Vec<BackupChoice> = s.backups.iter().map(BackupChoice::of).collect();
+        let picked = choices
+            .iter()
+            .find(|c| Some(&c.dir) == s.restore_pick.as_ref())
+            .cloned();
+        let can = picked.is_some() && s.clients == 0;
+        let mut r = row![
+            pick_list(choices, picked, |c| msg(SyncMsg::RestorePick(c)))
+                .placeholder("Pick a backup")
+                .width(Length::Fill),
+            button(text("Restore")).on_press_maybe(can.then(|| msg(SyncMsg::RestoreApply))),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if s.clients > 0 {
+            r = r.push(button(text("Stop EVE clients")).on_press(msg(SyncMsg::StopClients)));
+        }
+        col = col.push(r);
+        if s.clients > 0 {
+            col = col.push(bad(format!(
+                "Close all EVE clients to restore ({} running).",
+                s.clients
+            )));
+        }
+    }
+    if let Some(r) = result_row(
+        &s.restore_result,
+        s.restore_applied.is_some().then_some(SyncMsg::RestoreUndo),
+        s.clients,
+    ) {
+        col = col.push(r);
+    }
+    col.into()
 }
 
 fn accounts_section(panel: &Panel) -> Element<'_, Message> {
