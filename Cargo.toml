@@ -59,6 +59,26 @@ reqwest = { version = "0.12", features = [
   "rustls-tls",
 ], default-features = false }
 
+# Region map (`dopamisk map`), a proof of concept on gpui, Zed's UI
+# framework. Optional: it needs the latest stable Rust and adds about
+# 130 crates and 14 MB, so default builds and CI leave it out. Build it
+# with `cargo build --features map`. The map runs in its own process,
+# since gpui and the panel's iced each want the main thread.
+# Windows: gpui's D3D11 shaders are compiled with fxc.exe, which only
+# runs on Windows. Cross-builds from Linux (cargo xwin) panic in release
+# and get placeholder shaders in debug (no map drawn), unless
+# GPUI_SHADERS_DIR points at .cso files from a Windows build. Build the
+# map for Windows on Windows.
+gpui = { version = "0.3", optional = true }
+# wayland and x11 only affect Linux builds.
+gpui_platform = { version = "0.3", optional = true, features = [
+  "wayland",
+  "x11",
+] }
+
+[features]
+map = ["dep:gpui", "dep:gpui_platform"]
+
 [dev-dependencies]
 # Unique socket and temp dir names for the integration tests.
 uuid = { version = "1", features = ["v4"] }
