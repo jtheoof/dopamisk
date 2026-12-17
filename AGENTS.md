@@ -103,9 +103,5 @@ them as plain review checklists:
   the diff for gaps between X11, Wayland and Windows, wrong `cfg`
   gating, and IPC or config compatibility.
 
-## Things not to do
-
-- Don't copy or translate code from Rift (by Nohus). It isn't open source.
-  Features inspired by it are reimplemented from its observed behaviour.
 - Keep `Copyright (c) 2025 Isomerc` in `LICENSE.md`: Dopamisk is a fork of
   [Nicotine](https://github.com/isomerc/nicotine).
