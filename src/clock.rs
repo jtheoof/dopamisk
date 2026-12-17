@@ -37,7 +37,7 @@ impl LocalTime {
     }
 
     /// The civil date and time `secs` seconds after 1970-01-01 00:00.
-    fn from_secs(secs: i64) -> Self {
+    pub fn from_secs(secs: i64) -> Self {
         let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
         // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
         let z = days + 719_468;

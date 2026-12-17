@@ -3,8 +3,14 @@
 //! switch between region and security colours. The region name at the
 //! top opens a list of regions; clicking a gate stub at the edge goes to
 //! the region it leads to.
+//!
+//! My characters' systems get a green ring and their names under the
+//! system's. The map follows the main character (the configured main, or
+//! the first character found) from region to region until another region
+//! is picked by hand; `F` follows again.
 
 use super::data::MapData;
+use super::pilots::Positions;
 use super::region::{region_color, security_color, Camera, RegionMap};
 use gpui::{
     canvas, div, fill, point, prelude::*, px, rgb, rgba, size, App, Bounds, Context, FocusHandle,
@@ -19,6 +25,9 @@ const BAR: u32 = 0x0E1218;
 const PLATE: u32 = 0x0B0E13;
 const TEXT: u32 = 0xE6E6E6;
 const DIM: u32 = 0x8A8F98;
+/// Rift's "you are here" ring, and the names of my characters.
+const HERE: u32 = 0x39D353;
+const PILOT_TEXT: u32 = 0x9BE5A6;
 /// Gates when systems are coloured by security, as Rift's default grey.
 const NEUTRAL_GATE: u32 = 0x5A6E8C;
 const DOT_RADIUS: f32 = 6.0;
@@ -52,6 +61,14 @@ pub struct MapView {
     security_colors: bool,
     picker_open: bool,
     focus: FocusHandle,
+    /// My characters and the index of their system, sorted by name.
+    pilots: Rc<Vec<(String, usize)>>,
+    /// The configured main character, if any.
+    main: Option<String>,
+    /// Follow the main from region to region.
+    follow: bool,
+    /// The `Pilots` version shown.
+    pub seen: u64,
 }
 
 fn f(p: Pixels) -> f32 {
@@ -59,7 +76,14 @@ fn f(p: Pixels) -> f32 {
 }
 
 impl MapView {
-    pub fn new(data: Rc<MapData>, region: u32, font: SharedString, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        data: Rc<MapData>,
+        region: u32,
+        font: SharedString,
+        main: Option<String>,
+        follow: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let map = Rc::new(RegionMap::new(&data, region));
         Self {
             data,
@@ -71,7 +95,49 @@ impl MapView {
             security_colors: false,
             picker_open: false,
             focus: cx.focus_handle(),
+            pilots: Rc::default(),
+            main,
+            follow,
+            seen: 0,
         }
+    }
+
+    /// The character the map follows: the configured main if it's
+    /// logged in, else the first character found.
+    fn followed(&self) -> Option<&(String, usize)> {
+        self.main
+            .as_ref()
+            .and_then(|main| self.pilots.iter().find(|(name, _)| name == main))
+            .or_else(|| self.pilots.first())
+    }
+
+    /// New positions from the logs. Systems the map doesn't know
+    /// (wormholes) are left out.
+    pub fn set_positions(&mut self, positions: Positions, cx: &mut Context<Self>) {
+        self.pilots = Rc::new(
+            positions
+                .into_iter()
+                .filter_map(|(name, system)| Some((name, self.data.find(&system)?)))
+                .collect(),
+        );
+        self.follow_main(cx);
+        cx.notify();
+    }
+
+    fn follow_main(&mut self, cx: &mut Context<Self>) {
+        if !self.follow {
+            return;
+        }
+        if let Some(&(_, system)) = self.followed() {
+            let region = self.data.systems[system].region;
+            self.switch_region(region, cx);
+        }
+    }
+
+    /// Show a region picked by hand: stop following the main.
+    fn pick_region(&mut self, region: u32, cx: &mut Context<Self>) {
+        self.follow = false;
+        self.switch_region(region, cx);
     }
 
     pub fn focus_handle(&self) -> &FocusHandle {
@@ -79,7 +145,7 @@ impl MapView {
     }
 
     /// Show `region`, fitted to the window.
-    pub fn show_region(&mut self, region: u32, cx: &mut Context<Self>) {
+    fn switch_region(&mut self, region: u32, cx: &mut Context<Self>) {
         if region != self.map.region {
             self.map = Rc::new(RegionMap::new(&self.data, region));
             self.viewport.borrow_mut().camera = None;
@@ -118,6 +184,12 @@ impl MapView {
         }
         if key == "s" {
             self.security_colors = !self.security_colors;
+            cx.notify();
+            return;
+        }
+        if key == "f" {
+            self.follow = true;
+            self.follow_main(cx);
             cx.notify();
             return;
         }
@@ -174,6 +246,7 @@ impl MapView {
                         cx.notify();
                     })),
             )
+            .child(self.follow_status())
             .child(
                 div()
                     .flex_1()
@@ -194,6 +267,19 @@ impl MapView {
                     .text_color(rgb(DIM))
                     .child(format!("{colours} colours · {release}")),
             )
+    }
+
+    fn follow_status(&self) -> impl IntoElement {
+        let (text, color) = match self.followed() {
+            Some((name, system)) if self.follow => (
+                format!("following {name} in {}", self.data.systems[*system].name),
+                PILOT_TEXT,
+            ),
+            Some((name, _)) => (format!("F follows {name}"), DIM),
+            None if self.pilots.is_empty() => ("no character logged in".to_string(), DIM),
+            None => (String::new(), DIM),
+        };
+        div().text_size(px(12.0)).text_color(rgb(color)).child(text)
     }
 
     fn picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -225,7 +311,7 @@ impl MapView {
                     .hover(|s| s.bg(rgb(0x1C222B)))
                     .cursor_pointer()
                     .child(r.name.clone())
-                    .on_click(cx.listener(move |this, _, _, cx| this.show_region(id, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick_region(id, cx)))
             }))
     }
 }
@@ -236,6 +322,8 @@ impl Render for MapView {
         let scene = Scene {
             font: self.font.clone(),
             security_colors: self.security_colors,
+            pilots: self.pilots.clone(),
+            followed: self.followed().map(|(name, _)| name.clone()),
         };
         let map_area = div()
             .relative()
@@ -265,7 +353,7 @@ impl Render for MapView {
                             this.picker_open = false;
                             cx.notify();
                         } else if let Some(region) = this.stub_at(ev.position) {
-                            this.show_region(region, cx);
+                            this.pick_region(region, cx);
                         }
                     }
                 }),
@@ -322,6 +410,9 @@ impl Render for MapView {
 struct Scene {
     font: SharedString,
     security_colors: bool,
+    pilots: Rc<Vec<(String, usize)>>,
+    /// The character the map follows, named first in its system.
+    followed: Option<String>,
 }
 
 impl Scene {
@@ -436,32 +527,57 @@ impl Scene {
             };
             let regular = gpui::font(self.font.clone());
             let mut labels = Vec::new();
+            // One line per system: the followed character, or the first
+            // one there, and how many more.
+            let pilots_in = |i: usize| -> Option<String> {
+                let mut names: Vec<&str> = self
+                    .pilots
+                    .iter()
+                    .filter(|(_, system)| *system == i)
+                    .map(|(name, _)| name.as_str())
+                    .collect();
+                if let Some(at) = names
+                    .iter()
+                    .position(|n| Some(*n) == self.followed.as_deref())
+                {
+                    names.swap(0, at);
+                }
+                match names.len() {
+                    0 => None,
+                    1 => Some(names[0].to_string()),
+                    n => Some(format!("{} +{}", names[0], n - 1)),
+                }
+            };
             for &i in &map.systems {
                 let p = screen(i);
                 if visible(p) {
-                    let name = data.systems[i].name.clone();
-                    labels.push(Label::shape(
-                        window,
-                        p,
-                        &[(name.into(), &bold, NAME_SIZE, TEXT)],
-                    ));
+                    let mut lines =
+                        vec![(data.systems[i].name.clone().into(), &bold, NAME_SIZE, TEXT)];
+                    if let Some(names) = pilots_in(i) {
+                        lines.push((names.into(), &regular, REGION_SIZE, PILOT_TEXT));
+                    }
+                    let mut label = Label::shape(window, p, &lines);
+                    label.on_top = lines.len() > 1;
+                    labels.push(label);
                 }
             }
             for &(i, p) in &stub_ends {
                 if visible(p) {
                     let s = &data.systems[i];
                     let region = data.region(s.region).map_or("", |r| r.name.as_str());
-                    labels.push(Label::shape(
-                        window,
-                        p,
-                        &[
-                            (s.name.clone().into(), &bold, NAME_SIZE, TEXT),
-                            (region.to_string().into(), &regular, REGION_SIZE, DIM),
-                        ],
-                    ));
+                    let mut lines = vec![
+                        (s.name.clone().into(), &bold, NAME_SIZE, TEXT),
+                        (region.to_string().into(), &regular, REGION_SIZE, DIM),
+                    ];
+                    if let Some(names) = pilots_in(i) {
+                        lines.push((names.into(), &regular, REGION_SIZE, PILOT_TEXT));
+                    }
+                    let mut label = Label::shape(window, p, &lines);
+                    label.on_top = lines.len() > 2;
+                    labels.push(label);
                 }
             }
-            for label in &labels {
+            for label in labels.iter().filter(|l| !l.on_top) {
                 window.paint_quad(fill(label.plate, rgb(PLATE)));
             }
 
@@ -475,7 +591,24 @@ impl Scene {
                 dot(window, p, DOT_RADIUS - 2.0, dot_rgb(i));
             }
 
-            for label in &labels {
+            // Where my characters are.
+            for &(_, i) in self.pilots.iter() {
+                let p = if data.systems[i].region == map.region {
+                    Some(screen(i))
+                } else {
+                    stub_ends.iter().find(|(o, _)| *o == i).map(|&(_, p)| p)
+                };
+                if let Some(p) = p.filter(|&p| visible(p)) {
+                    ring(window, p, DOT_RADIUS + 3.5, HERE);
+                }
+            }
+
+            for label in labels.iter().filter(|l| !l.on_top) {
+                label.paint_text(window, cx);
+            }
+            // Labels listing my characters are taller: over the others.
+            for label in labels.iter().filter(|l| l.on_top) {
+                window.paint_quad(fill(label.plate, rgb(PLATE)));
                 label.paint_text(window, cx);
             }
         });
@@ -491,8 +624,20 @@ fn dot(window: &mut Window, (x, y): (f32, f32), r: f32, color: u32) {
     window.paint_quad(fill(b, rgb(color)).corner_radii(px(r)));
 }
 
+fn ring(window: &mut Window, (x, y): (f32, f32), r: f32, color: u32) {
+    let b = Bounds::new(point(px(x - r), px(y - r)), size(px(2.0 * r), px(2.0 * r)));
+    window.paint_quad(
+        fill(b, gpui::transparent_black())
+            .corner_radii(px(r))
+            .border_widths(px(2.0))
+            .border_color(rgb(color)),
+    );
+}
+
 /// Lines of text to the lower right of a dot, on one plate.
 struct Label {
+    /// Painted after the other labels, plate and all.
+    on_top: bool,
     plate: Bounds<Pixels>,
     origin: (f32, f32),
     lines: Vec<(gpui::ShapedLine, f32)>,
@@ -529,6 +674,7 @@ impl Label {
             size(px(width + 6.0), px(height + 2.0)),
         );
         Self {
+            on_top: false,
             plate,
             origin,
             lines,
