@@ -416,6 +416,14 @@ pub struct SyncSettings {
     /// Cycle-list characters not synced to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skip: Vec<String>,
+    /// How many backups of every settings profile to keep (1 to 100);
+    /// one is made before each write.
+    #[serde(default = "default_backups")]
+    pub backups: usize,
+}
+
+fn default_backups() -> usize {
+    crate::eve_settings::backup::DEFAULT_KEEP
 }
 
 impl Default for SyncSettings {
@@ -426,6 +434,7 @@ impl Default for SyncSettings {
             full: false,
             fix_tags: true,
             skip: Vec::new(),
+            backups: default_backups(),
         }
     }
 }
@@ -441,6 +450,11 @@ impl SyncSettings {
             full: self.full,
             fix_tags: self.fix_tags,
         }
+    }
+
+    /// Where backups go, keeping `backups` of them.
+    pub fn backups(&self) -> crate::eve_settings::backup::Store {
+        crate::eve_settings::backup::Store::new(self.backups)
     }
 }
 
@@ -1075,6 +1089,7 @@ mod tests {
             full: true,
             fix_tags: false,
             skip: vec!["Alt Two".into()],
+            backups: 25,
         };
         let text = toml::to_string_pretty(&config).unwrap();
         assert!(
@@ -1093,6 +1108,7 @@ mod tests {
         let old: Config = toml::from_str(&toml::to_string(&table).unwrap()).unwrap();
         assert_eq!(old.sync, SyncSettings::default());
         assert!(old.sync.fix_tags && !old.sync.after_stop);
+        assert_eq!(old.sync.backups, 10);
     }
 
     #[test]

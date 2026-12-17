@@ -1,6 +1,7 @@
 //! The Sync tab: copy the main character's settings to the other
-//! characters, copy graphics between launcher settings profiles, and map
-//! characters to their EVE accounts. The work is done by
+//! characters, copy graphics between launcher settings profiles, map
+//! characters to their EVE accounts, and the backups made before each
+//! write. The work is done by
 //! `crate::eve_settings`; this is its state and view.
 //!
 //! Characters, accounts and profiles are three different things here: a
@@ -20,6 +21,7 @@ use iced::{Alignment, Element, Length};
 
 use crate::config::Config;
 use crate::eve_settings::accounts::Accounts;
+use crate::eve_settings::backup::{self, MAX_KEEP};
 use crate::eve_settings::detect::{self, Detected, Snapshot};
 use crate::eve_settings::graphics::{self, GraphicsPlan, Line};
 use crate::eve_settings::layout::{Layout, DEFAULT_PROFILE};
@@ -69,6 +71,7 @@ pub enum SyncMsg {
     AccountName(u64, String),
     AccountProfile(u64, String),
     AccountRemove(u64),
+    BackupsKeep(usize),
     AccountAddCharacter(u64, String),
     CharacterUnassign(String),
     MapAccount(u64),
@@ -249,10 +252,18 @@ fn build_plan(config: &Config, s: &SyncTab) -> Result<Plan, String> {
 
 fn applied_summary(applied: &Applied) -> String {
     format!(
-        "Done: {} file(s) replaced, {} created. Backup: {}",
-        applied.restore.len(),
-        applied.created.len(),
-        applied.backup.display()
+        "Done: {} file(s) replaced, {} created. Every profile was backed up first to {}",
+        applied.replaced,
+        applied.created,
+        applied.backup.dir.display()
+    )
+}
+
+fn undone_summary(undone: &Applied) -> String {
+    format!(
+        "Undone: {} file(s) put back, {} removed.",
+        undone.replaced + undone.created,
+        undone.removed
     )
 }
 
@@ -319,8 +330,11 @@ pub(super) fn update(panel: &mut Panel, msg: SyncMsg) {
             s.plan = Some(build_plan(config, s));
         }
         SyncMsg::Apply => {
-            let Some(Ok(plan)) = &s.plan else { return };
-            match sync::apply(&plan.staged, &sync::backup_root()) {
+            let (Some(Ok(plan)), Some(layout)) = (&s.plan, s.layout()) else {
+                return;
+            };
+            let reason = format!("copy {}'s settings", plan.source);
+            match sync::apply(&plan.staged, &layout.root, &reason, &config.sync.backups()) {
                 Ok(applied) => {
                     s.result = Some(Ok(applied_summary(&applied)));
                     s.applied = Some(applied);
@@ -331,13 +345,9 @@ pub(super) fn update(panel: &mut Panel, msg: SyncMsg) {
         }
         SyncMsg::Undo => {
             let Some(applied) = &s.applied else { return };
-            match sync::undo(applied) {
-                Ok(()) => {
-                    s.result = Some(Ok(format!(
-                        "Undone: {} file(s) restored, {} removed.",
-                        applied.restore.len(),
-                        applied.created.len()
-                    )));
+            match sync::undo(applied, &config.sync.backups()) {
+                Ok(undone) => {
+                    s.result = Some(Ok(undone_summary(&undone)));
                     s.applied = None;
                     s.rescan(config);
                 }
@@ -374,8 +384,11 @@ pub(super) fn update(panel: &mut Panel, msg: SyncMsg) {
             });
         }
         SyncMsg::GfxApply => {
-            let Some(Ok(plan)) = &s.gfx_plan else { return };
-            match sync::apply(&plan.staged, &sync::backup_root()) {
+            let (Some(Ok(plan)), Some(layout)) = (&s.gfx_plan, s.layout()) else {
+                return;
+            };
+            let reason = format!("copy graphics from {} to {}", plan.from, plan.to);
+            match sync::apply(&plan.staged, &layout.root, &reason, &config.sync.backups()) {
                 Ok(applied) => {
                     s.gfx_result = Some(Ok(applied_summary(&applied)));
                     s.gfx_applied = Some(applied);
@@ -388,8 +401,8 @@ pub(super) fn update(panel: &mut Panel, msg: SyncMsg) {
             let Some(applied) = &s.gfx_applied else {
                 return;
             };
-            match sync::undo(applied) {
-                Ok(()) => {
+            match sync::undo(applied, &config.sync.backups()) {
+                Ok(_) => {
                     s.gfx_result = Some(Ok("Undone.".into()));
                     s.gfx_applied = None;
                     s.gfx_plan = None;
@@ -448,6 +461,10 @@ pub(super) fn update(panel: &mut Panel, msg: SyncMsg) {
         SyncMsg::AccountProfile(id, p) => {
             s.accounts.set_profile(id, &p);
             s.accounts_changed();
+        }
+        SyncMsg::BackupsKeep(n) => {
+            config.sync.backups = n.clamp(1, MAX_KEEP);
+            panel.last_change = Some(Instant::now());
         }
         SyncMsg::AccountRemove(id) => {
             s.accounts.remove(id);
@@ -510,7 +527,16 @@ fn step_after_stop(config: &Config, s: &mut SyncTab) {
                 if plan.is_empty() {
                     return Ok(NOTHING_TO_COPY.to_string());
                 }
-                let applied = sync::apply(&plan.staged, &sync::backup_root())?;
+                let settings = s
+                    .layout()
+                    .map(|l| l.root.clone())
+                    .ok_or("EVE settings not found.")?;
+                let reason = format!(
+                    "sync after Stop EVE clients: copy {}'s settings",
+                    plan.source
+                );
+                let applied =
+                    sync::apply(&plan.staged, &settings, &reason, &config.sync.backups())?;
                 let summary = applied_summary(&applied);
                 s.applied = Some(applied);
                 Ok(summary)
@@ -609,6 +635,7 @@ pub(super) fn view(panel: &Panel) -> Element<'_, Message> {
     column![
         copy_section(panel),
         graphics_section(panel),
+        backups_section(panel),
         accounts_section(panel),
     ]
     .spacing(20)
@@ -1006,6 +1033,34 @@ fn graphics_section(panel: &Panel) -> Element<'_, Message> {
         col = col.push(r);
     }
     col.into()
+}
+
+fn backups_section(panel: &Panel) -> Element<'_, Message> {
+    let keep = panel.config.sync.backups.clamp(1, MAX_KEEP);
+    column![
+        section_header("Backups"),
+        super::ui::caption(
+            "Before every Apply or Undo here, and every sync after Stop EVE clients, the \
+             settings of every character and account in every profile (the main's too) \
+             are backed up, graphics included."
+        ),
+        row![
+            label("Keep"),
+            button(text("−"))
+                .on_press_maybe((keep > 1).then(|| msg(SyncMsg::BackupsKeep(keep - 1)))),
+            text(keep.to_string())
+                .width(Length::Fixed(30.0))
+                .align_x(Alignment::Center),
+            button(text("+"))
+                .on_press_maybe((keep < MAX_KEEP).then(|| msg(SyncMsg::BackupsKeep(keep + 1)))),
+            dim("backups; older ones are removed when the next one is made"),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+        dim(format!("In {}", backup::root().display())),
+    ]
+    .spacing(8)
+    .into()
 }
 
 fn accounts_section(panel: &Panel) -> Element<'_, Message> {
