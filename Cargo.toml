@@ -5,7 +5,7 @@ name = "dopamisk"
 # version from it.
 version = "0.0.0"
 edition = "2021"
-description = "EVE Online companion for skills, industry, market and multiboxing (Linux X11/Wayland and Windows)"
+description = "EVE Online companion for skills, industry, market and multiboxing (Linux: Wayland and X11)"
 license = "MIT"
 repository = "https://github.com/jtheoof/dopamisk"
 
@@ -64,11 +64,9 @@ reqwest = { version = "0.12", features = [
 # 190 crates and 23 MB to a stripped release binary, so default builds
 # leave it out. Build it with `cargo build --features map`. The map runs in its own process,
 # since gpui and the panel's iced each want the main thread.
-# Windows: gpui's D3D11 shaders are compiled with fxc.exe, which only
-# runs on Windows. Cross-builds from Linux (cargo xwin) panic in release
-# and get placeholder shaders in debug (no map drawn), unless
-# GPUI_SHADERS_DIR points at .cso files from a Windows build. Build the
-# map for Windows on Windows.
+# Windows isn't supported for now (see the README). If it comes back:
+# gpui's D3D11 shaders are compiled with fxc.exe, which only runs on
+# Windows, so the map must be built on Windows, not cross-built.
 gpui = { version = "0.3", optional = true }
 # wayland and x11 only affect Linux builds.
 gpui_platform = { version = "0.3", optional = true, features = [

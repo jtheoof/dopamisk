@@ -4,12 +4,12 @@
 
 # Dopamisk
 
-Your daily dose of ISK: a free EVE Online companion for Linux (X11 & Wayland) and Windows. It does multiboxing today; skills, industry and market are planned.
+Your daily dose of ISK: a free EVE Online companion for Linux, Wayland first and X11 best effort. It does multiboxing today; skills, industry and market are planned.
 
 ## Features
 
 - **Instant client cycling** with mouse buttons (forward/backward) or targeted switching (jump to client N)
-- **Live preview windows** per EVE client — XComposite + XRender on Linux, DWM thumbnails on Windows
+- **Live preview windows** per EVE client — XComposite + XRender
 - **List display mode** — compact roster window as an alternative to per-client previews
 - **Config panel** for character order, per-character jump hotkeys, preview sizing, and display mode
 - **Daemon architecture** for near-zero-latency window switching
@@ -26,6 +26,14 @@ Your daily dose of ISK: a free EVE Online companion for Linux (X11 & Wayland) an
 - Skills, industry and market tools
 - Comprehensive documentation
 - More configuration options
+
+## Platform Support
+
+Dopamisk runs on Linux:
+
+- **Wayland** is the main target: KDE Plasma, Sway, Hyprland and GNOME (see [Wayland Support & Known Limitations](#wayland-support--known-limitations)).
+- **X11** is supported on a best-effort basis: it keeps working, but gets less testing.
+- **Windows is not supported for now.** [v1.0.0](https://github.com/jtheoof/dopamisk/releases/tag/v1.0.0) is the last release with a Windows binary. Building and testing for Windows took a lot of time for a platform the maintainer doesn't use, so CI and releases are Linux only. The Windows code stays in the repository, unbuilt and untested, so support can come back if it's needed again.
 
 ## Quick Install
 
@@ -186,7 +194,7 @@ Previews and the list window:
 - **Left-click-drag** to reposition; edges snap to adjacent windows
 - **Click without drag** on a preview to foreground that EVE client
 - **Lock positions** in the panel to freeze the layout during play
-- **Rate** (Display tab, Wayland) sets how often previews refresh: 20 fps by default, up to your fastest monitor's refresh rate. A preview never refreshes faster than its client draws, and a higher rate can make background clients draw more. `DOPAMISK_PREVIEW_FPS` overrides it. X11 and Windows previews follow the client by themselves.
+- **Rate** (Display tab, Wayland) sets how often previews refresh: 20 fps by default, up to your fastest monitor's refresh rate. A preview never refreshes faster than its client draws, and a higher rate can make background clients draw more. `DOPAMISK_PREVIEW_FPS` overrides it. X11 previews follow the client by themselves.
 
 With **Keep running in the tray** on (Display tab → System Tray), closing the panel leaves Dopamisk running behind a tray icon; click the icon to reopen the panel, or right-click it to show/hide previews, restack or quit. **Start hidden in the tray** skips the panel at launch, which suits autostart. On Linux the icon needs a StatusNotifierItem tray: KDE Plasma, waybar's `tray` module (Hyprland, Sway), or GNOME with the AppIndicator extension. Without one, closing the panel quits as usual.
 
@@ -199,7 +207,7 @@ Tick **main** on a character in the Characters tab, then use the **Sync** tab to
 - Each target keeps what belongs to the character rather than to the layout, unless **Copy everything** is ticked: its ships' HUD module positions, weapon groups, drone groups, module auto-repeat and auto-reload (they hold item IDs of its own ships and modules), its default orbit, keep-at-range and warp-to distances, its inventory state ("new" item markers, expanded and last open containers), the selected tab of each chat, intel and inventory window stack, autopilot route, fleet to rejoin, read notifications and mail, cached asset and market values, industry jobs and tracked agency opportunities. The ship HUD options, overview, camera, d-scan and windows are synced. **Fix overview filter names** first unescapes names EVE saved with escaped tags (`&lt;color=…&gt;` shown as text) in the main's own files.
 - **Graphics Profiles** copies the graphics settings (the `device` section of `core_public__.yaml`) from one profile to another, e.g. full graphics for the main and a low-graphics profile for alts.
 
-**Preview** shows every change before anything is written. With **Sync after Stop EVE clients** ticked, the tray's **Stop EVE clients** (or the Sync tab's button) syncs on its own once every client has closed, with the choices last made in the Sync tab and no preview, and reports the result in a desktop notification (Linux). **Apply** is disabled while any EVE client runs (EVE rewrites its settings when it exits). Before anything is written, the settings of every character and account in every profile, the main's included, are backed up under `~/.local/state/dopamisk/settings-backups/<time>/` (`%LOCALAPPDATA%\dopamisk\settings-backups` on Windows). The newest 10 are kept; **Backups** sets how many (`backups` under `[sync]` in `config.toml`). **Undo** puts back the files the last Apply changed. To go back further, pick a backup under **Backups** (listed by time, main character and what it was made before) and **Restore** it: every file it holds is put back as it was then, and files the sync right after it created are removed. The current files are backed up first, so **Undo** can take a restore back too. The settings are found in the Steam Proton prefix on Linux and under `%LOCALAPPDATA%\CCP\EVE` on Windows; another folder can be set in the Sync tab.
+**Preview** shows every change before anything is written. With **Sync after Stop EVE clients** ticked, the tray's **Stop EVE clients** (or the Sync tab's button) syncs on its own once every client has closed, with the choices last made in the Sync tab and no preview, and reports the result in a desktop notification (Linux). **Apply** is disabled while any EVE client runs (EVE rewrites its settings when it exits). Before anything is written, the settings of every character and account in every profile, the main's included, are backed up under `~/.local/state/dopamisk/settings-backups/<time>/`. The newest 10 are kept; **Backups** sets how many (`backups` under `[sync]` in `config.toml`). **Undo** puts back the files the last Apply changed. To go back further, pick a backup under **Backups** (listed by time, main character and what it was made before) and **Restore** it: every file it holds is put back as it was then, and files the sync right after it created are removed. The current files are backed up first, so **Undo** can take a restore back too. The settings are found in the Steam Proton prefix; another folder can be set in the Sync tab.
 
 #### Local threats
 
@@ -267,9 +275,9 @@ Per-character jump hotkeys live under `[character_hotkeys."Name"]` with `vk` and
 
 ### Display Server Support
 
-Dopamisk supports both **X11** and **Wayland** (compositor-dependent):
+Dopamisk supports **Wayland** (compositor-dependent) and, on a best-effort basis, **X11**:
 
-- **X11** - Full support (all features)
+- **X11** - All features, best effort
 - **Wayland - KDE Plasma** - Full support via wmctrl (XWayland)
 - **Wayland - Sway** - Full support via swaymsg
 - **Wayland - Hyprland** - Full support via hyprctl

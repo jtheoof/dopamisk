@@ -9,9 +9,6 @@
 #   clippy linux    cargo clippy --all-targets -D warnings, without and
 #                   with the region map (--features map), and with the
 #                   gpui Sync tab spike (--features panel-gpui)
-#   clippy windows  the same for x86_64-pc-windows-msvc, with cargo-xwin
-#                   (a check only: gpui's Windows shaders need Windows to
-#                   build for real, which CI does)
 #   tests           cargo test --locked --features map
 #
 # Usage:
@@ -62,15 +59,6 @@ step fmt cargo fmt --check
 step "clippy linux" cargo clippy --all-targets --locked -- -D warnings
 step "clippy linux map" cargo clippy --all-targets --locked --features map -- -D warnings
 step "clippy linux panel-gpui" cargo clippy --all-targets --locked --features panel-gpui -- -D warnings
-
-if ! command -v cargo-xwin >/dev/null; then
-    skip "clippy windows" "install with: cargo install --locked cargo-xwin"
-elif ! rustup target list --installed | grep -qx x86_64-pc-windows-msvc; then
-    skip "clippy windows" "add the target with: rustup target add x86_64-pc-windows-msvc"
-else
-    step "clippy windows" cargo xwin clippy --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
-    step "clippy windows map" cargo xwin clippy --all-targets --locked --features map --target x86_64-pc-windows-msvc -- -D warnings
-fi
 
 step tests cargo test --locked --features map
 
