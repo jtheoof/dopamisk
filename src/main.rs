@@ -22,6 +22,8 @@ mod lock;
 mod map;
 mod notify;
 mod panel_bridge;
+#[cfg(feature = "panel-gpui")]
+mod panel_gpui;
 mod paths;
 mod preview_common;
 mod preview_positions;
@@ -394,7 +396,12 @@ fn main() -> Result<()> {
             SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
             DPI_AWARENESS_CONTEXT_SYSTEM_AWARE,
         };
-        let context = if cfg!(feature = "map") && env::args().nth(1).as_deref() == Some("map") {
+        let gpui = match env::args().nth(1).as_deref() {
+            Some("map") => cfg!(feature = "map"),
+            Some("panel-gpui") => cfg!(feature = "panel-gpui"),
+            _ => false,
+        };
+        let context = if gpui {
             DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
         } else {
             DPI_AWARENESS_CONTEXT_SYSTEM_AWARE
@@ -504,6 +511,11 @@ fn main() -> Result<()> {
             map::run(&config, args.get(2).map(String::as_str))?;
         }
 
+        #[cfg(feature = "panel-gpui")]
+        "panel-gpui" => {
+            panel_gpui::run(config)?;
+        }
+
         #[cfg(not(feature = "map"))]
         "map" => {
             println!("This Dopamisk was built without the map (cargo build --features map)");
@@ -563,6 +575,8 @@ fn main() -> Result<()> {
                 println!("  dopamisk N             - Shorthand for switch N");
                 println!("  dopamisk init-config   - Create default config.toml");
                 println!("  dopamisk map [REGION]  - Open the region map (builds with --features map)");
+                #[cfg(feature = "panel-gpui")]
+                println!("  dopamisk panel-gpui    - Spike: the Sync tab on gpui (--features panel-gpui)");
                 println!();
                 println!("Advanced:");
                 println!("  dopamisk daemon        - Start daemon only (headless)");
