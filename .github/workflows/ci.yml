@@ -46,9 +46,11 @@ jobs:
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
 
-      # The Wayland preview backend links libgbm for dmabuf buffers.
-      - name: Install GBM dev
-        run: sudo apt-get update && sudo apt-get install -y libgbm-dev pkg-config
+      # The Wayland preview backend links libgbm for dmabuf buffers. The
+      # region map (--features map) links libxkbcommon and its X11 part
+      # (built on libxcb), and its build probes fontconfig and freetype.
+      - name: Install the native dev packages
+        run: sudo apt-get update && sudo apt-get install -y libgbm-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev libfreetype6-dev pkg-config
 
       # --locked fails the job if Cargo.lock is stale (e.g. a version
       # bump in Cargo.toml without the matching lock update) instead of
@@ -62,6 +64,14 @@ jobs:
 
       - name: Run clippy
         run: cargo clippy -- -D warnings
+
+      # The region map is optional (gpui needs the latest stable Rust),
+      # but releases build it in.
+      - name: Run clippy with the map
+        run: cargo clippy --locked --all-targets --features map -- -D warnings
+
+      - name: Run the map's tests
+        run: "cargo test --locked --features map --bin dopamisk map::"
 
   windows-check:
     name: Windows compile check
@@ -191,7 +201,14 @@ jobs:
       # for the binding panel labels). Linux can't exercise these.
       - name: Run unit tests
         shell: bash
-        run: cargo test --bin dopamisk
+        run: cargo test --bin dopamisk --features map
+
+      # With the region map, as releases build it: this also compiles
+      # gpui's Direct3D shaders with fxc.exe, which only runs on Windows,
+      # so the Linux cross-check above can't.
+      - name: Run clippy with the map
+        shell: bash
+        run: cargo clippy --locked --all-targets --features map -- -D warnings
 
       # GitHub's windows-latest runners have a graphical session
       # available by default; no Xvfb-equivalent setup needed. The
