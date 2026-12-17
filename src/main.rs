@@ -383,12 +383,22 @@ fn main() -> Result<()> {
     // awareness declaration. Ignoring the Result is intentional: the
     // call can fail harmlessly if awareness was already set (e.g. by a
     // hosting process) and we have no recovery.
+    //
+    // The map (gpui) follows each monitor's DPI itself (WM_DPICHANGED),
+    // so its process is per-monitor aware instead, or Windows would
+    // stretch it, blurry, on a monitor with another scale.
     #[cfg(windows)]
     unsafe {
         use windows::Win32::UI::HiDpi::{
-            SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_SYSTEM_AWARE,
+            SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            DPI_AWARENESS_CONTEXT_SYSTEM_AWARE,
         };
-        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
+        let context = if cfg!(feature = "map") && env::args().nth(1).as_deref() == Some("map") {
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+        } else {
+            DPI_AWARENESS_CONTEXT_SYSTEM_AWARE
+        };
+        let _ = SetProcessDpiAwarenessContext(context);
     }
 
     let args: Vec<String> = env::args().collect();
@@ -488,6 +498,16 @@ fn main() -> Result<()> {
             Err(e) => println!("Dopamisk isn't running ({e})"),
         },
 
+        #[cfg(feature = "map")]
+        "map" => {
+            map::run(args.get(2).map(String::as_str))?;
+        }
+
+        #[cfg(not(feature = "map"))]
+        "map" => {
+            println!("This Dopamisk was built without the map (cargo build --features map)");
+        }
+
         "stop" => {
             println!("Stopping Dopamisk...");
             stop_command();
@@ -541,6 +561,7 @@ fn main() -> Result<()> {
                 println!("  dopamisk switch N      - Switch to client N (targeted cycling)");
                 println!("  dopamisk N             - Shorthand for switch N");
                 println!("  dopamisk init-config   - Create default config.toml");
+                println!("  dopamisk map [REGION]  - Open the region map (builds with --features map)");
                 println!();
                 println!("Advanced:");
                 println!("  dopamisk daemon        - Start daemon only (headless)");
