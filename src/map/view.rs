@@ -127,7 +127,11 @@ impl MapView {
         }
         if let Some(&(_, system)) = self.followed() {
             let region = self.data.systems[system].region;
-            self.switch_region(region, cx);
+            // Only on a change: switching closes the region picker, which
+            // would otherwise close under the cursor each time alts move.
+            if region != self.map.region {
+                self.switch_region(region, cx);
+            }
         }
     }
 
