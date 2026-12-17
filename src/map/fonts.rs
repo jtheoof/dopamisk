@@ -9,19 +9,25 @@ pub struct EveFont {
     pub files: Vec<Vec<u8>>,
 }
 
-/// Regular first: it names the family.
-const FILES: [&str; 2] = ["evesansneue-regular", "evesansneue-bold"];
+/// Regular is required and names the family. Bold is optional: without
+/// it, bold labels may be drawn in regular.
+const REGULAR: &str = "evesansneue-regular";
+const BOLD: &str = "evesansneue-bold";
 
 pub fn load() -> Result<EveFont, String> {
-    let mut files = Vec::new();
-    for name in FILES {
-        let path = crate::eve_fonts::resolve(name).map_err(|e| e.to_string())?;
-        let bytes =
-            std::fs::read(&path).map_err(|e| format!("can't read {}: {e}", path.display()))?;
-        files.push(bytes);
+    let regular = read(REGULAR)?;
+    let family = family_name(&regular).ok_or("no family name in EVE's font")?;
+    let mut files = vec![regular];
+    match read(BOLD) {
+        Ok(bold) => files.push(bold),
+        Err(e) => eprintln!("EVE's bold font not found ({e}); using regular"),
     }
-    let family = family_name(&files[0]).ok_or("no family name in EVE's font")?;
     Ok(EveFont { family, files })
+}
+
+fn read(name: &str) -> Result<Vec<u8>, String> {
+    let path = crate::eve_fonts::resolve(name).map_err(|e| e.to_string())?;
+    std::fs::read(&path).map_err(|e| format!("can't read {}: {e}", path.display()))
 }
 
 /// EVE's font, or `None` (logged, `who` first) where EVE isn't installed.
