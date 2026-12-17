@@ -79,9 +79,13 @@ names:
 | Seed | EVE key | Use |
 |---|---|---|
 | `primary` | `accent` | selection, checks, sliders, primary action, focus outline |
-| `secondary` | `focus` | second accent (card headers, links) |
+| `secondary` | `focus` | second accent (card headers, links); not a text colour |
 | `background` | `tint` | window background tint |
-| `warning` | 4th key (an interned marshal string, not decoded yet) | warning, alert, destructive |
+| `warning` | 4th key (an interned marshal string, not decoded yet) | warning, alert, destructive; not a text colour |
+
+`secondary` and `warning` are never text colours: on some themes they
+miss 4.5 against the surfaces (Minmatar's `secondary`, Nord's dark red
+`warning`). Labels over groups of rows use `text-secondary` instead.
 
 The presets, measured from the theme picker (`150424`), in the picker's
 order (`primary`, `secondary`, `background`, `warning`):
@@ -116,9 +120,11 @@ against a backup:
   theme is a UUID, e.g.
   `a5bc3bf9-15ce-49e6-bc02-2eab1ff44e4a` for Nord.
 - **Custom theme colours:** `core_user_<account id>.dat`, key
-  `custom_color_themes` = `{version: 1, themes: {<uuid>: {name, tint,
-  accent, focus, <4th>}}}`. Colours are `#AARRGGBB` strings
-  (`#ff88c0d0`).
+  `custom_color_themes` = `{version: 1, themes: [{id: <uuid>, name,
+  tint, accent, focus, <4th>}, ...]}`: a list of entries, each with
+  its `id`, not a dict keyed by UUID. The 4th colour sits under an
+  interned key. Colours are `#AARRGGBB` strings (`#ff88c0d0`).
+  Dopamisk's reader also accepts a dict keyed by UUID.
 - **Presets:** their colours aren't in the settings files, so Dopamisk
   ships the table above.
 - **Fallback:** Photon, when the main isn't set, the file can't be read,
@@ -154,7 +160,7 @@ Measured across the eight presets (`152726`–`152841`) and Nord:
   game scene behind them shifts the measured values by a few steps.
   Dopamisk windows are opaque, so we fix a formula that lands where
   EVE does:
-  - `surface` = `background` + white 3% (Nord `#1f2126` → `#252629`,
+  - `surface` = `background` + white 3% (Nord `#1f2126` → `#26282d`,
     measured `#232425`; Photon `#060a0c` → `#0d1113`).
   - `surface-raised` (sidebar) = `background` + white 5%.
   - `surface-header` (header and footer bars) = `surface` + black 10%.
@@ -207,23 +213,28 @@ desktop windows: keep them opaque.
 |---|---|---|---|
 | `text-strong` | `#e9eaea` | 12.9 | section headers, window title, selected tab and nav |
 | `text` | `#c6c6c6` | 9.1 | labels, values, list rows, menu items |
-| `text-secondary` | `#919292` | 5.0 | subtitles, help, column headers, placeholder (`#8d8a8a`) |
-| `text-muted` | `#858585` | 4.3 | unselected tabs, the "PRESETS" kind of caps label (`#6a6668`, decorative only) |
+| `text-secondary` | `#919292` | 5.0 | subtitles, help, column headers, placeholder (`#8d8a8a`), unselected tabs, group headers |
 | `text-disabled` | `#636364` | 2.6 | disabled values (exempt from contrast rules) |
 | `text-disabled-label` | `#757676` | 3.3 | label of a disabled row (exempt) |
 
-Text has a 1 px black shadow at 50% offset (1, 1), as in Rift.
+EVE also has a `text-muted` (`#858585`, unselected tabs): it's 4.3 on
+Nord's surface, so Dopamisk merges it into `text-secondary`.
+
+No text shadow. EVE draws one (Rift too) because its windows are
+translucent over the game; Dopamisk windows are opaque, and EVE makes
+the shadow optional anyway.
 
 ### State
 
 | Token | Value | Derivation |
 |---|---|---|
-| `hover` | `#2a363b` | primary 16% over the row |
+| `hover` | `#2a363b` | primary 16% over the row: nav items, secondary buttons, checkbox and radio rows (box and label), dropdown and input frames, the slider's row |
 | `selected` | `#333f43` | primary 25% (EVE: 14–33% by theme; 17% in Nord): selected nav item |
 | `selected-item` | `#313c41` | primary 12%: highlighted dropdown item |
 | `control-fill` | `#2a3033` | primary 8%: secondary button |
 | `control-fill-neutral` | `#2a2728` | white 5%: dialog secondary button |
 | `primary-fill` | `#3f4e53` | primary 33%: primary button |
+| `primary-hover` | `#46585e` | primary 40%: primary button under the pointer |
 | `selected-bar` | `#88c0d0` | primary 100%, 1 px, left edge of the selected nav item |
 | `tab-underline` | `#b0b0b0` | light grey, 1 px under the selected tab (not the accent) |
 
@@ -232,7 +243,7 @@ Text has a 1 px black shadow at 50% offset (1, 1), as in Rift.
 | Token | Value | Use |
 |---|---|---|
 | `positive` | `#8dc169` | gains, "clear", success |
-| `negative` | `#ff454b` | losses, errors, blocking conditions |
+| `negative` | `#ff5056` | losses, errors, blocking conditions (measured `#ff454b`, 4.4 on Nord's surface: a step lighter) |
 | `warning` | theme `warning` seed | caution, destructive menu items (the orange `!` on Close) |
 | standing colours | from the overview rows: blue `#141b2b`, green `#0b130c` row tints | threat lists |
 
@@ -250,18 +261,20 @@ From Rift's `SecurityColors.kt`, which matches the client:
   run time. Fallback when the client isn't installed: a plain sans
   (decided by the font loader). Not a monospace font. Use tabular
   figures where numbers line up in columns.
-- **Scale**, measured from cap heights, in logical px at scale 1.0:
+- **Scale**, in logical px at scale 1.0, set so EVE Sans Neue's
+  capitals stand as tall in Dopamisk as in the client (cap heights
+  measured in `145722`, and in the panel with these sizes):
 
-| Role | Size | Colour | Seen in |
-|---|---|---|---|
-| detail | 12 | `text` | form labels ("Display Mode"), dense rows |
-| body | 13–14 | `text` | values, list rows, tabs, menus, tooltips |
-| subtitle | 13 | `text-secondary` | one-line section help |
-| header | 18 | `text-strong` | section headers ("Graphic Content Settings"), sidebar nav |
-| title | 22 | `text-strong` | window title ("Settings") |
+| Role | Size | Cap height | Colour | Seen in |
+|---|---|---|---|---|
+| detail | 14 | 10 | `text` | form labels ("Display Mode"), dense rows |
+| body | 15 | 11 | `text` | values, list rows, tabs, menus, tooltips |
+| subtitle | 15 | 11 | `text-secondary` | one-line section help |
+| header | 20 | 14 | `text-strong` | section headers ("Graphic Content Settings"), sidebar nav |
+| title | 24 | 17 | `text-strong` | window title ("Settings") |
 
-  Rift's scale is 12 / 14 / 16 / 19 / 24. Use it where the
-  measurements fall between steps.
+  An earlier reading of the sizes (12 / 13 / 13 / 18 / 22) left every
+  capital 1 to 2 px short of the client's.
 - **Weight:** headers are regular weight, not bold. Bold is for names
   inside a sentence ("commanded by **Odyssey2001**").
 - **Case:** Title Case, as in EVE, for window titles, tabs, section
@@ -286,9 +299,15 @@ From Rift's `SecurityColors.kt`, which matches the client:
 | Dropdown list item | 32 |
 | Context menu item | 22 |
 | Gap between sections | 48–64 |
-| Sidebar width | about 300 |
-| Form label column | about 300, control fills the rest |
-| Window header | 40–48 |
+| Sidebar width | 200 (300 in EVE's settings, a far bigger window) |
+| Sidebar item | 44 high, 48 apart, inset 12 in the sidebar, 24 px icon |
+| Form label column | 200 (300 in EVE), control fills the rest |
+| Stacked form row | label above, controls the whole width, when they can't fit beside it |
+| Window header | 44 |
+
+Nothing may overflow the default 720 px window: controls take the
+width they're given (flex), with a minimum before they wrap, never a
+fixed width in a screen.
 
 ## Components
 
@@ -297,39 +316,69 @@ then `⋮`, `—`, `×` on the right. A 1 px divider below. No banner,
 no big app name. An action bar at the bottom for window-level buttons,
 right aligned.
 
-**Sidebar navigation.** Icon + label at header size. Selected item:
-`selected` fill across the row and a 1 px `selected-bar` on its left
-edge, text `text-strong`. Sub-items are indented, at detail size.
+Dopamisk draws its own decorations on every desktop, as the client
+does, and asks for no server-side ones (so KWin draws no second title
+bar, and GNOME gets one at all): the header is the title bar, dragging
+it moves the window, right-clicking it opens the desktop's window
+menu, `—` minimizes and `×` closes (to the tray when "keep running in
+the tray" is on; refused while a write is under way). A 1 px
+`border-field` hairline goes round the window where it isn't tiled,
+and its edges resize it. `⋮` is left out until there's a menu to put
+behind it.
+
+**Sidebar navigation.** Icon (24 px) + label at header size, items 44
+px high and 48 apart, inset 12 px from the sidebar's edges (`145722`).
+Selected item: `selected` fill across the item and a 1 px
+`selected-bar` on its left edge, text `text-strong`. Hover: `hover`.
+Sub-items are indented, at detail size.
 
 **Tabs.** Text only. Selected: `text-strong` with a 1 px
-`tab-underline`. Others: `text-muted`. No boxes around tabs.
+`tab-underline`. Others: `text-secondary`. No boxes around tabs.
 
-**Section.** Header at 18, then an optional one-line subtitle in
-`text-secondary`, then rows. No underline rule under the header.
+**Section.** Header at header size, then an optional one-line subtitle
+in `text-secondary`, then rows. No underline rule under the header.
+Rows follow each other at their own pitch (40 for a form row, 28 for
+a checkbox or radio row), with no gap; lines of text, group headers
+and boxes bring a little space of their own.
 
 **Form row.** Label left in the label column at detail size, control
 right, filling the width. Controls in a section line up on one edge.
+Stacked, when the controls can't fit beside the label: the label
+above, the controls under it across the whole width, as the client's
+"Window margin size" (`152726`).
+
+**Group header.** A label over a group of rows, as the client's grey
+"PRESETS": detail size, `text-secondary`, a little space above. The
+words as they are (names keep their case).
 
 **Dropdown.** `surface-sunken` fill, 1 px `border-field`, value at body
 size in `text`, a small `▾` at the right. The bottom-right corner is cut
-at 45°, about 6 px. Open: a `surface-popup` list with 1 px
-`border-popup`, the current item on `selected-item`. Disabled: same
-frame, value in `text-disabled`.
+at 45°, about 6 px. The `▾` is a small filled triangle, not an
+outline chevron. Open: a `surface-popup` list with 1 px
+`border-popup`, the current item on `selected-item`. Hover: `hover`
+fill. Focus: the border in `border-primary`. Disabled: same frame,
+the value (or the placeholder) in `text-disabled`, no focus.
 
 **Button.** 32 px high, 1 px `border-control`, `control-fill`, label in
 `text`, an optional icon left of the label. The bottom-right corner is cut
 like the dropdown. Primary (one per dialog at most): 1 px
-`border-primary` and `primary-fill`. Disabled: border and label at
-`text-disabled`, no fill. Labels say what happens ("Log Off Safely"),
-not "OK".
+`border-primary` and `primary-fill`, `primary-hover` under the pointer.
+Disabled: border and label at `text-disabled`, no fill. Labels say
+what happens ("Log Off Safely"), not "OK". Buttons side by side, 8 px
+apart, cut only their outer corners: the first one's bottom-left, the
+last one's bottom-right (`145722`, `150004`); a lone button keeps its
+bottom-right cut.
 
 **Checkbox.** 16 px square, black fill, 1 px `checkbox-border`, check
-mark in `primary`. Label right of it in `text`. Unchecked: the empty
-black square.
+mark in `primary`. Label right of it in `text`, on a 28 px row.
+Unchecked: the empty black square. Hover: `hover` behind the box and
+the label. Disabled: the mark in primary 45% (`primary-disabled`), the
+label in `text-disabled-label`, the box unchanged.
 
 **Radio button.** Same as the checkbox, but round: 16 px circle,
 black fill, 1 px `checkbox-border`. Selected: a 6 px `primary` dot in
 the middle. For two to four choices. More than that, use a dropdown.
+Hover and disabled as the checkbox's.
 
 **Slider.** A 6 px high track across the control column: 1 px
 `checkbox-border`, near-black fill (`#0e0e0f`), no filled part. The
@@ -338,8 +387,9 @@ number input next to it when the exact value matters (frames per
 second, pixels). Disabled: the handle at primary 45% and the label in
 `text-disabled-label`.
 
-**Text input.** Like the dropdown frame. Placeholder in
-`text-secondary`. A search field has a magnifier on the left and a
+**Text input.** Like the dropdown frame, the text at body size, centred
+in it. Placeholder in `text-secondary`, sentence case with a capital
+first ("Found automatically", "Pick a backup"). A search field has a magnifier on the left and a
 clear `×` once it has text. Number inputs get a small up/down spinner.
 
 **Context menu.** `surface-menu`, items at body size 22 px high, an
@@ -360,7 +410,16 @@ then a full-width row of buttons at the bottom, the safe choice as the
 primary.
 
 **Help.** A small round `?` icon next to a header opens a tooltip with
-the long explanation.
+the long explanation, on hover or when it takes keyboard focus (it's
+a tab stop, with the focus ring).
+
+**Preview box.** What an action will do (a sync plan, a diff): a box in
+`surface-sunken` with a 1 px `border-field`, the lines dense inside,
+scrolling past a few hundred pixels. Lines under another are indented
+with padding, never with spaces.
+
+**Busy.** While a job runs, a spinner and what it does show over the
+top right of the screen, without moving anything.
 
 ## Map
 
@@ -376,8 +435,13 @@ from EVE: our characters' systems are marked in the theme accent.
 EVE barely marks keyboard focus: the search field looks the same
 focused or not. Dopamisk must be usable from the keyboard, so:
 
-- Every focusable control shows focus with a 1 px `border-primary`
-  outline, distinct from hover.
+- Every focusable control shows keyboard focus with a ring: the
+  control's own shape (cut corners included), 1 px `border-primary`,
+  3 px outside it, drawn over the layout so nothing moves. Rows (a
+  checkbox, a radio button, a nav item) get a rectangle round the box
+  and the label. Text inputs and dropdowns show focus by their border
+  instead, since typing goes there. No ring while the window isn't
+  focused, and none after a mouse click.
 - Text meant to be read keeps a contrast of at least 4.5 against its
   surface. `text-disabled` and decorative caps labels are exempt.
   Thin borders don't count as text.
@@ -410,9 +474,13 @@ text).
 
 ## How this is checked
 
-- **Mechanical, in `scripts/check.sh` and unit tests:** colours, sizes
-  and fonts come only from the theme module; a test checks the contrast
-  of each text token on each surface it's used on.
+- **Mechanical, in `scripts/check.sh` and unit tests:**
+  - `src/panel/literals.rs` fails on a colour literal (`rgb(`, `0x`
+    or `#` hex) or a `px(<number>)` anywhere under `src/panel/` except
+    `tokens.rs` and `theme.rs`: colours and sizes come only from there.
+  - `src/panel/tokens.rs` checks the contrast of each text token on
+    each surface it's used on, in every preset and Nord, focused and
+    unfocused.
 - **Judgement, by the `ui-reviewer` agent:** given a diff and a
   screenshot of the changed window, it compares against this document
   and the reference screenshots, and reports drift: density, hierarchy,
@@ -426,6 +494,16 @@ text).
 - Dopamisk follows "Only tint active window's background"; it ignores
   "Match theme to active ship" (2026-12-17).
 - No compact mode for now (2026-12-17).
+- From the first review of the gpui panel (2026-12-17): `text-muted`
+  merged into `text-secondary`; `negative` at `#ff5056`; sidebar and
+  label column at 200, with a stacked form row; no text shadow;
+  `primary-hover`; `secondary` and `warning` aren't text colours; hover
+  states for every control; only outer corners cut in a row of buttons;
+  client-side decorations; one focus ring geometry, hidden in an
+  inactive window; group headers in `text-secondary`; the type scale
+  re-measured to 14 / 15 / 15 / 20 / 24. GPUI Kit's popups and
+  scrollbars stay tinted when the window loses focus (they take the
+  kit's theme, which follows the focused window's tokens).
 
 ## Open questions
 
