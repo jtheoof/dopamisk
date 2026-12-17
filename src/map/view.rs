@@ -12,6 +12,7 @@
 //! On desktops that leave decorations to the app (GNOME on Wayland), the
 //! top bar moves the window and has a close button.
 
+use super::colors::{BACKGROUND, BAR, BORDER, DIM, HERE, OUTLINE, PLATE, TEXT};
 use super::data::MapData;
 use super::pilots::Positions;
 use super::region::{region_color, security_color, Camera, RegionMap};
@@ -23,13 +24,6 @@ use gpui::{
 use std::cell::RefCell;
 use std::rc::Rc;
 
-const BACKGROUND: u32 = 0x090C11;
-const BAR: u32 = 0x0E1218;
-const PLATE: u32 = 0x0B0E13;
-const TEXT: u32 = 0xE6E6E6;
-const DIM: u32 = 0x8A8F98;
-/// Rift's "you are here" ring, and the names of my characters.
-const HERE: u32 = 0x39D353;
 const PILOT_TEXT: u32 = 0x9BE5A6;
 /// Gates when systems are coloured by security, as Rift's default grey.
 const NEUTRAL_GATE: u32 = 0x5A6E8C;
@@ -238,7 +232,7 @@ impl MapView {
             .px(px(14.0))
             .bg(rgb(BAR))
             .border_b_1()
-            .border_color(rgb(0x1C222B))
+            .border_color(rgb(BORDER))
             .child(
                 div()
                     .id("region-name")
@@ -324,7 +318,7 @@ impl MapView {
             .overflow_y_scroll()
             .bg(rgb(BAR))
             .border_1()
-            .border_color(rgb(0x2A313C))
+            .border_color(rgb(OUTLINE))
             .py(px(4.0))
             .children(self.data.regions.iter().enumerate().map(|(i, r)| {
                 let id = r.id;
@@ -335,7 +329,7 @@ impl MapView {
                     .text_size(px(13.0))
                     .text_color(rgb(if id == current { 0xFFFFFF } else { 0xB8BCC4 }))
                     .when(id == current, |d| d.font_weight(FontWeight::BOLD))
-                    .hover(|s| s.bg(rgb(0x1C222B)))
+                    .hover(|s| s.bg(rgb(BORDER)))
                     .cursor_pointer()
                     .child(r.name.clone())
                     .on_click(cx.listener(move |this, _, _, cx| this.pick_region(id, cx)))
