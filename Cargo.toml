@@ -75,9 +75,12 @@ gpui_platform = { version = "0.3", optional = true, features = [
   "wayland",
   "x11",
 ] }
+# The family name of EVE's font files, to ask gpui for it by name.
+# Already in the tree through ab_glyph.
+ttf-parser = { version = "0.25", optional = true }
 
 [features]
-map = ["dep:gpui", "dep:gpui_platform"]
+map = ["dep:gpui", "dep:gpui_platform", "dep:ttf-parser"]
 
 [dev-dependencies]
 # Unique socket and temp dir names for the integration tests.

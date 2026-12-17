@@ -12,7 +12,7 @@ mod config;
 mod config_panel;
 mod cycle_state;
 mod daemon;
-#[cfg(unix)]
+#[cfg(any(unix, feature = "map"))]
 mod eve_fonts;
 mod eve_settings;
 mod ipc;

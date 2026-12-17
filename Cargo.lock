@@ -1441,6 +1441,7 @@ dependencies = [
  "swash",
  "toml 0.8.23",
  "tray-icon",
+ "ttf-parser",
  "uuid",
  "wayland-client",
  "wayland-protocols",
