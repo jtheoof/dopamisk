@@ -267,7 +267,7 @@ pub(super) struct Panel {
     /// Why the tray icon couldn't be shown, for the panel to explain.
     pub tray_error: Option<String>,
     /// The Sync tab: settings sync between characters.
-    pub sync: sync_tab::SyncTab,
+    pub sync: crate::sync_model::SyncTab,
     /// The Threats tab: the Local threat scanner.
     pub threats: threats_tab::ThreatsTab,
 }
@@ -294,7 +294,7 @@ impl Panel {
         slider_text.insert(SliderField::PreviewFps, config.preview_fps.to_string());
         slider_text.insert(SliderField::PreviewSize, config.preview_width.to_string());
         let aspect_ratio = aspect_ratio_of(config.preview_width, config.preview_height);
-        let sync = sync_tab::SyncTab::new(&config);
+        let sync = crate::sync_model::SyncTab::new(&config);
 
         // Hide Restack where it can't work. Only GNOME Wayland blocks
         // window positioning; everything else (Windows, X11, KWin, Sway,
@@ -666,7 +666,7 @@ fn update(panel: &mut Panel, message: Message) -> Task<Message> {
             panel.active_tab = tab;
             if tab == Tab::Sync {
                 // The files may have changed since: EVE saves on exit.
-                panel.sync.rescan(&panel.config);
+                sync_tab::update(panel, sync_tab::SyncMsg::Rescan);
             }
         }
         Message::MainToggled(name, on) => {
