@@ -24,6 +24,37 @@ pub fn load() -> Result<EveFont, String> {
     Ok(EveFont { family, files })
 }
 
+/// EVE's font, or `None` (logged, `who` first) where EVE isn't installed.
+pub fn load_or_log(who: &str) -> Option<EveFont> {
+    match load() {
+        Ok(font) => Some(font),
+        Err(e) => {
+            eprintln!("{who}: EVE's font not found ({e}); using the system font");
+            None
+        }
+    }
+}
+
+/// Hand EVE's font to gpui; the family to ask for, the system font's
+/// without it.
+pub fn register(font: Option<EveFont>, who: &str, cx: &mut gpui::App) -> gpui::SharedString {
+    let Some(font) = font else {
+        return ".SystemUIFont".into();
+    };
+    let files = font
+        .files
+        .into_iter()
+        .map(std::borrow::Cow::Owned)
+        .collect();
+    match cx.text_system().add_fonts(files) {
+        Ok(()) => font.family.into(),
+        Err(e) => {
+            eprintln!("{who}: couldn't load EVE's font ({e}); using the system font");
+            ".SystemUIFont".into()
+        }
+    }
+}
+
 /// The typographic family (name ID 16), else the family (name ID 1):
 /// what the font calls itself, and so what gpui will know it by
 /// ("Eve Sans Neue" today).

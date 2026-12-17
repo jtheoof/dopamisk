@@ -2,6 +2,7 @@
 //! with the `map` feature. It runs in its own process: gpui and the
 //! panel's iced each want the main thread.
 
+pub mod colors;
 pub mod data;
 pub mod fonts;
 mod pilots;
@@ -11,7 +12,6 @@ mod view;
 use crate::config::Config;
 use anyhow::{anyhow, Result};
 use gpui::{prelude::*, px, size, App, Bounds, TitlebarOptions, WindowBounds, WindowOptions};
-use std::borrow::Cow;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -39,28 +39,9 @@ pub fn run(config: &Config, region: Option<&str>) -> Result<()> {
         Some(name) => find_region(name).ok_or_else(|| anyhow!("no region named {name:?}"))?,
         None => find_region(DEFAULT_REGION).ok_or_else(|| anyhow!("no {DEFAULT_REGION}"))?,
     };
-    let font = match fonts::load() {
-        Ok(font) => Some(font),
-        Err(e) => {
-            eprintln!("Map: EVE's font not found ({e}); using the system font");
-            None
-        }
-    };
-
+    let font = fonts::load_or_log("Map");
     gpui_platform::application().run(move |cx: &mut App| {
-        let family: gpui::SharedString = match font {
-            Some(font) => {
-                let files = font.files.into_iter().map(Cow::Owned).collect();
-                match cx.text_system().add_fonts(files) {
-                    Ok(()) => font.family.into(),
-                    Err(e) => {
-                        eprintln!("Map: couldn't load EVE's font ({e}); using the system font");
-                        ".SystemUIFont".into()
-                    }
-                }
-            }
-            None => ".SystemUIFont".into(),
-        };
+        let family = fonts::register(font, "Map", cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
