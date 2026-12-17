@@ -508,7 +508,9 @@ fn main() -> Result<()> {
 
         #[cfg(feature = "map")]
         "map" => {
-            map::run(&config, args.get(2).map(String::as_str))?;
+            // `dopamisk map The Forge` works unquoted too.
+            let region = args.get(2..).map(|words| words.join(" "));
+            map::run(&config, region.as_deref().filter(|r| !r.is_empty()))?;
         }
 
         #[cfg(feature = "panel-gpui")]
