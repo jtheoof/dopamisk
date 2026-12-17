@@ -7,6 +7,11 @@ rebuilds the panel's Sync tab, its largest form, on gpui 0.3 with GPUI
 Kit's widgets (gpui-component 1.0), next to the iced one, and compares
 the two. Done on 2026-12-17, on the `spike/gpui-panel` branch.
 
+> Since then the spike's code moved into the gpui panel proper
+> (`src/panel/`, see [gpui-panel.md](gpui-panel.md)), and
+> `src/panel_gpui/` is gone. This page is kept as the record of the
+> evaluation.
+
 ## Verdict
 
 **Go, with conditions.** gpui and GPUI Kit carry the Sync tab: every
