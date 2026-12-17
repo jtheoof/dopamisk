@@ -1,0 +1,355 @@
+//! Layout pieces (docs/design.md, Section, Form row, Help, Tooltip) and
+//! text in the type scale.
+
+use gpui::{
+    anchored, deferred, div, prelude::*, relative, AnyElement, AnyView, App, Context, Div,
+    ElementId, IntoElement, ParentElement, Render, RenderOnce, SharedString, Window,
+};
+use gpui_component::Icon;
+
+use super::frame::{self, Cut};
+use crate::panel::theme::{color, size, text, tokens};
+
+/// A section: its header at header size in `text-strong`, regular weight, an
+/// optional one-line subtitle in `text-secondary`, an optional `?` with
+/// the long explanation, then its rows. No rule under the header.
+#[derive(IntoElement)]
+pub struct Section {
+    title: SharedString,
+    subtitle: Option<SharedString>,
+    help: Option<SharedString>,
+    children: Vec<AnyElement>,
+}
+
+impl Section {
+    /// `title` in Title Case.
+    pub fn new(title: impl Into<SharedString>) -> Self {
+        Section {
+            title: title.into(),
+            subtitle: None,
+            help: None,
+            children: Vec::new(),
+        }
+    }
+
+    /// One line, sentence case.
+    pub fn subtitle(mut self, text: impl Into<SharedString>) -> Self {
+        self.subtitle = Some(text.into());
+        self
+    }
+
+    /// The long explanation, behind a `?` next to the header.
+    pub fn help(mut self, text: impl Into<SharedString>) -> Self {
+        self.help = Some(text.into());
+        self
+    }
+}
+
+impl ParentElement for Section {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for Section {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(window, cx);
+        let id = ElementId::Name(format!("section-help-{}", self.title).into());
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(size::S8)
+                    .text_size(text::HEADER)
+                    .text_color(color(t.text_strong))
+                    .child(self.title)
+                    .when_some(self.help, |d, help| d.child(HelpIcon::new(id, help))),
+            )
+            .when_some(self.subtitle, |d, s| {
+                d.child(
+                    div()
+                        .pt(size::S4)
+                        .text_size(text::SUBTITLE)
+                        .text_color(color(t.text_secondary))
+                        .child(s),
+                )
+            })
+            // Rows sit at their own pitch (40 for a form row, 28 for a
+            // checkbox), with no gap; other children bring their own
+            // space.
+            .child(div().flex().flex_col().pt(size::S8).children(self.children))
+    }
+}
+
+/// A form row: the label in the label column at detail size, the control
+/// filling the rest, 40 px high. Controls in a section line up on one
+/// edge. When the controls can't fit beside the label, [`FormRow::stacked`]
+/// puts the label above them, as the client's "Window margin size" does.
+#[derive(IntoElement)]
+pub struct FormRow {
+    label: SharedString,
+    disabled: bool,
+    stacked: bool,
+    children: Vec<AnyElement>,
+}
+
+impl FormRow {
+    /// `label` in Title Case.
+    pub fn new(label: impl Into<SharedString>) -> Self {
+        FormRow {
+            label: label.into(),
+            disabled: false,
+            stacked: false,
+            children: Vec::new(),
+        }
+    }
+
+    /// The label of a disabled row, in `text-disabled-label`.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// The label above the controls, which then take the whole width.
+    pub fn stacked(mut self) -> Self {
+        self.stacked = true;
+        self
+    }
+}
+
+impl ParentElement for FormRow {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for FormRow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(window, cx);
+        let label = div()
+            .flex_none()
+            .text_size(text::DETAIL)
+            .text_color(color(if self.disabled {
+                t.text_disabled_label
+            } else {
+                t.text
+            }))
+            .child(self.label);
+        let controls = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(size::S8)
+            .min_h(size::FORM_ROW)
+            .children(self.children);
+        if self.stacked {
+            return div()
+                .flex()
+                .flex_col()
+                .child(div().pt(size::S8).child(label))
+                .child(controls);
+        }
+        div()
+            .flex()
+            .items_center()
+            .min_h(size::FORM_ROW)
+            .child(label.w(size::LABEL_COLUMN).pr(size::S12))
+            .child(controls)
+    }
+}
+
+/// A label over a group of rows, as the client's grey "PRESETS": detail
+/// size, `text-secondary`, a little space above.
+#[derive(IntoElement)]
+pub struct GroupHeader {
+    text: SharedString,
+}
+
+impl GroupHeader {
+    pub fn new(text: impl Into<SharedString>) -> Self {
+        GroupHeader { text: text.into() }
+    }
+}
+
+impl RenderOnce for GroupHeader {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(window, cx);
+        div()
+            .pt(size::S12)
+            .pb(size::S4)
+            .text_size(text::DETAIL)
+            .text_color(color(t.text_secondary))
+            .child(self.text)
+    }
+}
+
+/// The small round `?` next to a header: hover it, or Tab to it, for the
+/// explanation.
+#[derive(IntoElement)]
+pub struct HelpIcon {
+    id: ElementId,
+    text: SharedString,
+}
+
+impl HelpIcon {
+    pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        HelpIcon {
+            id: id.into(),
+            text: text.into(),
+        }
+    }
+}
+
+impl RenderOnce for HelpIcon {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(window, cx);
+        let focus = window
+            .use_keyed_state(self.id.clone(), cx, |_, cx| {
+                cx.focus_handle().tab_stop(true)
+            })
+            .read(cx)
+            .clone();
+        let ring = frame::shows_ring(&focus, window);
+        let text = self.text;
+        div()
+            .id(self.id)
+            .track_focus(&focus)
+            .relative()
+            .flex()
+            .items_center()
+            .text_color(color(if ring {
+                t.text_strong
+            } else {
+                t.text_secondary
+            }))
+            .hover(|s| s.text_color(color(t.text_strong)))
+            .child(Icon::new(super::icons::HELP).size(size::ICON))
+            .when(ring, |d| {
+                // Focused from the keyboard: the ring, and the
+                // explanation without waiting for a hover.
+                d.child(frame::focus_ring(Cut::None, color(t.border_primary)))
+                    .child(
+                        div().absolute().top(relative(1.)).left_0().child(deferred(
+                            anchored().snap_to_window_with_margin(size::S8).child(
+                                div()
+                                    .pt(size::S8)
+                                    .child(tooltip_box(text.clone(), window, cx)),
+                            ),
+                        )),
+                    )
+            })
+            .tooltip(tooltip(text))
+    }
+}
+
+/// A tooltip: `surface-tooltip`, the text in `text`, no border. For
+/// `.tooltip(...)` on any element with an id.
+pub fn tooltip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |_, cx| {
+        let text = text.clone();
+        cx.new(|_| Tooltip { text }).into()
+    }
+}
+
+struct Tooltip {
+    text: SharedString,
+}
+
+impl Render for Tooltip {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        tooltip_box(self.text.clone(), window, cx)
+    }
+}
+
+fn tooltip_box(text: SharedString, window: &Window, cx: &App) -> Div {
+    let t = tokens(window, cx);
+    div()
+        .font_family(crate::panel::theme::font(cx))
+        .max_w(size::TOOLTIP_MAX)
+        .px(size::S12)
+        .py(size::S8)
+        .bg(color(t.surface_tooltip))
+        .text_size(text::BODY)
+        .text_color(color(t.text))
+        .child(text)
+}
+
+/// The colour of a line of text, by what it says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    /// Labels, values, messages.
+    Normal,
+    /// Help, captions, details.
+    Secondary,
+    /// Success, "clear".
+    Positive,
+    /// Errors, blocking conditions.
+    Negative,
+}
+
+/// A line of body text in `tone`, with a little space above and below
+/// (it isn't a row: rows bring their own pitch). It wraps.
+#[derive(IntoElement)]
+pub struct Note {
+    text: SharedString,
+    tone: Tone,
+    indent: bool,
+    dense: bool,
+}
+
+impl Note {
+    pub fn new(text: impl Into<SharedString>, tone: Tone) -> Self {
+        Note {
+            text: text.into(),
+            tone,
+            indent: false,
+            dense: false,
+        }
+    }
+
+    /// No space above or below: a line among others in a box.
+    pub fn dense(mut self) -> Self {
+        self.dense = true;
+        self
+    }
+
+    /// Indented one step under the line before (never with spaces).
+    pub fn indented(mut self) -> Self {
+        self.indent = true;
+        self
+    }
+}
+
+impl RenderOnce for Note {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(window, cx);
+        let c = match self.tone {
+            Tone::Normal => t.text,
+            Tone::Secondary => t.text_secondary,
+            Tone::Positive => t.positive,
+            Tone::Negative => t.negative,
+        };
+        div()
+            .min_w_0()
+            .when(!self.dense, |d| d.py(size::S4))
+            .when(self.indent, |d| d.pl(size::S16))
+            .text_size(text::BODY)
+            .text_color(color(c))
+            .child(self.text)
+    }
+}
+
+/// A column of rows `gap` apart.
+pub fn column(gap: gpui::Pixels) -> Div {
+    div().flex().flex_col().gap(gap)
+}
+
+/// A row of controls, centred, 8 px apart, wrapping when narrow.
+pub fn row() -> Div {
+    div().flex().flex_wrap().items_center().gap(size::S8)
+}

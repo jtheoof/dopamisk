@@ -1,0 +1,131 @@
+//! Checkbox (docs/design.md, Checkbox): a 16 px black square with a 1 px
+//! grey border, the check mark in `primary`, the label right of it in
+//! `text`, on a 28 px row. Hover fills the box and label with `hover`;
+//! keyboard focus draws the ring around them. Disabled: the mark in
+//! `primary-disabled`, the label in `text-disabled-label`. Space toggles
+//! it. Behaviour from gpui-base's unstyled checkbox.
+
+use std::rc::Rc;
+
+use gpui::{div, prelude::*, App, ElementId, IntoElement, RenderOnce, SharedString, Window};
+use gpui_base::CheckboxState;
+use gpui_component::{Icon, IconName};
+
+use super::frame::{self, Cut};
+use crate::panel::theme::{color, size, text, tokens};
+
+type OnChange = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
+#[derive(IntoElement)]
+pub struct Checkbox {
+    id: ElementId,
+    label: Option<SharedString>,
+    checked: bool,
+    disabled: bool,
+    on_change: Option<OnChange>,
+}
+
+impl Checkbox {
+    pub fn new(id: impl Into<ElementId>) -> Self {
+        Checkbox {
+            id: id.into(),
+            label: None,
+            checked: false,
+            disabled: false,
+            on_change: None,
+        }
+    }
+
+    /// The label right of the box, in Title Case.
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.checked = checked;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Called with the new value.
+    pub fn on_change(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_change = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for Checkbox {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(window, cx);
+        let focus = window
+            .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let ring = frame::shows_ring(&focus, window);
+        let disabled = self.disabled;
+        let mark = if disabled {
+            t.primary_disabled
+        } else {
+            t.primary
+        };
+        let mut base = gpui_base::Checkbox::new(self.id)
+            .track_focus(&focus)
+            .checked(self.checked)
+            .disabled(disabled)
+            .relative()
+            .flex()
+            .items_center()
+            .gap(size::S8)
+            .h(size::CHECK_ROW)
+            // The hover fill reaches a little past the box and the label;
+            // the margin keeps the box on the column's edge.
+            .px(size::S4)
+            .ml(-size::S4)
+            .when(!disabled, |c| {
+                c.cursor_pointer().hover(|s| s.bg(color(t.hover)))
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .size(size::CHECKBOX)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(color(t.checkbox_fill))
+                    .border_1()
+                    .border_color(color(t.checkbox_border))
+                    .when(self.checked, |d| {
+                        d.child(
+                            Icon::new(IconName::Check)
+                                .size(size::CHECK_MARK)
+                                .text_color(color(mark)),
+                        )
+                    }),
+            )
+            .when(ring, |c| {
+                c.child(frame::focus_ring(Cut::None, color(t.border_primary)))
+            });
+        if let Some(label) = &self.label {
+            base = base.accessibility_label(label.clone()).child(
+                div()
+                    .text_size(text::BODY)
+                    .text_color(color(if disabled {
+                        t.text_disabled_label
+                    } else {
+                        t.text
+                    }))
+                    .child(label.clone()),
+            );
+        }
+        if let Some(f) = self.on_change {
+            base = base.on_change(move |state, _, w, cx| f(state == CheckboxState::Checked, w, cx));
+        }
+        // Hug the box and label, not the column's width.
+        div().flex().child(base)
+    }
+}

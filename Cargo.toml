@@ -80,16 +80,20 @@ gpui_platform = { version = "0.3", optional = true, features = [
 # The family name of EVE's font files, to ask gpui for it by name.
 # Already in the tree through ab_glyph.
 ttf-parser = { version = "0.25", optional = true }
-# Spike: the Sync tab on gpui (`dopamisk panel-gpui`), to see whether
-# gpui can carry the config panel and retire iced. Widgets from GPUI Kit
-# (gpui-component), which pins gpui =0.3.0. See docs/gpui-panel-spike.md.
+# The config panel on gpui (`--features panel-gpui`), to replace iced:
+# `dopamisk start` runs it instead of the iced panel. See
+# docs/gpui-panel.md. Text inputs, dropdowns and the spinner from GPUI Kit
+# (gpui-component), which pins gpui =0.3.0; buttons, checkboxes, radio
+# buttons and sliders drawn by us over gpui-base, GPUI Kit's unstyled
+# layer (already in the tree through it).
 gpui-component = { version = "=1.0.0", optional = true }
+gpui-base = { version = "=1.0.0", optional = true }
 # Its icons (check marks, chevrons, spinner): without them they draw blank.
 gpui-kit-assets = { version = "=1.0.0", optional = true }
 
 [features]
 map = ["dep:gpui", "dep:gpui_platform", "dep:ttf-parser"]
-panel-gpui = ["map", "dep:gpui-component", "dep:gpui-kit-assets"]
+panel-gpui = ["map", "dep:gpui-component", "dep:gpui-base", "dep:gpui-kit-assets"]
 
 [dev-dependencies]
 # Unique socket and temp dir names for the integration tests.

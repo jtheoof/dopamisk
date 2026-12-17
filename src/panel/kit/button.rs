@@ -1,0 +1,215 @@
+//! Button (docs/design.md, Button): 32 px high, outlined over a faint
+//! tint, the bottom-right corner cut, the label in `text`. Primary: the
+//! accent outline and fill, one per dialog at most. Disabled: outline and
+//! label in `text-disabled`, no fill. Hand cursor; Space and Enter press
+//! it; a 1 px accent ring outside it shows keyboard focus (hover only
+//! changes the fill). Buttons side by side go in a [`ButtonRow`], which
+//! cuts only the outer corners, as the client does.
+//!
+//! Our own rather than GPUI Kit's, whose button sets the arrow cursor
+//! and can't be restyled to this. Behaviour (focus, keys, accessibility)
+//! comes from gpui-base's unstyled button.
+
+use std::rc::Rc;
+
+use gpui::{
+    div, prelude::*, AnyElement, App, ClickEvent, ElementId, IntoElement, RenderOnce, SharedString,
+    Window,
+};
+use gpui_component::Icon;
+
+use super::frame::{self, Cut};
+use crate::panel::theme::{color, size, text, tokens};
+
+type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Secondary,
+    Primary,
+}
+
+#[derive(IntoElement)]
+pub struct Button {
+    id: ElementId,
+    label: SharedString,
+    icon: Option<Icon>,
+    kind: Kind,
+    disabled: bool,
+    tall: bool,
+    cut: Cut,
+    accessibility_label: Option<SharedString>,
+    on_click: Option<OnClick>,
+}
+
+impl Button {
+    /// A secondary button; `label` in Title Case, saying what happens.
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Button {
+            id: id.into(),
+            label: label.into(),
+            icon: None,
+            kind: Kind::Secondary,
+            disabled: false,
+            tall: false,
+            cut: Cut::BottomRight,
+            accessibility_label: None,
+            on_click: None,
+        }
+    }
+
+    /// The primary action (one per dialog at most).
+    pub fn primary(mut self) -> Self {
+        self.kind = Kind::Primary;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// 40 px high, for the window's action bar.
+    pub fn tall(mut self) -> Self {
+        self.tall = true;
+        self
+    }
+
+    /// Which bottom corners are cut (a [`ButtonRow`] sets it).
+    pub fn cut(mut self, cut: Cut) -> Self {
+        self.cut = cut;
+        self
+    }
+
+    /// What a screen reader says, when the label alone isn't clear
+    /// ("Remove Moona Rockaya" for a chip showing the name).
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
+        self
+    }
+
+    /// An icon left of the label.
+    pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for Button {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(window, cx);
+        let focus = window
+            .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let ring = !self.disabled && frame::shows_ring(&focus, window);
+        let (inside, hover, border, label) = match (self.disabled, self.kind) {
+            (true, _) => (None, None, t.text_disabled, t.text_disabled),
+            (false, Kind::Primary) => (
+                Some(t.primary_fill),
+                Some(t.primary_hover),
+                t.border_primary,
+                t.text_strong,
+            ),
+            (false, Kind::Secondary) => (
+                Some(t.control_fill),
+                Some(t.hover),
+                t.border_control,
+                t.text,
+            ),
+        };
+        let disabled = self.disabled;
+        let cut = self.cut;
+        gpui_base::Button::new(self.id)
+            .track_focus(&focus)
+            .disabled(disabled)
+            .accessibility_label(self.accessibility_label.unwrap_or(self.label.clone()))
+            .relative()
+            .flex_none()
+            .h(if self.tall {
+                size::FOOTER_BUTTON
+            } else {
+                size::CONTROL
+            })
+            .px(size::S12)
+            .gap(size::S8)
+            .text_size(text::BODY)
+            .text_color(color(label))
+            .whitespace_nowrap()
+            .when(!disabled, |b| b.cursor_pointer().hover(|s| s))
+            .child(frame::backdrop(
+                cut,
+                inside.map(color),
+                hover.map(color),
+                color(border),
+            ))
+            .when(ring, |b| {
+                b.child(frame::focus_ring(cut, color(t.border_primary)))
+            })
+            .when_some(self.icon, |b, icon| {
+                b.child(icon.size(size::ICON).text_color(color(label)))
+            })
+            .child(div().relative().child(self.label))
+            .when_some(self.on_click.filter(|_| !disabled), |b, f| {
+                b.on_click(move |e, w, cx| f(e, w, cx))
+            })
+    }
+}
+
+/// Buttons side by side, 8 px apart, only the outer bottom corners cut:
+/// the first's left one and the last's right one (a lone button keeps
+/// its bottom-right cut). Wraps when the window is narrow.
+#[derive(IntoElement, Default)]
+pub struct ButtonRow {
+    buttons: Vec<Button>,
+    trailing: Vec<AnyElement>,
+}
+
+impl ButtonRow {
+    pub fn new() -> Self {
+        ButtonRow::default()
+    }
+
+    pub fn button(mut self, button: Button) -> Self {
+        self.buttons.push(button);
+        self
+    }
+
+    pub fn buttons(mut self, buttons: impl IntoIterator<Item = Button>) -> Self {
+        self.buttons.extend(buttons);
+        self
+    }
+
+    /// Something after the buttons, such as why they're disabled.
+    pub fn trailing(mut self, element: impl IntoElement) -> Self {
+        self.trailing.push(element.into_any_element());
+        self
+    }
+}
+
+impl RenderOnce for ButtonRow {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let last = self.buttons.len().saturating_sub(1);
+        let buttons = self.buttons.into_iter().enumerate().map(|(i, b)| {
+            b.cut(match (i == 0, i == last) {
+                (_, true) if last == 0 => Cut::BottomRight,
+                (true, _) => Cut::BottomLeft,
+                (_, true) => Cut::BottomRight,
+                _ => Cut::None,
+            })
+        });
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(size::S8)
+            .min_h(size::FORM_ROW)
+            .children(buttons)
+            .children(self.trailing)
+    }
+}
