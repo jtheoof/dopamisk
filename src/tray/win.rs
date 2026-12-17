@@ -19,8 +19,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, PostThreadMessageW, TranslateMessage, MSG, WM_QUIT,
 };
 
-const MENU_ACTIONS: [(&str, &str, Action); 4] = [
+const MENU_ACTIONS: [(&str, &str, Action); 5] = [
     ("open", "Open Dopamisk", Action::Open),
+    ("open-map", "Open map", Action::OpenMap),
     ("toggle-previews", "Toggle previews", Action::TogglePreviews),
     ("restack", "Restack EVE windows", Action::Restack),
     ("quit", "Quit", Action::Quit),
@@ -55,16 +56,19 @@ fn build(restack_supported: bool) -> Result<TrayIcon, String> {
         if action == Action::Restack && !restack_supported {
             continue;
         }
+        if action == Action::OpenMap && !cfg!(feature = "map") {
+            continue;
+        }
+        if action == Action::TogglePreviews {
+            menu.append(&PredefinedMenuItem::separator())
+                .map_err(|e| e.to_string())?;
+        }
         if action == Action::Quit {
             menu.append(&PredefinedMenuItem::separator())
                 .map_err(|e| e.to_string())?;
         }
         menu.append(&MenuItem::with_id(id, label, true, None))
             .map_err(|e| e.to_string())?;
-        if action == Action::Open {
-            menu.append(&PredefinedMenuItem::separator())
-                .map_err(|e| e.to_string())?;
-        }
     }
     let icon = tray_icon::Icon::from_rgba(ICON_32.to_vec(), 32, 32).map_err(|e| e.to_string())?;
     TrayIconBuilder::new()
