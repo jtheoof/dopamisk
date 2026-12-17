@@ -53,15 +53,17 @@ and no provider prefix, and no `Co-Authored-By` trailer.
 
 ## Releases
 
-Every commit on `master` that passes CI is released if it brings
-something users notice, with no release PR and no version commit
-(`.github/workflows/release.yml`). git-cliff works out the next version
-from the commit messages since the latest `v*` tag (`cliff.toml`):
+The maintainer releases by hand when it's worth it: "Run workflow" on
+the Release workflow (`.github/workflows/release.yml`) in the Actions
+tab, on `master`. Everything merged since the last release goes out
+together, with no release PR and no version commit. git-cliff works out
+the next version from the commit messages since the latest `v*` tag
+(`cliff.toml`), taking the biggest bump among them:
 
 - `fix` or `perf`: patch, 1.2.3 → 1.2.4
 - `feat`: minor, 1.2.3 → 1.3.0
 - breaking change (`!` or a `BREAKING CHANGE:` footer): major, 1.2.3 → 2.0.0
-- anything else alone (`docs`, `refactor`, `ci`...): no release
+- anything else alone (`docs`, `refactor`, `ci`...): nothing to release
 
 A breaking change means users have to change something: their config
 file, a CLI command or flag, or where Dopamisk keeps its files. Don't
