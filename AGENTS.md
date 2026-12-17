@@ -93,6 +93,16 @@ they take over focus while they run: run them when you're away from the
 keyboard or in a nested compositor, and never from an agent without
 asking.
 
+## Agents
+
+`.claude/agents/` holds subagents for Claude Code. Other tools can read
+them as plain review checklists:
+
+- `platform-reviewer`: before a pull request that touches window
+  management, input, previews, the tray, IPC, config or paths, checks
+  the diff for gaps between X11, Wayland and Windows, wrong `cfg`
+  gating, and IPC or config compatibility.
+
 ## Things not to do
 
 - Don't copy or translate code from Rift (by Nohus). It isn't open source.
