@@ -1,13 +1,16 @@
-//! Requests to the config panel from outside its iced runtime: the tray
+//! Requests to the config panel from outside its UI toolkit: the tray
 //! icon's menu (on the tray's own thread) and the daemon's `show` IPC
 //! command (sent when Dopamisk is launched again while running).
 //!
-//! The panel installs the channel when it starts and drains it through an
-//! iced subscription, so requests run through its normal update logic
-//! (e.g. a tray "toggle previews" is persisted exactly like the checkbox).
+//! The panel installs the channel when it starts and drains it as a
+//! stream: the iced panel through a subscription, the gpui panel
+//! (`panel-gpui`) in a task on its main thread. Requests then run through
+//! the panel's normal update logic (e.g. a tray "toggle previews" is
+//! persisted exactly like the checkbox). Nothing here depends on either
+//! toolkit.
 
-use iced::futures::channel::mpsc;
-use iced::futures::stream::{self, BoxStream, StreamExt};
+use futures::channel::mpsc;
+use futures::stream::{self, BoxStream, StreamExt};
 use std::sync::{Mutex, OnceLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +50,7 @@ pub fn request(req: UiRequest) -> bool {
         .is_some_and(|tx| tx.unbounded_send(req).is_ok())
 }
 
-/// The panel's side of the channel, for `Subscription::run`. The receiver
+/// The panel's side of the channel (for iced, `Subscription::run`). The receiver
 /// can only be taken once; later calls get an empty stream.
 pub fn requests() -> BoxStream<'static, UiRequest> {
     match RECEIVER.lock().unwrap().take() {
