@@ -73,6 +73,10 @@ jobs:
       - name: Run the map's tests
         run: "cargo test --locked --features map --bin dopamisk map::"
 
+      # The gpui Sync tab spike isn't in releases, but keeps building.
+      - name: Run clippy with the gpui panel spike
+        run: cargo clippy --locked --all-targets --features panel-gpui -- -D warnings
+
   windows-check:
     name: Windows compile check
     runs-on: ubuntu-latest
