@@ -690,7 +690,7 @@ impl Config {
         }
     }
 
-    fn build_default(display_width: u32, display_height: u32) -> Self {
+    pub(crate) fn build_default(display_width: u32, display_height: u32) -> Self {
         Self {
             display_width,
             display_height,

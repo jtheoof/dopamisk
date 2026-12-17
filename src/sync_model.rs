@@ -1,0 +1,1185 @@
+//! The Sync tab's state and logic, with no UI toolkit: copy the main
+//! character's settings to the other characters, copy graphics between
+//! launcher settings profiles, map characters to their EVE accounts, and
+//! the backups made before each write. The file work is done by
+//! `crate::eve_settings`; a view (iced's `config_panel::sync_tab`) shows
+//! a `SyncTab` and sends it `SyncMsg`s.
+//!
+//! Characters, accounts and profiles are three different things here: a
+//! character's own settings (`core_char_`) are per character, keybinds
+//! and general settings (`core_user_`) are per account and shared by the
+//! account's characters, and each account runs with a launcher settings
+//! profile (a folder with its own copy of both, and its own graphics).
+//!
+//! Work that reads or writes many files (scans, plans, Apply, Undo,
+//! Restore) comes back from `update` as a `Job`. The caller runs it,
+//! inline or on another thread, and hands its `Done` to `finish`.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use crate::config::Config;
+use crate::eve_settings::accounts::{Account, Accounts};
+use crate::eve_settings::backup::{self, Backup, Store, MAX_KEEP};
+use crate::eve_settings::detect::{self, Detected, Snapshot};
+use crate::eve_settings::graphics::{self, GraphicsPlan};
+use crate::eve_settings::layout::{Layout, DEFAULT_PROFILE};
+use crate::eve_settings::sync::{self, Applied, Plan, Scan, What};
+
+/// How long Detect waits after the last client closed before looking at
+/// what was saved, to let the last writes land.
+const DETECT_SETTLE: Duration = Duration::from_secs(2);
+
+/// How long sync after stop waits for every client to close. The daemon
+/// sends SIGTERM to survivors after 10 s, so this is generous.
+const STOP_TIMEOUT: Duration = Duration::from_secs(60);
+
+pub const NOTHING_TO_COPY: &str = "Nothing to copy.";
+
+#[derive(Debug, Clone)]
+pub enum SyncMsg {
+    Rescan,
+    DirChanged(String),
+    DirSubmit,
+    DirReset,
+    TargetToggled(String, bool),
+    AllTargets(bool),
+    WhatChanged(What),
+    FullToggled(bool),
+    FixTagsToggled(bool),
+    Preview,
+    Apply,
+    Undo,
+    ClientsPoll,
+    StopClients,
+    /// The tray's Stop EVE clients was used.
+    ClientsStopping,
+    AfterStopToggled(bool),
+    GfxFrom(String),
+    GfxTo(String),
+    GfxPreview,
+    GfxApply,
+    GfxUndo,
+    DetectStart,
+    DetectCancel,
+    DetectName(String),
+    DetectSave,
+    AccountName(u64, String),
+    AccountProfile(u64, String),
+    AccountRemove(u64),
+    BackupsKeep(usize),
+    RestorePick(BackupChoice),
+    RestoreApply,
+    RestoreUndo,
+    AccountAddCharacter(u64, String),
+    CharacterUnassign(String),
+    MapAccount(u64),
+}
+
+pub enum DetectState {
+    Idle,
+    /// Waiting for a client to start; the files as they were before.
+    Waiting(Snapshot),
+    Running(Snapshot),
+    /// Every client closed at this time; waiting for the files to settle.
+    Settling(Snapshot, Instant),
+    Found(Detected),
+    Failed(String),
+}
+
+pub enum AutoSync {
+    Idle,
+    /// Asked the clients to stop at this time; waiting for them to close.
+    Waiting(Instant),
+    /// Every client closed at this time; waiting for the files to settle.
+    Settling(Instant),
+    /// The sync is running.
+    Syncing,
+}
+
+pub struct SyncTab {
+    pub accounts: Accounts,
+    /// Why the accounts file couldn't be read or written.
+    pub accounts_error: Option<String>,
+    /// `None` until the tab is first opened.
+    pub scan: Option<Result<Scan, String>>,
+    /// The settings-folder text input.
+    pub dir_input: String,
+    pub plan: Option<Result<Plan, String>>,
+    /// The outcome of the last Apply / Undo.
+    pub result: Option<Result<String, String>>,
+    pub applied: Option<Applied>,
+    pub gfx_from: Option<String>,
+    pub gfx_to: Option<String>,
+    pub gfx_plan: Option<Result<GraphicsPlan, String>>,
+    pub gfx_result: Option<Result<String, String>>,
+    pub gfx_applied: Option<Applied>,
+    /// Newest first.
+    pub backups: Vec<Backup>,
+    /// The backup folder picked to restore.
+    pub restore_pick: Option<PathBuf>,
+    pub restore_result: Option<Result<String, String>>,
+    pub restore_applied: Option<Applied>,
+    pub detect: DetectState,
+    pub detect_name: String,
+    pub detect_error: Option<String>,
+    /// Running EVE clients, polled while the tab is open.
+    pub clients: usize,
+    pub auto: AutoSync,
+    /// What the job being run does, while one runs.
+    pub busy: Option<&'static str>,
+    /// Bumped whenever a plan goes stale, so a plan made before isn't
+    /// shown when its job ends.
+    generation: u64,
+    /// The same for the graphics plan, which other edits don't affect.
+    gfx_generation: u64,
+}
+
+/// What the caller has to do after `update` or `finish`.
+#[must_use]
+#[derive(Default)]
+pub struct Effect {
+    /// The config changed: save config.toml.
+    pub saved: bool,
+    /// Work to run, then hand its result to `finish`.
+    pub job: Option<Job>,
+}
+
+impl Effect {
+    fn saved() -> Self {
+        Effect {
+            saved: true,
+            job: None,
+        }
+    }
+
+    fn job(job: Job) -> Self {
+        Effect {
+            saved: false,
+            job: Some(job),
+        }
+    }
+}
+
+/// File work to run off the UI thread (or inline).
+pub struct Job {
+    /// What it does, to show while it runs.
+    pub label: &'static str,
+    work: Box<dyn FnOnce() -> Done + Send>,
+}
+
+impl Job {
+    fn new(label: &'static str, work: impl FnOnce() -> Done + Send + 'static) -> Job {
+        Job {
+            label,
+            work: Box::new(work),
+        }
+    }
+
+    pub fn run(self) -> Done {
+        (self.work)()
+    }
+}
+
+/// A job's result, for `finish`.
+pub struct Done(DoneKind);
+
+enum DoneKind {
+    Scanned {
+        scan: Result<Scan, String>,
+        backups: Vec<Backup>,
+        clients: usize,
+    },
+    Planned(u64, Result<Plan, String>),
+    Applied(Result<Applied, String>),
+    Undone(Result<Applied, String>),
+    GfxPlanned(u64, Result<GraphicsPlan, String>),
+    GfxApplied(Result<Applied, String>),
+    GfxUndone(Result<Applied, String>),
+    Restored {
+        when: String,
+        result: Result<Option<Applied>, String>,
+    },
+    RestoreUndone(Result<Applied, String>),
+    AutoSynced(Result<(String, Option<Applied>), String>),
+}
+
+impl SyncTab {
+    pub fn new(config: &Config) -> Self {
+        let (accounts, accounts_error) = match Accounts::load() {
+            Ok(a) => (a, None),
+            Err(e) => (Accounts::default(), Some(e)),
+        };
+        Self::with_accounts(config, accounts, accounts_error)
+    }
+
+    fn with_accounts(config: &Config, accounts: Accounts, accounts_error: Option<String>) -> Self {
+        SyncTab {
+            accounts,
+            accounts_error,
+            scan: None,
+            dir_input: config
+                .eve_settings_dir
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default(),
+            plan: None,
+            result: None,
+            applied: None,
+            gfx_from: None,
+            gfx_to: None,
+            gfx_plan: None,
+            gfx_result: None,
+            gfx_applied: None,
+            backups: Vec::new(),
+            restore_pick: None,
+            restore_result: None,
+            restore_applied: None,
+            detect: DetectState::Idle,
+            detect_name: String::new(),
+            detect_error: None,
+            clients: 0,
+            auto: AutoSync::Idle,
+            busy: None,
+            generation: 0,
+            gfx_generation: 0,
+        }
+    }
+
+    /// Whether Detect is watching a session (and needs the client poll
+    /// even while another tab is shown).
+    pub fn detecting(&self) -> bool {
+        matches!(
+            self.detect,
+            DetectState::Waiting(_) | DetectState::Running(_) | DetectState::Settling(..)
+        )
+    }
+
+    /// Whether something needs the client poll even while another tab
+    /// (or no window) is shown: Detect, or sync after stop.
+    pub fn watching(&self) -> bool {
+        self.detecting() || !matches!(self.auto, AutoSync::Idle)
+    }
+
+    pub fn scan(&self) -> Option<&Scan> {
+        self.scan.as_ref()?.as_ref().ok()
+    }
+
+    pub fn layout(&self) -> Option<&Layout> {
+        self.scan().map(|s| &s.layout)
+    }
+
+    /// Scan the settings folder again (a job).
+    fn rescan(&mut self, config: &Config) -> Job {
+        self.stale();
+        self.gfx_plan = None;
+        let dir = config.eve_settings_dir.clone();
+        self.start(Job::new("Scanning the EVE settings…", move || {
+            Done(DoneKind::Scanned {
+                scan: Layout::discover(dir.as_deref()).map(Scan::new),
+                backups: backup::list(&backup::root()),
+                clients: crate::eve_match::running_client_pids().len(),
+            })
+        }))
+    }
+
+    fn scanned(&mut self, config: &Config, scan: Result<Scan, String>, backups: Vec<Backup>) {
+        self.scan = Some(scan);
+        self.set_backups(backups);
+        let profiles = self.scan().map(|s| s.profiles.clone()).unwrap_or_default();
+        let valid = |p: &Option<String>| p.as_ref().is_some_and(|p| profiles.contains(p));
+        if !valid(&self.gfx_from) {
+            let main_profile = main_of(config)
+                .and_then(|m| self.accounts.of(m))
+                .map(|a| a.profile_name().to_string());
+            self.gfx_from = main_profile
+                .filter(|p| profiles.contains(p))
+                .or_else(|| profiles.first().cloned());
+        }
+        if !valid(&self.gfx_to) || self.gfx_to == self.gfx_from {
+            self.gfx_to = profiles
+                .iter()
+                .find(|p| Some(*p) != self.gfx_from.as_ref())
+                .cloned();
+        }
+    }
+
+    fn set_backups(&mut self, backups: Vec<Backup>) {
+        self.backups = backups;
+        if !self
+            .backups
+            .iter()
+            .any(|b| Some(&b.dir) == self.restore_pick.as_ref())
+        {
+            self.restore_pick = None;
+        }
+    }
+
+    /// List the backups again, after one was made.
+    fn refresh_backups(&mut self) {
+        self.set_backups(backup::list(&backup::root()));
+    }
+
+    fn poll_clients(&mut self) {
+        self.clients = crate::eve_match::running_client_pids().len();
+    }
+
+    /// The plan, if one was made, is out of date.
+    fn stale(&mut self) {
+        self.plan = None;
+        self.generation += 1;
+    }
+
+    /// Save the accounts after an edit; plans made before are stale.
+    fn accounts_changed(&mut self) {
+        self.accounts_error = self.accounts.save().err();
+        self.stale();
+    }
+
+    fn start(&mut self, job: Job) -> Job {
+        self.busy = Some(job.label);
+        job
+    }
+}
+
+/// The main character, if it is in the cycle list.
+pub fn main_of(config: &Config) -> Option<&str> {
+    let main = config.main_character.as_deref()?;
+    config
+        .characters
+        .iter()
+        .find(|c| c.eq_ignore_ascii_case(main))
+        .map(String::as_str)
+}
+
+/// Where backups go, how many are kept, and the main to note in them.
+fn store(config: &Config) -> Store {
+    Store {
+        main: config.main_character.clone(),
+        ..config.sync.backups()
+    }
+}
+
+/// A backup in the Restore list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupChoice {
+    pub dir: PathBuf,
+    pub label: String,
+}
+
+impl BackupChoice {
+    pub fn of(b: &Backup) -> Self {
+        let main = b.main.as_deref().unwrap_or("main unknown");
+        BackupChoice {
+            dir: b.dir.clone(),
+            label: format!("{} · {main} · {}", b.when(), b.reason),
+        }
+    }
+}
+
+impl std::fmt::Display for BackupChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+/// The cycle list without the main: the characters settings go to.
+pub fn target_names(config: &Config) -> impl Iterator<Item = &String> {
+    let main = main_of(config).map(str::to_lowercase);
+    config
+        .characters
+        .iter()
+        .filter(move |c| Some(c.to_lowercase()) != main)
+}
+
+/// One target character in the To list.
+pub struct Target {
+    pub name: String,
+    /// It has settings, so it can be ticked.
+    pub enabled: bool,
+    pub ticked: bool,
+    pub status: &'static str,
+}
+
+/// Targets under one heading, grouped by profile then account.
+pub struct TargetGroup {
+    pub header: String,
+    pub targets: Vec<Target>,
+}
+
+/// The To list: the targets grouped by profile then account, in the
+/// profiles' order, with characters on no account last.
+pub fn target_groups(config: &Config, s: &SyncTab, scan: &Scan) -> Vec<TargetGroup> {
+    let main_account = main_of(config).and_then(|m| s.accounts.of(m)).map(|a| a.id);
+    let mut groups: Vec<((usize, u64), TargetGroup)> = Vec::new();
+    for name in target_names(config) {
+        let account = s.accounts.of(name);
+        let profile = account.map(|a| a.profile_name()).unwrap_or(DEFAULT_PROFILE);
+        let order = scan
+            .profiles
+            .iter()
+            .position(|p| p.eq_ignore_ascii_case(profile))
+            .unwrap_or(usize::MAX - 1);
+        let key = match account {
+            Some(a) => (order, a.id),
+            None => (usize::MAX, u64::MAX),
+        };
+        let header = match account {
+            Some(a) => {
+                let shared = (Some(a.id) == main_account).then_some(" · the main's account");
+                format!(
+                    "Profile {profile} · account {} ({}){}",
+                    a.label(),
+                    a.id,
+                    shared.unwrap_or("")
+                )
+            }
+            None => "No account mapped".into(),
+        };
+        let has_settings = scan.id_of(name).is_some();
+        let status = if !has_settings {
+            "no settings yet: log in with it once"
+        } else if account.is_none() {
+            "character settings only (account unknown)"
+        } else if account.map(|a| a.id) == main_account {
+            "account settings shared with the main"
+        } else {
+            ""
+        };
+        let target = Target {
+            name: name.clone(),
+            enabled: has_settings,
+            ticked: has_settings && !config.sync.skips(name),
+            status,
+        };
+        match groups.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, g)) => g.targets.push(target),
+            None => groups.push((
+                key,
+                TargetGroup {
+                    header,
+                    targets: vec![target],
+                },
+            )),
+        }
+    }
+    groups.sort_by_key(|(k, _)| *k);
+    groups.into_iter().map(|(_, g)| g).collect()
+}
+
+/// The From line after the main's name: its account and profile.
+pub fn main_details(s: &SyncTab, scan: &Scan, main: &str) -> String {
+    let acct = match s.accounts.of(main) {
+        Some(a) => format!("account {} · profile {}", a.label(), a.profile_name()),
+        None => "account unknown (map it under Accounts below)".into(),
+    };
+    let missing = scan.id_of(main).is_none().then_some(" · no settings yet");
+    format!("{acct}{}", missing.unwrap_or(""))
+}
+
+/// The profiles known: the scan's, or just Default before a scan.
+pub fn profiles(s: &SyncTab) -> Vec<String> {
+    s.scan()
+        .map(|sc| sc.profiles.clone())
+        .unwrap_or_else(|| vec![DEFAULT_PROFILE.to_string()])
+}
+
+/// The profiles an account can pick: every profile, and its own even if
+/// it's gone.
+pub fn profile_options(profiles: &[String], account: &Account) -> Vec<String> {
+    let mut opts = profiles.to_vec();
+    if !opts
+        .iter()
+        .any(|p| p.eq_ignore_ascii_case(account.profile_name()))
+    {
+        opts.push(account.profile_name().to_string());
+    }
+    opts
+}
+
+/// Characters not on any account yet: the cycle list and every
+/// character with settings, sorted.
+pub fn free_characters(config: &Config, s: &SyncTab) -> Vec<String> {
+    let mut free: Vec<String> = Vec::new();
+    let known = config.characters.iter().cloned().chain(
+        s.scan()
+            .map(|sc| {
+                sc.characters
+                    .iter()
+                    .filter_map(|id| sc.names.get(id).cloned())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default(),
+    );
+    for c in known {
+        if s.accounts.of(&c).is_none() && !free.iter().any(|f| f.eq_ignore_ascii_case(&c)) {
+            free.push(c);
+        }
+    }
+    free.sort_by_key(|c| c.to_lowercase());
+    free
+}
+
+/// Account files no account is listed for: (account ID, file shown).
+pub fn unmapped_accounts(s: &SyncTab) -> Vec<(u64, String)> {
+    let Some(scan) = s.scan() else {
+        return Vec::new();
+    };
+    let mut seen = HashSet::new();
+    scan.user_files
+        .iter()
+        .filter(|(id, _)| s.accounts.get(*id).is_none() && seen.insert(*id))
+        .map(|(id, file)| (*id, scan.layout.show(file)))
+        .collect()
+}
+
+fn build_plan(
+    config: &Config,
+    scan: &Option<Result<Scan, String>>,
+    accounts: &Accounts,
+) -> Result<Plan, String> {
+    let scan = match scan {
+        Some(Ok(scan)) => scan,
+        Some(Err(e)) => return Err(e.clone()),
+        None => return Err("not scanned yet".into()),
+    };
+    let main =
+        main_of(config).ok_or("Tick \"main\" on a character in the Characters tab first.")?;
+    let source = scan.id_of(main).ok_or_else(|| {
+        format!("No settings for {main} yet (no game log names it); log in with it once.")
+    })?;
+    let targets: Vec<u64> = target_names(config)
+        .filter(|n| !config.sync.skips(n))
+        .filter_map(|n| scan.id_of(n))
+        .collect();
+    if targets.is_empty() {
+        return Err("No character with settings is ticked.".into());
+    }
+    sync::plan(scan, accounts, source, &targets, config.sync.options())
+}
+
+fn applied_summary(applied: &Applied) -> String {
+    format!(
+        "Done: {} file(s) replaced, {} created. Every profile was backed up first to {}",
+        applied.replaced,
+        applied.created,
+        applied.backup.dir.display()
+    )
+}
+
+fn undone_summary(undone: &Applied) -> String {
+    format!(
+        "Undone: {} file(s) put back, {} removed.",
+        undone.replaced + undone.created,
+        undone.removed
+    )
+}
+
+/// Handle a message. A choice saved to config.toml makes the plan stale.
+pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
+    let saved = |s: &mut SyncTab| {
+        s.stale();
+        Effect::saved()
+    };
+    // Messages that start a job do nothing while one runs.
+    let starts_job = matches!(
+        msg,
+        SyncMsg::Rescan
+            | SyncMsg::DirSubmit
+            | SyncMsg::DirReset
+            | SyncMsg::Preview
+            | SyncMsg::Apply
+            | SyncMsg::Undo
+            | SyncMsg::GfxPreview
+            | SyncMsg::GfxApply
+            | SyncMsg::GfxUndo
+            | SyncMsg::RestoreApply
+            | SyncMsg::RestoreUndo
+            // Not a job, but its snapshot would catch a job's writes.
+            | SyncMsg::DetectStart
+    );
+    if starts_job && s.busy.is_some() {
+        return Effect::default();
+    }
+    match msg {
+        SyncMsg::Rescan => Effect::job(s.rescan(config)),
+        SyncMsg::DirChanged(v) => {
+            s.dir_input = v;
+            Effect::default()
+        }
+        SyncMsg::DirSubmit => {
+            let v = s.dir_input.trim();
+            config.eve_settings_dir = (!v.is_empty()).then(|| PathBuf::from(v));
+            Effect {
+                saved: true,
+                job: Some(s.rescan(config)),
+            }
+        }
+        SyncMsg::DirReset => {
+            s.dir_input.clear();
+            config.eve_settings_dir = None;
+            Effect {
+                saved: true,
+                job: Some(s.rescan(config)),
+            }
+        }
+        SyncMsg::TargetToggled(name, on) => {
+            config.sync.skip.retain(|n| !n.eq_ignore_ascii_case(&name));
+            if !on {
+                config.sync.skip.push(name);
+            }
+            saved(s)
+        }
+        SyncMsg::AllTargets(on) => {
+            config.sync.skip = if on {
+                Vec::new()
+            } else {
+                target_names(config).cloned().collect()
+            };
+            saved(s)
+        }
+        SyncMsg::WhatChanged(w) => {
+            config.sync.what = w;
+            saved(s)
+        }
+        SyncMsg::FullToggled(v) => {
+            config.sync.full = v;
+            saved(s)
+        }
+        SyncMsg::FixTagsToggled(v) => {
+            config.sync.fix_tags = v;
+            saved(s)
+        }
+        SyncMsg::AfterStopToggled(v) => {
+            config.sync.after_stop = v;
+            if !v && !matches!(s.auto, AutoSync::Syncing) {
+                s.auto = AutoSync::Idle;
+            }
+            saved(s)
+        }
+        SyncMsg::ClientsStopping => {
+            arm_after_stop(config, s);
+            Effect::default()
+        }
+        SyncMsg::Preview => {
+            s.result = None;
+            s.stale();
+            let (generation, config, scan, accounts) = (
+                s.generation,
+                config.clone(),
+                s.scan.clone(),
+                s.accounts.clone(),
+            );
+            Effect::job(s.start(Job::new("Making the plan…", move || {
+                Done(DoneKind::Planned(
+                    generation,
+                    build_plan(&config, &scan, &accounts),
+                ))
+            })))
+        }
+        SyncMsg::Apply => {
+            let (Some(Ok(plan)), Some(layout)) = (&s.plan, s.layout()) else {
+                return Effect::default();
+            };
+            let (staged, root, store) = (plan.staged.clone(), layout.root.clone(), store(config));
+            Effect::job(s.start(Job::new("Copying the settings…", move || {
+                Done(DoneKind::Applied(sync::apply(
+                    &staged,
+                    &root,
+                    "copy settings",
+                    &store,
+                )))
+            })))
+        }
+        SyncMsg::Undo => {
+            let Some(applied) = s.applied.clone() else {
+                return Effect::default();
+            };
+            let store = store(config);
+            Effect::job(s.start(Job::new("Undoing…", move || {
+                Done(DoneKind::Undone(sync::undo(&applied, &store)))
+            })))
+        }
+        SyncMsg::ClientsPoll => {
+            s.poll_clients();
+            step_detect(s);
+            step_after_stop(config, s)
+        }
+        SyncMsg::StopClients => {
+            match crate::daemon::send_command("stop-clients") {
+                Ok(()) => arm_after_stop(config, s),
+                Err(e) => {
+                    s.result = Some(Err(format!(
+                        "Couldn't ask the daemon to stop the clients: {e:#}"
+                    )))
+                }
+            }
+            Effect::default()
+        }
+        SyncMsg::GfxFrom(p) => {
+            s.gfx_from = Some(p);
+            s.gfx_plan = None;
+            s.gfx_generation += 1;
+            Effect::default()
+        }
+        SyncMsg::GfxTo(p) => {
+            s.gfx_to = Some(p);
+            s.gfx_plan = None;
+            s.gfx_generation += 1;
+            Effect::default()
+        }
+        SyncMsg::GfxPreview => {
+            s.gfx_result = None;
+            s.gfx_plan = None;
+            let (Some(layout), Some(from), Some(to)) =
+                (s.layout().cloned(), s.gfx_from.clone(), s.gfx_to.clone())
+            else {
+                s.gfx_plan = Some(Err(if s.layout().is_none() {
+                    "EVE settings not found.".into()
+                } else {
+                    "Pick two profiles.".into()
+                }));
+                return Effect::default();
+            };
+            let generation = s.gfx_generation;
+            Effect::job(s.start(Job::new("Comparing the graphics…", move || {
+                Done(DoneKind::GfxPlanned(
+                    generation,
+                    graphics::plan(&layout, &from, &to),
+                ))
+            })))
+        }
+        SyncMsg::GfxApply => {
+            let (Some(Ok(plan)), Some(layout)) = (&s.gfx_plan, s.layout()) else {
+                return Effect::default();
+            };
+            let reason = format!("copy graphics from {} to {}", plan.from, plan.to);
+            let (staged, root, store) = (plan.staged.clone(), layout.root.clone(), store(config));
+            Effect::job(s.start(Job::new("Copying the graphics…", move || {
+                Done(DoneKind::GfxApplied(sync::apply(
+                    &staged, &root, &reason, &store,
+                )))
+            })))
+        }
+        SyncMsg::GfxUndo => {
+            let Some(applied) = s.gfx_applied.clone() else {
+                return Effect::default();
+            };
+            let store = store(config);
+            Effect::job(s.start(Job::new("Undoing…", move || {
+                Done(DoneKind::GfxUndone(sync::undo(&applied, &store)))
+            })))
+        }
+        SyncMsg::DetectStart => {
+            s.detect_error = None;
+            s.poll_clients();
+            s.detect = match s.layout() {
+                None => DetectState::Failed("EVE settings not found.".into()),
+                Some(_) if s.clients > 0 => DetectState::Failed(
+                    "Close every EVE client first, then start Detect again.".into(),
+                ),
+                Some(layout) => DetectState::Waiting(detect::snapshot(layout)),
+            };
+            Effect::default()
+        }
+        SyncMsg::DetectCancel => {
+            s.detect = DetectState::Idle;
+            Effect::default()
+        }
+        SyncMsg::DetectName(v) => {
+            s.detect_name = v;
+            Effect::default()
+        }
+        SyncMsg::DetectSave => {
+            let DetectState::Found(d) = &s.detect else {
+                return Effect::default();
+            };
+            let names: Vec<String> = d.characters.iter().filter_map(|(_, n)| n.clone()).collect();
+            match s
+                .accounts
+                .record(d.account, &s.detect_name, &d.profile, &names)
+            {
+                Ok(()) => {
+                    s.detect = DetectState::Idle;
+                    s.detect_name.clear();
+                    s.accounts_changed();
+                }
+                Err(e) => s.detect_error = Some(e),
+            }
+            Effect::default()
+        }
+        SyncMsg::AccountName(id, name) => {
+            if let Some(a) = s.accounts.list.iter_mut().find(|a| a.id == id) {
+                a.name = name.trim_start().to_string();
+            }
+            let dup = s.accounts.list.iter().any(|a| {
+                a.id != id
+                    && !a.name.is_empty()
+                    && s.accounts
+                        .get(id)
+                        .is_some_and(|me| me.name.eq_ignore_ascii_case(&a.name))
+            });
+            if dup {
+                s.accounts_error = Some("Two accounts have the same name.".into());
+                s.stale();
+            } else {
+                s.accounts_changed();
+            }
+            Effect::default()
+        }
+        SyncMsg::AccountProfile(id, p) => {
+            s.accounts.set_profile(id, &p);
+            s.accounts_changed();
+            Effect::default()
+        }
+        SyncMsg::BackupsKeep(n) => {
+            config.sync.backups = n.clamp(1, MAX_KEEP);
+            Effect::saved()
+        }
+        SyncMsg::RestorePick(c) => {
+            s.restore_pick = Some(c.dir);
+            s.restore_result = None;
+            Effect::default()
+        }
+        SyncMsg::RestoreApply => {
+            let Some(b) = s
+                .backups
+                .iter()
+                .find(|b| Some(&b.dir) == s.restore_pick.as_ref())
+                .cloned()
+            else {
+                return Effect::default();
+            };
+            let store = store(config);
+            Effect::job(s.start(Job::new("Restoring…", move || {
+                let when = b.when();
+                let result = backup::plan_restore(&b, None).and_then(|plan| {
+                    if plan.is_empty() {
+                        return Ok(None);
+                    }
+                    let reason = format!("restore of {when}");
+                    sync::apply(&plan.staged, &b.settings, &reason, &store).map(Some)
+                });
+                Done(DoneKind::Restored { when, result })
+            })))
+        }
+        SyncMsg::RestoreUndo => {
+            let Some(applied) = s.restore_applied.clone() else {
+                return Effect::default();
+            };
+            let store = store(config);
+            Effect::job(s.start(Job::new("Undoing…", move || {
+                Done(DoneKind::RestoreUndone(sync::undo(&applied, &store)))
+            })))
+        }
+        SyncMsg::AccountRemove(id) => {
+            s.accounts.remove(id);
+            s.accounts_changed();
+            Effect::default()
+        }
+        SyncMsg::AccountAddCharacter(id, c) => {
+            s.accounts.assign(id, &c);
+            s.accounts_changed();
+            Effect::default()
+        }
+        SyncMsg::CharacterUnassign(c) => {
+            s.accounts.unassign(&c);
+            s.accounts_changed();
+            Effect::default()
+        }
+        SyncMsg::MapAccount(id) => {
+            s.accounts.add(id);
+            // Its profile: where its file is.
+            if let Some(scan) = s.scan() {
+                if let Some((_, f)) = scan.user_files.iter().find(|(a, _)| *a == id) {
+                    let profile = scan
+                        .layout
+                        .profile_of(f.parent().unwrap_or(&scan.layout.root));
+                    s.accounts.set_profile(id, &profile);
+                }
+            }
+            s.accounts_changed();
+            Effect::default()
+        }
+    }
+}
+
+/// Take a job's result. May start another job (a scan after a write).
+pub fn finish(config: &Config, s: &mut SyncTab, done: Done) -> Effect {
+    s.busy = None;
+    let mut rescan = false;
+    match done.0 {
+        DoneKind::Scanned {
+            scan,
+            backups,
+            clients,
+        } => {
+            s.clients = clients;
+            s.scanned(config, scan, backups);
+        }
+        DoneKind::Planned(generation, plan) => {
+            if generation == s.generation {
+                s.plan = Some(plan);
+            }
+        }
+        DoneKind::Applied(result) => match result {
+            Ok(applied) => {
+                s.result = Some(Ok(applied_summary(&applied)));
+                s.applied = Some(applied);
+                rescan = true;
+            }
+            Err(e) => s.result = Some(Err(e)),
+        },
+        DoneKind::Undone(result) => match result {
+            Ok(undone) => {
+                s.result = Some(Ok(undone_summary(&undone)));
+                s.applied = None;
+                rescan = true;
+            }
+            Err(e) => s.result = Some(Err(e)),
+        },
+        DoneKind::GfxPlanned(generation, plan) => {
+            if generation == s.gfx_generation {
+                s.gfx_plan = Some(plan);
+            }
+        }
+        DoneKind::GfxApplied(result) => match result {
+            Ok(applied) => {
+                s.gfx_result = Some(Ok(applied_summary(&applied)));
+                s.gfx_applied = Some(applied);
+                s.gfx_plan = None;
+                s.refresh_backups();
+            }
+            Err(e) => s.gfx_result = Some(Err(e)),
+        },
+        DoneKind::GfxUndone(result) => match result {
+            Ok(_) => {
+                s.gfx_result = Some(Ok("Undone.".into()));
+                s.gfx_applied = None;
+                s.gfx_plan = None;
+                s.refresh_backups();
+            }
+            Err(e) => s.gfx_result = Some(Err(e)),
+        },
+        DoneKind::Restored { when, result } => match result {
+            Ok(None) => {
+                s.restore_result = Some(Ok(format!(
+                    "Nothing to restore: the settings are as they were on {when}."
+                )))
+            }
+            Ok(Some(applied)) => {
+                s.restore_result = Some(Ok(format!(
+                    "Restored the backup of {when}: {} file(s) put back, {} removed. \
+                     The settings before were backed up first.",
+                    applied.replaced + applied.created,
+                    applied.removed
+                )));
+                s.restore_applied = Some(applied);
+                rescan = true;
+            }
+            Err(e) => s.restore_result = Some(Err(e)),
+        },
+        DoneKind::RestoreUndone(result) => match result {
+            Ok(undone) => {
+                s.restore_result = Some(Ok(undone_summary(&undone)));
+                s.restore_applied = None;
+                rescan = true;
+            }
+            Err(e) => s.restore_result = Some(Err(e)),
+        },
+        DoneKind::AutoSynced(result) => {
+            s.auto = AutoSync::Idle;
+            // Rescan even when it failed, as the tab did before.
+            rescan = true;
+            let result = result.map(|(summary, applied)| {
+                if applied.is_some() {
+                    s.applied = applied;
+                }
+                summary
+            });
+            finish_after_stop(s, result);
+        }
+    }
+    if rescan {
+        Effect::job(s.rescan(config))
+    } else {
+        Effect::default()
+    }
+}
+
+/// Start watching for every client to close, if sync after stop is on.
+/// Not during Detect, which needs that session for itself.
+fn arm_after_stop(config: &Config, s: &mut SyncTab) {
+    if config.sync.after_stop && !s.detecting() {
+        s.auto = AutoSync::Waiting(Instant::now());
+    }
+}
+
+fn step_after_stop(config: &Config, s: &mut SyncTab) -> Effect {
+    let clients = s.clients;
+    s.auto = match s.auto {
+        AutoSync::Idle => AutoSync::Idle,
+        AutoSync::Syncing => AutoSync::Syncing,
+        AutoSync::Waiting(_) if clients == 0 => AutoSync::Settling(Instant::now()),
+        AutoSync::Waiting(at) if at.elapsed() >= STOP_TIMEOUT => {
+            finish_after_stop(
+                s,
+                Err(format!(
+                    "{clients} EVE client(s) still running a minute after Stop EVE clients."
+                )),
+            );
+            AutoSync::Idle
+        }
+        AutoSync::Waiting(at) => AutoSync::Waiting(at),
+        AutoSync::Settling(_) if clients > 0 => {
+            finish_after_stop(s, Err("An EVE client started again.".into()));
+            AutoSync::Idle
+        }
+        // Another job runs: try again at the next poll.
+        AutoSync::Settling(at) if at.elapsed() >= DETECT_SETTLE && s.busy.is_none() => {
+            s.auto = AutoSync::Syncing;
+            s.stale();
+            let (config, accounts) = (config.clone(), s.accounts.clone());
+            return Effect::job(s.start(Job::new("Syncing after stop…", move || {
+                Done(DoneKind::AutoSynced(sync_after_stop(&config, &accounts)))
+            })));
+        }
+        AutoSync::Settling(at) => AutoSync::Settling(at),
+    };
+    Effect::default()
+}
+
+/// Scan, plan and apply with the saved choices: the job of sync after
+/// stop. The summary, and what was applied if anything.
+fn sync_after_stop(
+    config: &Config,
+    accounts: &Accounts,
+) -> Result<(String, Option<Applied>), String> {
+    let scan = Some(Layout::discover(config.eve_settings_dir.as_deref()).map(Scan::new));
+    let plan = build_plan(config, &scan, accounts)?;
+    if plan.is_empty() {
+        return Ok((NOTHING_TO_COPY.to_string(), None));
+    }
+    let Some(Ok(scan)) = scan else {
+        return Err("EVE settings not found.".into());
+    };
+    let applied = sync::apply(
+        &plan.staged,
+        &scan.layout.root,
+        "sync after Stop EVE clients",
+        &store(config),
+    )?;
+    Ok((applied_summary(&applied), Some(applied)))
+}
+
+/// Show what sync after stop did here, in the log, and as a desktop
+/// notification (Linux, best effort: the panel may be closed to the tray).
+fn finish_after_stop(s: &mut SyncTab, result: Result<String, String>) {
+    match &result {
+        Ok(m) => println!("Sync after stop: {m}"),
+        Err(e) => eprintln!("Sync after stop failed: {e}"),
+    }
+    // The notification stays short; the details (backup folder) are in
+    // the Sync tab and the log.
+    let body = match &result {
+        Ok(m) if m == NOTHING_TO_COPY => "Nothing to sync.".to_string(),
+        Ok(_) => "EVE settings have been synced.".to_string(),
+        Err(e) => format!("EVE settings were not synced: {e}"),
+    };
+    crate::notify::send("Dopamisk", &body, crate::notify::Urgency::Normal);
+    s.result = Some(
+        result
+            .map(|m| format!("Sync after stop: {m}"))
+            .map_err(|e| format!("Sync after stop: {e}")),
+    );
+}
+
+fn step_detect(s: &mut SyncTab) {
+    let clients = s.clients;
+    let state = std::mem::replace(&mut s.detect, DetectState::Idle);
+    s.detect = match state {
+        DetectState::Waiting(snap) if clients > 0 => DetectState::Running(snap),
+        DetectState::Running(snap) if clients == 0 => DetectState::Settling(snap, Instant::now()),
+        DetectState::Settling(snap, _) if clients > 0 => DetectState::Running(snap),
+        DetectState::Settling(snap, at) if at.elapsed() >= DETECT_SETTLE => {
+            match s.layout().map(|l| detect::changed(l, &snap)) {
+                Some(Ok(d)) => {
+                    s.detect_name = s
+                        .accounts
+                        .get(d.account)
+                        .map(|a| a.name.clone())
+                        .unwrap_or_default();
+                    DetectState::Found(d)
+                }
+                Some(Err(e)) => DetectState::Failed(e),
+                None => DetectState::Failed("EVE settings not found.".into()),
+            }
+        }
+        other => other,
+    };
+}
+
+/// Run a job and every job it leads to, here and now. For a UI that
+/// doesn't run them on another thread.
+pub fn run_inline(config: &Config, s: &mut SyncTab, mut effect: Effect) -> bool {
+    let saved = effect.saved;
+    while let Some(job) = effect.job.take() {
+        effect = finish(config, s, job.run());
+    }
+    saved
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tab() -> (Config, SyncTab) {
+        let config = Config::build_default(1920, 1080);
+        let s = SyncTab::with_accounts(&config, Accounts::default(), None);
+        (config, s)
+    }
+
+    #[test]
+    fn a_plan_made_before_a_change_is_dropped() {
+        let (mut config, mut s) = tab();
+        let job = update(&mut config, &mut s, SyncMsg::Preview).job.unwrap();
+        assert!(s.busy.is_some());
+        let saved = update(&mut config, &mut s, SyncMsg::FullToggled(true)).saved;
+        assert!(saved);
+        let next = finish(&config, &mut s, job.run());
+        assert!(next.job.is_none());
+        assert!(s.busy.is_none());
+        assert!(s.plan.is_none());
+    }
+
+    #[test]
+    fn no_second_job_while_one_runs() {
+        let (mut config, mut s) = tab();
+        let job = update(&mut config, &mut s, SyncMsg::Preview).job.unwrap();
+        assert!(update(&mut config, &mut s, SyncMsg::Rescan).job.is_none());
+        let _ = finish(&config, &mut s, job.run());
+        assert!(matches!(&s.plan, Some(Err(e)) if e == "not scanned yet"));
+    }
+
+    #[test]
+    fn only_a_graphics_change_drops_the_graphics_plan() {
+        let (mut config, mut s) = tab();
+        let planned = |s: &SyncTab| Done(DoneKind::GfxPlanned(s.gfx_generation, Err("x".into())));
+        let done = planned(&s);
+        let _ = update(&mut config, &mut s, SyncMsg::FullToggled(true));
+        let _ = finish(&config, &mut s, done);
+        assert!(s.gfx_plan.is_some());
+        let done = planned(&s);
+        let _ = update(&mut config, &mut s, SyncMsg::GfxTo("p".into()));
+        let _ = finish(&config, &mut s, done);
+        assert!(s.gfx_plan.is_none());
+    }
+
+    #[test]
+    fn a_failed_sync_after_stop_still_rescans() {
+        let (config, mut s) = tab();
+        let done = Done(DoneKind::AutoSynced(Err("x".into())));
+        assert!(finish(&config, &mut s, done).job.is_some());
+    }
+}
