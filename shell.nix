@@ -26,6 +26,10 @@ pkgs.mkShell {
     libxkbcommon
     libGL
     wayland
+    # Only for the build of the region map (`--features map`), which
+    # probes them with pkg-config.
+    fontconfig
+    freetype
 
     # Windows cross-compile via xwin. clang provides clang-cl (the MSVC-
     # compatible front-end cargo-xwin invokes); llvm provides llvm-rc

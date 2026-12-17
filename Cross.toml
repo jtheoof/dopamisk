@@ -3,6 +3,9 @@
 # The Wayland preview backend links libgbm (mesa) for dmabuf capture
 # buffers, so the container needs its dev package for the *target*
 # architecture before the crate links.
+# The region map (`--features map`, gpui) links libxkbcommon and its X11
+# part (built on libxcb), and its build probes fontconfig and freetype
+# with pkg-config, so their dev packages too.
 # `$CROSS_DEB_ARCH` is the Debian arch cross is building for (amd64 /
 # arm64), so this single block covers both Linux release targets.
 [build]
@@ -10,5 +13,5 @@
 env.passthrough = ["DOPAMISK_VERSION"]
 pre-build = [
     "dpkg --add-architecture $CROSS_DEB_ARCH",
-    "apt-get update && apt-get --assume-yes install pkg-config libgbm-dev:$CROSS_DEB_ARCH",
+    "apt-get update && apt-get --assume-yes install pkg-config libgbm-dev:$CROSS_DEB_ARCH libxcb1-dev:$CROSS_DEB_ARCH libxkbcommon-dev:$CROSS_DEB_ARCH libxkbcommon-x11-dev:$CROSS_DEB_ARCH libfontconfig1-dev:$CROSS_DEB_ARCH libfreetype6-dev:$CROSS_DEB_ARCH",
 ]

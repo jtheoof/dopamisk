@@ -299,6 +299,8 @@ sudo dnf install wmctrl
 
 For **mouse button support**, add yourself to the `input` group (see Mouse Bindings section).
 
+Release builds include the **region map**, so Dopamisk needs libxkbcommon (with its X11 part) to start, whichever command you run. X11 and Wayland desktops already have it. The map draws with Vulkan, or OpenGL where Vulkan is missing. Building with the map also needs the fontconfig and freetype development files.
+
 ## Wayland Support & Known Limitations
 
 **What works:**
@@ -317,7 +319,10 @@ For **mouse button support**, add yourself to the `input` group (see Mouse Bindi
 # Install Rust
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
-# Build
+# Build, with the region map (`dopamisk map`, needs the latest stable Rust)
+cargo build --release --features map
+
+# Or without the map, on older Rust
 cargo build --release
 
 # Binary at: target/release/dopamisk
