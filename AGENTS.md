@@ -118,8 +118,8 @@ them as plain review checklists:
 
 - `platform-reviewer`: before a pull request that touches window
   management, input, previews, the tray, IPC, config or paths, checks
-  the diff for gaps between X11, Wayland and Windows, wrong `cfg`
-  gating, and IPC or config compatibility.
+  the diff for gaps between Wayland and X11, wrong `cfg` gating, and
+  IPC or config compatibility.
 - `ui-reviewer`: before a pull request that changes how a Dopamisk
   window looks or behaves, checks the diff (and a screenshot of the
   window, when there is one) against the design guidelines in
