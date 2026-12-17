@@ -1,16 +1,13 @@
 name: Release
 
-# Every commit on master that passes CI and brings a feat, fix, perf or
-# breaking change since the last release is released: git-cliff works out
-# the version and the notes from the commit messages (cliff.toml), the
-# binaries are built with that version, and only then are the v* tag and
-# the GitHub release created. Nothing is committed back to master.
+# Run by hand from the Actions tab ("Run workflow" on master). It releases
+# everything merged since the last release if that brings a feat, fix,
+# perf or breaking change: git-cliff works out the version and the notes
+# from the commit messages (cliff.toml), the binaries are built with that
+# version, and only then are the v* tag and the GitHub release created.
+# Nothing is committed back to master. A run that fails creates no tag,
+# so it can simply be run again.
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [master]
-  # To retry a release that failed, on master's latest commit.
   workflow_dispatch:
 
 # One release at a time, each from the tags the previous one created.
@@ -24,7 +21,8 @@ permissions:
 jobs:
   version:
     name: Work out the next version
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # Only master is released, whatever branch the run was started on.
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.next.outputs.sha }}
@@ -33,7 +31,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
       - name: Install git-cliff
