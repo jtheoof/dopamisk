@@ -30,6 +30,7 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/icon-small.png");
     println!("cargo:rerun-if-changed=assets/icon-tray.png");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-env-changed=DOPAMISK_REQUIRE_ICON");
 
     emit_version();
 
@@ -49,6 +50,11 @@ fn main() {
             // Tell rustc to pass the .res file to the linker; the PE
             // linker picks up ICON resources automatically.
             println!("cargo:rustc-link-arg-bins={}", res_path.display());
+        }
+        // Releases set DOPAMISK_REQUIRE_ICON so they can't ship an .exe
+        // without its icon; elsewhere a missing compiler is only a warning.
+        Err(e) if std::env::var_os("DOPAMISK_REQUIRE_ICON").is_some() => {
+            panic!("Could not embed the Windows .exe icon: {e}");
         }
         Err(e) => {
             println!(
