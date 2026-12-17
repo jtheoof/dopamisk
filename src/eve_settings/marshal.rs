@@ -508,7 +508,7 @@ pub fn canon(node: &Node) -> Canon {
 }
 
 #[cfg(test)]
-pub(super) mod test_util {
+pub(crate) mod test_util {
     //! Builders for synthetic settings, so tests never need real files.
     use super::*;
 
