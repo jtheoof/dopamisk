@@ -6,9 +6,12 @@
 #
 #   commits         commit messages since the base, with committed
 #   fmt             cargo fmt --check
-#   clippy linux    cargo clippy --all-targets -D warnings
+#   clippy linux    cargo clippy --all-targets -D warnings, without and
+#                   with the region map (--features map)
 #   clippy windows  the same for x86_64-pc-windows-msvc, with cargo-xwin
-#   tests           cargo test --locked
+#                   (a check only: gpui's Windows shaders need Windows to
+#                   build for real, which CI does)
+#   tests           cargo test --locked --features map
 #
 # Usage:
 #   scripts/check.sh            # base is origin/master
@@ -56,6 +59,7 @@ fi
 
 step fmt cargo fmt --check
 step "clippy linux" cargo clippy --all-targets --locked -- -D warnings
+step "clippy linux map" cargo clippy --all-targets --locked --features map -- -D warnings
 
 if ! command -v cargo-xwin >/dev/null; then
     skip "clippy windows" "install with: cargo install --locked cargo-xwin"
@@ -63,8 +67,9 @@ elif ! rustup target list --installed | grep -qx x86_64-pc-windows-msvc; then
     skip "clippy windows" "add the target with: rustup target add x86_64-pc-windows-msvc"
 else
     step "clippy windows" cargo xwin clippy --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
+    step "clippy windows map" cargo xwin clippy --all-targets --locked --features map --target x86_64-pc-windows-msvc -- -D warnings
 fi
 
-step tests cargo test --locked
+step tests cargo test --locked --features map
 
 exit "$failed"
