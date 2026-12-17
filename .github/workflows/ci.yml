@@ -77,46 +77,6 @@ jobs:
       - name: Run clippy with the gpui panel spike
         run: cargo clippy --locked --all-targets --features panel-gpui -- -D warnings
 
-  windows-check:
-    name: Windows compile check
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-
-      # Caches ~/.cargo and target/ keyed on Cargo.lock + toolchain;
-      # iced/wgpu make cold builds slow.
-      - name: Cache cargo build
-        uses: Swatinem/rust-cache@v2
-
-      # cargo-xwin invokes `clang-cl` (provided by the `clang` package; it
-      # symlinks to `clang` and switches to MSVC mode based on argv[0]).
-      # `llvm` provides `llvm-rc-NN` which build.rs uses to compile the
-      # .exe icon resource.
-      - name: Install build dependencies
-        run: sudo apt-get update && sudo apt-get install -y clang llvm
-
-      # The xwin SDK download is several hundred MB — cache it across
-      # CI runs so we only pay the cost on the first run after a key bust.
-      - name: Cache xwin SDK
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/cargo-xwin
-          key: cargo-xwin-ubuntu-latest-v1
-
-      - name: Install cargo-xwin
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-xwin
-
-      - name: Clippy on Windows target
-        run: cargo xwin clippy --release --target x86_64-pc-windows-msvc -- -D warnings
-
   integration-linux:
     name: Integration tests (Linux X11)
     runs-on: ubuntu-latest
@@ -183,45 +143,6 @@ jobs:
           # background processes after the test step.
           kill $OPENBOX_PID $XVFB_PID 2>/dev/null || true
           exit $STATUS
-
-  integration-windows:
-    name: Integration tests (Windows)
-    runs-on: windows-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      # Caches ~/.cargo and target/ keyed on Cargo.lock + toolchain;
-      # iced/wgpu make cold builds slow.
-      - name: Cache cargo build
-        uses: Swatinem/rust-cache@v2
-
-      # Run the bin's unit tests on Windows too — some of them are
-      # `#[cfg(windows)]` and validate Win32 behavior (e.g. that
-      # OEM VKs translate to layout characters via MapVirtualKeyW
-      # for the binding panel labels). Linux can't exercise these.
-      - name: Run unit tests
-        shell: bash
-        run: cargo test --bin dopamisk --features map
-
-      # With the region map, as releases build it: this also compiles
-      # gpui's Direct3D shaders with fxc.exe, which only runs on Windows,
-      # so the Linux cross-check above can't.
-      - name: Run clippy with the map
-        shell: bash
-        run: cargo clippy --locked --all-targets --features map -- -D warnings
-
-      # GitHub's windows-latest runners have a graphical session
-      # available by default; no Xvfb-equivalent setup needed. The
-      # fake-EVE harness creates real top-level windows via
-      # CreateWindowExW; the test daemon talks to them over the same
-      # Win32 enumeration path Dopamisk itself uses.
-      - name: Run integration tests
-        shell: bash
-        run: cargo test --test fake_eve -- --ignored --test-threads=1 --nocapture
 
   wayland-xdg-activation:
     name: Wayland xdg-activation (Linux)

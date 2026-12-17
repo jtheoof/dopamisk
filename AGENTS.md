@@ -3,6 +3,18 @@
 Guidelines for anyone changing this repository, people and coding agents
 alike (Claude, Codex, Cursor, OpenCode or any other).
 
+## Platforms
+
+Dopamisk targets Linux only:
+
+- **Wayland** is the main target: KDE Plasma, Sway, Hyprland and GNOME.
+  Test there first.
+- **X11** is best effort: keep it working, but it gets less testing.
+- **Windows isn't supported for now** (see the README). CI and releases
+  don't build it. Leave the `#[cfg(windows)]` code as it is: don't spend
+  time building, testing or fixing it, and don't delete it as part of
+  an unrelated change.
+
 ## Commits
 
 Every commit is a [Conventional Commit](https://www.conventionalcommits.org/):
@@ -83,7 +95,7 @@ scripts/check.sh
 ```
 
 It runs the checks CI runs on a pull request (commit messages, fmt,
-clippy for Linux and Windows, unit tests) and prints only what fails.
+clippy, unit tests) and prints only what fails.
 Tools that aren't installed are skipped with a hint on how to get them.
 
 `./run-tests.sh` also runs the integration tests, which need a display

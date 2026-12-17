@@ -89,47 +89,9 @@ jobs:
           name: dopamisk-${{ matrix.target }}
           path: target/${{ matrix.target }}/release/dopamisk-linux-*
 
-  # Built on Windows, not cross-built from Linux: the region map's
-  # renderer (gpui's Direct3D 11) compiles its shaders with fxc.exe,
-  # which only runs on Windows.
-  build-windows:
-    name: Build Windows release binary
-    needs: version
-    if: needs.version.outputs.version != ''
-    runs-on: windows-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.version.outputs.sha }}
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      # Puts the MSVC tools on PATH, among them rc.exe, which build.rs
-      # uses to embed the .exe icon.
-      - name: Set up the MSVC tools
-        uses: ilammy/msvc-dev-cmd@v1
-
-      # PowerShell, not bash: Git Bash's /usr/bin/link.exe would shadow
-      # the MSVC linker msvc-dev-cmd put on PATH.
-      - name: Build binary
-        run: cargo build --release --features map --target x86_64-pc-windows-msvc
-        env:
-          DOPAMISK_VERSION: ${{ needs.version.outputs.version }}
-          # Fail rather than ship an .exe without its icon.
-          DOPAMISK_REQUIRE_ICON: "1"
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: dopamisk-x86_64-pc-windows-msvc
-          path: target/x86_64-pc-windows-msvc/release/dopamisk.exe
-
   release:
     name: Tag and publish the release
-    needs: [version, build, build-windows]
+    needs: [version, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -170,6 +132,5 @@ jobs:
             --latest \
             artifacts/dopamisk-x86_64-unknown-linux-gnu/dopamisk-linux-x86_64 \
             artifacts/dopamisk-aarch64-unknown-linux-gnu/dopamisk-linux-aarch64 \
-            artifacts/dopamisk-x86_64-pc-windows-msvc/dopamisk.exe \
             assets/icon.svg \
             assets/dopamisk.desktop
