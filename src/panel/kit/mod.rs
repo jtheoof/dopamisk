@@ -34,7 +34,7 @@ mod spinner;
 
 pub use button::{Button, ButtonRow};
 pub use checkbox::Checkbox;
-pub use dropdown::{Choices, Dropdown};
+pub use dropdown::{Choice, Choices, Dropdown};
 pub use frame::Cut;
 pub use input::{commit_typing, set_text, StepAction, TextInput};
 pub use key_recorder::{keystroke_code, modifier_items, KeyRecorder};
@@ -68,6 +68,7 @@ pub mod icons {
     /// Move a row up or down a list.
     pub const MOVE_UP: IconName = IconName::ChevronUp;
     pub const MOVE_DOWN: IconName = IconName::ChevronDown;
+    pub const INTEL: IconName = IconName::Radio;
     /// A row's drag handle.
     pub const GRIP: IconName = IconName::GripVertical;
 
@@ -92,7 +93,8 @@ pub mod assets {
             Keyboard,
             ShieldAlert,
             CircleQuestionMark,
-            GripVertical
+            GripVertical,
+            Radio
         ]
     );
 

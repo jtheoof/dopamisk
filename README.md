@@ -188,7 +188,7 @@ sudo evtest /dev/input/eventX # Replace X with the correct event number i.e even
 
 ### Config Panel & Previews
 
-`dopamisk start` opens the config panel and spawns one preview window per running EVE client. The panel has five screens: **Display** (display mode, preview windows, system tray), **Characters** (cycle order, per-character jump hotkeys, the main character), **Hotkeys**, **Sync** (settings sync between characters, see below) and **Threats** (Local threats and the grid scan, see below). Changes apply live and are saved on their own. The panel takes the EVE colour theme of the character ticked **Main** (Photon without one); the previews and the client list keep the `theme` of `config.toml`.
+`dopamisk start` opens the config panel and spawns one preview window per running EVE client. The panel has six screens: **Display** (display mode, preview windows, system tray), **Characters** (cycle order, per-character jump hotkeys, the main character), **Hotkeys**, **Sync** (settings sync between characters, see below), **Threats** (Local threats and the grid scan, see below) and **Intel** (the intel channels, see below). Changes apply live and are saved on their own. The panel takes the EVE colour theme of the character ticked **Main** (Photon without one); the previews and the client list keep the `theme` of `config.toml`.
 
 Previews and the list window:
 - **Left-click-drag** to reposition; edges snap to adjacent windows
@@ -236,6 +236,12 @@ region = { x = 230, y = 610, width = 24, height = 420, client = [2560, 1440] }
 [local_scan.regions]
 "Other Character" = { x = 40, y = 380, width = 24, height = 600, client = [2560, 1440] }
 ```
+
+#### Intel channels
+
+The **Intel** screen lists the chat channels where your corporation, alliance or coalition reports hostiles. Dopamisk follows them in EVE's chat logs, so a character must have the channel open and EVE's "Log chat to file" must be on. Pick a channel from those found in the logs or type its name, and set the region it covers when it's only one: that settles which system a shortened name means. **Intel Expires After** sets how long a report counts (`expire_secs` under `[intel]` in `config.toml`, 0 for always).
+
+To tell pilots' names from other words, Dopamisk asks ESI, EVE's public API, about the words in these channels that could be one, and gets from zKillboard who was active lately. The answers are kept in `~/.cache/dopamisk/pilots.json`. Nothing is asked while no intel channel is set.
 
 ## Configuration
 
