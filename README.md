@@ -21,6 +21,7 @@ Your daily dose of ISK: a free EVE Online companion for Linux, Wayland first and
 - **Settings sync** — copy a main character's EVE settings to its alts (keeping each alt's own ship and drone setup), and graphics between launcher settings profiles
 - **Local threats** — watches every client's Local member list, even in the background, and sends a desktop notification when a hostile or neutral pilot is in a character's system; the region is a box you drag over the member list (Wayland, notify-only)
 - **Grid scan** — watches every client's overview, even in the background, and sends a desktop notification when a new entry, ship or rat, shows up on the tabs you choose (the first one, e.g. Combat, by default); the region is a box you drag over the overview's tabs and list (Wayland, notify-only)
+- **Alerts** — rules you write, such as "when any pilot is reported within 5 jumps of your characters, show a notification and play a sound": on intel, chat messages, being attacked, scrambled or decloaked, and more
 
 ## Roadmap
 - Skills, industry and market tools
@@ -276,6 +277,37 @@ To notice scans, Dopamisk looks at text as it's copied, on your computer only. A
 - **Colors** shows security status, hostiles, the last hour's jumps, ship and pod kills or NPC kills, sovereignty, or how far a ship with a jump drive reaches. The jumps, kills and sovereignty come from ESI, asked once an hour while the window is open.
 - Keys: arrows move, `+` and `-` zoom, `0` shows everything, `F` follows, `Ctrl+F` searches, `Esc` closes a system's details.
 
+#### Alerts
+
+**Alerts**, the last one in the sidebar, opens in a window of its own. Start from one of its examples, change what you like, and the sentence at the top says what you made. The alerts work as long as Dopamisk runs (`dopamisk start`), with every window closed.
+
+- **Intel Is Reported**: any pilot or ship, pilots and ship classes you choose, a gate camp, bubbles, a wormhole, an ESS or a skyhook, from and to a number of jumps from a system, from one of your characters or from any of them. It needs your [intel channels](#intel-channels). Kills on zKillboard count too, unless you untick them, but not those your own alliance or corporation made: to know them, Dopamisk asks ESI who your characters fly for.
+- **It Happens to You**: one of your characters is attacked, warp scrambled, decloaked, in combat or out of it, out of charges, done with an asteroid, or invited to a conversation. EVE writes these in its game logs, so "Log game info to file" must be on, and the game in English.
+- **Somebody Writes**: a message in any chat channel your characters have open, by its channel, its sender or its words.
+
+An alert shows a notification over the game, sends one to the desktop, plays a sound, or does several of these. It isn't repeated for a minute, or for as long as you choose. **Try** does what it would do. Alerts given the same **Group** are switched on and off together. In Intel Reports, a message that set off an alert has a bar at its left.
+
+The notifications over the game never take the keyboard, and you choose their monitor and place. They work on KDE Plasma, Sway and Hyprland; on GNOME and X11, desktop notifications are sent instead. Sounds are played with `pw-play` (PipeWire) or `paplay` (PulseAudio). Your own file can be any sound these can read, of 15 seconds at most.
+
+The rules are in `config.toml`:
+
+```toml
+[alerts]
+volume = 70
+
+[alerts.popup]
+spot = "top-right"
+side = 24                  # Pixels from the left or right edge
+edge = 80                  # Pixels from the top or bottom edge
+secs = 10                  # How long a notification stays
+
+[[alerts.rules]]
+popup = true
+sound = "warning"          # Or the whole path of a file
+repeat_secs = 60           # 0 to alert each time
+when = { what = "intel", of = ["pilots", "gate-camp"], near = { system = "Jita" }, to = 3 }
+```
+
 ## Configuration
 
 Config file: `~/.config/dopamisk/config.toml`
@@ -343,6 +375,8 @@ sudo apt install wmctrl
 # Fedora
 sudo dnf install wmctrl
 ```
+
+**Optional**, for alerts: **notify-send** (libnotify) for desktop notifications, and **pw-play** (PipeWire) or **paplay** (PulseAudio) for sounds.
 
 For **mouse button support**, add yourself to the `input` group (see Mouse Bindings section).
 
