@@ -70,7 +70,8 @@ They were taken at UI scale 100% on 3840×2160, with the custom theme
 | `151732` | Window context menu with radio choices |
 | `152726`–`152841` | Settings → User Interface in each preset: Photon, Carbon, Amarr, Caldari, Gallente, Minmatar, ORE, Servant Sisters (window transparency at Full, blur on) |
 
-Not covered yet: a focused button, progress bars, notifications.
+Not covered yet: a focused button, progress bars, notifications (ours
+are described under Components).
 EVE has no toggle switches: use checkboxes.
 
 ## Theme
@@ -461,6 +462,13 @@ counts the rest ("+5 ships").
 **Link.** In `primary`, underlined under the pointer. A tab stop, the
 focus ring along its edge. It leads to a web page or to something in
 Dopamisk, and has a tooltip where its words don't say which.
+
+**Notification.** Ours, over the game: a card in `surface-popup` with a
+1 px `border-popup`, its bottom-right corner cut, and a 2 px `warning` bar
+at its left. The title in `text-strong`, where it is and what was said in
+`text`, three lines at most. A click dismisses it, and it stays while the
+pointer is on it. The intel report it's about has
+the same bar.
 
 **Tree.** Chevron, folder icon, label. Children indented 16 px.
 
