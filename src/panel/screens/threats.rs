@@ -29,7 +29,7 @@ use crate::local_scan::{self, Watch};
 use crate::notify::Urgency;
 use crate::panel::kit::{
     column, icons, row, set_text, Button, ButtonRow, Checkbox, FormRow, GroupHeader, HelpIcon,
-    InputEvent, InputState, Note, Radios, Section, TextInput, Tone,
+    InputEvent, InputState, Note, Radios, Section, TextInput, Tone, Truncated,
 };
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel_bridge::UiRequest;
@@ -540,13 +540,17 @@ impl ThreatsView {
             let t = tokens(window, cx);
             out.push(
                 list_row(
+                    SharedString::from(format!("{watch:?}-clients")),
                     ["Character".into(), "System".into(), "Status".into()],
                     [color(t.text_secondary); 3],
                 )
                 .text_size(text::DETAIL)
                 .into_any_element(),
             );
-            out.extend(lines.iter().map(|l| client_row(l, window, cx)));
+            out.extend(lines.iter().enumerate().map(|(i, l)| {
+                let id = SharedString::from(format!("{watch:?}-client-{i}"));
+                client_row(id, l, window, cx)
+            }));
         }
         out
     }
@@ -680,10 +684,15 @@ fn tab_colour(tab: &OverviewTab) -> Hsla {
 
 /// A line of the clients' list: character, system and status, each in
 /// its colour; the status wraps.
-fn list_row(cells: [SharedString; 3], colours: [Hsla; 3]) -> gpui::Div {
+fn list_row(
+    id: impl Into<gpui::ElementId>,
+    cells: [SharedString; 3],
+    colours: [Hsla; 3],
+) -> gpui::Stateful<gpui::Div> {
     let [name, system, seen] = cells;
     let [name_colour, system_colour, seen_colour] = colours;
     div()
+        .id(id)
         .flex()
         .items_start()
         .gap(size::S8)
@@ -692,23 +701,21 @@ fn list_row(cells: [SharedString; 3], colours: [Hsla; 3]) -> gpui::Div {
                 .w(relative(0.35))
                 .flex_none()
                 .min_w_0()
-                .truncate()
                 .text_color(name_colour)
-                .child(name),
+                .child(Truncated::new("name", name)),
         )
         .child(
             div()
                 .w(relative(0.2))
                 .flex_none()
                 .min_w_0()
-                .truncate()
                 .text_color(system_colour)
-                .child(system),
+                .child(Truncated::new("system", system)),
         )
         .child(div().flex_1().min_w_0().text_color(seen_colour).child(seen))
 }
 
-fn client_row(l: &ClientLine, window: &Window, cx: &App) -> AnyElement {
+fn client_row(id: SharedString, l: &ClientLine, window: &Window, cx: &App) -> AnyElement {
     let t = tokens(window, cx);
     let seen = match l.tone {
         Tone::Normal => t.text,
@@ -717,6 +724,7 @@ fn client_row(l: &ClientLine, window: &Window, cx: &App) -> AnyElement {
         Tone::Negative => t.negative,
     };
     list_row(
+        id,
         [
             l.name.clone().into(),
             l.system.clone().into(),

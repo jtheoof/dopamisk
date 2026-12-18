@@ -293,9 +293,13 @@ impl RenderOnce for Truncated {
                             .shape_line(text, font_size, &[run], None);
                         let now = line.width > bounds.size.width;
                         if now != *cut.read(cx) {
-                            cut.update(cx, |cut, cx| {
-                                *cut = now;
-                                cx.notify();
+                            // After this frame: a change during it
+                            // wouldn't draw another.
+                            cx.defer(move |cx| {
+                                cut.update(cx, |cut, cx| {
+                                    *cut = now;
+                                    cx.notify();
+                                })
                             });
                         }
                     },
