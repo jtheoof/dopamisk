@@ -49,8 +49,9 @@ impl Chrome {
             .collect();
 
         let weak = panel.downgrade();
-        window.on_window_should_close(cx, move |_, cx| {
-            weak.update(cx, |p, cx| p.should_close(cx)).unwrap_or(true)
+        window.on_window_should_close(cx, move |window, cx| {
+            // `close` does it, once everything is saved.
+            weak.update(cx, |p, cx| p.close(window, cx)).is_err()
         });
 
         let subs = vec![
@@ -241,8 +242,7 @@ fn title_bar(panel: &Entity<Panel>, window: &mut Window, cx: &mut App) -> impl I
             move |window, cx| {
                 // As the desktop's close: refused while a screen writes,
                 // to the tray when "keep running in the tray" is on.
-                let close = panel.update(cx, |p, cx| p.should_close(cx)).unwrap_or(true);
-                if close {
+                if panel.update(cx, |p, cx| p.close(window, cx)).is_err() {
                     window.remove_window();
                 }
             },

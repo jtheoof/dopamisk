@@ -36,7 +36,7 @@ pub use button::{Button, ButtonRow};
 pub use checkbox::Checkbox;
 pub use dropdown::{Choices, Dropdown};
 pub use frame::Cut;
-pub use input::{set_text, StepAction, TextInput};
+pub use input::{commit_typing, set_text, StepAction, TextInput};
 pub use key_recorder::{keystroke_code, modifier_items, KeyRecorder};
 pub use layout::{
     column, row, FormRow, GroupHeader, HelpIcon, Note, Section, Tip, Tone, Truncated,
