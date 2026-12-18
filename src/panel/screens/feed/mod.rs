@@ -22,9 +22,10 @@ use gpui::{
 };
 use gpui_kit_assets::IconName;
 
-use self::model::{ago, Asked, Crowd, Kills, Row, What};
+use self::model::{Asked, Crowd, Kills, Row, What};
 use super::intel_rows::{self, alert, part, pilot, ship_name, ships, system, Rows};
 use super::{Screen, Shared};
+use crate::clock::ago;
 use crate::config::{IntelFeed, Near};
 use crate::eve_data;
 use crate::intel::positions::now;

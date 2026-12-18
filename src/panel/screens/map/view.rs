@@ -16,10 +16,11 @@ use gpui::{
 
 use super::canvas::{Hit, Scene, Shaped};
 use super::{Map, Shared, Tab, MOST_JUMPS};
+use crate::clock::ago;
 use crate::intel::positions::now;
 use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{age_color, note, rounded_security, security_color, Inputs, Mode};
-use crate::map::intel::{ago, Age};
+use crate::map::intel::Age;
 use crate::map::jump_range::Ship;
 use crate::map::search::{self, Found};
 use crate::panel::kit::frame;

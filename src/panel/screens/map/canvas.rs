@@ -15,10 +15,11 @@ use gpui::{
 };
 
 use super::Lens;
+use crate::clock::ago;
 use crate::eve_data::universe::Universe;
 use crate::map::chart::{Camera, Chart, Crosses, Kind};
 use crate::map::colors::{self, security_color, Painted};
-use crate::map::intel::{ago, Age, Intel, Layer};
+use crate::map::intel::{Age, Intel, Layer};
 use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::{Rgb, Tokens};
 

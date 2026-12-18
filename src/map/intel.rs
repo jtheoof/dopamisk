@@ -145,15 +145,6 @@ fn lines(there: &[&Found], data: &Universe, types: &Types) -> Vec<String> {
     lines
 }
 
-/// How long ago, as the map writes it.
-pub fn ago(secs: i64) -> String {
-    match secs.max(0) {
-        s @ ..60 => format!("{s}s"),
-        s @ ..3600 => format!("{}m", s / 60),
-        s => format!("{}h {:02}m", s / 3600, s / 60 % 60),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,9 +225,5 @@ mod tests {
         assert_eq!(ages, [New, New, Recent, Recent, Old, Old]);
         // A clock a little behind.
         assert_eq!(intel.age(990), New);
-        assert_eq!(
-            [-3, 59, 60, 3599, 3660].map(ago),
-            ["0s", "59s", "1m", "59m", "1h 01m"]
-        );
     }
 }

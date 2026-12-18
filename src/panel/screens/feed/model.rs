@@ -4,6 +4,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::clock::ago;
 use crate::config::{IntelFeed, Near};
 use crate::eve_data::{self, universe::Space};
 use crate::intel::state::{Dated, Found, Known};
@@ -279,15 +280,6 @@ impl Row {
     }
 }
 
-/// How long ago: "12s", "3m", "1h 05m".
-pub fn ago(secs: i64) -> String {
-    match secs.max(0) {
-        s @ ..60 => format!("{s}s"),
-        s @ ..3600 => format!("{}m", s / 60),
-        s => format!("{}h {:02}m", s / 3600, s / 60 % 60),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,11 +442,5 @@ mod tests {
         assert!(matches!(row.groups[0].what, What::Clear(_)));
         assert_eq!(row.time(), 1000);
         assert_eq!(row.ages(1030), ["30s", "6m", "10m"]);
-    }
-
-    #[test]
-    fn ages() {
-        let said = [-3, 0, 59, 60, 3599, 3660].map(ago);
-        assert_eq!(said, ["0s", "0s", "59s", "1m", "59m", "1h 01m"]);
     }
 }
