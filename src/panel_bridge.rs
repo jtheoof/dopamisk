@@ -18,6 +18,10 @@ pub enum UiRequest {
     /// Show a system or a region, by its EVE ID, on the map, opening its
     /// window if it's closed; without one, where the main character is.
     ShowOnMap(Option<u32>),
+    /// Open a feature's window, by its title, if it isn't open. One that
+    /// is stays where it is, without taking the focus from the game.
+    #[allow(dead_code)] // Until a feature asks.
+    OpenFeature(&'static str),
     /// Flip preview-window visibility.
     TogglePreviews,
     /// Quit Dopamisk.

@@ -200,6 +200,12 @@ impl Panel {
     fn request(&mut self, request: UiRequest, cx: &mut Context<Self>) {
         match request {
             UiRequest::Open => self.open_window(cx),
+            UiRequest::OpenFeature(title) => {
+                let is = |f: &Feature| f.screen.title() == title && !f.is_open();
+                if let Some(index) = self.features.iter().position(is) {
+                    self.open_feature(index, cx);
+                }
+            }
             UiRequest::TogglePreviews => {
                 // The live flag: the hotkey may have flipped it already.
                 let mut show = true;
