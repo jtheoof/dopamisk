@@ -374,14 +374,15 @@ Up, Move Down, Remove): a 32 px square with the icon centred, the same
 frame, and its action spoken by screen readers in Title Case.
 
 **Key binding.** A button showing the bound key ("F1", "Tab"), or
-"None" when there's none, at least as wide as a number field. Pressing
-it arms it: an accent border and "Press a key…" in `text`
-(Esc is in the screen's help, and in what a screen reader says), and the next key pressed is bound, Tab and Enter
-included. Esc, pressing it again, clicking elsewhere or moving focus
-away cancels. The modifier is a dropdown before it (None, Shift, Ctrl,
-Alt, Super). Where a binding is optional, a `×` inside it, at its right end, clears it
-(spoken "Clear <name>"), as in a search field; no separate Clear
-button.
+"None" when there's none. At least as wide as a number field, and
+160 px in a form row: it never stretches with the window. Pressing it
+arms it: an accent border and "Press a key…" in `text` (Esc is in the
+screen's help, and in what a screen reader says), and the next key
+pressed is bound, Tab and Enter included. Esc, pressing it again,
+clicking elsewhere or moving focus away cancels. The modifier is a
+dropdown before it (None, Shift, Ctrl, Alt, Super). Where a binding is
+optional, a `×` inside it, at its right end, clears it (spoken "Clear
+<name>"), as in a search field; no separate Clear button.
 
 **Checkbox.** 16 px square, black fill, 1 px `checkbox-border`, check
 mark in `primary`. Label right of it in `text`, on a 28 px row.
