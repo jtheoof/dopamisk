@@ -86,6 +86,8 @@ pub enum DetectState {
     Running(Snapshot),
     /// Every client closed at this time; waiting for the files to settle.
     Settling(Snapshot, Instant),
+    /// A job is looking at what was saved.
+    Reading,
     Found(Detected),
     Failed(String),
 }
@@ -204,6 +206,9 @@ enum DoneKind {
         result: Result<Option<Applied>, String>,
     },
     RestoreUndone(Result<Applied, String>),
+    /// The clients running, and the files as they were before Detect.
+    DetectReady(usize, Snapshot),
+    Detected(Result<Detected, String>),
     AutoSynced(Result<(String, Option<Applied>), String>),
 }
 
@@ -254,7 +259,10 @@ impl SyncTab {
     pub fn detecting(&self) -> bool {
         matches!(
             self.detect,
-            DetectState::Waiting(_) | DetectState::Running(_) | DetectState::Settling(..)
+            DetectState::Waiting(_)
+                | DetectState::Running(_)
+                | DetectState::Settling(..)
+                | DetectState::Reading
         )
     }
 
@@ -321,10 +329,6 @@ impl SyncTab {
     /// List the backups again, after one was made.
     fn refresh_backups(&mut self) {
         self.set_backups(backup::list(&backup::root()));
-    }
-
-    fn poll_clients(&mut self) {
-        self.clients = crate::eve_match::running_client_pids().len();
     }
 
     /// The plan, if one was made, is out of date.
@@ -705,7 +709,9 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
         }
         SyncMsg::Clients(clients) => {
             s.clients = clients;
-            step_detect(s);
+            if let Some(job) = step_detect(s) {
+                return Effect::job(job);
+            }
             step_after_stop(config, s)
         }
         SyncMsg::StopClients => {
@@ -775,15 +781,15 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
         }
         SyncMsg::DetectStart => {
             s.detect_error = None;
-            s.poll_clients();
-            s.detect = match s.layout() {
-                None => DetectState::Failed("EVE settings not found.".into()),
-                Some(_) if s.clients > 0 => DetectState::Failed(
-                    "Close every EVE client first, then start Detect again.".into(),
-                ),
-                Some(layout) => DetectState::Waiting(detect::snapshot(layout)),
+            let Some(layout) = s.layout().cloned() else {
+                s.detect = DetectState::Failed("EVE settings not found.".into());
+                return Effect::default();
             };
-            Effect::default()
+            s.detect = DetectState::Idle;
+            Effect::job(s.start(Job::new("Looking at the settings files…", move || {
+                let clients = crate::eve_match::running_client_pids().len();
+                Done(DoneKind::DetectReady(clients, detect::snapshot(&layout)))
+            })))
         }
         SyncMsg::DetectCancel => {
             s.detect = DetectState::Idle;
@@ -990,6 +996,30 @@ pub fn finish(config: &Config, s: &mut SyncTab, done: Done) -> Effect {
             }
             Err(e) => s.restore_result = Some(Err(e)),
         },
+        DoneKind::DetectReady(clients, before) => {
+            s.clients = clients;
+            s.detect = if clients > 0 {
+                DetectState::Failed("Close every EVE client first, then start Detect again.".into())
+            } else {
+                DetectState::Waiting(before)
+            };
+        }
+        DoneKind::Detected(result) => {
+            // Unless it was cancelled meanwhile.
+            if matches!(s.detect, DetectState::Reading) {
+                s.detect = match result {
+                    Ok(d) => {
+                        s.detect_name = s
+                            .accounts
+                            .get(d.account)
+                            .map(|a| a.name.clone())
+                            .unwrap_or_default();
+                        DetectState::Found(d)
+                    }
+                    Err(e) => DetectState::Failed(e),
+                };
+            }
+        }
         DoneKind::AutoSynced(result) => {
             s.auto = AutoSync::Idle;
             // Rescan even when it failed, as the tab did before.
@@ -1097,29 +1127,29 @@ fn finish_after_stop(s: &mut SyncTab, result: Result<String, String>) {
     );
 }
 
-fn step_detect(s: &mut SyncTab) {
+/// Move Detect on with the client count. The job is the last step:
+/// looking at what the session saved.
+fn step_detect(s: &mut SyncTab) -> Option<Job> {
     let clients = s.clients;
     let state = std::mem::replace(&mut s.detect, DetectState::Idle);
     s.detect = match state {
         DetectState::Waiting(snap) if clients > 0 => DetectState::Running(snap),
         DetectState::Running(snap) if clients == 0 => DetectState::Settling(snap, Instant::now()),
         DetectState::Settling(snap, _) if clients > 0 => DetectState::Running(snap),
-        DetectState::Settling(snap, at) if at.elapsed() >= DETECT_SETTLE => {
-            match s.layout().map(|l| detect::changed(l, &snap)) {
-                Some(Ok(d)) => {
-                    s.detect_name = s
-                        .accounts
-                        .get(d.account)
-                        .map(|a| a.name.clone())
-                        .unwrap_or_default();
-                    DetectState::Found(d)
-                }
-                Some(Err(e)) => DetectState::Failed(e),
-                None => DetectState::Failed("EVE settings not found.".into()),
-            }
+        // Another job runs: try again at the next poll.
+        DetectState::Settling(snap, at) if at.elapsed() >= DETECT_SETTLE && s.busy.is_none() => {
+            let Some(layout) = s.layout().cloned() else {
+                s.detect = DetectState::Failed("EVE settings not found.".into());
+                return None;
+            };
+            s.detect = DetectState::Reading;
+            return Some(s.start(Job::new("Looking at what was saved…", move || {
+                Done(DoneKind::Detected(detect::changed(&layout, &snap)))
+            })));
         }
         other => other,
     };
+    None
 }
 
 #[cfg(test)]
@@ -1166,6 +1196,40 @@ mod tests {
         let _ = update(&mut config, &mut s, SyncMsg::GfxTo("p".into()));
         let _ = finish(&config, &mut s, done);
         assert!(s.gfx_plan.is_none());
+    }
+
+    /// The last step of Detect is one job, and a cancel during it holds.
+    #[test]
+    fn detect_reads_what_was_saved_once() {
+        let tmp = std::env::temp_dir().join(format!("dopamisk-step-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let def = tmp.join("srv/settings_Default");
+        std::fs::create_dir_all(&def).unwrap();
+        std::fs::write(def.join("core_user_1.dat"), b"a").unwrap();
+        let layout = Layout::discover(Some(&tmp.join("srv"))).unwrap();
+        let before = detect::snapshot(&layout);
+        std::fs::write(def.join("core_user_2.dat"), b"a").unwrap();
+
+        let (mut config, mut s) = tab();
+        s.scan = Some(Ok(Scan::new(layout)));
+        for cancel in [false, true] {
+            let closed = Instant::now().checked_sub(DETECT_SETTLE).unwrap();
+            s.detect = DetectState::Settling(before.clone(), closed);
+            let poll = |c: &mut Config, s: &mut SyncTab| update(c, s, SyncMsg::Clients(0)).job;
+            let job = poll(&mut config, &mut s).unwrap();
+            assert!(matches!(s.detect, DetectState::Reading));
+            assert!(poll(&mut config, &mut s).is_none());
+            if cancel {
+                let _ = update(&mut config, &mut s, SyncMsg::DetectCancel);
+            }
+            let _ = finish(&config, &mut s, job.run());
+            match &s.detect {
+                DetectState::Found(d) => assert!(!cancel && d.account == 2),
+                DetectState::Idle => assert!(cancel),
+                _ => panic!("neither found nor cancelled"),
+            }
+        }
+        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[test]
