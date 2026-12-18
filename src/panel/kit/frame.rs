@@ -168,7 +168,9 @@ impl RenderOnce for Backdrop {
                 canvas(
                     |_, _, _| (),
                     move |bounds, _, window, _| {
-                        let hovered = bounds.contains(&window.mouse_position());
+                        // gpui keeps the pointer's last place once it left.
+                        let hovered =
+                            window.is_window_hovered() && bounds.contains(&window.mouse_position());
                         let rest = if hovered { hover.or(inside) } else { inside };
                         paint(bounds, cut, fill.or(rest), border, window);
                     },
