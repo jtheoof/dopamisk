@@ -18,10 +18,11 @@ use super::chrome::Chrome;
 use super::intel::Intel;
 use super::screens::{self, AnyScreen, Shared, Status};
 use super::store::Store;
-use super::windows::Feature;
+use super::windows::{raise, Feature};
 use super::{kit, layer, theme};
 use crate::config::{Config, LiveSettings};
 use crate::panel_bridge::{self, UiRequest};
+use crate::preview_common::PANEL_TITLE;
 use crate::ui_font;
 
 /// How often the store looks for edits to write.
@@ -347,10 +348,7 @@ impl Panel {
     /// Open the window, or raise it if it's open.
     pub fn open_window(&mut self, cx: &mut Context<Self>) {
         if let Some(handle) = self.window {
-            if handle
-                .update(cx, |_, window, _| window.activate_window())
-                .is_ok()
-            {
+            if raise(handle, PANEL_TITLE.into(), cx) {
                 return;
             }
             self.window = None;
@@ -369,7 +367,7 @@ impl Panel {
             ))),
             titlebar: Some(TitlebarOptions {
                 // The previews tell the panel's focus by this title.
-                title: Some(crate::preview_common::PANEL_TITLE.into()),
+                title: Some(PANEL_TITLE.into()),
                 ..Default::default()
             }),
             // The `dopamisk.desktop` basename, for the desktop's icon.

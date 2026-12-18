@@ -1,6 +1,9 @@
 use crate::config::Config;
 use crate::pointer_nudge::{schedule_nudge, PointerNudger};
-use crate::window_manager::{EveWindow, WindowManager};
+use crate::window_manager::{
+    detect_display_server, detect_wayland_compositor, DisplayServer, EveWindow, WaylandCompositor,
+    WindowManager,
+};
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::os::unix::net::UnixStream;
@@ -362,7 +365,7 @@ impl SwayManager {
         Ok(Self)
     }
 
-    fn get_all_windows(&self) -> Result<Vec<Value>> {
+    fn get_tree(&self) -> Result<Value> {
         let output = Command::new("swaymsg")
             .arg("-t")
             .arg("get_tree")
@@ -376,13 +379,47 @@ impl SwayManager {
             );
         }
 
-        let tree: Value =
-            serde_json::from_slice(&output.stdout).context("Failed to parse swaymsg output")?;
+        serde_json::from_slice(&output.stdout).context("Failed to parse swaymsg output")
+    }
 
+    fn get_all_windows(&self) -> Result<Vec<Value>> {
         let mut windows = Vec::new();
-        Self::extract_windows(&tree, &mut windows);
+        Self::extract_windows(&self.get_tree()?, &mut windows);
 
         Ok(windows)
+    }
+
+    /// The windows of each workspace.
+    fn by_workspace(node: &Value) -> Vec<Vec<Value>> {
+        if node["type"] == "workspace" {
+            let mut windows = Vec::new();
+            Self::extract_windows(node, &mut windows);
+            return vec![windows];
+        }
+        let nodes = node["nodes"].as_array();
+        nodes
+            .into_iter()
+            .flatten()
+            .flat_map(Self::by_workspace)
+            .collect()
+    }
+
+    /// Focus the window of this process with this title. Not while another
+    /// is full screen on its workspace, as EVE: Sway shows nothing over
+    /// that one, and focusing another ends it.
+    fn raise_own(&self, title: &str) -> Result<()> {
+        for windows in Self::by_workspace(&self.get_tree()?) {
+            let Ok(window) = find_own(&windows, "name", title) else {
+                continue;
+            };
+            let id = Self::get_window_id(window).context("a window without an id")?;
+            if hidden_on_sway(id, &windows) {
+                println!("Not raising {title}: a full screen window is over it");
+                return Ok(());
+            }
+            return self.activate_window(id);
+        }
+        anyhow::bail!("no window of Dopamisk's titled {title:?}")
     }
 
     fn extract_windows(node: &Value, windows: &mut Vec<Value>) {
@@ -427,6 +464,14 @@ impl SwayManager {
     fn get_window_pid(window: &Value) -> Option<u32> {
         window.get("pid").and_then(|p| p.as_u64()).map(|p| p as u32)
     }
+}
+
+/// Whether another of its workspace's `windows` is full screen over `id`.
+fn hidden_on_sway(id: u32, windows: &[Value]) -> bool {
+    windows.iter().any(|w| {
+        SwayManager::get_window_id(w) != Some(id)
+            && w["fullscreen_mode"].as_u64().is_some_and(|mode| mode > 0)
+    })
 }
 
 impl WindowManager for SwayManager {
@@ -617,6 +662,14 @@ impl HyprDispatch {
         Self {
             legacy: vec!["setfloating".into(), sel.into()],
             lua: format!(r#"hl.dsp.window.float({{ action = "enable", window = "{sel}" }})"#),
+        }
+    }
+
+    /// Put a floating window over the others.
+    fn raise(sel: &str) -> Self {
+        Self {
+            legacy: vec!["alterzorder".into(), format!("top,{sel}")],
+            lua: format!(r#"hl.dsp.window.alter_zorder({{ mode = "top", window = "{sel}" }})"#),
         }
     }
 
@@ -903,6 +956,33 @@ impl HyprlandManager {
         };
         Ok(format!("address:0x{address:x}"))
     }
+
+    fn raise_own(&self, title: &str) -> Result<()> {
+        let windows = self.get_all_windows()?;
+        let window = find_own(&windows, "title", title)?;
+        let address = window["address"]
+            .as_str()
+            .and_then(parse_hypr_address)
+            .context("a window without an address")?;
+        let sel = format!("address:0x{address:x}");
+        if tiled_under_fullscreen(window, &windows) {
+            self.dispatch(HyprDispatch::float(&sel))?;
+        }
+        self.focus_without_warp(&sel)?;
+        // Focusing a window leaves it under the other floating ones.
+        self.dispatch(HyprDispatch::raise(&sel))
+    }
+}
+
+/// Whether `window` is tiled on a workspace where another is full screen,
+/// as EVE: focusing it would end that (`misc:on_focus_under_fullscreen`),
+/// while a floating one goes over it.
+fn tiled_under_fullscreen(window: &Value, all: &[Value]) -> bool {
+    let full = |w: &&Value| w["fullscreen"].as_u64().is_some_and(|mode| mode > 0);
+    let beside = |w: &&Value| w["workspace"]["id"] == window["workspace"]["id"];
+    window["floating"].as_bool() == Some(false)
+        && !full(&window)
+        && all.iter().filter(beside).any(|w| full(&w))
 }
 
 impl WindowManager for HyprlandManager {
@@ -997,6 +1077,40 @@ impl WindowManager for HyprlandManager {
     fn close_window(&self, window_id: u32) -> Result<()> {
         self.dispatch(HyprDispatch::close(&self.selector(window_id)?))
             .context("Failed to close window")
+    }
+}
+
+// ============================================================================
+// Dopamisk's own windows
+// ============================================================================
+
+/// The window of this process with this title, kept under `key`.
+fn find_own<'a>(windows: &'a [Value], key: &str, title: &str) -> Result<&'a Value> {
+    let pid = u64::from(std::process::id());
+    windows
+        .iter()
+        .find(|w| w["pid"].as_u64() == Some(pid) && w[key].as_str() == Some(title))
+        .with_context(|| format!("no window of Dopamisk's titled {title:?}"))
+}
+
+/// Focus Dopamisk's window titled `title`, where asking for it with
+/// xdg-activation isn't enough: Hyprland only marks such a window as urgent
+/// (`misc:focus_on_activate` is off by default), and so does Sway when the
+/// click was on something without the keyboard, such as the dock. Does
+/// nothing elsewhere. Not for the UI thread.
+pub fn raise_own_window(title: &str) -> Result<()> {
+    static HYPRLAND: OnceLock<Option<HyprlandManager>> = OnceLock::new();
+    if detect_display_server() != DisplayServer::Wayland {
+        return Ok(());
+    }
+    match detect_wayland_compositor() {
+        WaylandCompositor::Hyprland => HYPRLAND
+            .get_or_init(|| HyprlandManager::new().ok())
+            .as_ref()
+            .context("Hyprland doesn't answer")?
+            .raise_own(title),
+        WaylandCompositor::Sway => SwayManager::new()?.raise_own(title),
+        _ => Ok(()),
     }
 }
 
@@ -1330,6 +1444,7 @@ mod hyprland_tests {
             HyprDispatch::to_special(sel),
             HyprDispatch::to_current_workspace(sel),
             HyprDispatch::close(sel),
+            HyprDispatch::raise(sel),
         ] {
             assert!(d.lua.starts_with("hl.dsp."), "{}", d.lua);
             assert!(
@@ -1342,6 +1457,29 @@ mod hyprland_tests {
             HyprDispatch::move_to(sel, 6400, 0).lua,
             r#"hl.dsp.window.move({ x = 6400, y = 0, window = "address:0x55eb4b6c12e0" })"#
         );
+    }
+
+    #[test]
+    fn floats_only_what_a_full_screen_window_hides() {
+        let window = |floating: bool, fullscreen: u32, workspace: i32| {
+            serde_json::json!({
+                "floating": floating,
+                "fullscreen": fullscreen,
+                "workspace": { "id": workspace },
+            })
+        };
+        let (tiled, floating) = (window(false, 0, 1), window(true, 0, 1));
+        let game = window(false, 2, 1);
+        assert!(tiled_under_fullscreen(
+            &tiled,
+            &[game.clone(), tiled.clone()]
+        ));
+        assert!(!tiled_under_fullscreen(
+            &floating,
+            std::slice::from_ref(&game)
+        ));
+        assert!(!tiled_under_fullscreen(&tiled, &[window(false, 2, 2)]));
+        assert!(!tiled_under_fullscreen(&game, std::slice::from_ref(&game)));
     }
 
     #[test]
@@ -1401,6 +1539,28 @@ mod hyprland_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sway_leaves_a_full_screen_window_alone() {
+        let con = |id: u32, fullscreen: u32| {
+            serde_json::json!({
+                "type": "con", "id": id, "app_id": "a", "fullscreen_mode": fullscreen,
+            })
+        };
+        let tree = serde_json::json!({
+            "type": "root",
+            "nodes": [{ "type": "output", "nodes": [
+                { "type": "workspace", "fullscreen_mode": 1, "nodes": [con(1, 1)],
+                  "floating_nodes": [con(2, 0)] },
+                { "type": "workspace", "fullscreen_mode": 1, "nodes": [con(3, 0)] },
+            ]}],
+        });
+        let spaces = SwayManager::by_workspace(&tree);
+        assert_eq!(spaces.len(), 2);
+        assert!(hidden_on_sway(2, &spaces[0]));
+        assert!(!hidden_on_sway(1, &spaces[0]));
+        assert!(!hidden_on_sway(3, &spaces[1]));
+    }
 
     #[test]
     fn sway_lists_x11_windows_too() {
