@@ -326,7 +326,7 @@ impl Daemon {
                     self.config.theme.as_deref(),
                     self.config.preview_colors.as_ref(),
                 ),
-                crate::theme::Theme::named(self.config.theme.as_deref()).panel,
+                crate::theme::Theme::named(self.config.theme.as_deref()).list,
             ) {
                 Ok(()) => return,
                 Err(e) => eprintln!(
