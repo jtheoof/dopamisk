@@ -9,7 +9,7 @@ use gpui_component::scroll::ScrollableElement as _;
 
 use super::draft::presets;
 use super::editor::{durations, filling, line, Editor};
-use super::{is_narrow, Alerts, Page};
+use super::{room, Alerts, Page};
 use crate::alerts::rules::{unread_because, AlertSettings, PopupSettings, Rule, Spot, When};
 use crate::panel::app::show_screen;
 use crate::panel::kit::{
@@ -285,7 +285,12 @@ impl AlertsView {
                 set_text(&input, &next.to_string(), window, cx);
             });
         line(amount.label(), narrow)
-            .child(filling(Slider::new(&w.slider, amount.label())))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(size::NUMBER_FIELD)
+                    .child(Slider::new(&w.slider, amount.label())),
+            )
             .child(div().flex_none().w(size::NUMBER_FIELD).child(number))
             .child(
                 div()
@@ -468,7 +473,9 @@ impl AlertsView {
         } else {
             page = page.child(list);
         }
-        let narrow = is_narrow(window);
+        // A slider, its number and its unit are the widest.
+        let widest = size::NUMBER_FIELD * 2. + size::S24 + size::S8 * 3.;
+        let narrow = room(window) < size::S24 * 2. + size::LABEL_COLUMN + widest;
         page.child(self.watchers(cx))
             .child(self.notifications(narrow, window, cx))
             .child(Section::new("Sound").child(self.amount(Amount::Volume, narrow, window, cx)))
