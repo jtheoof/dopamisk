@@ -1,0 +1,886 @@
+//! Reading a chat message as intel: which of its words are systems,
+//! pilots, ships, numbers and so on.
+//!
+//! Nothing marks them in the log, and words can be several things, so
+//! every way to split the message is tried and the best one kept, as Rift
+//! does: "3x Sabre N2IS" is three Sabres in N2IS-B. What the game does
+//! leave is two spaces after a link.
+
+use crate::eve_api::{is_pilot_name, Activity, Pilot};
+use crate::eve_data::{self, words::is_word};
+use std::collections::{HashMap, HashSet, VecDeque};
+
+/// The most words one thing takes.
+const MAX_WORDS: usize = 5;
+/// With more unfinished ways to read a message than this, it isn't
+/// intel: it's left as plain text.
+const MAX_UNFINISHED: usize = 1000;
+
+/// Who the names in a message belong to, as `Api::pilots` answers.
+pub type Names = HashMap<String, Option<Pilot>>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Keyword {
+    NoVisual,
+    Clear,
+    Wormhole,
+    Spike,
+    Ess,
+    Skyhook,
+    GateCamp,
+    CombatProbes,
+    Bubbles,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Question {
+    Location,
+    Ships,
+    Number,
+    Status,
+}
+
+/// What some words of a message are. Systems are indices in the universe.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Kind {
+    System(usize),
+    Pilot(u64),
+    Ship {
+        /// Its type ID.
+        ship: u32,
+        count: u32,
+    },
+    Keyword(Keyword),
+    /// "5": so many in all. `more`, "+5": besides those named.
+    Count {
+        count: u32,
+        more: bool,
+    },
+    Question(Question),
+    Kill {
+        victim: String,
+        pilot: Option<u64>,
+        /// What they lost, as written.
+        ship: String,
+    },
+    Url,
+    /// At the gate to a system, or the Ansiblex.
+    Gate {
+        to: usize,
+        ansiblex: bool,
+    },
+    /// On their way to a system.
+    Movement {
+        to: usize,
+    },
+}
+
+/// Some words of a message, and what they are: None for plain text.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Token {
+    pub text: String,
+    pub kind: Option<Kind>,
+}
+
+/// Words `start..end` of the message, and all they could be.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Part {
+    start: usize,
+    end: usize,
+    kinds: Vec<Kind>,
+    /// Was a link in the game.
+    link: bool,
+}
+
+impl Part {
+    fn plain(&self) -> bool {
+        self.kinds.is_empty() && !self.link
+    }
+
+    /// Plain text or a question.
+    fn is_talk(&self) -> bool {
+        self.kinds.iter().all(|k| matches!(k, Kind::Question(_)))
+    }
+
+    fn system(&self) -> Option<usize> {
+        self.kinds.iter().find_map(|k| match k {
+            Kind::System(i) => Some(*i),
+            _ => None,
+        })
+    }
+
+    fn has_ship(&self) -> bool {
+        self.kinds.iter().any(|k| matches!(k, Kind::Ship { .. }))
+    }
+
+    fn has_pilot(&self) -> bool {
+        self.kinds.iter().any(|k| matches!(k, Kind::Pilot(_)))
+    }
+}
+
+/// A part whose kind is settled.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Settled {
+    start: usize,
+    end: usize,
+    kind: Option<Kind>,
+    link: bool,
+}
+
+fn keyword(text: &str) -> Option<Keyword> {
+    // The Cyrillic с looks the same, and is typed as often.
+    let text = text.replace('с', "c");
+    Some(match text.strip_suffix(" du").unwrap_or(&text) {
+        "nv" => Keyword::NoVisual,
+        "clr" | "clear" => Keyword::Clear,
+        "wh" | "wormhole" | "k162" => Keyword::Wormhole,
+        "spike" | "local spike" => Keyword::Spike,
+        "ess" | "ess intrusion" | "ess hacking" | "ess link" => Keyword::Ess,
+        "skyhook" | "robbing skyhook" | "skyhook theft" => Keyword::Skyhook,
+        "gate camp" | "gatecamp" | "gate camping" | "gate camped" => Keyword::GateCamp,
+        "combat probes" | "combat scanners" => Keyword::CombatProbes,
+        "bubble" | "bubbles" | "bubbled" => Keyword::Bubbles,
+        _ => return None,
+    })
+}
+
+fn question(text: &str) -> Option<Question> {
+    let asked = text.strip_suffix('?').map(str::trim_end);
+    Some(match asked.unwrap_or(text) {
+        "where is he" => Question::Location,
+        "what ships" => Question::Ships,
+        "how many" => Question::Number,
+        "status" | "status please" | "status pls" => Question::Status,
+        "loc" | "location" if asked.is_some() => Question::Location,
+        "shiptypes" | "shiptype" | "ship types" | "ship type" | "ships" | "ship"
+            if asked.is_some() =>
+        {
+            Question::Ships
+        }
+        "sts" | "clr" | "clear" if asked.is_some() => Question::Status,
+        _ => return None,
+    })
+}
+
+/// 1 to 99.
+fn number(text: &str) -> Option<u32> {
+    let digits = !text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit());
+    text.parse().ok().filter(|n| digits && (1..100).contains(n))
+}
+
+/// "3x", "3*", "x3" or "*3".
+fn times(text: &str) -> Option<u32> {
+    let n = (text.strip_suffix(['x', '*', 'X'])).or_else(|| text.strip_prefix(['x', '*', 'X']));
+    number(n?)
+}
+
+/// How many ships the word before a ship says there are.
+fn ship_count(word: &str) -> Option<u32> {
+    number(word).or_else(|| times(word)).or(match word {
+        "one" => Some(1),
+        "two" | "both" => Some(2),
+        "three" => Some(3),
+        _ => None,
+    })
+}
+
+fn count(text: &str) -> Option<Kind> {
+    let more = (text.strip_prefix('+').map(str::trim_start))
+        .or_else(|| text.strip_suffix('+').map(str::trim_end));
+    if let Some(count) = more.and_then(number) {
+        return Some(Kind::Count { count, more: true });
+    }
+    let all = text.strip_prefix('=').or_else(|| {
+        let (n, who) = text.split_once(' ')?;
+        let who = who.to_lowercase();
+        matches!(who.as_str(), "neuts" | "neut" | "reds" | "hostiles").then_some(n)
+    });
+    let count = all.and_then(number).or_else(|| times(text))?;
+    Some(Kind::Count { count, more: false })
+}
+
+/// The names to ask about before reading `text`: every one to three of
+/// its words that could be a pilot's. Plain lowercase talk is left out,
+/// unless it was a link.
+pub fn possible_names(text: &str) -> Vec<String> {
+    let words: Vec<&str> = text.split(' ').collect();
+    let mut names = Vec::new();
+    for start in 0..words.len() {
+        for end in start + 1..=words.len().min(start + 3) {
+            let said = &words[start..end];
+            if said.iter().any(|w| w.is_empty()) {
+                break;
+            }
+            let name = said.join(" ");
+            let name = name.strip_suffix('*').unwrap_or(&name).to_string();
+            let link = words.get(end) == Some(&"");
+            let talk = said.iter().all(|w| is_lowercase(w) && is_word(w));
+            if is_pilot_name(&name) && (link || !talk) && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+fn is_lowercase(word: &str) -> bool {
+    word.chars().all(char::is_lowercase)
+}
+
+/// What `text` says. `regions` (names) settle the systems whose name is
+/// only begun; `names` is who `possible_names` are.
+pub fn read(text: &str, regions: &[String], names: &Names) -> Vec<Token> {
+    let reader = Reader {
+        words: text.split(' ').collect(),
+        regions,
+        names,
+    };
+    let best = match reader.ways() {
+        Some(ways) if !ways.is_empty() => reader.best(ways),
+        _ => {
+            let kind = None;
+            let text = text.to_string();
+            return vec![Token { text, kind }];
+        }
+    };
+    best.into_iter()
+        .map(|t| {
+            let mut text = reader.text(t.start, t.end);
+            // The game's mark of a translated name, not part of it.
+            if t.kind.is_some() && text.ends_with('*') {
+                text.pop();
+            }
+            Token { text, kind: t.kind }
+        })
+        .collect()
+}
+
+struct Reader<'a> {
+    words: Vec<&'a str>,
+    regions: &'a [String],
+    names: &'a Names,
+}
+
+impl Reader<'_> {
+    fn text(&self, start: usize, end: usize) -> String {
+        self.words[start..end].join(" ")
+    }
+
+    fn part_text(&self, part: &Part) -> String {
+        self.text(part.start, part.end)
+    }
+
+    /// The only word of a part, if it has one.
+    fn word(&self, part: &Part) -> Option<&str> {
+        (part.end == part.start + 1).then(|| self.words[part.start])
+    }
+
+    fn pilot(&self, name: &str) -> Option<&Pilot> {
+        self.names.get(name)?.as_ref()
+    }
+
+    /// What words `start..end` could be by themselves.
+    fn part(&self, start: usize, end: usize) -> Part {
+        let text = self.text(start, end);
+        let (said, link) = match text.strip_suffix('*') {
+            Some(said) => (said, true),
+            None => (text.as_str(), false),
+        };
+        let mut kinds = Vec::new();
+        let clean = said.replace(['(', ')', ',', '.'], "");
+        if end == start + 1 && (said.starts_with("https://") || said.starts_with("http://")) {
+            kinds.push(Kind::Url);
+        } else if let Some(keyword) = keyword(&clean.to_lowercase()) {
+            kinds.push(Kind::Keyword(keyword));
+        } else if !clean.is_empty() {
+            let universe = eve_data::universe();
+            let system = universe.find_said(said, self.regions);
+            let system = system.or_else(|| universe.find_said(&clean, self.regions));
+            kinds.extend(system.map(Kind::System));
+            let types = eve_data::types();
+            let one = clean.strip_suffix('s').filter(|_| said.ends_with('s'));
+            let ship = types.ship(&clean).or_else(|| types.ship(one?));
+            if let Some(ship) = ship {
+                kinds.push(Kind::Ship {
+                    ship: ship.id,
+                    count: 1,
+                });
+            } else if let Some(pilot) = self.pilot(said) {
+                kinds.push(Kind::Pilot(pilot.id));
+            }
+        }
+        Part {
+            start,
+            end,
+            kinds,
+            link,
+        }
+    }
+
+    /// Every way to read the message, or None if there are too many.
+    fn ways(&self) -> Option<HashSet<Vec<Settled>>> {
+        let mut parts: HashMap<(usize, usize), Part> = HashMap::new();
+        let mut done: Vec<Vec<Part>> = Vec::new();
+        let mut queue: VecDeque<Vec<Part>> = VecDeque::from([Vec::new()]);
+        let mut queued: HashSet<Vec<Part>> = HashSet::new();
+        while let Some(way) = queue.pop_front() {
+            if queue.len() > MAX_UNFINISHED {
+                return None;
+            }
+            queued.remove(&way);
+            let start = way.last().map_or(0, |p| p.end);
+            let mut next: Vec<Vec<Part>> = Vec::new();
+            if self.words[start].is_empty() {
+                // The second space after a link.
+                let mut way = way;
+                if let Some(last) = way.last_mut() {
+                    last.link = true;
+                }
+                way.push(Part {
+                    start,
+                    end: start + 1,
+                    kinds: Vec::new(),
+                    link: false,
+                });
+                next.push(way);
+            } else {
+                for end in start + 1..=self.words.len().min(start + MAX_WORDS) {
+                    if self.words[end - 1].is_empty() {
+                        break;
+                    }
+                    let part = parts
+                        .entry((start, end))
+                        .or_insert_with(|| self.part(start, end));
+                    let mut way = way.clone();
+                    way.push(part.clone());
+                    self.join(&mut way);
+                    next.push(way);
+                }
+            }
+            for way in next {
+                if way.last().is_some_and(|p| p.end == self.words.len()) {
+                    done.push(way);
+                } else if queued.insert(way.clone()) {
+                    queue.push_back(way);
+                }
+            }
+        }
+        let ways = done.into_iter().map(|mut way| {
+            self.drop_unlikely_pilots(&mut way);
+            self.settle(way)
+        });
+        Some(ways.collect())
+    }
+
+    /// Make one part of the last ones where they belong together.
+    fn join(&self, way: &mut Vec<Part>) {
+        self.join_kill(way);
+        self.join_gate(way);
+        self.join_movement(way);
+        self.join_ship_count(way);
+        self.find_count(way);
+        let last = way.last_mut().expect("a part was just added");
+        if let Some(question) = question(&self.part_text(last).to_lowercase()) {
+            last.kinds = vec![Kind::Question(question)];
+            last.link = false;
+        }
+        // Plain words are the same in one part or several: merging those
+        // that no rule above looks at any more leaves fewer ways.
+        if way.len() >= 4 {
+            let settled = way.len() - 2;
+            let mut merged: Vec<Part> = Vec::with_capacity(way.len());
+            for (i, part) in way.drain(..).enumerate() {
+                match merged.last_mut() {
+                    Some(last) if i < settled && last.plain() && part.plain() => {
+                        last.end = part.end;
+                    }
+                    _ => merged.push(part),
+                }
+            }
+            *way = merged;
+        }
+    }
+
+    /// "Kill: Some Pilot (Sabre)"
+    fn join_kill(&self, way: &mut Vec<Part>) {
+        let [.., kill, victim, ship] = &way[..] else {
+            return;
+        };
+        if !matches!(self.word(kill), Some("Kill:" | "Abschuss:")) {
+            return;
+        }
+        let ship_text = self.part_text(ship);
+        let ship_text = ship_text.strip_suffix('*').unwrap_or(&ship_text);
+        let Some(lost) = (ship_text.strip_prefix('(')).and_then(|s| s.strip_suffix(')')) else {
+            return;
+        };
+        let name = self.part_text(victim);
+        let kind = Kind::Kill {
+            pilot: self.pilot(&name).map(|p| p.id),
+            victim: name,
+            ship: lost.to_string(),
+        };
+        self.replace(way, 3, kind);
+    }
+
+    /// Make one part, only `kind`, of the last `n`.
+    fn replace(&self, way: &mut Vec<Part>, n: usize, kind: Kind) {
+        let at = way.len() - n;
+        let end = way[way.len() - 1].end;
+        way.truncate(at + 1);
+        way[at].end = end;
+        way[at].kinds = vec![kind];
+        way[at].link = false;
+    }
+
+    /// "N2IS-B gate", "ansi N2IS-B"
+    fn join_gate(&self, way: &mut Vec<Part>) {
+        let [.., a, b] = &way[..] else {
+            return;
+        };
+        let (to, other) = match (a.system(), b.system()) {
+            (Some(to), None) => (to, b),
+            (None, Some(to)) => (to, a),
+            _ => return,
+        };
+        let word = self.word(other).unwrap_or_default().to_lowercase();
+        let ansiblex = match word.trim_end_matches([',', '.']) {
+            "gate" => false,
+            "ansiblex" | "ansi" => true,
+            _ => return,
+        };
+        self.replace(way, 2, Kind::Gate { to, ansiblex });
+    }
+
+    /// "jumped N2IS-B", "going to the N2IS-B gate"
+    fn join_movement(&self, way: &mut Vec<Part>) {
+        let verb = |part: &Part| {
+            let text = self.part_text(part).to_lowercase();
+            let verb = text.strip_suffix(" to").unwrap_or(&text);
+            matches!(verb, "going" | "jumped" | "jumping")
+        };
+        let gate = |part: &Part| {
+            part.kinds.iter().find_map(|k| match k {
+                Kind::Gate { to, .. } => Some(*to),
+                _ => None,
+            })
+        };
+        let at_end = way.last().is_some_and(|p| p.end == self.words.len());
+        match &way[..] {
+            [.., a, b] if verb(a) && gate(b).is_some() => {
+                let to = gate(b).unwrap_or_default();
+                self.replace(way, 2, Kind::Movement { to });
+            }
+            // "gate" may still come after the system.
+            [.., a, b] if at_end && verb(a) && b.system().is_some() => {
+                let to = b.system().unwrap_or_default();
+                self.replace(way, 2, Kind::Movement { to });
+            }
+            [.., a, b, _] if verb(a) && b.system().is_some() => {
+                let to = b.system().unwrap_or_default();
+                let last = way.pop().expect("three parts");
+                self.replace(way, 2, Kind::Movement { to });
+                way.push(last);
+            }
+            _ => {}
+        }
+    }
+
+    /// "3x Sabre", "2 sabres", "Sabre x3"
+    fn join_ship_count(&self, way: &mut Vec<Part>) {
+        let [.., a, b] = &way[..] else {
+            return;
+        };
+        let number = |part, read: fn(&str) -> Option<u32>| self.word(part).and_then(read);
+        let (n, ship) = if let Some(n) = b.has_ship().then(|| number(a, ship_count)).flatten() {
+            (n, b)
+        } else if let Some(n) = a.has_ship().then(|| number(b, times)).flatten() {
+            (n, a)
+        } else {
+            return;
+        };
+        let mut joined = ship.clone();
+        (joined.start, joined.end) = (a.start, b.end);
+        for kind in &mut joined.kinds {
+            if let Kind::Ship { count, .. } = kind {
+                *count = n;
+            }
+        }
+        way.truncate(way.len() - 2);
+        way.push(joined);
+    }
+
+    fn find_count(&self, way: &mut [Part]) {
+        let last = way.last_mut().expect("a part was just added");
+        if let Some(count) = count(&self.part_text(last)) {
+            last.kinds = vec![count];
+            last.link = false;
+        }
+    }
+
+    /// Plain talk, and things, are often some pilot's name as well: drop
+    /// the pilots that are more likely that, again until none is.
+    fn drop_unlikely_pilots(&self, way: &mut [Part]) {
+        loop {
+            let unlikely = |&i: &usize| way[i].has_pilot() && !self.is_likely_pilot(way, i);
+            let drop: Vec<usize> = (0..way.len()).filter(unlikely).collect();
+            if drop.is_empty() {
+                return;
+            }
+            for i in drop {
+                way[i].kinds.retain(|k| !matches!(k, Kind::Pilot(_)));
+            }
+        }
+    }
+
+    fn is_likely_pilot(&self, way: &[Part], i: usize) -> bool {
+        let part = &way[i];
+        let name = self.part_text(part);
+        let name = name.strip_suffix('*').unwrap_or(&name);
+        match self.pilot(name).map(|p| p.activity) {
+            Some(Activity::Active) => return true,
+            Some(Activity::Dormant) | None => return false,
+            Some(Activity::Inactive) => {}
+        }
+        if eve_data::types().is_type_name(name) {
+            return false;
+        }
+        let words = &self.words[part.start..part.end];
+        if !words.iter().all(|w| is_word(w)) {
+            return true;
+        }
+        let talk = |word: &str| word.chars().all(|c| c.is_lowercase() || "'?".contains(c));
+        let next = way.get(i + 1).filter(|p| p.is_talk());
+        let next = next.map(|p| self.words[p.start]);
+        if words.iter().all(|w| is_lowercase(w)) {
+            let last = i.checked_sub(1).map(|i| &way[i]).filter(|p| p.is_talk());
+            let last = last.map(|p| self.words[p.end - 1]);
+            // Between lowercase words, part of the sentence.
+            return ![last, next]
+                .into_iter()
+                .flatten()
+                .any(|w| talk(w) || w == "I");
+        }
+        // Only the first letter is a capital, and lowercase words come
+        // after: the beginning of a sentence.
+        let sentence = words.concat().chars().skip(1).all(char::is_lowercase);
+        !(sentence && next.is_some_and(talk))
+    }
+
+    /// Settle what each part is, with the rest of the message in view.
+    fn settle(&self, way: Vec<Part>) -> Vec<Settled> {
+        let systems = way.iter().filter(|p| p.system().is_some()).count();
+        let mut settled: Vec<Settled> = Vec::with_capacity(way.len());
+        for part in way {
+            let find = |f: fn(&Kind) -> bool| part.kinds.iter().find(|k| f(k)).cloned();
+            let kind = match part.system() {
+                // A ship's name that's a system's too: a message has one
+                // system, most often.
+                Some(_) if part.has_ship() && systems > 1 => {
+                    find(|k| matches!(k, Kind::Ship { .. }))
+                }
+                Some(i) if part.has_pilot() && !part.has_ship() && !self.in_regions(i) => {
+                    find(|k| matches!(k, Kind::Pilot(_)))
+                }
+                Some(i) => Some(Kind::System(i)),
+                None => part.kinds.first().cloned(),
+            };
+            match settled.last_mut() {
+                Some(last) if last.kind.is_none() && kind.is_none() => last.end = part.end,
+                _ => settled.push(Settled {
+                    start: part.start,
+                    end: part.end,
+                    link: part.link && kind.is_some(),
+                    kind,
+                }),
+            }
+        }
+        settled
+    }
+
+    fn in_regions(&self, system: usize) -> bool {
+        let universe = eve_data::universe();
+        let region = universe.region(universe.systems[system].region);
+        region.is_some_and(|r| self.regions.contains(&r.name))
+    }
+
+    /// The best way to read the message: each rule keeps those that do
+    /// best by it, and leaves the rest to the next.
+    fn best(&self, ways: HashSet<Vec<Settled>>) -> Vec<Settled> {
+        let mut ways: Vec<Vec<Settled>> = ways.into_iter().collect();
+        // The same message always reads the same.
+        ways.sort_by_cached_key(|way| way.iter().map(|t| (t.start, t.end)).collect::<Vec<_>>());
+        let len = |t: &Settled| self.text(t.start, t.end).len();
+        let sum = |way: &[Settled], f: fn(&Settled) -> bool| -> usize {
+            way.iter().filter(|t| f(t)).map(len).sum()
+        };
+        let known = |t: &Settled| t.kind.is_some();
+        let is_pilot = |t: &Settled| matches!(t.kind, Some(Kind::Pilot(_)));
+        let is_ship = |t: &Settled| matches!(t.kind, Some(Kind::Ship { .. }));
+        let is_question = |t: &Settled| matches!(t.kind, Some(Kind::Question(_)));
+        let has_counted_ship = |way: &[Settled]| {
+            let counts = |t: &Settled| matches!(t.kind, Some(Kind::Count { .. }));
+            way.windows(2).any(|w| counts(&w[0]) && is_ship(&w[1]))
+        };
+        let count = |way: &[Settled], f: fn(&Settled) -> bool| way.iter().filter(|t| f(t)).count();
+
+        keep(&mut ways, |w| {
+            count(w, |t| matches!(t.kind, Some(Kind::Kill { .. })))
+        });
+        keep(&mut ways, |w| count(w, |t| t.link));
+        // As much of the message as possible means something.
+        keep(&mut ways, |w| sum(w, known) - sum(w, is_question));
+        // "Navy Hookbill" rather than the Hookbill after Navy.
+        keep(&mut ways, |w| sum(w, is_ship));
+        // "Drake Navy" "Sabre" rather than "Drake" "Navy Sabre".
+        keep(&mut ways, |w| -> usize {
+            let navy = |t: &Settled| {
+                let words = &self.words[t.start..t.end];
+                let at = words.iter().position(|w| w.eq_ignore_ascii_case("navy"));
+                at.map_or(0, |i| i + 1)
+            };
+            w.iter().filter(|t| is_ship(t)).map(navy).sum()
+        });
+        keep(&mut ways, |w| w.last().is_some_and(known));
+        keep(&mut ways, |w| {
+            count(w, |t| matches!(t.kind, Some(Kind::Keyword(_))))
+        });
+        keep(&mut ways, |w| !w.iter().any(is_pilot));
+        keep(&mut ways, has_counted_ship);
+        keep(&mut ways, |w| {
+            1 == count(w, |t| {
+                matches!(t.kind, Some(Kind::Count { more: true, .. }))
+            })
+        });
+        // Not one that leaves as plain text what another recognised.
+        let recognised: HashSet<String> = (ways.iter().flatten())
+            .filter(|t| known(t))
+            .map(|t| self.text(t.start, t.end))
+            .collect();
+        keep(&mut ways, |w| {
+            !w.iter().filter(|t| !known(t)).any(|t| {
+                let text = self.text(t.start, t.end);
+                recognised.iter().any(|r| text.contains(r.as_str()))
+            })
+        });
+        keep(&mut ways, |w| sum(w, is_pilot));
+        keep(&mut ways, |w| sum(w, is_question));
+        keep(&mut ways, |w| {
+            0 < count(w, |t| matches!(t.kind, Some(Kind::System(_))))
+        });
+        // "Sabre Sabre" is two of them.
+        keep(&mut ways, |w| count(w, known));
+        ways.swap_remove(0)
+    }
+}
+
+/// Keep the ways that score highest.
+fn keep<S: Ord>(ways: &mut Vec<Vec<Settled>>, score: impl Fn(&[Settled]) -> S) {
+    if ways.len() < 2 {
+        return;
+    }
+    let scores: Vec<S> = ways.iter().map(|w| score(w)).collect();
+    let best = scores.iter().max();
+    let mut best = scores.iter().map(|s| Some(s) == best);
+    ways.retain(|_| best.next().unwrap_or(true));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::eve_data::{types, universe};
+
+    /// Who has a name here, and how active they are.
+    fn names() -> Names {
+        use Activity::*;
+        [
+            ("Ana Prime", Active),
+            ("Bob", Active),
+            ("Moon Child", Inactive),
+            ("Going", Inactive),
+            ("Two", Inactive),
+            ("The Camp", Inactive),
+            ("jumped", Inactive),
+            ("Sabre", Inactive),
+            ("Drake Navy", Dormant),
+            ("N2IS", Inactive),
+            ("Zo'e de-Lune Xqz", Inactive),
+            ("at gate", Dormant),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (name, activity))| {
+            let (id, name) = (i as u64 + 1, name.to_string());
+            let pilot = Pilot {
+                id,
+                name: name.clone(),
+                activity,
+            };
+            (name, Some(pilot))
+        })
+        .collect()
+    }
+
+    /// A message as read: its words, with what's known of them.
+    fn said(text: &str) -> String {
+        let tokens = read(text, &["Deklein".into()], &names());
+        let system = |i: usize| universe().systems[i].name.as_str();
+        let show = |t: &Token| {
+            let text = &t.text;
+            Some(match t.kind.as_ref()? {
+                Kind::System(i) => format!("[{}]", system(*i)),
+                Kind::Pilot(_) => format!("<{text}>"),
+                Kind::Ship { ship, count } => {
+                    format!("{{{count} {}}}", types().get(*ship).unwrap().name)
+                }
+                Kind::Keyword(k) => format!("{k:?}"),
+                Kind::Count { count, more } => format!("{}{count}", if *more { "+" } else { "=" }),
+                Kind::Question(q) => format!("{q:?}?"),
+                Kind::Kill { victim, ship, .. } => format!("Kill({victim}, {ship})"),
+                Kind::Url => "Url".into(),
+                Kind::Gate { to, ansiblex } => {
+                    format!(
+                        "{}({})",
+                        if *ansiblex { "Ansi" } else { "Gate" },
+                        system(*to)
+                    )
+                }
+                Kind::Movement { to } => format!("To({})", system(*to)),
+            })
+        };
+        let words: Vec<String> = tokens
+            .iter()
+            .map(|t| show(t).unwrap_or_else(|| t.text.trim().to_string()))
+            .filter(|t| !t.is_empty())
+            .collect();
+        words.join(" ")
+    }
+
+    #[test]
+    fn reads_intel() {
+        for (text, read) in [
+            ("N2IS-B  clr", "[N2IS-B] Clear"),
+            ("n2is nv", "[N2IS-B] NoVisual"),
+            (
+                "N2IS-B  Ana Prime  Sabre*",
+                "[N2IS-B] <Ana Prime> {1 Sabre}",
+            ),
+            ("Ana Prime N2IS sabre", "<Ana Prime> [N2IS-B] {1 Sabre}"),
+            ("Ana Prime  Bob  +3 N2IS-B", "<Ana Prime> <Bob> +3 [N2IS-B]"),
+            ("3x Sabre N2IS-B", "{3 Sabre} [N2IS-B]"),
+            ("2 sabres on N2IS-B gate", "{2 Sabre} on Gate(N2IS-B)"),
+            ("kiki x2 n2is", "{2 Kikimora} [N2IS-B]"),
+            ("Sabre* *2 Loki*", "{2 Sabre} {1 Loki}"),
+            (
+                "drake navy and navy drake",
+                "{1 Drake Navy Issue} and {1 Drake Navy Issue}",
+            ),
+            ("12 hostiles 3T7-M8", "=12 [3T7-M8]"),
+            ("3t7 10+", "[3T7-M8] +10"),
+            ("gate camp n2is, bubbles", "GateCamp [N2IS-B] Bubbles"),
+            ("Bob jumped N2IS-B", "<Bob> To(N2IS-B)"),
+            ("Bob going to N2IS-B gate", "<Bob> To(N2IS-B)"),
+            ("Bob took the ansi N2IS-B", "<Bob> took the Ansi(N2IS-B)"),
+            ("N2IS-B  status?", "[N2IS-B] Status?"),
+            ("clr?", "Status?"),
+            ("loc ?", "Location?"),
+            (
+                "Kill: Zo'e de-Lune Xqz (Sabre) in N2IS-B",
+                "Kill(Zo'e de-Lune Xqz, Sabre) in [N2IS-B]",
+            ),
+            ("https://example.com/a N2IS-B", "Url [N2IS-B]"),
+            ("J105934 wh", "[J105934] Wormhole"),
+            ("сlr n2is", "Clear [N2IS-B]"),
+            ("N2IS-B*  Bob (剑齿虎级)", "[N2IS-B] <Bob> {1 Sabre}"),
+        ] {
+            assert_eq!(said(text), read, "{text}");
+        }
+    }
+
+    #[test]
+    fn plain_talk_stays_plain() {
+        for text in [
+            "Two of them went that way",
+            "he jumped out already",
+            "ok",
+            "o7",
+            "thanks for the fleet everyone",
+        ] {
+            assert_eq!(said(text), text);
+        }
+        // The name of an item, and of a pilot nobody has seen for long.
+        assert_eq!(said("N2IS-B at gate"), "[N2IS-B] at gate");
+        // But a name of plain words is one when linked or written so.
+        assert_eq!(said("Moon Child  N2IS-B"), "<Moon Child> [N2IS-B]");
+    }
+
+    #[test]
+    fn every_word_is_kept() {
+        for text in ["", " ", "a  b", "N2IS-B  ", "  x", "Ana Prime   Bob"] {
+            let tokens = read(text, &[], &names());
+            let words: Vec<&str> = tokens.iter().map(|t| t.text.as_str()).collect();
+            assert_eq!(words.join(" "), text);
+        }
+    }
+
+    #[test]
+    fn asks_about_few_names() {
+        let names = possible_names("Ana Prime  is at the gate in N2IS-B");
+        assert!(names.contains(&"Ana Prime".to_string()));
+        assert!(names.contains(&"N2IS-B".to_string()));
+        assert!(!names.contains(&"gate".to_string()));
+        assert!(!names.contains(&"at the gate".to_string()));
+        // Across the end of a link there's no name.
+        assert!(!names.iter().any(|n| n.contains("Prime is")));
+        assert_eq!(
+            possible_names("the camp  "),
+            ["the", "the camp", "camp"][1..]
+        );
+    }
+
+    /// `DOPAMISK_TEST_LOGS=<Chatlogs> DOPAMISK_TEST_INTEL=<how the channels'
+    /// names start> cargo test real_intel -- --ignored --nocapture`
+    #[test]
+    #[ignore = "reads this computer's chat logs and asks EVE's servers"]
+    fn real_intel() {
+        let logs = std::env::var("DOPAMISK_TEST_LOGS").unwrap();
+        let start = std::env::var("DOPAMISK_TEST_INTEL").unwrap();
+        let mut messages = super::super::chat_log::ChatLogs::new(logs.into()).poll(0);
+        messages.retain(|m| m.channel.starts_with(&start));
+        let mut asked: Vec<String> = Vec::new();
+        for m in &messages {
+            asked.extend(possible_names(&m.text));
+        }
+        asked.sort();
+        asked.dedup();
+        let names = crate::eve_api::Api::shared().pilots(&asked);
+        println!("{} messages, {} names asked", messages.len(), asked.len());
+        let (mut plain, mut slowest) = (0, (0., String::new()));
+        let began = std::time::Instant::now();
+        for m in &messages {
+            let at = std::time::Instant::now();
+            let tokens = read(&m.text, &[], &names);
+            let ms = at.elapsed().as_secs_f64() * 1000.;
+            if ms > slowest.0 {
+                slowest = (ms, m.text.clone());
+            }
+            plain += usize::from(tokens.iter().all(|t| t.kind.is_none()));
+            let show = |t: &Token| match &t.kind {
+                Some(kind) => format!(
+                    "<{}|{}>",
+                    t.text,
+                    format!("{kind:?}").split(' ').next().unwrap()
+                ),
+                None => t.text.clone(),
+            };
+            println!(
+                "  {}",
+                tokens.iter().map(show).collect::<Vec<_>>().join(" ")
+            );
+        }
+        println!(
+            "{plain} all plain, {:?} in all, slowest {slowest:?}",
+            began.elapsed()
+        );
+    }
+}
