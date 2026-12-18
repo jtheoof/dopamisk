@@ -454,7 +454,9 @@ scrolling past a few hundred pixels. Lines under another are indented
 with padding, never with spaces.
 
 **Busy.** While a job runs, a spinner and what it does show over the
-top right of the screen, without moving anything.
+top right of the screen, without moving anything, and the buttons that
+wait for it grey out. A job over within 150 ms shows neither: the
+screen would only flicker.
 
 ## Map
 

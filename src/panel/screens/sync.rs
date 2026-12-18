@@ -39,6 +39,10 @@ use crate::sync_model::{self as model, AutoSync, BackupChoice, DetectState, Effe
 /// How often running EVE clients are counted (Apply gate, Detect, sync
 /// after stop), while the screen is seen or something waits on them.
 const POLL: Duration = Duration::from_secs(1);
+
+/// A job still running after this long is shown, and the buttons that
+/// wait for it are greyed out.
+const BUSY_AFTER: Duration = Duration::from_millis(150);
 const WHATS: [What; 3] = [What::Both, What::CharOnly, What::UserOnly];
 
 pub struct Sync {
@@ -118,6 +122,16 @@ impl Sync {
             });
         }
         if let Some(job) = effect.job {
+            let number = self.tab.job;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(BUSY_AFTER).await;
+                let _ = this.update(cx, |s, cx| {
+                    if s.tab.show_busy(number) {
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
             let task = cx.background_spawn(async move { job.run() });
             cx.spawn(async move |this, cx| {
                 let done = task.await;
@@ -409,7 +423,7 @@ impl SyncView {
         ready: bool,
         apply: SyncMsg,
     ) -> AnyElement {
-        let can = ready && s.clients == 0 && s.busy.is_none();
+        let can = ready && s.clients == 0 && !s.busy_shown;
         let mut r = ButtonRow::new().button(self.button(id, "Apply", can.then_some(apply)));
         if s.clients > 0 {
             r = r
@@ -436,14 +450,14 @@ impl SyncView {
         let mut r = ButtonRow::new();
         if let Some(u) = undo {
             // Undo writes too: not while a client runs.
-            let can = s.clients == 0 && s.busy.is_none();
+            let can = s.clients == 0 && !s.busy_shown;
             r = r.button(self.button(id, "Undo", can.then_some(u)));
         }
         Some(r.trailing(line).into_any_element())
     }
 
     fn job(s: &model::SyncTab, msg: SyncMsg) -> Option<SyncMsg> {
-        s.busy.is_none().then_some(msg)
+        (!s.busy_shown).then_some(msg)
     }
 
     fn copy_section(
@@ -746,7 +760,7 @@ impl SyncView {
                 ),
             );
         } else {
-            let can = s.restore_pick.is_some() && s.clients == 0 && s.busy.is_none();
+            let can = s.restore_pick.is_some() && s.clients == 0 && !s.busy_shown;
             sec = sec.child(
                 FormRow::new("Backup")
                     .child(Dropdown::new(&self.restore).placeholder("Pick a backup")),
@@ -965,7 +979,7 @@ impl Render for SyncView {
         let config = self.shared.config(cx);
         let t = tokens(window, cx);
         // Over the top of the screen, so nothing moves when it shows.
-        let busy = s.busy.map(|label| {
+        let busy = s.busy.filter(|_| s.busy_shown).map(|label| {
             div()
                 .absolute()
                 .top_0()

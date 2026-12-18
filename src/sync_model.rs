@@ -133,6 +133,10 @@ pub struct SyncTab {
     pub auto: AutoSync,
     /// What the job being run does, while one runs.
     pub busy: Option<&'static str>,
+    /// Whether the job has run long enough to show it (see `show_busy`).
+    pub busy_shown: bool,
+    /// Counts the jobs started.
+    pub job: u64,
     /// Bumped whenever a plan goes stale, so a plan made before isn't
     /// shown when its job ends.
     generation: u64,
@@ -249,6 +253,8 @@ impl SyncTab {
             clients: 0,
             auto: AutoSync::Idle,
             busy: None,
+            busy_shown: false,
+            job: 0,
             generation: 0,
             gfx_generation: 0,
         }
@@ -345,7 +351,17 @@ impl SyncTab {
 
     fn start(&mut self, job: Job) -> Job {
         self.busy = Some(job.label);
+        self.busy_shown = false;
+        self.job += 1;
         job
+    }
+
+    /// Show that job number `job` runs, if it still does. The view calls
+    /// it a moment after the job started: most are over by then, and the
+    /// buttons shouldn't flicker for those.
+    pub fn show_busy(&mut self, job: u64) -> bool {
+        self.busy_shown = self.busy.is_some() && self.job == job;
+        self.busy_shown
     }
 }
 
@@ -916,6 +932,7 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
 /// Take a job's result. May start another job (a scan after a write).
 pub fn finish(config: &Config, s: &mut SyncTab, done: Done) -> Effect {
     s.busy = None;
+    s.busy_shown = false;
     let mut rescan = false;
     match done.0 {
         DoneKind::Scanned {
@@ -1182,6 +1199,19 @@ mod tests {
         assert!(update(&mut config, &mut s, SyncMsg::Rescan).job.is_none());
         let _ = finish(&config, &mut s, job.run());
         assert!(matches!(&s.plan, Some(Err(e)) if e == "not scanned yet"));
+    }
+
+    #[test]
+    fn only_the_job_still_running_is_shown() {
+        let (mut config, mut s) = tab();
+        let job = update(&mut config, &mut s, SyncMsg::Preview).job.unwrap();
+        let first = s.job;
+        assert!(!s.busy_shown);
+        assert!(s.show_busy(first));
+        let _ = finish(&config, &mut s, job.run());
+        assert!(!s.busy_shown && !s.show_busy(first));
+        let _job = update(&mut config, &mut s, SyncMsg::Preview).job.unwrap();
+        assert!(!s.show_busy(first));
     }
 
     #[test]
