@@ -18,6 +18,7 @@ use super::chrome::Chrome;
 use super::dock::Dock;
 use super::intel::Intel;
 use super::logins::Logins;
+use super::pilots::Known;
 use super::screens::{self, AnyScreen, Shared, Status};
 use super::store::Store;
 use super::windows::{raise, Feature};
@@ -143,6 +144,7 @@ impl Panel {
             status,
             intel: Intel::start(&store, cx),
             logins: Logins::new(cx),
+            pilots: cx.new(|_| Known::default()),
         };
         let screens = screens::all(&shared, cx);
         let features = screens::windows(&shared, cx);

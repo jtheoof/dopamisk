@@ -11,13 +11,13 @@ use gpui::{
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
-use super::known::{logo, Known, Record};
 use crate::clock::ago;
 use crate::config::MapSettings;
 use crate::eve_data::{self, universe::Universe};
 use crate::map::colors::{rounded_security, security_color};
 use crate::map::popup::{self, Popup, Row, What};
 use crate::panel::kit::{frame, icons, Badge, Tip as _};
+use crate::panel::pilots::{logo, Known, Record};
 use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::{Rgb, Tokens};
 use crate::pilots::groups::GroupId;

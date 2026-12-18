@@ -45,6 +45,7 @@ use crate::panel::kit::{
     column, icons, row, set_text, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, HelpIcon,
     InputEvent, InputState, Link, Note, Radios, Tabs, TextInput, Tip as _, Tone, Truncated,
 };
+use crate::panel::pilots::Viewer;
 use crate::panel::screens::intel_rows::{no_intel, options_button, Pointer};
 use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::{Rgb, Tokens};
@@ -1052,7 +1053,8 @@ impl MapView {
         let held = self.over_rows || self.row.is_some();
         let before = self.details.as_ref().filter(|(s, _)| held && *s == picked);
         Some(before.cloned().unwrap_or_else(|| {
-            let stats = |id| map.found_out.stats(id);
+            let known = map.shared.pilots.read(cx);
+            let stats = |id| known.stats(id);
             let types = crate::eve_data::types();
             (picked, Rc::new(Popup::new(found, IN_CARD, types, stats)))
         }))
@@ -1127,41 +1129,42 @@ impl MapView {
         cx: &mut Context<Self>,
     ) -> (Div, Div) {
         let (head, rows, row) = self.state.update(cx, |map, cx| {
-            let look = map.look(t, true);
-            // As it is now, also while the rows are kept in their places.
-            let (said, ink) = match map.intel.get(&system) {
-                Some(intel) if !intel.clear => {
-                    let when = ago(look.now - intel.time);
-                    let said = match intel.count {
-                        0 => format!("Intel, {when} ago"),
-                        1 => format!("1 hostile, {when} ago"),
-                        n => format!("{n} hostiles, {when} ago"),
-                    };
-                    (said, Rgb(age_color(intel.age(look.now))))
-                }
-                other => {
-                    let time = other.map_or(details.time, |i| i.time);
-                    let when = ago(look.now - time);
-                    (format!("Reported clear {when} ago"), t.positive)
-                }
-            };
-            let worst = popup::worst(&details.pilots, &look).filter(|_| map.settings.tags);
-            let head = div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(size::S8)
-                .px(size::S12)
-                .text_size(text::BODY)
-                .child(swatch(color(ink)))
-                .child(said)
-                .children(worst)
-                .children(
-                    popup::which_alerts(&map.alerts_of(system))
-                        .map(|which| HelpIcon::new("alerted", which).icon(icons::ALERTS)),
-                );
-            let (rows, row) = popup::rows(details, system, &look, window, cx);
-            (head, rows, row)
+            map.with_look(t, true, cx, |look, cx| {
+                // As it is now, also while the rows are kept in their places.
+                let (said, ink) = match map.intel.get(&system) {
+                    Some(intel) if !intel.clear => {
+                        let when = ago(look.now - intel.time);
+                        let said = match intel.count {
+                            0 => format!("Intel, {when} ago"),
+                            1 => format!("1 hostile, {when} ago"),
+                            n => format!("{n} hostiles, {when} ago"),
+                        };
+                        (said, Rgb(age_color(intel.age(look.now))))
+                    }
+                    other => {
+                        let time = other.map_or(details.time, |i| i.time);
+                        let when = ago(look.now - time);
+                        (format!("Reported clear {when} ago"), t.positive)
+                    }
+                };
+                let worst = popup::worst(&details.pilots, look).filter(|_| map.settings.tags);
+                let head = div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(size::S8)
+                    .px(size::S12)
+                    .text_size(text::BODY)
+                    .child(swatch(color(ink)))
+                    .child(said)
+                    .children(worst)
+                    .children(
+                        popup::which_alerts(&map.alerts_of(system))
+                            .map(|which| HelpIcon::new("alerted", which).icon(icons::ALERTS)),
+                    );
+                let (rows, row) = popup::rows(details, system, look, window, cx);
+                (head, rows, row)
+            })
         });
         if let Some(row) = row.filter(|_| row != self.row) {
             self.rows.scroll_to_item(row);
@@ -1418,23 +1421,24 @@ impl MapView {
                 .or_else(|| entries.iter().position(here))
         });
         let (rows, row) = self.state.update(cx, |map, cx| {
-            let look = map.look(t, true);
-            let jumps = map.shared.intel.read(cx).jumps.clone();
-            let mut focused = None;
-            let rows: Vec<_> = (entries.iter().enumerate())
-                .map(|(i, entry)| {
-                    let view = view.clone();
-                    let press = move |_: &mut Window, cx: &mut gpui::App| {
-                        let _ = view.update(cx, |view, cx| view.press_entry(i, cx));
-                    };
-                    let (jumps, picked) = (jumps.get(&entry.system), picked == Some(i));
-                    let (row, has_focus) =
-                        history::row(entry, jumps.copied(), picked, &look, press, window, cx);
-                    focused = focused.or(has_focus.then_some(i));
-                    row.when(i > 0, |d| d.border_t_1().border_color(color(t.divider)))
-                })
-                .collect();
-            (rows, focused)
+            map.with_look(t, true, cx, |look, cx| {
+                let jumps = map.shared.intel.read(cx).jumps.clone();
+                let mut focused = None;
+                let rows: Vec<_> = (entries.iter().enumerate())
+                    .map(|(i, entry)| {
+                        let view = view.clone();
+                        let press = move |_: &mut Window, cx: &mut gpui::App| {
+                            let _ = view.update(cx, |view, cx| view.press_entry(i, cx));
+                        };
+                        let (jumps, picked) = (jumps.get(&entry.system), picked == Some(i));
+                        let (row, has_focus) =
+                            history::row(entry, jumps.copied(), picked, look, press, window, cx);
+                        focused = focused.or(has_focus.then_some(i));
+                        row.when(i > 0, |d| d.border_t_1().border_color(color(t.divider)))
+                    })
+                    .collect();
+                (rows, focused)
+            })
         });
         if let Some(row) = row.filter(|_| row != self.listed_row) {
             self.listed_rows.scroll_to_item(row);
@@ -1578,7 +1582,7 @@ impl MapView {
                 Some((s, ((x - REACH, y - REACH), (x + REACH, y + REACH))))
             })
             .collect();
-        let found_out = &map.found_out;
+        let pilots = map.shared.pilots.read(cx);
         let mut open: Vec<Open> = Vec::new();
         let mut add = |system: usize, room: &Room, open: &mut Vec<Open>| -> bool {
             let Some(at) = at(system) else { return false };
@@ -1586,7 +1590,7 @@ impl MapView {
             let popup = held.map(|(_, popup)| popup.clone()).unwrap_or_else(|| {
                 let found = map.known.get(&system).map_or(&[][..], Vec::as_slice);
                 let types = crate::eve_data::types();
-                Rc::new(Popup::new(found, IN_POPUP, types, |id| found_out.stats(id)))
+                Rc::new(Popup::new(found, IN_POPUP, types, |id| pilots.stats(id)))
             });
             let ships = map.settings.ships_around
                 && (map.intel.get(&system)).is_some_and(|i| !i.ships.is_empty());
@@ -1684,7 +1688,9 @@ impl MapView {
                 let _ = view.update(cx, |view, cx| view.close_popups(vec![system], cx));
             };
             let inside = state.update(cx, |map, cx| {
-                popup::popup(&head, &popup, &map.look(t, false), close, window, cx)
+                map.with_look(t, false, cx, |look, cx| {
+                    popup::popup(&head, &popup, look, close, window, cx)
+                })
             });
             let place = div().absolute().left(px(x)).top(px(y));
             let place = place.opacity(open.left).child(
@@ -1712,9 +1718,11 @@ impl MapView {
         let shown: Vec<(&Popup, bool)> = card.map(|c| (c, true)).into_iter().chain(open).collect();
         let listed = self.listed.iter().filter(|_| map.listing);
         let tagged: Vec<u64> = listed.flat_map(Entry::pilots).take(TAGGED).collect();
-        if let Some(missing) = (map.found_out).missing(&shown, &tagged, &map.settings, side) {
-            let state = self.state.clone();
-            cx.defer(move |cx| state.update(cx, |map, cx| map.found_out.want(missing, cx)));
+        let pilots = &map.shared.pilots;
+        let missing = (pilots.read(cx)).missing(Viewer::Map, &shown, &tagged, &map.settings, side);
+        if let Some(missing) = missing {
+            let pilots = pilots.clone();
+            cx.defer(move |cx| pilots.update(cx, |p, cx| p.want(Viewer::Map, missing, cx)));
         }
     }
 

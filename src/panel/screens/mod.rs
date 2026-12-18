@@ -23,6 +23,7 @@ use gpui_kit_assets::IconName;
 
 use super::intel::Intel;
 use super::logins::Logins;
+use super::pilots::Known;
 use super::store::Store;
 use crate::config::{Config, LiveSettings};
 use crate::eve_settings::accounts::Accounts;
@@ -111,6 +112,8 @@ pub struct Shared {
     pub intel: Entity<Intel>,
     /// Who is logged in with EVE.
     pub logins: Entity<Logins>,
+    /// What was found out about the pilots shown.
+    pub pilots: Entity<Known>,
 }
 
 impl Shared {

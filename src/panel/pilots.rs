@@ -1,15 +1,15 @@
-//! What was found out about the pilots shown on the map, and asking for
-//! the rest (see `crate::pilots::lookup`).
+//! What was found out about the pilots shown, on the map or in a
+//! notification, and asking for the rest (see `crate::pilots::lookup`).
+//! One for all who show them: what one had asked, the others know.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
-use gpui::{App, Context, RenderImage, Task};
+use gpui::{Context, RenderImage, Task};
 
-use super::Map;
 use crate::config::MapSettings;
 use crate::eve_api::Affiliation;
 use crate::map::popup::{Popup, What};
@@ -71,9 +71,17 @@ impl<K: Eq + Hash, T> Answers<K, T> {
     }
 }
 
-/// What to look up now, and the pictures that are on screen.
+/// Who shows pilots. What's wanted by the first is asked first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Viewer {
+    Map,
+}
+
+/// What to look up now for one of them, and the pictures it has on
+/// screen.
+#[derive(Debug, Default)]
 pub struct Missing {
-    pub wanted: Wanted,
+    wanted: Wanted,
     shown: Vec<Picture>,
 }
 
@@ -91,13 +99,23 @@ pub struct Known {
     flies_for: Answers<u64, Affiliation>,
     groups: Answers<GroupId, Group>,
     pictures: Answers<Picture, Arc<RenderImage>>,
-    wanted: Wanted,
-    /// While the window is open.
+    /// Those who show any now.
+    viewers: BTreeMap<Viewer, Missing>,
+    /// How many pixels a side the pictures have: what the sharpest screen
+    /// one of them was on needs.
+    side: u32,
+    /// From the first time on: its allowance must last, whoever comes and
+    /// goes, and with nothing wanted it sleeps.
     lookup: Option<(Lookup, Task<()>)>,
 }
 
 impl Known {
-    pub fn open(&mut self, cx: &mut Context<Map>) {
+    /// `viewer` shows pilots from now on.
+    pub fn open(&mut self, viewer: Viewer, cx: &mut Context<Self>) {
+        self.viewers.entry(viewer).or_default();
+        if self.lookup.is_some() {
+            return;
+        }
         let (sender, mut learnt) = futures::channel::mpsc::unbounded();
         let lookup = Lookup::start(move |learnt| {
             let _ = sender.unbounded_send(learnt);
@@ -107,9 +125,8 @@ impl Known {
                 // All there is at once: one redraw.
                 let more = std::iter::from_fn(|| learnt.try_recv().ok());
                 let all: Vec<Learnt> = std::iter::once(first).chain(more).collect();
-                let taken = this.update(cx, |map, cx| {
-                    all.into_iter()
-                        .for_each(|learnt| map.found_out.take(learnt));
+                let taken = this.update(cx, |known, cx| {
+                    all.into_iter().for_each(|learnt| known.take(learnt));
                     cx.notify();
                 });
                 if taken.is_err() {
@@ -120,9 +137,11 @@ impl Known {
         self.lookup = Some((lookup, task));
     }
 
-    pub fn close(&mut self) {
-        self.lookup = None;
-        self.wanted = Wanted::default();
+    /// `viewer` doesn't show any more.
+    pub fn close(&mut self, viewer: Viewer) {
+        if self.viewers.remove(&viewer).is_some() {
+            self.ask();
+        }
     }
 
     fn take(&mut self, learnt: Learnt) {
@@ -176,10 +195,12 @@ impl Known {
         self.pictures.get(picture).cloned()
     }
 
-    /// What's missing of the popups shown, each with whether somebody
-    /// asked for it, and of the pilots whose tag alone is. None if that's what is asked for already.
+    /// What's missing of the popups that `viewer` shows, each with whether
+    /// somebody asked for it, and of the pilots whose tag alone is. None
+    /// if that's what is asked for already.
     pub fn missing(
         &self,
+        viewer: Viewer,
         popups: &[(&Popup, bool)],
         tagged: &[u64],
         settings: &MapSettings,
@@ -241,29 +262,74 @@ impl Known {
         }
         wanted.unasked.retain(|id| !wanted.records.contains(id));
         wanted.groups.retain(|id| self.groups.is_due(id, now));
-        let other_size = side != self.wanted.side;
+        let sharper = side > self.side;
         let shown = wanted.pictures.clone();
-        (wanted.pictures).retain(|p| other_size || self.pictures.is_due(p, now));
-        (wanted != self.wanted).then_some(Missing { wanted, shown })
+        (wanted.pictures).retain(|p| sharper || self.pictures.is_due(p, now));
+        let before = self.viewers.get(&viewer).map(|v| &v.wanted);
+        (before != Some(&wanted)).then_some(Missing { wanted, shown })
     }
 
-    pub fn want(&mut self, missing: Missing, cx: &mut App) {
-        let Missing { wanted, shown } = missing;
-        let Some((lookup, _)) = &self.lookup else {
+    /// Have it looked up for `viewer`, instead of what was before.
+    pub fn want(&mut self, viewer: Viewer, missing: Missing, cx: &mut Context<Self>) {
+        // It closed meanwhile.
+        let Some(now) = self.viewers.get_mut(&viewer) else {
             return;
         };
-        // Drawn at another size from now on, or too many to keep.
-        let other_size = wanted.side != self.wanted.side;
-        if other_size || self.pictures.0.len() > PICTURES {
-            let gone = |p: &Picture, _: &mut _| other_size || !shown.contains(p);
+        *now = missing;
+        let sharper = now.wanted.side > self.side;
+        self.side = self.side.max(now.wanted.side);
+        if sharper || self.pictures.0.len() > PICTURES {
+            let shown = |p: &Picture| self.viewers.values().any(|v| v.shown.contains(p));
+            let gone = |p: &Picture, _: &mut _| sharper || !shown(p);
             for (_, old) in self.pictures.0.extract_if(gone) {
                 if let Some(picture) = old.what {
                     cx.drop_image(picture, None);
                 }
             }
         }
-        lookup.want(wanted.clone());
-        self.wanted = wanted;
+        if sharper {
+            // The others want theirs anew.
+            cx.notify();
+        }
+        self.ask();
+    }
+
+    fn ask(&self) {
+        if let Some((lookup, _)) = &self.lookup {
+            lookup.want(self.all_wanted());
+        }
+    }
+
+    /// What all of them want, without what one was told since.
+    fn all_wanted(&self) -> Wanted {
+        let now = Instant::now();
+        fn add<T: PartialEq + Copy>(to: &mut Vec<T>, from: &[T], is_due: impl Fn(&T) -> bool) {
+            for what in from {
+                if is_due(what) && !to.contains(what) {
+                    to.push(*what);
+                }
+            }
+        }
+        let mut all = Wanted {
+            side: self.side,
+            ..Default::default()
+        };
+        for Missing { wanted, .. } in self.viewers.values() {
+            let record = |id: &u64| self.records.is_due(id, now);
+            add(&mut all.records, &wanted.records, record);
+            add(&mut all.unasked, &wanted.unasked, record);
+            add(&mut all.pilots, &wanted.pilots, |id| {
+                self.flies_for.is_due(id, now)
+            });
+            add(&mut all.groups, &wanted.groups, |id| {
+                self.groups.is_due(id, now)
+            });
+            add(&mut all.pictures, &wanted.pictures, |p| {
+                self.pictures.is_due(p, now)
+            });
+        }
+        all.unasked.retain(|id| !all.records.contains(id));
+        all
     }
 }
 
@@ -319,7 +385,7 @@ mod tests {
         known.take(Learnt::FliesFor(vec![(1, Some(flies_for))]));
         let all = MapSettings::default();
         let wanted = known
-            .missing(&[(&popup, false)], &[2, 40], &all, 20)
+            .missing(Viewer::Map, &[(&popup, false)], &[2, 40], &all, 20)
             .unwrap()
             .wanted;
         assert_eq!(wanted.unasked, [2, 3, 4, 5, 6, 7, 8, 40]);
@@ -327,7 +393,7 @@ mod tests {
         assert_eq!(wanted.groups, [GroupId::Alliance(80)]);
         assert_eq!(wanted.pictures.len(), 3);
         let wanted = known
-            .missing(&[(&popup, true)], &[], &all, 20)
+            .missing(Viewer::Map, &[(&popup, true)], &[], &all, 20)
             .unwrap()
             .wanted;
         assert_eq!((wanted.records.len(), wanted.unasked.len()), (19, 0));
@@ -338,7 +404,7 @@ mod tests {
             ..MapSettings::default()
         };
         let wanted = known
-            .missing(&[(&popup, true)], &[], &off, 20)
+            .missing(Viewer::Map, &[(&popup, true)], &[], &off, 20)
             .unwrap()
             .wanted;
         assert!(wanted.records.is_empty() && wanted.pictures.is_empty());

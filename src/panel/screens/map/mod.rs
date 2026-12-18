@@ -2,9 +2,8 @@
 //! with the characters, the intel, and systems coloured by what's asked
 //! of them. What it works out is in `crate::map`; here are its state
 //! (this file), its window (`view`), the drawing (`canvas`), the popups
-//! over it (`popup`), the list of what was reported lately (`history`),
-//! what's found out for them (`known`) and the ships that turn around
-//! systems (`ships`).
+//! over it (`popup`), the list of what was reported lately (`history`)
+//! and the ships that turn around systems (`ships`).
 //!
 //! It follows the main character, the configured one or the first that's
 //! logged in: the region's tab goes where they go, until another region
@@ -13,7 +12,6 @@
 
 mod canvas;
 mod history;
-mod known;
 mod popup;
 mod ships;
 mod symbols;
@@ -44,6 +42,7 @@ use crate::map::status::{Status, Timer};
 use crate::panel::intel::{AskedFor, News, Told};
 use crate::panel::kit::icons;
 use crate::panel::motion;
+use crate::panel::pilots::Viewer;
 use crate::panel::tokens::Tokens;
 use crate::panel_bridge::UiRequest;
 
@@ -131,8 +130,6 @@ pub struct Map {
     /// whether it's listed.
     history: History,
     listing: bool,
-    /// About the pilots shown.
-    found_out: known::Known,
     status: Rc<Status>,
     timer: Timer,
     lens: Rc<RefCell<Lens>>,
@@ -163,6 +160,8 @@ impl Screen for Map {
                 map.asked_for(asked, cx)
             }),
             cx.observe(&shared.store, |map, _, cx| map.configured(cx)),
+            // More about the pilots shown.
+            cx.observe(&shared.pilots, |_, _, cx| cx.notify()),
         ];
         let mut map = Map {
             shared: shared.clone(),
@@ -190,7 +189,6 @@ impl Screen for Map {
             closed: HashMap::new(),
             history: History::default(),
             listing: false,
-            found_out: known::Known::default(),
             status: Rc::default(),
             timer: Timer::default(),
             lens: Rc::default(),
@@ -240,10 +238,11 @@ impl Screen for Map {
         });
         if visible {
             self.ask_status(cx);
-            self.found_out.open(cx);
-        } else {
-            self.found_out.close();
         }
+        self.shared.pilots.update(cx, |known, cx| match visible {
+            true => known.open(Viewer::Map, cx),
+            false => known.close(Viewer::Map),
+        });
     }
 
     fn request(&mut self, request: &UiRequest, cx: &mut Context<Self>) {
@@ -618,15 +617,24 @@ impl Map {
     }
 
     /// What the intel's rows are drawn from.
-    fn look<'a>(&'a self, t: &'a Tokens, keys: bool) -> popup::Look<'a> {
-        popup::Look {
-            t,
-            now: now(),
-            data: self.data,
-            known: &self.found_out,
-            settings: &self.settings,
-            keys,
-        }
+    fn with_look<R>(
+        &self,
+        t: &Tokens,
+        keys: bool,
+        cx: &mut gpui::App,
+        draw: impl FnOnce(&popup::Look, &mut gpui::App) -> R,
+    ) -> R {
+        self.shared.pilots.clone().update(cx, |known, cx| {
+            let look = popup::Look {
+                t,
+                now: now(),
+                data: self.data,
+                known,
+                settings: &self.settings,
+                keys,
+            };
+            draw(&look, cx)
+        })
     }
 
     /// Switch a part of the popups on or off.
