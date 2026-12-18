@@ -1,0 +1,1273 @@
+//! Which rules something new sets off, and what to show for it. No clock,
+//! thread or window here: it's told the time, and says what to do.
+//!
+//! One thing sets off one alert, whatever the rules it matches, and a
+//! rule rests after one until its pause is over: for what happens in the
+//! game, each character on its own.
+//!
+//! What happened before Dopamisk started, or too long ago, is no news.
+
+use super::game_log::{Event, Happened};
+use super::rules::{
+    AlertSettings, Chat, Game, Happening, Intel, Near, Reported, Rule, Sound, When,
+};
+use crate::eve_data;
+use crate::intel::chat_log::{Message, EVE_SYSTEM};
+use crate::intel::follow::Heard;
+use crate::intel::kills::Kill;
+use crate::intel::state::Found;
+use std::collections::{HashSet, VecDeque};
+
+/// How old news may be, in seconds: the pilots of a message are looked up
+/// first, and the computer's clock may not be EVE's.
+const FRESH: i64 = 120;
+/// The same for a kill, which zKillboard has a minute or two later.
+const FRESH_KILL: i64 = 300;
+/// The same words by the same player within so many seconds are the same
+/// report, also in another channel.
+const SAME_REPORT: i64 = 30;
+/// A kill this much before an alert in its system is what the alert was
+/// about.
+const SAME_FIGHT: i64 = 60;
+/// Notifications that may come at once, and how long until one more may.
+const BURST: u32 = 5;
+const REFILL: i64 = 3;
+/// The same sound isn't played twice within so many seconds.
+const SOUND_GAP: i64 = 2;
+/// The longest text shown, in characters.
+const LONGEST: usize = 240;
+
+/// What to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Alert {
+    pub title: String,
+    /// Each on a line of its own, the last of them maybe from a stranger.
+    pub lines: Vec<String>,
+    pub popup: bool,
+    pub desktop: bool,
+    pub sound: Option<Sound>,
+}
+
+/// When a rule last alerted, and about what.
+#[derive(Debug, Clone)]
+struct Rest {
+    rule: Rule,
+    /// Of my characters, for what happens in the game.
+    character: Option<String>,
+    at: i64,
+    system: Option<usize>,
+}
+
+/// A character in combat, whose end a rule waits for.
+#[derive(Debug, Clone)]
+struct Fight {
+    rule: Rule,
+    character: String,
+    last: i64,
+    opponent: String,
+}
+
+/// Who my characters are and who they fly for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Mine {
+    pub names: HashSet<String>,
+    /// Their alliances, and corporations out of one.
+    pub sides: HashSet<u64>,
+}
+
+#[derive(Debug)]
+pub struct Engine {
+    /// Nothing from before counts.
+    started: i64,
+    rules: Vec<Rule>,
+    pub mine: Mine,
+    /// Where my characters in the game are.
+    pub positions: Vec<(String, usize)>,
+    rests: Vec<Rest>,
+    fights: Vec<Fight>,
+    /// The last messages, which may be repeated, or read again: their
+    /// time, author and text.
+    said: VecDeque<(i64, String, String)>,
+    /// The last kills, by time and number.
+    kills: VecDeque<(i64, u64)>,
+    /// What the last messages set off, by time and what was said: the same
+    /// one is heard as intel and as chat.
+    told: VecDeque<(i64, String, Alert)>,
+    tokens: u32,
+    refilled: i64,
+    sounded: Option<(i64, Sound)>,
+}
+
+impl Engine {
+    pub fn new(now: i64) -> Self {
+        Engine {
+            started: now,
+            rules: Vec::new(),
+            mine: Mine::default(),
+            positions: Vec::new(),
+            rests: Vec::new(),
+            fights: Vec::new(),
+            said: VecDeque::new(),
+            kills: VecDeque::new(),
+            told: VecDeque::new(),
+            tokens: BURST,
+            refilled: now,
+            sounded: None,
+        }
+    }
+
+    /// The rules that count from now on. One that was changed starts
+    /// over.
+    pub fn set_rules(&mut self, settings: &AlertSettings) {
+        self.rules = Vec::new();
+        for rule in settings.active() {
+            // Twice the same is once.
+            if rule.when.problem().is_none() && !self.rules.contains(rule) {
+                self.rules.push(rule.clone());
+            }
+        }
+        let rules = &self.rules;
+        self.rests.retain(|r| rules.contains(&r.rule));
+        self.fights.retain(|f| rules.contains(&f.rule));
+    }
+
+    fn is_news(&self, time: i64, now: i64, fresh: i64) -> bool {
+        time >= self.started && now - time <= fresh
+    }
+
+    /// Something was said in an intel channel.
+    pub fn heard(&mut self, heard: &Heard, now: i64) -> Option<Alert> {
+        let report = &heard.report;
+        if !self.is_news(report.time, now, FRESH) || report.author == EVE_SYSTEM {
+            return None;
+        }
+        let words: Vec<&str> = report.tokens.iter().map(|t| t.text.as_str()).collect();
+        let text = words.join(" ");
+        if self.repeated(report.time, &report.author, &text) {
+            return None;
+        }
+        // A question says nothing of what's there.
+        if !heard.sense.questions.is_empty() {
+            return None;
+        }
+        let mut found = heard.sense.found.clone();
+        if heard.sense.clear {
+            found.retain(|f| !f.clearable());
+        }
+        found.retain(|f| !matches!(f, Found::Pilot { name, .. } if self.mine.names.contains(name)));
+        // Where they are now, or any system named with it.
+        let systems = match heard.sense.moved_to {
+            Some(to) => vec![to],
+            None if heard.sense.systems.is_empty() => heard.system.into_iter().collect(),
+            None => heard.sense.systems.clone(),
+        };
+        let said = format!("{}: {text}", report.author);
+        let alert = self.intel(&found, &systems, None, said.clone(), now)?;
+        self.once(report.time, &said, alert)
+    }
+
+    /// Whether the same was said a moment ago, or this is read again.
+    fn repeated(&mut self, time: i64, author: &str, text: &str) -> bool {
+        let old = |(at, ..): &mut (i64, String, String)| time - *at > FRESH + SAME_REPORT;
+        while self.said.pop_front_if(old).is_some() {}
+        let same = |(at, a, t): &(i64, String, String)| {
+            (time - at).abs() <= SAME_REPORT && a == author && t == text
+        };
+        let repeated = self.said.iter().any(same);
+        self.said.push_back((time, author.into(), text.into()));
+        repeated
+    }
+
+    /// `alert`, about a message, without what another alert about it did.
+    fn once(&mut self, time: i64, said: &str, mut alert: Alert) -> Option<Alert> {
+        // Intel is put together from its words again.
+        let said: String = said.chars().filter(|c| c.is_alphanumeric()).collect();
+        let old = |(at, ..): &mut (i64, String, Alert)| time - *at > FRESH;
+        while self.told.pop_front_if(old).is_some() {}
+        for (_, _, told) in (self.told.iter()).filter(|(t, s, _)| *t == time && *s == said) {
+            // Either kind of notification says it.
+            if told.popup || told.desktop {
+                (alert.popup, alert.desktop) = (false, false);
+            }
+            if told.sound.is_some() {
+                alert.sound = None;
+            }
+        }
+        self.told.push_back((time, said, alert.clone()));
+        alert.does_something().then_some(alert)
+    }
+
+    /// Somebody was killed.
+    pub fn killed(&mut self, kill: &Kill, now: i64) -> Option<Alert> {
+        if !self.is_news(kill.time, now, FRESH_KILL) {
+            return None;
+        }
+        let old = |(at, _): &mut (i64, u64)| now - *at > FRESH_KILL;
+        while self.kills.pop_front_if(old).is_some() {}
+        if self.kills.contains(&(kill.time, kill.id)) {
+            return None;
+        }
+        self.kills.push_back((kill.time, kill.id));
+        // Not by us.
+        let ours = |p: &crate::intel::kills::Pilot| {
+            self.mine.names.contains(&p.name)
+                || p.side.is_some_and(|s| self.mine.sides.contains(&s))
+        };
+        if kill.attackers.iter().any(ours) {
+            return None;
+        }
+        let pilots = kill.attackers.iter().map(|p| Found::Pilot {
+            id: p.id,
+            name: p.name.clone(),
+        });
+        let ships = (kill.ships.iter()).map(|&(ship, count)| Found::Ship { ship, count });
+        let found: Vec<Found> = pilots.chain(ships).collect();
+        let lost = eve_data::types().get(kill.lost).map(|t| t.name.as_str());
+        let lost = lost.unwrap_or("Ship");
+        let said = match &kill.victim {
+            Some(victim) => format!("{lost} of {} destroyed", victim.name),
+            None => format!("{lost} destroyed"),
+        };
+        self.intel(&found, &[kill.system], Some(kill.time), said, now)
+    }
+
+    /// `killed`: when, for a kill.
+    fn intel(
+        &mut self,
+        found: &[Found],
+        systems: &[usize],
+        killed: Option<i64>,
+        said: String,
+        now: i64,
+    ) -> Option<Alert> {
+        if found.is_empty() || systems.is_empty() || !self.has_room(now) {
+            return None;
+        }
+        let mut hits: Vec<Hit> = Vec::new();
+        for rule in &self.rules {
+            let When::Intel(intel) = &rule.when else {
+                continue;
+            };
+            if killed.is_some() && !intel.kills {
+                continue;
+            }
+            let Some(title) = intel.what(found) else {
+                continue;
+            };
+            let places = systems.iter().filter_map(|&system| {
+                let (jumps, from) = intel.place(system, &self.positions)?;
+                Some((system, jumps, from))
+            });
+            let Some((system, jumps, from)) = places.min_by_key(|p| p.1) else {
+                continue;
+            };
+            let resting = self.rests.iter().any(|r| {
+                let paused = now - r.at < i64::from(rule.repeat_secs);
+                let same_fight =
+                    killed.is_some_and(|time| r.system == Some(system) && time - r.at < SAME_FIGHT);
+                r.rule == *rule && (paused || same_fight)
+            });
+            if !resting {
+                hits.push(Hit {
+                    rule: rule.clone(),
+                    title,
+                    system,
+                    jumps,
+                    from,
+                });
+            }
+        }
+        // The nearest tells it best.
+        hits.sort_by_key(|h| h.jumps);
+        for hit in &hits {
+            self.rest(Rest {
+                rule: hit.rule.clone(),
+                character: None,
+                at: now,
+                system: Some(hit.system),
+            });
+        }
+        let first = hits.first()?;
+        let system = &eve_data::universe().systems[first.system].name;
+        let title = format!("{} in {system}", first.title);
+        let mut lines = Vec::new();
+        lines.extend(first.from.clone());
+        lines.push(said);
+        let rules: Vec<&Rule> = hits.iter().map(|h| &h.rule).collect();
+        self.alert(&rules, title, lines, now)
+    }
+
+    /// Something was said in any channel.
+    pub fn said(&mut self, message: &Message, now: i64) -> Option<Alert> {
+        if !self.is_news(message.time, now, FRESH) || !self.has_room(now) {
+            return None;
+        }
+        let mine = self.mine.names.contains(&message.author);
+        let rules: Vec<Rule> = (self.rules.iter())
+            .filter(|r| matches!(&r.when, When::Chat(chat) if chat.matches(message, mine)))
+            .filter(|r| !self.rests(r, None, now))
+            .cloned()
+            .collect();
+        for rule in &rules {
+            self.rest(Rest {
+                rule: rule.clone(),
+                character: None,
+                at: now,
+                system: None,
+            });
+        }
+        let title = format!("{} in {}", message.author, message.channel);
+        let rules: Vec<&Rule> = rules.iter().collect();
+        let alert = self.alert(&rules, title, vec![message.text.clone()], now)?;
+        let said = format!("{}: {}", message.author, message.text);
+        self.once(message.time, &said, alert)
+    }
+
+    /// Something happened to one of my characters.
+    pub fn happened(&mut self, happened: &Happened, now: i64) -> Option<Alert> {
+        if !self.is_news(happened.time, now, FRESH) {
+            return None;
+        }
+        let character = &happened.character;
+        if let Some(opponent) = happened.event.opponent() {
+            self.fight(character, opponent, now);
+        }
+        if !self.has_room(now) {
+            return None;
+        }
+        let rules: Vec<Rule> = (self.rules.iter())
+            .filter(|r| matches!(&r.when, When::Game(game) if game.matches(&happened.event)))
+            .filter(|r| !self.rests(r, Some(character), now))
+            .cloned()
+            .collect();
+        for rule in &rules {
+            self.rest(Rest {
+                rule: rule.clone(),
+                character: Some(character.clone()),
+                at: now,
+                system: None,
+            });
+        }
+        let (title, line) = happened.event.words(character);
+        let rules: Vec<&Rule> = rules.iter().collect();
+        self.alert(&rules, title, vec![line], now)
+    }
+
+    /// A character fights: the rules that wait for the end of it.
+    fn fight(&mut self, character: &str, opponent: &str, now: i64) {
+        for rule in &self.rules {
+            let When::Game(game) = &rule.when else {
+                continue;
+            };
+            if !game.of.contains(&Happening::CombatOver) || !game.chooses(opponent) {
+                continue;
+            }
+            let same = |f: &&mut Fight| f.rule == *rule && f.character == character;
+            match self.fights.iter_mut().find(same) {
+                Some(fight) => {
+                    fight.last = now;
+                    fight.opponent = opponent.into();
+                }
+                None => self.fights.push(Fight {
+                    rule: rule.clone(),
+                    character: character.into(),
+                    last: now,
+                    opponent: opponent.into(),
+                }),
+            }
+        }
+    }
+
+    /// Whether a fight's end is waited for: then call [`Engine::tick`]
+    /// every second or so.
+    pub fn is_waiting(&self) -> bool {
+        !self.fights.is_empty()
+    }
+
+    /// The fights that are over.
+    pub fn tick(&mut self, now: i64) -> Vec<Alert> {
+        if !self.has_room(now) {
+            return Vec::new();
+        }
+        let over = |f: &mut Fight| match &f.rule.when {
+            When::Game(game) => now - f.last >= i64::from(game.over_secs),
+            _ => true,
+        };
+        let over: Vec<Fight> = self.fights.extract_if(.., over).collect();
+        let mut alerts = Vec::new();
+        for (i, fight) in over.iter().enumerate() {
+            let same = |f: &&Fight| f.character == fight.character;
+            if over[..i].iter().any(|f| same(&f)) {
+                continue;
+            }
+            let rules: Vec<&Rule> = over.iter().filter(same).map(|f| &f.rule).collect();
+            let title = format!("{} is out of combat", fight.character);
+            let line = format!("Last with {}", fight.opponent);
+            alerts.extend(self.alert(&rules, title, vec![line], now));
+        }
+        alerts
+    }
+
+    fn rests(&self, rule: &Rule, character: Option<&String>, now: i64) -> bool {
+        self.rests.iter().any(|r| {
+            r.rule == *rule
+                && r.character.as_ref() == character
+                && now - r.at < i64::from(rule.repeat_secs)
+        })
+    }
+
+    /// Only the last of a rule counts, per character.
+    fn rest(&mut self, rest: Rest) {
+        self.rests
+            .retain(|r| r.rule != rest.rule || r.character != rest.character);
+        self.rests.push(rest);
+    }
+
+    /// Whether another alert wouldn't be too much at once. What doesn't
+    /// get one is as if it hadn't happened: the rules don't rest.
+    fn has_room(&mut self, now: i64) -> bool {
+        let more = (now - self.refilled).max(0) / REFILL;
+        if more > 0 {
+            self.refilled = now;
+            self.tokens = BURST.min(self.tokens + u32::try_from(more).unwrap_or(BURST));
+        }
+        self.tokens > 0
+    }
+
+    /// One alert that does what all of `rules` say, with the first's
+    /// sound.
+    fn alert(
+        &mut self,
+        rules: &[&Rule],
+        title: String,
+        lines: Vec<String>,
+        now: i64,
+    ) -> Option<Alert> {
+        let mut alert = Alert {
+            title: shortened(&title),
+            lines: lines.iter().map(|l| shortened(l)).collect(),
+            popup: rules.iter().any(|r| r.popup),
+            desktop: rules.iter().any(|r| r.desktop),
+            sound: rules.iter().find_map(|r| r.sound.clone()),
+        };
+        let played = |(at, sound): &(i64, Sound)| {
+            now - at < SOUND_GAP && alert.sound.as_ref() == Some(sound)
+        };
+        if self.sounded.as_ref().is_some_and(played) {
+            alert.sound = None;
+        }
+        if !alert.does_something() {
+            return None;
+        }
+        self.tokens = self.tokens.saturating_sub(1);
+        if let Some(sound) = &alert.sound {
+            self.sounded = Some((now, sound.clone()));
+        }
+        Some(alert)
+    }
+}
+
+impl Alert {
+    fn does_something(&self) -> bool {
+        self.popup || self.desktop || self.sound.is_some()
+    }
+}
+
+/// A rule set off by intel.
+struct Hit {
+    rule: Rule,
+    title: String,
+    system: usize,
+    jumps: u32,
+    /// "2 jumps from Ana Prime".
+    from: Option<String>,
+}
+
+/// On one line, not too long, without characters that don't show.
+fn shortened(text: &str) -> String {
+    let shows = |c: char| {
+        // Those that turn the text around, or take no room.
+        let hidden = matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+        !c.is_control() && !hidden
+    };
+    let clean: String = text
+        .chars()
+        .filter(|&c| c.is_whitespace() || shows(c))
+        .collect();
+    let words: Vec<&str> = clean.split_whitespace().collect();
+    let clean = words.join(" ");
+    match clean.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{}…", clean[..end].trim_end()),
+        None => clean,
+    }
+}
+
+impl Intel {
+    /// What of `found` it's about, for a title. None if nothing is.
+    fn what(&self, found: &[Found]) -> Option<String> {
+        let types = eve_data::types();
+        let chosen = found.iter().find_map(|f| match f {
+            Found::Pilot { name, .. } => {
+                let same = |p: &String| p.eq_ignore_ascii_case(name);
+                self.pilots.iter().any(same).then(|| name.clone())
+            }
+            _ => None,
+        });
+        let class = || {
+            found.iter().find_map(|f| match f {
+                Found::Ship { ship, count } => {
+                    let group = &types.group_of(*ship)?.name;
+                    let chosen = self
+                        .ship_classes
+                        .iter()
+                        .any(|c| c.eq_ignore_ascii_case(group));
+                    chosen.then(|| ships(*ship, *count))?
+                }
+                _ => None,
+            })
+        };
+        let any = |of: Reported| self.of.contains(&of);
+        let has = |f: fn(&Found) -> bool| found.iter().any(f);
+        let pilots = || {
+            let named = found.iter().filter(|f| matches!(f, Found::Pilot { .. }));
+            let others: u32 = (found.iter())
+                .map(|f| match f {
+                    Found::Others(n) => *n,
+                    _ => 0,
+                })
+                .sum();
+            let count = u32::try_from(named.count()).unwrap_or(u32::MAX);
+            match count.saturating_add(others) {
+                0 if has(|f| matches!(f, Found::Spike)) => Some("Spike".to_string()),
+                0 => None,
+                1 => Some("Hostile".into()),
+                n => Some(format!("{n} hostiles")),
+            }
+        };
+        let ship = || {
+            found.iter().find_map(|f| match f {
+                Found::Ship { ship, count } => ships(*ship, *count),
+                _ => None,
+            })
+        };
+        let keyword = |of: Reported, f: fn(&Found) -> bool, says: &str| {
+            (any(of) && has(f)).then(|| says.to_string())
+        };
+        chosen
+            .or_else(class)
+            .or_else(|| {
+                keyword(
+                    Reported::GateCamp,
+                    |f| matches!(f, Found::GateCamp),
+                    "Gate camp",
+                )
+            })
+            .or_else(|| any(Reported::Pilots).then(pilots)?)
+            .or_else(|| any(Reported::Ships).then(ship)?)
+            .or_else(|| {
+                keyword(
+                    Reported::Bubbles,
+                    |f| matches!(f, Found::Bubbles),
+                    "Bubbles",
+                )
+            })
+            .or_else(|| {
+                keyword(
+                    Reported::Wormhole,
+                    |f| matches!(f, Found::Wormhole),
+                    "Wormhole",
+                )
+            })
+            .or_else(|| keyword(Reported::Ess, |f| matches!(f, Found::Ess), "ESS"))
+            .or_else(|| {
+                keyword(
+                    Reported::Skyhook,
+                    |f| matches!(f, Found::Skyhook),
+                    "Skyhook",
+                )
+            })
+    }
+
+    /// How far `system` is, if it's near enough, and from where.
+    fn place(&self, system: usize, positions: &[(String, usize)]) -> Option<(u32, Option<String>)> {
+        let universe = eve_data::universe();
+        let jumps = universe.jumps([system], self.to);
+        let from = |name: &str, jumps: u32| match jumps {
+            0 => format!("In {name}'s system"),
+            1 => format!("1 jump from {name}"),
+            n => format!("{n} jumps from {name}"),
+        };
+        match &self.near {
+            Near::System(name) => {
+                let there = universe.find(name)?;
+                let jumps = *jumps.get(&there)?;
+                let name = &universe.systems[there].name;
+                let words = (jumps > 0).then(|| from(name, jumps));
+                (jumps >= self.from).then_some((jumps, words))
+            }
+            near => {
+                let chosen = |name: &str| match near {
+                    Near::Character(chosen) => chosen.eq_ignore_ascii_case(name),
+                    _ => true,
+                };
+                (positions.iter())
+                    .filter(|(name, _)| chosen(name))
+                    .filter_map(|(name, at)| Some((*jumps.get(at)?, name)))
+                    .filter(|(jumps, _)| *jumps >= self.from)
+                    .min()
+                    .map(|(jumps, name)| (jumps, Some(from(name, jumps))))
+            }
+        }
+    }
+}
+
+/// "3 × Sabre".
+fn ships(ship: u32, count: u32) -> Option<String> {
+    let name = &eve_data::types().get(ship)?.name;
+    Some(match count {
+        0 | 1 => name.clone(),
+        n => format!("{n} × {name}"),
+    })
+}
+
+impl Chat {
+    fn matches(&self, message: &Message, mine: bool) -> bool {
+        let sender = match &self.sender {
+            Some(sender) => sender.eq_ignore_ascii_case(&message.author),
+            None => !mine && message.author != EVE_SYSTEM,
+        };
+        let channel = |c: &String| c.eq_ignore_ascii_case(&message.channel);
+        sender
+            && self.channel.as_ref().is_none_or(channel)
+            && (self.text.is_empty() || {
+                let said = message.text.to_lowercase();
+                self.text.iter().any(|t| said.contains(&t.to_lowercase()))
+            })
+    }
+}
+
+impl Game {
+    /// Whether the rule is about a fight with them.
+    fn chooses(&self, opponent: &str) -> bool {
+        let has = |name: &String| opponent.to_lowercase().contains(&name.to_lowercase());
+        self.name.as_ref().is_none_or(has)
+    }
+
+    fn matches(&self, event: &Event) -> bool {
+        let any = |of: &[Happening]| of.iter().any(|h| self.of.contains(h));
+        match event {
+            // Being held is being attacked, too.
+            Event::ScrambledBy(who) => {
+                any(&[
+                    Happening::Scrambled,
+                    Happening::Attacked,
+                    Happening::InCombat,
+                ]) && self.chooses(who)
+            }
+            Event::AttackedBy(who) => {
+                any(&[Happening::Attacked, Happening::InCombat]) && self.chooses(who)
+            }
+            Event::Attacking(whom) => any(&[Happening::InCombat]) && self.chooses(whom),
+            Event::DecloakedBy(what) => {
+                let what = what.to_lowercase();
+                any(&[Happening::Decloaked])
+                    && !(self.decloaked_not_by.iter()).any(|w| what.contains(&w.to_lowercase()))
+            }
+            Event::OutOfCharges(_) => any(&[Happening::OutOfCharges]),
+            Event::AsteroidDepleted(_) => any(&[Happening::AsteroidDepleted]),
+            Event::InvitedBy(_) => any(&[Happening::Invited]),
+        }
+    }
+}
+
+impl Event {
+    fn opponent(&self) -> Option<&str> {
+        match self {
+            Event::AttackedBy(who) | Event::Attacking(who) | Event::ScrambledBy(who) => Some(who),
+            _ => None,
+        }
+    }
+
+    /// The title and the line under it.
+    fn words(&self, character: &str) -> (String, String) {
+        match self {
+            Event::AttackedBy(who) => (format!("{character} is attacked"), format!("By {who}")),
+            Event::Attacking(whom) => (format!("{character} is in combat"), format!("With {whom}")),
+            Event::ScrambledBy(who) => (
+                format!("{character} is warp scrambled"),
+                format!("By {who}"),
+            ),
+            Event::DecloakedBy(what) => (
+                format!("{character} is decloaked"),
+                format!("Too near to {what}"),
+            ),
+            Event::OutOfCharges(module) => (
+                format!("{character} is out of charges"),
+                format!("{module} needs to be loaded"),
+            ),
+            Event::AsteroidDepleted(module) => (
+                format!("{character} depleted an asteroid"),
+                format!("{module} stopped"),
+            ),
+            Event::InvitedBy(who) => (
+                format!("{character} is invited to a conversation"),
+                format!("By {who}"),
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::rules::BuiltIn;
+    use super::*;
+    use crate::eve_api::{Activity, Pilot};
+    use crate::eve_data::{types, universe};
+    use crate::intel::kills;
+    use crate::intel::read;
+    use crate::intel::state::{Report, State};
+
+    /// When Dopamisk started.
+    const START: i64 = 1000;
+
+    fn at(system: &str) -> usize {
+        universe().find(system).unwrap()
+    }
+
+    /// A system `jumps` gates from `from`.
+    fn away(from: &str, jumps: u32) -> String {
+        let all = universe().jumps([at(from)], jumps);
+        let system = all.iter().filter(|(_, &j)| j == jumps).map(|(&i, _)| i);
+        universe().systems[system.min().unwrap()].name.clone()
+    }
+
+    fn rule(when: When) -> Rule {
+        Rule::new(when, BuiltIn::Chime)
+    }
+
+    fn near(near: Near, from: u32, to: u32) -> Intel {
+        Intel {
+            of: vec![Reported::Pilots],
+            near,
+            from,
+            to,
+            ..Default::default()
+        }
+    }
+
+    fn system(name: &str) -> Near {
+        Near::System(name.into())
+    }
+
+    /// An engine, and the intel channel it hears.
+    struct Game {
+        engine: Engine,
+        state: State,
+        reports: Vec<Report>,
+    }
+
+    fn game(rules: Vec<Rule>) -> Game {
+        let mut engine = Engine::new(START);
+        engine.set_rules(&AlertSettings {
+            rules,
+            ..Default::default()
+        });
+        engine.mine.names = ["Mia".to_string(), "Max".to_string()].into();
+        Game {
+            engine,
+            state: State::default(),
+            reports: Vec::new(),
+        }
+    }
+
+    fn intel(intel: Intel) -> Game {
+        game(vec![rule(When::Intel(intel))])
+    }
+
+    impl Game {
+        fn hear(&mut self, time: i64, author: &str, text: &str) -> Heard {
+            let pilots = ["Ana", "Bob", "Cyd", "Mia"];
+            let names = pilots.iter().enumerate().map(|(i, name)| {
+                let pilot = Pilot {
+                    id: i as u64,
+                    name: name.to_string(),
+                    activity: Activity::Active,
+                };
+                (name.to_string(), Some(pilot))
+            });
+            let tokens = read::read(text, &[], &names.collect());
+            let report = Report::new(time, "intel".into(), author.into(), tokens);
+            let (sense, system) = self.state.report(&report, &self.reports);
+            self.reports.push(report.clone());
+            Heard {
+                report,
+                sense,
+                system,
+            }
+        }
+
+        fn say(&mut self, time: i64, author: &str, text: &str) -> Option<Alert> {
+            let heard = self.hear(time, author, text);
+            self.engine.heard(&heard, time)
+        }
+
+        fn title(&mut self, time: i64, author: &str, text: &str) -> Option<String> {
+            self.say(time, author, text).map(|a| a.title)
+        }
+    }
+
+    fn message(time: i64, channel: &str, author: &str, text: &str) -> Message {
+        Message {
+            time,
+            channel: channel.into(),
+            author: author.into(),
+            text: text.into(),
+            listener: "Mia".into(),
+        }
+    }
+
+    #[test]
+    fn near_a_system() {
+        let mut game = intel(near(system("N2IS-B"), 0, 2));
+        let alert = game.say(1001, "Scout", "N2IS-B  Ana").unwrap();
+        assert_eq!(alert.title, "Hostile in N2IS-B");
+        assert_eq!(alert.lines, ["Scout: N2IS-B Ana"]);
+        assert!(alert.popup && !alert.desktop);
+        assert_eq!(alert.sound, Some(Sound::BuiltIn(BuiltIn::Chime)));
+        for (from, to, jumps, alerts) in [
+            (0, 2, 2, true),
+            (0, 2, 3, false),
+            (0, 0, 0, true),
+            (0, 0, 1, false),
+            (2, 3, 1, false),
+            (2, 3, 2, true),
+            (2, 3, 3, true),
+            (2, 3, 4, false),
+        ] {
+            let mut game = intel(near(system("N2IS-B"), from, to));
+            let said = format!("{}  Ana", away("N2IS-B", jumps));
+            let alert = game.say(1001, "Scout", &said);
+            assert_eq!(alert.is_some(), alerts, "{from} to {to}, {jumps} away");
+        }
+    }
+
+    #[test]
+    fn near_my_characters() {
+        let far = away("N2IS-B", 4);
+        let place = |game: &mut Game| {
+            game.engine.positions = vec![("Mia".into(), at(&far)), ("Max".into(), at("N2IS-B"))];
+        };
+        let mut any = intel(near(Near::AnyCharacter, 0, 5));
+        assert_eq!(any.say(1001, "Scout", "N2IS-B  Ana"), None, "nobody's in");
+        place(&mut any);
+        let alert = any.say(1002, "Scout", "N2IS-B  Bob").unwrap();
+        assert_eq!(alert.lines[0], "In Max's system", "the nearest");
+        // At least 1 jump: of the other one, then.
+        let mut any = intel(near(Near::AnyCharacter, 1, 5));
+        place(&mut any);
+        let alert = any.say(1001, "Scout", "N2IS-B  Ana").unwrap();
+        assert_eq!(alert.lines[0], "4 jumps from Mia");
+
+        let mut mia = intel(near(Near::Character("mia".into()), 0, 3));
+        place(&mut mia);
+        assert_eq!(mia.say(1001, "Scout", "N2IS-B  Ana"), None);
+        assert!(mia.say(1002, "Scout", &format!("{far}  Ana")).is_some());
+        let mut gone = intel(near(Near::Character("Ben".into()), 0, 3));
+        place(&mut gone);
+        assert_eq!(gone.say(1001, "Scout", "N2IS-B  Ana"), None);
+    }
+
+    #[test]
+    fn the_nearest_of_several_systems() {
+        let next = away("N2IS-B", 1);
+        let mut game = intel(near(system("N2IS-B"), 0, 2));
+        let title = game.title(1001, "Scout", &format!("{next}  N2IS-B  Ana"));
+        assert_eq!(title.unwrap(), "Hostile in N2IS-B");
+        let mut game = intel(near(system("N2IS-B"), 0, 0));
+        assert_eq!(game.title(1001, "Scout", "Jita  Ana"), None);
+    }
+
+    #[test]
+    fn what_is_reported() {
+        let of = |of: &[Reported]| Intel {
+            of: of.to_vec(),
+            ..near(system("N2IS-B"), 0, 0)
+        };
+        let named = Intel {
+            pilots: vec!["bob".into()],
+            ..of(&[])
+        };
+        let class = Intel {
+            ship_classes: vec!["Interdictor".into()],
+            ..of(&[])
+        };
+        use Reported::*;
+        for (intel_rule, said, title) in [
+            (
+                of(&[Pilots]),
+                "N2IS-B  Ana  Bob",
+                Some("2 hostiles in N2IS-B"),
+            ),
+            (
+                of(&[Pilots]),
+                "N2IS-B  Ana +3",
+                Some("4 hostiles in N2IS-B"),
+            ),
+            (of(&[Pilots]), "N2IS-B  Mia", None),
+            (of(&[Pilots]), "N2IS-B  sabre", None),
+            (of(&[Ships]), "N2IS-B  sabre", Some("Sabre in N2IS-B")),
+            (of(&[Ships]), "N2IS-B  Ana", None),
+            (
+                of(&[GateCamp]),
+                "N2IS-B  gate camp",
+                Some("Gate camp in N2IS-B"),
+            ),
+            (of(&[Bubbles]), "N2IS-B  bubble", Some("Bubbles in N2IS-B")),
+            (of(&[Ess]), "N2IS-B  ess", Some("ESS in N2IS-B")),
+            (of(&[Skyhook]), "N2IS-B  skyhook", Some("Skyhook in N2IS-B")),
+            (of(&[Wormhole]), "N2IS-B  wh", Some("Wormhole in N2IS-B")),
+            (of(&[Wormhole]), "N2IS-B  Ana", None),
+            (named.clone(), "N2IS-B  Ana  Bob", Some("Bob in N2IS-B")),
+            (named, "N2IS-B  Ana", None),
+            (class.clone(), "N2IS-B  sabre", Some("Sabre in N2IS-B")),
+            (class, "N2IS-B  loki", None),
+        ] {
+            let title_is = intel(intel_rule).title(1001, "Scout", said);
+            assert_eq!(title_is.as_deref(), title, "{said}");
+        }
+    }
+
+    #[test]
+    fn clear_and_questions_are_no_alarm() {
+        for said in ["N2IS-B  clear", "N2IS-B  clr", "N2IS-B  status?", "N2IS-B"] {
+            let mut game = intel(near(system("N2IS-B"), 0, 0));
+            assert_eq!(game.title(1001, "Scout", said), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn an_answer_has_its_system() {
+        let mut game = intel(near(system("N2IS-B"), 0, 0));
+        assert_eq!(game.title(1001, "Asker", "N2IS-B  status?"), None);
+        assert!(game.title(1005, "Scout", "Ana").is_some());
+    }
+
+    #[test]
+    fn a_repeated_report_alerts_once() {
+        let mut game = intel(near(system("N2IS-B"), 0, 0));
+        assert!(game.say(1001, "Scout", "N2IS-B  Ana").is_some());
+        assert_eq!(game.say(1030, "Other", "N2IS-B  Bob"), None, "its pause");
+        assert!(game.say(1061, "Other", "N2IS-B  Ana  Bob").is_some());
+
+        // Without a pause, only the very same message is left out.
+        let mut each = rule(When::Intel(near(system("N2IS-B"), 0, 0)));
+        each.repeat_secs = 0;
+        let mut game = self::game(vec![each]);
+        assert!(game.say(1001, "Scout", "N2IS-B  Ana").is_some());
+        assert_eq!(game.say(1002, "Scout", "N2IS-B  Ana"), None);
+        assert!(game.say(1005, "Scout", "N2IS-B  Bob").is_some());
+        assert!(game.say(1040, "Scout", "N2IS-B  Ana").is_some());
+    }
+
+    #[test]
+    fn what_is_read_again_is_no_news() {
+        let mut each = rule(When::Intel(near(system("N2IS-B"), 0, 0)));
+        each.repeat_secs = 0;
+        let mut game = game(vec![each]);
+        let heard = game.hear(1001, "Scout", "N2IS-B  Ana");
+        assert!(game.engine.heard(&heard, 1002).is_some());
+        let later = game.hear(1060, "Scout", "N2IS-B  Bob");
+        assert!(game.engine.heard(&later, 1061).is_some());
+        assert_eq!(game.engine.heard(&heard, 1070), None);
+        assert_eq!(game.engine.heard(&later, 1070), None);
+    }
+
+    #[test]
+    fn nothing_from_before() {
+        let mut game = intel(near(system("N2IS-B"), 0, 0));
+        assert_eq!(game.say(START - 1, "Scout", "N2IS-B  Ana"), None);
+        let late = game.hear(1001, "Scout", "N2IS-B  Bob");
+        assert_eq!(game.engine.heard(&late, 1001 + FRESH + 1), None);
+        let chat = When::Chat(Chat {
+            channel: Some("Corp".into()),
+            ..Default::default()
+        });
+        let mut game = self::game(vec![rule(chat)]);
+        let old = message(START - 1, "Corp", "Ana", "hi");
+        assert_eq!(game.engine.said(&old, START), None);
+    }
+
+    #[test]
+    fn several_rules_make_one_alert() {
+        let wide = rule(When::Intel(near(system("N2IS-B"), 0, 5)));
+        let mut close = rule(When::Intel(near(system("N2IS-B"), 0, 1)));
+        close.popup = false;
+        close.desktop = true;
+        close.sound = Some(Sound::BuiltIn(BuiltIn::Alarm));
+        let mut game = game(vec![wide, close]);
+        let alert = game.say(1001, "Scout", "N2IS-B  Ana").unwrap();
+        assert!(alert.popup && alert.desktop);
+        // Both rest.
+        assert_eq!(game.say(1002, "Scout", "N2IS-B  Bob"), None);
+    }
+
+    #[test]
+    fn a_changed_rule_starts_over_and_one_off_is_quiet() {
+        let mut settings = AlertSettings::default();
+        let one = rule(When::Intel(near(system("N2IS-B"), 0, 0)));
+        settings.rules = vec![one.clone()];
+        let mut game = game(settings.rules.clone());
+        assert!(game.say(1001, "Scout", "N2IS-B  Ana").is_some());
+        settings.volume = 10;
+        game.engine.set_rules(&settings);
+        assert_eq!(game.say(1005, "Scout", "N2IS-B  Bob"), None);
+        settings.rules[0].repeat_secs = 30;
+        game.engine.set_rules(&settings);
+        assert!(game.say(1006, "Scout", "N2IS-B  Cyd").is_some());
+        settings.rules[0].enabled = false;
+        game.engine.set_rules(&settings);
+        assert_eq!(game.say(1100, "Scout", "N2IS-B  Ana"), None);
+    }
+
+    fn kill(id: u64, time: i64, attackers: &[(&str, u64)]) -> Kill {
+        let pilot = |&(name, side): &(&str, u64)| kills::Pilot {
+            id: 0,
+            name: name.into(),
+            side: Some(side),
+        };
+        Kill {
+            id,
+            time,
+            system: at("N2IS-B"),
+            lost: types().ship("Loki").unwrap().id,
+            victim: Some(pilot(&("Cyd", 1))),
+            attackers: attackers.iter().map(pilot).collect(),
+            ships: vec![(types().ship("Sabre").unwrap().id, 1)],
+        }
+    }
+
+    #[test]
+    fn a_kill_is_intel() {
+        let new = || intel(near(system("N2IS-B"), 0, 0));
+        let mut game = new();
+        let dead = kill(7, 1001, &[("Ana", 5), ("Bob", 5)]);
+        let alert = game.engine.killed(&dead, 1100).unwrap();
+        assert_eq!(alert.title, "2 hostiles in N2IS-B");
+        assert_eq!(alert.lines, ["Loki of Cyd destroyed"]);
+        // Read again, or too late.
+        assert_eq!(game.engine.killed(&dead, 1200), None);
+        assert_eq!(new().engine.killed(&dead, 1001 + FRESH_KILL + 1), None);
+        assert_eq!(
+            new().engine.killed(&kill(7, 999, &[("Ana", 5)]), 1001),
+            None
+        );
+        // Reported before it's known: what that alert was about.
+        let mut game = new();
+        assert!(game.say(1010, "Scout", "N2IS-B  Ana").is_some());
+        assert_eq!(game.engine.killed(&dead, 1100), None);
+        // Ours.
+        let mut game = new();
+        game.engine.mine.sides = [5].into();
+        assert_eq!(game.engine.killed(&dead, 1100), None);
+        let mine = kill(8, 1001, &[("Mia", 9)]);
+        assert_eq!(new().engine.killed(&mine, 1100), None);
+        // Not wanted.
+        let mut off = near(system("N2IS-B"), 0, 0);
+        off.kills = false;
+        assert_eq!(intel(off).engine.killed(&dead, 1100), None);
+        // Rats only.
+        let mut rats = kill(9, 1001, &[]);
+        rats.ships.clear();
+        assert_eq!(new().engine.killed(&rats, 1100), None);
+    }
+
+    #[test]
+    fn chat() {
+        let chat = |channel: Option<&str>, sender: Option<&str>, text: &[&str]| {
+            When::Chat(Chat {
+                channel: channel.map(str::to_string),
+                sender: sender.map(str::to_string),
+                text: text.iter().map(|t| t.to_string()).collect(),
+            })
+        };
+        let ping = message(1001, "Corp", "Ana", "Form UP <b>now</b>");
+        for (when, alerts) in [
+            (chat(Some("corp"), None, &[]), true),
+            (chat(Some("Local"), None, &[]), false),
+            (chat(None, Some("ana"), &[]), true),
+            (chat(None, Some("Bob"), &[]), false),
+            (chat(None, None, &["dock", "form up"]), true),
+            (chat(None, None, &["dock"]), false),
+            (chat(Some("Corp"), Some("Ana"), &["dock"]), false),
+        ] {
+            let mut game = game(vec![rule(when.clone())]);
+            let alert = game.engine.said(&ping, 1001);
+            assert_eq!(alert.is_some(), alerts, "{when:?}");
+            if let Some(alert) = alert {
+                assert_eq!(alert.title, "Ana in Corp");
+                assert_eq!(alert.lines, ["Form UP <b>now</b>"]);
+            }
+        }
+        // What I say, and what the game does, only when chosen.
+        for author in ["Mia", EVE_SYSTEM] {
+            let said = message(1001, "Corp", author, "hi");
+            let mut any = game(vec![rule(chat(Some("Corp"), None, &[]))]);
+            assert_eq!(any.engine.said(&said, 1001), None);
+            let mut chosen = game(vec![rule(chat(None, Some(author), &[]))]);
+            assert!(chosen.engine.said(&said, 1001).is_some());
+        }
+    }
+
+    #[test]
+    fn a_message_heard_as_chat_and_as_intel_is_told_once() {
+        let chat = Chat {
+            channel: Some("intel".into()),
+            ..Default::default()
+        };
+        let mut reported = rule(When::Intel(near(system("N2IS-B"), 0, 0)));
+        reported.sound = Some(Sound::BuiltIn(BuiltIn::Alarm));
+        let mut quiet = rule(When::Chat(chat));
+        quiet.sound = None;
+        let mut game = game(vec![reported, quiet]);
+        let said = message(1001, "intel", "Scout", "N2IS-B  Ana");
+        assert!(game.engine.said(&said, 1001).unwrap().popup);
+        let alert = game.say(1001, "Scout", "N2IS-B  Ana").unwrap();
+        assert!(!alert.popup, "it was shown");
+        assert!(alert.sound.is_some(), "but not heard");
+    }
+
+    #[test]
+    fn in_the_game() {
+        let of = |of: &[Happening]| super::Game {
+            of: of.to_vec(),
+            ..Default::default()
+        };
+        let happened = |character: &str, event: Event, time: i64| Happened {
+            time,
+            character: character.into(),
+            event,
+        };
+        let rat = || "Dire Guristas Infiltrator".to_string();
+        let mut chosen = of(&[Happening::Attacked]);
+        chosen.name = Some("dire".into());
+        let mut other = chosen.clone();
+        other.name = Some("Loki".into());
+        let mut cloaked = of(&[Happening::Decloaked]);
+        cloaked.decloaked_not_by = vec!["stargate".into()];
+        use Happening::*;
+        for (rule_is, event, title) in [
+            (
+                of(&[Attacked]),
+                Event::AttackedBy(rat()),
+                Some("Mia is attacked"),
+            ),
+            (of(&[Attacked]), Event::Attacking(rat()), None),
+            (
+                of(&[InCombat]),
+                Event::Attacking(rat()),
+                Some("Mia is in combat"),
+            ),
+            (
+                of(&[Attacked]),
+                Event::ScrambledBy(rat()),
+                Some("Mia is warp scrambled"),
+            ),
+            (of(&[Scrambled]), Event::AttackedBy(rat()), None),
+            (chosen, Event::AttackedBy(rat()), Some("Mia is attacked")),
+            (other, Event::AttackedBy(rat()), None),
+            (
+                cloaked.clone(),
+                Event::DecloakedBy("Wreck".into()),
+                Some("Mia is decloaked"),
+            ),
+            (cloaked, Event::DecloakedBy("Stargate (Jita)".into()), None),
+            (of(&[CombatOver]), Event::AttackedBy(rat()), None),
+            (
+                of(&[OutOfCharges]),
+                Event::OutOfCharges("Burst".into()),
+                Some("Mia is out of charges"),
+            ),
+            (
+                of(&[AsteroidDepleted]),
+                Event::AsteroidDepleted("Miner".into()),
+                Some("Mia depleted an asteroid"),
+            ),
+            (
+                of(&[Invited]),
+                Event::InvitedBy("Ana".into()),
+                Some("Mia is invited to a conversation"),
+            ),
+        ] {
+            let mut game = game(vec![rule(When::Game(rule_is))]);
+            let happened = happened("Mia", event.clone(), 1001);
+            let alert = game.engine.happened(&happened, 1001);
+            assert_eq!(alert.map(|a| a.title).as_deref(), title, "{event:?}");
+        }
+
+        // A hit every few seconds is one alert, but each character's own.
+        let mut game = game(vec![rule(When::Game(of(&[Attacked])))]);
+        let mut hit = |character: &str, time: i64| {
+            let happened = happened(character, Event::AttackedBy(rat()), time);
+            game.engine.happened(&happened, time).is_some()
+        };
+        assert!(hit("Mia", 1001));
+        assert!(!hit("Mia", 1010));
+        assert!(hit("Max", 1010));
+        assert!(hit("Mia", 1061));
+    }
+
+    #[test]
+    fn combat_is_over_once_it_is_quiet() {
+        let over = super::Game {
+            of: vec![Happening::CombatOver],
+            over_secs: 10,
+            ..Default::default()
+        };
+        let mut game = game(vec![rule(When::Game(over))]);
+        for time in [1001, 1009] {
+            let hit = Happened {
+                time,
+                character: "Mia".into(),
+                event: Event::AttackedBy("Guristas Arrogator".into()),
+            };
+            assert_eq!(game.engine.happened(&hit, time), None);
+        }
+        assert!(game.engine.is_waiting());
+        assert!(game.engine.tick(1012).is_empty());
+        let alerts = game.engine.tick(1019);
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].title, "Mia is out of combat");
+        assert_eq!(alerts[0].lines, ["Last with Guristas Arrogator"]);
+        assert!(!game.engine.is_waiting());
+        assert!(game.engine.tick(1030).is_empty());
+    }
+
+    #[test]
+    fn no_storm_on_a_busy_channel() {
+        let mut each = rule(When::Chat(Chat {
+            channel: Some("Local".into()),
+            ..Default::default()
+        }));
+        each.repeat_secs = 0;
+        let mut game = game(vec![each]);
+        let mut say = |i: i64, time: i64| {
+            let said = message(time, "Local", "Ana", &format!("{i}"));
+            game.engine.said(&said, time)
+        };
+        let alerts: Vec<Alert> = (0..50).filter_map(|i| say(i, 1001)).collect();
+        assert_eq!(alerts.len(), BURST as usize);
+        let sounds = alerts.iter().filter(|a| a.sound.is_some()).count();
+        assert_eq!(sounds, 1, "the same one at the same time");
+        assert_eq!((0..9).filter_map(|i| say(i, 1001 + REFILL)).count(), 1);
+        assert!(say(0, 1100).is_some());
+    }
+
+    #[test]
+    fn strangers_text_is_tidied() {
+        assert_eq!(shortened(" a\nb\t c\u{202e}d\0 "), "a b cd");
+        let long = shortened(&"é".repeat(LONGEST + 5));
+        assert_eq!(long.chars().count(), LONGEST + 1);
+        assert!(long.ends_with('…'));
+        assert_eq!(shortened("<b>&amp;"), "<b>&amp;");
+    }
+}
