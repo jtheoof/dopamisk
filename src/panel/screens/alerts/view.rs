@@ -2,8 +2,8 @@
 //! screen's watchers beside them; and what a new rule can start from.
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, Focusable as _, IntoElement, Render,
-    Subscription, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, Focusable as _, IntoElement,
+    Render, Subscription, Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
 
@@ -143,6 +143,12 @@ impl AmountWidgets {
 pub struct AlertsView {
     state: Entity<Alerts>,
     shared: Shared,
+    /// Where the page starts: Tab goes on from there once the button that
+    /// changed it is gone, and not from the window's first.
+    start: FocusHandle,
+    /// What's on the page, to tell when it changes: the form's ID or
+    /// whether it's the examples, and how many alerts there are.
+    page: (Option<usize>, bool, usize),
     /// The form, while it's open.
     editor: Option<Entity<Editor>>,
     amounts: Vec<AmountWidgets>,
@@ -186,6 +192,8 @@ impl AlertsView {
             .map(|amount| AmountWidgets::new(amount, shared, &mut subs, window, cx))
             .into();
         let mut view = AlertsView {
+            page: Self::page(&state, shared, cx),
+            start: cx.focus_handle(),
             state,
             shared: shared.clone(),
             editor: None,
@@ -199,7 +207,20 @@ impl AlertsView {
         view
     }
 
+    fn page(state: &Entity<Alerts>, shared: &Shared, cx: &App) -> (Option<usize>, bool, usize) {
+        let rules = shared.config(cx).alerts.rules.len();
+        match &state.read(cx).page {
+            Page::Edit(draft) => (Some(draft.id), false, 0),
+            Page::New => (None, true, 0),
+            Page::Rules => (None, false, rules),
+        }
+    }
+
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = Self::page(&self.state, &self.shared, cx);
+        if std::mem::replace(&mut self.page, page) != page {
+            self.start.focus(window, cx);
+        }
         let draft = match &self.state.read(cx).page {
             Page::Edit(draft) => Some(draft.id),
             _ => None,
@@ -569,7 +590,8 @@ impl Render for AlertsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(window, cx);
         if let Some(editor) = &self.editor {
-            return div().size_full().child(editor.clone());
+            let start = div().size_full().track_focus(&self.start);
+            return start.child(editor.clone());
         }
         let picking = self.state.read(cx).page == Page::New;
         let alerts = &self.shared.config(cx).alerts;
@@ -625,6 +647,7 @@ impl Render for AlertsView {
             self.rules(window, cx)
         };
         div()
+            .track_focus(&self.start)
             .flex()
             .flex_col()
             .size_full()
