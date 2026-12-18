@@ -13,6 +13,8 @@ pub struct AlertSettings {
     /// The groups switched off, by name.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub groups_off: Vec<String>,
+    /// `[alerts.popup]`.
+    pub popup: PopupSettings,
     /// `[[alerts.rules]]`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<Rule>,
@@ -23,8 +25,80 @@ impl Default for AlertSettings {
         AlertSettings {
             volume: 70,
             groups_off: Vec::new(),
+            popup: PopupSettings::default(),
             rules: Vec::new(),
         }
+    }
+}
+
+/// `[alerts.popup]` table: our own notification, over the game.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PopupSettings {
+    /// The monitor's connector ("DP-1"). Unset, the first from the left.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+    pub spot: Spot,
+    /// How far from the left or right edge, and from the top or bottom
+    /// one, in logical pixels.
+    pub side: u32,
+    pub edge: u32,
+    /// How long it stays.
+    pub secs: u32,
+}
+
+impl Default for PopupSettings {
+    fn default() -> Self {
+        PopupSettings {
+            screen: None,
+            spot: Spot::TopRight,
+            side: 24,
+            edge: 80,
+            secs: 10,
+        }
+    }
+}
+
+/// Where on the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Spot {
+    TopLeft,
+    Top,
+    TopRight,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+impl Spot {
+    pub const ALL: [Spot; 6] = [
+        Spot::TopLeft,
+        Spot::Top,
+        Spot::TopRight,
+        Spot::BottomLeft,
+        Spot::Bottom,
+        Spot::BottomRight,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Spot::TopLeft => "Top Left",
+            Spot::Top => "Top",
+            Spot::TopRight => "Top Right",
+            Spot::BottomLeft => "Bottom Left",
+            Spot::Bottom => "Bottom",
+            Spot::BottomRight => "Bottom Right",
+        }
+    }
+
+    pub fn is_bottom(self) -> bool {
+        matches!(self, Spot::BottomLeft | Spot::Bottom | Spot::BottomRight)
+    }
+
+    /// In the middle, it has no side to be far from.
+    pub fn is_centered(self) -> bool {
+        matches!(self, Spot::Top | Spot::Bottom)
     }
 }
 
@@ -695,6 +769,9 @@ mod tests {
             Rule::new(When::Chat(Chat::default()), BuiltIn::Chime),
             Rule::new(When::Game(Game::default()), BuiltIn::Bell),
         ];
+        settings.groups_off = vec!["Mining".into()];
+        settings.popup.screen = Some("DP-1".into());
+        settings.popup.spot = Spot::BottomLeft;
         settings.rules[3].sound = Some(Sound::File("/home/ana/horn.ogg".into()));
         let text = toml::to_string_pretty(&settings).unwrap();
         assert_eq!(toml::from_str::<AlertSettings>(&text).unwrap(), settings);

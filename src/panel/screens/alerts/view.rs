@@ -7,16 +7,22 @@ use gpui::{
 use gpui_component::scroll::ScrollableElement as _;
 
 use super::draft::presets;
-use super::editor::Editor;
+use super::editor::{durations, filling, line, Editor};
 use super::{Alerts, Page};
-use crate::alerts::rules::{Rule, When};
+use crate::alerts::rules::{PopupSettings, Rule, Spot, When};
 use crate::panel::app::show_screen;
 use crate::panel::kit::{
-    column, icons, Button, ButtonRow, Checkbox, FormRow, Note, Section, Slider, SliderEvent,
-    SliderState, Tone,
+    column, icons, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, Note, Section, Slider,
+    SliderEvent, SliderState, Tone,
 };
+use crate::panel::layer;
 use crate::panel::screens::{intel_rows, Shared};
 use crate::panel::theme::{color, size, text, tokens};
+
+/// How far from an edge the notifications can be.
+const FARTHEST: f32 = 1000.;
+/// How long they can stay, in seconds.
+const STAYS: [u32; 6] = [3, 5, 10, 20, 30, 60];
 
 pub struct AlertsView {
     state: Entity<Alerts>,
@@ -24,6 +30,12 @@ pub struct AlertsView {
     /// The form, while it's open.
     editor: Option<Entity<Editor>>,
     volume: Entity<SliderState>,
+    /// How far the notifications are from the edges.
+    side: Entity<SliderState>,
+    edge: Entity<SliderState>,
+    screen: Choices<Choice<Option<String>>>,
+    spot: Choices<Choice<Spot>>,
+    stays: Choices<Choice<u32>>,
     _subs: Vec<Subscription>,
 }
 
@@ -34,15 +46,45 @@ impl AlertsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let volume = shared.config(cx).alerts.volume;
-        let volume = cx.new(|_| {
-            SliderState::new()
-                .min(0.)
-                .max(100.)
-                .step(5.)
-                .default_value(f32::from(volume))
+        let alerts = shared.config(cx).alerts.clone();
+        let mut slider = |max: f32, step: f32, value: f32| {
+            cx.new(|_| {
+                let slider = SliderState::new().min(0.).max(max).step(step);
+                slider.default_value(value)
+            })
+        };
+        let volume = slider(100., 5., f32::from(alerts.volume));
+        let side = slider(FARTHEST, 10., alerts.popup.side as f32);
+        let edge = slider(FARTHEST, 10., alerts.popup.edge as f32);
+        let (screen, pick_screen) = Choices::new(window, cx, |this: &mut Self, screen, _, cx| {
+            this.place(cx, move |p| p.screen.clone_from(&screen));
+        });
+        let (spot, pick_spot) = Choices::new(window, cx, |this: &mut Self, spot, _, cx| {
+            this.place(cx, move |p| p.spot = spot);
+        });
+        let (stays, pick_stays) = Choices::new(window, cx, |this: &mut Self, secs, _, cx| {
+            this.state
+                .update(cx, |s, cx| s.set_popup(move |p| p.secs = secs, cx));
         });
         let subs = vec![
+            pick_screen,
+            pick_spot,
+            pick_stays,
+            cx.subscribe(&side, |this, _, ev: &SliderEvent, cx| {
+                if let SliderEvent::Release(v) = ev {
+                    let side = v.end().round().max(0.) as u32;
+                    this.place(cx, move |p| p.side = side);
+                }
+            }),
+            cx.subscribe(&edge, |this, _, ev: &SliderEvent, cx| {
+                if let SliderEvent::Release(v) = ev {
+                    let edge = v.end().round().max(0.) as u32;
+                    this.place(cx, move |p| p.edge = edge);
+                }
+            }),
+            cx.observe_in(&layer::screens(cx), window, |this, _, window, cx| {
+                this.sync(window, cx)
+            }),
             cx.observe_in(&state, window, |this, _, window, cx| this.sync(window, cx)),
             cx.observe_in(&shared.store, window, |this, _, window, cx| {
                 this.sync(window, cx)
@@ -59,6 +101,11 @@ impl AlertsView {
             shared: shared.clone(),
             editor: None,
             volume,
+            side,
+            edge,
+            screen,
+            spot,
+            stays,
             _subs: subs,
         };
         view.sync(window, cx);
@@ -75,13 +122,74 @@ impl AlertsView {
             let (state, shared) = (self.state.clone(), self.shared.clone());
             self.editor = draft.map(|id| cx.new(|cx| Editor::new(id, state, &shared, window, cx)));
         }
-        let volume = f32::from(self.shared.config(cx).alerts.volume);
-        self.volume.update(cx, |s, cx| {
-            if s.value().end().round() != volume {
-                s.set_value(volume, window, cx);
-            }
-        });
+        let alerts = self.shared.config(cx).alerts.clone();
+        for (slider, value) in [
+            (&self.volume, f32::from(alerts.volume)),
+            (&self.side, alerts.popup.side as f32),
+            (&self.edge, alerts.popup.edge as f32),
+        ] {
+            slider.update(cx, |s, cx| {
+                if s.value().end().round() != value {
+                    s.set_value(value, window, cx);
+                }
+            });
+        }
+        let popup = &alerts.popup;
+        let mut screens = vec![Choice::new(None, "The First One")];
+        let connected = layer::screens(cx).read(cx).choices().to_vec();
+        let gone = (popup.screen.iter()).filter(|s| !connected.iter().any(|c| c.name == **s));
+        let gone = gone.map(|s| Choice::new(Some(s.clone()), format!("{s} (Not Connected)")));
+        let there = connected.iter();
+        screens.extend(there.map(|c| Choice::new(Some(c.name.clone()), c.label.clone())));
+        screens.extend(gone);
+        self.screen.set(screens, Some(&popup.screen), window, cx);
+        let spots = Spot::ALL.map(|s| Choice::new(s, s.label()));
+        self.spot.set(spots.into(), Some(&popup.spot), window, cx);
+        self.stays
+            .set(durations(&STAYS, popup.secs), Some(&popup.secs), window, cx);
         cx.notify();
+    }
+
+    /// Change where the notifications are, and show one there.
+    fn place(&self, cx: &mut Context<Self>, set: impl Fn(&mut PopupSettings) + Send + 'static) {
+        self.state.update(cx, |s, cx| {
+            s.set_popup(set, cx);
+            s.show_sample(cx);
+        });
+    }
+
+    /// Where the notifications over the game are.
+    fn notifications(&self, narrow: bool, cx: &Context<Self>) -> Section {
+        let section = Section::new("Notifications over the Game");
+        if layer::screens(cx).read(cx).supported() == Some(false) {
+            return section.child(Note::new(
+                "This desktop can't show them over the game, so desktop notifications are sent \
+                 instead.",
+                Tone::Secondary,
+            ));
+        }
+        let centered = self.shared.config(cx).alerts.popup.spot.is_centered();
+        let state = self.state.clone();
+        section
+            .subtitle("They never take the keyboard from the game. A click dismisses one.")
+            .child(line("Monitor", narrow).child(filling(Dropdown::new(&self.screen))))
+            .child(line("Place", narrow).child(filling(Dropdown::new(&self.spot))))
+            .when(!centered, |s| {
+                let slider = Slider::new(&self.side, "Distance from the Side");
+                s.child(line("Distance from the Side", narrow).child(filling(slider)))
+            })
+            .child(
+                line("Distance from the Edge", narrow)
+                    .child(filling(Slider::new(&self.edge, "Distance from the Edge"))),
+            )
+            .child(line("Stays For", narrow).child(filling(Dropdown::new(&self.stays))))
+            .child(
+                ButtonRow::new().button(Button::new("sample", "Show One").on_click(
+                    move |_, _, cx| {
+                        state.update(cx, |s, cx| s.show_sample(cx));
+                    },
+                )),
+            )
     }
 
     /// A rule: whether it's on, what it says, and what can be done to it.
@@ -198,10 +306,13 @@ impl AlertsView {
         } else {
             page = page.child(list);
         }
+        let narrow = window.viewport_size().width < size::NARROW;
         page.child(self.watchers(cx))
+            .child(self.notifications(narrow, cx))
             .child(
-                Section::new("Sound")
-                    .child(FormRow::new("Volume").child(Slider::new(&self.volume, "Volume"))),
+                Section::new("Sound").child(
+                    line("Volume", narrow).child(filling(Slider::new(&self.volume, "Volume"))),
+                ),
             )
             .into_any_element()
     }

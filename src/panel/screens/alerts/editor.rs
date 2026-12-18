@@ -480,9 +480,16 @@ impl Editor {
             ))
         });
         Section::new("What to Do")
-            .child(self.flag("Show a Notification", d.does().popup, |d, on| {
-                d.does_mut().popup = on
-            }))
+            .child(self.flag(
+                "Show a Notification over the Game",
+                d.does().popup,
+                |d, on| d.does_mut().popup = on,
+            ))
+            .child(
+                self.flag("Send a Desktop Notification", d.does().desktop, |d, on| {
+                    d.does_mut().desktop = on
+                }),
+            )
             .child(line("Sound", narrow).child(filling(Dropdown::new(&self.sound))))
             .when(file, |s| {
                 s.child(
@@ -518,7 +525,7 @@ impl Editor {
 }
 
 /// A row of the form, its label above where there's no room beside.
-fn line(label: &'static str, narrow: bool) -> FormRow {
+pub fn line(label: &'static str, narrow: bool) -> FormRow {
     let row = FormRow::new(label);
     if narrow {
         row.stacked()
@@ -527,7 +534,7 @@ fn line(label: &'static str, narrow: bool) -> FormRow {
     }
 }
 
-fn filling(control: impl IntoElement) -> Div {
+pub fn filling(control: impl IntoElement) -> Div {
     div().flex_1().min_w(size::FIELD_MIN).child(control)
 }
 
@@ -578,7 +585,7 @@ fn jumps(set: u32) -> Vec<Choice<u32>> {
         .collect()
 }
 
-fn durations(choices: &[u32], set: u32) -> Vec<Choice<u32>> {
+pub fn durations(choices: &[u32], set: u32) -> Vec<Choice<u32>> {
     let label = |secs: u32| match secs {
         0 => "Alert Each Time".to_string(),
         secs => {
