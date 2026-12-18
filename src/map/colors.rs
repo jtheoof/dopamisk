@@ -420,6 +420,7 @@ mod tests {
             danger: count,
             clear: count == 0,
             lines: vec![],
+            ships: vec![],
         };
         let inputs = Inputs {
             data: crate::eve_data::universe(),

@@ -3,6 +3,7 @@
 
 use crate::eve_data::{types::Types, universe::Universe};
 use crate::intel::state::{danger, Dated, Found, Known};
+use crate::map::ships::{self, Class};
 use std::collections::HashMap;
 
 /// What's known of a system now.
@@ -18,6 +19,8 @@ pub struct Intel {
     pub clear: bool,
     /// What it is, a line each, the most important first.
     pub lines: Vec<String>,
+    /// The ships there, for the symbols around the system.
+    pub ships: Vec<Class>,
 }
 
 /// By the systems' index in the universe.
@@ -52,12 +55,14 @@ impl Intel {
         let there: Vec<&Found> = (found.iter().filter(|d| d.cleared.is_none()))
             .map(|d| &d.found)
             .collect();
+        let count = count(&there);
         Intel {
             time: (found.iter().map(|d| d.cleared.unwrap_or(d.time)).max()).unwrap_or(0),
-            count: count(&there),
+            count,
             danger: danger(found),
             clear: there.is_empty(),
             lines: lines(&there, data, types),
+            ships: ships::around(&there, count, types),
         }
     }
 
@@ -219,6 +224,7 @@ mod tests {
             danger: 1,
             clear: false,
             lines: vec![],
+            ships: vec![],
         };
         let ages = [1000, 1059, 1060, 1299, 1300, 9999].map(|now| intel.age(now));
         use Age::*;

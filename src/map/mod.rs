@@ -7,13 +7,17 @@
 //! - `status`: jumps, kills and sovereignty, from EVE's public API.
 //! - `jump_range`: where a ship with a jump drive can go.
 //! - `intel`: the intel, system by system.
+//! - `popup`: what's said over a system with intel, and where.
+//! - `ships`: the symbols around one.
 //! - `search`: systems and regions by name.
 
 pub mod chart;
 pub mod colors;
 pub mod intel;
 pub mod jump_range;
+pub mod popup;
 pub mod search;
+pub mod ships;
 pub mod status;
 
 use crate::eve_data::universe::Space;
