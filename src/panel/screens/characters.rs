@@ -550,6 +550,8 @@ impl CharactersView {
             .flex_wrap()
             .items_center()
             .gap(size::S8)
+            // As a form row's: lines that wrap keep clear of the next row.
+            .py(size::S4)
             .min_h(size::FORM_ROW)
             .child(div().flex_none().w(lead_width()))
             .child(
@@ -559,16 +561,18 @@ impl CharactersView {
                     .child(Dropdown::new(&row.modifier)),
             )
             .child(
-                KeyRecorder::new(id("key", &name), key)
-                    .accessibility_label(format!("Jump to {name}"))
-                    .on_record(move |vk, _, cx| {
-                        let name = key_name.clone();
-                        key_state.update(cx, |s, cx| s.set_key(name, vk, cx))
-                    })
-                    .on_clear(move |_, cx| {
-                        let name = clear_name.clone();
-                        clear_state.update(cx, |s, cx| s.clear_hotkey(name, cx))
-                    }),
+                div().w(size::KEY_FIELD).min_w(size::NUMBER_FIELD).child(
+                    KeyRecorder::new(id("key", &name), key)
+                        .accessibility_label(format!("Jump to {name}"))
+                        .on_record(move |vk, _, cx| {
+                            let name = key_name.clone();
+                            key_state.update(cx, |s, cx| s.set_key(name, vk, cx))
+                        })
+                        .on_clear(move |_, cx| {
+                            let name = clear_name.clone();
+                            clear_state.update(cx, |s, cx| s.clear_hotkey(name, cx))
+                        }),
+                ),
             )
             .child(
                 div()
