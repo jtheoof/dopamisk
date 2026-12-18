@@ -27,7 +27,7 @@ use super::ships::Ships;
 use super::symbols;
 use super::{Map, Shared, Tab, MOST_JUMPS};
 use crate::clock::ago;
-use crate::config::MapSettings;
+use crate::config::{MapSettings, PopupsFor};
 use crate::intel::positions::now;
 use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{age_color, note, rounded_security, security_color, Inputs, Mode};
@@ -39,10 +39,11 @@ use crate::map::popup::{
 };
 use crate::map::search::{self, Found};
 use crate::map::ships;
+use crate::panel::app::show_screen;
 use crate::panel::kit::frame;
 use crate::panel::kit::{
     column, icons, row, set_text, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, HelpIcon,
-    InputEvent, InputState, Note, Tabs, TextInput, Tip as _, Tone, Truncated,
+    InputEvent, InputState, Link, Note, Radios, Tabs, TextInput, Tip as _, Tone, Truncated,
 };
 use crate::panel::screens::intel_rows::{no_intel, options_button, Pointer};
 use crate::panel::theme::{color, font, size, text, tokens};
@@ -880,6 +881,22 @@ impl MapView {
             .text_size(text::DETAIL)
             .text_color(color(t.text_secondary))
             .child("Intel");
+        let which = [PopupsFor::All, PopupsFor::Alerts];
+        let state = self.state.clone();
+        let popups_for = Radios::new("popups-for", ["All Intel", "Only My Alerts"])
+            .selected(which.iter().position(|w| *w == settings.popups_for))
+            .disabled(!settings.popups)
+            .on_select(move |i, _, cx| {
+                state.update(cx, |map, cx| map.set_popups_for(which[i], cx));
+            });
+        let none = self.state.read(cx).no_alerts(cx).map(|why| {
+            row()
+                .flex_none()
+                .child(Note::new(why, Tone::Negative).dense())
+                .child(Link::to("to-alerts", "Open Alerts", |cx| {
+                    show_screen("Alerts", cx)
+                }))
+        });
         row()
             .child(label)
             .child(self.option(
@@ -888,6 +905,7 @@ impl MapView {
                 settings.popups,
                 |s, on| s.popups = on,
             ))
+            .child(popups_for)
             .child(
                 self.option("tags", "Tags and Danger", settings.tags, |s, on| {
                     s.tags = on
@@ -905,6 +923,8 @@ impl MapView {
                 settings.ships_around,
                 |s, on| s.ships_around = on,
             ))
+            // Where it moves none of the others.
+            .children(none)
     }
 
     /// Keeps in `at` where its parent is drawn, from the map's corner.

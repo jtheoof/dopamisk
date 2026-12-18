@@ -615,6 +615,10 @@ The popup over a system with intel, ours as well:
   details and the list below. It's there as well when the alert was
   pausing and said nothing. The map shows all intel; alerts decide what
   interrupts.
+- **Which open by themselves** is chosen beside the option that switches
+  them on: "All Intel", or "Only My Alerts", where one opens when an
+  alert asks for it and fades by when that was. If none can open, the
+  option says why in `negative`, with a link to Alerts.
 - On a row pointed at, dim and coloured text turns to `text`: the
   coloured ones don't have enough contrast on `hover`.
 
