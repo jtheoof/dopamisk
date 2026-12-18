@@ -252,6 +252,7 @@ pub type Known = BTreeMap<usize, Vec<Dated>>;
 
 /// How many pilots there are, as far as known, and what's as bad as
 /// more of them.
+#[cfg_attr(not(feature = "map"), allow(dead_code))]
 pub fn danger(known: &[Dated]) -> u32 {
     let there = || known.iter().filter(|d| d.cleared.is_none());
     let (mut pilots, mut ships, mut more) = (0, 0, 0);

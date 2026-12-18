@@ -11,13 +11,10 @@ mod clock;
 mod config;
 mod cycle_state;
 mod daemon;
-#[allow(dead_code)] // until the scanner, the feed and the map use all of it
 mod eve_api;
-#[allow(dead_code)] // until the scanner, the feed and the map use all of it
 mod eve_data;
 mod eve_fonts;
 mod eve_settings;
-#[allow(dead_code)] // until the scanner, the feed and the map use all of it
 mod intel;
 mod ipc;
 mod keys;

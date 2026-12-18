@@ -15,6 +15,7 @@ const SDE_JSON: &str = include_str!("../../assets/eve/universe.json");
 /// Which SDE release the data comes from.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct Source {
     pub release: Option<String>,
     pub build_number: Option<u64>,
@@ -26,14 +27,18 @@ pub struct System {
     pub id: u32,
     pub name: String,
     pub region: u32,
+    #[cfg_attr(not(feature = "map"), allow(dead_code))]
     pub constellation: u32,
+    #[cfg_attr(not(feature = "map"), allow(dead_code))]
     pub security: f32,
     /// On the game's map, if it's there: known space is.
     pub map: Option<(f32, f32)>,
     /// In space, in light years.
+    #[cfg_attr(not(feature = "map"), allow(dead_code))]
     pub position: (f32, f32, f32),
 }
 
+#[cfg_attr(not(feature = "map"), allow(dead_code))]
 impl System {
     /// Its place on the map; the corner for one that isn't on it.
     pub fn xy(&self) -> (f32, f32) {
@@ -90,11 +95,13 @@ struct File {
 }
 
 pub struct Universe {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub source: Source,
     /// Sorted by name.
     pub regions: Vec<Region>,
     pub systems: Vec<System>,
     /// Indices into `systems`, each pair once.
+    #[cfg_attr(not(feature = "map"), allow(dead_code))]
     pub gates: Vec<(usize, usize)>,
     by_name: HashMap<String, usize>,
     /// The first 2 to 4 letters of names like N2IS-B, lowercase, to the
