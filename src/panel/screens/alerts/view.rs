@@ -289,12 +289,12 @@ impl AlertsView {
         let (centered, on_eves) = (popup.spot.is_centered(), popup.screen.is_none());
         let state = self.state.clone();
         section
-            .subtitle("A click on one, or on its cross, dismisses it. They never take the keyboard from the game.")
+            .subtitle("Click one for its details, or its cross to dismiss it.")
+            .help("They show over the game, and never take the keyboard from it.")
             .child(line("Monitor", narrow).child(filling(Dropdown::new(&self.screen))))
             .when(on_eves, |s| {
                 s.child(Note::new(
-                    "Where the EVE client you used last is. If that isn't known, the first \
-                     monitor from the left.",
+                    "Where the EVE client you used last is, or else the first one from the left.",
                     Tone::Secondary,
                 ))
             })

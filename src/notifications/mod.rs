@@ -6,6 +6,9 @@
 //! made of plain text only, tidied by [`Notification::tidied`], and of
 //! numbers, which are all that a link is made from.
 
+use crate::clock::{ago, LocalTime};
+use crate::eve_data;
+
 /// The longest title, and the longest text on a card, in characters.
 const LONGEST: usize = 240;
 /// The longest text in the details. EVE's own chat stops well before it.
@@ -72,7 +75,7 @@ impl Notification {
         self.text = tidy(&self.text, LONGEST_TEXT);
         self.because.truncate(REASONS);
         for reason in &mut self.because {
-            *reason = tidy(reason, LONGEST);
+            *reason = self::reason(reason);
         }
         self
     }
@@ -87,6 +90,49 @@ impl Notification {
         let said = (!said.is_empty()).then(|| tidy(&said, LONGEST));
         self.place.clone().into_iter().chain(said).collect()
     }
+
+    /// The rest of what's known, each with what it is in Title Case.
+    pub fn details(&self, now: i64) -> Vec<(&'static str, String)> {
+        let mut details = Vec::new();
+        let said_by = self.author.clone().map(|a| ("Said By", a));
+        details.extend(said_by);
+        details.extend(self.channel.clone().map(|c| ("Channel", c)));
+        let system = self.system.and_then(|id| {
+            let universe = eve_data::universe();
+            let system = universe.systems.iter().find(|s| s.id == id)?;
+            let region = universe.region(system.region);
+            Some(match region {
+                Some(region) => format!("{}, {}", system.name, region.name),
+                None => system.name.clone(),
+            })
+        });
+        details.extend(system.map(|s| ("System", s)));
+        details.extend(self.place.clone().map(|p| ("Distance", p)));
+        details.push(("When", self.when(now)));
+        let because = self.because.iter().cloned();
+        let labels = ["Set Off By"].into_iter().chain(std::iter::repeat(""));
+        details.extend(labels.zip(because));
+        details
+    }
+
+    /// "3m ago, 10:01 EVE time", with its date once that's another day.
+    fn when(&self, now: i64) -> String {
+        let at = LocalTime::from_secs(self.time);
+        let clock = format!("{:02}:{:02} EVE time", at.hour, at.minute);
+        let today = LocalTime::from_secs(now);
+        let date = |t: LocalTime| (t.year, t.month, t.day);
+        let age = ago(now - self.time);
+        if date(at) == date(today) {
+            return format!("{age} ago, {clock}");
+        }
+        let (y, m, d) = date(at);
+        format!("{age} ago, {y:04}-{m:02}-{d:02} {clock}")
+    }
+}
+
+/// What the player asked for, as [`Notification::because`] has it.
+pub fn reason(sentence: &str) -> String {
+    tidy(sentence, LONGEST)
 }
 
 /// On one line, at most `longest` characters, without those that don't
@@ -94,7 +140,22 @@ impl Notification {
 fn tidy(text: &str, longest: usize) -> String {
     let shows = |c: char| {
         // Those that turn the text around, or take no room.
-        let hidden = matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+        let hidden = matches!(
+            c,
+            '\u{ad}'
+                | '\u{34f}'
+                | '\u{61c}'
+                | '\u{115f}'..='\u{1160}'
+                | '\u{180e}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{3164}'
+                | '\u{feff}'
+                | '\u{ffa0}'
+                | '\u{fff9}'..='\u{fffb}'
+                | '\u{e0000}'..='\u{e007f}'
+        );
         !c.is_control() && !hidden
     };
     let clean: String = text
@@ -146,12 +207,42 @@ mod tests {
     }
 
     #[test]
-    fn a_few_lines() {
+    fn a_few_lines_and_then_the_details() {
         let long = format!("Jita {}", "+1 ".repeat(200));
         let said = intel(&long).tidied();
         let lines = said.lines();
         assert_eq!(lines[0], "2 jumps from Mia");
         assert!(lines[1].starts_with("Scout: Jita") && lines[1].ends_with('…'));
         assert_eq!(said.text, long.trim(), "all of it");
+        let details = said.details(TEN + 180);
+        let wanted = [
+            ("Said By", "Scout"),
+            ("Channel", "test.intel"),
+            ("System", "Jita, The Forge"),
+            ("Distance", "2 jumps from Mia"),
+            ("When", "3m ago, 10:00 EVE time"),
+            ("Set Off By", "When any pilot is reported in Jita"),
+        ];
+        assert_eq!(details.len(), wanted.len());
+        for ((label, value), wanted) in details.iter().zip(wanted) {
+            assert_eq!((*label, value.as_str()), wanted);
+        }
+    }
+
+    #[test]
+    fn only_what_is_known() {
+        let plain = Notification::new(TEN, Origin::Game, "By a rat");
+        assert_eq!(plain.lines(), ["By a rat"]);
+        let details = plain.details(TEN + 26 * 3600);
+        assert_eq!(details.len(), 1);
+        assert_eq!(details[0].1, "26h 00m ago, 2026-12-18 10:00 EVE time");
+        let mut chat = intel("hi");
+        chat.origin = Origin::Chat;
+        assert_eq!(chat.lines()[1], "hi", "the title says who");
+        chat.system = Some(1);
+        assert!(chat
+            .details(TEN)
+            .iter()
+            .all(|(label, _)| *label != "System"));
     }
 }

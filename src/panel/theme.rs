@@ -157,6 +157,8 @@ pub mod size {
     pub const POPUP_H: Pixels = px(680.);
     /// The cross that dismisses one.
     pub const POPUP_CLOSE: Pixels = px(24.);
+    /// The words before each of a notification's details.
+    pub const NOTE_LABEL: Pixels = px(76.);
     /// Rift's spacing steps.
     pub const S2: Pixels = px(2.);
     pub const S4: Pixels = px(4.);

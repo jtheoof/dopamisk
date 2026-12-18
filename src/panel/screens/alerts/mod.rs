@@ -6,6 +6,7 @@
 //! `view` lists the rules, `editor` is the form for one, and `draft` what
 //! the form holds, without widgets.
 
+mod details;
 mod draft;
 mod editor;
 mod popup;
@@ -36,6 +37,7 @@ use crate::intel::positions::now;
 use crate::notifications::{Notification, Origin};
 use crate::panel::intel::{Intel, News};
 use crate::panel::kit::icons;
+use crate::panel_bridge::UiRequest;
 pub use view::AlertsView;
 
 /// How often to see whether a fight is over, while one is waited for.
@@ -137,6 +139,16 @@ impl Screen for Alerts {
             alerts.watch(cx);
         }
         alerts
+    }
+
+    fn request(&mut self, request: &UiRequest, cx: &mut Context<Self>) {
+        if let UiRequest::EditAlert(id) = request {
+            self.edit_for(*id, cx);
+        }
+    }
+
+    fn opens_for(request: &UiRequest) -> bool {
+        matches!(request, UiRequest::EditAlert(_))
     }
 
     fn view(
@@ -430,6 +442,24 @@ impl Alerts {
         self.show(Page::Edit(Box::new(draft)), cx);
     }
 
+    /// Open the form for the rule that the card `id` is from.
+    fn edit_for(&mut self, id: usize, cx: &mut Context<Self>) {
+        let alerts = &self.shared.config(cx).alerts;
+        let note = self.popups.read(cx).note(id);
+        let Some(rule) = note.and_then(|n| alerts.rule_for(&n.because)) else {
+            return;
+        };
+        let rule = rule.clone();
+        match &self.page {
+            Page::Edit(draft) if draft.original.as_ref() == Some(&rule) => {}
+            Page::Edit(draft) if draft.original.as_ref() != Some(&draft.rule()) => {
+                self.trouble = Some("Save or cancel this alert first, to edit another.".into());
+                cx.notify();
+            }
+            _ => self.open(rule, false, cx),
+        }
+    }
+
     /// Change the rule in the form.
     fn change(&mut self, change: impl FnOnce(&mut Draft), cx: &mut Context<Self>) {
         if let Page::Edit(draft) = &mut self.page {
@@ -490,7 +520,7 @@ impl Alerts {
         let alert = Alert {
             note: Notification {
                 title: "Alerts show here".into(),
-                ..Notification::new(now(), Origin::Game, "Click one to dismiss it.")
+                ..Notification::new(now(), Origin::Game, "Click one for its details.")
             },
             repeats: false,
             popup: true,

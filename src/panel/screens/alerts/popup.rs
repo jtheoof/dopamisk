@@ -1,11 +1,14 @@
 //! Notifications of our own, over the game, as EVE's: a few small cards
-//! on the screen and in the place the user chose. A click on one, or on
-//! its cross, dismisses it. They never take the keyboard, and clicks
-//! anywhere else, between two of them included, are the game's.
+//! on the screen and in the place the user chose. A click on one shows
+//! its details in place, and its cross dismisses it. They never take the
+//! keyboard, and clicks anywhere else, between two of them included, are
+//! the game's.
 //!
 //! They're in one window (see `panel::layer`), open while there's a card.
 //! Its size is fixed, since layer-shell windows are placed when they open;
-//! only the cards are drawn, and take clicks.
+//! only the cards are drawn, and take clicks. One at a time shows its
+//! details: the others are cut short meanwhile, and it scrolls if there
+//! still isn't enough room.
 
 use std::cell::RefCell;
 use std::pin::pin;
@@ -15,14 +18,20 @@ use std::time::{Duration, Instant};
 use futures::future::{select, Either};
 use gpui::layer_shell::Anchor;
 use gpui::{
-    canvas, div, prelude::*, px, AnyElement, AnyWindowHandle, Bounds, Context, Edges, Entity,
-    IntoElement, Pixels, Render, SharedString, Subscription, Task, WeakEntity, Window,
+    canvas, div, prelude::*, px, AnyElement, AnyWindowHandle, App, Bounds, Context, Edges, Entity,
+    IntoElement, Pixels, Render, ScrollHandle, SharedString, Subscription, Task, WeakEntity,
+    Window,
 };
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
 
+use super::details;
 use crate::alerts::engine::Alert;
 use crate::alerts::rules::{PopupSettings, Spot};
+use crate::clock::ago;
 use crate::eve_monitor;
+use crate::intel::positions;
+use crate::notifications::Notification;
 use crate::notify::{self, Urgency};
 use crate::panel::kit::frame::{self, Cut};
 use crate::panel::kit::icons;
@@ -51,6 +60,12 @@ pub struct Popups {
     /// The oldest first.
     cards: Vec<Card>,
     next_id: usize,
+    /// The card showing its details: it stays until it's closed.
+    open: Option<usize>,
+    /// How far down its details are.
+    scroll: ScrollHandle,
+    /// How long ago it says it was.
+    age: String,
     window: Option<AnyWindowHandle>,
     opening: bool,
     /// They have to be placed anew once the window is open.
@@ -84,6 +99,9 @@ impl Popups {
             shared: shared.clone(),
             cards: Vec::new(),
             next_id: 0,
+            open: None,
+            scroll: ScrollHandle::new(),
+            age: String::new(),
             window: None,
             opening: false,
             moved: false,
@@ -94,7 +112,7 @@ impl Popups {
     }
 
     /// Whether they can be shown on this desktop.
-    pub fn supported(cx: &gpui::App) -> bool {
+    pub fn supported(cx: &App) -> bool {
         layer::screens(cx).read(cx).supported() == Some(true)
     }
 
@@ -108,16 +126,18 @@ impl Popups {
     }
 
     fn add(&mut self, alert: &Alert, sample: bool, cx: &mut Context<Self>) {
-        let secs = self.shared.config(cx).alerts.popup.secs.max(1);
+        let until = self.until(cx);
         self.next_id += 1;
         self.cards.push(Card {
             id: self.next_id,
             alert: alert.clone(),
-            until: Instant::now() + Duration::from_secs(secs.into()),
+            until,
             sample,
         });
-        let over = self.cards.len().saturating_sub(CARDS);
-        self.cards.drain(..over);
+        if self.cards.len() > CARDS {
+            let oldest = self.cards.iter().position(|c| self.open != Some(c.id));
+            self.cards.remove(oldest.unwrap_or(0));
+        }
         if self.window.is_none() {
             self.open(cx);
         }
@@ -132,6 +152,29 @@ impl Popups {
         cx.notify();
     }
 
+    /// When one that shows from now on goes by itself.
+    fn until(&self, cx: &Context<Self>) -> Instant {
+        let secs = self.shared.config(cx).alerts.popup.secs.max(1);
+        Instant::now() + Duration::from_secs(secs.into())
+    }
+
+    /// What a card says, while it's there.
+    pub fn note(&self, id: usize) -> Option<&Notification> {
+        let card = self.cards.iter().find(|c| c.id == id);
+        card.map(|c| &c.alert.note)
+    }
+
+    /// Show a card's details, in place of another's.
+    fn show_details(&mut self, id: usize, cx: &mut Context<Self>) {
+        let until = self.until(cx);
+        let before = self.open.replace(id);
+        self.scroll = ScrollHandle::new();
+        if let Some(card) = self.cards.iter_mut().find(|c| Some(c.id) == before) {
+            card.until = until;
+        }
+        cx.notify();
+    }
+
     /// Whether any is left.
     fn expire(&mut self, cx: &mut Context<Self>) -> bool {
         let before = self.cards.len();
@@ -142,7 +185,15 @@ impl Popups {
         });
         if !held {
             let now = Instant::now();
-            self.cards.retain(|c| c.until > now);
+            let open = self.open;
+            self.cards.retain(|c| c.until > now || open == Some(c.id));
+        }
+        let open = self.cards.iter().find(|c| self.open == Some(c.id));
+        let age = open.map(|c| ago(positions::now() - c.alert.note.time));
+        let age = age.unwrap_or_default();
+        if age != self.age {
+            self.age = age;
+            cx.notify();
         }
         if self.cards.is_empty() {
             self.close(cx);
@@ -156,6 +207,7 @@ impl Popups {
 
     fn dismiss(&mut self, id: usize, cx: &mut Context<Self>) {
         self.cards.retain(|c| c.id != id);
+        self.open.take_if(|open| *open == id);
         if self.cards.is_empty() {
             self.close(cx);
         }
@@ -310,6 +362,33 @@ impl PopupView {
     }
 }
 
+/// What a card has under its title at first.
+fn lines(card: &Card, brief: bool, t: &Tokens) -> Vec<AnyElement> {
+    let mut lines = card.alert.note.lines();
+    if brief {
+        lines.truncate(1);
+    }
+    let last = lines.len().saturating_sub(1);
+    let lines = lines.into_iter().enumerate().map(|(i, line)| {
+        div()
+            .pt(size::S2)
+            .pr(size::S12)
+            .text_size(text::DETAIL)
+            // Secondary is too faint on the hover fill.
+            .text_color(color(t.text))
+            .map(|d| {
+                if i == last && !brief {
+                    d.line_clamp(3).text_ellipsis()
+                } else {
+                    d.truncate()
+                }
+            })
+            .child(line)
+            .into_any_element()
+    });
+    lines.collect()
+}
+
 /// Where the cards are, as last laid out.
 type Places = Rc<RefCell<Vec<Bounds<Pixels>>>>;
 
@@ -325,28 +404,59 @@ fn note_place(places: &Places) -> impl IntoElement {
 }
 
 impl PopupView {
-    fn card(&self, card: &Card, places: &Places, window: &Window, t: &Tokens) -> AnyElement {
-        // gpui keeps the pointer's last place once it's gone, and takes it
-        // to be at the top left before it ever came: a card there would
-        // look hovered. The window is drawn again when this changes.
-        let hovered = window.is_window_hovered();
+    fn card(&self, card: &Card, places: &Places, window: &Window, cx: &App) -> AnyElement {
+        let t = tokens(window, cx);
+        let open = self.popups.read(cx).open;
+        let shows_details = open == Some(card.id);
+        // Room for the one that does.
+        let brief = open.is_some() && !shows_details;
         let (popups, id) = (self.popups.clone(), card.id);
-        let mut lines = card.alert.note.lines();
-        let last = lines.pop();
         let title = SharedString::from(card.alert.note.title.clone());
+        let content = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .pl(size::S12)
+            .py(size::S8)
+            .child(
+                div()
+                    .flex_none()
+                    // Clear of the cross.
+                    .pr(size::S4 + size::POPUP_CLOSE + size::S4)
+                    .text_size(text::BODY)
+                    .text_color(color(t.text_strong))
+                    .line_clamp(if brief { 1 } else { 2 })
+                    .text_ellipsis()
+                    .child(title.clone()),
+            )
+            .map(|d| {
+                if shows_details {
+                    d.children(self.details(card, window, cx))
+                } else {
+                    d.children(lines(card, brief, &t))
+                }
+            });
         div()
             .id(("card", id))
             .relative()
-            .cursor_pointer()
-            .hover(|s| s)
+            .flex()
+            .flex_col()
             .child(note_place(places))
-            .child(frame::backdrop(
-                Cut::BottomRight,
-                Some(color(t.surface_popup)),
-                hovered.then(|| color(t.hover)),
-                Some(color(t.pressed)),
-                color(t.border_popup),
-            ))
+            .map(|d| {
+                let frame = |hover, pressed| {
+                    let (inside, border) = (color(t.surface_popup), color(t.border_popup));
+                    frame::backdrop(Cut::BottomRight, Some(inside), hover, pressed, border)
+                };
+                if shows_details {
+                    return d.min_h_0().child(frame(None, None));
+                }
+                d.flex_none()
+                    .cursor_pointer()
+                    .hover(|s| s)
+                    .child(frame(Some(color(t.hover)), Some(color(t.pressed))))
+                    .on_click(move |_, _, cx| popups.update(cx, |p, cx| p.show_details(id, cx)))
+            })
             .child(
                 div()
                     .absolute()
@@ -356,46 +466,42 @@ impl PopupView {
                     .w(size::S2)
                     .bg(color(t.warning)),
             )
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .gap(size::S2)
-                    .pl(size::S12)
-                    // Clear of the cross.
-                    .pr(size::S4 + size::POPUP_CLOSE + size::S4)
-                    .py(size::S8)
-                    .child(
-                        div()
-                            .text_size(text::BODY)
-                            .text_color(color(t.text_strong))
-                            .line_clamp(2)
-                            .child(title.clone()),
-                    )
-                    .children(lines.into_iter().map(|line| {
-                        div()
-                            .text_size(text::DETAIL)
-                            .text_color(color(t.text))
-                            .truncate()
-                            .child(line)
-                    }))
-                    .children(last.map(|line| {
-                        div()
-                            .text_size(text::DETAIL)
-                            // Secondary is too faint on the hover fill.
-                            .text_color(color(t.text))
-                            .line_clamp(3)
-                            .child(line)
-                    })),
-            )
-            .child(self.cross(id, &title, hovered, t))
-            .on_click(move |_, _, cx| popups.update(cx, |p, cx| p.dismiss(id, cx)))
+            .child(content)
+            .child(self.cross(id, &title, &t))
             .into_any_element()
     }
 
+    /// What a card has under its title once it's clicked.
+    fn details(&self, card: &Card, window: &Window, cx: &App) -> Vec<AnyElement> {
+        let note = &card.alert.note;
+        let scroll = &self.popups.read(cx).scroll;
+        let known = div()
+            .id("details")
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(scroll)
+            .pt(size::S4)
+            .pr(size::S12)
+            .child(details::details(note, window, cx));
+        let known = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .child(known)
+            .vertical_scrollbar(scroll);
+        let shared = &self.popups.read(cx).shared;
+        let actions = details::actions(note, card.id, shared, cx);
+        let actions = actions.map(|a| div().flex_none().pt(size::S4).child(a));
+        let actions = actions.map(|a| a.into_any_element());
+        [known.into_any_element()]
+            .into_iter()
+            .chain(actions)
+            .collect()
+    }
+
     /// What dismisses a card, at its top right.
-    fn cross(&self, id: usize, title: &str, hovered: bool, t: &Tokens) -> impl IntoElement {
+    fn cross(&self, id: usize, title: &str, t: &Tokens) -> impl IntoElement {
         let popups = self.popups.clone();
         gpui_base::Button::new(("dismiss", id))
             .accessibility_label(format!("Dismiss: {title}"))
@@ -408,26 +514,21 @@ impl PopupView {
             .size(size::POPUP_CLOSE)
             .cursor_pointer()
             .text_color(color(t.text))
-            .when(hovered, |b| {
-                b.hover(|s| s.bg(color(t.selected)).text_color(color(t.text_strong)))
-            })
-            .active(|s| s.bg(color(t.primary_fill)))
+            // The card under it isn't hovered or pressed with it.
+            .block_mouse_except_scroll()
+            .hover(|s| s.bg(color(t.selected)).text_color(color(t.text_strong)))
+            .active(|s| s.bg(color(t.pressed)))
             .child(Icon::new(icons::REMOVE).size(size::ICON))
-            .on_click(move |_, _, cx| {
-                // Not a click on the card.
-                cx.stop_propagation();
-                popups.update(cx, |p, cx| p.dismiss(id, cx));
-            })
+            .on_click(move |_, _, cx| popups.update(cx, |p, cx| p.dismiss(id, cx)))
     }
 }
 
 impl Render for PopupView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = tokens(window, cx);
         let places = Places::default();
         let cards = self.popups.read(cx).cards.iter();
         let mut cards: Vec<AnyElement> = cards
-            .map(|card| self.card(card, &places, window, &t))
+            .map(|card| self.card(card, &places, window, cx))
             .collect();
         // A new one comes at the far end: those there stay where they are,
         // for a click to land on the one it was meant for.
@@ -440,6 +541,7 @@ impl Render for PopupView {
             |_, _, _, _| {},
         );
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -448,5 +550,11 @@ impl Render for PopupView {
             .when(self.spot.is_bottom(), |d| d.justify_end())
             .children(cards)
             .child(take_clicks.absolute().size_0())
+            // gpui keeps the pointer's last place once it's gone, and takes
+            // it to be at the top left before it ever came: what's there
+            // would look hovered. Drawn again when this changes.
+            .when(!window.is_window_hovered(), |d| {
+                d.child(div().absolute().inset_0().occlude())
+            })
     }
 }

@@ -2,6 +2,7 @@
 //! how it reads as a sentence.
 
 use super::installed;
+use crate::notifications::reason;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -182,6 +183,13 @@ impl AlertSettings {
     /// The rules that count.
     pub fn active(&self) -> impl Iterator<Item = &Rule> {
         self.rules.iter().filter(|r| self.is_on(r))
+    }
+
+    /// The rule that a notification says it's because of, unless it was
+    /// changed or removed since.
+    pub fn rule_for(&self, because: &[String]) -> Option<&Rule> {
+        let says = |rule: &&Rule| because.contains(&reason(&rule.when.sentence()));
+        self.rules.iter().find(says)
     }
 
     /// The groups there are, in the order of their first rules.
@@ -852,6 +860,27 @@ mod tests {
         assert_eq!(settings.active().count(), 2);
         settings.groups_off.push("Mining".into());
         assert_eq!(settings.active().count(), 1);
+    }
+
+    #[test]
+    fn a_notification_leads_to_its_rule() {
+        let rule = |of: Happening| {
+            let of = vec![of];
+            let game = Game {
+                of,
+                ..Default::default()
+            };
+            Rule::new(When::Game(game), BuiltIn::Ping)
+        };
+        let mut settings = AlertSettings {
+            rules: vec![rule(Happening::Attacked), rule(Happening::Decloaked)],
+            ..Default::default()
+        };
+        let because = [reason(&settings.rules[1].when.sentence())];
+        assert_eq!(settings.rule_for(&because), Some(&settings.rules[1]));
+        assert_eq!(settings.rule_for(&[]), None);
+        settings.rules[1] = rule(Happening::Invited);
+        assert_eq!(settings.rule_for(&because), None);
     }
 
     #[test]

@@ -21,6 +21,8 @@ pub enum UiRequest {
     /// Open a feature's window, by its title, if it isn't open. One that
     /// is stays where it is, without taking the focus from the game.
     OpenFeature(&'static str),
+    /// Edit the alert that a notification is from, by its card's ID.
+    EditAlert(usize),
     /// Flip preview-window visibility.
     TogglePreviews,
     /// Quit Dopamisk.
