@@ -492,16 +492,21 @@ impl Alerts {
     /// Open the form as [`Alerts::open`] does, from elsewhere: not over
     /// changes that aren't saved yet.
     fn lead_to(&mut self, rule: Rule, is_new: bool, cx: &mut Context<Self>) {
-        match &self.page {
-            Page::Edit(draft) if draft.original.as_ref() == Some(&rule) => {}
-            // Asked for twice.
-            Page::Edit(draft) if is_new && draft.original.is_none() && draft.rule() == rule => {}
-            Page::Edit(draft) if draft.original.as_ref() != Some(&draft.rule()) => {
-                self.trouble = Some("Save or cancel this alert first, to edit another.".into());
-                cx.notify();
-            }
-            _ => self.open(rule, is_new, cx),
+        let Page::Edit(draft) = &self.page else {
+            self.open(rule, is_new, cx);
+            return;
+        };
+        let same = match &draft.original {
+            Some(original) => *original == rule,
+            None => is_new && draft.rule() == rule,
+        };
+        if !same && !draft.is_changed() {
+            self.open(rule, is_new, cx);
+            return;
         }
+        // Open already, or in the way.
+        self.trouble = (!same).then(|| "Save or cancel this alert first.".into());
+        cx.notify();
     }
 
     /// Change the rule in the form.

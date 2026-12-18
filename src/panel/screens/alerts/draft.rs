@@ -38,6 +38,8 @@ pub struct Draft {
     pub chat: Chat,
     /// What it does; what sets it off is above.
     rule: Rule,
+    /// What it started as.
+    start: Rule,
 }
 
 impl Draft {
@@ -52,6 +54,7 @@ impl Draft {
             },
             game: Game::default(),
             chat: Chat::default(),
+            start: rule.clone(),
             rule: rule.clone(),
         };
         match rule.when {
@@ -59,7 +62,14 @@ impl Draft {
             When::Game(game) => (draft.kind, draft.game) = (Kind::Game, game),
             When::Chat(chat) => (draft.kind, draft.chat) = (Kind::Chat, chat),
         }
+        // As it's written when nothing is changed.
+        draft.start = draft.rule();
         draft
+    }
+
+    /// Whether there's something to lose.
+    pub fn is_changed(&self) -> bool {
+        self.rule() != self.start
     }
 
     /// What it does.
@@ -269,12 +279,15 @@ mod tests {
 
     #[test]
     fn an_alert_for_a_system_can_be_saved_as_it_is() {
-        let draft = Draft::of(0, hostiles_in("N2IS-B"), None);
+        let mut draft = Draft::of(0, hostiles_in("N2IS-B"), None);
         assert_eq!(draft.problem(), None);
+        assert!(!draft.is_changed());
         assert_eq!(
             draft.rule().when.sentence(),
             "When any pilot, any ship or a gate camp is reported in N2IS-B"
         );
+        draft.intel.to = 2;
+        assert!(draft.is_changed());
     }
 
     #[test]
