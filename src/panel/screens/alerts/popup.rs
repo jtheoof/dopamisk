@@ -272,7 +272,8 @@ impl Popups {
 }
 
 pub fn send_to_desktop(alert: &Alert) {
-    notify::send(&alert.title, &alert.lines.join("\n"), Urgency::Normal);
+    let note = &alert.note;
+    notify::send(&note.title, &note.lines().join("\n"), Urgency::Normal);
 }
 
 fn anchor(spot: Spot) -> Anchor {
@@ -312,7 +313,7 @@ impl Render for PopupView {
         let hover = window.is_window_hovered().then(|| color(t.hover));
         let cards = self.popups.read(cx).cards.iter().map(|card| {
             let (popups, id) = (self.popups.clone(), card.id);
-            let mut lines = card.alert.lines.clone();
+            let mut lines = card.alert.note.lines();
             let last = lines.pop();
             div()
                 .id(("card", id))
@@ -345,7 +346,7 @@ impl Render for PopupView {
                         .text_size(text::BODY)
                         .text_color(color(t.text_strong))
                         .line_clamp(2)
-                        .child(card.alert.title.clone()),
+                        .child(card.alert.note.title.clone()),
                 )
                 .children(lines.into_iter().map(|line| {
                     div()
