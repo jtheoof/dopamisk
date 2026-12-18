@@ -1,0 +1,574 @@
+//! What's known of each system, from what's reported, after Rift: a new
+//! report of a system replaces the last one, a pilot seen elsewhere has
+//! moved, one killed is gone, and an answer is read with its question.
+
+use super::read::{Keyword, Kind, Question, Token};
+use std::collections::BTreeMap;
+
+/// How long after a question another message may answer it, without
+/// saying whose.
+const ANSWER_WITHIN: i64 = 15;
+/// The messages before one, in its channel, that it may follow on from.
+const CONTEXT: usize = 10;
+const CONTEXT_WITHIN: i64 = 300;
+
+/// A message of an intel channel, read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Report {
+    /// Unix time.
+    pub time: i64,
+    pub channel: String,
+    pub author: String,
+    pub tokens: Vec<Token>,
+    /// By itself, without what was said before.
+    pub sense: Sense,
+}
+
+impl Report {
+    pub fn new(time: i64, channel: String, author: String, tokens: Vec<Token>) -> Self {
+        Report {
+            time,
+            channel,
+            author,
+            sense: Sense::of(&tokens),
+            tokens,
+        }
+    }
+}
+
+/// Something in a system. Systems are indices in the universe.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Found {
+    Pilot {
+        id: u64,
+        name: String,
+    },
+    /// So many pilots nobody named.
+    Others(u32),
+    Ship {
+        ship: u32,
+        count: u32,
+    },
+    /// They're at the gate, or Ansiblex, to this system.
+    Gate {
+        to: usize,
+        ansiblex: bool,
+    },
+    NoVisual,
+    Wormhole,
+    Spike,
+    Ess,
+    Skyhook,
+    GateCamp,
+    CombatProbes,
+    Bubbles,
+}
+
+impl Found {
+    /// Goes where the pilots go.
+    fn with_pilots(&self) -> bool {
+        use Found::*;
+        matches!(
+            self,
+            Pilot { .. } | Others(_) | Ship { .. } | Gate { .. } | NoVisual
+        )
+    }
+
+    /// Gone once the system is clear.
+    fn clearable(&self) -> bool {
+        self.with_pilots() || matches!(self, Found::Spike | Found::GateCamp)
+    }
+
+    fn is_pilot(&self) -> bool {
+        matches!(self, Found::Pilot { .. })
+    }
+
+    fn is_ship(&self) -> bool {
+        matches!(self, Found::Ship { .. })
+    }
+
+    /// The same thing, maybe in another number.
+    fn same(&self, other: &Found) -> bool {
+        match (self, other) {
+            (Found::Pilot { id: a, .. }, Found::Pilot { id: b, .. }) => a == b,
+            (Found::Ship { ship: a, .. }, Found::Ship { ship: b, .. }) => a == b,
+            _ => std::mem::discriminant(self) == std::mem::discriminant(other),
+        }
+    }
+}
+
+/// What a message means.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Sense {
+    pub systems: Vec<usize>,
+    pub found: Vec<Found>,
+    /// The names of those killed.
+    pub kills: Vec<String>,
+    pub questions: Vec<Question>,
+    pub moved_to: Option<usize>,
+    pub clear: bool,
+}
+
+impl Sense {
+    pub fn of(tokens: &[Token]) -> Sense {
+        let mut sense = Sense::default();
+        let mut others = 0;
+        let mut all = 0;
+        for Token { text, kind } in tokens {
+            let Some(kind) = kind else { continue };
+            let found = match kind {
+                Kind::System(i) => {
+                    sense.systems.push(*i);
+                    continue;
+                }
+                Kind::Pilot(id) => Found::Pilot {
+                    id: *id,
+                    name: text.clone(),
+                },
+                Kind::Ship { ship, count } => Found::Ship {
+                    ship: *ship,
+                    count: *count,
+                },
+                Kind::Count { count, more } => {
+                    *(if *more { &mut others } else { &mut all }) = *count;
+                    continue;
+                }
+                Kind::Gate { to, ansiblex } => Found::Gate {
+                    to: *to,
+                    ansiblex: *ansiblex,
+                },
+                Kind::Movement { to } => {
+                    sense.moved_to = Some(*to);
+                    continue;
+                }
+                Kind::Question(question) => {
+                    sense.questions.push(*question);
+                    continue;
+                }
+                Kind::Kill { victim, .. } => {
+                    sense.kills.push(victim.clone());
+                    continue;
+                }
+                Kind::Url => continue,
+                Kind::Keyword(Keyword::Clear) => {
+                    sense.clear = true;
+                    continue;
+                }
+                Kind::Keyword(Keyword::NoVisual) => Found::NoVisual,
+                Kind::Keyword(Keyword::Wormhole) => Found::Wormhole,
+                Kind::Keyword(Keyword::Spike) => Found::Spike,
+                Kind::Keyword(Keyword::Ess) => Found::Ess,
+                Kind::Keyword(Keyword::Skyhook) => Found::Skyhook,
+                Kind::Keyword(Keyword::GateCamp) => Found::GateCamp,
+                Kind::Keyword(Keyword::CombatProbes) => Found::CombatProbes,
+                Kind::Keyword(Keyword::Bubbles) => Found::Bubbles,
+            };
+            sense.found.push(found);
+        }
+        let named = sense.found.iter().filter(|f| f.is_pilot()).count() as u32;
+        let others = others.max(u32::saturating_sub(all, named));
+        if others > 0 {
+            sense.found.push(Found::Others(others));
+        }
+        sense
+    }
+
+    fn answers(&self, question: &Sense) -> bool {
+        let same_systems = self.systems.is_empty()
+            || question.systems.is_empty()
+            || (self.systems.iter().all(|s| question.systems.contains(s))
+                && question.systems.iter().all(|s| self.systems.contains(s)));
+        let any = |f: fn(&Found) -> bool| self.found.iter().any(f);
+        same_systems
+            && question.questions.iter().any(|q| match q {
+                Question::Location => any(|f| {
+                    use Found::*;
+                    matches!(f, Gate { .. } | Wormhole | Ess | Skyhook | NoVisual)
+                }),
+                Question::Ships => any(Found::is_ship),
+                Question::Number => any(|f| {
+                    matches!(f, Found::Others(_))
+                        || matches!(f, Found::Ship { count, .. } if *count > 1)
+                }),
+                Question::Status => true,
+            })
+    }
+
+    /// This, said after `before`: neither of the `authors` is the intel.
+    fn after(&self, before: &Sense, authors: &[&str]) -> Sense {
+        let is_author =
+            |f: &Found| matches!(f, Found::Pilot { name, .. } if authors.contains(&name.as_str()));
+        let mut merged = before.clone();
+        merged
+            .found
+            .retain(|f| !is_author(f) && *f != Found::NoVisual);
+        for found in self.found.iter().filter(|f| !is_author(f)) {
+            let replaces = matches!(found, Found::Others(_) | Found::Ship { .. });
+            if replaces {
+                merged.found.retain(|f| !f.same(found));
+            }
+            if !merged.found.contains(found) {
+                merged.found.push(found.clone());
+            }
+        }
+        for &system in &self.systems {
+            if !merged.systems.contains(&system) {
+                merged.systems.push(system);
+            }
+        }
+        for victim in &self.kills {
+            if !merged.kills.contains(victim) {
+                merged.kills.push(victim.clone());
+            }
+        }
+        merged.questions = self.questions.clone();
+        merged.moved_to = self.moved_to.or(before.moved_to);
+        merged.clear = self.clear;
+        merged
+    }
+}
+
+/// Something in a system, and when that was said.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dated {
+    pub time: i64,
+    pub found: Found,
+    /// When the system was said to be clear of it.
+    pub cleared: Option<i64>,
+}
+
+/// What's known of each system, by its index in the universe.
+pub type Known = BTreeMap<usize, Vec<Dated>>;
+
+/// How many pilots there are, as far as known, and what's as bad as
+/// more of them.
+pub fn danger(known: &[Dated]) -> u32 {
+    let there = || known.iter().filter(|d| d.cleared.is_none());
+    let (mut pilots, mut ships, mut more) = (0, 0, 0);
+    for dated in there() {
+        match dated.found {
+            Found::Pilot { .. } => pilots += 1,
+            Found::Others(n) => pilots += n,
+            Found::Ship { count, .. } => ships += count,
+            Found::GateCamp => more += 3,
+            Found::Spike => more += 10,
+            _ => {}
+        }
+    }
+    pilots.max(ships) + more
+}
+
+#[derive(Debug, Default)]
+pub struct State {
+    known: Known,
+}
+
+impl State {
+    /// Take in a report. `before` are the reports already taken in, the
+    /// oldest first. Returns what it means, what was asked before it
+    /// included, and the system it's about.
+    pub fn report(&mut self, report: &Report, before: &[Report]) -> (Sense, Option<usize>) {
+        let context: Vec<&Report> = before
+            .iter()
+            .rev()
+            .filter(|r| r.channel == report.channel)
+            .take(CONTEXT)
+            .take_while(|r| report.time - r.time < CONTEXT_WITHIN)
+            .collect();
+        let sense = in_context(report, &context);
+        let system = sense.systems.first().copied();
+        let about = system.or_else(|| last_seen(&sense, &context));
+        if let (Some(at), true) = (about, sense.questions.is_empty()) {
+            self.update(report.time, at, system.is_some(), &sense);
+        }
+        for dated in self.known.values_mut() {
+            dated.retain(
+                |d| !matches!(&d.found, Found::Pilot { name, .. } if sense.kills.contains(name)),
+            );
+        }
+        self.tidy();
+        (sense, about)
+    }
+
+    fn update(&mut self, time: i64, at: usize, named: bool, sense: &Sense) {
+        if let Some(to) = sense.moved_to {
+            let moved: Vec<Found> =
+                (sense.found.iter().filter(|f| f.with_pilots()).cloned()).collect();
+            if let Some(known) = self.known.get_mut(&at) {
+                known.retain(|d| !moved.contains(&d.found));
+            }
+            self.add(time, to, true, &moved);
+            self.leave_others(to, &moved);
+            return;
+        }
+        let mut found = sense.found.clone();
+        if sense.clear {
+            for dated in self.known.entry(at).or_default() {
+                if dated.found.clearable() {
+                    dated.cleared.get_or_insert(time);
+                }
+            }
+            found.retain(|f| !f.clearable());
+        }
+        self.add(time, at, named, &found);
+        self.leave_others(at, &found);
+    }
+
+    /// Something was seen in a system; with `replace`, whoever was said
+    /// to be there before isn't any more.
+    fn add(&mut self, time: i64, at: usize, replace: bool, found: &[Found]) {
+        let known = self.known.entry(at).or_default();
+        let who = |f: &Found| f.is_pilot() || f.is_ship() || matches!(f, Found::Others(_));
+        if replace && found.iter().any(who) {
+            known.retain(|d| !d.found.with_pilots());
+        }
+        for found in found {
+            known.retain(|d| !d.found.same(found));
+            known.push(Dated {
+                time,
+                found: found.clone(),
+                cleared: None,
+            });
+        }
+    }
+
+    /// The pilots `found` in `to` have left every other system. If they
+    /// were all of those there, they took the ships seen there along.
+    fn leave_others(&mut self, to: usize, found: &[Found]) {
+        let moved = |d: &Dated| d.found.is_pilot() && found.iter().any(|f| f.same(&d.found));
+        let mut ships: Vec<Dated> = Vec::new();
+        for (_, known) in self.known.iter_mut().filter(|(at, _)| **at != to) {
+            let pilots = known.iter().filter(|d| d.found.is_pilot()).count();
+            let left = known.iter().filter(|d| moved(d)).count();
+            known.retain(|d| !moved(d));
+            let there = known.iter().filter(|d| d.found.is_ship()).count();
+            if left > 0 && left == pilots && there <= pilots {
+                ships.extend(known.extract_if(.., |d| d.found.is_ship()));
+            }
+        }
+        let known = self.known.entry(to).or_default();
+        for ship in ships {
+            if !known.iter().any(|d| d.found.same(&ship.found)) {
+                known.push(ship);
+            }
+        }
+    }
+
+    /// "No visual" means nothing with nobody there, nor a gate alone.
+    fn tidy(&mut self) {
+        for known in self.known.values_mut() {
+            let there =
+                |f: fn(&Found) -> bool| known.iter().any(|d| d.cleared.is_none() && f(&d.found));
+            let pilots = there(|f| matches!(f, Found::Pilot { .. } | Found::Others(_)));
+            let only_gate = !there(|f| !matches!(f, Found::Gate { .. } | Found::NoVisual));
+            known.retain(|d| {
+                d.cleared.is_some()
+                    || match d.found {
+                        Found::NoVisual => pilots,
+                        Found::Gate { .. } => !only_gate,
+                        _ => true,
+                    }
+            });
+        }
+        self.known.retain(|_, known| !known.is_empty());
+    }
+
+    /// Forget what was said before `since` (Unix time).
+    pub fn forget(&mut self, since: i64) {
+        for known in self.known.values_mut() {
+            known.retain(|d| d.time >= since);
+        }
+        self.known.retain(|_, known| !known.is_empty());
+    }
+
+    pub fn known(&self) -> &Known {
+        &self.known
+    }
+}
+
+/// What a report means after those before it (the last one first): an
+/// answer has its question's system and pilots too.
+fn in_context(report: &Report, context: &[&Report]) -> Sense {
+    // Naming someone who wrote before may be answering them.
+    let asked_by = |sense: &Sense| {
+        let named = |r: &&&Report| {
+            (sense.found.iter())
+                .any(|f| matches!(f, Found::Pilot { name, .. } if *name == r.author))
+        };
+        context.iter().find(named).copied()
+    };
+    let just_asked = || {
+        let asked = |r: &&&Report| !r.sense.questions.is_empty();
+        let recent = |r: &&Report| report.time - r.time <= ANSWER_WITHIN;
+        context.iter().find(asked).copied().filter(recent)
+    };
+    let question = asked_by(&report.sense)
+        .filter(|q| report.sense.answers(&q.sense))
+        .or_else(|| just_asked().filter(|q| report.sense.answers(&q.sense)));
+    let Some(question) = question else {
+        return report.sense.clone();
+    };
+    let mut authors: Vec<&str> = context.iter().map(|r| r.author.as_str()).collect();
+    authors.push(&report.author);
+    let answer = report.sense.after(&question.sense, &authors);
+    match asked_by(&question.sense) {
+        Some(first) => answer.after(&first.sense, &authors),
+        None => answer,
+    }
+}
+
+/// Where the pilots of a message that names no system were last said to
+/// be.
+fn last_seen(sense: &Sense, context: &[&Report]) -> Option<usize> {
+    let pilots: Vec<&Found> = sense.found.iter().filter(|f| f.is_pilot()).collect();
+    let all_in = |r: &&&Report| (pilots.iter()).all(|p| r.sense.found.iter().any(|f| f.same(p)));
+    if pilots.is_empty() {
+        return None;
+    }
+    let reports = context.iter().filter(all_in);
+    reports
+        .filter_map(|r| r.sense.systems.last().copied())
+        .next()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::eve_api::{Activity, Pilot};
+    use crate::eve_data::{types, universe};
+    use crate::intel::read;
+
+    /// Reports, one a minute unless it says otherwise, in one channel.
+    #[derive(Default)]
+    struct Chat {
+        reports: Vec<Report>,
+        state: State,
+    }
+
+    impl Chat {
+        fn say(&mut self, time: i64, author: &str, text: &str) -> (Sense, Option<usize>) {
+            let pilots = ["Ana", "Bob", "Cyd", "Scout", "Asker"];
+            let names = pilots.iter().enumerate().map(|(i, name)| {
+                let pilot = Pilot {
+                    id: i as u64,
+                    name: name.to_string(),
+                    activity: Activity::Active,
+                };
+                (name.to_string(), Some(pilot))
+            });
+            let tokens = read::read(text, &[], &names.collect());
+            let report = Report::new(time, "intel".into(), author.into(), tokens);
+            let result = self.state.report(&report, &self.reports);
+            self.reports.push(report);
+            result
+        }
+
+        /// What's in a system, in words.
+        fn at(&self, system: &str) -> String {
+            let known = self.state.known().get(&universe().find(system).unwrap());
+            let show = |d: &Dated| {
+                let found = match &d.found {
+                    Found::Pilot { name, .. } => name.clone(),
+                    Found::Others(n) => format!("+{n}"),
+                    Found::Ship { ship, count } => {
+                        format!("{count} {}", types().get(*ship).unwrap().name)
+                    }
+                    Found::Gate { to, .. } => format!("gate {}", universe().systems[*to].name),
+                    other => format!("{other:?}"),
+                };
+                format!(
+                    "{found}{}",
+                    if d.cleared.is_some() {
+                        " (cleared)"
+                    } else {
+                        ""
+                    }
+                )
+            };
+            known.map_or(String::new(), |k| {
+                k.iter().map(show).collect::<Vec<_>>().join(", ")
+            })
+        }
+    }
+
+    #[test]
+    fn a_new_report_replaces_the_last() {
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "N2IS-B  Ana  Sabre bubbles");
+        assert_eq!(chat.at("N2IS-B"), "Ana, 1 Sabre, Bubbles");
+        chat.say(60, "Scout", "N2IS-B  Bob  +2 nv");
+        assert_eq!(chat.at("N2IS-B"), "Bubbles, Bob, NoVisual, +2");
+        // 4 in all, with Bob.
+        chat.say(120, "Scout", "N2IS-B  Bob  4 neuts");
+        assert_eq!(chat.at("N2IS-B"), "Bubbles, Bob, +3");
+        let known = chat.state.known().values().next().unwrap();
+        assert_eq!(danger(known), 4);
+    }
+
+    #[test]
+    fn pilots_move_with_their_ships() {
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "N2IS-B  Ana  Sabre");
+        chat.say(60, "Scout", "3T7-M8  Ana");
+        assert_eq!(chat.at("N2IS-B"), "");
+        assert_eq!(chat.at("3T7-M8"), "Ana, 1 Sabre");
+        // With somebody left behind, the ship could be theirs.
+        chat.say(120, "Scout", "3T7-M8  Ana  Bob  Sabre");
+        chat.say(180, "Scout", "N2IS-B  Ana");
+        assert_eq!(chat.at("3T7-M8"), "Bob, 1 Sabre");
+        assert_eq!(chat.at("N2IS-B"), "Ana");
+        // No system named: the one they were in.
+        chat.say(200, "Scout", "Ana jumped 3T7-M8");
+        assert_eq!(chat.at("N2IS-B"), "");
+        assert_eq!(chat.at("3T7-M8"), "Ana");
+    }
+
+    #[test]
+    fn clear_and_killed() {
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "N2IS-B  Ana  Sabre gate camp wh");
+        chat.say(60, "Scout", "N2IS-B clr");
+        assert_eq!(
+            chat.at("N2IS-B"),
+            "Ana (cleared), 1 Sabre (cleared), GateCamp (cleared), Wormhole"
+        );
+        assert_eq!(danger(chat.state.known().values().next().unwrap()), 0);
+        chat.say(120, "Scout", "N2IS-B  Ana  Bob");
+        chat.say(130, "Scout", "Kill: Ana (Sabre)");
+        assert_eq!(chat.at("N2IS-B"), "GateCamp (cleared), Wormhole, Bob");
+    }
+
+    #[test]
+    fn answers_follow_questions() {
+        let mut chat = Chat::default();
+        chat.say(0, "Asker", "N2IS-B  status?");
+        assert_eq!(chat.at("N2IS-B"), "", "a question isn't intel");
+        chat.say(10, "Scout", "clr");
+        chat.say(20, "Scout", "3T7-M8  Ana");
+        chat.say(30, "Asker", "Ana  shiptype?");
+        let (sense, system) = chat.say(40, "Scout", "sabre");
+        assert!(sense.found.iter().any(Found::is_ship));
+        assert_eq!(system, universe().find("3T7-M8"));
+        assert_eq!(chat.at("3T7-M8"), "Ana, 1 Sabre");
+        // Too late to be an answer.
+        chat.say(50, "Asker", "N2IS-B  shiptype?");
+        assert_eq!(chat.say(90, "Scout", "loki").1, None);
+        // But not if it says whose question it is.
+        assert_eq!(
+            chat.say(100, "Scout", "Asker  loki").1,
+            universe().find("N2IS-B")
+        );
+        assert_eq!(chat.at("N2IS-B"), "1 Loki");
+    }
+
+    #[test]
+    fn forgets() {
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "N2IS-B  wh");
+        chat.say(60, "Scout", "N2IS-B  Ana");
+        chat.state.forget(30);
+        assert_eq!(chat.at("N2IS-B"), "Ana");
+        chat.state.forget(90);
+        assert!(chat.state.known().is_empty());
+    }
+}
