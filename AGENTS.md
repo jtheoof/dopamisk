@@ -127,6 +127,10 @@ them as plain review checklists:
   window looks or behaves, checks the diff (and a screenshot of the
   window, when there is one) against the design guidelines in
   `docs/design.md`.
+- `security-reviewer`: before a pull request that touches logins, tokens,
+  the keyring, the login's callback server, or what's done with text from
+  strangers (chat, names, copied text), checks the diff for ways to leak
+  or misuse them.
 
 - Keep `Copyright (c) 2025 Isomerc` in `LICENSE.md`: Dopamisk is a fork of
   [Nicotine](https://github.com/isomerc/nicotine).
