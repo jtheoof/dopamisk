@@ -46,6 +46,8 @@ pub mod size {
     pub const FOOTER_BUTTON: Pixels = px(40.);
     /// Label plus control: the pitch of form rows.
     pub const FORM_ROW: Pixels = px(40.);
+    /// A line of a list of messages: a compact one's whole row.
+    pub const MESSAGE_LINE: Pixels = px(24.);
     /// The pitch of checkbox and radio rows.
     pub const CHECK_ROW: Pixels = px(28.);
     pub const CHECKBOX: Pixels = px(16.);
