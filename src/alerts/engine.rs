@@ -282,6 +282,11 @@ impl Engine {
         };
         let note = Notification {
             kill: Some(kill.id),
+            found: vec![Found::Kill {
+                id: kill.id,
+                lost: kill.lost,
+                victim: kill.victim.as_ref().map(|v| v.name.clone()),
+            }],
             ..Notification::new(kill.time, Origin::Kill, said)
         };
         self.intel(&found, &[kill.system], note, now)
@@ -355,6 +360,7 @@ impl Engine {
         note.title = format!("{} in {}", first.title, system.name);
         note.place.clone_from(&first.from);
         note.system = Some(system.id);
+        note.found.extend_from_slice(found);
         let rules: Vec<&Rule> = hits.iter().map(|h| &h.rule).collect();
         self.alert(&rules, note, now)
     }
@@ -1215,6 +1221,22 @@ mod tests {
             attackers: attackers.iter().map(pilot).collect(),
             ships: vec![(types().ship("Sabre").unwrap().id, 1)],
         }
+    }
+
+    #[test]
+    fn a_notification_has_what_was_found() {
+        let mut game = intel(near(system("N2IS-B"), 0, 0));
+        // Mia is mine.
+        let alert = game
+            .say(START + 5, "Scout", "N2IS-B Ana Mia drake")
+            .unwrap();
+        let found = &alert.note.found;
+        assert!(matches!(&found[0], Found::Pilot { name, .. } if name == "Ana"));
+        assert!(
+            matches!(found[1], Found::Ship { count: 1, .. }),
+            "{found:?}"
+        );
+        assert_eq!(found.len(), 2);
     }
 
     #[test]
