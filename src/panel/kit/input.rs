@@ -40,6 +40,7 @@ pub struct TextInput {
     placeholder: Option<SharedString>,
     disabled: bool,
     on_step: Option<OnStep>,
+    search: bool,
 }
 
 impl TextInput {
@@ -49,6 +50,7 @@ impl TextInput {
             placeholder: None,
             disabled: false,
             on_step: None,
+            search: false,
         }
     }
 
@@ -69,6 +71,13 @@ impl TextInput {
     /// value (the screen parses, clamps and writes it back).
     pub fn number(mut self, f: impl Fn(StepAction, &mut Window, &mut App) + 'static) -> Self {
         self.on_step = Some(Rc::new(f));
+        self
+    }
+
+    /// A search field: a magnifier, and a `×` that empties it, as Esc
+    /// does.
+    pub fn search(mut self) -> Self {
+        self.search = true;
         self
     }
 }
@@ -144,6 +153,14 @@ impl RenderOnce for TextInput {
                 None,
                 color(border),
             ))
+            .when(self.search, |d| {
+                d.child(
+                    Icon::new(IconName::Search)
+                        .size(size::ICON)
+                        .ml(size::S8)
+                        .text_color(color(t.text_secondary)),
+                )
+            })
             .child(
                 // Body-size text, centred in the field: the input as tall
                 // as its line, the field centring it.
@@ -184,6 +201,33 @@ impl RenderOnce for TextInput {
                             .h_auto()
                             .py_0(),
                     ),
+            )
+            .when(
+                self.search && !self.state.read(cx).value().is_empty(),
+                |d| {
+                    let (click, key) = (self.state.clone(), self.state.clone());
+                    d.capture_key_down(move |ev, w, cx| {
+                        if ev.keystroke.key == "escape" {
+                            cx.stop_propagation();
+                            set_text(&key, "", w, cx);
+                        }
+                    })
+                    .child(
+                        div()
+                            .id("clear")
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(size::CONTROL)
+                            .h_full()
+                            .cursor_pointer()
+                            .text_color(color(t.text_secondary))
+                            .hover(|s| s.text_color(color(t.text_strong)))
+                            .child(Icon::new(IconName::Close).size(size::ICON))
+                            .on_click(move |_, w, cx| set_text(&click, "", w, cx)),
+                    )
+                },
             )
             .when_some(step, |d, f| {
                 let keys = f.clone();
