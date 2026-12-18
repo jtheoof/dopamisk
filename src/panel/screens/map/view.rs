@@ -740,6 +740,11 @@ impl MapView {
                     .checked(map.follow)
                     .on_change(move |on, _, cx| state.update(cx, |map, cx| map.set_follow(on, cx))),
             )
+            .child(
+                self.option("legend", "Legend", map.settings.legend, |s, on| {
+                    s.legend = on
+                }),
+            )
             .child(HelpIcon::new("keys", KEYS))
             .child(
                 options_button(self.options_open).on_click(cx.listener(|view, _, _, cx| {
@@ -749,17 +754,19 @@ impl MapView {
             )
     }
 
+    fn option(&self, id: &'static str, label: &'static str, on: bool, set: Set) -> Checkbox {
+        let state = self.state.clone();
+        Checkbox::new(id)
+            .label(label)
+            .checked(on)
+            .on_change(move |on, _, cx| {
+                state.update(cx, |map, cx| map.set_option(set, on, cx));
+            })
+    }
+
     /// The parts of the popups, to switch on and off.
     fn intel_options(&self, t: &Tokens, cx: &mut Context<Self>) -> Div {
         let settings = &self.state.read(cx).settings;
-        let option = |id, label: &'static str, on, set: Set| {
-            let state = self.state.clone();
-            Checkbox::new(id).label(label).checked(on).on_change(
-                move |on, _, cx: &mut gpui::App| {
-                    state.update(cx, |map, cx| map.set_option(set, on, cx))
-                },
-            )
-        };
         let label = div()
             .flex_none()
             .w(size::OPTIONS_LABEL)
@@ -768,22 +775,24 @@ impl MapView {
             .child("Intel");
         row()
             .child(label)
-            .child(option(
+            .child(self.option(
                 "popups",
                 "Popups for New Intel",
                 settings.popups,
                 |s, on| s.popups = on,
             ))
-            .child(option("tags", "Tags and Danger", settings.tags, |s, on| {
-                s.tags = on
-            }))
-            .child(option(
+            .child(
+                self.option("tags", "Tags and Danger", settings.tags, |s, on| {
+                    s.tags = on
+                }),
+            )
+            .child(self.option(
                 "pictures",
                 "Portraits and Logos",
                 settings.pictures,
                 |s, on| s.pictures = on,
             ))
-            .child(option(
+            .child(self.option(
                 "ships",
                 "Ships Around Systems",
                 settings.ships_around,
@@ -793,6 +802,7 @@ impl MapView {
 
     fn legend(&self, t: &Tokens, cx: &Context<Self>) -> Option<Div> {
         let map = self.state.read(cx);
+        let wanted = map.settings.legend;
         let entry = |(ink, label): (gpui::Hsla, String)| {
             div()
                 .flex()
@@ -806,15 +816,17 @@ impl MapView {
             .map(|(ink, label)| (color(Rgb(*ink)), label.clone()))
             .collect();
         let colors = !entries.is_empty();
+        // Without it, what's missing is still said.
+        entries.retain(|_| wanted);
         let mut intel = Vec::new();
-        if !map.intel.is_empty() {
+        if wanted && !map.intel.is_empty() {
             let age = |age, label: &str| (color(Rgb(age_color(age))), label.to_string());
             intel.push(age(Age::New, "Intel, last minute"));
             intel.push(age(Age::Recent, "Intel, last 5 minutes"));
             intel.push(age(Age::Old, "Older intel"));
             intel.push((color(t.positive), "Reported clear".into()));
         }
-        let drawn = map.settings.ships_around && {
+        let drawn = wanted && map.settings.ships_around && {
             let lens = map.lens.borrow();
             canvas::has_ships(lens.camera(&map.chart).gap(&map.chart))
         };

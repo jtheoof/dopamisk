@@ -541,10 +541,11 @@ names are small `text`, followed by the security status in its security
 colour; a name that has no room isn't shown until there is some. Colour
 on a system means data (security, jumps, kills, our characters), never
 decoration, and a legend says what; a system with nothing to say is a
-quiet grey (`#878787`). Our own choices, not taken from EVE: our
-characters' systems have a ring in the theme accent, and those with
-intel a glow in red, orange or brown by its age, green once reported
-clear.
+quiet grey (`#878787`). The legend can be switched off; when the numbers
+for the colours can't be had, that's still said in its place. Our own
+choices, not taken from EVE: our characters' systems have a ring in the
+theme accent, and those with intel a glow in red, orange or brown by its
+age, green once reported clear.
 
 The popup over a system with intel, ours as well:
 
