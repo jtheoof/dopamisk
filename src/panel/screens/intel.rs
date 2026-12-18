@@ -18,7 +18,7 @@ use crate::panel::kit::{
     icons, set_text, Button, Checkbox, Choice, Choices, Dropdown, FormRow, InputEvent, InputState,
     Note, Section, TextInput, Tone, Truncated,
 };
-use crate::panel::theme::{size, text};
+use crate::panel::theme::{color, size, text, tokens};
 
 /// How long intel counts, in seconds.
 const EXPIRES: [(u32, &str); 9] = [
@@ -226,9 +226,10 @@ fn expiries(configured: u32) -> Vec<Choice<u32>> {
 }
 
 impl Render for IntelView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(window, cx);
         let channels = self.shared.config(cx).intel.channels.clone();
-        let mut list = Section::new("Intel Channels")
+        let list = Section::new("Intel Channels")
             .subtitle("The chat channels where systems and pilots are reported.")
             .help(
                 "Dopamisk reads them from EVE's chat logs, so a character has to have the \
@@ -237,28 +238,50 @@ impl Render for IntelView {
                  To tell pilots from other words, Dopamisk asks EVE's public API about the \
                  names in these channels.",
             );
+        // A frame of its own, so that the channels there are can't be taken
+        // for the fields that add one.
+        let mut rows = div()
+            .flex()
+            .flex_col()
+            .px(size::S8)
+            .py(size::S4)
+            .border_1()
+            .border_color(color(t.border_field))
+            .bg(color(t.surface_sunken));
+        // The regions line up with the controls of the other sections.
+        let name_column = || {
+            div()
+                .flex_none()
+                .w(size::LABEL_COLUMN - size::S8 * 2. - size::LINE)
+                .text_size(text::DETAIL)
+        };
         if channels.is_empty() {
-            list = list.child(Note::new(
-                "No intel channels yet: pick one below.",
-                Tone::Secondary,
-            ));
+            rows = rows.child(Note::new("No intel channels yet.", Tone::Secondary));
+        } else {
+            rows = rows.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(size::S8)
+                    .h(size::TABLE_ROW)
+                    .text_size(text::DETAIL)
+                    .text_color(color(t.text_secondary))
+                    .child(name_column().child("Channel"))
+                    .child("Region"),
+            );
         }
         for (i, (channel, (region, _))) in channels.iter().zip(&self.regions).enumerate() {
             let (state, name) = (self.state.clone(), channel.name.clone());
             let label = SharedString::from(format!("Region of {name}"));
-            list = list.child(
+            rows = rows.child(
                 div()
                     .flex()
                     .items_center()
                     .gap(size::S8)
                     .h(size::FORM_ROW)
                     .child(
-                        // As a form row's label and control.
-                        div()
-                            .flex_none()
-                            .w(size::LABEL_COLUMN - size::S8)
-                            .pr(size::S4)
-                            .text_size(text::DETAIL)
+                        name_column()
+                            .text_color(color(t.text_strong))
                             .child(Truncated::new(("channel", i), name.clone())),
                     )
                     .child(
@@ -279,9 +302,10 @@ impl Render for IntelView {
         let view = cx.entity();
         let nothing_typed = self.typed.read(cx).value().trim().is_empty();
         let none_found = self.found.items().is_empty();
-        let list = list
+        let add = Section::new("Add a Channel")
+            .subtitle("Pick one your characters have had open, or type its name.")
             .child(
-                FormRow::new("Add from the Logs").child(
+                FormRow::new("From the Logs").child(
                     Dropdown::new(&self.found)
                         .placeholder(if none_found {
                             "No other channels found"
@@ -292,7 +316,7 @@ impl Render for IntelView {
                 ),
             )
             .child(
-                FormRow::new("Add by Name").child(
+                FormRow::new("By Name").child(
                     div()
                         .flex()
                         .flex_wrap()
@@ -320,7 +344,8 @@ impl Render for IntelView {
             .flex()
             .flex_col()
             .gap(size::SECTION_GAP)
-            .child(list)
+            .child(list.child(rows))
+            .child(add)
             .child(more)
     }
 }

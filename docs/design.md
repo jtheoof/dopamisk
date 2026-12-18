@@ -481,6 +481,12 @@ control's own value (a dropdown's, say) is left as it is.
 scrolling past a few hundred pixels. Lines under another are indented
 with padding, never with spaces.
 
+**List with fields.** Things the user added, each with a control of its
+own (intel channels and their regions): a box as the preview box's, with
+column headers in `text-secondary` and the names in `text-strong`. What
+adds one is a section of its own under it ("Add a Channel"), never a row
+of the list.
+
 **Busy.** While a job runs, a spinner and what it does show over the
 top right of the screen, without moving anything, and the buttons that
 wait for it grey out. A job over within 150 ms shows neither: the
