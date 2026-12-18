@@ -4,13 +4,15 @@
 
 use gpui::{div, prelude::*, App, ElementId, IntoElement, RenderOnce, SharedString, Window};
 
-use super::frame;
+use super::{frame, Tip};
 use crate::panel::theme::{color, tokens};
 
 #[derive(IntoElement)]
 pub struct Link {
     id: ElementId,
     url: SharedString,
+    label: Option<SharedString>,
+    tip: Option<SharedString>,
 }
 
 impl Link {
@@ -18,7 +20,21 @@ impl Link {
         Link {
             id: id.into(),
             url: url.into(),
+            label: None,
+            tip: None,
         }
+    }
+
+    /// What it says, when that isn't the address.
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// A tooltip, for what the label leaves out.
+    pub fn tip(mut self, tip: impl Into<SharedString>) -> Self {
+        self.tip = Some(tip.into());
+        self
     }
 }
 
@@ -49,7 +65,8 @@ impl RenderOnce for Link {
                     cx.open_url(&key);
                 }
             })
-            .child(self.url)
+            .child(self.label.unwrap_or(self.url))
             .when(ring, |d| d.child(frame::edge_ring(color(t.border_primary))))
+            .when_some(self.tip, |d, tip| d.tip(tip))
     }
 }
