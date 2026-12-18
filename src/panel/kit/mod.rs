@@ -11,6 +11,7 @@
 //! - [`Section`], [`FormRow`], [`GroupHeader`], [`HelpIcon`], [`Tip`],
 //!   [`Note`], [`ButtonRow`]:
 //!   layout and text.
+//! - [`Badge`]: what zKillboard tags a pilot with, in its colours.
 //! - [`Link`]: a web address in text.
 //! - [`Tabs`]: a strip of tabs, closable or not.
 //! - [`Table`] (with [`TableColumn`], and [`TableScroll`] kept by the
@@ -25,6 +26,7 @@
 // A kit: not every option of every widget is used by a screen.
 #![allow(dead_code, unused_imports)]
 
+mod badge;
 mod button;
 mod checkbox;
 mod dropdown;
@@ -39,6 +41,7 @@ mod spinner;
 mod table;
 mod tabs;
 
+pub use badge::Badge;
 pub use button::{Button, ButtonRow};
 pub use checkbox::Checkbox;
 pub use dropdown::{Choice, Choices, Dropdown, Group};

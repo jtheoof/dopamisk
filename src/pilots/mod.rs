@@ -2,6 +2,7 @@
 //! scanner and the map.
 //!
 //! - `stats`: what zKillboard makes of a pilot.
+//! - `tags`: what it tags them with, by its rules and in its colours.
 //! - `ask`: asks EVE's public API and zKillboard about one, gently, and
 //!   remembers the answers.
 //! - `groups`: the names and tickers of corporations and alliances.
@@ -13,6 +14,7 @@ pub mod groups;
 pub mod lookup;
 pub mod pictures;
 pub mod stats;
+pub mod tags;
 
 /// What has a page on zKillboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

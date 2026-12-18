@@ -10,8 +10,8 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Rgb(pub u32);
 
-const WHITE: Rgb = Rgb(0xffffff);
-const BLACK: Rgb = Rgb(0x000000);
+pub const WHITE: Rgb = Rgb(0xffffff);
+pub const BLACK: Rgb = Rgb(0x000000);
 
 impl Rgb {
     pub fn channels(self) -> [u8; 3] {
@@ -34,7 +34,6 @@ impl Rgb {
     }
 
     /// WCAG relative luminance.
-    #[cfg(test)]
     pub fn luminance(self) -> f32 {
         let lin = |c: u8| {
             let c = c as f32 / 255.0;

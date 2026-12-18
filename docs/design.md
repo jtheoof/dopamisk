@@ -41,6 +41,7 @@ from screenshots of the live client and cross-checked with Rift
    subtitle. Longer explanations go in a tooltip or a `?` icon.
 5. **Theme-driven.** Every colour derives from four theme colours, as
    in EVE's colour themes, so a theme change recolours everything.
+   The one exception is pilots' tags, in zKillboard's colours.
 6. **Snappy.** The window answers in the next frame, as the game does:
    no fades, no delays, no waiting. See Responsiveness.
 
@@ -183,7 +184,9 @@ Measured across the eight presets (`152726`–`152841`) and Nord:
 
 Measured on the Nord theme. "Mix" means the seed blended over the
 surface at that opacity, which is how the client derives them. Every
-token lives in one theme module. No colour literal anywhere else.
+token lives in one theme module. No colour literal anywhere else, but
+for zKillboard's colours in `src/pilots/tags.rs` (see Pilots' Tags) and
+the map's in `src/map/colors.rs`.
 
 ### Surfaces
 
@@ -533,6 +536,33 @@ A job that waits for the player somewhere else, such as a login in the
 browser, says what to do there under the header of the section it was
 started from, with a button to cancel it.
 
+## Pilots' Tags
+
+What zKillboard tags a pilot with, in the Scanner, the map's popup, its
+details and the Intel History, by its own rules and never ours: who
+clicks on a pilot finds the same there. One table in the code has them,
+with where they're from (`src/pilots/tags.rs`).
+
+- **White on zKillboard's colour, the same in every theme**: it's a code
+  people know, not a part of the theme. 18 px high, with a 1 px edge in
+  the same hue but lighter, as its dark red is lost on our surfaces.
+- Red for Awox, Ganker and Bait High; orange for FC and Bait Medium; grey
+  for Bait Low; a colour each for Cyno, Blops, Logi, Capital, Super,
+  Titan and Rookie.
+- **Its words in our case**, "Blops", "Logi", with its number where
+  there's room: "Cyno (4)", "FC (High)". On the map only the word, and
+  "Cap" and "Awox" for short.
+- **The greatest threat first**: what can bring a fleet (Cyno, Titan,
+  Super, Blops, Capital), then Bait, FC, Ganker, Logi, Awox, Rookie. Who
+  shoots their own side is no news to another, so Awox comes late and,
+  like Rookie, never stands for a whole system. Of Capital, Super and
+  Titan only the biggest is shown, and of the three kinds of Awox the
+  closest.
+- The tooltip has all of them, with what they mean, the number and the
+  time it covers. On the map that's also where Bait's level is in words.
+- In a table, those there's room for, then "+2". **Copy as Image** writes
+  them as plain text, like the rest of the picture.
+
 ## Map
 
 Black background. Systems are discs, gates are grey lines (`#767674`),
@@ -554,11 +584,12 @@ The popup over a system with intel, ours as well:
   far it is; then the worst pilots, and the ships. What's left out is
   counted ("+12 more") and is in the system's details. An age is written
   once for the rows that share it.
-- **Tags are outlines**, red for what can bring a fleet (Cyno, Titan,
-  Super, Blops, Cap) and grey for the rest, two to a pilot at most. Only
-  the system's own is filled, and only if it's one of the red ones.
+- **Tags are zKillboard's**, in its colours: see Pilots' Tags. Two to a
+  pilot at most. The system's own says how many have it, "2 × Cyno", also
+  when it's one: a pilot's never does.
 - **Danger is a number**, red from 50% and green below, but plain beside
-  a red tag: a cyno is never shown as harmless. Unknown is a grey `?`.
+  a tag of what can bring a fleet: a cyno is never shown as harmless.
+  Unknown is a grey `?`.
   The tooltip has the words, Dangerous or Snuggly, and the figures.
 - **Its size is known at once.** Pictures, tags and tickers have their
   place before they come, with an icon until then, and the rows stay put

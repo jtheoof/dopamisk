@@ -7,6 +7,7 @@ use super::thousands;
 use crate::eve_data::types;
 use crate::pilots::ask::Details;
 use crate::pilots::stats::{self, Stats};
+use crate::pilots::tags::Mark;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -81,7 +82,7 @@ impl Pilot {
         }
     }
 
-    fn stats(&self) -> Option<&Stats> {
+    pub fn stats(&self) -> Option<&Stats> {
         self.found()?;
         self.stats.known()
     }
@@ -249,7 +250,7 @@ impl Column {
             Column::Solo => "Ships destroyed alone",
             Column::Kills => "Ships the pilot helped destroy",
             Column::Losses => "Ships the pilot lost",
-            Column::Tags => "What the pilot is likely to be: FC for fleet commander, Cyno for those who light cynos",
+            Column::Tags => "What zKillboard tags the pilot with, the greatest threat first. Point at them for what they mean",
             Column::Cynos => "Ships lost with a cyno fitted: any, then covert ones",
             Column::FleetCommander => "How likely the pilot is to command fleets, out of 100, from zKillboard",
             Column::Space => "Where most of the pilot's kills are",
@@ -498,7 +499,7 @@ impl Roster {
             Column::Cynos => some(stats?.cynos.all),
             Column::FleetCommander => some(stats?.fleet_commander),
             // Those that say most first.
-            Column::Tags => some(stats?.tags.len() as u32),
+            Column::Tags => some(stats?.marks().len() as u32),
             Column::RecentShips => some(uses(&stats?.recent_ships)),
             Column::TopShips => some(uses(&stats?.top_ships)),
             Column::Affiliates => some(stats?.affiliates.iter().map(|a| a.1).sum()),
@@ -578,7 +579,10 @@ impl Roster {
             Column::Solo => count(stats.solo),
             Column::Kills => count(stats.kills),
             Column::Losses => count(stats.losses),
-            Column::Tags => Some(list(stats.tags.iter().map(|t| t.name()))),
+            Column::Tags => {
+                let tags: Vec<String> = stats.marks().into_iter().map(Mark::label).collect();
+                (!tags.is_empty()).then(|| tags.join(", "))
+            }
             Column::Cynos if stats.cynos.all == 0 => None,
             Column::Cynos if stats.cynos.covert == 0 => count(stats.cynos.all),
             Column::Cynos => Some(format!(
@@ -742,7 +746,8 @@ fn letters(mut n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pilots::stats::{Ship, Tag};
+    use crate::pilots::stats::Ship;
+    use crate::pilots::tags::{Level, Tag};
 
     const NOW: i64 = 1_797_600_000; // 2026-12-18
 
@@ -808,7 +813,18 @@ mod tests {
             gang: Some(91),
             gang_size: Some(13),
             kills: 1589,
-            tags: vec![Tag::FleetCommander, Tag::Cyno],
+            tags: vec![
+                Mark {
+                    tag: Tag::FleetCommander,
+                    count: 0,
+                    level: Some(Level::High),
+                },
+                Mark {
+                    tag: Tag::Cyno,
+                    count: 4,
+                    level: None,
+                },
+            ],
             recent_ships: vec![Ship {
                 type_id: 22456,
                 kills: 2,
@@ -832,7 +848,7 @@ mod tests {
             (Column::Danger, "80%"),
             (Column::Gang, "91% ~13"),
             (Column::Kills, "1,589"),
-            (Column::Tags, "FC, Cyno"),
+            (Column::Tags, "Cyno (4), FC (High)"),
             (Column::RecentShips, "Sabre"),
             (Column::Affiliates, "Friends"),
             (Column::Age, "2 years"),

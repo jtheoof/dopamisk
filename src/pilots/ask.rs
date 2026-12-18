@@ -152,7 +152,13 @@ fn turn(asked: &mut VecDeque<Instant>, now: Instant) -> Option<Duration> {
 struct Known {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sheet: Option<(i64, i64, f32)>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// It was under `record` while the tags had rules of our own: those
+    /// are asked for again.
+    #[serde(
+        rename = "zkillboard",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     record: Option<(i64, Stats)>,
 }
 
@@ -273,5 +279,21 @@ mod tests {
         assert_eq!(memory.stats(7, now), Some(stats));
         assert_eq!(memory.stats(7, now + RECORD_AGE), None);
         assert!(!memory.pilots.lock().unwrap().contains_key(&8));
+    }
+
+    #[test]
+    fn older_records_are_asked_for_again() {
+        let dir = std::env::temp_dir().join(format!("dopamisk-older-{}", std::process::id()));
+        let path = dir.join("scanner.json");
+        let now = now();
+        std::fs::create_dir_all(&dir).unwrap();
+        let older = format!(
+            r#"{{"7": {{"sheet": [{now}, 1000, -2.5], "record": [{now}, {{"tags": ["Cyno"]}}]}}}}"#
+        );
+        std::fs::write(&path, older).unwrap();
+        let memory = Memory::open(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(memory.details(7, now).is_some());
+        assert_eq!(memory.stats(7, now), None);
     }
 }
