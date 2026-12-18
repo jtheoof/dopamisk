@@ -11,6 +11,7 @@
 //! - [`Section`], [`FormRow`], [`GroupHeader`], [`HelpIcon`], [`Tip`],
 //!   [`Note`], [`ButtonRow`]:
 //!   layout and text.
+//! - [`Tabs`]: a strip of tabs, closable or not.
 //! - [`KeyRecorder`] (with [`modifier_items`] for its modifier
 //!   dropdown): records a hotkey as the config stores it.
 //!
@@ -31,6 +32,8 @@ mod layout;
 mod radio;
 mod slider;
 mod spinner;
+#[allow(dead_code)] // Until a window has tabs.
+mod tabs;
 
 pub use button::{Button, ButtonRow};
 pub use checkbox::Checkbox;
@@ -44,6 +47,8 @@ pub use layout::{
 pub use radio::Radios;
 pub use slider::Slider;
 pub use spinner::Spinner;
+#[allow(unused_imports)] // Until a window has tabs.
+pub use tabs::Tabs;
 
 pub use gpui_base::slider::{SliderEvent, SliderState, SliderValue};
 pub use gpui_component::input::{InputEvent, InputState};

@@ -108,6 +108,9 @@ pub mod size {
     pub const LIST_ROWS: usize = 16;
     /// The tallest a preview box grows before it scrolls.
     pub const PREVIEW_MAX: Pixels = px(280.);
+    /// A tab, and the `×` in it.
+    pub const TAB: Pixels = px(32.);
+    pub const TAB_CLOSE: Pixels = px(16.);
     /// Rift's spacing steps.
     pub const S2: Pixels = px(2.);
     pub const S4: Pixels = px(4.);
