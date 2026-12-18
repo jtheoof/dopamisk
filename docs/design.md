@@ -418,7 +418,9 @@ second, pixels). Disabled: the handle at primary 45% and the label in
 **Text input.** Like the dropdown frame, the text at body size, centred
 in it. Placeholder in `text-secondary`, sentence case with a capital
 first ("Found automatically", "Pick a backup"). A search field has a magnifier on the left and a
-clear `×` once it has text. Number inputs get a small up/down spinner;
+clear `×` once it has text. The placeholder turns from
+`text-secondary` to `text` under the pointer, to stay readable on
+`hover`. Number inputs get a small up/down spinner;
 holding an arrow keeps stepping, as holding the key does.
 
 **Context menu.** `surface-menu`, items at body size 22 px high, an

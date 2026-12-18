@@ -388,9 +388,7 @@ impl ThreatsView {
         self.names.truncate(names.len());
         while self.names.len() < names.len() {
             let i = self.names.len();
-            let input = cx.new(|cx| {
-                InputState::new(window, cx).placeholder(format!("Name in alerts (Tab {})", i + 1))
-            });
+            let input = cx.new(|cx| InputState::new(window, cx));
             let sub = cx.subscribe_in(
                 &input,
                 window,
@@ -641,10 +639,12 @@ impl ThreatsView {
                                 row()
                                     .min_h(size::FORM_ROW)
                                     .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w(size::FIELD_MIN)
-                                            .child(TextInput::new(input)),
+                                        div().flex_1().min_w(size::FIELD_MIN).child(
+                                            TextInput::new(input).placeholder(format!(
+                                                "Name in alerts (Tab {})",
+                                                i + 1
+                                            )),
+                                        ),
                                     )
                                     .child(
                                         Checkbox::new(("tab-alert", i))

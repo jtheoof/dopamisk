@@ -286,9 +286,7 @@ impl CharactersView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let new_name = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("New character, as in its EVE window title")
-        });
+        let new_name = cx.new(|cx| InputState::new(window, cx));
         let subs = vec![
             cx.subscribe_in(
                 &new_name,
@@ -344,7 +342,7 @@ impl CharactersView {
     }
 
     fn row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> Row {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Character name"));
+        let name = cx.new(|cx| InputState::new(window, cx));
         let s1 = cx.subscribe_in(
             &name,
             window,
@@ -501,7 +499,7 @@ impl CharactersView {
                 div()
                     .flex_1()
                     .min_w(size::FIELD_MIN)
-                    .child(TextInput::new(&row.name)),
+                    .child(TextInput::new(&row.name).placeholder("Character name")),
             )
             .child(
                 Checkbox::new(id("main", &name))
@@ -664,10 +662,10 @@ impl Render for CharactersView {
                 .min_h(size::FORM_ROW)
                 .child(div().flex_none().w(lead_width()))
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w(size::FIELD_MIN)
-                        .child(TextInput::new(&self.new_name)),
+                    div().flex_1().min_w(size::FIELD_MIN).child(
+                        TextInput::new(&self.new_name)
+                            .placeholder("New character, as in its EVE window title"),
+                    ),
                 )
                 .child(
                     ButtonRow::new().button(Button::new("add", "Add Character").on_click(

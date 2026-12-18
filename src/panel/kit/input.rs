@@ -13,7 +13,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, App, Entity, Focusable, IntoElement, MouseButton, RenderOnce, Task, Window,
+    div, prelude::*, App, Entity, Focusable, IntoElement, MouseButton, RenderOnce, SharedString,
+    Task, Window,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable};
@@ -28,11 +29,15 @@ pub use gpui_component::input::StepAction;
 const REPEAT_DELAY: Duration = Duration::from_millis(400);
 const REPEAT_EVERY: Duration = Duration::from_millis(40);
 
+/// The group of a field's frame, for its placeholder.
+const GROUP: &str = "text-input";
+
 type OnStep = Rc<dyn Fn(StepAction, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 pub struct TextInput {
     state: Entity<InputState>,
+    placeholder: Option<SharedString>,
     disabled: bool,
     on_step: Option<OnStep>,
 }
@@ -41,9 +46,18 @@ impl TextInput {
     pub fn new(state: &Entity<InputState>) -> Self {
         TextInput {
             state: state.clone(),
+            placeholder: None,
             disabled: false,
             on_step: None,
         }
+    }
+
+    /// Shown while the field is empty: sentence case, capital first. Set
+    /// it here, not on the `InputState`: GPUI Kit would draw it in one
+    /// colour, too faint on `hover`.
+    pub fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
+        self.placeholder = Some(text.into());
+        self
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -71,6 +85,10 @@ impl RenderOnce for TextInput {
         };
         let disabled = self.disabled;
         let step = self.on_step.filter(|_| !disabled);
+        let name = self.placeholder.clone();
+        let placeholder = self
+            .placeholder
+            .filter(|_| self.state.read(cx).value().is_empty());
         // The repeated steps of the arrow held down, until it's released.
         let held =
             window.use_keyed_state(("text-input-held", self.state.entity_id()), cx, |_, _| {
@@ -108,6 +126,7 @@ impl RenderOnce for TextInput {
         div()
             // The hover fill needs an id (see `frame::backdrop`).
             .id(("text-input", self.state.entity_id()))
+            .group(GROUP)
             .relative()
             .flex()
             .items_center()
@@ -135,8 +154,30 @@ impl RenderOnce for TextInput {
                     .flex_1()
                     .min_w_0()
                     .h_full()
+                    .when_some(placeholder, |d, p| {
+                        d.child(
+                            div()
+                                // For the hover colour, as the frame's fill.
+                                .id("placeholder")
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .px(size::S8)
+                                .truncate()
+                                .text_color(color(if disabled {
+                                    t.text_disabled
+                                } else {
+                                    t.text_secondary
+                                }))
+                                .when(!disabled, |d| {
+                                    d.group_hover(GROUP, |s| s.text_color(color(t.text)))
+                                })
+                                .child(p),
+                        )
+                    })
                     .child(
                         Input::new(&self.state)
+                            .when_some(name, |i, n| i.aria_label(n))
                             .appearance(false)
                             .disabled(disabled)
                             .with_size(kit_size())
