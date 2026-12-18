@@ -47,6 +47,15 @@ impl System {
     }
 }
 
+/// Whether players would mean a system by only these first letters of its
+/// name: not an English word, an alliance (FRT) or a tech level (T2).
+fn is_short_name(start: &str) -> bool {
+    let digits = start.bytes().filter(u8::is_ascii_digit).count();
+    !matches!(start, "frt" | "ooo" | "t1" | "t2")
+        && (start.len() > 2 || digits == 1)
+        && !super::words::is_word(start)
+}
+
 /// What part of EVE a region is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Space {
@@ -88,8 +97,8 @@ pub struct Universe {
     /// Indices into `systems`, each pair once.
     pub gates: Vec<(usize, usize)>,
     by_name: HashMap<String, usize>,
-    /// The first 2 to 4 letters of the known-space names, lowercase, to
-    /// the systems that start so.
+    /// The first 2 to 4 letters of names like N2IS-B, lowercase, to the
+    /// systems that start so.
     by_start: HashMap<String, Vec<usize>>,
     /// Per system, those a gate leads to.
     neighbours: Vec<Vec<usize>>,
@@ -125,12 +134,13 @@ impl Universe {
             .collect();
         let mut by_start: HashMap<String, Vec<usize>> = HashMap::new();
         for (i, s) in file.systems.iter().enumerate() {
-            if s.map.is_none() {
+            if s.map.is_none() || !s.name.contains('-') {
                 continue;
             }
-            for n in 2..=4 {
-                if let Some(start) = s.name.get(..n).filter(|_| s.name.len() > n) {
-                    by_start.entry(start.to_lowercase()).or_default().push(i);
+            for start in (2..=4).filter_map(|n| s.name.get(..n)) {
+                let start = start.to_lowercase();
+                if is_short_name(&start) {
+                    by_start.entry(start).or_default().push(i);
                 }
             }
         }
@@ -158,8 +168,8 @@ impl Universe {
     }
 
     /// The system a player means: its name in any case, with 0 and O
-    /// mixed up, or its first 2 to 4 letters. One that could be several
-    /// is the only one in `regions` (names), or none.
+    /// mixed up, or the first 2 to 4 letters of one like N2IS-B. One that
+    /// could be several is the only one in `regions` (names), or none.
     pub fn find_said(&self, said: &str, regions: &[String]) -> Option<usize> {
         self.find_start(said, regions)
             .or_else(|| self.find_start(&said.replace('0', "O"), regions))
@@ -338,9 +348,11 @@ mod tests {
         assert_eq!(name("O-3VW8", &[]), Some("0-3VW8"));
         assert_eq!(name("O-VWPB", &[]), Some("O-VWPB"));
         assert_eq!(name("J105934", &[]), Some("J105934"));
-        // Several start with it, and no region says which.
-        assert_eq!(name("ji", &[]), None);
-        assert_eq!(name("jita gate", &[]), None);
+        // Several start with it, unless the region says which.
+        assert_eq!(name("JI-", &[]), None);
+        assert_eq!(name("jit", &[]), None, "a name with no dash is said whole");
+        assert_eq!(name("gate", &[]), None, "not Gateway");
+        assert_eq!(name("T2", &[]), None);
         assert_eq!(name("", &[]), None);
     }
 
