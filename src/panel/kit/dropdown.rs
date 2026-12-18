@@ -89,6 +89,7 @@ where
                 Cut::BottomRight,
                 Some(color(t.surface_sunken)),
                 (!disabled).then(|| color(t.hover)),
+                (!disabled).then(|| color(t.pressed)),
                 color(border),
             ));
         if disabled {

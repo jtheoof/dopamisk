@@ -203,6 +203,8 @@ pub struct Tokens {
 
     // State.
     pub hover: Rgb,
+    /// A control held down, until it's released.
+    pub pressed: Rgb,
     pub selected: Rgb,
     pub selected_item: Rgb,
     pub control_fill: Rgb,
@@ -268,6 +270,7 @@ impl Tokens {
             text_disabled_label: Rgb(0x757676),
 
             hover: surface.mix(primary, 0.16),
+            pressed: surface.mix(primary, 0.25),
             selected: surface_raised.mix(primary, 0.25),
             selected_item: surface_popup.mix(primary, 0.12),
             control_fill: surface.mix(primary, 0.08),
@@ -369,6 +372,7 @@ mod tests {
             ("surface_menu", t.surface_menu),
             ("surface_tooltip", t.surface_tooltip),
             ("hover", t.hover),
+            ("pressed", t.pressed),
             ("selected", t.selected),
             ("selected_item", t.selected_item),
             ("control_fill", t.control_fill),

@@ -87,7 +87,9 @@ impl RenderOnce for Checkbox {
             .px(size::S4)
             .ml(-size::S4)
             .when(!disabled, |c| {
-                c.cursor_pointer().hover(|s| s.bg(color(t.hover)))
+                c.cursor_pointer()
+                    .hover(|s| s.bg(color(t.hover)))
+                    .active(|s| s.bg(color(t.pressed)))
             })
             .child(
                 div()
