@@ -124,12 +124,19 @@ impl History {
         if asked.peek().is_none() {
             return;
         }
-        let during =
-            |e: &&mut Entry| e.system == system && !e.clear && (e.began..=e.time).contains(&time);
+        // A kill may be from before the first word of it, but that's only
+        // for what no entry has.
+        let during = |early: i64| {
+            move |e: &Entry| {
+                e.system == system && !e.clear && (e.began - early..=e.time).contains(&time)
+            }
+        };
         let entries = Rc::make_mut(&mut self.entries);
-        let Some(entry) = entries.iter_mut().find(during) else {
+        let place = entries.iter().position(during(0));
+        let Some(place) = place.or_else(|| entries.iter().position(during(QUIET))) else {
             return;
         };
+        let entry = &mut entries[place];
         entry.alerted = entry.alerted.max(Some(time));
         for alert in asked.flat_map(|a| &a.2) {
             if !entry.alerts.contains(alert) {
@@ -469,6 +476,16 @@ mod tests {
         // Nor is what comes next.
         history.report(170, HERE, &sense(&[pilot(3)]), 170);
         assert!(history.alerted(HERE).is_none());
+    }
+
+    #[test]
+    fn a_late_kill_is_marked_where_it_belongs() {
+        let mut history = History::default();
+        history.report(100, HERE, &sense(&[pilot(2)]), 100);
+        history.kill(&kill(90), true, 135);
+        history.asked_for(HERE, 90, vec!["When a Loki dies".into()]);
+        assert_eq!(history.entries().len(), 1);
+        assert_eq!(history.alerted(HERE).unwrap().alerted, Some(90));
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use gpui::{div, prelude::*, App, Div, ElementId, Role, SharedString, Stateful, Window};
 
-use super::popup::{age, bell, inked, worst, Look, ROW};
+use super::popup::{age, bell, inked, which_alerts, worst, Look, ROW};
 use crate::eve_data;
 use crate::eve_data::universe::Universe;
 use crate::map::history::{Entry, Said};
@@ -70,8 +70,8 @@ pub fn row(
         t.text_secondary
     };
     let mut spoken = format!("{}, {said}, {far}, {when} ago", system.name);
-    if !entry.alerts.is_empty() {
-        spoken += ", one of your alerts";
+    if let Some(which) = which_alerts(&entry.alerts) {
+        spoken = format!("{spoken}. {which}");
     }
     // The others are too faint on a row that's picked.
     let ink = |ink| if picked { t.text } else { ink };
@@ -97,13 +97,13 @@ pub fn row(
         )
         .child(
             div()
-                .flex_1()
                 .min_w_0()
                 .truncate()
                 .map(|d| inked(d, ink(said_ink), t))
                 .child(said),
         )
         .children(bell(&entry.alerts, t))
+        .child(div().flex_1())
         .child(inked(div().flex_none(), ink(far_ink), t).child(far));
     let pilots: Vec<u64> = entry.pilots().collect();
     let tag = look.settings.tags.then(|| worst(&pilots, look)).flatten();

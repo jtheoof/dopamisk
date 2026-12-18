@@ -210,21 +210,28 @@ fn summary(head: &Head, popup: &Popup, look: &Look) -> Div {
         }))
 }
 
+/// The alerts that ask for something, for a tooltip.
+pub fn which_alerts(alerts: &[String]) -> Option<String> {
+    match alerts {
+        [] => None,
+        [one] => Some(format!("Your alert: {one}")),
+        all => Some(format!("Your alerts:\n{}", all.join("\n"))),
+    }
+}
+
 /// An alert asks for this: which, in a tooltip.
 pub fn bell(alerts: &[String], t: &Tokens) -> Option<Stateful<Div>> {
-    let said = match alerts {
-        [] => return None,
-        [one] => format!("Your alert: {one}"),
-        all => format!("Your alerts:\n{}", all.join("\n")),
-    };
-    let icon = Icon::new(icons::ALERTS).size(size::ICON_SMALL);
+    let which = which_alerts(alerts)?;
     Some(
         div()
             .id("alerted")
+            .flex()
             .flex_none()
+            .items_center()
+            .h(size::POPUP_ROW)
             .text_color(color(t.text_strong))
-            .tip(said)
-            .child(icon),
+            .tip(which)
+            .child(Icon::new(icons::ALERTS).size(size::ICON)),
     )
 }
 
