@@ -601,11 +601,9 @@ impl Editor {
                 }))
         });
         Section::new("What to Do")
-            .child(self.flag(
-                "Show a Notification over the Game",
-                d.does().popup,
-                |d, on| d.does_mut().popup = on,
-            ))
+            .child(self.flag("Show a Notification", d.does().popup, |d, on| {
+                d.does_mut().popup = on
+            }))
             .child(
                 self.flag("Send a Desktop Notification", d.does().desktop, |d, on| {
                     d.does_mut().desktop = on
