@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use futures::StreamExt as _;
 use gpui::{
     prelude::*, px, size, AnyWindowHandle, App, Bounds, Context, Entity, Global, QuitMode,
-    TitlebarOptions, WindowBounds, WindowDecorations, WindowId, WindowOptions,
+    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowId, WindowOptions,
 };
 use gpui_base::{set_reduce_motion_preference, ReduceMotionPreference};
 use gpui_component::Root;
@@ -381,15 +381,20 @@ impl Panel {
         self.screens.iter().find_map(|s| s.busy(cx))
     }
 
-    /// The window's close button: refused while a screen writes (closing
-    /// mid-Apply would leave the settings half written).
-    pub fn should_close(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Close the window, its own button or the desktop's: refused while a
+    /// screen writes (closing mid-Apply would leave the settings half
+    /// written). Saves first, what's being typed included.
+    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(job) = self.busy(cx) {
             eprintln!("Panel: not closing while busy ({job})");
-            return false;
+            return;
         }
-        self.flush(cx);
-        true
+        kit::commit_typing(window, cx);
+        let panel = cx.entity();
+        window.defer(cx, move |window, cx| {
+            panel.update(cx, |panel, cx| panel.flush(cx));
+            window.remove_window();
+        });
     }
 
     fn window_closed(&mut self, id: WindowId, cx: &mut Context<Self>) {
@@ -412,8 +417,14 @@ impl Panel {
             self.open_window(cx);
             return;
         }
-        self.flush(cx);
-        cx.quit();
+        if let Some(handle) = self.window {
+            let _ = handle.update(cx, |_, window, cx| kit::commit_typing(window, cx));
+        }
+        let panel = cx.entity();
+        cx.defer(move |cx| {
+            panel.update(cx, |panel, cx| panel.flush(cx));
+            cx.quit();
+        });
     }
 
     /// Write an edit still waiting for its debounce.

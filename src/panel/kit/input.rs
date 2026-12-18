@@ -16,8 +16,8 @@ use gpui::{
     div, prelude::*, App, Entity, Focusable, IntoElement, MouseButton, RenderOnce, SharedString,
     Task, Window,
 };
-use gpui_component::input::{Input, InputState};
-use gpui_component::{Icon, IconName, Sizable};
+use gpui_component::input::{AnyInputState, Input, InputEvent, InputState};
+use gpui_component::{Icon, IconName, Sizable, WindowExt as _};
 
 use super::frame::{self, Cut};
 use crate::panel::theme::{color, kit_size, size, text, tokens};
@@ -224,6 +224,16 @@ fn repeat(action: StepAction, f: OnStep, window: &mut Window, cx: &mut App) -> T
             cx.background_executor().timer(REPEAT_EVERY).await;
         }
     })
+}
+
+/// Take what's being typed in a field as if it had lost focus, now: a
+/// field tells the screen on blur, too late when the window closes.
+/// Screens have it once the current update is over (`cx.defer`).
+pub fn commit_typing(window: &mut Window, cx: &mut App) {
+    if let Some(AnyInputState::Input(input)) = window.focused_input(cx) {
+        input.update(cx, |_, cx| cx.emit(InputEvent::Blur));
+        window.blur(cx);
+    }
 }
 
 /// Set an input's text if it isn't that already: setting it moves the

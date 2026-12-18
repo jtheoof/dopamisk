@@ -24,8 +24,8 @@ use crate::config::Config;
 use crate::eve_settings::accounts::Accounts;
 use crate::keys::ModifierChoice;
 use crate::panel::kit::{
-    icons, modifier_items, set_text, Button, ButtonRow, Checkbox, Choices, Dropdown, InputEvent,
-    InputState, KeyRecorder, Note, Section, TextInput, Tone, Truncated,
+    commit_typing, icons, modifier_items, set_text, Button, ButtonRow, Checkbox, Choices, Dropdown,
+    InputEvent, InputState, KeyRecorder, Note, Section, TextInput, Tone, Truncated,
 };
 use crate::panel::theme::{color, font, size, text, tokens};
 
@@ -88,13 +88,15 @@ impl Characters {
         cx.notify();
     }
 
-    /// Rename the character at `index`, carrying its hotkey, the main and
-    /// its account along. False, changing nothing, when the name can't be
+    /// Rename the character `old`, carrying its hotkey, the main and its
+    /// account along. False, changing nothing, when the name can't be
     /// taken: the field then shows the old one again.
-    fn rename(&mut self, index: usize, new: &str, cx: &mut Context<Self>) -> bool {
-        let Some(old) = self.config(cx).characters.get(index).cloned() else {
+    fn rename(&mut self, old: &str, new: &str, cx: &mut Context<Self>) -> bool {
+        let characters = &self.config(cx).characters;
+        let Some(index) = characters.iter().position(|n| n == old) else {
             return false;
         };
+        let old = old.to_string();
         let new = new.trim().to_string();
         if new == old {
             return true;
@@ -267,6 +269,9 @@ mod edit {
 /// A row's widgets that keep state of their own.
 struct Row {
     name: Entity<InputState>,
+    /// The character whose name the field shows or is changing: the list
+    /// may be reordered while it's typed.
+    of: String,
     modifier: Choices<ModifierChoice>,
     _subs: [Subscription; 2],
 }
@@ -336,6 +341,7 @@ impl CharactersView {
         for ((row, name), m) in self.rows.iter_mut().zip(&names).zip(mods) {
             if !row.name.read(cx).focus_handle(cx).is_focused(window) {
                 set_text(&row.name, name, window, cx);
+                row.of = name.clone();
             }
             row.modifier.set(modifier_items(), Some(&m), window, cx);
         }
@@ -349,9 +355,14 @@ impl CharactersView {
             move |this, input, ev: &InputEvent, window, cx| {
                 if let InputEvent::Blur | InputEvent::PressEnter { .. } = ev {
                     let value = input.read(cx).value().to_string();
-                    if !this.state.update(cx, |s, cx| s.rename(index, &value, cx)) {
+                    let of = this.rows[index].of.clone();
+                    if this.state.update(cx, |s, cx| s.rename(&of, &value, cx)) {
+                        this.rows[index].of = value.trim().to_string();
+                    } else {
                         let old = this.shared.config(cx).characters.get(index).cloned();
-                        set_text(input, &old.unwrap_or_default(), window, cx);
+                        let old = old.unwrap_or_default();
+                        set_text(input, &old, window, cx);
+                        this.rows[index].of = old;
                     }
                 }
             },
@@ -365,6 +376,7 @@ impl CharactersView {
         });
         Row {
             name,
+            of: String::new(),
             modifier,
             _subs: [s1, s2],
         }
@@ -467,7 +479,8 @@ impl CharactersView {
                     from: i,
                     name: name.clone().into(),
                 },
-                |d, _, _, cx| {
+                |d, _, window, cx| {
+                    commit_typing(window, cx);
                     let name = d.name.clone();
                     cx.new(|_| DragGhost(name))
                 },
