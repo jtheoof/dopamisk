@@ -11,6 +11,8 @@
 //! - [`Section`], [`FormRow`], [`GroupHeader`], [`HelpIcon`], [`tooltip`],
 //!   [`Note`], [`ButtonRow`]:
 //!   layout and text.
+//! - [`KeyRecorder`] (with [`modifier_items`] for its modifier
+//!   dropdown): records a hotkey as the config stores it.
 //!
 //! Widgets that keep their own state (`TextInput`, `Dropdown`, `Slider`)
 //! hold it in an entity the screen's *view* creates; see the screen
@@ -25,6 +27,7 @@ mod checkbox;
 mod dropdown;
 pub mod frame;
 mod input;
+mod key_recorder;
 mod layout;
 mod radio;
 mod slider;
@@ -34,6 +37,7 @@ pub use checkbox::Checkbox;
 pub use dropdown::{Choices, Dropdown};
 pub use frame::Cut;
 pub use input::{set_text, StepAction, TextInput};
+pub use key_recorder::{keystroke_code, modifier_items, KeyRecorder};
 pub use layout::{column, row, tooltip, FormRow, GroupHeader, HelpIcon, Note, Section, Tone};
 pub use radio::Radios;
 pub use slider::Slider;
@@ -75,7 +79,14 @@ pub mod assets {
 
     gpui_kit_assets::icon_assets!(
         Extra,
-        [Monitor, Users, Keyboard, ShieldAlert, CircleQuestionMark]
+        [
+            Monitor,
+            Users,
+            Keyboard,
+            ShieldAlert,
+            CircleQuestionMark,
+            GripVertical
+        ]
     );
 
     /// Our own icons, drawn for the panel.

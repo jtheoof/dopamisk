@@ -127,3 +127,19 @@ pub fn focus_ring(cut: Cut, color: Hsla) -> impl IntoElement {
     .right(out)
     .bottom(out)
 }
+
+/// The focus ring of a control drawn inside another's frame (the `×`
+/// in a key recorder): inside its own bounds, so it doesn't run over
+/// the outer frame.
+pub fn inner_focus_ring(color: Hsla) -> impl IntoElement {
+    let inset = size::S4;
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| paint(bounds, Cut::None, None, color, window),
+    )
+    .absolute()
+    .top(inset)
+    .left(inset)
+    .right(inset)
+    .bottom(inset)
+}
