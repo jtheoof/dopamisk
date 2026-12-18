@@ -18,13 +18,13 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, IntoElement, MouseMoveEvent, Pixels, Render,
+    div, prelude::*, AnyElement, App, Context, Entity, IntoElement, MouseMoveEvent, Render,
     SharedString, Subscription, Task, Window,
 };
 use gpui_kit_assets::IconName;
 
 use self::model::{Asked, Crowd, Kills, Row, What};
-use super::intel_rows::{self, alert, part, pilot, ship_name, ships, system, Rows};
+use super::intel_rows::{self, alert, part, pilot, ship_name, ships, system, Pointer, Rows};
 use super::{Screen, Shared};
 use crate::clock::ago;
 use crate::config::{IntelFeed, Near};
@@ -39,10 +39,6 @@ use crate::panel::tokens::Tokens;
 
 /// How often the ages are looked at.
 const TICK: Duration = Duration::from_secs(1);
-/// How long rows wait after the pointer moved over them, and at most if
-/// it keeps moving.
-const STILL: Duration = Duration::from_secs(2);
-const LONGEST: Duration = Duration::from_secs(8);
 /// Seen this recently, in seconds: its age stands out.
 const FRESH: i64 = 60;
 
@@ -166,23 +162,6 @@ fn near_choice(options: &IntelFeed) -> (Near, u32) {
     match options.near {
         Near::Jumps => (Near::Jumps, options.jumps),
         near => (near, 0),
-    }
-}
-
-/// Whether the rows wait for the pointer to rest.
-#[derive(Default)]
-struct Pointer {
-    moved: Option<Instant>,
-    /// How far down the window it is, over the list.
-    at: Option<Pixels>,
-    /// Since when there's something new to show.
-    waiting: Option<Instant>,
-}
-
-impl Pointer {
-    fn holds(&self, now: Instant) -> bool {
-        let within = |since: Option<Instant>, long| since.is_some_and(|s| now - s < long);
-        within(self.moved, STILL) && (self.waiting.is_none() || within(self.waiting, LONGEST))
     }
 }
 
@@ -635,21 +614,6 @@ fn kills(kills: &Kills, at: usize, t: &Tokens, words: &mut Vec<AnyElement>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn rows_wait_for_the_pointer_to_rest() {
-        let start = Instant::now();
-        let after = |secs| start + Duration::from_secs(secs);
-        let mut pointer = Pointer::default();
-        assert!(!pointer.holds(start));
-        pointer.moved = Some(start);
-        assert!(pointer.holds(after(1)) && !pointer.holds(after(2)));
-        // It keeps moving.
-        (pointer.moved, pointer.waiting) = (Some(after(7)), Some(start));
-        assert!(pointer.holds(after(7)));
-        pointer.moved = Some(after(8));
-        assert!(!pointer.holds(after(8)));
-    }
 
     #[test]
     fn jumps_set_by_hand_can_be_chosen() {
