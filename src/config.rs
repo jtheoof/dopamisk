@@ -421,6 +421,14 @@ pub struct MapSettings {
     pub ship: String,
     /// The level of Jump Drive Calibration, 0 to 5.
     pub jump_calibration: u8,
+    /// New intel near my characters opens its popup by itself.
+    pub popups: bool,
+    /// Portraits and logos in the popups, from EVE's image server.
+    pub pictures: bool,
+    /// What zKillboard makes of the pilots: their tags, their danger.
+    pub tags: bool,
+    /// The ships reported, as symbols around the system.
+    pub ships_around: bool,
 }
 
 impl Default for MapSettings {
@@ -431,6 +439,10 @@ impl Default for MapSettings {
             nearby_jumps: 5,
             ship: "capital".into(),
             jump_calibration: 5,
+            popups: true,
+            pictures: true,
+            tags: true,
+            ships_around: true,
         }
     }
 }
