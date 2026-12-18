@@ -1235,6 +1235,7 @@ version = "0.0.0"
 dependencies = [
  "ab_glyph",
  "anyhow",
+ "ashpd 0.13.13",
  "base64 0.22.1",
  "daemonize",
  "dirs 5.0.1",
