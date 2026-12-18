@@ -77,7 +77,14 @@ pub fn height(popup: &Popup) -> Pixels {
     size::POPUP_ROW * (2. + rows) + size::S4 * 2. + line + size::LINE * 2.
 }
 
-pub fn popup(head: &Head, popup: &Popup, look: &Look, window: &mut Window, cx: &mut App) -> Div {
+pub fn popup(
+    head: &Head,
+    popup: &Popup,
+    look: &Look,
+    close: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
     let t = look.t;
     div()
         .w(width(popup))
@@ -90,7 +97,13 @@ pub fn popup(head: &Head, popup: &Popup, look: &Look, window: &mut Window, cx: &
         .border_color(color(t.border_popup))
         .text_size(text::DETAIL)
         .text_color(color(t.text))
-        .child(title(head, look))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .child(title(head, look).flex_1().min_w_0())
+                .child(cross(look.t, close)),
+        )
         .child(summary(head, popup, look))
         .when(!popup.rows.is_empty(), |d| {
             let line = div().h(size::LINE).flex_none().bg(color(t.divider));
@@ -134,6 +147,24 @@ fn title(head: &Head, look: &Look) -> Stateful<Div> {
                 .map(|d| inked(d, t.text_secondary, t))
                 .child(holder)
         }))
+}
+
+/// Closes the popup. Not a button of the kit: those are bigger than a row.
+fn cross(t: &Tokens, close: impl Fn(&mut Window, &mut App) + 'static) -> Stateful<Div> {
+    div()
+        .id("close")
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(size::POPUP_ROW)
+        .cursor_pointer()
+        .text_color(color(t.text_secondary))
+        .hover(|s| s.bg(color(t.hover)).text_color(color(t.text_strong)))
+        .active(|s| s.bg(color(t.pressed)))
+        .tip("Close until there's newer intel. Esc closes them all.")
+        .on_click(move |_, window, cx| close(window, cx))
+        .child(Icon::new(icons::REMOVE).size(size::ICON))
 }
 
 /// How many, the worst there is, and how far.

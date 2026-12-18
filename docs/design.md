@@ -567,6 +567,12 @@ The popup over a system with intel, ours as well:
   popup; one that opens by itself also keeps off my characters and other
   new intel and the legend, and stays a label when there's no room. It's
   narrower when no pilot is named.
+- **It goes by itself and can be sent away.** One that opened by itself
+  fades over its last ten seconds, a step each second, with no countdown:
+  pointing at it keeps it. The × at its top right is as big as a row,
+  24 px; Escape closes them all. A popup that was closed opens by itself
+  again only for newer intel, and none takes its place. Two at most open
+  by themselves.
 - **The system picked has its details instead**, at the right, or at the
   left if it would be under them: the same rows, as many as there are up
   to a limit, scrolling between the count above and the facts below.
@@ -613,7 +619,8 @@ late feels sluggish even when nothing is slow.
 - **No decorative motion.** Lists, tooltips and screens appear and go
   at once: no fade, slide or show delay, a toolkit's defaults included.
   Two things move, and both say something: the spinner, while a job
-  runs, and the ships around a system with fresh intel on the map.
+  runs, and the ships around a system with fresh intel on the map. One
+  thing fades, the map's popups, to say that they're about to go.
 - **Nothing slow on the UI thread.** Writing files, reading more than a
   small one, scanning folders or processes, waiting for a reply from
   another process and decoding large images run in the background, and
