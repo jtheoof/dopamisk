@@ -9,9 +9,6 @@
 //!   rules say. Intel comes from `panel::intel`.
 //! - `sound`: the sounds.
 
-// Until the window uses all of it.
-#![allow(dead_code)]
-
 pub mod engine;
 pub mod game_log;
 pub mod rules;

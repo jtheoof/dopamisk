@@ -1,3 +1,4 @@
+use crate::alerts::rules::AlertSettings;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -299,6 +300,9 @@ pub struct Config {
     /// Intel: which chat channels it's read from, and for how long.
     #[serde(default)]
     pub intel: IntelSettings,
+    /// Intel Alerts: the rules, and how loud they are.
+    #[serde(default)]
+    pub alerts: AlertSettings,
     /// How the map was left.
     #[serde(default)]
     pub map: MapSettings,
@@ -931,6 +935,7 @@ impl Config {
             local_scan: ScanSettings::default(),
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
+            alerts: AlertSettings::default(),
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
             windows: BTreeMap::new(),
@@ -1097,6 +1102,7 @@ mod tests {
             local_scan: ScanSettings::default(),
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
+            alerts: AlertSettings::default(),
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
             windows: BTreeMap::new(),
@@ -1160,6 +1166,7 @@ mod tests {
             local_scan: ScanSettings::default(),
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
+            alerts: AlertSettings::default(),
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
             windows: BTreeMap::new(),
@@ -1222,6 +1229,7 @@ mod tests {
             local_scan: ScanSettings::default(),
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
+            alerts: AlertSettings::default(),
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
             windows: BTreeMap::new(),
