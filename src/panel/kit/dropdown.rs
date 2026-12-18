@@ -166,6 +166,34 @@ where
     }
 }
 
+/// An item of a dropdown: a value and what it's called.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice<V> {
+    pub value: V,
+    pub label: SharedString,
+}
+
+impl<V> Choice<V> {
+    pub fn new(value: V, label: impl Into<SharedString>) -> Self {
+        Choice {
+            value,
+            label: label.into(),
+        }
+    }
+}
+
+impl<V: Clone + PartialEq + 'static> SelectItem for Choice<V> {
+    type Value = V;
+
+    fn title(&self) -> SharedString {
+        self.label.clone()
+    }
+
+    fn value(&self) -> &V {
+        &self.value
+    }
+}
+
 /// A dropdown's state and the items it was last given, so they're only
 /// replaced when they change (replacing them closes an open list).
 pub struct Choices<T: SelectItem + 'static> {

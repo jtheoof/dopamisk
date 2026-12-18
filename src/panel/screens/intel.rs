@@ -1,0 +1,335 @@
+//! The Intel screen: which chat channels are intel channels, the region
+//! each covers, and how long intel counts. The features with their own
+//! windows (Intel Reports and the rest) all read these.
+//!
+//! [`Intel`] (the state) changes the config, a channel at a time, by
+//! name. [`IntelView`] holds a region dropdown per channel, and the two
+//! ways to add one: picked from those found in the logs, or typed.
+
+use gpui::{
+    div, prelude::*, Context, Entity, IntoElement, Render, SharedString, Subscription, Window,
+};
+use gpui_kit_assets::IconName;
+
+use super::{Screen, Shared};
+use crate::config::{Config, IntelChannel};
+use crate::eve_data::{self, universe::Space};
+use crate::panel::kit::{
+    icons, set_text, Button, Choice, Choices, Dropdown, FormRow, InputEvent, InputState, Note,
+    Section, TextInput, Tone, Truncated,
+};
+use crate::panel::theme::size;
+
+/// How long intel counts, in seconds; 0 for always.
+const EXPIRES: [(u32, &str); 9] = [
+    (60, "1 Minute"),
+    (120, "2 Minutes"),
+    (300, "5 Minutes"),
+    (600, "10 Minutes"),
+    (900, "15 Minutes"),
+    (1800, "30 Minutes"),
+    (3600, "1 Hour"),
+    (7200, "2 Hours"),
+    (0, "Never"),
+];
+
+pub struct Intel {
+    shared: Shared,
+}
+
+impl Intel {
+    fn add(&mut self, name: &str, cx: &mut Context<Self>) {
+        let name = name.trim().to_string();
+        if !name.is_empty() {
+            self.shared.edit(cx, move |c| add_channel(c, &name));
+        }
+    }
+
+    fn remove(&mut self, name: String, cx: &mut Context<Self>) {
+        self.shared
+            .edit(cx, move |c| c.intel.channels.retain(|ch| ch.name != name));
+    }
+
+    fn set_region(&mut self, name: String, region: Option<String>, cx: &mut Context<Self>) {
+        self.shared.edit(cx, move |c| {
+            for channel in c.intel.channels.iter_mut().filter(|ch| ch.name == name) {
+                channel.region = region.clone();
+            }
+        });
+    }
+
+    fn set_expiry(&mut self, secs: u32, cx: &mut Context<Self>) {
+        self.shared.edit(cx, move |c| c.intel.expire_secs = secs);
+    }
+}
+
+fn add_channel(c: &mut Config, name: &str) {
+    if !c.intel.channels.iter().any(|ch| ch.name == name) {
+        c.intel.channels.push(IntelChannel {
+            name: name.to_string(),
+            region: None,
+        });
+    }
+}
+
+impl Screen for Intel {
+    const TITLE: &'static str = "Intel";
+    const ICON: IconName = icons::INTEL;
+    type View = IntelView;
+
+    fn new(shared: &Shared, _cx: &mut Context<Self>) -> Self {
+        Intel {
+            shared: shared.clone(),
+        }
+    }
+
+    fn view(
+        state: Entity<Self>,
+        shared: &Shared,
+        window: &mut Window,
+        cx: &mut Context<IntelView>,
+    ) -> IntelView {
+        IntelView::new(state, shared, window, cx)
+    }
+}
+
+type Region = Choice<Option<String>>;
+
+pub struct IntelView {
+    state: Entity<Intel>,
+    shared: Shared,
+    /// A region dropdown per channel.
+    regions: Vec<(Choices<Region>, Subscription)>,
+    found: Choices<Choice<String>>,
+    typed: Entity<InputState>,
+    expires: Choices<Choice<u32>>,
+    _subs: Vec<Subscription>,
+}
+
+impl IntelView {
+    fn new(
+        state: Entity<Intel>,
+        shared: &Shared,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let typed = cx.new(|cx| InputState::new(window, cx));
+        let (found, pick_found) =
+            Choices::new(window, cx, |this: &mut Self, name: String, _, cx| {
+                this.state.update(cx, |s, cx| s.add(&name, cx))
+            });
+        let (expires, pick_expiry) = Choices::new(window, cx, |this: &mut Self, secs, _, cx| {
+            this.state.update(cx, |s, cx| s.set_expiry(secs, cx))
+        });
+        let subs = vec![
+            pick_found,
+            pick_expiry,
+            cx.subscribe_in(&typed, window, |this, _, ev: &InputEvent, window, cx| {
+                match ev {
+                    InputEvent::PressEnter { .. } => this.add_typed(window, cx),
+                    // The Add button waits for a name.
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                }
+            }),
+            cx.observe_in(&shared.store, window, |this, _, window, cx| {
+                this.sync_widgets(window, cx)
+            }),
+            cx.observe_in(&shared.intel, window, |this, _, window, cx| {
+                this.sync_widgets(window, cx)
+            }),
+        ];
+        let mut view = IntelView {
+            state,
+            shared: shared.clone(),
+            regions: Vec::new(),
+            found,
+            typed,
+            expires,
+            _subs: subs,
+        };
+        view.sync_widgets(window, cx);
+        view
+    }
+
+    fn add_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.typed.read(cx).value().to_string();
+        self.state.update(cx, |s, cx| s.add(&name, cx));
+        set_text(&self.typed, "", window, cx);
+    }
+
+    fn sync_widgets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let intel = self.shared.config(cx).intel.clone();
+        while self.regions.len() < intel.channels.len() {
+            let i = self.regions.len();
+            let choices = Choices::new(window, cx, move |this: &mut Self, region, _, cx| {
+                let channels = &this.shared.config(cx).intel.channels;
+                if let Some(name) = channels.get(i).map(|c| c.name.clone()) {
+                    this.state
+                        .update(cx, |s, cx| s.set_region(name, region, cx));
+                }
+            });
+            self.regions.push(choices);
+        }
+        self.regions.truncate(intel.channels.len());
+        for ((choices, _), channel) in self.regions.iter_mut().zip(&intel.channels) {
+            choices.set(regions(&channel.region), Some(&channel.region), window, cx);
+        }
+        let channels = self.shared.intel.read(cx).channels.clone();
+        let is_new = |name: &&String| {
+            !intel.channels.iter().any(|c| c.name == **name) && could_be_intel(name)
+        };
+        let found = channels.iter().filter(is_new);
+        let found = found.map(|name| Choice::new(name.clone(), name.clone()));
+        self.found.set(found.collect(), None, window, cx);
+        self.expires.set(
+            expiries(intel.expire_secs),
+            Some(&intel.expire_secs),
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+}
+
+/// Not one that's the same for everybody, nor a private conversation.
+fn could_be_intel(channel: &str) -> bool {
+    channel != "Local" && !channel.starts_with("Private Chat")
+}
+
+/// All regions, then each one a system can be told by, the one in the
+/// config kept even if it isn't there any more.
+fn regions(configured: &Option<String>) -> Vec<Region> {
+    let universe = eve_data::universe();
+    let known = (universe.regions.iter()).filter(|r| r.space() == Space::Known);
+    let mut regions = vec![Choice::new(None, "All Regions")];
+    regions.extend(known.map(|r| Choice::new(Some(r.name.clone()), r.name.clone())));
+    if !regions.iter().any(|r| r.value == *configured) {
+        let label = configured.clone().unwrap_or_default();
+        regions.push(Choice::new(configured.clone(), label));
+    }
+    regions
+}
+
+fn expiries(configured: u32) -> Vec<Choice<u32>> {
+    let mut all: Vec<Choice<u32>> = (EXPIRES.iter())
+        .map(|&(secs, label)| Choice::new(secs, label))
+        .collect();
+    if !all.iter().any(|c| c.value == configured) {
+        all.push(Choice::new(configured, format!("{configured} Seconds")));
+    }
+    all
+}
+
+impl Render for IntelView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let channels = self.shared.config(cx).intel.channels.clone();
+        let mut list = Section::new("Intel Channels")
+            .subtitle("The chat channels where systems and pilots are reported.")
+            .help(
+                "Dopamisk reads them from EVE's chat logs, so a character has to have the \
+                 channel open, with \"Log Chat to File\" on in the game's settings. A region \
+                 settles which system a short name means, when the channel covers only one. \
+                 To tell pilots from other words, Dopamisk asks EVE's public API about the \
+                 names in these channels.",
+            );
+        if channels.is_empty() {
+            list = list.child(Note::new(
+                "No intel channels yet: pick one below.",
+                Tone::Secondary,
+            ));
+        }
+        for (i, (channel, (region, _))) in channels.iter().zip(&self.regions).enumerate() {
+            let (state, name) = (self.state.clone(), channel.name.clone());
+            let label = SharedString::from(format!("Region of {name}"));
+            list = list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(size::S8)
+                    .h(size::FORM_ROW)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Truncated::new(("channel", i), name.clone())),
+                    )
+                    .child(
+                        div()
+                            .w(size::LABEL_COLUMN)
+                            .child(Dropdown::new(region).accessibility_label(label)),
+                    )
+                    .child(
+                        Button::icon_only(("remove", i), icons::REMOVE, format!("Remove {name}"))
+                            .on_click(move |_, _, cx| {
+                                let name = name.clone();
+                                state.update(cx, |s, cx| s.remove(name, cx));
+                            }),
+                    ),
+            );
+        }
+        let view = cx.entity();
+        let nothing_typed = self.typed.read(cx).value().trim().is_empty();
+        let none_found = self.found.items().is_empty();
+        let list = list
+            .child(
+                FormRow::new("Add from the Logs").child(
+                    Dropdown::new(&self.found)
+                        .placeholder(if none_found {
+                            "No other channels found"
+                        } else {
+                            "Pick a channel"
+                        })
+                        .disabled(none_found),
+                ),
+            )
+            .child(
+                FormRow::new("Add by Name").child(
+                    div()
+                        .flex()
+                        .gap(size::S8)
+                        .w_full()
+                        .child(div().flex_1().min_w_0().child(
+                            TextInput::new(&self.typed).placeholder("As on its tab in the game"),
+                        ))
+                        .child(Button::new("add", "Add").disabled(nothing_typed).on_click(
+                            move |_, window, cx| view.update(cx, |v, cx| v.add_typed(window, cx)),
+                        )),
+                ),
+            );
+        let expiry = Section::new("Expiry")
+            .subtitle("What's reported is forgotten once it's this old.")
+            .child(FormRow::new("Intel Expires After").child(Dropdown::new(&self.expires)));
+        div()
+            .flex()
+            .flex_col()
+            .gap(size::SECTION_GAP)
+            .child(list)
+            .child(expiry)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_channel_is_added_once() {
+        let mut c = Config::build_default(1920, 1080);
+        add_channel(&mut c, "some intel");
+        c.intel.channels[0].region = Some("Deklein".into());
+        add_channel(&mut c, "some intel");
+        assert_eq!(c.intel.channels.len(), 1);
+        assert!(c.intel.channels[0].region.is_some());
+    }
+
+    #[test]
+    fn choices_keep_what_is_configured() {
+        let all = regions(&None);
+        assert_eq!(all[0].value, None);
+        assert!(all.len() > 60 && all.iter().all(|r| !r.label.starts_with("A-R")));
+        assert_eq!(regions(&Some("Gone".into())).last().unwrap().label, "Gone");
+        assert!(expiries(300).len() == EXPIRES.len());
+        assert_eq!(expiries(42).last().unwrap().value, 42);
+    }
+}

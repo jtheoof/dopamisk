@@ -5,6 +5,7 @@
 mod characters;
 mod display;
 mod hotkeys;
+mod intel;
 mod sync;
 mod threats;
 
@@ -28,6 +29,7 @@ pub fn all(shared: &Shared, cx: &mut App) -> Vec<Box<dyn AnyScreen>> {
         new::<hotkeys::Hotkeys>(shared, cx),
         new::<sync::Sync>(shared, cx),
         new::<threats::Threats>(shared, cx),
+        new::<intel::Intel>(shared, cx),
     ]
 }
 
@@ -82,7 +84,6 @@ pub struct Shared {
     pub live: Arc<Mutex<LiveSettings>>,
     pub status: Entity<Status>,
     /// What the intel channels say, and where the characters are.
-    #[allow(dead_code)] // until Intel Reports shows it
     pub intel: Entity<Intel>,
 }
 
