@@ -4,8 +4,8 @@
 //! They're listed in `screens::windows`.
 
 use gpui::{
-    prelude::*, px, size, AnyView, AnyWindowHandle, Bounds, Context, Entity, SharedString,
-    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowId, WindowOptions,
+    prelude::*, px, size, AnyView, AnyWindowHandle, App, Bounds, Context, Entity, TitlebarOptions,
+    Window, WindowBounds, WindowDecorations, WindowId, WindowOptions,
 };
 use gpui_component::Root;
 
@@ -37,6 +37,27 @@ impl Feature {
     }
 }
 
+fn window_title(feature: &str) -> String {
+    format!("{WINDOW_TITLE_PREFIX}{feature}")
+}
+
+/// Focus `window`, and put it over the others. False if it's gone.
+pub fn raise(window: AnyWindowHandle, title: String, cx: &mut App) -> bool {
+    let there = window
+        .update(cx, |_, window, _| window.activate_window())
+        .is_ok();
+    #[cfg(unix)]
+    if there {
+        cx.background_spawn(async move {
+            if let Err(e) = crate::wayland_backends::raise_own_window(&title) {
+                eprintln!("Panel: couldn't raise {title}: {e:#}");
+            }
+        })
+        .detach();
+    }
+    there
+}
+
 impl Panel {
     /// Open a feature's window, or raise it if it's open.
     pub fn open_feature(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -46,10 +67,7 @@ impl Panel {
             return;
         };
         if let Some(window) = feature.window {
-            if window
-                .update(cx, |_, window, _| window.activate_window())
-                .is_ok()
-            {
+            if raise(window, window_title(feature.screen.title()), cx) {
                 return;
             }
             feature.window = None;
@@ -68,7 +86,7 @@ impl Panel {
                 cx,
             ))),
             titlebar: Some(TitlebarOptions {
-                title: Some(SharedString::from(format!("{WINDOW_TITLE_PREFIX}{title}"))),
+                title: Some(window_title(title).into()),
                 ..Default::default()
             }),
             app_id: Some("dopamisk".into()),
