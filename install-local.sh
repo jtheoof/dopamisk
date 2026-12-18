@@ -10,7 +10,7 @@ echo "=== Dopamisk Local Installer ==="
 echo
 
 echo "[1/5] Building release binary..."
-# `map` builds the region map in (gpui, needs the latest stable Rust).
+# `map` builds the region map in. Needs the latest stable Rust.
 cargo build --release --features map
 
 echo "[2/5] Installing to $INSTALL_DIR..."

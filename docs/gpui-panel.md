@@ -1,14 +1,13 @@
 # The config panel on gpui
 
-The config panel is moving from iced to gpui, with GPUI Kit's widgets
+The config panel is drawn with gpui, with GPUI Kit's widgets
 (gpui-component) and our own, styled after the EVE client
-([design.md](design.md)). Why gpui: [gpui-panel-spike.md](gpui-panel-spike.md).
+([design.md](design.md)). It replaced a panel on iced: why, in
+[gpui-panel-spike.md](gpui-panel-spike.md).
 
-Build with `--features panel-gpui`: `dopamisk start` then runs the gpui
-panel in place of the iced one, on the main thread, next to the
-daemon's worker thread. `dopamisk panel-gpui` opens the window alone,
-with no daemon and no tray, to work on it. Without the feature nothing
-changes: iced runs.
+`dopamisk start` runs it on the main thread, next to the daemon's worker
+thread. `dopamisk panel` opens the window alone, with no daemon and no
+tray, to work on it.
 
 ## Layout
 
@@ -174,17 +173,10 @@ The rest, in `src/panel/mod.rs`'s docs:
 
 ## Which files a screen may touch
 
-Touch: its own file in `src/panel/screens/`, and the model it shares
-with iced if it has one (as `src/sync_model.rs` for Sync).
+Touch: its own file in `src/panel/screens/`, and its model if it
+has one (as `src/sync_model.rs` for Sync).
 
 Don't touch without agreeing on it first, since every screen depends
 on them: `src/panel/{app,chrome,store,theme,tokens,eve_theme}.rs`,
 `src/panel/kit/`, `src/panel/screens/mod.rs`. A widget missing from the
 kit goes in `kit/`, as its own change.
-
-## Not done yet
-
-- Display, Characters, Hotkeys and Threats are "Coming soon" stubs.
-- The tray, start hidden and close to tray are wired but only run with
-  the daemon (`dopamisk start`); `dopamisk panel-gpui` has no tray.
-- iced is still built and runs without the feature.
