@@ -154,12 +154,15 @@ impl<T: Row> Rows<T> {
         });
         let ring = frame::shows_ring(&self.focus, window);
         let border = color(tokens(window, cx).border_primary);
-        let list = self.list.clone();
+        let (list, focus) = (self.list.clone(), self.focus.clone());
         div()
             .id(id)
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(move |_, ev: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(move |_, ev: &KeyDownEvent, window, cx| {
                 if scroll(&list, ev) {
+                    // From a link, which is gone once out of sight, and
+                    // the keys with it.
+                    focus.focus(window, cx);
                     cx.stop_propagation();
                     cx.notify();
                 }
