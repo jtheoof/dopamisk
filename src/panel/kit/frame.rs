@@ -243,6 +243,17 @@ pub fn focus_ring(cut: Cut, color: Hsla) -> impl IntoElement {
     .bottom(out)
 }
 
+/// The focus ring of what fills a window or lies in text: along its own
+/// edge, with no room around it for [`focus_ring`].
+pub fn edge_ring(color: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| paint(bounds, Cut::None, None, color, window),
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// The focus ring of a control drawn inside another's frame (the `×`
 /// in a key recorder): inside its own bounds, so it doesn't run over
 /// the outer frame.
