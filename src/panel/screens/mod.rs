@@ -2,6 +2,7 @@
 //! screen pattern in the panel's module docs (`super`) and in
 //! docs/gpui-panel.md.
 
+mod alerts;
 mod characters;
 mod display;
 mod feed;
@@ -46,6 +47,7 @@ pub fn windows(shared: &Shared, cx: &mut App) -> Vec<Box<dyn AnyScreen>> {
         new::<feed::Feed>(shared, cx),
         new::<scanner::Scanner>(shared, cx),
         new::<map::Map>(shared, cx),
+        new::<alerts::Alerts>(shared, cx),
     ]
 }
 
