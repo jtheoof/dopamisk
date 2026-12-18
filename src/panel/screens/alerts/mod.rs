@@ -153,13 +153,20 @@ impl Screen for Alerts {
     }
 
     fn request(&mut self, request: &UiRequest, cx: &mut Context<Self>) {
-        if let UiRequest::EditAlert(id) = request {
-            self.edit_for(*id, cx);
+        match request {
+            UiRequest::EditAlert(id) => self.edit_for(*id, cx),
+            UiRequest::NewAlertFor(id) => {
+                let systems = &crate::eve_data::universe().systems;
+                if let Some(system) = systems.iter().find(|s| s.id == *id) {
+                    self.lead_to(draft::hostiles_in(&system.name), true, cx);
+                }
+            }
+            _ => {}
         }
     }
 
     fn opens_for(request: &UiRequest) -> bool {
-        matches!(request, UiRequest::EditAlert(_))
+        matches!(request, UiRequest::EditAlert(_) | UiRequest::NewAlertFor(_))
     }
 
     fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
@@ -487,6 +494,8 @@ impl Alerts {
     fn lead_to(&mut self, rule: Rule, is_new: bool, cx: &mut Context<Self>) {
         match &self.page {
             Page::Edit(draft) if draft.original.as_ref() == Some(&rule) => {}
+            // Asked for twice.
+            Page::Edit(draft) if is_new && draft.original.is_none() && draft.rule() == rule => {}
             Page::Edit(draft) if draft.original.as_ref() != Some(&draft.rule()) => {
                 self.trouble = Some("Save or cancel this alert first, to edit another.".into());
                 cx.notify();

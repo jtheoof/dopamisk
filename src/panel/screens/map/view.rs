@@ -48,6 +48,7 @@ use crate::panel::kit::{
 use crate::panel::screens::intel_rows::{no_intel, options_button, Pointer};
 use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::{Rgb, Tokens};
+use crate::panel_bridge::{self, UiRequest};
 
 /// A press that moves less than this is a click, in pixels.
 const CLICK: f32 = 4.0;
@@ -1266,6 +1267,17 @@ impl MapView {
                 map.set_mode(Mode::JumpRange, cx);
             },
         )));
+        // Alone in its process, the map has no alerts.
+        let alone = map.shared.status.read(cx).one_window;
+        let system_id = s.id;
+        let notify = (!alone).then(|| {
+            Button::new("notify", "Notify Me About This")
+                .icon(icons::ALERTS)
+                .tip("Start an alert for hostiles reported in this system")
+                .on_click(move |_, _, _| {
+                    panel_bridge::request(UiRequest::NewAlertFor(system_id));
+                })
+        });
         let card = column(size::S8)
             // As tall as there's room for.
             .min_h_0()
@@ -1307,7 +1319,13 @@ impl MapView {
             .children(heard)
             .children(rows)
             .child(column(size::S2).flex_none().px(size::S12).children(facts))
-            .child(div().flex_none().px(size::S12).child(buttons));
+            .child(
+                column(size::S8)
+                    .flex_none()
+                    .px(size::S12)
+                    .child(buttons)
+                    .children(notify.map(|b| ButtonRow::new().button(b))),
+            );
         Some(card)
     }
 
