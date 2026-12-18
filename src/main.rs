@@ -13,6 +13,8 @@ mod cycle_state;
 mod daemon;
 mod eve_fonts;
 mod eve_settings;
+#[allow(dead_code)] // until the intel screens use it
+mod intel;
 mod ipc;
 mod keys;
 mod local_scan;
