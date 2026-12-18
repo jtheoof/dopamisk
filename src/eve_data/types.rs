@@ -139,6 +139,13 @@ impl Types {
         classes.into_iter().collect()
     }
 
+    /// A ship of a class.
+    #[cfg(test)]
+    pub fn any_ship_of(&self, class: &str) -> Option<u32> {
+        let of_it = |t: &&Type| self.groups[&t.group].name == class;
+        self.types.values().find(of_it).map(|t| t.id)
+    }
+
     /// The group of a type, such as Frigate, also of one `get` has no
     /// name for.
     pub fn group_of(&self, id: u32) -> Option<&Group> {
