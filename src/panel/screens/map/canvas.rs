@@ -72,6 +72,8 @@ pub struct Scene {
     /// The systems with a popup, which says their names, and where the
     /// popups are, from the map's corner.
     pub popups: Vec<(usize, Area)>,
+    /// What else names keep off: the details and the list.
+    pub beside: Option<Area>,
     /// The map's corner in the window.
     pub origin: XY,
     /// Whether the ships reported are drawn around their systems.
@@ -824,7 +826,8 @@ impl Scene {
             (!l.always, !l.on_top, if l.always { lines } else { -lines })
         });
         let mut taken = Taken::default();
-        for &(_, (a, b)) in &self.popups {
+        let popups = self.popups.iter().map(|p| p.1);
+        for (a, b) in popups.chain(self.beside) {
             let (x, y) = self.origin;
             taken.add(((a.0 + x, a.1 + y), (b.0 + x, b.1 + y)));
         }

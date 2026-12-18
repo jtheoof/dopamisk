@@ -5,6 +5,7 @@
 //!
 //! It's kept in memory only, and goes when Dopamisk quits.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use crate::eve_data::{types::Types, universe::Universe};
@@ -25,7 +26,7 @@ pub struct Entry {
     /// When it was last told of, Unix time.
     pub time: i64,
     /// When it was first.
-    began: i64,
+    pub began: i64,
     /// The system was said to be clear, of what the entry before has.
     pub clear: bool,
     found: Vec<Dated>,
@@ -36,10 +37,10 @@ pub struct Entry {
 /// What an entry says.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Said {
-    /// How many hostiles; 0 when nobody said.
-    pub count: u32,
+    /// How many, or what there is when nobody said.
+    pub first: String,
     /// The rest, what matters the most first.
-    pub what: Vec<String>,
+    pub rest: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -52,8 +53,15 @@ pub struct History {
 
 impl Entry {
     pub fn said(&self, data: &Universe, types: &Types) -> Said {
-        let (count, what) = Intel::summary(&self.found, data, types);
-        Said { count, what }
+        let (count, mut rest) = Intel::summary(&self.found, data, types);
+        let first = match (self.clear, count) {
+            (true, _) => "Reported clear".into(),
+            (_, 0) if !rest.is_empty() => rest.remove(0),
+            (_, 0) => "Intel".into(),
+            (_, 1) => "1 hostile".into(),
+            (_, n) => format!("{n} hostiles"),
+        };
+        Said { first, rest }
     }
 
     pub fn pilots(&self) -> impl Iterator<Item = u64> + '_ {
@@ -69,11 +77,14 @@ impl History {
         &self.entries
     }
 
-    /// How many have news since they were last looked at. That it's clear
-    /// is none to look for.
+    /// How many systems have news since they were last looked at. That
+    /// one is clear is none to look for.
     pub fn unseen(&self) -> usize {
         let unseen = |e: &&Entry| e.news > self.seen && !e.clear;
-        self.entries.iter().filter(unseen).count()
+        let systems: HashSet<usize> = (self.entries.iter().filter(unseen))
+            .map(|e| e.system)
+            .collect();
+        systems.len()
     }
 
     /// All of it was looked at.
@@ -255,16 +266,12 @@ mod tests {
         }
     }
 
-    /// When, how many and what, the newest first.
-    fn all(history: &History) -> Vec<(i64, u32, String)> {
+    /// When and what, the newest first.
+    fn all(history: &History) -> Vec<(i64, String)> {
         let say = |e: &Entry| {
             let said = e.said(universe(), types());
-            let what = if e.clear {
-                "clear".into()
-            } else {
-                said.what.join("; ")
-            };
-            (e.time, said.count, what)
+            let what = std::iter::once(said.first).chain(said.rest);
+            (e.time, what.collect::<Vec<_>>().join("; "))
         };
         history.entries().iter().map(say).collect()
     }
@@ -286,15 +293,18 @@ mod tests {
         assert_eq!(
             all(&history),
             [
-                (125, 2, "Gate camp; Bubbles; Pilot 1, Pilot 2".into()),
-                (110, 3, "".into()),
+                (
+                    125,
+                    "2 hostiles; Gate camp; Bubbles; Pilot 1, Pilot 2".into()
+                ),
+                (110, "3 hostiles".into()),
             ]
         );
         assert_eq!(history.entries()[0].pilots().collect::<Vec<_>>(), [1, 2]);
         // Much later it's something else.
         history.report(125 + QUIET, HERE, &sense(&[pilot(3)]), 125 + QUIET);
         assert_eq!(all(&history).len(), 3);
-        assert_eq!(all(&history)[0].2, "Pilot 3");
+        assert_eq!(all(&history)[0].1, "1 hostile; Pilot 3");
     }
 
     #[test]
@@ -320,13 +330,14 @@ mod tests {
         history.report(100, HERE, &sense(&[pilot(1)]), 100);
         history.report(130, HERE, &clear(), 130);
         history.report(140, HERE, &clear(), 140);
-        let before = (100, 1, "Pilot 1".to_string());
-        assert_eq!(all(&history), [(140, 0, "clear".into()), before.clone()]);
+        let before = (100, "1 hostile; Pilot 1".to_string());
+        assert_eq!(all(&history), [(140, "Reported clear".into()), before]);
         assert_eq!(history.unseen(), 1);
         // Back at once: that's new.
         history.report(140, HERE, &sense(&[pilot(1)]), 140);
-        assert_eq!(all(&history)[0], (140, 1, "Pilot 1".into()));
-        assert_eq!((all(&history).len(), history.unseen()), (3, 2));
+        assert_eq!(all(&history)[0], (140, "1 hostile; Pilot 1".into()));
+        // In one system still.
+        assert_eq!((all(&history).len(), history.unseen()), (3, 1));
     }
 
     #[test]
@@ -342,32 +353,41 @@ mod tests {
         history.kill(&kill(100), false, 100);
         history.kill(&kill(100), true, 100 + NEW);
         assert!(history.entries().is_empty());
+        history.report(90, HERE + 1, &sense(&[Found::Spike]), 90);
+        assert_eq!(all(&history), [(90, "Spike".into())]);
+        let mut history = History::default();
         // "No visual" of somebody does.
         history.report(100, HERE, &sense(&[pilot(1)]), 100);
         history.report(110, HERE, &sense(&[Found::NoVisual]), 110);
-        assert_eq!(all(&history), [(110, 1, "No visual; Pilot 1".into())]);
+        assert_eq!(
+            all(&history),
+            [(110, "1 hostile; Pilot 1; No visual".into())]
+        );
     }
 
     #[test]
     fn a_kill_is_part_of_what_goes_on() {
         let mut history = History::default();
         history.kill(&kill(100), true, 110);
-        let lost = |time| (time, 1, "Loki lost; Sabre; Pilot 1".to_string());
+        let lost = |time| (time, "1 hostile; Loki lost; Sabre; Pilot 1".to_string());
         assert_eq!(all(&history), [lost(100)]);
         let mut history = History::default();
         history.report(100, HERE, &sense(&[pilot(1), pilot(2)]), 100);
         history.see();
         // Known late: no news, though it's there.
         history.kill(&kill(200), false, 200 + NEW);
-        let both = "Loki lost; Sabre; Pilot 2, Pilot 1".to_string();
-        assert_eq!(all(&history), [(200, 2, both)]);
+        let both = "2 hostiles; Loki lost; Sabre; Pilot 2, Pilot 1".to_string();
+        assert_eq!(all(&history), [(200, both)]);
         assert_eq!(history.unseen(), 0);
         // Later still, when it was over: who's there doesn't change.
         let mut history = History::default();
         history.report(100, HERE, &sense(&[pilot(2)]), 100);
         history.report(130, HERE, &clear(), 130);
         history.kill(&kill(90), true, 135);
-        assert_eq!(all(&history)[1], (100, 1, "Loki lost; Pilot 2".into()));
+        assert_eq!(
+            all(&history)[1],
+            (100, "1 hostile; Loki lost; Pilot 2".into())
+        );
     }
 
     #[test]

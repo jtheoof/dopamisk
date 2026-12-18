@@ -128,6 +128,10 @@ Dopamisk has a region map (`dopamisk map`) with your characters on it.
 - [ ] change: the ships around a system with intel, by class as in EVE's
   overview; they turn while it's fresh, where Rift's always do
 - [ ] not from Rift: each part of the popup can be switched off
+- [ ] not from Rift: popups can be closed, and fade before they go; the
+  legend can be switched off
+- [ ] change: what was reported lately is a list over the map, with a count
+  of what's new, instead of Rift's panel of notifications
 - [ ] later: markers; Ansiblexes as connections; Thera and Turnur;
   storms, incursions, sovereignty upgrades, skyhooks
 - [ ] later: assets, clones and standings (need an EVE login)

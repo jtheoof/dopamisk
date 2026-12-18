@@ -570,7 +570,8 @@ The popup over a system with intel, ours as well:
 - **It goes by itself and can be sent away.** One that opened by itself
   fades over its last ten seconds, a step each second, with no countdown:
   pointing at it keeps it. The × at its top right is as big as a row,
-  24 px; Escape closes them all. A popup that was closed opens by itself
+  24 px; Escape, wherever the focus is, closes all that opened by
+  themselves, then the details, then the list below. A popup that was closed opens by itself
   again only for newer intel, and none takes its place. Two at most open
   by themselves.
 - **The system picked has its details instead**, at the right, or at the
@@ -580,6 +581,32 @@ The popup over a system with intel, ours as well:
   how long ago is always as it is now.
 - On a row pointed at, dim and coloured text turns to `text`: the
   coloured ones don't have enough contrast on `hover`.
+
+The list of what was reported lately, **Intel History**, after EVE's own
+history of notifications:
+
+- **Its button** is at the window's top right, with our drawing of EVE's
+  icon. How many systems have news is on its corner, 16 px high, in the
+  map's dark colour on `primary`, where it moves nothing as it comes and
+  goes. The tooltip says it too.
+- **An entry is what goes on in a system**, not a message: told of again
+  it moves up, and after a quarter of an hour without a word the next
+  report is another entry. "Reported clear" is a line of its own, isn't
+  counted, and leaves what was there before it to be read.
+- **One line or two**: how long ago, the system, how many and how far;
+  below, the camp, losses, ships and pilots, and the worst tag. What's
+  cut off is in a tooltip, and there's none when nothing is.
+- Rows wait for the pointer to rest, as in the Intel Feed, and stay
+  where they are under it or when the list is scrolled. What's new is
+  seen, and the count goes, once the list is at its top.
+- **Where things go**: the list is at the right, 320 px wide, and what's
+  known of the system picked is below it, with the list at two fifths of
+  the height at most. Popups and the legend keep to what's left. In a
+  window of 720 px that's 384 px, enough for a popup, or 324 px beside
+  the details. The map stays as it is when the list opens, and names keep
+  off it; if a system picked would be under its details, the map moves as
+  far as it takes to show it. Without the list the details are at the
+  right, or at the left if the system is there.
 
 Ships reported are small symbols around their system, told apart by
 shape and not by colour. They're drawn by us, with the outlines EVE's
@@ -646,7 +673,8 @@ focused or not. Dopamisk must be usable from the keyboard, so:
   instead, since typing goes there. No ring while the window isn't
   focused, and none after a mouse click.
 - Text meant to be read keeps a contrast of at least 4.5 against its
-  surface. `text-disabled` and decorative caps labels are exempt.
+  surface. `text-disabled` and decorative caps labels are exempt, and a
+  popup of the map in its last ten seconds: pointing at it brings it back.
   Thin borders don't count as text.
 - Meaning is never carried by colour alone: errors also say what's
   wrong, and statuses have words ("clear", "3 entries").
