@@ -37,6 +37,7 @@ pub struct Button {
     kind: Kind,
     disabled: bool,
     tall: bool,
+    icon_only: bool,
     cut: Cut,
     accessibility_label: Option<SharedString>,
     on_click: Option<OnClick>,
@@ -52,10 +53,24 @@ impl Button {
             kind: Kind::Secondary,
             disabled: false,
             tall: false,
+            icon_only: false,
             cut: Cut::BottomRight,
             accessibility_label: None,
             on_click: None,
         }
+    }
+
+    /// A square button showing only `icon`, for row actions where a
+    /// label won't fit (Move Up, Remove). `label` is what a screen reader
+    /// says, in Title Case.
+    pub fn icon_only(
+        id: impl Into<ElementId>,
+        icon: impl Into<Icon>,
+        label: impl Into<SharedString>,
+    ) -> Self {
+        let mut b = Button::new(id, label).icon(icon);
+        b.icon_only = true;
+        b
     }
 
     /// The primary action (one per dialog at most).
@@ -125,6 +140,7 @@ impl RenderOnce for Button {
         };
         let disabled = self.disabled;
         let cut = self.cut;
+        let icon_only = self.icon_only;
         gpui_base::Button::new(self.id)
             .track_focus(&focus)
             .disabled(disabled)
@@ -136,8 +152,8 @@ impl RenderOnce for Button {
             } else {
                 size::CONTROL
             })
-            .px(size::S12)
-            .gap(size::S8)
+            .when(icon_only, |b| b.w(size::CONTROL).justify_center())
+            .when(!icon_only, |b| b.px(size::S12).gap(size::S8))
             .text_size(text::BODY)
             .text_color(color(label))
             .whitespace_nowrap()
@@ -154,7 +170,9 @@ impl RenderOnce for Button {
             .when_some(self.icon, |b, icon| {
                 b.child(icon.size(size::ICON).text_color(color(label)))
             })
-            .child(div().relative().child(self.label))
+            .when(!icon_only, |b| {
+                b.child(div().relative().child(self.label.clone()))
+            })
             .when_some(self.on_click.filter(|_| !disabled), |b, f| {
                 b.on_click(move |e, w, cx| f(e, w, cx))
             })

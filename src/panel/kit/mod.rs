@@ -63,6 +63,11 @@ pub mod icons {
     pub const CLOSE: IconName = IconName::WindowClose;
     /// Remove (a character from an account).
     pub const REMOVE: IconName = IconName::Close;
+    /// Move a row up or down a list.
+    pub const MOVE_UP: IconName = IconName::ChevronUp;
+    pub const MOVE_DOWN: IconName = IconName::ChevronDown;
+    /// A row's drag handle.
+    pub const GRIP: IconName = IconName::GripVertical;
 
     /// The dropdown's arrow: a small filled `▾`, as in the client (not
     /// Lucide's outline chevron).
