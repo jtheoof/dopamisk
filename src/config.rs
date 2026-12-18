@@ -251,7 +251,8 @@ pub struct Config {
     pub preview_font_antialias: Option<String>,
     /// Colour theme of the (Linux, Wayland) previews and client list:
     /// "dopamisk" (default), "nord" / "nord-dark", or "nord-light". The
-    /// config panel follows the main character's EVE theme instead. `preview_theme` is accepted as an older name.
+    /// config panel follows the main character's EVE theme instead.
+    /// `preview_theme` is accepted as an older name.
     #[serde(
         default,
         alias = "preview_theme",
@@ -638,20 +639,6 @@ impl Config {
         let mut path = Self::config_dir();
         path.push("config.toml");
         path
-    }
-
-    /// Persist the current Config back to disk. Used by the config panel
-    /// to commit user edits. Only called from the Windows config panel,
-    /// hence the dead-code allow on Linux.
-    #[cfg_attr(unix, allow(dead_code))]
-    pub fn save(&self) -> Result<()> {
-        let config_path = Self::config_path();
-        if let Some(parent) = config_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let contents = toml::to_string_pretty(self).context("Failed to serialize config")?;
-        fs::write(&config_path, contents).context("Failed to write config.toml")?;
-        Ok(())
     }
 
     #[cfg(unix)]

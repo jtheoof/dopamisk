@@ -1,4 +1,4 @@
-//! Keys as the config stores them, for both panels: the modifier
+//! Keys as the config stores them, for the panel: the modifier
 //! choices, the label shown for a key code, and the code of a printable
 //! key. On Linux the codes are evdev keycodes
 //! (<linux/input-event-codes.h>); the daemon reads them back.
