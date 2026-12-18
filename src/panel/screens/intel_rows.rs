@@ -17,9 +17,10 @@ use gpui_kit_assets::IconName;
 use super::Shared;
 use crate::eve_data;
 use crate::panel::intel::Reading;
-use crate::panel::kit::{frame, icons, Button, Note, Tone};
+use crate::panel::kit::{frame, icons, Button, Link, Note, Tone};
 use crate::panel::theme::{color, size, tokens};
 use crate::panel::tokens::Tokens;
+use crate::panel_bridge::{self, UiRequest};
 
 /// A row of [`Rows`].
 pub trait Row: 'static {
@@ -299,8 +300,12 @@ pub fn part(color: Hsla, text: impl Into<SharedString>) -> Div {
     div().min_w_0().text_color(color).child(text.into())
 }
 
+fn text(text: impl Into<SharedString>) -> AnyElement {
+    div().min_w_0().child(text.into()).into_any_element()
+}
+
 /// Words after an icon.
-fn marked(mark: Hsla, icon: IconName, color: Hsla, text: impl Into<SharedString>) -> Div {
+fn marked(mark: Hsla, icon: IconName, color: Hsla, words: AnyElement) -> Div {
     div()
         .flex()
         .min_w_0()
@@ -313,12 +318,14 @@ fn marked(mark: Hsla, icon: IconName, color: Hsla, text: impl Into<SharedString>
                 .flex_none()
                 .text_color(mark),
         )
-        .child(div().min_w_0().child(text.into()))
+        .child(words)
 }
 
 /// "N2IS-B 3 j", and its region with `region`: a system, with what's
-/// said around its name.
+/// said around its name. A click shows it on the map, if it's on it and
+/// this build has one: with an `id`, its own in its row.
 pub fn system(
+    id: Option<usize>,
     system: usize,
     (before, after): (&str, &str),
     region: bool,
@@ -330,6 +337,16 @@ pub fn system(
     let system = &universe.systems[system];
     let region = universe.region(system.region).filter(|_| region);
     let name = format!("{before}{}{after}", system.name);
+    let on_map = cfg!(feature = "map") && system.map.is_some();
+    let name = if let Some(id) = id.filter(|_| on_map) {
+        let eve_id = system.id;
+        let show = move |_: &mut App| {
+            panel_bridge::request(UiRequest::ShowOnMap(Some(eve_id)));
+        };
+        (Link::to(("system", id), name, show).tip("Show on the map")).into_any_element()
+    } else {
+        text(name)
+    };
     marked(aside, icons::SYSTEM, color(t.primary), name)
         .children(region.map(|r| part(aside, r.name.clone())))
         .children(jumps.map(|n| part(aside, format!("{n} j"))))
@@ -337,22 +354,22 @@ pub fn system(
 }
 
 pub fn pilot(name: impl Into<SharedString>, ink: Hsla, t: &Tokens) -> AnyElement {
-    marked(color(t.text_secondary), icons::PILOT, ink, name).into_any_element()
+    marked(color(t.text_secondary), icons::PILOT, ink, text(name)).into_any_element()
 }
 
 /// "3 × Sabre".
 pub fn ships(name: &str, count: u32, ink: Hsla, t: &Tokens) -> AnyElement {
-    let text = match count {
+    let said = match count {
         1 => name.to_string(),
         n => format!("{n} × {name}"),
     };
-    marked(color(t.text_secondary), icons::SHIP, ink, text).into_any_element()
+    marked(color(t.text_secondary), icons::SHIP, ink, text(said)).into_any_element()
 }
 
 /// Words that ask for attention.
-pub fn alert(text: impl Into<SharedString>, t: &Tokens) -> AnyElement {
+pub fn alert(words: impl Into<SharedString>, t: &Tokens) -> AnyElement {
     let mark = color(t.warning);
-    marked(mark, icons::ALERT, color(t.text_strong), text).into_any_element()
+    marked(mark, icons::ALERT, color(t.text_strong), text(words)).into_any_element()
 }
 
 pub fn ship_name(ship: u32) -> Option<&'static str> {

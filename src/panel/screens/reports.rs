@@ -303,7 +303,14 @@ fn say(
 ) {
     let (strong, aside) = (color(t.text_strong), color(t.text_secondary));
     let system = |i: usize, around: (&str, &str)| {
-        system(i, around, options.show_region, jumps.get(&i).copied(), t)
+        system(
+            None,
+            i,
+            around,
+            options.show_region,
+            jumps.get(&i).copied(),
+            t,
+        )
     };
     let text: SharedString = token.text.clone().into();
     let element = match &token.kind {
