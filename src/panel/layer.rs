@@ -41,6 +41,8 @@ struct Found {
     layer_shell: bool,
     /// Left to right, then top to bottom.
     screens: Vec<OutputChoice>,
+    /// How high each is, with its scale and the way it's turned.
+    heights: Vec<i32>,
 }
 
 /// Whether layer-shell works here, and the screens connected.
@@ -80,6 +82,14 @@ impl Screens {
     /// the first one while it isn't connected or none is chosen.
     pub fn pick(&self, chosen: Option<&str>) -> Option<&OutputChoice> {
         pick(self.choices(), chosen)
+    }
+
+    /// How high the screen `name` is. gpui's own measure is wrong for one
+    /// that's turned, or whose scale isn't whole.
+    pub fn height(&self, name: &str) -> Option<Pixels> {
+        let found = self.found.as_ref()?;
+        let i = found.screens.iter().position(|s| s.name == name)?;
+        Some(gpui::px(*found.heights.get(i)? as f32))
     }
 
     fn ask(&mut self, cx: &mut Context<Self>) {
@@ -222,13 +232,15 @@ mod probe {
             .filter_map(|o| {
                 let info = probe.outputs.info(&o)?;
                 let (at, size) = (info.logical_position?, info.logical_size?);
-                Some((at, output_choice(&info.name?, &info.model, size)))
+                Some((at, size.1, output_choice(&info.name?, &info.model, size)))
             })
             .collect();
-        screens.sort_by_key(|(at, _)| *at);
+        screens.sort_by_key(|(at, ..)| *at);
+        let heights = screens.iter().map(|s| s.1).collect();
         Ok(Found {
             layer_shell,
-            screens: screens.into_iter().map(|(_, s)| s).collect(),
+            screens: screens.into_iter().map(|s| s.2).collect(),
+            heights,
         })
     }
 
