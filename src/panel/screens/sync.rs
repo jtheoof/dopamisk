@@ -264,7 +264,7 @@ impl SyncView {
             this.send(SyncMsg::GfxTo(p), cx)
         });
         let (restore, s3) = Choices::new(window, cx, |this: &mut Self, dir, _, cx| {
-            let pick = this.restore.items().iter().find(|c| c.dir == dir).cloned();
+            let pick = this.restore.items().find(|c| c.dir == dir).cloned();
             if let Some(c) = pick {
                 this.send(SyncMsg::RestorePick(c), cx)
             }

@@ -301,7 +301,7 @@ impl Render for IntelView {
         }
         let view = cx.entity();
         let nothing_typed = self.typed.read(cx).value().trim().is_empty();
-        let none_found = self.found.items().is_empty();
+        let none_found = self.found.items().next().is_none();
         let add = Section::new("Add a Channel")
             .subtitle("Pick one your characters have had open, or type its name.")
             .child(
