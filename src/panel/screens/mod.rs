@@ -6,6 +6,7 @@ mod characters;
 mod display;
 mod hotkeys;
 mod intel;
+mod intel_rows;
 #[cfg(feature = "map")]
 mod map;
 mod reports;
