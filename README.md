@@ -287,7 +287,9 @@ To notice scans, Dopamisk looks at text as it's copied, on your computer only. A
 
 An alert shows a notification over the game, sends one to the desktop, plays a sound, or does several of these. It isn't repeated for a minute, or for as long as you choose. **Try** does what it would do. Alerts given the same **Group** are switched on and off together. In Intel Reports, a message that set off an alert has a bar at its left.
 
-The notifications over the game never take the keyboard, and you choose their monitor and place. They work on KDE Plasma, Sway and Hyprland; on GNOME and X11, desktop notifications are sent instead. Sounds are played with `pw-play` (PipeWire) or `paplay` (PulseAudio). Your own file can be any sound these can read, of 15 seconds at most.
+The notifications over the game never take the keyboard, and you choose their monitor and place. They work on KDE Plasma, Sway and Hyprland; on GNOME and X11, desktop notifications are sent instead.
+
+Each alert has its own sound: one of Dopamisk's six, one installed on your system, or your own file. Those installed are listed by theme, from `sounds/` in `~/.local/share`, `/usr/local/share` and `/usr/share` (or your `XDG_DATA_HOME` and `XDG_DATA_DIRS`): put a file in `~/.local/share/sounds` to have it in the list. Picking one plays it. **Use Your Own File** takes one from anywhere. They are played with `pw-play` (PipeWire) or `paplay` (PulseAudio), for 15 seconds at most. If a sound's file is gone later, the window says so under its alert.
 
 The rules are in `config.toml`:
 
@@ -303,7 +305,7 @@ secs = 10                  # How long a notification stays
 
 [[alerts.rules]]
 popup = true
-sound = "warning"          # Or the whole path of a file
+sound = "warning"          # Or the whole path of a file, installed or your own
 repeat_secs = 60           # 0 to alert each time
 when = { what = "intel", of = ["pilots", "gate-camp"], near = { system = "Jita" }, to = 3 }
 ```
