@@ -485,6 +485,7 @@ fn line(row: &Rc<Row>, options: &IntelFeed, now: i64, t: &Tokens) -> AnyElement 
         .w(size::AGE)
         .text_right();
     let mut words = vec![system(
+        Some(0),
         row.system,
         ("", ""),
         options.show_region,
@@ -541,7 +542,7 @@ fn crowd(crowd: &Crowd, there: bool, t: &Tokens, words: &mut Vec<AnyElement>) {
         words.push(match (found, model::word(found)) {
             (&Found::Gate { to, ansiblex }, _) => {
                 let after = if ansiblex { " Ansiblex" } else { " gate" };
-                system(to, ("", after), false, None, t)
+                system(Some(words.len()), to, ("", after), false, None, t)
             }
             (Found::NoVisual, Some(word)) => part(color(t.text_secondary), word).into_any_element(),
             (_, Some(word)) if there => alert(word, t),
