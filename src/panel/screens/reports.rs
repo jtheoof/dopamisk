@@ -22,8 +22,9 @@ use crate::config::IntelReports;
 use crate::eve_data;
 use crate::intel::follow::Heard;
 use crate::intel::read::{Keyword, Kind, Token};
+use crate::panel::intel::is_alerted;
 use crate::panel::kit::{
-    icons, Checkbox, Choice, Choices, Dropdown, InputEvent, InputState, Link, TextInput,
+    icons, Checkbox, Choice, Choices, Dropdown, InputEvent, InputState, Link, TextInput, Tip as _,
 };
 use crate::panel::theme::{color, size, tokens};
 use crate::panel::tokens::Tokens;
@@ -260,10 +261,25 @@ impl ReportsView {
         if self.shown.is_empty() {
             return intel_rows::instead("No message matches.", None);
         }
-        let jumps = self.shared.intel.read(cx).jumps.clone();
+        let intel = self.shared.intel.read(cx);
+        let (jumps, alerted) = (intel.jumps.clone(), intel.alerted());
         let options = self.options.clone();
         let draw = move |heard: &Rc<Heard>, window: &mut Window, cx: &mut App| {
-            row(heard, &options, &jumps, &tokens(window, cx))
+            let t = tokens(window, cx);
+            let row = row(heard, &options, &jumps, &t);
+            if !is_alerted(heard, &alerted) {
+                return row;
+            }
+            // The bar its notification has.
+            let bar = div().absolute().left_0().top_0().bottom_0().w(size::S2);
+            div()
+                .id(("alerted", intel_rows::Row::key(heard)))
+                .relative()
+                .w_full()
+                .tip("Set off an alert")
+                .child(row)
+                .child(bar.bg(color(t.warning)))
+                .into_any_element()
         };
         (self.shown.element("messages", draw, window, cx)).into_any_element()
     }
