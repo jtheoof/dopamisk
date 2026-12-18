@@ -39,6 +39,8 @@ from screenshots of the live client and cross-checked with Rift
    subtitle. Longer explanations go in a tooltip or a `?` icon.
 5. **Theme-driven.** Every colour derives from four theme colours, as
    in EVE's colour themes, so a theme change recolours everything.
+6. **Snappy.** The window answers in the next frame, as the game does:
+   no fades, no delays, no waiting. See Responsiveness.
 
 ## Reference screenshots
 
@@ -452,6 +454,33 @@ region. System names are small `text`, followed by the security
 status in its security colour. Colour on a system means data (jumps,
 kills, our characters), never decoration. Our own choice, not taken
 from EVE: our characters' systems are marked in the theme accent.
+
+## Responsiveness
+
+Whatever the player does shows in the next frame. A window that draws
+late feels sluggish even when nothing is slow.
+
+- **Every input answers at once.** Hover, press, focus and typing each
+  change something on screen straight away. A control that acts on
+  release shows `pressed` from the moment the button goes down. In
+  gpui, a hover style only repaints in time on an element with an id.
+- **Act on press when there's nothing to take back**: a sidebar item.
+  Buttons and checkboxes act on release, so a press can be cancelled by
+  moving off.
+- **No decorative motion.** Lists, tooltips and screens appear and go
+  at once: no fade, slide or show delay, a toolkit's defaults included.
+  The one thing that moves is the spinner, while a job runs.
+- **Nothing slow on the UI thread.** Writing files, reading more than a
+  small one, scanning folders or processes, waiting for a reply from
+  another process and decoding large images run in the background, and
+  the result is shown when it comes. A value the player sets shows
+  before it's saved.
+- **Hold to repeat.** A control that steps a value (a spinner arrow)
+  keeps stepping while it's held, with the mouse as with the keyboard.
+- **Redraw only on a change.** A timer that polls compares first, and
+  redraws when the value is another one.
+- **No flicker.** Work that's over in a moment doesn't move the layout,
+  or grey controls out and back.
 
 ## Accessibility (where we go beyond EVE)
 

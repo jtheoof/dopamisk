@@ -1,6 +1,6 @@
 ---
 name: ui-reviewer
-description: Reviews a Dopamisk UI change against docs/design.md, the design guidelines measured from the EVE client: theme colours, type, spacing, components, states, wording and keyboard access. Give it a diff and, when it can, a screenshot of the changed window. Use it before opening a pull request that changes how a Dopamisk window looks or behaves. Read-only.
+description: Reviews a Dopamisk UI change against docs/design.md, the design guidelines measured from the EVE client: theme colours, type, spacing, components, states, wording, keyboard access and how quickly it responds. Give it a diff and, when it can, a screenshot of the changed window. Use it before opening a pull request that changes how a Dopamisk window looks or behaves. Read-only.
 tools: Read, Grep, Glob, Bash
 model: opus
 ---
@@ -68,11 +68,36 @@ from the screenshot and which from the code.
 8. **Contrast.** Text below 4.5 against its surface, except disabled
    and decorative labels. Check it with the token values, in Nord and
    in Photon at least.
+9. **Responsiveness.** The UI must feel as snappy as the game: hold the
+   change to the document's Responsiveness section. This needs the
+   code, not the screenshot. Follow each click, key press, timer and
+   `render` the change touches, and flag what could feel sluggish:
+   - **No answer to an input**: a control without a pressed look, a
+     hover style on an element without an id, or an action that waits
+     for the release when it could act on press.
+   - **Added delay**: an animation, a transition, a tooltip or popup
+     delay, or a debounce before something shows (one before saving is
+     fine). Check what a toolkit widget does by default, in its source
+     under `~/.cargo/registry/src`.
+   - **Blocking the UI thread**: file writes, folder or `/proc` scans,
+     commands, sockets, D-Bus calls, `block_on`, sleeps, or a lock a
+     worker holds for long, in a click handler, an observer, a timer
+     or `render` rather than in `cx.background_spawn`.
+   - **Needless work**: cloning or rebuilding large data on every
+     render or every step of a slider, or a poll that redraws when
+     nothing changed.
+   - **Flicker**: controls greyed out, or a layout that jumps, for work
+     that's over in a moment.
+
+   Say what the player would notice and when ("the window freezes for
+   the length of a write, 300 ms after each change"). Don't report
+   costs too small to notice.
 
 ## Out of scope
 
-Behaviour that isn't visible, performance, platform gaps (the
-`platform-reviewer` covers them), and Rust style that rustfmt and
+Behaviour that isn't visible, performance the player can't feel in the
+window (memory, start-up, the previews' frame rate), platform gaps
+(the `platform-reviewer` covers them), and Rust style that rustfmt and
 clippy already check. Don't redesign a screen: point at the rule it
 breaks and the smallest change that meets it.
 
