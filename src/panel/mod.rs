@@ -13,6 +13,7 @@
 //! - `kit`: the widgets. `store`: config.toml and eve_accounts.toml.
 //! - `screens`: one file per screen.
 //! - `intel`: what the intel channels say, followed in the background.
+//! - `dock`: the sidebar as a bar along a screen's edge, as EVE's Neocom.
 //! - `layer`: windows over the game, and the screens they can be on.
 //! - `windows`: features in windows of their own, opened from the
 //!   sidebar. They're screens as well, listed in `screens::windows`: a
@@ -70,6 +71,7 @@
 
 mod app;
 mod chrome;
+mod dock;
 mod eve_theme;
 mod intel;
 mod kit;

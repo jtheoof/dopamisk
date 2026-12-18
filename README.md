@@ -17,6 +17,7 @@ Your daily dose of ISK: a free EVE Online companion for Linux, Wayland first and
 - **Drag-to-position with snap-to-dock** on previews and the list window; lockable layout for play
 - **Multi-compositor support** — X11, KDE Plasma (Wayland), Sway, Hyprland, GNOME (Wayland; auto-stack excepted)
 - **Minimize inactive clients** — optional, reduces resource usage when cycling away
+- **Dock** — optional: the sidebar as a bar of icons along an edge of a monitor, over the game (Hyprland, Sway, KDE Plasma)
 - **System tray** — optional: closing the panel keeps Dopamisk running behind a tray icon (Open, show/hide previews, restack, quit)
 - **Settings sync** — copy a main character's EVE settings to its alts (keeping each alt's own ship and drone setup), and graphics between launcher settings profiles
 - **Local threats** — watches every client's Local member list, even in the background, and sends a desktop notification when a hostile or neutral pilot is in a character's system; the region is a box you drag over the member list (Wayland, notify-only)
@@ -197,7 +198,27 @@ Previews and the list window:
 - **Lock Positions** in the panel to freeze the layout during play
 - **Frame Rate** (Display screen, Wayland) sets how often previews refresh: 20 fps by default, up to your fastest monitor's refresh rate. A preview never refreshes faster than its client draws, and a higher rate can make background clients draw more. `DOPAMISK_PREVIEW_FPS` overrides it. X11 previews follow the client by themselves.
 
-With **Keep Running in the Tray** on (Display screen → System Tray), closing the panel leaves Dopamisk running behind a tray icon; click the icon to reopen the panel, or right-click it to show/hide previews, restack or quit. **Start Hidden in the Tray** skips the panel at launch, which suits autostart. On Linux the icon needs a StatusNotifierItem tray: KDE Plasma, waybar's `tray` module (Hyprland, Sway), or GNOME with the AppIndicator extension. Without one, closing the panel quits as usual.
+With **Keep Running in the Tray** on (Display screen → System Tray), closing the panel leaves Dopamisk running behind a tray icon; click the icon to reopen the panel, or right-click it to show/hide previews, restack or quit. **Start Hidden in the Tray** skips the panel at launch, which suits autostart. On Linux the icon needs a StatusNotifierItem tray: KDE Plasma, waybar's `tray` module (Hyprland, Sway), or GNOME with the AppIndicator extension. Without one, closing the panel quits as usual, unless the dock (below) is on.
+
+#### Dock
+
+**Dock** (Display screen, off by default) adds a narrow bar of icons along the **Left** or **Right** edge of a monitor, like EVE's Neocom: one for each feature's window (Intel Reports, Intel Feed, Intel Scanner, Map, Alerts) and one for Dopamisk's own window, with the settings.
+
+- Click an icon to open its window, to bring it to the front if it's open, or to close it if it already has the focus. If your focus follows the mouse, crossing the game on the way gives it the focus, so closing can take a second click. Open windows have a line at the edge of the screen, and an icon's name shows when the pointer is over it.
+- **Keep Other Windows Clear of It** (on by default) makes tiled and maximized windows leave 48 px for the dock, EVE clients included. Turn it off and the dock lies over them, and nothing moves or changes size; it then also covers the side of an alert's notification on the same edge, unless the alerts' **Distance from the Side** is at least 48 px.
+- Full screen windows and previews never move for the dock: it lies over them, and over floating windows. On Sway, making room also shifts floating windows, stacked clients included, by a few pixels; their size stays the same. The dock never takes the keyboard.
+- **Dock Monitor** picks the monitor. While that one isn't connected, the dock is on the first one from the left, and it goes back when the monitor does.
+- While the dock is there, closing Dopamisk's window doesn't quit: use the tray's Quit or `dopamisk stop`.
+- With the keyboard, use the sidebar in Dopamisk's window: it keeps every entry.
+
+It needs Hyprland, Sway or KDE Plasma on Wayland. On GNOME and X11 there's only the sidebar in the window. On Sway, windows can't show over a full screen one, so leave the game's full screen to see what you open on the same workspace.
+
+```toml
+[dock]
+side = "right"     # "off" (default), "left" or "right"
+monitor = "DP-1"   # optional: the first from the left without it
+reserve = false    # lie over tiled and maximized windows (default: true, they make room)
+```
 
 #### Settings sync
 

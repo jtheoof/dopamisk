@@ -32,6 +32,10 @@ impl Feature {
         }
     }
 
+    pub fn window(&self) -> Option<AnyWindowHandle> {
+        self.window
+    }
+
     pub fn is_open(&self) -> bool {
         self.window.is_some()
     }
@@ -121,7 +125,7 @@ impl Panel {
 
     /// Close a feature's window, unless it's writing. What's being typed
     /// is kept first.
-    fn close_feature(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn close_feature(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(job) = self.features[index].screen.busy(cx) {
             eprintln!("Panel: not closing while busy ({job})");
             return;
@@ -170,7 +174,11 @@ impl Frame {
                 .is_err()
         });
         let subs = vec![
-            cx.observe_window_activation(window, |_, _, cx| cx.notify()),
+            cx.observe_window_activation(window, |frame, _, cx| {
+                cx.notify();
+                // The dock shows which window has the focus.
+                frame.panel.update(cx, |_, cx| cx.notify());
+            }),
             cx.observe_window_bounds(window, move |_, window, cx| {
                 let Some(size) = chrome::floating_size(window) else {
                     return;

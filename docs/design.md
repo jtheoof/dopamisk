@@ -343,6 +343,20 @@ Pressing an item, or Enter or Space on it, shows its screen without
 waiting for the release.
 Sub-items are indented, at detail size.
 
+**Dock.** The sidebar as EVE's Neocom: a 48 px bar in `surface-raised`
+along an edge of a monitor, clear of the desktop's own bars, with a 1 px
+`border-field` on its inner side. Items are 44 px high with 4 px between
+them, a 24 px icon each, the features first, then a `divider` and
+"Settings". An open window has a 1 px `selected-bar` at the screen's
+edge; the one with the focus has the `selected` fill as well, and its
+icon in `text-strong`. Hover: `hover`. The name is in a tooltip beside
+the bar. Pressing an item opens its window, brings it to the front, or
+closes it if it has the focus. Tiled windows make room for the dock,
+unless that's turned off; it lies over the others, the full screen game
+included. It never takes the keyboard: the sidebar in the window keeps
+every entry, for use from the keyboard. Never having the focus, it stays
+neutral when only the active window is tinted.
+
 **Tabs.** Text only. Selected: `text-strong` with a 1 px
 `tab-underline`. Others: `text-secondary`. No boxes around tabs. One that
 can be closed has a `×` at its right end, and Delete closes it.
@@ -530,9 +544,9 @@ late feels sluggish even when nothing is slow.
   pointer once pressed, doesn't react to hover). A control that acts on
   release shows `pressed` from the moment the button goes down. In
   gpui, a hover style only repaints in time on an element with an id.
-- **Act on press when there's nothing to take back**: a sidebar item.
-  Buttons and checkboxes act on release, so a press can be cancelled by
-  moving off.
+- **Act on press when there's nothing to take back**: a sidebar
+  item, an icon of the dock. Buttons and checkboxes act on release, so a
+  press can be cancelled by moving off.
 - **No decorative motion.** Lists, tooltips and screens appear and go
   at once: no fade, slide or show delay, a toolkit's defaults included.
   The one thing that moves is the spinner, while a job runs.

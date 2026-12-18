@@ -26,9 +26,6 @@
 //! - Where the window is see-through, clicks still land on it:
 //!   `window.set_input_region` says where they don't.
 
-// Until the dock and the alerts' notification use all of it.
-#![allow(dead_code)]
-
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
 use gpui::{
     point, prelude::*, App, Bounds, Context, DisplayId, Edges, Entity, Global, Pixels, Size,
