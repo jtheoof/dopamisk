@@ -11,6 +11,7 @@
 //! - [`Section`], [`FormRow`], [`GroupHeader`], [`HelpIcon`], [`Tip`],
 //!   [`Note`], [`ButtonRow`]:
 //!   layout and text.
+//! - [`Link`]: a web address in text.
 //! - [`Tabs`]: a strip of tabs, closable or not.
 //! - [`Table`] (with [`TableColumn`], and [`TableScroll`] kept by the
 //!   view): sortable columns over rows drawn only where they're seen.
@@ -31,6 +32,7 @@ pub mod frame;
 mod input;
 mod key_recorder;
 mod layout;
+mod link;
 mod radio;
 mod slider;
 mod spinner;
@@ -48,6 +50,7 @@ pub use key_recorder::{keystroke_code, modifier_items, KeyRecorder};
 pub use layout::{
     column, row, FormRow, GroupHeader, HelpIcon, Note, Section, Tip, Tone, Truncated,
 };
+pub use link::Link;
 pub use radio::Radios;
 pub use slider::Slider;
 pub use spinner::Spinner;
@@ -82,6 +85,8 @@ pub mod icons {
     pub const INTEL: IconName = IconName::Radio;
     pub const REPORTS: IconName = IconName::MessageSquareText;
     pub const SETTINGS: IconName = IconName::SlidersHorizontal;
+    /// Before words that ask for attention.
+    pub const ALERT: IconName = IconName::TriangleAlert;
     /// What intel is about, next to its name.
     pub const SYSTEM: IconName = IconName::Orbit;
     pub const PILOT: IconName = IconName::User;

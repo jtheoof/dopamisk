@@ -19,6 +19,7 @@ use gpui::{
 use gpui_component::Icon;
 
 use super::frame::{self, Cut, KeyPress};
+use super::Tip;
 use crate::panel::theme::{color, size, text, tokens};
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -36,6 +37,8 @@ pub struct Button {
     icon: Option<Icon>,
     kind: Kind,
     disabled: bool,
+    selected: bool,
+    tip: Option<SharedString>,
     tall: bool,
     icon_only: bool,
     cut: Cut,
@@ -52,6 +55,8 @@ impl Button {
             icon: None,
             kind: Kind::Secondary,
             disabled: false,
+            selected: false,
+            tip: None,
             tall: false,
             icon_only: false,
             cut: Cut::BottomRight,
@@ -76,6 +81,18 @@ impl Button {
     /// The primary action (one per dialog at most).
     pub fn primary(mut self) -> Self {
         self.kind = Kind::Primary;
+        self
+    }
+
+    /// What it shows is on: for a button that shows or hides something.
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    /// A tooltip, for an icon that doesn't say enough.
+    pub fn tip(mut self, tip: impl Into<SharedString>) -> Self {
+        self.tip = Some(tip.into());
         self
     }
 
@@ -132,6 +149,12 @@ impl RenderOnce for Button {
                 t.border_primary,
                 t.text_strong,
             ),
+            (false, Kind::Secondary) if self.selected => (
+                Some(t.selected),
+                Some(t.hover),
+                t.border_primary,
+                t.text_strong,
+            ),
             (false, Kind::Secondary) => (
                 Some(t.control_fill),
                 Some(t.hover),
@@ -178,6 +201,7 @@ impl RenderOnce for Button {
             .when(!icon_only, |b| {
                 b.child(div().relative().child(self.label.clone()))
             })
+            .when_some(self.tip, |b, tip| b.tip(tip))
             .when_some(self.on_click.filter(|_| !disabled), |b, f| {
                 b.on_click(move |e, w, cx| f(e, w, cx))
             })

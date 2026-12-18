@@ -13,8 +13,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, App, Entity, Focusable, IntoElement, MouseButton, RenderOnce, SharedString,
-    Task, Window,
+    div, prelude::*, App, Entity, Focusable, IntoElement, MouseButton, RenderOnce, Role,
+    SharedString, Task, Window,
 };
 use gpui_component::input::{AnyInputState, Input, InputEvent, InputState};
 use gpui_component::{Icon, IconName, Sizable, WindowExt as _};
@@ -224,6 +224,9 @@ impl RenderOnce for TextInput {
                             .cursor_pointer()
                             .text_color(color(t.text_secondary))
                             .hover(|s| s.text_color(color(t.text_strong)))
+                            .active(|s| s.bg(color(t.pressed)))
+                            .role(Role::Button)
+                            .aria_label("Clear Search")
                             .child(Icon::new(IconName::Close).size(size::ICON))
                             .on_click(move |_, w, cx| set_text(&click, "", w, cx)),
                     )

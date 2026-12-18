@@ -383,7 +383,8 @@ Disabled: border and label at `text-disabled`, no fill. Labels say
 what happens ("Log Off Safely"), not "OK". Buttons side by side, 8 px
 apart, cut only their outer corners: the first one's bottom-left, the
 last one's bottom-right (`145722`, `150004`); a lone button keeps its
-bottom-right cut.
+bottom-right cut. A button that shows or hides something stays filled
+with `selected`, its border `border-primary`, while that's shown.
 
 An icon-only button, for row actions where labels won't fit (Move
 Up, Move Down, Remove): a 32 px square with the icon centred, the same
@@ -439,6 +440,16 @@ no delay.
 **List and table.** 22–24 px rows, column headers in `text-secondary`
 with a small sort caret, hover `hover`, selection `selected`. Rows may be
 tinted to mean something (standings). Numbers right aligned.
+
+**Messages.** Lines of 24 px, a compact row being one line, others with
+4 px above and below and a `divider` between them. What a message is
+about stands out in the text without boxes: a 14 px icon in
+`text-secondary` before a name in `text-strong`, `primary` for systems.
+Words that ask for attention have a `warning` icon before them: they
+aren't in `warning` themselves, which isn't readable in every theme.
+
+**Link.** In `primary`, underlined under the pointer. A tab stop, the
+focus ring along its edge.
 
 **Tree.** Chevron, folder icon, label. Children indented 16 px.
 

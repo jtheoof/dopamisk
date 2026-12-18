@@ -264,22 +264,13 @@ impl Table {
             .child(button)
             .when(ring, |d| {
                 // Inside: the header is against the table's edge.
-                d.child(ring_inside(color(t.border_primary)))
+                d.child(frame::edge_ring(color(t.border_primary)))
             })
             .into_any_element()
     }
 }
 
 /// A focus ring along an element's own edge.
-fn ring_inside(border: gpui::Hsla) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| frame::paint(bounds, Cut::None, None, border, window),
-    )
-    .absolute()
-    .inset_0()
-}
-
 fn cell_box(column: &TableColumn) -> gpui::Div {
     div()
         .flex_none()
@@ -436,6 +427,6 @@ impl RenderOnce for Table {
                         Scrollbar::horizontal(&self.scroll.columns).id(id("across"))
                     )),
             )
-            .when(ring, |d| d.child(ring_inside(color(t.border_primary))))
+            .when(ring, |d| d.child(frame::edge_ring(color(t.border_primary))))
     }
 }

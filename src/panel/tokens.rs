@@ -395,6 +395,8 @@ mod tests {
             ("surface_tooltip", t.surface_tooltip),
         ];
         need(("text_secondary", t.text_secondary), &plain);
+        // Names and links.
+        need(("primary", t.primary), &plain);
         // Statuses are words in colour.
         need(("positive", t.positive), &plain);
         need(("negative", t.negative), &plain);
