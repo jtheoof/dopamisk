@@ -1,5 +1,5 @@
-//! The sounds: a few of our own, made here from sines, or the user's
-//! file. EVE's are CCP's and Rift's come from others, so neither is used.
+//! The sounds: a few of our own, made here from sines, or a file, the
+//! user's or one that's installed (see `installed`). EVE's are CCP's and Rift's come from others, so neither is used.
 //!
 //! PipeWire's `pw-play` plays them, or `paplay` where it isn't: with
 //! neither there's no sound, said once in the log.
@@ -20,24 +20,43 @@ const LONGEST: Duration = Duration::from_secs(15);
 const AT_ONCE: usize = 3;
 
 static PLAYING: AtomicUsize = AtomicUsize::new(0);
+/// How many were tried: the last one is heard, not those before it.
+static TRIED: AtomicUsize = AtomicUsize::new(0);
 
 /// Play `sound` at `volume`, 0 to 100, without waiting for it. What's
 /// returned says why it couldn't be played, if so.
 pub fn play(sound: &Sound, volume: u8) -> oneshot::Receiver<String> {
+    start(sound, volume, None)
+}
+
+/// [`play`] for the user to hear what it's like, until the next one.
+pub fn try_out(sound: &Sound, volume: u8) -> oneshot::Receiver<String> {
+    let mine = TRIED.fetch_add(1, Ordering::Relaxed) + 1;
+    start(sound, volume, Some(mine))
+}
+
+/// Stop the one tried out.
+pub fn hush() {
+    TRIED.fetch_add(1, Ordering::Relaxed);
+}
+
+/// `tried`: which of those tried it is, if it's one.
+fn start(sound: &Sound, volume: u8, tried: Option<usize>) -> oneshot::Receiver<String> {
     let (problem, receiver) = oneshot::channel();
     // Not from a unit test: the developer would hear it.
     if cfg!(test) || volume == 0 {
         return receiver;
     }
-    if PLAYING.fetch_add(1, Ordering::Relaxed) >= AT_ONCE {
+    // One that's tried replaces another, and is what the user waits for.
+    if PLAYING.fetch_add(1, Ordering::Relaxed) >= AT_ONCE && tried.is_none() {
         PLAYING.fetch_sub(1, Ordering::Relaxed);
         return receiver;
     }
     let sound = sound.clone();
     let play = move || {
         let played = match &sound {
-            Sound::BuiltIn(b) => file_of(*b).and_then(|path| play_file(&path, volume)),
-            Sound::File(path) => play_file(path, volume),
+            Sound::BuiltIn(b) => file_of(*b).and_then(|path| play_file(&path, volume, tried)),
+            Sound::File(path) => play_file(path, volume, tried),
         };
         if let Err(e) = played {
             // One without a player would say so at each alert.
@@ -80,17 +99,23 @@ fn players(path: &Path, volume: u8) -> [Command; 2] {
     })
 }
 
-fn play_file(path: &Path, volume: u8) -> std::io::Result<()> {
+fn play_file(path: &Path, volume: u8, tried: Option<usize>) -> std::io::Result<()> {
     if !path.is_absolute() {
         return Err(std::io::Error::new(
             ErrorKind::InvalidInput,
             "its whole path is needed, from /",
         ));
     }
-    std::fs::metadata(path)?;
+    std::fs::metadata(path).map_err(|e| match e.kind() {
+        ErrorKind::NotFound => {
+            let says = format!("there's no file at {}", path.display());
+            std::io::Error::new(ErrorKind::NotFound, says)
+        }
+        _ => e,
+    })?;
     for mut player in players(path, volume) {
         match player.spawn() {
-            Ok(child) => match wait(child) {
+            Ok(child) => match wait(child, tried) {
                 Ok(true) => return Ok(()),
                 // It may not reach the server, or not know the format.
                 Ok(false) => continue,
@@ -107,13 +132,14 @@ fn play_file(path: &Path, volume: u8) -> std::io::Result<()> {
 }
 
 /// Whether it ended well, or was playing for long enough.
-fn wait(mut player: Child) -> std::io::Result<bool> {
+fn wait(mut player: Child, tried: Option<usize>) -> std::io::Result<bool> {
     let start = Instant::now();
     loop {
         if let Some(status) = player.try_wait()? {
             return Ok(status.success());
         }
-        if start.elapsed() >= LONGEST {
+        let replaced = tried.is_some_and(|mine| TRIED.load(Ordering::Relaxed) != mine);
+        if replaced || start.elapsed() >= LONGEST {
             player.kill()?;
             player.wait()?;
             return Ok(true);
@@ -271,12 +297,26 @@ mod tests {
     }
 
     #[test]
+    fn one_that_is_gone_says_so() {
+        let gone = play_file(Path::new("/nowhere/horn.ogg"), 50, None).unwrap_err();
+        assert_eq!(gone.to_string(), "there's no file at /nowhere/horn.ogg");
+    }
+
+    #[test]
+    fn one_tried_stops_for_the_next() {
+        let sleep = || Command::new("sleep").arg("10").spawn().unwrap();
+        let before = Instant::now();
+        assert!(wait(sleep(), Some(TRIED.load(Ordering::Relaxed) + 1)).unwrap());
+        assert!(before.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
     fn a_path_is_never_an_option() {
         for player in players(Path::new("/home/ana/--help.ogg"), 50) {
             let args: Vec<_> = player.get_args().map(|a| a.to_str().unwrap()).collect();
             assert_eq!(args[args.len() - 2..], ["--", "/home/ana/--help.ogg"]);
         }
-        assert!(play_file(Path::new("-v"), 50).is_err());
+        assert!(play_file(Path::new("-v"), 50, None).is_err());
         let [pipewire, pulse] = players(Path::new("/a"), 50);
         let has = |c: &Command, arg: &str| c.get_args().any(|a| a == arg);
         assert!(has(&pipewire, "--volume=0.1250"));

@@ -7,10 +7,12 @@
 //! - `watch` follows the game logs and the chat on a thread, for
 //!   `panel::screens::alerts`, which has the window and does what the
 //!   rules say. Intel comes from `panel::intel`.
-//! - `sound`: the sounds.
+//! - `sound`: the sounds of our own, and how all are played.
+//! - `installed`: those installed on the system.
 
 pub mod engine;
 pub mod game_log;
+pub mod installed;
 pub mod rules;
 pub mod sound;
 pub mod watch;

@@ -12,10 +12,12 @@ mod popup;
 mod view;
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures::channel::oneshot;
 use futures::StreamExt as _;
 use gpui::{AppContext as _, Context, Entity, Task, Window};
 use gpui_kit_assets::IconName;
@@ -55,6 +57,8 @@ pub struct Alerts {
     removed: Option<(usize, Rule)>,
     /// Why the last sound tried couldn't be played.
     trouble: Option<String>,
+    /// The sound files of the rules, and of the form, that aren't there.
+    gone: HashSet<PathBuf>,
     drafts: usize,
     /// Waits for the end of a fight.
     tick: Option<Task<()>>,
@@ -115,6 +119,7 @@ impl Screen for Alerts {
             page: Page::Rules,
             removed: None,
             trouble: None,
+            gone: HashSet::new(),
             drafts: 0,
             tick: None,
         };
@@ -131,6 +136,7 @@ impl Screen for Alerts {
         window: &mut Window,
         cx: &mut Context<AlertsView>,
     ) -> AlertsView {
+        state.update(cx, |s, cx| s.find_gone(cx));
         AlertsView::new(state, shared, window, cx)
     }
 }
@@ -273,25 +279,71 @@ impl Alerts {
             popup::send_to_desktop(alert);
         }
         if let Some(sound) = &alert.sound {
-            // In the log.
-            drop(sound::play(sound, self.shared.config(cx).alerts.volume));
+            let volume = self.shared.config(cx).alerts.volume;
+            self.say_trouble(sound::play(sound, volume), cx);
         }
     }
 
     /// Play a sound for the user to hear it, or to know why they can't.
     fn try_sound(&mut self, sound: &Sound, cx: &mut Context<Self>) {
         self.trouble = None;
-        let problem = sound::play(sound, self.shared.config(cx).alerts.volume);
+        let volume = self.shared.config(cx).alerts.volume;
+        self.say_trouble(sound::try_out(sound, volume), cx);
+        cx.notify();
+    }
+
+    /// Show in the window why a sound can't be played, if so.
+    fn say_trouble(&self, problem: oneshot::Receiver<String>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             if let Ok(problem) = problem.await {
                 let _ = this.update(cx, |s, cx| {
                     s.trouble = Some(problem);
+                    s.find_gone(cx);
                     cx.notify();
                 });
             }
         })
         .detach();
-        cx.notify();
+    }
+
+    /// See which sound files aren't there: a theme may be uninstalled, or
+    /// the user's own moved.
+    fn find_gone(&self, cx: &mut Context<Self>) {
+        let drafted = match &self.page {
+            Page::Edit(draft) => draft.does().sound.clone(),
+            _ => None,
+        };
+        let rules = self.shared.config(cx).alerts.rules.iter();
+        let sounds = rules.filter_map(|r| r.sound.clone()).chain(drafted);
+        let files = sounds.filter_map(|s| match s {
+            Sound::File(path) if path.is_absolute() => Some(path),
+            _ => None,
+        });
+        let files: HashSet<PathBuf> = files.collect();
+        let gone = cx.background_spawn(async move {
+            let gone = files.into_iter().filter(|f| !f.is_file());
+            gone.collect::<HashSet<PathBuf>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let gone = gone.await;
+            let _ = this.update(cx, |s, cx| {
+                if s.gone != gone {
+                    s.gone = gone;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// What to say of `sound` if its file isn't there.
+    fn gone(&self, sound: Option<&Sound>) -> Option<String> {
+        match sound {
+            Some(Sound::File(path)) if self.gone.contains(path) => {
+                Some(format!("No sound: there's no file at {}.", path.display()))
+            }
+            _ => None,
+        }
     }
 
     /// Do what `rule` does, as if it had happened.
@@ -313,6 +365,8 @@ impl Alerts {
     fn show(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
         self.trouble = None;
+        sound::hush();
+        self.find_gone(cx);
         cx.notify();
     }
 

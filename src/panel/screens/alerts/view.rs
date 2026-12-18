@@ -336,6 +336,7 @@ impl AlertsView {
         } else {
             (t.text_strong, t.text_secondary)
         };
+        let gone = self.state.read(cx).gone(rule.sound.as_ref());
         let says = column(size::S2)
             .flex_1()
             .min_w_0()
@@ -350,7 +351,8 @@ impl AlertsView {
                     .text_size(text::DETAIL)
                     .text_color(color(detail))
                     .child(rule.then()),
-            );
+            )
+            .children(gone.map(|g| Note::new(g, Tone::Negative).dense()));
         let buttons = ButtonRow::new()
             .button(
                 Button::icon_only(("try", index), icons::TRY, format!("Try: {sentence}"))

@@ -1,6 +1,7 @@
 //! A rule: when this happens, do that. How it's kept in config.toml, and
 //! how it reads as a sentence.
 
+use super::installed;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -521,9 +522,11 @@ impl Sound {
     pub fn name(&self) -> String {
         match self {
             Sound::BuiltIn(b) => b.label().to_string(),
-            Sound::File(path) => match path.file_name() {
-                Some(name) => name.to_string_lossy().into_owned(),
-                None => path.to_string_lossy().into_owned(),
+            Sound::File(path) => match (installed::locate(path), path.file_name()) {
+                (Some((_, name)), _) => name,
+                (None, Some(name)) => name.to_string_lossy().into_owned(),
+                // Not typed yet.
+                (None, None) => "your own file".into(),
             },
         }
     }
