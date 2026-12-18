@@ -11,7 +11,7 @@ use gpui::{div, prelude::*, App, ElementId, IntoElement, RenderOnce, SharedStrin
 use gpui_base::CheckboxState;
 use gpui_component::{Icon, IconName};
 
-use super::frame::{self, Cut};
+use super::frame::{self, Cut, KeyPress};
 use crate::panel::theme::{color, size, text, tokens};
 
 type OnChange = Rc<dyn Fn(bool, &mut Window, &mut App)>;
@@ -67,6 +67,7 @@ impl RenderOnce for Checkbox {
             .read(cx)
             .clone();
         let ring = frame::shows_ring(&focus, window);
+        let keys = KeyPress::new(&self.id, &focus, window, cx);
         let disabled = self.disabled;
         let mark = if disabled {
             t.primary_disabled
@@ -87,9 +88,12 @@ impl RenderOnce for Checkbox {
             .px(size::S4)
             .ml(-size::S4)
             .when(!disabled, |c| {
-                c.cursor_pointer()
-                    .hover(|s| s.bg(color(t.hover)))
-                    .active(|s| s.bg(color(t.pressed)))
+                keys.listen(
+                    c.cursor_pointer()
+                        .hover(|s| s.bg(color(t.hover)))
+                        .active(|s| s.bg(color(t.pressed))),
+                )
+                .when(keys.down, |c| c.bg(color(t.pressed)))
             })
             .child(
                 div()

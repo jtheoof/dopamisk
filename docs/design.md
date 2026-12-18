@@ -333,7 +333,8 @@ behind it.
 px high and 48 apart, inset 12 px from the sidebar's edges (`145722`).
 Selected item: `selected` fill across the item and a 1 px
 `selected-bar` on its left edge, text `text-strong`. Hover: `hover`.
-Pressing an item shows its screen, without waiting for the release.
+Pressing an item, or Enter or Space on it, shows its screen without
+waiting for the release.
 Sub-items are indented, at detail size.
 
 **Tabs.** Text only. Selected: `text-strong` with a 1 px
@@ -369,8 +370,8 @@ the value (or the placeholder) in `text-disabled`, no focus.
 like the dropdown. Primary (one per dialog at most): 1 px
 `border-primary` and `primary-fill`, `primary-hover` under the pointer.
 Held down, either is filled with `pressed` from the moment the mouse
-button goes down: it acts on release, but answers at once. So do
-dropdowns, key bindings, checkbox and radio rows.
+button, or Enter or Space, goes down: it acts on release, but answers
+at once. So do dropdowns, key bindings, checkbox and radio rows.
 Disabled: border and label at `text-disabled`, no fill. Labels say
 what happens ("Log Off Safely"), not "OK". Buttons side by side, 8 px
 apart, cut only their outer corners: the first one's bottom-left, the
@@ -390,7 +391,8 @@ pressed is bound, Tab and Enter included. Esc, pressing it again,
 clicking elsewhere or moving focus away cancels. The modifier is a
 dropdown before it (None, Shift, Ctrl, Alt, Super). Where a binding is
 optional, a `×` inside it, at its right end, clears it (spoken "Clear
-<name>"), as in a search field; no separate Clear button.
+<name>"), as in a search field; no separate Clear button. Held down,
+only the `×` is filled with `pressed`.
 
 **Checkbox.** 16 px square, black fill, 1 px `checkbox-border`, check
 mark in `primary`. Label right of it in `text`, on a 28 px row.
