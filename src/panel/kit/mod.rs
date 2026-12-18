@@ -85,6 +85,7 @@ pub mod icons {
     pub const MOVE_DOWN: IconName = IconName::ChevronDown;
     pub const INTEL: IconName = IconName::Radio;
     pub const REPORTS: IconName = IconName::MessageSquareText;
+    pub const FEED: IconName = IconName::SatelliteDish;
     pub const SETTINGS: IconName = IconName::SlidersHorizontal;
     /// Before words that ask for attention.
     pub const ALERT: IconName = IconName::TriangleAlert;
@@ -125,6 +126,7 @@ pub mod assets {
             GripVertical,
             Radio,
             MessageSquareText,
+            SatelliteDish,
             SlidersHorizontal,
             Orbit,
             Rocket

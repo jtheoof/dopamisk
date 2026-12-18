@@ -249,9 +249,15 @@ To tell pilots' names from other words, Dopamisk asks ESI, EVE's public API, abo
 
 **Intel Reports**, at the bottom of the sidebar, opens in a window of its own: the last hour of the intel channels, with the systems, pilots, ships, camps and kills standing out, and how many jumps each system is from your nearest character. Search finds what was meant as well as what was written ("sabre" also finds it in Chinese), and the options show the reporter, the channel or the region, put the newest last, or make the rows compact. The times are EVE's.
 
+#### Intel Feed
+
+**Intel Feed**, below it, shows what's known right now, a row per system: how long ago, how many jumps from your nearest character, who and what is there, and the last kills, each leading to its page on zKillboard. A system reported clear says so, and of what. A big fight shows a few pilots and ships and counts the rest.
+
+Kills come from all of New Eden, so to begin with only systems within 9 jumps of any of your characters are shown. The list at the top changes that to 7, 5 or 3 jumps, your characters' regions, or everywhere; another number of jumps goes in `config.toml` (`jumps` under `[intel.feed]`). The options choose between pilots and ships, kills and other intel, between known space, wormholes and abyssal space (off to begin with), and put the nearest system first instead of the last reported. Rows wait a moment while the pointer moves over them, so they don't move as you click.
+
 #### Map
 
-Builds with the `map` feature have a **Map** below Intel Reports, also in the tray menu and as `dopamisk map [NAME]`, which takes a region or a system. Without a running Dopamisk, that command opens the map alone.
+Builds with the `map` feature have a **Map** below Intel Feed, also in the tray menu and as `dopamisk map [NAME]`, which takes a region or a system. Without a running Dopamisk, that command opens the map alone.
 
 - **New Eden** is all of it: drag to move, turn the wheel to zoom, and names and details come out as there's room. Click a region's name to open it in a tab of its own. **Nearby** has the systems around your main, or around any other, a row per jump.
 - It follows your main from region to region until you open another one; **Follow My Main** brings it back.

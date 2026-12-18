@@ -1,0 +1,460 @@
+//! What the Intel Feed says: a row per system with something known of it,
+//! short enough for a line or two however many were on a kill.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use crate::config::{IntelFeed, Near};
+use crate::eve_data::{self, universe::Space};
+use crate::intel::state::{Dated, Found, Known};
+use crate::panel::screens::intel_rows::ship_name;
+
+/// The most of each shown in a row: the rest is counted.
+const PILOTS: usize = 3;
+const SHIPS: usize = 3;
+const KILLS: usize = 3;
+/// What's known within this long, in seconds, goes together: what's
+/// older says how old it is.
+const TOGETHER: i64 = 60;
+
+/// What's known of a system.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub system: usize,
+    /// From the nearest character, if one can get there.
+    pub jumps: Option<u32>,
+    /// The newest first. There's always one.
+    pub groups: Vec<Group>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Group {
+    /// When the last of it was said, in Unix time.
+    pub time: i64,
+    pub what: What,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum What {
+    There(Crowd),
+    /// The system was cleared of it.
+    Clear(Crowd),
+    Kills(Kills),
+}
+
+/// Who and what is in a system.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Crowd {
+    /// The last seen first.
+    pub pilots: Vec<String>,
+    /// How many pilots aren't named.
+    pub more_pilots: u32,
+    /// Types and how many, the most first.
+    pub ships: Vec<(u32, u32)>,
+    /// How many ships are of other types.
+    pub more_ships: u32,
+    /// The rest: camps, gates and so on.
+    pub other: Vec<Found>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Kills {
+    /// The last first.
+    pub last: Vec<Lost>,
+    pub more: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lost {
+    /// zKillboard's.
+    pub id: u64,
+    /// The type.
+    pub lost: u32,
+    pub victim: Option<String>,
+}
+
+/// What's asked of the feed.
+pub struct Asked<'a> {
+    pub options: &'a IntelFeed,
+    /// Lowercase.
+    pub term: &'a str,
+    pub jumps: &'a HashMap<usize, u32>,
+    pub positions: &'a [(String, usize)],
+}
+
+/// The rows to show, in order.
+pub fn rows(known: &Known, asked: &Asked) -> Vec<Row> {
+    let systems = &eve_data::universe().systems;
+    let regions = asked.positions.iter().map(|&(_, s)| systems[s].region);
+    let regions: HashSet<u32> = regions.collect();
+    let mut rows: Vec<Row> = (known.iter())
+        .filter(|(&system, _)| is_near(system, asked, &regions) && in_space(system, asked.options))
+        .filter_map(|(&system, known)| {
+            let shown: Vec<&Dated> = (known.iter())
+                .filter(|d| is_shown(&d.found, asked.options))
+                .collect();
+            if !matches(system, &shown, asked.term) {
+                return None;
+            }
+            let groups = groups(&shown);
+            let jumps = asked.jumps.get(&system).copied();
+            (!groups.is_empty()).then_some(Row {
+                system,
+                jumps,
+                groups,
+            })
+        })
+        .collect();
+    let far = |row: &Row| row.jumps.unwrap_or(u32::MAX);
+    if asked.options.nearest_first {
+        rows.sort_by_key(|row| (far(row), Reverse(row.time())));
+    } else {
+        rows.sort_by_key(|row| (Reverse(row.time()), far(row)));
+    }
+    rows
+}
+
+fn is_near(system: usize, asked: &Asked, regions: &HashSet<u32>) -> bool {
+    match asked.options.near {
+        Near::Everywhere => true,
+        Near::Regions => regions.contains(&eve_data::universe().systems[system].region),
+        Near::Jumps => (asked.jumps.get(&system)).is_some_and(|&n| n <= asked.options.jumps),
+    }
+}
+
+fn in_space(system: usize, options: &IntelFeed) -> bool {
+    let universe = eve_data::universe();
+    let region = universe.region(universe.systems[system].region);
+    match region.map(|r| r.space()) {
+        Some(Space::Wormhole) => options.show_wormholes,
+        Some(Space::Abyssal) => options.show_abyssal,
+        Some(Space::Known) | None => options.show_known_space,
+    }
+}
+
+fn is_shown(found: &Found, options: &IntelFeed) -> bool {
+    use Found::*;
+    match found {
+        Pilot { .. } | Others(_) | Ship { .. } | Gate { .. } | NoVisual => options.show_pilots,
+        Kill { .. } => options.show_kills,
+        _ => options.show_other,
+    }
+}
+
+/// What's said of something without a name of its own.
+pub fn word(found: &Found) -> Option<&'static str> {
+    use Found::*;
+    Some(match found {
+        NoVisual => "No visual",
+        Wormhole => "Wormhole",
+        Spike => "Spike",
+        Ess => "ESS",
+        Skyhook => "Skyhook",
+        GateCamp => "Gate camp",
+        CombatProbes => "Combat probes",
+        Bubbles => "Bubbles",
+        Pilot { .. } | Others(_) | Ship { .. } | Gate { .. } | Kill { .. } => return None,
+    })
+}
+
+/// The name of what was lost: a ship, or what kind of thing it was.
+pub fn lost_name(lost: u32) -> &'static str {
+    let group = || eve_data::types().group_of(lost).map(|g| g.name.as_str());
+    ship_name(lost).or_else(group).unwrap_or("Unknown")
+}
+
+fn matches(system: usize, known: &[&Dated], term: &str) -> bool {
+    if term.is_empty() {
+        return true;
+    }
+    let has = |text: &str| text.to_lowercase().contains(term);
+    let universe = eve_data::universe();
+    let at = &universe.systems[system];
+    has(&at.name)
+        || universe.region(at.region).is_some_and(|r| has(&r.name))
+        || known.iter().any(|d| {
+            (d.cleared.is_some() && has("clear"))
+                || word(&d.found).is_some_and(has)
+                || match &d.found {
+                    Found::Pilot { name, .. } => has(name),
+                    Found::Ship { ship, .. } => ship_name(*ship).is_some_and(has),
+                    Found::Gate { to, .. } => has(&universe.systems[*to].name),
+                    Found::Kill { lost, victim, .. } => {
+                        has("kill") || has(lost_name(*lost)) || victim.as_deref().is_some_and(has)
+                    }
+                    _ => false,
+                }
+        })
+}
+
+/// What's there by how recent it is, the kills and what's gone: four at
+/// most.
+fn groups(known: &[&Dated]) -> Vec<Group> {
+    let (mut there, mut gone, mut kills) = (Vec::new(), Vec::new(), Vec::new());
+    for &dated in known {
+        match (&dated.found, dated.cleared) {
+            (Found::Kill { .. }, _) => kills.push(dated),
+            (_, Some(cleared)) => gone.push((cleared, dated)),
+            (_, None) => there.push((dated.time, dated)),
+        }
+    }
+    let newest = there.iter().map(|(time, _)| *time).max().unwrap_or(0);
+    let (new, old): (Vec<_>, Vec<_>) =
+        (there.into_iter()).partition(|(time, _)| newest - time < TOGETHER);
+    let crowd = |of: Vec<(i64, &Dated)>, what: fn(Crowd) -> What| {
+        let time = of.iter().map(|(time, _)| *time).max()?;
+        let what = what(Crowd::of(of.into_iter().map(|(_, d)| d).collect()));
+        Some(Group { time, what })
+    };
+    let mut groups: Vec<Group> = [
+        crowd(new, What::There),
+        crowd(gone, What::Clear),
+        lost(kills),
+        crowd(old, What::There),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let newest = groups.iter().map(|g| g.time).max().unwrap_or(0);
+    groups.sort_by_key(|g| (newest - g.time) / TOGETHER);
+    groups
+}
+
+fn lost(mut kills: Vec<&Dated>) -> Option<Group> {
+    kills.sort_by_key(|d| Reverse(d.time));
+    let time = kills.first()?.time;
+    let last = kills.iter().take(KILLS).filter_map(|d| match &d.found {
+        Found::Kill { id, lost, victim } => Some(Lost {
+            id: *id,
+            lost: *lost,
+            victim: victim.clone(),
+        }),
+        _ => None,
+    });
+    let what = What::Kills(Kills {
+        last: last.collect(),
+        more: kills.len().saturating_sub(KILLS),
+    });
+    Some(Group { time, what })
+}
+
+impl Crowd {
+    fn of(mut found: Vec<&Dated>) -> Crowd {
+        found.sort_by_key(|d| Reverse(d.time));
+        let mut crowd = Crowd::default();
+        let mut ships: BTreeMap<u32, u32> = BTreeMap::new();
+        for dated in found {
+            match &dated.found {
+                Found::Pilot { .. } if crowd.pilots.len() == PILOTS => crowd.more_pilots += 1,
+                Found::Pilot { name, .. } => crowd.pilots.push(name.clone()),
+                Found::Others(n) => crowd.more_pilots += n,
+                Found::Ship { ship, count } => *ships.entry(*ship).or_default() += count,
+                other => crowd.other.push(other.clone()),
+            }
+        }
+        crowd.ships = ships.into_iter().collect();
+        crowd.ships.sort_by_key(|&(_, count)| Reverse(count));
+        let rest = crowd.ships.split_off(crowd.ships.len().min(SHIPS));
+        crowd.more_ships = rest.iter().map(|(_, count)| count).sum();
+        crowd
+    }
+}
+
+impl Row {
+    /// When something was last said of it.
+    pub fn time(&self) -> i64 {
+        self.groups.iter().map(|g| g.time).max().unwrap_or(0)
+    }
+
+    /// Whether a group says how old it is, being older than its row.
+    pub fn is_older(&self, group: &Group) -> bool {
+        self.time() - group.time >= TOGETHER
+    }
+
+    /// The ages it shows.
+    pub fn ages(&self, now: i64) -> Vec<String> {
+        let older = self.groups.iter().filter(|g| self.is_older(g));
+        let times = [self.time()].into_iter().chain(older.map(|g| g.time));
+        times.map(|time| ago(now - time)).collect()
+    }
+}
+
+/// How long ago: "12s", "3m", "1h 05m".
+pub fn ago(secs: i64) -> String {
+    match secs.max(0) {
+        s @ ..60 => format!("{s}s"),
+        s @ ..3600 => format!("{}m", s / 60),
+        s => format!("{}h {:02}m", s / 3600, s / 60 % 60),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(time: i64, found: Found) -> Dated {
+        Dated {
+            time,
+            found,
+            cleared: None,
+        }
+    }
+
+    fn pilot(id: u64) -> Found {
+        Found::Pilot {
+            id,
+            name: format!("Pilot {id}"),
+        }
+    }
+
+    fn ship(name: &str, count: u32) -> Found {
+        let ship = eve_data::types().ship(name).unwrap().id;
+        Found::Ship { ship, count }
+    }
+
+    fn kill(id: u64) -> Found {
+        Found::Kill {
+            id,
+            lost: eve_data::types().ship("Drake").unwrap().id,
+            victim: Some("Some Victim".into()),
+        }
+    }
+
+    fn system(name: &str) -> usize {
+        eve_data::universe().find(name).unwrap()
+    }
+
+    fn names(known: &Known, options: &IntelFeed, term: &str) -> Vec<String> {
+        let universe = eve_data::universe();
+        let positions = [("Main".to_string(), system("Jita"))];
+        let asked = Asked {
+            options,
+            term,
+            jumps: &universe.jumps([system("Jita")], u32::MAX),
+            positions: &positions,
+        };
+        let rows = rows(known, &asked);
+        (rows.iter())
+            .map(|r| universe.systems[r.system].name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn shows_what_is_asked() {
+        let known = Known::from([
+            (system("Perimeter"), vec![at(100, pilot(1))]),
+            (system("Jita"), vec![at(90, Found::Spike)]),
+            (system("Amarr"), vec![at(120, ship("Sabre", 2))]),
+            (system("J105443"), vec![at(80, kill(7))]),
+        ]);
+        let near = IntelFeed::default();
+        assert_eq!(names(&known, &near, ""), ["Perimeter", "Jita"]);
+        let all = IntelFeed {
+            near: Near::Everywhere,
+            ..near.clone()
+        };
+        let everything = ["Amarr", "Perimeter", "Jita", "J105443"];
+        assert_eq!(names(&known, &all, ""), everything);
+        let nearest = IntelFeed {
+            nearest_first: true,
+            ..all.clone()
+        };
+        let by_jumps = ["Jita", "Perimeter", "Amarr", "J105443"];
+        assert_eq!(names(&known, &nearest, ""), by_jumps);
+        let regions = IntelFeed {
+            near: Near::Regions,
+            ..near.clone()
+        };
+        assert_eq!(names(&known, &regions, ""), ["Perimeter", "Jita"]);
+
+        for (term, found) in [
+            ("sabre", "Amarr"),
+            ("spike", "Jita"),
+            ("pilot 1", "Perimeter"),
+            ("victim", "J105443"),
+            ("domain", "Amarr"),
+        ] {
+            assert_eq!(names(&known, &all, term), [found], "{term}");
+        }
+        let only = |set: fn(&mut IntelFeed)| {
+            let mut options = all.clone();
+            (options.show_pilots, options.show_kills, options.show_other) = (false, false, false);
+            set(&mut options);
+            names(&known, &options, "")
+        };
+        assert_eq!(only(|o| o.show_pilots = true), ["Amarr", "Perimeter"]);
+        assert_eq!(only(|o| o.show_kills = true), ["J105443"]);
+        assert_eq!(only(|o| o.show_other = true), ["Jita"]);
+        let mut known_space = all.clone();
+        known_space.show_wormholes = false;
+        assert_eq!(names(&known, &known_space, ""), everything[..3]);
+        assert!(names(&Known::new(), &all, "").is_empty());
+    }
+
+    #[test]
+    fn a_big_fight_is_short() {
+        let mut known: Vec<Dated> = (0..100).map(|i| at(1000, pilot(i))).collect();
+        known.push(at(1000, Found::Others(5)));
+        for (name, count) in [
+            ("Sabre", 1),
+            ("Loki", 30),
+            ("Drake", 2),
+            ("Onyx", 3),
+            ("Muninn", 60),
+            ("Capsule", 1),
+        ] {
+            known.push(at(1000, ship(name, count)));
+        }
+        known.extend((0..20).map(|i| at(980 + i as i64, kill(i))));
+        let groups = groups(&known.iter().collect::<Vec<_>>());
+        let [Group {
+            time: 1000,
+            what: What::There(crowd),
+        }, Group {
+            time: 999,
+            what: What::Kills(kills),
+        }] = &groups[..]
+        else {
+            panic!("{groups:?}");
+        };
+        assert_eq!(crowd.pilots, ["Pilot 0", "Pilot 1", "Pilot 2"]);
+        assert_eq!(crowd.more_pilots, 102);
+        let ships: Vec<_> = (crowd.ships.iter())
+            .map(|&(s, n)| (ship_name(s).unwrap(), n))
+            .collect();
+        assert_eq!(ships, [("Muninn", 60), ("Loki", 30), ("Onyx", 3)]);
+        assert_eq!(crowd.more_ships, 4);
+        let last: Vec<u64> = kills.last.iter().map(|k| k.id).collect();
+        assert_eq!((last, kills.more), (vec![19, 18, 17], 17));
+    }
+
+    #[test]
+    fn older_and_cleared_things_say_so() {
+        let cleared = Dated {
+            cleared: Some(1000),
+            ..at(700, pilot(1))
+        };
+        let known = [
+            cleared,
+            at(650, Found::Bubbles),
+            at(400, Found::Ess),
+            at(990, kill(1)),
+        ];
+        let row = Row {
+            system: 0,
+            jumps: None,
+            groups: groups(&known.iter().collect::<Vec<_>>()),
+        };
+        let times: Vec<i64> = row.groups.iter().map(|g| g.time).collect();
+        assert_eq!(times, [1000, 990, 650, 400]);
+        assert!(matches!(row.groups[0].what, What::Clear(_)));
+        assert_eq!(row.time(), 1000);
+        assert_eq!(row.ages(1030), ["30s", "6m", "10m"]);
+    }
+
+    #[test]
+    fn ages() {
+        let said = [-3, 0, 59, 60, 3599, 3660].map(ago);
+        assert_eq!(said, ["0s", "0s", "59s", "1m", "59m", "1h 01m"]);
+    }
+}

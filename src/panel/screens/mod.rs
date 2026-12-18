@@ -4,6 +4,7 @@
 
 mod characters;
 mod display;
+mod feed;
 mod hotkeys;
 mod intel;
 mod intel_rows;
@@ -42,6 +43,7 @@ pub fn all(shared: &Shared, cx: &mut App) -> Vec<Box<dyn AnyScreen>> {
 pub fn windows(shared: &Shared, cx: &mut App) -> Vec<Box<dyn AnyScreen>> {
     vec![
         new::<reports::Reports>(shared, cx),
+        new::<feed::Feed>(shared, cx),
         #[cfg(feature = "map")]
         new::<map::Map>(shared, cx),
     ]

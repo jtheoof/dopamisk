@@ -68,11 +68,22 @@ impl<T: Row> Rows<T> {
     }
 
     /// Show `rows`. One not drawn yet is guessed to be `height` high, for
-    /// the scrollbar.
-    pub fn set(&mut self, rows: Vec<Rc<T>>, height: Pixels) {
+    /// the scrollbar. The row at `pointer`, a height in the window, stays
+    /// there, unless the list is at its top. Returns whether anything
+    /// changed.
+    pub fn set(&mut self, rows: Vec<Rc<T>>, height: Pixels, pointer: Option<Pixels>) -> bool {
+        let same = |(a, b): (&Rc<T>, &Rc<T>)| Rc::ptr_eq(a, b);
+        if rows.len() == self.rows.len() && rows.iter().zip(self.rows.iter()).all(same) {
+            return false;
+        }
         let keys = |rows: &[Rc<T>]| rows.iter().map(T::key).collect::<Vec<_>>();
         let top = self.list.logical_scroll_top();
         let at_top = top.item_ix == 0 && top.offset_in_item <= size::LINE;
+        let pointed = pointer.filter(|_| !at_top).and_then(|y| self.row_at(y));
+        let pointed = pointed.and_then(|(key, above)| {
+            let at = rows.iter().position(|row| T::key(row) == key)?;
+            Some((at, above))
+        });
         // From the last, for the places of those before to stay right.
         for (old, count) in changes(&keys(&self.rows), &keys(&rows)).into_iter().rev() {
             self.list.splice(old, count);
@@ -82,7 +93,48 @@ impl<T: Row> Rows<T> {
             self.list.scroll_to(ListOffset::default());
         }
         self.list = self.list.clone().with_uniform_item_height(height);
+        if let Some((item_ix, above)) = pointed {
+            let offset_in_item = Pixels::ZERO;
+            self.list.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item,
+            });
+            self.list.scroll_by(-above);
+        }
         self.rows = Rc::new(rows);
+        true
+    }
+
+    /// The key of the row at `y` in the window, and how far its top is
+    /// below the list's.
+    fn row_at(&self, y: Pixels) -> Option<(usize, Pixels)> {
+        let top = self.list.logical_scroll_top().item_ix;
+        let mut rows = self.rows.iter().enumerate().skip(top);
+        rows.find_map(|(i, row)| {
+            let bounds = self.list.bounds_for_item(i)?;
+            let there = bounds.top() <= y && y < bounds.bottom();
+            there.then(|| {
+                (
+                    T::key(row),
+                    bounds.top() - self.list.viewport_bounds().top(),
+                )
+            })
+        })
+    }
+
+    pub fn to_top(&self) {
+        self.list.scroll_to(ListOffset::default());
+    }
+
+    /// The rows in sight when last drawn.
+    pub fn in_sight(&self) -> impl Iterator<Item = &T> {
+        let top = self.list.logical_scroll_top().item_ix;
+        let bottom = self.list.viewport_bounds().bottom();
+        let seen = move |i| (self.list.bounds_for_item(i)).is_some_and(|b| b.top() < bottom);
+        let from_top = self.rows.iter().enumerate().skip(top);
+        from_top
+            .take_while(move |(i, _)| seen(*i))
+            .map(|(_, row)| &**row)
     }
 
     /// The list, filling what's left of its window. Each row is drawn by
@@ -197,7 +249,8 @@ fn staying(old: &[usize], new: &[usize]) -> Vec<(usize, usize)> {
 
 /// How high a row of one line is.
 pub fn row_height(compact: bool) -> Pixels {
-    size::MESSAGE_LINE + padding(compact) * 2.
+    let divider = if compact { Pixels::ZERO } else { size::LINE };
+    size::MESSAGE_LINE + padding(compact) * 2. + divider
 }
 
 /// Above and below a row.
