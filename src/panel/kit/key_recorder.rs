@@ -10,7 +10,7 @@
 //! focus or pressing it again.
 //!
 //! The codes are the ones the config stores and the daemon reads: Linux
-//! evdev keycodes, as the iced panel recorded them (see `crate::keys`).
+//! evdev keycodes (see `crate::keys`).
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -53,7 +53,7 @@ pub fn keystroke_code(keystroke: &Keystroke) -> Option<u16> {
 }
 
 /// The evdev code of a named key, as gpui names it on Linux (lowercase:
-/// "f1", "tab", "pageup", "left"...): the keys the iced panel recorded.
+/// "f1", "tab", "pageup", "left"...).
 fn named_key_to_code(name: &str) -> Option<u16> {
     Some(match name {
         "f1" => 59,
@@ -414,7 +414,7 @@ mod tests {
         }
     }
 
-    /// Every named key round-trips to the label the iced panel showed.
+    /// Every named key round-trips to its label.
     #[test]
     fn named_keys_map_to_labelled_codes() {
         let cases = [
@@ -443,9 +443,9 @@ mod tests {
         }
     }
 
-    /// Printable keys get the same codes as the iced panel gave them.
+    /// Printable keys get their QWERTY-position codes.
     #[test]
-    fn printable_keys_match_the_iced_codes() {
+    fn printable_keys_map_to_codes() {
         for c in "abcdefghijklmnopqrstuvwxyz0123456789`-=[]\\;',./".chars() {
             let s = c.to_string();
             assert_eq!(keystroke_code(&key(&s)), keys::char_to_evdev(&s), "{s}");

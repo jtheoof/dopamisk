@@ -1,6 +1,6 @@
 //! The region map (`dopamisk map`), a proof of concept on gpui, built
-//! with the `map` feature. It runs in its own process: gpui and the
-//! panel's iced each want the main thread.
+//! with the `map` feature. It runs in its own process, so it can be
+//! opened and closed without the panel.
 
 pub mod colors;
 pub mod data;

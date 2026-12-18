@@ -8,8 +8,8 @@
 //! screens read, and again, right before the write, to the file as it is
 //! on disk then. Whatever else changed in the file meanwhile survives.
 //!
-//! Writes wait until edits stop for [`AUTOSAVE_DEBOUNCE`], as the iced
-//! panel's autosave does, so a slider drag is one write. They're atomic: a
+//! Writes wait until edits stop for [`AUTOSAVE_DEBOUNCE`], so a
+//! slider drag is one write. They're atomic: a
 //! temporary file in the same folder, then a rename, so the daemon never
 //! reads half a file. Writing waits for the disk, so it's a [`Save`] run
 //! off the UI thread; only [`Store::flush`], for closing and quitting,
@@ -19,9 +19,6 @@
 //! `super::app`) and calls [`Store::save_if_due`] and
 //! [`Store::reload_if_changed`] on a timer.
 
-// Without the panel, only the tests use this.
-#![cfg_attr(not(feature = "panel-gpui"), allow(dead_code))]
-
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -29,7 +26,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::config::Config;
 use crate::eve_settings::accounts::Accounts;
 
-/// How long after the last edit the store writes, as the iced panel.
+/// How long after the last edit the store writes.
 pub const AUTOSAVE_DEBOUNCE: Duration = Duration::from_millis(300);
 
 type Edit = Box<dyn Fn(&mut Config) + Send>;
@@ -126,7 +123,7 @@ impl Store {
     }
 
     /// Why the last read or write failed, if it did.
-    #[cfg_attr(feature = "panel-gpui", allow(dead_code))] // For screens to show.
+    #[allow(dead_code)] // For screens to show.
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }

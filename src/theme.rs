@@ -1,5 +1,6 @@
-//! App-wide colour themes: the config panel and the Linux (Wayland)
-//! preview chrome.
+//! Colour themes of the client list window and the Linux (Wayland)
+//! preview chrome. The config panel follows the main character's EVE theme
+//! instead (`crate::panel::eve_theme`).
 //!
 //! Configured in config.toml:
 //!
@@ -36,7 +37,7 @@ pub struct PreviewTheme {
     pub background: Rgb,
 }
 
-/// Colours of the config panel, by role.
+/// Colours of the client list window, by role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PanelPalette {
     /// Window, sidebar and footer background.

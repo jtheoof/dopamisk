@@ -2,7 +2,7 @@
 //!
 //! tray-icon delivers clicks to a hidden window owned by the thread that
 //! created the icon, so the icon lives on a dedicated thread running its
-//! own message loop rather than depending on iced's event loop.
+//! own message loop rather than depending on the panel's event loop.
 
 use super::{dispatch, Action};
 

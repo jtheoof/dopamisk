@@ -37,23 +37,32 @@ anyhow = "1.0"
 dirs = "5.0"
 interprocess = "2.2"
 fd-lock = "4.0"
-# iced 0.14 powers the config panel (replaces egui/eframe). Default
-# features pull in the wgpu (GPU) + tiny-skia renderers. On KWin Plasma
-# Wayland the panel runs as a NATIVE WAYLAND window and renders on the
-# GPU; it must never force the winit X11 backend, which panics
-# ("Invalid surface") under XWayland. Same toolkit on Linux and Windows.
-# `smol` enables iced::time::every (the debounce timer subscription),
-# which isn't in iced's default features. `image` enables the window-icon
-# decoder (iced::window::icon::from_file_data).
-iced = { version = "0.14", features = ["image", "smol"] }
+# The config panel and the region map are drawn with gpui, Zed's UI
+# framework (see docs/gpui-panel.md). It needs the latest stable Rust.
+# Windows isn't supported for now (see the README). If it comes back:
+# gpui's D3D11 shaders are compiled with fxc.exe, which only runs on
+# Windows, so Dopamisk must be built on Windows, not cross-built.
+gpui = "0.3"
+# wayland and x11 only affect Linux builds.
+gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
+# The panel's text inputs, dropdowns and spinner icon come from GPUI Kit
+# (gpui-component), which pins gpui =0.3.0; buttons, checkboxes, radio
+# buttons and sliders are drawn by us over gpui-base, GPUI Kit's unstyled
+# layer (already in the tree through it).
+gpui-component = "=1.0.0"
+gpui-base = "=1.0.0"
+# Its icons (check marks, chevrons, spinner): without them they draw blank.
+gpui-kit-assets = "=1.0.0"
+# The family name of EVE's font files, to ask gpui for it by name.
+# Already in the tree through ab_glyph.
+ttf-parser = "0.25"
 # Direct dep so preview_x11 can rasterize the character-name title text
 # into an A8 alpha bitmap on Linux. Glyph raster lives in client memory;
 # only the resulting pixmap goes to the X server, so this is a one-shot
 # cost at preview creation, not per-frame.
 ab_glyph = "0.2"
-# The channel that carries tray and IPC requests to the config panel,
-# whichever toolkit draws it (see panel_bridge.rs). Already in the tree
-# through iced and gpui.
+# The channel that carries tray and IPC requests to the config panel
+# (see panel_bridge.rs). Already in the tree through gpui.
 futures = "0.3"
 # HTTP client for the version check. rustls-tls keeps it pure-ish Rust so
 # cargo-xwin cross-builds work without a system OpenSSL/SChannel.
@@ -63,37 +72,9 @@ reqwest = { version = "0.12", features = [
   "rustls-tls",
 ], default-features = false }
 
-# Region map (`dopamisk map`), a proof of concept on gpui, Zed's UI
-# framework. Optional: it needs the latest stable Rust and adds about
-# 190 crates and 23 MB to a stripped release binary, so default builds
-# leave it out. Build it with `cargo build --features map`. The map runs in its own process,
-# since gpui and the panel's iced each want the main thread.
-# Windows isn't supported for now (see the README). If it comes back:
-# gpui's D3D11 shaders are compiled with fxc.exe, which only runs on
-# Windows, so the map must be built on Windows, not cross-built.
-gpui = { version = "0.3", optional = true }
-# wayland and x11 only affect Linux builds.
-gpui_platform = { version = "0.3", optional = true, features = [
-  "wayland",
-  "x11",
-] }
-# The family name of EVE's font files, to ask gpui for it by name.
-# Already in the tree through ab_glyph.
-ttf-parser = { version = "0.25", optional = true }
-# The config panel on gpui (`--features panel-gpui`), to replace iced:
-# `dopamisk start` runs it instead of the iced panel. See
-# docs/gpui-panel.md. Text inputs, dropdowns and the spinner from GPUI Kit
-# (gpui-component), which pins gpui =0.3.0; buttons, checkboxes, radio
-# buttons and sliders drawn by us over gpui-base, GPUI Kit's unstyled
-# layer (already in the tree through it).
-gpui-component = { version = "=1.0.0", optional = true }
-gpui-base = { version = "=1.0.0", optional = true }
-# Its icons (check marks, chevrons, spinner): without them they draw blank.
-gpui-kit-assets = { version = "=1.0.0", optional = true }
-
 [features]
-map = ["dep:gpui", "dep:gpui_platform", "dep:ttf-parser"]
-panel-gpui = ["map", "dep:gpui-component", "dep:gpui-base", "dep:gpui-kit-assets"]
+# The region map (`dopamisk map`). It runs in its own process.
+map = []
 
 [dev-dependencies]
 # Unique socket and temp dir names for the integration tests.
@@ -113,8 +94,7 @@ evdev = "0.13"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 # Wayland-native preview backend (Hyprland): layer-shell overlay surfaces,
-# shm pools, seat/pointer and output tracking. Same version winit already
-# pulls in, so no extra copy gets built. wlr protocols provide the
+# shm pools, seat/pointer and output tracking. wlr protocols provide the
 # foreign-toplevel "activated" state used for the active-client border.
 smithay-client-toolkit = { version = "0.20", default-features = false }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
@@ -124,7 +104,7 @@ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 # (mesa); default features off since we only allocate, never import.
 gbm = { version = "0.18", default-features = false }
 # Hinted (TrueType + CFF) glyph rasterization, shaping and subpixel AA for
-# the Wayland preview titles. Already in the tree via iced's text stack.
+# the Wayland preview titles. Already in the tree via gpui's text stack.
 swash = "0.2"
 # System tray icon (StatusNotifierItem over D-Bus): what KDE Plasma,
 # waybar's tray module and GNOME's AppIndicator extension display. Pure

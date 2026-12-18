@@ -9,13 +9,8 @@
 
 mod clock;
 mod config;
-// With `panel-gpui` the gpui panel (`panel`) runs instead; the iced one
-// still builds, for the default build's sake.
-#[cfg_attr(feature = "panel-gpui", allow(dead_code))]
-mod config_panel;
 mod cycle_state;
 mod daemon;
-#[cfg(any(unix, feature = "map"))]
 mod eve_fonts;
 mod eve_settings;
 mod ipc;
@@ -25,7 +20,6 @@ mod lock;
 #[cfg(feature = "map")]
 mod map;
 mod notify;
-#[cfg(any(test, feature = "panel-gpui"))]
 mod panel;
 mod panel_bridge;
 mod paths;
@@ -34,7 +28,6 @@ mod preview_positions;
 mod sync_model;
 mod theme;
 mod tray;
-#[cfg(feature = "map")]
 mod ui_font;
 mod window_manager;
 
@@ -179,7 +172,7 @@ fn start_command(wm: Arc<dyn WindowManager>, config: Config) -> Result<()> {
     // config panel + daemon thread keep running in the background — same
     // UX as `dopamisk.exe` start on Windows where the GUI process detaches
     // from any console. Pipe child stdout/stderr to log files so a
-    // panicking iced/winit init doesn't disappear into /dev/null.
+    // panicking panel start-up doesn't disappear into /dev/null.
     let log_dir = paths::log_dir();
     let stdout = open_log(&log_dir, "stdout.log");
     let stderr = open_log(&log_dir, "stderr.log");
@@ -198,8 +191,8 @@ fn start_command(wm: Arc<dyn WindowManager>, config: Config) -> Result<()> {
     version_check::spawn_check();
 
     // Daemon (cycling, hotkey listeners, preview manager) runs in a
-    // worker thread; the config panel owns the main thread so eframe's
-    // event loop can pump there.
+    // worker thread; the config panel owns the main thread,
+    // which gpui needs for its event loop.
     if !ipc::daemon_running() {
         let wm_daemon = Arc::clone(&wm);
         let config_daemon = config.clone();
@@ -216,13 +209,8 @@ fn start_command(wm: Arc<dyn WindowManager>, config: Config) -> Result<()> {
 
     // Config panel = the visible app, like the Windows side. Blocks
     // until the user closes the window, at which point the process
-    // exits and the daemon thread terminates with it. Built with
-    // `panel-gpui`, the gpui panel replaces the iced one.
-    #[cfg(feature = "panel-gpui")]
-    let ran = panel::run(config, live, panel::Mode::WithDaemon);
-    #[cfg(not(feature = "panel-gpui"))]
-    let ran = config_panel::run(config, live);
-    if let Err(e) = ran {
+    // exits and the daemon thread terminates with it.
+    if let Err(e) = panel::run(config, live, panel::Mode::WithDaemon) {
         eprintln!("Config panel error: {}", e);
     }
     Ok(())
@@ -255,12 +243,12 @@ fn start_command(wm: Arc<dyn WindowManager>, config: Config) -> Result<()> {
     }
 
     // The config panel is the visible app — it shows in the taskbar and
-    // owns the process's main thread. eframe blocks here until the user
+    // owns the process's main thread. It blocks here until the user
     // closes the window; on close, the process exits and the daemon
     // thread terminates with it. The shared LiveSettings lets the panel
     // push slider changes straight to the preview manager without
     // waiting for a save-to-disk round-trip.
-    if let Err(e) = config_panel::run(config, live) {
+    if let Err(e) = panel::run(config, live, panel::Mode::WithDaemon) {
         eprintln!("Config panel error: {}", e);
     }
     Ok(())
@@ -393,7 +381,7 @@ fn main() -> Result<()> {
     // virtual 96 DPI canvas — chrome, text, and window dims then need to
     // be scaled manually (see `preview_windows::px`). Without this, users
     // on high-DPI displays get blurry GDI text or weirdly-sized windows
-    // depending on launch-order interaction with eframe/winit's own
+    // depending on launch-order interaction with the panel's own
     // awareness declaration. Ignoring the Result is intentional: the
     // call can fail harmlessly if awareness was already set (e.g. by a
     // hosting process) and we have no recovery.
@@ -409,7 +397,7 @@ fn main() -> Result<()> {
         };
         let gpui = match env::args().nth(1).as_deref() {
             Some("map") => cfg!(feature = "map"),
-            Some("panel-gpui") => cfg!(feature = "panel-gpui"),
+            Some("panel") => true,
             _ => false,
         };
         let context = if gpui {
@@ -524,10 +512,9 @@ fn main() -> Result<()> {
             map::run(&config, region.as_deref().filter(|r| !r.is_empty()))?;
         }
 
-        // Development: the gpui panel's window alone, with no daemon and
-        // no tray, e.g. to try it in a sandbox.
-        #[cfg(feature = "panel-gpui")]
-        "panel-gpui" => {
+        // Development: the panel's window alone, with no daemon and no
+        // tray, e.g. to try it in a sandbox.
+        "panel" => {
             let live = LiveSettings::from_config(&config);
             panel::run(config, live, panel::Mode::Alone)?;
         }
@@ -591,11 +578,10 @@ fn main() -> Result<()> {
                 println!("  dopamisk N             - Shorthand for switch N");
                 println!("  dopamisk init-config   - Create default config.toml");
                 println!("  dopamisk map [REGION]  - Open the region map (builds with --features map)");
-                #[cfg(feature = "panel-gpui")]
-                println!("  dopamisk panel-gpui    - Dev: the gpui panel's window alone, no daemon (--features panel-gpui)");
                 println!();
                 println!("Advanced:");
                 println!("  dopamisk daemon        - Start daemon only (headless)");
+                println!("  dopamisk panel         - Open the config panel alone, with no daemon or tray (development)");
                 println!("  dopamisk list          - Print detected EVE clients (diagnostic)");
                 println!("  dopamisk local-scan-snapshot - Save each client's frame for the threat watchers");
                 println!(

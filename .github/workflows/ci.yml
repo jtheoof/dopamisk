@@ -42,13 +42,14 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       # Caches ~/.cargo and target/ keyed on Cargo.lock + toolchain;
-      # iced/wgpu make cold builds slow.
+      # gpui makes cold builds slow.
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
 
-      # The Wayland preview backend links libgbm for dmabuf buffers. The
-      # region map (--features map) links libxkbcommon and its X11 part
-      # (built on libxcb), and its build probes fontconfig and freetype.
+      # The Wayland preview backend links libgbm for dmabuf buffers. gpui
+      # (the config panel and the region map) links libxkbcommon and its
+      # X11 part (built on libxcb), and its build probes fontconfig and
+      # freetype.
       - name: Install the native dev packages
         run: sudo apt-get update && sudo apt-get install -y libgbm-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev libfreetype6-dev pkg-config
 
@@ -65,21 +66,12 @@ jobs:
       - name: Run clippy
         run: cargo clippy -- -D warnings
 
-      # The region map is optional (gpui needs the latest stable Rust),
-      # but releases build it in.
+      # The region map is optional, but releases build it in.
       - name: Run clippy with the map
         run: cargo clippy --locked --all-targets --features map -- -D warnings
 
       - name: Run the map's tests
         run: "cargo test --locked --features map --bin dopamisk map::"
-
-      # The gpui config panel isn't in releases yet, but keeps building.
-      - name: Run clippy with the gpui config panel
-        run: cargo clippy --locked --all-targets --features panel-gpui -- -D warnings
-
-      # Its screens' tests only build with the feature.
-      - name: Run the gpui config panel's tests
-        run: "cargo test --locked --features panel-gpui --bin dopamisk panel::"
 
   integration-linux:
     name: Integration tests (Linux X11)
@@ -92,7 +84,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       # Caches ~/.cargo and target/ keyed on Cargo.lock + toolchain;
-      # iced/wgpu make cold builds slow.
+      # gpui makes cold builds slow.
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
 
@@ -101,14 +93,15 @@ jobs:
       # _NET_ACTIVE_WINDOW ClientMessages — enough for the
       # enumeration + cycle paths to behave like a real desktop.
       # wmctrl is a runtime dep of Dopamisk's KWinManager (called
-      # via shell), and the GL stack (libgl) is needed because
-      # eframe links against it even for headless test builds.
-      - name: Install X11 + WM + GL + GBM deps
+      # via shell). The rest is what building Dopamisk links or probes
+      # (see the test job).
+      - name: Install X11 + WM + build deps
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb openbox wmctrl \
-            libxkbcommon-x11-0 libgl1 libwayland-client0 \
-            libgbm-dev pkg-config
+            libwayland-client0 libgbm-dev libxcb1-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libfontconfig1-dev libfreetype6-dev \
+            pkg-config
 
       # Phase 3 input-simulation tests create uinput virtual
       # keyboards / mice through /dev/uinput. Two pieces of access
@@ -159,7 +152,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       # Caches ~/.cargo and target/ keyed on Cargo.lock + toolchain;
-      # iced/wgpu make cold builds slow.
+      # gpui makes cold builds slow.
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
 
@@ -172,10 +165,14 @@ jobs:
       # Catches the class of regression we'd hit if a
       # `wayland-client` version bump or protocol-schema change
       # broke our dispatch loop / token extraction.
-      - name: Install Sway + GBM dev
+      # The dev packages are what building Dopamisk links or probes (see
+      # the test job).
+      - name: Install Sway + build deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y sway libgbm-dev pkg-config
+          sudo apt-get install -y sway libgbm-dev libxcb1-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev \
+            libfreetype6-dev pkg-config
 
       - name: Start Sway (headless) and run xdg_activation test
         run: |

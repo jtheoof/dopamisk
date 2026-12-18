@@ -6,9 +6,6 @@
 //! No UI toolkit here, so the derivation and the contrast rules are unit
 //! tested in every build.
 
-// Without the panel, only the tests use this.
-#![cfg_attr(not(feature = "panel-gpui"), allow(dead_code))]
-
 /// An opaque sRGB colour, `0xRRGGBB`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Rgb(pub u32);

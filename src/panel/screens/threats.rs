@@ -1,8 +1,7 @@
 //! The Threats screen: the Local and grid scan watchers' switches and
 //! alert urgency, their regions (set by dragging a box over an EVE
 //! client, see `local_scan::picker`), the overview's tabs, and what the
-//! watchers see in each client right now. Ported from the iced panel's
-//! Threats tab (`crate::config_panel::threats_tab`).
+//! watchers see in each client right now.
 //!
 //! [`Threats`] (the state) holds what the scanner last showed, the open
 //! picker and the last note, and polls the scanner every second while

@@ -13,9 +13,6 @@
 //! so it's done once per main; reading them (`read`) is cheap, and
 //! `Source::stamp` tells when to read again.
 
-// Without the panel, only the tests use this.
-#![cfg_attr(not(feature = "panel-gpui"), allow(dead_code))]
-
 use std::path::PathBuf;
 use std::time::SystemTime;
 

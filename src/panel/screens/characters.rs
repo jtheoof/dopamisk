@@ -1,6 +1,5 @@
 //! The Characters screen: the cycle order, the main character, and a
-//! hotkey per character that jumps to its client. Ported from the iced
-//! panel's Characters tab (`crate::config_panel`).
+//! hotkey per character that jumps to its client.
 //!
 //! [`Characters`] (the state) changes the config through the store, one
 //! character at a time, by name: an edit runs again on the file as it is

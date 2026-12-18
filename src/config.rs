@@ -249,9 +249,9 @@ pub struct Config {
     /// "bgr".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview_font_antialias: Option<String>,
-    /// App colour theme for the config panel and the (Linux, Wayland)
-    /// preview chrome: "dopamisk" (default), "nord" / "nord-dark", or
-    /// "nord-light". `preview_theme` is accepted as an older name.
+    /// Colour theme of the (Linux, Wayland) previews and client list:
+    /// "dopamisk" (default), "nord" / "nord-dark", or "nord-light". The
+    /// config panel follows the main character's EVE theme instead. `preview_theme` is accepted as an older name.
     #[serde(
         default,
         alias = "preview_theme",
