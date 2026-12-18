@@ -524,6 +524,27 @@ impl AlertsView {
     /// What keeps alerts from working.
     fn problem(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let config = self.shared.config(cx);
+        if config.alerts.rules.is_empty() {
+            let state = self.state.clone();
+            let note =
+                "No alert is on: nothing will tell you about intel, chat or your characters.";
+            let offer = "Most useful: hostiles reported within 5 jumps of your characters, with a \
+                         notification and a sound.";
+            let add = Button::new("useful", "Add This Alert").on_click(move |_, _, cx| {
+                state.update(cx, |s, cx| s.add_most_useful(cx));
+            });
+            // "New Alert" is, in the toolbar, next to "Undo".
+            let alone = self.state.read(cx).removed.is_none();
+            let add = if alone { add.primary() } else { add };
+            return Some(
+                column(size::S8)
+                    .items_start()
+                    .child(Note::new(note, Tone::Negative))
+                    .child(Note::new(offer, Tone::Normal))
+                    .child(add)
+                    .into_any_element(),
+            );
+        }
         let intel = |r: &Rule| matches!(r.when, When::Intel(_));
         if config.alerts.active().any(intel) && config.intel.channels.is_empty() {
             let choose = Button::new("choose", "Choose Intel Channels")
@@ -548,7 +569,9 @@ impl Render for AlertsView {
             return div().size_full().child(editor.clone());
         }
         let picking = self.state.read(cx).page == Page::New;
-        let some = !self.shared.config(cx).alerts.rules.is_empty();
+        let alerts = &self.shared.config(cx).alerts;
+        let some = !alerts.rules.is_empty();
+        let all_off = some && alerts.active().next().is_none();
         let show = |page: Page| {
             let state = self.state.clone();
             move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
@@ -577,6 +600,13 @@ impl Render for AlertsView {
                     }),
                 )
             });
+        // Here, for the checkbox just cleared to stay under the pointer.
+        let toolbar = toolbar.when(all_off && !picking, |d| {
+            d.child(Note::new(
+                "No alert is on: nothing here will notify you.",
+                Tone::Negative,
+            ))
+        });
         let toolbar = toolbar.children(trouble.map(|t| Note::new(t, Tone::Negative)));
         let body = if picking {
             column(size::SECTION_GAP)

@@ -208,6 +208,11 @@ pub fn switch_group(settings: &mut AlertSettings, group: &str, on: bool) {
     }
 }
 
+/// The most useful alert there is, for who has none.
+pub fn most_useful() -> Rule {
+    presets().remove(0).1
+}
+
 /// A group is there as long as a rule is in it.
 fn drop_empty_groups(settings: &mut AlertSettings) {
     let groups: Vec<String> = settings.groups().iter().map(|g| g.to_string()).collect();
@@ -297,6 +302,17 @@ mod tests {
         put_back(&mut settings, 0, &rule(2));
         put_back(&mut settings, 0, &rule(2));
         assert_eq!(settings.rules, [rule(2), rule(3)]);
+    }
+
+    /// As the Alerts screen says it is.
+    #[test]
+    fn the_most_useful_one_shows_and_sounds() {
+        let rule = most_useful();
+        assert!(rule.enabled && rule.popup && rule.sound.is_some());
+        let When::Intel(intel) = &rule.when else {
+            panic!("it's about intel");
+        };
+        assert_eq!((&intel.near, intel.to), (&Near::AnyCharacter, 5));
     }
 
     #[test]
