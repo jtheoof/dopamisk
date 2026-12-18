@@ -1,0 +1,242 @@
+//! Intel as the map shows it: how many hostiles each system has, how
+//! long ago that was said, and what it was.
+
+use crate::eve_data::{types::Types, universe::Universe};
+use crate::intel::state::{danger, Dated, Found, Known};
+use std::collections::HashMap;
+
+/// What's known of a system now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Intel {
+    /// When the last of it was said, Unix time.
+    pub time: i64,
+    /// How many hostiles; 0 when nobody said, or it's clear.
+    pub count: u32,
+    /// How bad it is: as many hostiles, and more for a camp or a spike.
+    pub danger: u32,
+    /// Said to be clear.
+    pub clear: bool,
+    /// What it is, a line each, the most important first.
+    pub lines: Vec<String>,
+}
+
+/// By the systems' index in the universe.
+pub type Layer = HashMap<usize, Intel>;
+
+/// What's known, for the map.
+pub fn layer(known: &Known, data: &Universe, types: &Types) -> Layer {
+    (known.iter().filter(|(_, found)| !found.is_empty()))
+        .map(|(&system, found)| (system, Intel::new(found, data, types)))
+        .collect()
+}
+
+/// How recent intel is: the newest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Age {
+    New,
+    Recent,
+    Old,
+}
+
+/// New intel shows what it says by itself for this long, in seconds.
+pub const NEW: i64 = 60;
+const RECENT: i64 = 300;
+
+/// The most pilots named in a line.
+const NAMES: usize = 3;
+/// The most losses named.
+const LOST: usize = 3;
+
+impl Intel {
+    fn new(found: &[Dated], data: &Universe, types: &Types) -> Intel {
+        let there: Vec<&Found> = (found.iter().filter(|d| d.cleared.is_none()))
+            .map(|d| &d.found)
+            .collect();
+        Intel {
+            time: (found.iter().map(|d| d.cleared.unwrap_or(d.time)).max()).unwrap_or(0),
+            count: count(&there),
+            danger: danger(found),
+            clear: there.is_empty(),
+            lines: lines(&there, data, types),
+        }
+    }
+
+    pub fn age(&self, now: i64) -> Age {
+        match now - self.time {
+            ..NEW => Age::New,
+            NEW..RECENT => Age::Recent,
+            _ => Age::Old,
+        }
+    }
+}
+
+/// The pilots and the ships are the same ones, told twice.
+fn count(there: &[&Found]) -> u32 {
+    let (mut pilots, mut ships) = (0, 0);
+    for found in there {
+        match found {
+            Found::Pilot { .. } => pilots += 1,
+            Found::Others(n) => pilots += n,
+            Found::Ship { count, .. } => ships += count,
+            _ => {}
+        }
+    }
+    pilots.max(ships)
+}
+
+fn lines(there: &[&Found], data: &Universe, types: &Types) -> Vec<String> {
+    let (mut pilots, mut others, mut ships) = (Vec::new(), 0, Vec::new());
+    let (mut rest, mut lost) = (Vec::new(), Vec::new());
+    let name = |id: u32| types.get(id).map_or("Unknown ship", |t| t.name.as_str());
+    for found in there {
+        match found {
+            Found::Pilot { name, .. } => pilots.push(name.as_str()),
+            Found::Others(n) => others += n,
+            Found::Ship { ship, count } => {
+                let name = name(*ship);
+                ships.push(match count {
+                    0 | 1 => name.to_string(),
+                    n => format!("{n}x {name}"),
+                });
+            }
+            Found::Gate { to, ansiblex } => {
+                let what = if *ansiblex { "Ansiblex" } else { "gate" };
+                rest.push(format!("On the {} {what}", data.systems[*to].name));
+            }
+            Found::NoVisual => rest.push("No visual".into()),
+            Found::Wormhole => rest.push("Wormhole".into()),
+            Found::Spike => rest.push("Spike".into()),
+            Found::Ess => rest.push("ESS".into()),
+            Found::Skyhook => rest.push("Skyhook".into()),
+            Found::GateCamp => rest.push("Gate camp".into()),
+            Found::CombatProbes => rest.push("Combat probes".into()),
+            Found::Bubbles => rest.push("Bubbles".into()),
+            Found::Kill { lost: ship, .. } => lost.push(name(*ship)),
+        }
+    }
+    let mut lines = Vec::new();
+    let unnamed = others as usize + pilots.len().saturating_sub(NAMES);
+    let named = pilots
+        .iter()
+        .take(NAMES)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(", ");
+    match (named.is_empty(), unnamed) {
+        (true, 0) => {}
+        (true, 1) => lines.push("1 hostile".into()),
+        (true, n) => lines.push(format!("{n} hostiles")),
+        (false, 0) => lines.push(named),
+        (false, n) => lines.push(format!("{named} +{n}")),
+    }
+    if !ships.is_empty() {
+        lines.push(ships.join(", "));
+    }
+    lines.extend(rest);
+    match lost.len() {
+        0 => {}
+        n @ 1..=LOST => lines.push(format!("{} lost", lost[..n].join(", "))),
+        n => lines.push(format!(
+            "{} and {} more lost",
+            lost[..LOST].join(", "),
+            n - LOST
+        )),
+    }
+    lines
+}
+
+/// How long ago, as the map writes it.
+pub fn ago(secs: i64) -> String {
+    match secs.max(0) {
+        s @ ..60 => format!("{s}s"),
+        s @ ..3600 => format!("{}m", s / 60),
+        s => format!("{}h {:02}m", s / 3600, s / 60 % 60),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_what_is_there() {
+        let (data, types) = (crate::eve_data::universe(), crate::eve_data::types());
+        let dated = |time, found, cleared| Dated {
+            time,
+            found,
+            cleared,
+        };
+        let sabre = types.ship("Sabre").unwrap().id;
+        let pilot = |id: u64| Found::Pilot {
+            id,
+            name: format!("Pilot {id}"),
+        };
+        let kill = |id| Found::Kill {
+            id,
+            lost: sabre,
+            victim: None,
+        };
+        let gate = Found::Gate {
+            to: data.find("Jita").unwrap(),
+            ansiblex: false,
+        };
+        let ships = Found::Ship {
+            ship: sabre,
+            count: 2,
+        };
+        let known = Known::from([
+            (
+                1,
+                vec![
+                    dated(10, pilot(1), None),
+                    dated(20, Found::Others(3), None),
+                    dated(15, ships, None),
+                    dated(12, gate, None),
+                ],
+            ),
+            (2, vec![dated(10, pilot(2), Some(30))]),
+            (3, (0..7).map(|i| dated(5, pilot(i), None)).collect()),
+            (4, vec![]),
+            (
+                5,
+                vec![dated(5, Found::Spike, None), dated(6, kill(1), None)],
+            ),
+            (6, (0..5).map(|i| dated(5, kill(i), None)).collect()),
+        ]);
+        let layer = layer(&known, data, types);
+        assert_eq!(layer.len(), 5);
+        // Nobody counted them.
+        let spike = &layer[&5];
+        assert_eq!((spike.count, spike.danger), (0, 10));
+        assert_eq!(spike.lines, ["Spike", "Sabre lost"]);
+        assert_eq!(layer[&6].lines, ["Sabre, Sabre, Sabre and 2 more lost"]);
+        let first = &layer[&1];
+        assert_eq!((first.time, first.count, first.clear), (20, 4, false));
+        assert_eq!(first.danger, 4);
+        assert_eq!(first.lines, ["Pilot 1 +3", "2x Sabre", "On the Jita gate"]);
+        let clear = &layer[&2];
+        assert_eq!((clear.time, clear.count, clear.clear), (30, 0, true));
+        assert!(clear.lines.is_empty());
+        assert!(layer[&3].lines[0].ends_with("Pilot 2 +4"));
+    }
+
+    #[test]
+    fn ages() {
+        let intel = Intel {
+            time: 1000,
+            count: 1,
+            danger: 1,
+            clear: false,
+            lines: vec![],
+        };
+        let ages = [1000, 1059, 1060, 1299, 1300, 9999].map(|now| intel.age(now));
+        use Age::*;
+        assert_eq!(ages, [New, New, Recent, Recent, Old, Old]);
+        // A clock a little behind.
+        assert_eq!(intel.age(990), New);
+        assert_eq!(
+            [-3, 59, 60, 3599, 3660].map(ago),
+            ["0s", "59s", "1m", "59m", "1h 01m"]
+        );
+    }
+}
