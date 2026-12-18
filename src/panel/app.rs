@@ -128,6 +128,7 @@ impl Panel {
             tray_error: None,
             restack_supported,
             with_daemon: mode == Mode::WithDaemon,
+            one_window: matches!(mode, Mode::Window(_)),
             update: None,
         });
         let last_live = live.lock().map(|l| l.show_previews).unwrap_or(true);

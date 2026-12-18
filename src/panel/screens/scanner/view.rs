@@ -1,0 +1,839 @@
+//! Draws the scanner: the tabs, the pilots' table beside its totals, and
+//! the parts of a d-scan.
+
+use gpui::{
+    div, prelude::*, uniform_list, AnyElement, App, Context, ElementId, Entity, FocusHandle,
+    IntoElement, KeyDownEvent, Pixels, Render, ScrollHandle, SharedString, Subscription,
+    UniformListScrollHandle, Window,
+};
+use gpui_component::scroll::ScrollableElement as _;
+
+use super::{Content, Scan, Scanner, Status};
+use crate::panel::kit::{
+    column, fit_column, frame, icons, Button, ButtonRow, GroupHeader, InputEvent, InputState, Note,
+    Radios, Spinner, Table, TableCell, TableColumn, TableScroll, Tabs, Tip as _, Tone, Truncated,
+};
+use crate::panel::screens::Shared;
+use crate::panel::theme::{color, size, text, tokens};
+use crate::panel::tokens::Tokens;
+use crate::scanner::dscan::{distance, DScan, Filter, Line, Section};
+use crate::scanner::pilots::{Cell, Column, Roster, State};
+use crate::scanner::{load, thousands};
+
+/// The lines shown of a part of a d-scan that lists things one by one.
+const LINES: usize = 100;
+/// The group of a line: what's faint isn't on the lit up one.
+const LINE: &str = "line";
+
+pub struct ScannerView {
+    pub(super) state: Entity<Scanner>,
+    /// The name to leave out, being typed.
+    pub(super) name: Entity<InputState>,
+    /// The scan drawn last, by ID: another starts at its top.
+    shown: Option<u64>,
+    scroll: TableScroll,
+    /// The table's columns and their widths, and whether the answers that
+    /// came since may need them wider.
+    widths: Vec<(Column, Pixels)>,
+    stale: bool,
+    /// The pilot selected, as an index in the roster.
+    selected: Option<usize>,
+    totals: UniformListScrollHandle,
+    totals_focus: FocusHandle,
+    parts: ScrollHandle,
+    parts_focus: FocusHandle,
+    _subs: Vec<Subscription>,
+}
+
+impl ScannerView {
+    pub fn new(
+        state: Entity<Scanner>,
+        shared: &Shared,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let name = cx.new(|cx| InputState::new(window, cx));
+        let subs = vec![
+            cx.observe(&state, |this, _, cx| {
+                this.stale = true;
+                cx.notify();
+            }),
+            cx.observe(&shared.store, |this, _, cx| {
+                this.stale = true;
+                cx.notify();
+            }),
+            cx.subscribe_in(
+                &name,
+                window,
+                |this, _, ev: &InputEvent, window, cx| match ev {
+                    InputEvent::PressEnter { .. } => this.leave_out(window, cx),
+                    // The button greys out without a name.
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            ),
+        ];
+        ScannerView {
+            state,
+            name,
+            shown: None,
+            scroll: TableScroll::default(),
+            widths: Vec::new(),
+            stale: true,
+            selected: None,
+            totals: UniformListScrollHandle::new(),
+            totals_focus: cx.focus_handle().tab_stop(true),
+            parts: ScrollHandle::new(),
+            parts_focus: cx.focus_handle().tab_stop(true),
+            _subs: subs,
+        }
+    }
+
+    /// Start again at the top if it isn't the scan that was shown.
+    fn show(&mut self, id: u64) {
+        if self.shown != Some(id) {
+            self.shown = Some(id);
+            self.scroll = TableScroll::default();
+            self.widths.clear();
+            self.stale = true;
+            self.selected = None;
+            self.totals = UniformListScrollHandle::new();
+            self.parts = ScrollHandle::new();
+        }
+    }
+
+    fn on(
+        &self,
+        f: impl Fn(&mut Scanner, &mut Context<Scanner>) + 'static,
+    ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+        let state = self.state.clone();
+        move |_, _, cx| state.update(cx, |s, cx| f(s, cx))
+    }
+
+    /// One line of help or detail, cut off where it doesn't fit.
+    pub(super) fn secondary_line(
+        &self,
+        id: impl Into<ElementId>,
+        text: impl Into<SharedString>,
+    ) -> impl IntoElement {
+        Secondary {
+            id: id.into(),
+            text: text.into(),
+        }
+    }
+
+    /// The tabs and the window's buttons.
+    fn top(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = self.state.read(cx);
+        let titles: Vec<String> = state.scans.iter().map(Scan::title).collect();
+        // No tab is the options'.
+        let selected = if state.options {
+            usize::MAX
+        } else {
+            state.active
+        };
+        let (select, close) = (self.state.clone(), self.state.clone());
+        let button = |id: &'static str, icon, label: &'static str| {
+            if narrow {
+                Button::icon_only(id, icon, label).tip(label)
+            } else {
+                Button::new(id, label).icon(icon)
+            }
+        };
+        let share = self.state.clone();
+        let busy = matches!(state.status, Some(Status::Busy(_)));
+        let nothing = state.scans.is_empty() || state.options || busy;
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(size::S12)
+            .px(size::S12)
+            .py(size::S4)
+            .child(
+                div().flex_1().min_w_0().child(
+                    Tabs::new("scans", titles)
+                        .selected(selected)
+                        .on_select(move |i, _, cx| select.update(cx, |s, cx| s.select(i, cx)))
+                        .on_close(move |i, _, cx| close.update(cx, |s, cx| s.close(i, cx))),
+                ),
+            )
+            .child(
+                div().flex_none().child(
+                    ButtonRow::new()
+                        .button(
+                            button("paste", icons::PASTE, "Paste")
+                                .on_click(self.on(Scanner::paste)),
+                        )
+                        .button(
+                            button("copy-image", icons::COPY_IMAGE, "Copy as Image")
+                                .disabled(nothing)
+                                .on_click(move |_, window, cx| {
+                                    share.update(cx, |s, cx| s.copy_image(window, cx))
+                                }),
+                        )
+                        .button(
+                            button("options", icons::SETTINGS, "Options")
+                                .selected(state.options)
+                                .on_click(self.on(Scanner::toggle_options)),
+                        ),
+                ),
+            )
+    }
+
+    /// The table's columns, as wide as their texts. While answers come
+    /// in they only grow, so that nothing goes back and forth.
+    fn measure(&mut self, window: &Window, cx: &App) {
+        self.stale = false;
+        let now = load::now();
+        let state = self.state.read(cx);
+        let Some(roster) = roster(state) else { return };
+        let columns = state.columns(cx);
+        let mut widths = Vec::new();
+        for (i, &column) in columns.iter().enumerate() {
+            let cells = roster.order.iter().map(|&p| {
+                let cell = roster.row_cell(&roster.pilots[p], &columns, i, now);
+                SharedString::from(cell.text().to_string())
+            });
+            let width = fit_column(column.title(), cells, window, cx);
+            let before = self.widths.iter().find(|(c, _)| *c == column);
+            widths.push((column, before.map_or(width, |(_, w)| width.max(*w))));
+        }
+        self.widths = widths;
+    }
+
+    fn pilots(&mut self, narrow: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.stale {
+            self.measure(window, cx);
+        }
+        let state = self.state.read(cx);
+        let Some(roster) = roster(state) else {
+            return div().into_any_element();
+        };
+        if roster.order.is_empty() {
+            return middle(
+                "Nobody Left",
+                ["Everyone in this scan is left out. See Options."],
+                window,
+                cx,
+            );
+        }
+        let (by, largest_first) = state.sort(cx);
+        let columns: Vec<Column> = self.widths.iter().map(|(c, _)| *c).collect();
+        let sorted = columns
+            .iter()
+            .position(|c| *c == by)
+            .map(|i| (i, largest_first));
+        let table_columns = self
+            .widths
+            .iter()
+            .map(|&(column, width)| {
+                let c = TableColumn::new(column.title(), width).tip(column.help());
+                if column.is_number() {
+                    c.right()
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let selected = self
+            .selected
+            .and_then(|pilot| roster.order.iter().position(|&i| i == pilot));
+        let now = load::now();
+        let (draw, sort, open, hold) = (
+            self.state.clone(),
+            self.state.clone(),
+            self.state.clone(),
+            self.state.clone(),
+        );
+        let view = cx.weak_entity();
+        let shown = columns.clone();
+        let table = Table::new(
+            "pilots",
+            table_columns,
+            roster.order.len(),
+            &self.scroll,
+            move |row, col, _, cx| cell(draw.read(cx), row, &shown, col, now),
+        )
+        .sorted(sorted)
+        .on_sort(move |i, _, cx| {
+            let column = columns[i];
+            sort.update(cx, |s, cx| s.sort_by(column, cx))
+        })
+        .selected(selected)
+        .on_select(move |row, _, cx| {
+            let _ = view.update(cx, |this, cx| {
+                let order = self::roster(this.state.read(cx)).map(|r| &r.order);
+                this.selected = order.and_then(|o| o.get(row).copied());
+                cx.notify();
+            });
+        })
+        .on_open(move |row, _, cx| {
+            let pilot = self::roster(open.read(cx))
+                .and_then(|r| r.pilots.get(*r.order.get(row)?))
+                .map(|p| &p.state);
+            if let Some(State::Found(found)) = pilot {
+                let url = format!("https://zkillboard.com/character/{}/", found.id);
+                cx.open_url(&url);
+            }
+        })
+        .on_hover(move |over, _, cx| hold.update(cx, |s, cx| s.hold(over, cx)));
+        let totals = self.totals(roster, window, cx);
+        let t = tokens(window, cx);
+        if narrow {
+            // A third at most: the table is what it's about.
+            let most = window.viewport_size().height / 3.;
+            let height = most.min(size::TOTALS_H).max(size::TABLE_ROW);
+            return div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(div().flex_none().h(height).child(totals))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .border_t_1()
+                        .border_color(color(t.divider))
+                        .child(table),
+                )
+                .into_any_element();
+        }
+        div()
+            .flex()
+            .size_full()
+            .child(div().flex_1().min_w_0().h_full().child(table))
+            .child(
+                div()
+                    .flex_none()
+                    .w(size::TOTALS_W)
+                    .h_full()
+                    .border_l_1()
+                    .border_color(color(t.divider))
+                    .child(totals),
+            )
+            .into_any_element()
+    }
+
+    /// How many pilots there are, and of which alliances and corporations.
+    fn totals(&self, roster: &Roster, window: &Window, cx: &App) -> AnyElement {
+        let t = tokens(window, cx);
+        let pilots = match roster.order.len() {
+            1 => "1 pilot".to_string(),
+            n => format!("{} pilots", thousands(n as u64)),
+        };
+        let line = || {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(size::S8)
+                .h(size::TABLE_ROW)
+                .px(size::S12)
+                .text_size(text::DETAIL)
+        };
+        let state = self.state.clone();
+        let rows = total_rows(roster);
+        let list = uniform_list("totals", rows, move |range, window, cx| {
+            let t = tokens(window, cx);
+            let Some(roster) = self::roster(state.read(cx)) else {
+                return Vec::new();
+            };
+            range
+                .map(|i| total_row(roster, i, t))
+                .collect::<Vec<AnyElement>>()
+        })
+        .track_scroll(&self.totals)
+        .size_full();
+        let failed = roster.unanswered;
+        let retry = self.on(|s, cx| {
+            if let Some(id) = s.scan().map(|s| s.id) {
+                s.ask(id, cx);
+                cx.notify();
+            }
+        });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(line().child(pilots).when(roster.waiting > 0, |d| {
+                let left = format!("{} to look up", thousands(roster.waiting as u64));
+                d.child(div().flex_1())
+                    .child(div().text_color(color(t.text_secondary)).child(left))
+                    .child(Spinner::new())
+            }))
+            .when(failed > 0 && roster.waiting == 0, |d| {
+                let failed = format!("{} without an answer", thousands(failed as u64));
+                d.child(
+                    line()
+                        .h_auto()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Truncated::new("failed", failed)),
+                        )
+                        .child(Button::new("retry", "Retry").on_click(retry)),
+                )
+            })
+            .child(
+                self.area("totals-area", &self.totals_focus, window, cx)
+                    .on_key_down({
+                        let handle = self.totals.0.borrow().base_handle.clone();
+                        move |ev, window, cx| scroll(&handle, ev, window, cx)
+                    })
+                    .child(list)
+                    .vertical_scrollbar(&self.totals),
+            )
+            .into_any_element()
+    }
+
+    /// Something that scrolls, with the arrows too once it has the focus.
+    fn area(
+        &self,
+        id: &'static str,
+        focus: &FocusHandle,
+        window: &Window,
+        cx: &App,
+    ) -> gpui::Stateful<gpui::Div> {
+        let ring = frame::shows_ring(focus, window);
+        let border = color(tokens(window, cx).border_primary);
+        div()
+            .id(id)
+            .track_focus(focus)
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .when(ring, |d| d.child(frame::edge_ring(border)))
+    }
+
+    fn d_scan(
+        &self,
+        scan: &DScan,
+        filter: Filter,
+        sections: &[Section],
+        width: Pixels,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let t = tokens(window, cx);
+        let filters = [Filter::All, Filter::OnGrid, Filter::OffGrid];
+        let state = self.state.clone();
+        let ships = sections.iter().find(|s| s.title == "Ships");
+        let ships = match ships.map_or(0, |s| s.count.all) {
+            1 => "1 ship".to_string(),
+            n => format!("{} ships", thousands(n as u64)),
+        };
+        let grid = match filter {
+            Filter::All => "",
+            Filter::OnGrid => " on grid",
+            Filter::OffGrid => " off grid",
+        };
+        let what = match scan.system {
+            Some(system) => format!("{ships}{grid} in {system}"),
+            None => format!("{ships}{grid}"),
+        };
+        let bar = div()
+            .flex()
+            .flex_none()
+            .flex_wrap()
+            .items_center()
+            .gap(size::S16)
+            .px(size::S12)
+            .pt(size::S8)
+            .child(
+                Radios::new("grid", ["All", "On Grid", "Off Grid"])
+                    .selected(filters.iter().position(|f| *f == filter))
+                    .on_select(move |i, _, cx| {
+                        state.update(cx, |s, cx| s.set_filter(filters[i], cx))
+                    }),
+            )
+            .child(div().text_color(color(t.text_secondary)).child(what));
+
+        // Each part under the shortest column so far.
+        let inner = width - size::S12 * 2.;
+        let count = ((inner + size::S24) / (size::PART_MIN + size::S24)).floor();
+        let count = (count.max(1.) as usize).min(sections.len().max(1));
+        let mut stacks: Vec<(usize, Vec<AnyElement>)> = (0..count).map(|_| (0, vec![])).collect();
+        for part in sections {
+            let shortest = (0..count).min_by_key(|&i| stacks[i].0).unwrap_or(0);
+            let stack = &mut stacks[shortest];
+            stack.0 += part.lines.len().min(LINES) + 2;
+            stack.1.push(self.part(part, window, cx));
+        }
+        let stacks = stacks.into_iter().map(|(_, parts)| {
+            column(size::S12)
+                .flex_1()
+                .flex_basis(Pixels::ZERO)
+                .min_w_0()
+                .children(parts)
+        });
+        let body = if sections.is_empty() {
+            let text = match filter {
+                Filter::OnGrid => "Nothing on grid.",
+                Filter::OffGrid => "Nothing off grid.",
+                Filter::All => "Nothing in this scan.",
+            };
+            div()
+                .px(size::S12)
+                .child(Note::new(text, Tone::Secondary))
+                .into_any_element()
+        } else {
+            let handle = self.parts.clone();
+            self.area("parts-area", &self.parts_focus, window, cx)
+                .on_key_down(move |ev, window, cx| scroll(&handle, ev, window, cx))
+                .child(
+                    div()
+                        .id("parts")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.parts)
+                        .child(
+                            div()
+                                .flex()
+                                .items_start()
+                                .gap(size::S24)
+                                .pl(size::S12)
+                                .pr(size::S12 + size::SCROLLBAR)
+                                .pb(size::S16)
+                                .children(stacks),
+                        ),
+                )
+                .vertical_scrollbar(&self.parts)
+                .into_any_element()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(bar)
+            .child(body)
+            .into_any_element()
+    }
+
+    /// A part of a d-scan: its title and count, then its lines.
+    fn part(&self, part: &Section, window: &Window, cx: &App) -> AnyElement {
+        let t = tokens(window, cx);
+        let hover = color(t.hover);
+        let some_on_grid = |l: &Line| l.count.is_some_and(|c| c.on_grid > 0 && c.on_grid < c.all);
+        let grids = part.lines.iter().any(some_on_grid);
+        let far = part.lines.iter().any(|l| l.distance.is_some());
+        let line = |(i, line): (usize, &Line)| {
+            let id = |what: &str| SharedString::from(format!("{}-{what}-{i}", part.title));
+            let grid = line.count.filter(|_| some_on_grid(line));
+            let amount = match (line.count, line.distance) {
+                (Some(c), _) => thousands(c.all as u64),
+                (None, Some(d)) => distance(d),
+                (None, None) => String::new(),
+            };
+            div()
+                .id(id("line"))
+                .group(LINE)
+                .flex()
+                .items_center()
+                .gap(size::S8)
+                .h(size::TABLE_ROW)
+                .px(size::S8)
+                .mx(-size::S8)
+                .text_size(text::DETAIL)
+                .hover(|s| s.bg(hover))
+                .when(!line.names.is_empty(), |d| d.tip(names(&line.names)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Truncated::new(id("name"), line.name.clone())),
+                )
+                .when(!line.detail.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(self.secondary_line(id("detail"), line.detail.clone())),
+                    )
+                })
+                .when(grids, |d| {
+                    let text = grid.map(|c| format!("{} on grid", thousands(c.on_grid as u64)));
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .min_w(size::ON_GRID)
+                            .justify_end()
+                            .text_color(color(t.text_secondary))
+                            .group_hover(LINE, |s| s.text_color(color(t.text)))
+                            .children(text),
+                    )
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .justify_end()
+                        .min_w(if far { size::AMOUNT } else { size::S24 })
+                        .child(amount),
+                )
+        };
+        let more = part.lines.len().saturating_sub(LINES);
+        let mass = part.mass.map(|kg| {
+            // As wormholes give theirs.
+            format!("{} t in all", thousands((kg / 1000.).round() as u64))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .child(GroupHeader::new(format!(
+                "{} ({})",
+                part.title,
+                thousands(part.count.all as u64)
+            )))
+            .children(part.lines.iter().take(LINES).enumerate().map(line))
+            .when(more > 0, |d| {
+                d.child(Note::new(format!("and {more} more"), Tone::Secondary))
+            })
+            .when_some(mass, |d, mass| d.child(Note::new(mass, Tone::Secondary)))
+            .into_any_element()
+    }
+
+    fn empty(&self, window: &Window, cx: &App) -> AnyElement {
+        let state = self.state.read(cx);
+        let settings = state.settings(cx);
+        let then = match (settings.watch_pilots, settings.watch_dscans) {
+            _ if !state.can_watch() => {
+                "Then press Paste: scans can't open by themselves on this desktop."
+            }
+            (true, true) => "The scan opens here by itself, or press Paste.",
+            (true, false) => "Pilots open here by themselves. For a d-scan, press Paste.",
+            (false, true) => "A d-scan opens here by itself. For pilots, press Paste.",
+            (false, false) => "Then press Paste.",
+        };
+        let how = "In the game, click in Local's member list or the directional \
+                   scanner's results, then press Ctrl+A and Ctrl+C.";
+        middle("Nothing Scanned Yet", [how, then], window, cx)
+    }
+}
+
+/// A title and what to do about it, in place of a scan.
+fn middle<const N: usize>(
+    title: &'static str,
+    lines: [&'static str; N],
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let t = tokens(window, cx);
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .size_full()
+        .px(size::S24)
+        .text_center()
+        .child(
+            div()
+                .text_size(text::HEADER)
+                .text_color(color(t.text_strong))
+                .pb(size::S8)
+                .child(title),
+        )
+        .children(lines.map(|line| Note::new(line, Tone::Secondary)))
+        .into_any_element()
+}
+
+fn roster(state: &Scanner) -> Option<&Roster> {
+    match &state.scan()?.content {
+        Content::Pilots { roster, .. } => Some(roster),
+        Content::DScan { .. } => None,
+    }
+}
+
+/// A cell of the pilots' table.
+fn cell(state: &Scanner, row: usize, columns: &[Column], i: usize, now: i64) -> TableCell {
+    let said = roster(state).and_then(|roster| {
+        let pilot = roster.pilots.get(*roster.order.get(row)?)?;
+        Some(roster.row_cell(pilot, columns, i, now))
+    });
+    match said {
+        Some(Cell::Text(text)) => TableCell::Text(text.into()),
+        None | Some(Cell::Empty) => TableCell::Empty,
+        Some(other) => TableCell::Secondary(other.text().to_string().into()),
+    }
+}
+
+/// The totals one under the other: each kind's title, then its lines,
+/// and an empty one.
+fn total_groups(roster: &Roster) -> impl Iterator<Item = (&'static str, &[(String, usize)])> {
+    [
+        ("Alliances", &roster.alliances[..]),
+        ("Corporations", &roster.corporations[..]),
+        ("Militias", &roster.militias[..]),
+    ]
+    .into_iter()
+    .filter(|(_, of)| !of.is_empty())
+}
+
+fn total_rows(roster: &Roster) -> usize {
+    total_groups(roster).map(|(_, of)| of.len() + 2).sum()
+}
+
+fn total_row(roster: &Roster, mut i: usize, t: Tokens) -> AnyElement {
+    let row = div()
+        .flex()
+        .w_full()
+        .items_center()
+        .gap(size::S8)
+        .h(size::TABLE_ROW)
+        .pl(size::S12)
+        .pr(size::S12 + size::SCROLLBAR)
+        .text_size(text::DETAIL);
+    for (title, of) in total_groups(roster) {
+        if i == 0 {
+            let title = format!("{title} ({})", thousands(of.len() as u64));
+            return row
+                .text_color(color(t.text_secondary))
+                .child(title)
+                .into_any_element();
+        }
+        if let Some((name, n)) = of.get(i - 1) {
+            let id = SharedString::from(format!("{title}-{i}"));
+            let text = SharedString::from(format!("{id}-name"));
+            return row
+                .id(id)
+                .hover(|s| s.bg(color(t.hover)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Truncated::new(text, name.clone())),
+                )
+                .child(div().flex_none().child(thousands(*n as u64)))
+                .into_any_element();
+        }
+        if i == of.len() + 1 {
+            break;
+        }
+        i -= of.len() + 2;
+    }
+    row.into_any_element()
+}
+
+/// Scroll as a key says, if it does.
+fn scroll(handle: &ScrollHandle, ev: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    if ev.keystroke.modifiers.modified() {
+        return;
+    }
+    let most = handle.max_offset().y;
+    let page = (handle.bounds().size.height - size::TABLE_ROW).max(size::TABLE_ROW);
+    let mut offset = handle.offset();
+    offset.y = match ev.keystroke.key.as_str() {
+        "down" => offset.y - size::TABLE_ROW,
+        "up" => offset.y + size::TABLE_ROW,
+        "pagedown" => offset.y - page,
+        "pageup" => offset.y + page,
+        "home" => Pixels::ZERO,
+        "end" => -most,
+        _ => return,
+    };
+    offset.y = offset.y.max(-most).min(Pixels::ZERO);
+    handle.set_offset(offset);
+    cx.stop_propagation();
+    window.refresh();
+}
+
+/// A few of the names given to the ships of a type, for its tooltip.
+fn names(names: &[String]) -> String {
+    const MOST: usize = 12;
+    let mut text = names
+        .iter()
+        .take(MOST)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if names.len() > MOST {
+        text.push_str(&format!(" and {} more", names.len() - MOST));
+    }
+    text
+}
+
+/// See [`ScannerView::secondary_line`].
+#[derive(IntoElement)]
+struct Secondary {
+    id: ElementId,
+    text: SharedString,
+}
+
+impl RenderOnce for Secondary {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(window, cx);
+        div()
+            .text_color(color(t.text_secondary))
+            .group_hover(LINE, |s| s.text_color(color(t.text)))
+            .child(Truncated::new(self.id, self.text))
+    }
+}
+
+impl Render for ScannerView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(window, cx);
+        let width = window.viewport_size().width;
+        let narrow = width < size::NARROW;
+        let state = self.state.read(cx);
+        let status = state.status.clone();
+        let options = state.options;
+        let scan = state.scan().map(|s| (s.id, &s.content));
+        let pilots = matches!(scan, Some((_, Content::Pilots { .. })));
+        let id = scan.map(|(id, _)| id);
+        if let Some(id) = id {
+            self.show(id);
+        }
+        let body = if options {
+            self.options(narrow, cx).into_any_element()
+        } else if pilots {
+            self.pilots(narrow, window, cx)
+        } else {
+            match self.state.read(cx).scan().map(|s| &s.content) {
+                Some(Content::DScan {
+                    scan,
+                    filter,
+                    sections,
+                }) => self.d_scan(scan, *filter, sections, width, window, cx),
+                _ => self.empty(window, cx),
+            }
+        };
+        let status = status.map(|status| {
+            let (text, tone): (SharedString, _) = match &status {
+                Status::Busy(text) | Status::Done(text) => ((*text).into(), Tone::Secondary),
+                Status::Problem(text) => (text.clone().into(), Tone::Negative),
+            };
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .max_w_full()
+                .flex()
+                .items_center()
+                .gap(size::S8)
+                .px(size::S8)
+                .bg(color(t.surface_tooltip))
+                .when(matches!(status, Status::Busy(_)), |d| {
+                    d.child(Spinner::new())
+                })
+                .child(Note::new(text, tone))
+        });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.top(narrow, cx))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .border_t_1()
+                    .border_color(color(t.divider))
+                    .child(body)
+                    .children(status),
+            )
+    }
+}
