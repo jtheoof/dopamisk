@@ -23,10 +23,9 @@ Chat logs
 
 - [ ] keep: follow every channel of every character, as it's written
 - [ ] keep: a message seen by several characters counts once
-- [ ] keep: only the intel channels chosen, each with its region, which
-  settles names that could be two systems
-- [ ] change: suggest the channels found in the logs, rather than typing
-  their names
+- [ ] keep: settings for the intel channels: a name, and a region or all
+  of them, which settles names that could be two systems
+- [ ] change: pick a channel from those found in the logs, or type it
 
 Reading a message
 
