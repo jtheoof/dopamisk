@@ -1,29 +1,35 @@
 //! Notifications of our own, over the game, as EVE's: a few small cards
-//! on the screen and in the place the user chose. A click dismisses one.
-//! They never take the keyboard, and clicks anywhere else are the game's.
+//! on the screen and in the place the user chose. A click on one, or on
+//! its cross, dismisses it. They never take the keyboard, and clicks
+//! anywhere else, between two of them included, are the game's.
 //!
 //! They're in one window (see `panel::layer`), open while there's a card.
 //! Its size is fixed, since layer-shell windows are placed when they open;
 //! only the cards are drawn, and take clicks.
 
+use std::cell::RefCell;
 use std::pin::pin;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use futures::future::{select, Either};
 use gpui::layer_shell::Anchor;
 use gpui::{
-    canvas, div, prelude::*, px, AnyWindowHandle, Context, Edges, Entity, IntoElement, Render,
-    Subscription, Task, WeakEntity, Window,
+    canvas, div, prelude::*, px, AnyElement, AnyWindowHandle, Bounds, Context, Edges, Entity,
+    IntoElement, Pixels, Render, SharedString, Subscription, Task, WeakEntity, Window,
 };
+use gpui_component::Icon;
 
 use crate::alerts::engine::Alert;
 use crate::alerts::rules::{PopupSettings, Spot};
 use crate::eve_monitor;
 use crate::notify::{self, Urgency};
 use crate::panel::kit::frame::{self, Cut};
+use crate::panel::kit::icons;
 use crate::panel::layer;
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, font, size, text, tokens};
+use crate::panel::tokens::Tokens;
 
 /// Cards at once; the oldest goes when another comes.
 const CARDS: usize = 4;
@@ -304,90 +310,143 @@ impl PopupView {
     }
 }
 
-impl Render for PopupView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = tokens(window, cx);
+/// Where the cards are, as last laid out.
+type Places = Rc<RefCell<Vec<Bounds<Pixels>>>>;
+
+/// Tells where the element it's put in is.
+fn note_place(places: &Places) -> impl IntoElement {
+    let places = places.clone();
+    canvas(
+        move |bounds, _, _| places.borrow_mut().push(bounds),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+impl PopupView {
+    fn card(&self, card: &Card, places: &Places, window: &Window, t: &Tokens) -> AnyElement {
         // gpui keeps the pointer's last place once it's gone, and takes it
         // to be at the top left before it ever came: a card there would
         // look hovered. The window is drawn again when this changes.
-        let hover = window.is_window_hovered().then(|| color(t.hover));
-        let cards = self.popups.read(cx).cards.iter().map(|card| {
-            let (popups, id) = (self.popups.clone(), card.id);
-            let mut lines = card.alert.note.lines();
-            let last = lines.pop();
-            div()
-                .id(("card", id))
-                .relative()
-                .flex()
-                .flex_col()
-                .gap(size::S2)
-                .px(size::S12)
-                .py(size::S8)
-                .cursor_pointer()
-                .hover(|s| s)
-                .child(frame::backdrop(
-                    Cut::BottomRight,
-                    Some(color(t.surface_popup)),
-                    hover,
-                    Some(color(t.pressed)),
-                    color(t.border_popup),
-                ))
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .bottom_0()
-                        .w(size::S2)
-                        .bg(color(t.warning)),
-                )
-                .child(
-                    div()
-                        .text_size(text::BODY)
-                        .text_color(color(t.text_strong))
-                        .line_clamp(2)
-                        .child(card.alert.note.title.clone()),
-                )
-                .children(lines.into_iter().map(|line| {
-                    div()
-                        .text_size(text::DETAIL)
-                        .text_color(color(t.text))
-                        .truncate()
-                        .child(line)
-                }))
-                .children(last.map(|line| {
-                    div()
-                        .text_size(text::DETAIL)
-                        // Secondary is too faint on the hover fill.
-                        .text_color(color(t.text))
-                        .line_clamp(3)
-                        .child(line)
-                }))
-                .on_click(move |_, _, cx| popups.update(cx, |p, cx| p.dismiss(id, cx)))
-        });
-        let cards = div()
-            .id("cards")
+        let hovered = window.is_window_hovered();
+        let (popups, id) = (self.popups.clone(), card.id);
+        let mut lines = card.alert.note.lines();
+        let last = lines.pop();
+        let title = SharedString::from(card.alert.note.title.clone());
+        div()
+            .id(("card", id))
             .relative()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(size::S8)
-            // Only they take clicks, not what's around them.
+            .cursor_pointer()
+            .hover(|s| s)
+            .child(note_place(places))
+            .child(frame::backdrop(
+                Cut::BottomRight,
+                Some(color(t.surface_popup)),
+                hovered.then(|| color(t.hover)),
+                Some(color(t.pressed)),
+                color(t.border_popup),
+            ))
             .child(
-                canvas(
-                    |bounds, window, _| window.set_input_region(Some(&[bounds])),
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(size::S2)
+                    .bg(color(t.warning)),
             )
-            .children(cards);
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .gap(size::S2)
+                    .pl(size::S12)
+                    // Clear of the cross.
+                    .pr(size::S4 + size::POPUP_CLOSE + size::S4)
+                    .py(size::S8)
+                    .child(
+                        div()
+                            .text_size(text::BODY)
+                            .text_color(color(t.text_strong))
+                            .line_clamp(2)
+                            .child(title.clone()),
+                    )
+                    .children(lines.into_iter().map(|line| {
+                        div()
+                            .text_size(text::DETAIL)
+                            .text_color(color(t.text))
+                            .truncate()
+                            .child(line)
+                    }))
+                    .children(last.map(|line| {
+                        div()
+                            .text_size(text::DETAIL)
+                            // Secondary is too faint on the hover fill.
+                            .text_color(color(t.text))
+                            .line_clamp(3)
+                            .child(line)
+                    })),
+            )
+            .child(self.cross(id, &title, hovered, t))
+            .on_click(move |_, _, cx| popups.update(cx, |p, cx| p.dismiss(id, cx)))
+            .into_any_element()
+    }
+
+    /// What dismisses a card, at its top right.
+    fn cross(&self, id: usize, title: &str, hovered: bool, t: &Tokens) -> impl IntoElement {
+        let popups = self.popups.clone();
+        gpui_base::Button::new(("dismiss", id))
+            .accessibility_label(format!("Dismiss: {title}"))
+            .absolute()
+            .top(size::S4)
+            .right(size::S4)
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(size::POPUP_CLOSE)
+            .cursor_pointer()
+            .text_color(color(t.text))
+            .when(hovered, |b| {
+                b.hover(|s| s.bg(color(t.selected)).text_color(color(t.text_strong)))
+            })
+            .active(|s| s.bg(color(t.primary_fill)))
+            .child(Icon::new(icons::REMOVE).size(size::ICON))
+            .on_click(move |_, _, cx| {
+                // Not a click on the card.
+                cx.stop_propagation();
+                popups.update(cx, |p, cx| p.dismiss(id, cx));
+            })
+    }
+}
+
+impl Render for PopupView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(window, cx);
+        let places = Places::default();
+        let cards = self.popups.read(cx).cards.iter();
+        let mut cards: Vec<AnyElement> = cards
+            .map(|card| self.card(card, &places, window, &t))
+            .collect();
+        // A new one comes at the far end: those there stay where they are,
+        // for a click to land on the one it was meant for.
+        if self.spot.is_bottom() {
+            cards.reverse();
+        }
+        // Laid out after them.
+        let take_clicks = canvas(
+            move |_, window, _| window.set_input_region(Some(&places.borrow())),
+            |_, _, _, _| {},
+        );
         div()
             .size_full()
             .flex()
             .flex_col()
+            .gap(size::S8)
             .font_family(font(cx))
             .when(self.spot.is_bottom(), |d| d.justify_end())
-            .child(cards)
+            .children(cards)
+            .child(take_clicks.absolute().size_0())
     }
 }

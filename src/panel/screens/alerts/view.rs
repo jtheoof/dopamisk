@@ -289,7 +289,7 @@ impl AlertsView {
         let (centered, on_eves) = (popup.spot.is_centered(), popup.screen.is_none());
         let state = self.state.clone();
         section
-            .subtitle("A click dismisses one. They never take the keyboard from the game.")
+            .subtitle("A click on one, or on its cross, dismisses it. They never take the keyboard from the game.")
             .child(line("Monitor", narrow).child(filling(Dropdown::new(&self.screen))))
             .when(on_eves, |s| {
                 s.child(Note::new(
