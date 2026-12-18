@@ -3,12 +3,12 @@
 
 use gpui::{div, prelude::*, App, Div, ElementId, Role, SharedString, Stateful, Window};
 
-use super::popup::{age, bell, inked, which_alerts, worst, Look, ROW};
 use crate::eve_data;
 use crate::eve_data::universe::Universe;
 use crate::map::history::{Entry, Said};
 use crate::map::intel::NEW;
 use crate::panel::kit::{frame, Truncated};
+use crate::panel::screens::intel_card::{age, bell, inked, which_alerts, worst, Look, ROW};
 use crate::panel::theme::{color, size, text};
 
 /// How far down what was at `y` in the `old` list goes in the `new` one,
@@ -106,7 +106,7 @@ pub fn row(
         .child(div().flex_1())
         .child(inked(div().flex_none(), ink(far_ink), t).child(far));
     let pilots: Vec<u64> = entry.pilots().collect();
-    let tag = look.settings.tags.then(|| worst(&pilots, look)).flatten();
+    let tag = look.tags.then(|| worst(&pilots, look)).flatten();
     let second = (!rest.is_empty()).then(|| {
         div()
             .flex()

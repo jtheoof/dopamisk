@@ -8,7 +8,7 @@
 //! - `jump_range`: where a ship with a jump drive can go.
 //! - `intel`: the intel, system by system.
 //! - `history`: what was reported lately, newest first.
-//! - `popup`: what's said over a system with intel, and where.
+//! - `popup`: where the popup over a system with intel goes.
 //! - `ships`: the symbols around one.
 //! - `search`: systems and regions by name.
 

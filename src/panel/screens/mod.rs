@@ -8,6 +8,7 @@ mod display;
 mod feed;
 mod hotkeys;
 mod intel;
+mod intel_card;
 mod intel_rows;
 mod logins;
 mod map;

@@ -28,15 +28,14 @@ use super::symbols;
 use super::{Map, Shared, Tab, MOST_JUMPS};
 use crate::clock::ago;
 use crate::config::{MapSettings, PopupsFor};
+use crate::intel::popup::{Most, Popup};
 use crate::intel::positions::now;
 use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{age_color, note, rounded_security, security_color, Inputs, Mode};
 use crate::map::history::Entry;
 use crate::map::intel::Age;
 use crate::map::jump_range::Ship;
-use crate::map::popup::{
-    contains, left, on_the_way, place, steps_in, Area, Most, Popup, Room, Spot, XY,
-};
+use crate::map::popup::{contains, left, on_the_way, place, steps_in, Area, Room, Spot, XY};
 use crate::map::search::{self, Found};
 use crate::map::ships;
 use crate::panel::app::show_screen;
@@ -46,6 +45,7 @@ use crate::panel::kit::{
     InputEvent, InputState, Link, Note, Radios, Tabs, TextInput, Tip as _, Tone, Truncated,
 };
 use crate::panel::pilots::Viewer;
+use crate::panel::screens::intel_card;
 use crate::panel::screens::intel_rows::{no_intel, options_button, Pointer};
 use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::{Rgb, Tokens};
@@ -1147,7 +1147,7 @@ impl MapView {
                         (format!("Reported clear {when} ago"), t.positive)
                     }
                 };
-                let worst = popup::worst(&details.pilots, look).filter(|_| map.settings.tags);
+                let worst = intel_card::worst(&details.pilots, look).filter(|_| map.settings.tags);
                 let head = div()
                     .flex()
                     .flex_none()
@@ -1159,10 +1159,10 @@ impl MapView {
                     .child(said)
                     .children(worst)
                     .children(
-                        popup::which_alerts(&map.alerts_of(system))
+                        intel_card::which_alerts(&map.alerts_of(system))
                             .map(|which| HelpIcon::new("alerted", which).icon(icons::ALERTS)),
                     );
-                let (rows, row) = popup::rows(details, system, look, window, cx);
+                let (rows, row) = intel_card::rows(details, system, look, window, cx);
                 (head, rows, row)
             })
         });
