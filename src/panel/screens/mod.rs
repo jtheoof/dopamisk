@@ -38,6 +38,7 @@ pub fn all(shared: &Shared, cx: &mut App) -> Vec<Box<dyn AnyScreen>> {
         new::<sync::Sync>(shared, cx),
         new::<threats::Threats>(shared, cx),
         new::<intel::Intel>(shared, cx),
+        new::<alerts::Alerts>(shared, cx),
     ]
 }
 
@@ -49,7 +50,6 @@ pub fn windows(shared: &Shared, cx: &mut App) -> Vec<Box<dyn AnyScreen>> {
         new::<feed::Feed>(shared, cx),
         new::<scanner::Scanner>(shared, cx),
         new::<map::Map>(shared, cx),
-        new::<alerts::Alerts>(shared, cx),
     ]
 }
 
