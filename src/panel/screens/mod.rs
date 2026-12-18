@@ -8,7 +8,6 @@ mod feed;
 mod hotkeys;
 mod intel;
 mod intel_rows;
-#[cfg(feature = "map")]
 mod map;
 mod reports;
 mod scanner;
@@ -46,7 +45,6 @@ pub fn windows(shared: &Shared, cx: &mut App) -> Vec<Box<dyn AnyScreen>> {
         new::<reports::Reports>(shared, cx),
         new::<feed::Feed>(shared, cx),
         new::<scanner::Scanner>(shared, cx),
-        #[cfg(feature = "map")]
         new::<map::Map>(shared, cx),
     ]
 }

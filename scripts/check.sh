@@ -6,9 +6,8 @@
 #
 #   commits         commit messages since the base, with committed
 #   fmt             cargo fmt --check
-#   clippy linux    cargo clippy --all-targets -D warnings, without and
-#                   with the region map (--features map)
-#   tests           cargo test --locked --features map
+#   clippy linux    cargo clippy --all-targets -D warnings
+#   tests           cargo test --locked
 #
 # Usage:
 #   scripts/check.sh            # base is origin/master
@@ -59,9 +58,8 @@ fi
 
 step fmt cargo fmt --check
 step "clippy linux" cargo clippy --all-targets --locked -- -D warnings
-step "clippy linux map" cargo clippy --all-targets --locked --features map -- -D warnings
 
-step tests cargo test --locked --features map
+step tests cargo test --locked
 
 if [ -n "$skipped" ]; then
     printf '\nWARNING: not checked: %s. CI checks it and may fail: run this again\nonce it can be checked, before pushing.\n' "$skipped"

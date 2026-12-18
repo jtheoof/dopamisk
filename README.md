@@ -251,7 +251,7 @@ To tell pilots' names from other words, Dopamisk asks ESI, EVE's public API, abo
 
 #### Intel Feed
 
-**Intel Feed**, below it, shows what's known right now, a row per system: how long ago, how many jumps from your nearest character, who and what is there, and the last kills, each leading to its page on zKillboard. A system reported clear says so, and of what. A big fight shows a few pilots and ships and counts the rest. In builds with the map, a click on a system shows it there, here and in Intel Reports.
+**Intel Feed**, below it, shows what's known right now, a row per system: how long ago, how many jumps from your nearest character, who and what is there, and the last kills, each leading to its page on zKillboard. A system reported clear says so, and of what. A big fight shows a few pilots and ships and counts the rest. A click on a system, here or in Intel Reports, shows it on the map.
 
 Kills come from all of New Eden, so to begin with only systems within 9 jumps of any of your characters are shown. The list at the top changes that to 7, 5 or 3 jumps, your characters' regions, the regions open on the map, or everywhere; another number of jumps goes in `config.toml` (`jumps` under `[intel.feed]`). The options choose between pilots and ships, kills and other intel, between known space, wormholes and abyssal space (off to begin with), and put the nearest system first instead of the last reported. Rows wait a moment while the pointer moves over them, so they don't move as you click.
 
@@ -268,7 +268,7 @@ To notice scans, Dopamisk looks at text as it's copied, on your computer only. A
 
 #### Map
 
-Builds with the `map` feature have a **Map** below Intel Scanner, also in the tray menu and as `dopamisk map [NAME]`, which takes a region or a system. Without a running Dopamisk, that command opens the map alone.
+**Map**, below Intel Scanner, is also in the tray menu and opens with `dopamisk map [NAME]`, which takes a region or a system. Without a running Dopamisk, that command opens the map alone.
 
 - **New Eden** is all of it: drag to move, turn the wheel to zoom, and names and details come out as there's room. Click a region's name to open it in a tab of its own. **Nearby** has the systems around your main, or around any other, a row per jump.
 - It follows your main from region to region until you open another one; **Follow My Main** brings it back.
@@ -366,10 +366,7 @@ Dopamisk needs **libxkbcommon** (with its X11 part) to start, whichever command 
 # Install Rust (Dopamisk needs the latest stable)
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
-# Build, with the map (`dopamisk map`)
-cargo build --release --features map
-
-# Or without it
+# Build
 cargo build --release
 
 # Binary at: target/release/dopamisk

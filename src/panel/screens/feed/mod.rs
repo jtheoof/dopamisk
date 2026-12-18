@@ -147,10 +147,8 @@ fn near_choices(options: &IntelFeed) -> Vec<Choice<(Near, u32)>> {
     let mut choices = vec![
         Choice::new((Near::Everywhere, 0), "All of New Eden"),
         Choice::new((Near::Regions, 0), "My Characters' Regions"),
+        Choice::new((Near::Map, 0), "Regions Open on the Map"),
     ];
-    if cfg!(feature = "map") || options.near == Near::Map {
-        choices.push(Choice::new((Near::Map, 0), "Regions Open on the Map"));
-    }
     let mut jumps = JUMPS.to_vec();
     // Set to another by hand, in the file.
     if options.near == Near::Jumps && !jumps.contains(&options.jumps) {

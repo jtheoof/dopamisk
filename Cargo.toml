@@ -72,10 +72,6 @@ reqwest = { version = "0.12", features = [
   "rustls-tls",
 ], default-features = false }
 
-[features]
-# The map, a window of the panel (`dopamisk map`).
-map = []
-
 [dev-dependencies]
 # Unique socket and temp dir names for the integration tests.
 uuid = { version = "1", features = ["v4"] }

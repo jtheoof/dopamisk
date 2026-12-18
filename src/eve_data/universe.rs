@@ -27,18 +27,14 @@ pub struct System {
     pub id: u32,
     pub name: String,
     pub region: u32,
-    #[cfg_attr(not(feature = "map"), allow(dead_code))]
     pub constellation: u32,
-    #[cfg_attr(not(feature = "map"), allow(dead_code))]
     pub security: f32,
     /// On the game's map, if it's there: known space is.
     pub map: Option<(f32, f32)>,
     /// In space, in light years.
-    #[cfg_attr(not(feature = "map"), allow(dead_code))]
     pub position: (f32, f32, f32),
 }
 
-#[cfg_attr(not(feature = "map"), allow(dead_code))]
 impl System {
     /// Its place on the map; the corner for one that isn't on it.
     pub fn xy(&self) -> (f32, f32) {
@@ -101,7 +97,6 @@ pub struct Universe {
     pub regions: Vec<Region>,
     pub systems: Vec<System>,
     /// Indices into `systems`, each pair once.
-    #[cfg_attr(not(feature = "map"), allow(dead_code))]
     pub gates: Vec<(usize, usize)>,
     by_name: HashMap<String, usize>,
     /// The first 2 to 4 letters of names like N2IS-B, lowercase, to the
