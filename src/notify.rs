@@ -38,6 +38,10 @@ impl std::fmt::Display for Urgency {
 /// Show a notification titled `summary` with `body` under it.
 #[cfg(unix)]
 pub fn send(summary: &str, body: &str, urgency: Urgency) {
+    // Not from a unit test: it would pop up on the developer's desktop.
+    if cfg!(test) {
+        return;
+    }
     let urgency = match urgency {
         Urgency::Low => "--urgency=low",
         Urgency::Normal => "--urgency=normal",
