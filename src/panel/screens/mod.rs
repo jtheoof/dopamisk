@@ -10,10 +10,9 @@ mod threats;
 
 use std::sync::{Arc, Mutex};
 
-use gpui::{prelude::*, AnyView, App, Context, Entity, IntoElement, Render, SharedString, Window};
+use gpui::{prelude::*, AnyView, App, Context, Entity, Render, Window};
 use gpui_kit_assets::IconName;
 
-use super::kit::{Note, Section, Tone};
 use super::store::Store;
 use crate::config::{Config, LiveSettings};
 use crate::eve_settings::accounts::Accounts;
@@ -114,7 +113,6 @@ pub struct Status {
     pub restack_supported: bool,
     /// Whether a daemon runs with this panel (`dopamisk start`), or this
     /// is the window alone (`dopamisk panel-gpui`).
-    #[allow(dead_code)] // For the Display screen (the tray settings).
     pub with_daemon: bool,
     /// The version check's answer, once it came.
     pub update: Option<UpdateStatus>,
@@ -160,14 +158,4 @@ impl<S: Screen> AnyScreen for Entity<S> {
     fn busy(&self, cx: &App) -> Option<&'static str> {
         self.read(cx).busy()
     }
-}
-
-/// The body of a screen not ported from the iced panel yet.
-pub fn coming_soon(what: impl Into<SharedString>) -> impl IntoElement {
-    Section::new("Coming Soon").subtitle(what).child(Note::new(
-        "This screen hasn't moved to the new panel yet. Until it does, \
-             change these settings in config.toml or with the panel of a \
-             build without panel-gpui.",
-        Tone::Secondary,
-    ))
 }
