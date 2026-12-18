@@ -286,8 +286,8 @@ impl Api {
             None => true,
         };
         if old {
-            let request = self.client.get(format!("{ZKILLBOARD}/recentactivity/"));
-            let recent = self.json::<Recent>(request).map(|r| r.pilots);
+            let recent = self.zkillboard::<Recent>("recentactivity/");
+            let recent = recent.map(|r| r.pilots);
             // Last hour's list is still good.
             let last = active.take().and_then(|(_, last)| last);
             *active = Some((Instant::now(), recent.or(last)));
@@ -335,7 +335,23 @@ impl Api {
             .collect()
     }
 
-    fn post<T: serde::de::DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Option<T> {
+    /// Ask ESI anything else: `path` without the slash before it. None if
+    /// it didn't answer, which is logged.
+    pub fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Option<T> {
+        let request = self.client.get(format!("{ESI}/{path}"));
+        self.json(request.header("X-Compatibility-Date", ESI_DATE))
+    }
+
+    /// The same, of zKillboard: `path` as in its API's documentation.
+    pub fn zkillboard<T: serde::de::DeserializeOwned>(&self, path: &str) -> Option<T> {
+        self.json(self.client.get(format!("{ZKILLBOARD}/{path}")))
+    }
+
+    pub fn post<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Option<T> {
         let request = self.client.post(format!("{ESI}/{path}"));
         self.json(request.header("X-Compatibility-Date", ESI_DATE).json(body))
     }
