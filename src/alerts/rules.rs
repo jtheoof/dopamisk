@@ -1,0 +1,719 @@
+//! A rule: when this happens, do that. How it's kept in config.toml, and
+//! how it reads as a sentence.
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+/// `[alerts]` table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AlertSettings {
+    /// How loud the sounds are, 0 to 100.
+    pub volume: u8,
+    /// The groups switched off, by name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groups_off: Vec<String>,
+    /// `[[alerts.rules]]`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<Rule>,
+}
+
+impl Default for AlertSettings {
+    fn default() -> Self {
+        AlertSettings {
+            volume: 70,
+            groups_off: Vec::new(),
+            rules: Vec::new(),
+        }
+    }
+}
+
+impl AlertSettings {
+    /// Whether a rule counts: it's on, and so is its group.
+    pub fn is_on(&self, rule: &Rule) -> bool {
+        let off = |group: &String| self.groups_off.contains(group);
+        rule.enabled && !rule.group.as_ref().is_some_and(off)
+    }
+
+    /// The rules that count.
+    pub fn active(&self) -> impl Iterator<Item = &Rule> {
+        self.rules.iter().filter(|r| self.is_on(r))
+    }
+
+    /// The groups there are, in the order of their first rules.
+    pub fn groups(&self) -> Vec<&str> {
+        let mut groups: Vec<&str> = Vec::new();
+        for group in self.rules.iter().filter_map(|r| r.group.as_deref()) {
+            if !groups.contains(&group) {
+                groups.push(group);
+            }
+        }
+        groups
+    }
+}
+
+/// A rule has no name nor number: it's told from the others by what it
+/// says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rule {
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// Rules of the same group are switched on and off together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Show a notification of our own, over the game.
+    #[serde(default)]
+    pub popup: bool,
+    /// Send one to the desktop.
+    #[serde(default)]
+    pub desktop: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<Sound>,
+    /// For how long it isn't repeated, in seconds; 0 to alert each time.
+    #[serde(default = "a_minute")]
+    pub repeat_secs: u32,
+    pub when: When,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn a_minute() -> u32 {
+    60
+}
+
+impl Rule {
+    /// With a notification, a sound and a pause of a minute.
+    pub fn new(when: When, sound: BuiltIn) -> Self {
+        Rule {
+            enabled: true,
+            group: None,
+            popup: true,
+            desktop: false,
+            sound: Some(Sound::BuiltIn(sound)),
+            repeat_secs: a_minute(),
+            when,
+        }
+    }
+
+    /// Whether it's the same rule, switched on or off.
+    pub fn same(&self, other: &Rule) -> bool {
+        let on = |r: &Rule| Rule {
+            enabled: true,
+            ..r.clone()
+        };
+        on(self) == on(other)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "what", rename_all = "kebab-case")]
+pub enum When {
+    /// Something is reported in an intel channel, or seen on a killmail.
+    Intel(Intel),
+    /// Something is said in a chat channel.
+    Chat(Chat),
+    /// Something happens to one of my characters.
+    Game(Game),
+}
+
+/// Intel: any of `of`, `pilots` and `ship_classes`, near a place.
+// Room for "only undocked characters", once there's an EVE login: a field
+// here that's false when it isn't written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Intel {
+    pub of: Vec<Reported>,
+    /// These pilots, by name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pilots: Vec<String>,
+    /// Ships of these classes: "Interdictor".
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ship_classes: Vec<String>,
+    pub near: Near,
+    /// How many jumps away, at least and at most.
+    pub from: u32,
+    pub to: u32,
+    /// Whether the kills zKillboard gets count as reports.
+    pub kills: bool,
+}
+
+impl Default for Intel {
+    fn default() -> Self {
+        Intel {
+            of: Vec::new(),
+            pilots: Vec::new(),
+            ship_classes: Vec::new(),
+            near: Near::AnyCharacter,
+            from: 0,
+            to: 5,
+            kills: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Reported {
+    /// Any pilot, named or only counted.
+    Pilots,
+    Ships,
+    GateCamp,
+    Bubbles,
+    Wormhole,
+    Ess,
+    Skyhook,
+}
+
+impl Reported {
+    pub const ALL: [Reported; 7] = [
+        Reported::Pilots,
+        Reported::Ships,
+        Reported::GateCamp,
+        Reported::Bubbles,
+        Reported::Wormhole,
+        Reported::Ess,
+        Reported::Skyhook,
+    ];
+
+    /// In Title Case, for a checkbox.
+    pub fn label(self) -> &'static str {
+        match self {
+            Reported::Pilots => "Any Pilot",
+            Reported::Ships => "Any Ship",
+            Reported::GateCamp => "Gate Camp",
+            Reported::Bubbles => "Bubbles",
+            Reported::Wormhole => "Wormhole",
+            Reported::Ess => "ESS",
+            Reported::Skyhook => "Skyhook",
+        }
+    }
+
+    fn words(self) -> &'static str {
+        match self {
+            Reported::Pilots => "any pilot",
+            Reported::Ships => "any ship",
+            Reported::GateCamp => "a gate camp",
+            Reported::Bubbles => "bubbles",
+            Reported::Wormhole => "a wormhole",
+            Reported::Ess => "an ESS",
+            Reported::Skyhook => "a skyhook",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Near {
+    /// The nearest of my characters.
+    #[default]
+    AnyCharacter,
+    Character(String),
+    System(String),
+}
+
+/// A message: all of what's given has to match.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Chat {
+    /// As its tab in the game. Unset, any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sender: Option<String>,
+    /// Any of these is in it, whatever the case.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub text: Vec<String>,
+}
+
+/// Any of `of` happens to one of my characters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Game {
+    pub of: Vec<Happening>,
+    /// In combat: only with somebody or something that has this in its
+    /// name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Decloaked: not by what has any of these in its name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub decloaked_not_by: Vec<String>,
+    /// Combat is over after so many seconds without any.
+    pub over_secs: u32,
+}
+
+impl Default for Game {
+    fn default() -> Self {
+        Game {
+            of: Vec::new(),
+            name: None,
+            decloaked_not_by: Vec::new(),
+            over_secs: 30,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Happening {
+    Attacked,
+    Scrambled,
+    Decloaked,
+    /// Attacking or being attacked.
+    InCombat,
+    CombatOver,
+    OutOfCharges,
+    AsteroidDepleted,
+    Invited,
+}
+
+impl Happening {
+    pub const ALL: [Happening; 8] = [
+        Happening::Attacked,
+        Happening::Scrambled,
+        Happening::Decloaked,
+        Happening::InCombat,
+        Happening::CombatOver,
+        Happening::OutOfCharges,
+        Happening::AsteroidDepleted,
+        Happening::Invited,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Happening::Attacked => "Attacked",
+            Happening::Scrambled => "Warp Scrambled",
+            Happening::Decloaked => "Decloaked",
+            Happening::InCombat => "In Combat",
+            Happening::CombatOver => "Combat Over",
+            Happening::OutOfCharges => "Out of Charges",
+            Happening::AsteroidDepleted => "Asteroid Depleted",
+            Happening::Invited => "Invited to a Conversation",
+        }
+    }
+
+    /// Whether it's with somebody, whom `Game::name` can choose.
+    pub fn is_combat(self) -> bool {
+        use Happening::*;
+        matches!(self, Attacked | Scrambled | InCombat | CombatOver)
+    }
+
+    /// After "one of your characters".
+    fn words(self) -> &'static str {
+        match self {
+            Happening::Attacked => "is attacked",
+            Happening::Scrambled => "is warp scrambled",
+            Happening::Decloaked => "is decloaked",
+            Happening::InCombat => "is in combat",
+            Happening::CombatOver => "is out of combat",
+            Happening::OutOfCharges => "runs out of charges",
+            Happening::AsteroidDepleted => "depletes an asteroid",
+            Happening::Invited => "is invited to a conversation",
+        }
+    }
+}
+
+/// `sound = "chime"`, or the path of a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub enum Sound {
+    BuiltIn(BuiltIn),
+    File(PathBuf),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuiltIn {
+    Chime,
+    Ping,
+    Bell,
+    Pulse,
+    Warning,
+    Alarm,
+}
+
+impl BuiltIn {
+    /// From the quietest to what can't be missed.
+    pub const ALL: [BuiltIn; 6] = [
+        BuiltIn::Ping,
+        BuiltIn::Chime,
+        BuiltIn::Bell,
+        BuiltIn::Pulse,
+        BuiltIn::Warning,
+        BuiltIn::Alarm,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            BuiltIn::Chime => "Chime",
+            BuiltIn::Ping => "Ping",
+            BuiltIn::Bell => "Bell",
+            BuiltIn::Pulse => "Pulse",
+            BuiltIn::Warning => "Warning",
+            BuiltIn::Alarm => "Alarm",
+        }
+    }
+}
+
+impl From<String> for Sound {
+    fn from(s: String) -> Self {
+        let named = |b: &BuiltIn| b.label().eq_ignore_ascii_case(&s);
+        match BuiltIn::ALL.into_iter().find(named) {
+            Some(built_in) => Sound::BuiltIn(built_in),
+            None => Sound::File(s.into()),
+        }
+    }
+}
+
+impl From<Sound> for String {
+    fn from(sound: Sound) -> Self {
+        match sound {
+            Sound::BuiltIn(b) => b.label().to_lowercase(),
+            Sound::File(path) => path.to_string_lossy().into_owned(),
+        }
+    }
+}
+
+impl Sound {
+    /// What it's called in a sentence.
+    pub fn name(&self) -> String {
+        match self {
+            Sound::BuiltIn(b) => b.label().to_string(),
+            Sound::File(path) => match path.file_name() {
+                Some(name) => name.to_string_lossy().into_owned(),
+                None => path.to_string_lossy().into_owned(),
+            },
+        }
+    }
+}
+
+/// "a, b or c".
+fn any_of(words: &[String]) -> String {
+    match words {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} or {last}", first.join(", ")),
+    }
+}
+
+fn quoted(words: &[String]) -> Vec<String> {
+    words.iter().map(|w| format!("“{w}”")).collect()
+}
+
+/// "30 seconds", "1 minute".
+pub fn duration(secs: u32) -> String {
+    let (n, unit) = match secs {
+        s if s >= 3600 && s % 3600 == 0 => (s / 3600, "hour"),
+        s if s >= 60 && s % 60 == 0 => (s / 60, "minute"),
+        s => (s, "second"),
+    };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+}
+
+impl When {
+    /// Why it can't happen as it's written, if so.
+    pub fn problem(&self) -> Option<&'static str> {
+        match self {
+            When::Intel(i) => {
+                if i.of.is_empty() && i.pilots.is_empty() && i.ship_classes.is_empty() {
+                    return Some("Choose what's reported.");
+                }
+                if i.from > i.to {
+                    return Some("The nearest distance is farther than the farthest.");
+                }
+                match &i.near {
+                    Near::System(name) if name.trim().is_empty() => Some("Type a system's name."),
+                    Near::System(name) if crate::eve_data::universe().find(name).is_none() => {
+                        Some("There's no system of that name.")
+                    }
+                    Near::Character(name) if name.is_empty() => Some("Choose a character."),
+                    _ => None,
+                }
+            }
+            When::Chat(c) if c.channel.is_none() && c.sender.is_none() && c.text.is_empty() => {
+                Some("Choose a channel, a sender or words: this is every message there is.")
+            }
+            When::Chat(_) => None,
+            When::Game(g) if g.of.is_empty() => Some("Choose what happens."),
+            When::Game(_) => None,
+        }
+    }
+
+    /// "When any pilot is reported within 5 jumps of your characters".
+    pub fn sentence(&self) -> String {
+        match self {
+            When::Intel(i) => {
+                let mut what: Vec<String> = i.of.iter().map(|r| r.words().to_string()).collect();
+                what.extend(i.pilots.iter().cloned());
+                what.extend(i.ship_classes.iter().cloned());
+                if what.is_empty() {
+                    what.push("nothing yet".into());
+                }
+                let are = match (&i.of[..], what.len()) {
+                    ([.., Reported::Bubbles], n) if n == i.of.len() => "are",
+                    _ => "is",
+                };
+                format!("When {} {are} reported {}", any_of(&what), i.place_words())
+            }
+            When::Chat(c) => {
+                let who = c.sender.as_deref().unwrap_or("anybody");
+                let what = if c.text.is_empty() {
+                    "writes".to_string()
+                } else {
+                    format!("writes {}", any_of(&quoted(&c.text)))
+                };
+                let channel = c.channel.as_deref().unwrap_or("any channel");
+                format!("When {who} {what} in {channel}")
+            }
+            When::Game(g) => {
+                let what: Vec<String> =
+                    g.of.iter()
+                        .map(|&h| match h {
+                            Happening::CombatOver => {
+                                format!("{} for {}", h.words(), duration(g.over_secs))
+                            }
+                            _ => h.words().to_string(),
+                        })
+                        .collect();
+                let what = if what.is_empty() {
+                    "does nothing yet".to_string()
+                } else {
+                    any_of(&what)
+                };
+                let combat = g.of.iter().any(|h| h.is_combat());
+                let with = match g.name.as_ref().filter(|_| combat) {
+                    Some(name) => format!(", with “{name}” in the enemy's name"),
+                    None => String::new(),
+                };
+                format!("When one of your characters {what}{with}")
+            }
+        }
+    }
+}
+
+impl Intel {
+    /// "within 5 jumps of N2IS-B".
+    fn place_words(&self) -> String {
+        let who = match &self.near {
+            Near::AnyCharacter => "your characters",
+            Near::Character(name) | Near::System(name) if name.is_empty() => "…",
+            Near::Character(name) | Near::System(name) => name,
+        };
+        let jumps = |n: u32| if n == 1 { "jump" } else { "jumps" };
+        match (self.from, self.to) {
+            (0, 0) if matches!(self.near, Near::System(_)) => format!("in {who}"),
+            (0, 0) => format!("in the same system as {who}"),
+            (0, to) => format!("within {to} {} of {who}", jumps(to)),
+            (from, to) if from == to => format!("{to} {} from {who}", jumps(to)),
+            (from, to) => format!("{from} to {to} jumps from {who}"),
+        }
+    }
+}
+
+impl Rule {
+    /// "Show a notification and play Chime, at most once in 1 minute".
+    pub fn then(&self) -> String {
+        let mut what = Vec::new();
+        if self.popup {
+            what.push("show a notification".to_string());
+        }
+        if self.desktop {
+            what.push("send a desktop notification".to_string());
+        }
+        if let Some(sound) = &self.sound {
+            what.push(format!("play {}", sound.name()));
+        }
+        let what = match &what[..] {
+            [] => "do nothing".to_string(),
+            [first @ .., last] if !first.is_empty() => {
+                format!("{} and {last}", first.join(", "))
+            }
+            [one, ..] => one.clone(),
+        };
+        let mut sentence = match self.repeat_secs {
+            0 => format!("{what}, each time"),
+            secs => format!("{what}, at most once in {}", duration(secs)),
+        };
+        if let Some(first) = sentence.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
+        sentence
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn intel(of: &[Reported], near: Near, from: u32, to: u32) -> Intel {
+        Intel {
+            of: of.to_vec(),
+            near,
+            from,
+            to,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn intel_reads_as_a_sentence() {
+        use Reported::*;
+        let system = || Near::System("N2IS-B".into());
+        let mut named = intel(&[], system(), 0, 0);
+        named.pilots = vec!["Ana Prime".into()];
+        named.ship_classes = vec!["Interdictor".into()];
+        for (intel, says) in [
+            (
+                intel(&[Pilots, Ships], Near::AnyCharacter, 0, 5),
+                "When any pilot or any ship is reported within 5 jumps of your characters",
+            ),
+            (
+                intel(&[GateCamp, Bubbles], Near::Character("Ben".into()), 0, 1),
+                "When a gate camp or bubbles are reported within 1 jump of Ben",
+            ),
+            (
+                intel(&[Ess], Near::AnyCharacter, 0, 0),
+                "When an ESS is reported in the same system as your characters",
+            ),
+            (
+                intel(&[Pilots, Wormhole, Skyhook], system(), 3, 5),
+                "When any pilot, a wormhole or a skyhook is reported 3 to 5 jumps from N2IS-B",
+            ),
+            (
+                intel(&[Ships], system(), 2, 2),
+                "When any ship is reported 2 jumps from N2IS-B",
+            ),
+            (named, "When Ana Prime or Interdictor is reported in N2IS-B"),
+        ] {
+            assert_eq!(When::Intel(intel).sentence(), says);
+        }
+    }
+
+    #[test]
+    fn the_rest_reads_as_a_sentence() {
+        let chat = Chat {
+            channel: Some("Corp".into()),
+            sender: None,
+            text: vec!["form up".into(), "ping".into()],
+        };
+        assert_eq!(
+            When::Chat(chat).sentence(),
+            "When anybody writes “form up” or “ping” in Corp"
+        );
+        let boss = Chat {
+            sender: Some("Ana Prime".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            When::Chat(boss).sentence(),
+            "When Ana Prime writes in any channel"
+        );
+        let mut game = Game {
+            of: vec![Happening::Attacked, Happening::CombatOver],
+            ..Default::default()
+        };
+        assert_eq!(
+            When::Game(game.clone()).sentence(),
+            "When one of your characters is attacked or is out of combat for 30 seconds"
+        );
+        game.of = vec![Happening::Scrambled];
+        game.name = Some("Dire".into());
+        assert_eq!(
+            When::Game(game.clone()).sentence(),
+            "When one of your characters is warp scrambled, with “Dire” in the enemy's name"
+        );
+        game.of = vec![Happening::OutOfCharges];
+        assert_eq!(
+            When::Game(game.clone()).sentence(),
+            "When one of your characters runs out of charges"
+        );
+        let mut rule = Rule::new(When::Game(game), BuiltIn::Chime);
+        assert_eq!(
+            rule.then(),
+            "Show a notification and play Chime, at most once in 1 minute"
+        );
+        rule.desktop = true;
+        rule.repeat_secs = 0;
+        rule.sound = Some(Sound::File("/home/ana/horn.ogg".into()));
+        assert_eq!(
+            rule.then(),
+            "Show a notification, send a desktop notification and play horn.ogg, each time"
+        );
+        (rule.popup, rule.desktop, rule.sound) = (false, false, None);
+        rule.repeat_secs = 7200;
+        assert_eq!(rule.then(), "Do nothing, at most once in 2 hours");
+    }
+
+    #[test]
+    fn says_what_is_missing() {
+        let problem = |i: Intel| When::Intel(i).problem();
+        let near = |name: &str| Near::System(name.into());
+        assert!(problem(intel(&[], Near::AnyCharacter, 0, 5)).is_some());
+        assert!(problem(intel(&[Reported::Ess], Near::AnyCharacter, 6, 5)).is_some());
+        assert!(problem(intel(&[Reported::Ess], near("Nowhere"), 0, 5)).is_some());
+        assert!(problem(intel(&[Reported::Ess], near(""), 0, 5)).is_some());
+        assert_eq!(problem(intel(&[Reported::Ess], near("n2is-b"), 0, 5)), None);
+        assert!(When::Chat(Chat::default()).problem().is_some());
+        assert!(When::Game(Game::default()).problem().is_some());
+    }
+
+    #[test]
+    fn a_group_is_switched_off_together() {
+        let mut settings = AlertSettings::default();
+        for (group, enabled) in [
+            (Some("Mining"), true),
+            (None, true),
+            (Some("Mining"), false),
+        ] {
+            let mut rule = Rule::new(When::Game(Game::default()), BuiltIn::Ping);
+            rule.group = group.map(str::to_string);
+            rule.enabled = enabled;
+            settings.rules.push(rule);
+        }
+        assert_eq!(settings.groups(), ["Mining"]);
+        assert_eq!(settings.active().count(), 2);
+        settings.groups_off.push("Mining".into());
+        assert_eq!(settings.active().count(), 1);
+    }
+
+    #[test]
+    fn a_config_is_written_and_read() {
+        let mut settings = AlertSettings::default();
+        let mut classes = intel(&[Reported::GateCamp], Near::System("N2IS-B".into()), 1, 3);
+        classes.ship_classes = vec!["Interdictor".into()];
+        settings.rules = vec![
+            Rule::new(When::Intel(classes), BuiltIn::Alarm),
+            Rule::new(
+                When::Intel(intel(
+                    &[Reported::Pilots],
+                    Near::Character("Ben".into()),
+                    0,
+                    5,
+                )),
+                BuiltIn::Ping,
+            ),
+            Rule::new(When::Chat(Chat::default()), BuiltIn::Chime),
+            Rule::new(When::Game(Game::default()), BuiltIn::Bell),
+        ];
+        settings.rules[3].sound = Some(Sound::File("/home/ana/horn.ogg".into()));
+        let text = toml::to_string_pretty(&settings).unwrap();
+        assert_eq!(toml::from_str::<AlertSettings>(&text).unwrap(), settings);
+        // By hand, with only what's needed.
+        let short = r#"
+            [[rules]]
+            popup = true
+            sound = "alarm"
+            when = { what = "intel", of = ["pilots"], near = { system = "N2IS-B" }, to = 3 }
+            [[rules]]
+            when = { what = "game", of = ["scrambled", "out-of-charges"] }
+        "#;
+        let read: AlertSettings = toml::from_str(short).unwrap();
+        assert_eq!(read.volume, 70);
+        assert_eq!(read.rules[0].sound, Some(Sound::BuiltIn(BuiltIn::Alarm)));
+        assert!(read.rules[0].enabled && read.rules[0].repeat_secs == 60);
+        let When::Intel(i) = &read.rules[0].when else {
+            panic!("{:?}", read.rules[0].when);
+        };
+        assert_eq!((i.from, i.to, i.kills), (0, 3, true));
+    }
+}
