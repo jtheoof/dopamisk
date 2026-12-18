@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use futures::channel::oneshot;
 use futures::StreamExt as _;
-use gpui::{AppContext as _, Context, Entity, Task, Window};
+use gpui::{AppContext as _, Context, Entity, Pixels, Task, Window};
 use gpui_kit_assets::IconName;
 
 use self::draft::Draft;
@@ -112,10 +112,14 @@ fn sides_of(names: HashSet<String>) -> (HashSet<u64>, bool) {
     )
 }
 
-/// Whether there's only room for a field under its label, beside the
-/// sidebar.
+/// How wide the screen is, beside the sidebar.
+fn room(window: &Window) -> Pixels {
+    window.viewport_size().width - size::SIDEBAR
+}
+
+/// Whether the form only has room for a field under its label.
 fn is_narrow(window: &Window) -> bool {
-    window.viewport_size().width - size::SIDEBAR < size::NARROW
+    room(window) < size::NARROW
 }
 
 impl Screen for Alerts {
