@@ -37,6 +37,7 @@ struct File {
     categories: Vec<(u32, String)>,
     groups: Vec<Group>,
     types: Vec<Row>,
+    ship_names: Vec<(String, u32)>,
     unnamed: Vec<(u32, u32)>,
 }
 
@@ -109,6 +110,13 @@ impl Types {
             .filter_map(|&(short, name)| Some((short.to_string(), by_name(name)?)))
             .collect();
         ships.extend(short);
+        for (name, id) in file.ship_names {
+            // Chinese names end in "class", which is left out in talk.
+            if let Some(short) = name.strip_suffix('级') {
+                ships.entry(short.to_string()).or_insert(id);
+            }
+            ships.entry(name.to_lowercase()).or_insert(id);
+        }
         Ok(Types {
             names: types.values().map(|t| t.name.clone()).collect(),
             categories: file.categories.into_iter().collect(),
@@ -140,8 +148,8 @@ impl Types {
         self.names.contains(name)
     }
 
-    /// The ship a player means: its name in any case, a short name, or
-    /// "navy drake", "drake navy", "fleet hurricane".
+    /// The ship a player means: its name in any case and language, a
+    /// short name, or "navy drake", "drake navy", "fleet hurricane".
     pub fn ship(&self, name: &str) -> Option<&Type> {
         let name = name.to_lowercase();
         let full = |n: &str| self.ships.get(n).and_then(|id| self.types.get(id));
@@ -204,6 +212,9 @@ mod tests {
             ("navy comet", "Federation Navy Comet"),
             ("fleet hurricane", "Hurricane Fleet Issue"),
             ("fleet firetail", "Republic Fleet Firetail"),
+            ("剑齿虎级", "Sabre"),
+            ("剑齿虎", "Sabre"),
+            ("セイバー", "Sabre"),
         ] {
             assert_eq!(ship(said), Some(name), "{said}");
         }

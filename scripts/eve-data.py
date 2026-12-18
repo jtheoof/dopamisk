@@ -106,6 +106,16 @@ def build_types(tables, source):
             + ([round(t.get("mass", 0))] if category(t) == "Ship" else [])
             for t in named
         ),
+        # [name, typeID]: ships in EVE's other languages, where it differs
+        "ship_names": sorted(
+            {
+                (name, t["typeID"])
+                for t in named
+                if category(t) == "Ship"
+                for name in t["name"].values()
+                if name != t["name"]["en"]
+            }
+        ),
         # [typeID, groupID]: a d-scan gives their name
         "unnamed": sorted([t["typeID"], t["groupID"]] for t in scanned),
     }
