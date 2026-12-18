@@ -359,7 +359,7 @@ fn nav_item(
         .read(cx)
         .clone();
     let ring = frame::shows_ring(&focus, window);
-    let panel = panel.clone();
+    let (panel, pressed) = (panel.clone(), panel.clone());
     gpui_base::Button::new(id)
         .track_focus(&focus)
         .selected(selected)
@@ -394,5 +394,12 @@ fn nav_item(
         })
         .child(Icon::new(icon).size(size::NAV_ICON))
         .child(title)
+        // On press, not release: the screen shows sooner, and there's
+        // nothing to take back. The click is for the keyboard.
+        .capture_any_mouse_down(move |ev, _, cx| {
+            if ev.button == MouseButton::Left {
+                pressed.update(cx, |p, cx| p.select(index, cx));
+            }
+        })
         .on_click(move |_, _, cx| panel.update(cx, |p, cx| p.select(index, cx)))
 }

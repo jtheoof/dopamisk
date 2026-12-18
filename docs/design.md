@@ -331,6 +331,7 @@ behind it.
 px high and 48 apart, inset 12 px from the sidebar's edges (`145722`).
 Selected item: `selected` fill across the item and a 1 px
 `selected-bar` on its left edge, text `text-strong`. Hover: `hover`.
+Pressing an item shows its screen, without waiting for the release.
 Sub-items are indented, at detail size.
 
 **Tabs.** Text only. Selected: `text-strong` with a 1 px
