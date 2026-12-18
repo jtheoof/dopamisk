@@ -49,7 +49,7 @@ whole function or module a hunk touches, not just the hunk.
    reporting, but rank it below a Wayland one. Missing is fine when the platform can't support it, but then
    the code or the docs should say so.
 2. **Cfg gating.** Code behind the wrong `cfg` or feature, so a Linux
-   build (with or without the `map` feature) won't compile. Imports or helpers used on one platform only,
+   build won't compile. Imports or helpers used on one platform only,
    without a gate or an `allow(dead_code)`. A `cfg_attr(..., allow(...))`
    that hides code that is now really dead. CI runs clippy with
    `-D warnings` for Linux only. When you suspect a gating error, say

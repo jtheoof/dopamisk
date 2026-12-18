@@ -40,7 +40,6 @@ pub enum Mode {
     Alone,
     /// `dopamisk map` when no Dopamisk runs: only the feature's window
     /// this request opens. Closing it quits.
-    #[cfg_attr(not(feature = "map"), allow(dead_code))]
     Window(UiRequest),
 }
 

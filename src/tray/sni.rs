@@ -98,12 +98,12 @@ impl ksni::Tray for SniTray {
         } else {
             "Show previews"
         };
-        let mut items = vec![item("Open Dopamisk", Action::Open)];
-        if cfg!(feature = "map") {
-            items.push(item("Open map", Action::OpenMap));
-        }
-        items.push(MenuItem::Separator);
-        items.push(item(previews_label, Action::TogglePreviews));
+        let mut items = vec![
+            item("Open Dopamisk", Action::Open),
+            item("Open map", Action::OpenMap),
+            MenuItem::Separator,
+            item(previews_label, Action::TogglePreviews),
+        ];
         if self.restack_supported {
             items.push(item("Restack EVE windows", Action::Restack));
         }

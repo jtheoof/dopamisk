@@ -70,9 +70,8 @@ jobs:
       - name: Install cross
         run: cargo install cross --git https://github.com/cross-rs/cross
 
-      # `map` builds the region map in (gpui).
       - name: Build binary
-        run: cross build --release --features map --target ${{ matrix.target }}
+        run: cross build --release --target ${{ matrix.target }}
         env:
           DOPAMISK_VERSION: ${{ needs.version.outputs.version }}
 

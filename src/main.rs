@@ -21,7 +21,6 @@ mod keys;
 mod local_scan;
 mod lock;
 mod log_tail;
-#[cfg(feature = "map")]
 mod map;
 mod notify;
 mod panel;
@@ -406,8 +405,7 @@ fn main() -> Result<()> {
             DPI_AWARENESS_CONTEXT_SYSTEM_AWARE,
         };
         let gpui = match env::args().nth(1).as_deref() {
-            Some("map") => cfg!(feature = "map"),
-            Some("panel") => true,
+            Some("map" | "panel") => true,
             _ => false,
         };
         let context = if gpui {
@@ -515,7 +513,6 @@ fn main() -> Result<()> {
             Err(e) => println!("Dopamisk isn't running ({e})"),
         },
 
-        #[cfg(feature = "map")]
         "map" => {
             // `dopamisk map The Forge` works unquoted too.
             let name = args.get(2..).map(|words| words.join(" "));
@@ -540,11 +537,6 @@ fn main() -> Result<()> {
         "panel" => {
             let live = LiveSettings::from_config(&config);
             panel::run(config, live, panel::Mode::Alone)?;
-        }
-
-        #[cfg(not(feature = "map"))]
-        "map" => {
-            println!("This Dopamisk was built without the map (cargo build --features map)");
         }
 
         "stop" => {
@@ -600,7 +592,7 @@ fn main() -> Result<()> {
                 println!("  dopamisk switch N      - Switch to client N (targeted cycling)");
                 println!("  dopamisk N             - Shorthand for switch N");
                 println!("  dopamisk init-config   - Create default config.toml");
-                println!("  dopamisk map [NAME]    - Open the map, at a region or system (builds with --features map)");
+                println!("  dopamisk map [NAME]    - Open the map, at a region or system");
                 println!();
                 println!("Advanced:");
                 println!("  dopamisk daemon        - Start daemon only (headless)");

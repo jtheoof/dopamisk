@@ -56,9 +56,6 @@ fn build(restack_supported: bool) -> Result<TrayIcon, String> {
         if action == Action::Restack && !restack_supported {
             continue;
         }
-        if action == Action::OpenMap && !cfg!(feature = "map") {
-            continue;
-        }
         if action == Action::TogglePreviews {
             menu.append(&PredefinedMenuItem::separator())
                 .map_err(|e| e.to_string())?;

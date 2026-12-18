@@ -248,7 +248,7 @@ mod tests {
         assert!(timer.start(start + RETRY + FRESH));
     }
 
-    /// Asks the real servers. `cargo test --features map -- --ignored map::status`
+    /// Asks the real servers. `cargo test -- --ignored map::status`
     #[test]
     #[ignore]
     fn real_answers() {

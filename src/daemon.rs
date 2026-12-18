@@ -456,7 +456,7 @@ impl Daemon {
                 }
                 Command::Map(at) => {
                     let request = crate::panel_bridge::UiRequest::ShowOnMap(at);
-                    let shown = cfg!(feature = "map") && crate::panel_bridge::request(request);
+                    let shown = crate::panel_bridge::request(request);
                     let reply = if shown { "ok" } else { "no-panel" };
                     writeln!(reader.get_mut(), "{reply}")?;
                 }

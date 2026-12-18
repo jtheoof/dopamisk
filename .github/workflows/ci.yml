@@ -64,14 +64,7 @@ jobs:
         run: cargo fmt --check
 
       - name: Run clippy
-        run: cargo clippy -- -D warnings
-
-      # The region map is optional, but releases build it in.
-      - name: Run clippy with the map
-        run: cargo clippy --locked --all-targets --features map -- -D warnings
-
-      - name: Run the map's tests
-        run: "cargo test --locked --features map --bin dopamisk map::"
+        run: cargo clippy --locked --all-targets -- -D warnings
 
   integration-linux:
     name: Integration tests (Linux X11)
