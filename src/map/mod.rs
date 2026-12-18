@@ -2,8 +2,12 @@
 //! with the `map` feature. It runs in its own process, so it can be
 //! opened and closed without the panel.
 
+#[allow(dead_code)] // until the map is a window of the panel
+pub mod chart;
 pub mod colors;
 pub mod region;
+#[allow(dead_code)] // until the map is a window of the panel
+pub mod search;
 mod view;
 
 use crate::config::Config;
