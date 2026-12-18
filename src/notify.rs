@@ -35,7 +35,8 @@ impl std::fmt::Display for Urgency {
     }
 }
 
-/// Show a notification titled `summary` with `body` under it.
+/// Show a notification titled `summary` with `body` under it, both as
+/// they are: what's in them may come from strangers (chat messages).
 #[cfg(unix)]
 pub fn send(summary: &str, body: &str, urgency: Urgency) {
     // Not from a unit test: it would pop up on the developer's desktop.
@@ -53,8 +54,10 @@ pub fn send(summary: &str, body: &str, urgency: Urgency) {
         "--icon=dopamisk",
         "--hint=string:desktop-entry:dopamisk",
         urgency,
-        summary,
-        body,
+        // What follows is never an option, even with a dash first.
+        "--",
+        &summary.replace('\0', ""),
+        &plain(body),
     ]);
     std::thread::spawn(move || {
         if let Err(e) = cmd.status() {
@@ -63,7 +66,42 @@ pub fn send(summary: &str, body: &str, urgency: Urgency) {
     });
 }
 
+/// `body` for notify-send to show as it is: daemons read markup in it,
+/// and notify-send itself escapes such as `\n`.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn plain(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    for c in body.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\\' => out.push_str("\\\\"),
+            // An argument can't hold one: nothing would be sent.
+            '\0' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 #[cfg(not(unix))]
 pub fn send(summary: &str, body: &str, urgency: Urgency) {
     let _ = (summary, body, urgency);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain;
+
+    #[test]
+    fn a_body_is_shown_as_it_is() {
+        assert_eq!(plain("3 threats in N2IS-B"), "3 threats in N2IS-B");
+        assert_eq!(
+            plain("<a href=\"x\">R&D</a>"),
+            "&lt;a href=\"x\"&gt;R&amp;D&lt;/a&gt;"
+        );
+        assert_eq!(plain(r"a\nb"), r"a\\nb");
+        assert_eq!(plain("a\0b"), "ab");
+    }
 }
