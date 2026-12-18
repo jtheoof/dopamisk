@@ -19,7 +19,7 @@ use super::intel::Intel;
 use super::screens::{self, AnyScreen, Shared, Status};
 use super::store::Store;
 use super::windows::Feature;
-use super::{kit, theme};
+use super::{kit, layer, theme};
 use crate::config::{Config, LiveSettings};
 use crate::panel_bridge::{self, UiRequest};
 use crate::ui_font;
@@ -60,6 +60,7 @@ pub fn run(config: Config, live: Arc<Mutex<LiveSettings>>, mode: Mode) -> anyhow
             let family = ui_font::register(font, "Panel", cx);
             let store = cx.new(|_| Store::open(config));
             theme::init(family, &store, cx);
+            layer::init(cx);
             let app = cx.new(|cx| Panel::new(store, live, mode, cx));
             cx.set_global(PanelGlobal(app.clone()));
             app.update(cx, |app, cx| app.start(cx));

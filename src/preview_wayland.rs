@@ -566,7 +566,7 @@ fn next_capture(due: Instant, now: Instant, interval: Duration) -> Instant {
 }
 
 /// Picker entry for a monitor: "DP-3 · LG ULTRAGEAR+ (3840×2160)".
-fn output_choice(name: &str, model: &str, size: (i32, i32)) -> OutputChoice {
+pub fn output_choice(name: &str, model: &str, size: (i32, i32)) -> OutputChoice {
     let model = model.trim();
     let label = if model.is_empty() || model.eq_ignore_ascii_case("unknown") {
         format!("{name} ({}×{})", size.0, size.1)

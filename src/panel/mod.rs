@@ -13,6 +13,7 @@
 //! - `kit`: the widgets. `store`: config.toml and eve_accounts.toml.
 //! - `screens`: one file per screen.
 //! - `intel`: what the intel channels say, followed in the background.
+//! - `layer`: windows over the game, and the screens they can be on.
 //! - `windows`: features in windows of their own, opened from the
 //!   sidebar. They're screens as well, listed in `screens::windows`: a
 //!   view fills its window, and scrolls what needs it itself.
@@ -72,6 +73,7 @@ mod chrome;
 mod eve_theme;
 mod intel;
 mod kit;
+mod layer;
 #[cfg(test)]
 mod literals;
 mod screens;
