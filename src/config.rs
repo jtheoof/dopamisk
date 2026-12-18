@@ -296,6 +296,41 @@ pub struct Config {
     /// Grid scan: watch the overview and alert on new entries.
     #[serde(default)]
     pub grid_scan: ScanSettings,
+    /// Intel: which chat channels it's read from, and for how long.
+    #[serde(default)]
+    pub intel: IntelSettings,
+}
+
+/// `[intel]` table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IntelSettings {
+    /// How long a piece of intel counts after it's reported, in seconds;
+    /// 0 for as long as Dopamisk runs.
+    pub expire_secs: u32,
+    /// The intel channels, `[[intel.channels]]`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub channels: Vec<IntelChannel>,
+}
+
+impl Default for IntelSettings {
+    fn default() -> Self {
+        IntelSettings {
+            expire_secs: 300,
+            channels: Vec::new(),
+        }
+    }
+}
+
+/// A chat channel intel is read from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntelChannel {
+    /// As its tab in the game.
+    pub name: String,
+    /// The region it covers: a name that could be two systems is the one
+    /// there. Unset, all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
 }
 
 /// A rectangle of an EVE client's window (top-left origin), in the
@@ -729,6 +764,7 @@ impl Config {
             sync: SyncSettings::default(),
             local_scan: ScanSettings::default(),
             grid_scan: ScanSettings::default(),
+            intel: IntelSettings::default(),
         }
     }
 
@@ -800,6 +836,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn intel_channels_are_kept() {
+        let mut c = Config::build_default(1920, 1080);
+        let old = toml::to_string_pretty(&c).unwrap();
+        c.intel.channels = vec![
+            IntelChannel {
+                name: "Some Intel".into(),
+                region: Some("Delve".into()),
+            },
+            IntelChannel {
+                name: "Other Intel".into(),
+                region: None,
+            },
+        ];
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert_eq!(Config::parse(&text).unwrap().intel, c.intel);
+        // A file from before: no channels, five minutes.
+        let old = old.replace("[intel]\nexpire_secs = 300\n", "");
+        assert!(!old.contains("intel"));
+        assert_eq!(Config::parse(&old).unwrap().intel, IntelSettings::default());
+    }
+
+    #[test]
     fn scan_region_scales_and_clips_to_the_frame() {
         let r = ScanRegion {
             x: 10,
@@ -839,6 +897,7 @@ mod tests {
             sync: SyncSettings::default(),
             local_scan: ScanSettings::default(),
             grid_scan: ScanSettings::default(),
+            intel: IntelSettings::default(),
             eve_width: 1000,
             eve_height: 1080,
             enable_mouse_buttons: true,
@@ -898,6 +957,7 @@ mod tests {
             sync: SyncSettings::default(),
             local_scan: ScanSettings::default(),
             grid_scan: ScanSettings::default(),
+            intel: IntelSettings::default(),
             eve_width: 1000,
             eve_height: 1080,
             enable_mouse_buttons: true,
@@ -956,6 +1016,7 @@ mod tests {
             sync: SyncSettings::default(),
             local_scan: ScanSettings::default(),
             grid_scan: ScanSettings::default(),
+            intel: IntelSettings::default(),
             eve_width: 4147,
             eve_height: 2160,
             enable_mouse_buttons: true,
