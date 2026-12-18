@@ -16,7 +16,9 @@
 
 use crate::log_tail::LogTail;
 use std::collections::{HashMap, VecDeque};
+use std::io::ErrorKind;
 use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
 
 /// The same message in two characters' logs: each client writes the time
 /// it got it, so they can differ by a little.
@@ -130,6 +132,8 @@ pub struct ChatLogs {
     logs: HashMap<(String, u64), Follow>,
     /// The last messages given, oldest first.
     recent: VecDeque<Message>,
+    /// When the folder last changed, as of the last look in it.
+    looked: Option<SystemTime>,
 }
 
 impl ChatLogs {
@@ -138,12 +142,41 @@ impl ChatLogs {
             dir,
             logs: HashMap::new(),
             recent: VecDeque::new(),
+            looked: None,
         }
     }
 
     /// The messages sent since `since` (Unix time) that the logs gained
     /// since the last call, oldest first.
     pub fn poll(&mut self, since: i64) -> Vec<Message> {
+        self.look();
+        let mut read = Vec::new();
+        self.logs
+            .retain(|_, follow| match follow.read_new(&mut read) {
+                // It was deleted.
+                Err(e) if e.kind() == ErrorKind::NotFound => false,
+                Err(e) => {
+                    eprintln!("Intel: could not read {}: {e}", follow.log.path().display());
+                    true
+                }
+                Ok(()) => true,
+            });
+        read.retain(|m| m.time >= since);
+        read.sort_by(|a, b| (a.time, &a.listener).cmp(&(b.time, &b.listener)));
+        read.retain(|m| self.is_new(m));
+        read
+    }
+
+    /// Find the newest log of each channel of each character, if a file
+    /// came since the last time: there can be thousands.
+    fn look(&mut self) {
+        let changed = std::fs::metadata(&self.dir).and_then(|m| m.modified()).ok();
+        // Another may come within the time's precision.
+        let just_now = |at: SystemTime| at.elapsed().is_ok_and(|e| e < Duration::from_secs(2));
+        if changed.is_some() && changed == self.looked && !changed.is_some_and(just_now) {
+            return;
+        }
+        self.looked = changed;
         for entry in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
             let file = entry.file_name();
             let Some(name) = file.to_str().and_then(parse_file_name) else {
@@ -161,16 +194,6 @@ impl ChatLogs {
                 self.logs.insert(key, follow);
             }
         }
-        let mut read = Vec::new();
-        for follow in self.logs.values_mut() {
-            if let Err(e) = follow.read_new(&mut read) {
-                eprintln!("Intel: could not read {}: {e}", follow.log.path().display());
-            }
-        }
-        read.retain(|m| m.time >= since);
-        read.sort_by(|a, b| (a.time, &a.listener).cmp(&(b.time, &b.listener)));
-        read.retain(|m| self.is_new(m));
-        read
     }
 
     /// Whether `m` isn't another character's copy of a message already
