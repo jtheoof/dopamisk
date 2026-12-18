@@ -159,13 +159,13 @@ impl GridView {
     pub fn describe(&self) -> String {
         match self {
             GridView::Outside => "box outside the frame".into(),
-            GridView::NotSetUp => "tabs not set up: Change region… with the tabs in the box".into(),
+            GridView::NotSetUp => "tabs not set up: Change Region… with the tabs in the box".into(),
             GridView::NoTab => "no selected tab in the box".into(),
             GridView::UnknownTab => {
-                "a tab that wasn't set up: Change region… to set the tabs up again".into()
+                "a tab that wasn't set up: Change Region… to set the tabs up again".into()
             }
             GridView::Changed { name, .. } => {
-                format!("{name} looks different: tabs changed? Change region… to set them up again")
+                format!("{name} looks different: tabs changed? Change Region… to set them up again")
             }
             GridView::Tab {
                 name,
