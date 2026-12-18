@@ -60,7 +60,7 @@ The messages of the intel channels, with what was recognised marked.
 - [x] keep: jumps from your nearest character to each system
 - [x] keep: show one channel only; search
 - [x] keep: newest first or last; compact rows
-- [ ] keep: a message that set off an alert is highlighted
+- [x] keep: a message that set off an alert is highlighted
 - [ ] later: pilots' corporation, alliance and portrait
 - [ ] later: standings (needs an EVE login)
 
@@ -85,12 +85,12 @@ window closed.
 
 When
 
-- [ ] keep: intel reports pilots, ships, chosen pilots or ship classes,
+- [x] keep: intel reports pilots, ships, chosen pilots or ship classes,
   a gate camp, bubbles, a wormhole, an ESS or a skyhook
-- [ ] keep: near a chosen system, or one or any of your characters, from
+- [x] keep: near a chosen system, or one or any of your characters, from
   and to a number of jumps
-- [ ] keep: a chat message, by channel, sender and text
-- [ ] keep: in combat, attacked, scrambled, decloaked, combat over, out
+- [x] keep: a chat message, by channel, sender and text
+- [x] keep: in combat, attacked, scrambled, decloaked, combat over, out
   of charges, invited to a conversation, asteroid depleted
 - [ ] later: any line of the game log you choose
 - [ ] keep: only undocked characters; EVE notifications; contact labels
@@ -99,16 +99,16 @@ When
 
 Then
 
-- [ ] keep: a desktop notification; a sound, built in or your own
-- [ ] change: a notification of our own, in EVE's style, over the game
-- [ ] keep: don't repeat for a time you choose
+- [x] keep: a desktop notification; a sound, built in or your own
+- [x] change: a notification of our own, in EVE's style, over the game
+- [x] keep: don't repeat for a time you choose
 - [ ] later: phone notifications
 
 Managing them
 
-- [ ] keep: each rule reads as a sentence, and can be switched off
-- [ ] keep: groups, switched on and off together
-- [ ] change: the Threats watchers show beside the rules
+- [x] keep: each rule reads as a sentence, and can be switched off
+- [x] keep: groups, switched on and off together
+- [x] change: the Threats watchers show beside the rules
 
 ## 5. Map
 
