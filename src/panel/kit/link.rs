@@ -1,11 +1,15 @@
 //! Link (docs/design.md, Link): a web address in `primary`, underlined
 //! under the pointer and from the moment it's pressed. A click, Enter or
-//! Space opens it in the browser.
+//! Space opens it in the browser, or does what it's told instead.
+
+use std::rc::Rc;
 
 use gpui::{div, prelude::*, App, ElementId, IntoElement, RenderOnce, SharedString, Window};
 
 use super::{frame, Tip};
 use crate::panel::theme::{color, tokens};
+
+type Follow = Rc<dyn Fn(&mut App)>;
 
 #[derive(IntoElement)]
 pub struct Link {
@@ -13,6 +17,7 @@ pub struct Link {
     url: SharedString,
     label: Option<SharedString>,
     tip: Option<SharedString>,
+    follow: Option<Follow>,
 }
 
 impl Link {
@@ -22,7 +27,19 @@ impl Link {
             url: url.into(),
             label: None,
             tip: None,
+            follow: None,
         }
+    }
+
+    /// A link to something of Dopamisk's, which `follow` shows.
+    pub fn to(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        follow: impl Fn(&mut App) + 'static,
+    ) -> Self {
+        let mut link = Link::new(id, label);
+        link.follow = Some(Rc::new(follow));
+        link
     }
 
     /// What it says, when that isn't the address.
@@ -48,7 +65,9 @@ impl RenderOnce for Link {
             .read(cx)
             .clone();
         let ring = frame::shows_ring(&focus, window);
-        let (click, key) = (self.url.clone(), self.url.clone());
+        let url = self.url.clone();
+        let click = (self.follow).unwrap_or_else(|| Rc::new(move |cx| cx.open_url(&url)));
+        let key = click.clone();
         div()
             .id(self.id)
             .track_focus(&focus)
@@ -58,11 +77,11 @@ impl RenderOnce for Link {
             .text_color(color(t.primary))
             .hover(|s| s.underline())
             .active(|s| s.underline().text_color(color(t.text_strong)))
-            .on_click(move |_, _, cx| cx.open_url(&click))
+            .on_click(move |_, _, cx| click(cx))
             .on_key_down(move |ev, _, cx| {
                 if frame::is_press(ev) {
                     cx.stop_propagation();
-                    cx.open_url(&key);
+                    key(cx);
                 }
             })
             .child(self.label.unwrap_or(self.url))
