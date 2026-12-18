@@ -1,6 +1,7 @@
-//! EVE's public API (ESI), no login: who a pilot's name belongs to, and
+//! EVE's API (ESI). Without a login: who a pilot's name belongs to, and
 //! their corporation and alliance. Only names seen in chat or pasted for
-//! a scan are sent.
+//! a scan are sent. As a character that's logged in: go through
+//! `crate::eve_login`, which has the tokens.
 //!
 //! Answers about pilots are remembered on disk, as most of the names
 //! asked about are asked about again: half of a chat message's words
@@ -11,8 +12,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::eve_login::Token;
 
 const ESI: &str = "https://esi.evetech.net";
 /// The API as it was on that day: CCP keeps it answering so.
@@ -28,6 +31,9 @@ const IDS: usize = 1000;
 /// Requests at the same time.
 const PARALLEL: usize = 8;
 const DAY: u64 = 24 * 3600;
+/// Answers to a character are kept so long after they stopped counting, as
+/// ESI may say that nothing changed since.
+const KEPT: Duration = Duration::from_secs(3600);
 
 /// How likely it is that somebody talks about this pilot. Many English
 /// words and item names are also the name of a long gone pilot.
@@ -100,8 +106,40 @@ pub fn is_pilot_name(name: &str) -> bool {
         }
 }
 
+/// ESI didn't say: it's offline, busy, or it refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoAnswer;
+
+/// What ESI last told a character.
+struct Kept {
+    body: String,
+    etag: Option<String>,
+    /// It isn't asked again before then.
+    until: Instant,
+}
+
+#[derive(Default)]
+struct Told {
+    kept: Option<Kept>,
+    /// When ESI last didn't answer.
+    failed: Option<Instant>,
+}
+
+/// The same question waits for its answer instead of being asked twice.
+type Question = Arc<Mutex<Told>>;
+
+/// What ESI didn't answer isn't asked again for that long: each one who asks
+/// would wait in turn.
+const FAILED: Duration = Duration::from_secs(10);
+
 pub struct Api {
+    /// Where ESI is.
+    esi: String,
     client: reqwest::blocking::Client,
+    /// For what's asked with a token: see [`careful_client`].
+    careful: reqwest::blocking::Client,
+    /// By character and path. In memory only: it's the character's.
+    told: Mutex<HashMap<(u64, String), Question>>,
     cache: PathBuf,
     /// By lowercase name.
     answers: Mutex<HashMap<String, Answer>>,
@@ -119,8 +157,20 @@ impl Api {
         static API: OnceLock<Api> = OnceLock::new();
         API.get_or_init(|| {
             let dir = dirs::cache_dir().unwrap_or_else(std::env::temp_dir);
-            Api::new(&dir.join("dopamisk").join("pilots.json"))
+            let mut api = Api::new(&dir.join("dopamisk").join("pilots.json"));
+            if let Some(fake) = fake_eve() {
+                api.esi = fake;
+            }
+            api
         })
+    }
+
+    /// One that asks `esi`, a made-up server.
+    #[cfg(test)]
+    pub fn of(esi: &str) -> Api {
+        let mut api = Api::new(Path::new("/nonexistent/pilots.json"));
+        api.esi = esi.to_string();
+        api
     }
 
     /// For other servers: their answers aren't looked at here.
@@ -135,7 +185,10 @@ impl Api {
             .build()
             .unwrap_or_default();
         Api {
+            esi: ESI.into(),
             client,
+            careful: careful_client(),
+            told: Mutex::default(),
             cache: cache.to_path_buf(),
             answers: Mutex::new(read_answers(cache)),
             active: Mutex::default(),
@@ -335,7 +388,7 @@ impl Api {
     /// Ask ESI anything else: `path` without the slash before it. None if
     /// it didn't answer, which is logged.
     pub fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Option<T> {
-        let request = self.client.get(format!("{ESI}/{path}"));
+        let request = self.client.get(format!("{}/{path}", self.esi));
         self.json(request.header("X-Compatibility-Date", ESI_DATE))
     }
 
@@ -351,12 +404,105 @@ impl Api {
         until.checked_duration_since(Instant::now())
     }
 
+    /// Ask as `character`. `token` gives theirs, once it's needed: an
+    /// answer that still counts is given again without asking. It's called
+    /// again, with true, when ESI doesn't take the first one.
+    ///
+    /// Call it through `eve_login::Logins::get`.
+    pub fn get_as<T: serde::de::DeserializeOwned, E: From<NoAnswer>>(
+        &self,
+        character: u64,
+        path: &str,
+        mut token: impl FnMut(bool) -> Result<Token, E>,
+    ) -> Result<T, E> {
+        let question = {
+            let mut told = self.told.lock().unwrap();
+            let now = Instant::now();
+            // One that's locked is being asked.
+            told.retain(|_, q| {
+                let kept = q.try_lock().map(|t| t.kept.as_ref().map(|k| k.until));
+                kept.map_or(true, |k| k.is_none_or(|until| now < until + KEPT))
+            });
+            told.entry((character, path.to_string()))
+                .or_default()
+                .clone()
+        };
+        // Poisoned: the one who asked panicked, and kept nothing half done.
+        let mut told = question.lock().unwrap_or_else(|e| e.into_inner());
+        if told.kept.as_ref().is_none_or(|k| Instant::now() >= k.until) {
+            if told.failed.is_some_and(|at| at.elapsed() < FAILED) {
+                return Err(NoAnswer.into());
+            }
+            self.ask_as(path, &mut told, &mut token)?;
+        }
+        let body = told
+            .kept
+            .as_ref()
+            .map(|k| k.body.as_str())
+            .unwrap_or_default();
+        serde_json::from_str(body).map_err(|e| {
+            // Not what it says: that's the character's.
+            eprintln!("Couldn't read EVE's answer, at its column {}", e.column());
+            NoAnswer.into()
+        })
+    }
+
+    fn ask_as<E: From<NoAnswer>>(
+        &self,
+        path: &str,
+        told: &mut Told,
+        token: &mut impl FnMut(bool) -> Result<Token, E>,
+    ) -> Result<(), E> {
+        for again in [false, true] {
+            let token = token(again)?;
+            let Told { kept, failed } = &mut *told;
+            let mut request = (self.careful.get(format!("{}/{path}", self.esi)))
+                .header("X-Compatibility-Date", ESI_DATE)
+                .bearer_auth(token.reveal());
+            let etag = kept.as_ref().and_then(|k| k.etag.as_ref());
+            if let Some(etag) = etag {
+                request = request.header("If-None-Match", etag);
+            }
+            let answer = self.answer(request);
+            // Until it turns out to be one.
+            *failed = Some(Instant::now());
+            let answer = answer.ok_or(NoAnswer)?;
+            let until = Instant::now() + good_for(answer.headers());
+            match (answer.status().as_u16(), kept.as_mut()) {
+                (304, Some(kept)) => kept.until = until,
+                (200, _) => {
+                    let etag = answer.headers().get("etag");
+                    let etag = etag.and_then(|e| e.to_str().ok()).map(str::to_string);
+                    let body = answer.text().map_err(|_| NoAnswer)?;
+                    *kept = Some(Kept { body, etag, until });
+                }
+                (401, _) if !again => continue,
+                (status, _) => {
+                    // Without the address: it says whose character it is.
+                    eprintln!("ESI answered {status} to a character");
+                    return Err(NoAnswer.into());
+                }
+            }
+            *failed = None;
+            return Ok(());
+        }
+        Err(NoAnswer.into())
+    }
+
+    /// Forget what `character` was told.
+    pub fn forget(&self, character: u64) {
+        self.told
+            .lock()
+            .unwrap()
+            .retain(|(c, _), _| *c != character);
+    }
+
     pub fn post<T: serde::de::DeserializeOwned>(
         &self,
         path: &str,
         body: &impl Serialize,
     ) -> Option<T> {
-        let request = self.client.post(format!("{ESI}/{path}"));
+        let request = self.client.post(format!("{}/{path}", self.esi));
         self.json(request.header("X-Compatibility-Date", ESI_DATE).json(body))
     }
 
@@ -374,6 +520,21 @@ impl Api {
         &self,
         request: reqwest::blocking::RequestBuilder,
     ) -> Option<reqwest::blocking::Response> {
+        let answer = self.answer(request)?;
+        let status = answer.status();
+        if !status.is_success() {
+            eprintln!("{} answered {status}", answer.url());
+            return None;
+        }
+        Some(answer)
+    }
+
+    /// What's answered, be it an error. None if there's no answer, or
+    /// nothing may be asked now.
+    fn answer(
+        &self,
+        request: reqwest::blocking::RequestBuilder,
+    ) -> Option<reqwest::blocking::Response> {
         let quiet = *self.quiet_until.lock().unwrap();
         if quiet.is_some_and(|until| Instant::now() < until) {
             return None;
@@ -381,27 +542,74 @@ impl Api {
         let answer = match request.send() {
             Ok(answer) => answer,
             Err(e) => {
-                eprintln!("Couldn't ask EVE's servers: {e}");
-                if e.is_connect() {
+                let offline = e.is_connect();
+                // The path may say who the user's characters are.
+                let host = e.url().and_then(|u| u.host_str()).unwrap_or_default();
+                let host = host.to_string();
+                eprintln!("Couldn't ask {host}: {}", e.without_url());
+                if offline {
                     // Offline: don't make everyone wait to hear the same.
                     *self.quiet_until.lock().unwrap() = Some(Instant::now() + TIMEOUT);
                 }
                 return None;
             }
         };
-        let status = answer.status();
-        if matches!(status.as_u16(), 420 | 429) {
+        if matches!(answer.status().as_u16(), 420 | 429) {
             let header = |name: &str| answer.headers().get(name)?.to_str().ok()?.parse().ok();
             let wait = header("retry-after").or_else(|| header("x-esi-error-limit-reset"));
             let wait = Duration::from_secs(wait.unwrap_or(60).min(900));
             *self.quiet_until.lock().unwrap() = Some(Instant::now() + wait);
         }
-        if !status.is_success() {
-            eprintln!("{} answered {status}", answer.url());
-            return None;
-        }
         Some(answer)
     }
+}
+
+/// For requests with a token in them: it goes to the server they're for, and
+/// nowhere else that one may say.
+pub fn careful_client() -> reqwest::blocking::Client {
+    reqwest::blocking::Client::builder()
+        .timeout(TIMEOUT)
+        .user_agent("dopamisk")
+        .redirect(reqwest::redirect::Policy::none())
+        .referer(false)
+        .https_only(!cfg!(test) && fake_eve().is_none())
+        .build()
+        // The default one wouldn't be careful.
+        .expect("a client for HTTPS")
+}
+
+/// A made-up EVE on this computer, to try Dopamisk with, at the address in
+/// `DOPAMISK_FAKE_EVE` ("http://127.0.0.1:8080"). Never in a release: tokens
+/// would go there.
+pub fn fake_eve() -> Option<String> {
+    if !cfg!(debug_assertions) || cfg!(test) {
+        return None;
+    }
+    let fake = std::env::var("DOPAMISK_FAKE_EVE").ok()?;
+    let port = fake.strip_prefix("http://127.0.0.1:")?;
+    port.parse::<u16>().ok().map(|_| fake)
+}
+
+/// For how long an answer counts, by the server's own clock.
+fn good_for(headers: &reqwest::header::HeaderMap) -> Duration {
+    let text = |name: &str| headers.get(name)?.to_str().ok();
+    let max_age = || {
+        let cache = text("cache-control")?;
+        let age = cache
+            .split(',')
+            .find_map(|p| p.trim().strip_prefix("max-age="))?;
+        // What it has spent in a cache on the way.
+        let spent = text("age").and_then(|a| a.parse().ok()).unwrap_or(0);
+        Some(Duration::from_secs(
+            age.parse::<u64>().ok()?.saturating_sub(spent),
+        ))
+    };
+    let expires = || {
+        let date = |name: &str| httpdate::parse_http_date(text(name)?).ok();
+        date("expires")?.duration_since(date("date")?).ok()
+    };
+    let good = expires().or_else(max_age).unwrap_or_default();
+    good.min(Duration::from_secs(DAY))
 }
 
 /// `ask` about each item, a few at the same time; the answers in the
@@ -519,6 +727,25 @@ mod tests {
         assert!(fresh(Activity::Active, 29) && !fresh(Activity::Active, 31));
         assert!(fresh(Activity::Inactive, 0) && !fresh(Activity::Inactive, 2));
         assert!(fresh(Activity::Dormant, 6) && !fresh(Activity::Dormant, 8));
+    }
+
+    #[test]
+    fn an_answer_counts_as_long_as_the_server_says() {
+        let good = |headers: &[(&'static str, &str)]| {
+            let headers = headers.iter().map(|(name, value)| {
+                let name = reqwest::header::HeaderName::from_static(name);
+                (name, value.parse().unwrap())
+            });
+            good_for(&headers.collect()).as_secs()
+        };
+        let date = ("date", "Fri, 18 Dec 2026 10:00:00 GMT");
+        let expires = ("expires", "Fri, 18 Dec 2026 10:00:05 GMT");
+        assert_eq!(good(&[date, expires]), 5);
+        assert_eq!(good(&[date, expires, ("cache-control", "max-age=9")]), 5);
+        assert_eq!(good(&[("cache-control", "private, max-age=60")]), 60);
+        assert_eq!(good(&[("cache-control", "max-age=60"), ("age", "20")]), 40);
+        assert_eq!(good(&[("expires", "0"), date]), 0);
+        assert_eq!(good(&[]), 0);
     }
 
     #[test]
