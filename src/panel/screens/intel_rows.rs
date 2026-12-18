@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::{
     div, list, prelude::*, AnyElement, App, Context, Div, FocusHandle, FollowMode, Hsla,
@@ -22,6 +23,10 @@ use crate::panel::theme::{color, size, tokens};
 use crate::panel::tokens::Tokens;
 use crate::panel_bridge::{self, UiRequest};
 
+/// How long rows wait after the pointer moved over them, and at most if
+/// it keeps moving.
+const STILL: Duration = Duration::from_secs(2);
+const LONGEST: Duration = Duration::from_secs(8);
 /// A row of [`Rows`].
 pub trait Row: 'static {
     /// Tells it from the others, whatever it says now.
@@ -395,6 +400,23 @@ pub fn field(field: impl IntoElement) -> Div {
     div().flex_1().min_w(size::FIELD_MIN).child(field)
 }
 
+/// Whether the rows wait for the pointer to rest.
+#[derive(Default)]
+pub struct Pointer {
+    pub moved: Option<Instant>,
+    /// How far down the window it is, over the list.
+    pub at: Option<Pixels>,
+    /// Since when there's something new to show.
+    pub waiting: Option<Instant>,
+}
+
+impl Pointer {
+    pub fn holds(&self, now: Instant) -> bool {
+        let within = |since: Option<Instant>, long| since.is_some_and(|s| now - s < long);
+        within(self.moved, STILL) && (self.waiting.is_none() || within(self.waiting, LONGEST))
+    }
+}
+
 /// The button of the toolbar that shows or hides the options.
 pub fn options_button(open: bool) -> Button {
     let label = if open { "Hide Options" } else { "Show Options" };
@@ -437,6 +459,21 @@ pub fn no_intel(shared: &Shared, cx: &App) -> Option<AnyElement> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_wait_for_the_pointer_to_rest() {
+        let start = Instant::now();
+        let after = |secs| start + Duration::from_secs(secs);
+        let mut pointer = Pointer::default();
+        assert!(!pointer.holds(start));
+        pointer.moved = Some(start);
+        assert!(pointer.holds(after(1)) && !pointer.holds(after(2)));
+        // It keeps moving.
+        (pointer.moved, pointer.waiting) = (Some(after(7)), Some(start));
+        assert!(pointer.holds(after(7)));
+        pointer.moved = Some(after(8));
+        assert!(!pointer.holds(after(8)));
+    }
 
     #[test]
     fn says_what_changed() {
