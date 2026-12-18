@@ -26,8 +26,7 @@ pkgs.mkShell {
     libxkbcommon
     libGL
     wayland
-    # Only for the build of the region map (`--features map`), which
-    # probes them with pkg-config.
+    # Only for the build, where gpui probes them with pkg-config.
     fontconfig
     freetype
 
@@ -39,7 +38,7 @@ pkgs.mkShell {
     llvm
   ];
 
-  # Static linker hints for the Linux build path. egui-winit and the
+  # Static linker hints for the Linux build path. gpui and the
   # X11/Wayland deps load these at runtime; setting LD_LIBRARY_PATH so
   # plain `cargo run` works without patchelf during dev.
   LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (with pkgs; [

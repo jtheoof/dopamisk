@@ -2,8 +2,8 @@
 //! character's settings to the other characters, copy graphics between
 //! launcher settings profiles, map characters to their EVE accounts, and
 //! the backups made before each write. The file work is done by
-//! `crate::eve_settings`; a view (iced's `config_panel::sync_tab`) shows
-//! a `SyncTab` and sends it `SyncMsg`s.
+//! `crate::eve_settings`; the view (`panel::screens::sync`)
+//! shows a `SyncTab` and sends it `SyncMsg`s.
 //!
 //! Characters, accounts and profiles are three different things here: a
 //! character's own settings (`core_char_`) are per character, keybinds
@@ -12,8 +12,8 @@
 //! profile (a folder with its own copy of both, and its own graphics).
 //!
 //! Work that reads or writes many files (scans, plans, Apply, Undo,
-//! Restore) comes back from `update` as a `Job`. The caller runs it,
-//! inline or on another thread, and hands its `Done` to `finish`.
+//! Restore) comes back from `update` as a `Job`. The caller runs it
+//! off the UI thread and hands its `Done` to `finish`.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -164,7 +164,7 @@ impl Effect {
     }
 }
 
-/// File work to run off the UI thread (or inline).
+/// File work to run off the UI thread.
 pub struct Job {
     /// What it does, to show while it runs.
     pub label: &'static str,
@@ -1120,16 +1120,6 @@ fn step_detect(s: &mut SyncTab) {
         }
         other => other,
     };
-}
-
-/// Run a job and every job it leads to, here and now. For a UI that
-/// doesn't run them on another thread.
-pub fn run_inline(config: &Config, s: &mut SyncTab, mut effect: Effect) -> bool {
-    let saved = effect.saved;
-    while let Some(job) = effect.job.take() {
-        effect = finish(config, s, job.run());
-    }
-    saved
 }
 
 #[cfg(test)]

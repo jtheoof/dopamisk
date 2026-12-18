@@ -1,7 +1,7 @@
 //! The Sync screen: copy the main character's settings to the others,
 //! copy graphics between launcher profiles, back up and restore, and map
-//! characters to accounts. The state and logic are `crate::sync_model`'s,
-//! shared with the iced panel's Sync tab; this file is the gpui view.
+//! characters to accounts. The state and logic are `crate::sync_model`'s;
+//! this file is the view.
 //!
 //! [`Sync`] (the state) holds the model and runs its jobs (scans, plans,
 //! Apply, Undo, Restore) on gpui's background executor. It outlives the

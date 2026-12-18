@@ -35,8 +35,8 @@
             pkg-config
           ];
 
-          # fontconfig and freetype: only for the build of the region map
-          # (`--features map`), which probes them with pkg-config.
+          # fontconfig and freetype: only for the build, where gpui probes
+          # them with pkg-config.
           buildInputs = runtimeLibs ++ runtimeTools ++ [ pkgs.fontconfig pkgs.freetype ];
 
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;

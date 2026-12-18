@@ -3,11 +3,9 @@
 //! command (sent when Dopamisk is launched again while running).
 //!
 //! The panel installs the channel when it starts and drains it as a
-//! stream: the iced panel through a subscription, the gpui panel
-//! (`panel-gpui`) in a task on its main thread. Requests then run through
-//! the panel's normal update logic (e.g. a tray "toggle previews" is
-//! persisted exactly like the checkbox). Nothing here depends on either
-//! toolkit.
+//! stream, in a task on its main thread. Requests then run through the
+//! panel's normal update logic (e.g. a tray "toggle previews" is persisted
+//! exactly like the checkbox). Nothing here depends on the toolkit.
 
 use futures::channel::mpsc;
 use futures::stream::{self, BoxStream, StreamExt};
@@ -50,8 +48,8 @@ pub fn request(req: UiRequest) -> bool {
         .is_some_and(|tx| tx.unbounded_send(req).is_ok())
 }
 
-/// The panel's side of the channel (for iced, `Subscription::run`). The receiver
-/// can only be taken once; later calls get an empty stream.
+/// The panel's side of the channel. The receiver can only be taken once;
+/// later calls get an empty stream.
 pub fn requests() -> BoxStream<'static, UiRequest> {
     match RECEIVER.lock().unwrap().take() {
         Some(rx) => rx.boxed(),

@@ -1,8 +1,6 @@
 //! The Hotkeys screen: cycling through the EVE clients with the keyboard
 //! and the mouse, and the keys that toggle the previews and pause the
-//! threat watch. Ported from the iced panel's Hotkeys tab
-//! (`crate::config_panel`), following the screen pattern (see
-//! docs/gpui-panel.md).
+//! threat watch.
 //!
 //! Every value is a key code the daemon reads from config.toml (Linux
 //! evdev codes), with an optional modifier held with it. Nothing goes
@@ -107,7 +105,7 @@ impl Binding {
         matches!(self, Binding::TogglePreviews | Binding::ToggleThreats)
     }
 
-    /// Unbind the key and its modifier, as the iced panel's Clear does.
+    /// Unbind the key and its modifier.
     /// The cycle keys can't be unbound: nothing happens to them.
     fn clear(self, c: &mut Config) {
         match self {

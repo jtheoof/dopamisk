@@ -112,7 +112,7 @@ pub struct Status {
     /// Whether restacking EVE windows works here (not on GNOME Wayland).
     pub restack_supported: bool,
     /// Whether a daemon runs with this panel (`dopamisk start`), or this
-    /// is the window alone (`dopamisk panel-gpui`).
+    /// is the window alone (`dopamisk panel`).
     pub with_daemon: bool,
     /// The version check's answer, once it came.
     pub update: Option<UpdateStatus>,

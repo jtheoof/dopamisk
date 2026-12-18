@@ -1,6 +1,5 @@
-//! The config panel on gpui (`--features panel-gpui`), replacing the iced
-//! one (`crate::config_panel`): `dopamisk start` runs it on the main
-//! thread, next to the daemon's worker thread, and `dopamisk panel-gpui`
+//! The config panel, on gpui: `dopamisk start` runs it on the main
+//! thread, next to the daemon's worker thread, and `dopamisk panel`
 //! opens the window alone. Looks: docs/design.md. Pattern: this comment
 //! and docs/gpui-panel.md.
 //!
@@ -64,21 +63,15 @@
 //! See `screens/sync.rs` for a full example and docs/gpui-panel.md for a
 //! minimal one.
 
-#[cfg(feature = "panel-gpui")]
 mod app;
-#[cfg(feature = "panel-gpui")]
 mod chrome;
 mod eve_theme;
-#[cfg(feature = "panel-gpui")]
 mod kit;
 #[cfg(test)]
 mod literals;
-#[cfg(feature = "panel-gpui")]
 mod screens;
 mod store;
-#[cfg(feature = "panel-gpui")]
 mod theme;
 mod tokens;
 
-#[cfg(feature = "panel-gpui")]
 pub use app::{run, Mode};

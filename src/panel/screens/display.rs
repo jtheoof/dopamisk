@@ -1,12 +1,10 @@
 //! The Display screen: how Dopamisk shows the running clients (preview
 //! windows or the client list, on which monitor), the previews' options
 //! and size, opacity and frame rate, and keeping Dopamisk in the tray.
-//! Ported from the iced panel's Display tab (`crate::config_panel`).
 //!
 //! Each change goes to the running previews at once, through the shared
-//! `LiveSettings`, and to config.toml through the store, as the iced
-//! panel does. [`Display`] (the state) holds what the preview manager
-//! publishes (the monitors, the most frames per second) and looks for
+//! `LiveSettings`, and to config.toml through the store.
+//! [`Display`] (the state) holds what the preview manager publishes (the monitors, the most frames per second) and looks for
 //! changes to it while the screen is seen. [`DisplayView`] holds the
 //! sliders, their number inputs and the monitor dropdown.
 

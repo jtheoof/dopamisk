@@ -33,7 +33,7 @@ const SLOW: u32 = 10;
 pub enum Mode {
     /// `dopamisk start`: with the daemon, the tray icon and its settings.
     WithDaemon,
-    /// `dopamisk panel-gpui`: the window alone, for development. No tray
+    /// `dopamisk panel`: the window alone, for development. No tray
     /// (it would show on the desktop's real tray), and closing quits.
     Alone,
 }
