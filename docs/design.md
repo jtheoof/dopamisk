@@ -363,7 +363,9 @@ outline chevron. Open: a `surface-popup` list with 1 px
 `border-popup`, the current item on `selected-item`. Hover: `hover`
 fill. The list opens at once, with no fade or slide. Focus: the
 border in `border-primary`. Disabled: same frame,
-the value (or the placeholder) in `text-disabled`, no focus.
+the value (or the placeholder) in `text-disabled`, no focus. The
+placeholder turns from `text-secondary` to `text` under the pointer,
+to stay readable on `hover` and `pressed`.
 
 **Button.** 32 px high, 1 px `border-control`, `control-fill`, label in
 `text`, an optional icon left of the label. The bottom-right corner is cut
