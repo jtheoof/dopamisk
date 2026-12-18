@@ -24,6 +24,7 @@ mod local_scan;
 mod lock;
 mod log_tail;
 mod map;
+mod notifications;
 mod notify;
 mod panel;
 mod panel_bridge;

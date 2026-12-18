@@ -16,6 +16,7 @@ use crate::intel::chat_log::{Message, EVE_SYSTEM};
 use crate::intel::follow::Heard;
 use crate::intel::kills::Kill;
 use crate::intel::state::Found;
+use crate::notifications::{Notification, Origin};
 use std::collections::{HashSet, VecDeque};
 
 /// How old news may be, in seconds: the pilots of a message are looked up
@@ -34,15 +35,14 @@ const BURST: u32 = 5;
 const REFILL: i64 = 3;
 /// The same sound isn't played twice within so many seconds.
 const SOUND_GAP: i64 = 2;
-/// The longest text shown, in characters.
-const LONGEST: usize = 240;
 
 /// What to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Alert {
-    pub title: String,
-    /// Each on a line of its own, the last of them maybe from a stranger.
-    pub lines: Vec<String>,
+    /// What to say.
+    pub note: Notification,
+    /// Another alert told of it already: this one only adds to it.
+    pub repeats: bool,
     pub popup: bool,
     pub desktop: bool,
     pub sound: Option<Sound>,
@@ -200,7 +200,12 @@ impl Engine {
         found.retain(|f| !matches!(f, Found::Pilot { name, .. } if self.mine.names.contains(name)));
         let systems = places(heard);
         let said = format!("{}: {text}", report.author);
-        let alert = self.intel(&found, &systems, None, said.clone(), now)?;
+        let note = Notification {
+            author: Some(report.author.clone()),
+            channel: Some(report.channel.clone()),
+            ..Notification::new(report.time, Origin::Intel, text)
+        };
+        let alert = self.intel(&found, &systems, note, now)?;
         self.once(report.time, &said, alert)
     }
 
@@ -223,6 +228,7 @@ impl Engine {
         let old = |(at, ..): &mut (i64, String, Alert)| time - *at > FRESH;
         while self.told.pop_front_if(old).is_some() {}
         for (_, _, told) in (self.told.iter()).filter(|(t, s, _)| *t == time && *s == said) {
+            alert.repeats = true;
             // Either kind of notification says it.
             if told.popup || told.desktop {
                 (alert.popup, alert.desktop) = (false, false);
@@ -261,18 +267,22 @@ impl Engine {
             Some(victim) => format!("{lost} of {} destroyed", victim.name),
             None => format!("{lost} destroyed"),
         };
-        self.intel(&found, &[kill.system], Some(kill.time), said, now)
+        let note = Notification {
+            kill: Some(kill.id),
+            ..Notification::new(kill.time, Origin::Kill, said)
+        };
+        self.intel(&found, &[kill.system], note, now)
     }
 
-    /// `killed`: when, for a kill.
+    /// `note` says what's known before it's known where that is.
     fn intel(
         &mut self,
         found: &[Found],
         systems: &[usize],
-        killed: Option<i64>,
-        said: String,
+        mut note: Notification,
         now: i64,
     ) -> Option<Alert> {
+        let killed = note.kill.map(|_| note.time);
         if found.is_empty() || systems.is_empty() || !self.has_room(now) {
             return None;
         }
@@ -321,13 +331,12 @@ impl Engine {
             });
         }
         let first = hits.first()?;
-        let system = &eve_data::universe().systems[first.system].name;
-        let title = format!("{} in {system}", first.title);
-        let mut lines = Vec::new();
-        lines.extend(first.from.clone());
-        lines.push(said);
+        let system = &eve_data::universe().systems[first.system];
+        note.title = format!("{} in {}", first.title, system.name);
+        note.place.clone_from(&first.from);
+        note.system = Some(system.id);
         let rules: Vec<&Rule> = hits.iter().map(|h| &h.rule).collect();
-        self.alert(&rules, title, lines, now)
+        self.alert(&rules, note, now)
     }
 
     /// Something was said in any channel.
@@ -349,9 +358,14 @@ impl Engine {
                 system: None,
             });
         }
-        let title = format!("{} in {}", message.author, message.channel);
+        let note = Notification {
+            title: format!("{} in {}", message.author, message.channel),
+            author: Some(message.author.clone()),
+            channel: Some(message.channel.clone()),
+            ..Notification::new(message.time, Origin::Chat, message.text.clone())
+        };
         let rules: Vec<&Rule> = rules.iter().collect();
-        let alert = self.alert(&rules, title, vec![message.text.clone()], now)?;
+        let alert = self.alert(&rules, note, now)?;
         let said = format!("{}: {}", message.author, message.text);
         self.once(message.time, &said, alert)
     }
@@ -382,8 +396,12 @@ impl Engine {
             });
         }
         let (title, line) = happened.event.words(character);
+        let note = Notification {
+            title,
+            ..Notification::new(happened.time, Origin::Game, line)
+        };
         let rules: Vec<&Rule> = rules.iter().collect();
-        self.alert(&rules, title, vec![line], now)
+        self.alert(&rules, note, now)
     }
 
     /// A character fights: the rules that wait for the end of it.
@@ -434,9 +452,12 @@ impl Engine {
                 continue;
             }
             let rules: Vec<&Rule> = over.iter().filter(same).map(|f| &f.rule).collect();
-            let title = format!("{} is out of combat", fight.character);
-            let line = format!("Last with {}", fight.opponent);
-            alerts.extend(self.alert(&rules, title, vec![line], now));
+            let last = format!("Last with {}", fight.opponent);
+            let note = Notification {
+                title: format!("{} is out of combat", fight.character),
+                ..Notification::new(now, Origin::Game, last)
+            };
+            alerts.extend(self.alert(&rules, note, now));
         }
         alerts
     }
@@ -469,16 +490,13 @@ impl Engine {
 
     /// One alert that does what all of `rules` say, with the first's
     /// sound.
-    fn alert(
-        &mut self,
-        rules: &[&Rule],
-        title: String,
-        lines: Vec<String>,
-        now: i64,
-    ) -> Option<Alert> {
+    fn alert(&mut self, rules: &[&Rule], mut note: Notification, now: i64) -> Option<Alert> {
+        note.because = rules.iter().map(|r| r.when.sentence()).collect();
+        // Rules that differ in what they do say the same.
+        note.because.dedup();
         let mut alert = Alert {
-            title: shortened(&title),
-            lines: lines.iter().map(|l| shortened(l)).collect(),
+            note: note.tidied(),
+            repeats: false,
             popup: rules.iter().any(|r| r.popup),
             desktop: rules.iter().any(|r| r.desktop),
             sound: rules.iter().find_map(|r| r.sound.clone()),
@@ -533,25 +551,6 @@ struct Hit {
     jumps: u32,
     /// "2 jumps from Ana Prime".
     from: Option<String>,
-}
-
-/// On one line, not too long, without characters that don't show.
-fn shortened(text: &str) -> String {
-    let shows = |c: char| {
-        // Those that turn the text around, or take no room.
-        let hidden = matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
-        !c.is_control() && !hidden
-    };
-    let clean: String = text
-        .chars()
-        .filter(|&c| c.is_whitespace() || shows(c))
-        .collect();
-    let words: Vec<&str> = clean.split_whitespace().collect();
-    let clean = words.join(" ");
-    match clean.char_indices().nth(LONGEST) {
-        Some((end, _)) => format!("{}…", clean[..end].trim_end()),
-        None => clean,
-    }
 }
 
 impl Intel {
@@ -879,7 +878,7 @@ mod tests {
         }
 
         fn title(&mut self, time: i64, author: &str, text: &str) -> Option<String> {
-            self.say(time, author, text).map(|a| a.title)
+            self.say(time, author, text).map(|a| a.note.title)
         }
     }
 
@@ -897,8 +896,15 @@ mod tests {
     fn near_a_system() {
         let mut game = intel(near(system("N2IS-B"), 0, 2));
         let alert = game.say(1001, "Scout", "N2IS-B  Ana").unwrap();
-        assert_eq!(alert.title, "Hostile in N2IS-B");
-        assert_eq!(alert.lines, ["Scout: N2IS-B Ana"]);
+        assert_eq!(alert.note.title, "Hostile in N2IS-B");
+        assert_eq!(alert.note.lines(), ["Scout: N2IS-B Ana"]);
+        assert_eq!(alert.note.channel.as_deref(), Some("intel"));
+        assert_eq!(
+            alert.note.because,
+            ["When any pilot is reported within 2 jumps of N2IS-B"]
+        );
+        let there = &universe().systems[at("N2IS-B")];
+        assert_eq!((alert.note.system, alert.note.time), (Some(there.id), 1001));
         assert!(alert.popup && !alert.desktop);
         assert_eq!(alert.sound, Some(Sound::BuiltIn(BuiltIn::Chime)));
         for (from, to, jumps, alerts) in [
@@ -928,12 +934,12 @@ mod tests {
         assert_eq!(any.say(1001, "Scout", "N2IS-B  Ana"), None, "nobody's in");
         place(&mut any);
         let alert = any.say(1002, "Scout", "N2IS-B  Bob").unwrap();
-        assert_eq!(alert.lines[0], "In Max's system", "the nearest");
+        assert_eq!(alert.note.lines()[0], "In Max's system", "the nearest");
         // At least 1 jump: of the other one, then.
         let mut any = intel(near(Near::AnyCharacter, 1, 5));
         place(&mut any);
         let alert = any.say(1001, "Scout", "N2IS-B  Ana").unwrap();
-        assert_eq!(alert.lines[0], "4 jumps from Mia");
+        assert_eq!(alert.note.lines()[0], "4 jumps from Mia");
 
         let mut mia = intel(near(Near::Character("mia".into()), 0, 3));
         place(&mut mia);
@@ -986,12 +992,12 @@ mod tests {
 
         // Nothing known: as any rule.
         let alert = any.say(1002, "Scout", "N2IS-B  Bob").unwrap();
-        assert_eq!(alert.lines[0], "In Max's system");
+        assert_eq!(alert.note.lines()[0], "In Max's system");
         let line = |docked: &[&str], near: Near| {
             let mut game = undocked(near, 5);
             game.engine.docked = names(docked);
             let alert = game.say(1001, "Scout", "N2IS-B  Ana");
-            alert.map(|a| a.lines[0].clone())
+            alert.map(|a| a.note.lines()[0].clone())
         };
         let from_mia = Some("4 jumps from Mia".to_string());
         assert_eq!(line(&["Max"], Near::AnyCharacter), from_mia);
@@ -1179,8 +1185,9 @@ mod tests {
         let mut game = new();
         let dead = kill(7, 1001, &[("Ana", 5), ("Bob", 5)]);
         let alert = game.engine.killed(&dead, 1100).unwrap();
-        assert_eq!(alert.title, "2 hostiles in N2IS-B");
-        assert_eq!(alert.lines, ["Loki of Cyd destroyed"]);
+        assert_eq!(alert.note.title, "2 hostiles in N2IS-B");
+        assert_eq!(alert.note.lines(), ["Loki of Cyd destroyed"]);
+        assert_eq!((alert.note.kill, alert.note.time), (Some(7), 1001));
         // Read again, or too late.
         assert_eq!(game.engine.killed(&dead, 1200), None);
         assert_eq!(new().engine.killed(&dead, 1001 + FRESH_KILL + 1), None);
@@ -1231,8 +1238,8 @@ mod tests {
             let alert = game.engine.said(&ping, 1001);
             assert_eq!(alert.is_some(), alerts, "{when:?}");
             if let Some(alert) = alert {
-                assert_eq!(alert.title, "Ana in Corp");
-                assert_eq!(alert.lines, ["Form UP <b>now</b>"]);
+                assert_eq!(alert.note.title, "Ana in Corp");
+                assert_eq!(alert.note.lines(), ["Form UP <b>now</b>"]);
             }
         }
         // What I say, and what the game does, only when chosen.
@@ -1261,6 +1268,7 @@ mod tests {
         let alert = game.say(1001, "Scout", "N2IS-B  Ana").unwrap();
         assert!(!alert.popup, "it was shown");
         assert!(alert.sound.is_some(), "but not heard");
+        assert!(alert.repeats);
     }
 
     #[test]
@@ -1328,7 +1336,7 @@ mod tests {
             let mut game = game(vec![rule(When::Game(rule_is))]);
             let happened = happened("Mia", event.clone(), 1001);
             let alert = game.engine.happened(&happened, 1001);
-            assert_eq!(alert.map(|a| a.title).as_deref(), title, "{event:?}");
+            assert_eq!(alert.map(|a| a.note.title).as_deref(), title, "{event:?}");
         }
 
         // A hit every few seconds is one alert, but each character's own.
@@ -1363,8 +1371,8 @@ mod tests {
         assert!(game.engine.tick(1012).is_empty());
         let alerts = game.engine.tick(1019);
         assert_eq!(alerts.len(), 1);
-        assert_eq!(alerts[0].title, "Mia is out of combat");
-        assert_eq!(alerts[0].lines, ["Last with Guristas Arrogator"]);
+        assert_eq!(alerts[0].note.title, "Mia is out of combat");
+        assert_eq!(alerts[0].note.lines(), ["Last with Guristas Arrogator"]);
         assert!(!game.engine.is_waiting());
         assert!(game.engine.tick(1030).is_empty());
     }
@@ -1387,14 +1395,5 @@ mod tests {
         assert_eq!(sounds, 1, "the same one at the same time");
         assert_eq!((0..9).filter_map(|i| say(i, 1001 + REFILL)).count(), 1);
         assert!(say(0, 1100).is_some());
-    }
-
-    #[test]
-    fn strangers_text_is_tidied() {
-        assert_eq!(shortened(" a\nb\t c\u{202e}d\0 "), "a b cd");
-        let long = shortened(&"é".repeat(LONGEST + 5));
-        assert_eq!(long.chars().count(), LONGEST + 1);
-        assert!(long.ends_with('…'));
-        assert_eq!(shortened("<b>&amp;"), "<b>&amp;");
     }
 }

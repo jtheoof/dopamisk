@@ -33,6 +33,7 @@ use crate::alerts::watch::{self, Wanted};
 use crate::eve_api::{Affiliation, Api};
 use crate::eve_login::Logins;
 use crate::intel::positions::now;
+use crate::notifications::{Notification, Origin};
 use crate::panel::intel::{Intel, News};
 use crate::panel::kit::icons;
 pub use view::AlertsView;
@@ -397,8 +398,11 @@ impl Alerts {
     /// Do what `rule` does, as if it had happened.
     fn try_rule(&mut self, rule: &Rule, cx: &mut Context<Self>) {
         let alert = Alert {
-            title: "Alerts look like this".into(),
-            lines: vec![rule.when.sentence()],
+            note: Notification {
+                title: "Alerts look like this".into(),
+                ..Notification::new(now(), Origin::Game, rule.when.sentence())
+            },
+            repeats: false,
             popup: rule.popup,
             desktop: rule.desktop,
             sound: None,
@@ -484,8 +488,11 @@ impl Alerts {
     /// One to see where they are.
     fn show_sample(&mut self, cx: &mut Context<Self>) {
         let alert = Alert {
-            title: "Alerts show here".into(),
-            lines: vec!["Click one to dismiss it.".into()],
+            note: Notification {
+                title: "Alerts show here".into(),
+                ..Notification::new(now(), Origin::Game, "Click one to dismiss it.")
+            },
+            repeats: false,
             popup: true,
             desktop: false,
             sound: None,
