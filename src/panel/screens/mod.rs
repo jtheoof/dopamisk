@@ -6,6 +6,8 @@ mod characters;
 mod display;
 mod hotkeys;
 mod intel;
+#[cfg(feature = "map")]
+mod map;
 mod reports;
 mod sync;
 mod threats;
@@ -37,7 +39,11 @@ pub fn all(shared: &Shared, cx: &mut App) -> Vec<Box<dyn AnyScreen>> {
 /// The features with windows of their own, in the order of the sidebar,
 /// below the screens.
 pub fn windows(shared: &Shared, cx: &mut App) -> Vec<Box<dyn AnyScreen>> {
-    vec![new::<reports::Reports>(shared, cx)]
+    vec![
+        new::<reports::Reports>(shared, cx),
+        #[cfg(feature = "map")]
+        new::<map::Map>(shared, cx),
+    ]
 }
 
 /// A screen of the panel, or a feature in its own window: its state, which lives as long as the app,

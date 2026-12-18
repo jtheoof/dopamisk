@@ -1,0 +1,809 @@
+//! Draws a chart. All of New Eden, 5,485 systems and 6,991 gates, is
+//! drawn again for each step of a drag, so it's made of what gpui draws
+//! fastest: a gate is one stretched and turned sprite, not a path, the
+//! systems are plain quads, and each kind goes in a layer of its own,
+//! which spares gpui working out what covers what. Names come out as
+//! there's room for them, and are shaped once.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use gpui::{
+    fill, point, px, App, Bounds, ContentMask, Hsla, Pixels, Point, ShapedLine, SharedString,
+    TextAlign, TextRun, TransformationMatrix, Window,
+};
+
+use super::Lens;
+use crate::eve_data::universe::Universe;
+use crate::map::chart::{Camera, Chart, Crosses, Kind};
+use crate::map::colors::{self, security_color, Painted};
+use crate::map::intel::{ago, Age, Intel, Layer};
+use crate::panel::theme::{color, size, text};
+use crate::panel::tokens::{Rgb, Tokens};
+
+/// How far apart neighbours have to be, in pixels, for the names that
+/// have room; for what their colours stand for under them; and for
+/// dashes and air around systems.
+const NAMES: f32 = 40.0;
+const NOTES: f32 = 75.0;
+const CLOSE: f32 = 45.0;
+/// A system's radius: this much of that distance, between these.
+const RADIUS: f32 = 0.1;
+const RADII: (f32, f32) = (1.5, 6.0);
+/// Gates stop this short of a system, where there's room.
+const GATE_GAP: f32 = 4.0;
+const GATE_WIDTH: f32 = 1.5;
+/// How strong gates are: in a region, and from one to another, which
+/// cross all of New Eden.
+const GATE: f32 = 0.8;
+const FAR_GATE: f32 = 0.35;
+/// The dashes of a gate out of a constellation, and out of the region.
+const DASH: (f32, f32) = (5.0, 3.0);
+const STUB_DASH: (f32, f32) = (9.0, 4.0);
+const STUB: f32 = 70.0;
+/// A ring goes this far around a system, and is at least this big.
+const RING: f32 = 4.0;
+const SMALLEST_RING: f32 = 6.0;
+/// A line of text, as much taller than its letters.
+const LEADING: f32 = 1.2;
+/// The most lines new intel shows by itself.
+const INTEL_LINES: usize = 3;
+
+/// A line from edge to edge of its square.
+const LINE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 3.25h8v1.5H0z"/></svg>"#;
+const LINE_WIDTH: f32 = 1.5;
+
+type XY = (f32, f32);
+/// From a corner to the other.
+pub type Area = (XY, XY);
+
+/// What a frame shows.
+pub struct Scene {
+    pub data: &'static Universe,
+    pub chart: Rc<Chart>,
+    pub painted: Rc<Painted>,
+    pub notes: Box<dyn Fn(usize) -> Option<String>>,
+    pub intel: Rc<Layer>,
+    pub now: i64,
+    /// Each character and their system.
+    pub positions: Rc<Vec<(String, usize)>>,
+    /// The one followed, named first.
+    pub main: Option<String>,
+    /// Nodes of the chart.
+    pub hovered: Option<usize>,
+    pub picked: Option<usize>,
+    /// The region whose name the pointer is over.
+    pub hovered_region: Option<u32>,
+    /// What's held down.
+    pub pressed: Option<Hit>,
+    pub tokens: Tokens,
+    pub font: SharedString,
+}
+
+/// Lines of text already shaped: names stay the same from frame to frame.
+#[derive(Default)]
+pub struct Shaped {
+    lines: HashMap<(SharedString, u32, u32), ShapedLine>,
+    /// By system: its name, its security.
+    names: HashMap<usize, (ShapedLine, ShapedLine)>,
+    font: SharedString,
+}
+
+impl Shaped {
+    fn shape(&mut self, text: SharedString, at: Pixels, ink: Rgb, window: &Window) -> ShapedLine {
+        let key = (text.clone(), f32::from(at).to_bits(), ink.0);
+        let font = &self.font;
+        let shape = || shape(text, font, at, ink, window);
+        self.lines.entry(key).or_insert_with(shape).clone()
+    }
+}
+
+fn shape(
+    text: SharedString,
+    font: &SharedString,
+    at: Pixels,
+    ink: Rgb,
+    window: &Window,
+) -> ShapedLine {
+    let run = TextRun {
+        len: text.len(),
+        font: gpui::font(font.clone()),
+        color: color(ink),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window.text_system().shape_line(text, at, &[run], None)
+}
+
+/// Text by a system: its lines, each of one or more pieces.
+struct Label {
+    at: XY,
+    lines: Vec<Vec<ShapedLine>>,
+    size: XY,
+    /// The region it opens.
+    region: Option<u32>,
+    /// Over the others: new intel, and what's under the pointer.
+    on_top: bool,
+    /// There even without room.
+    always: bool,
+}
+
+const PIECE_GAP: f32 = 5.0;
+
+/// What's taken on screen, in squares so that only what's near is
+/// compared.
+#[derive(Default)]
+struct Taken(HashMap<(i32, i32), Vec<Area>>);
+
+impl Taken {
+    const SQUARE: f32 = 64.0;
+
+    fn squares((a, b): Area) -> impl Iterator<Item = (i32, i32)> {
+        let at = |v: f32| (v / Self::SQUARE).floor() as i32;
+        (at(a.0)..=at(b.0)).flat_map(move |x| (at(a.1)..=at(b.1)).map(move |y| (x, y)))
+    }
+
+    fn add(&mut self, area: Area) {
+        for square in Self::squares(area) {
+            self.0.entry(square).or_default().push(area);
+        }
+    }
+
+    fn is_free(&self, area: Area) -> bool {
+        let (a, b) = area;
+        let clear = |(c, d): &Area| a.0 >= d.0 || b.0 <= c.0 || a.1 >= d.1 || b.1 <= c.1;
+        Self::squares(area).all(|s| self.0.get(&s).is_none_or(|there| there.iter().all(clear)))
+    }
+}
+
+impl Label {
+    fn new(at: XY, lines: Vec<Vec<ShapedLine>>, on_top: bool) -> Self {
+        let width = |line: &Vec<ShapedLine>| {
+            let pieces: f32 = line.iter().map(|p| f32::from(p.width)).sum();
+            pieces + PIECE_GAP * line.len().saturating_sub(1) as f32
+        };
+        let size = (
+            lines.iter().map(width).fold(0.0, f32::max),
+            lines.len() as f32 * line_height(),
+        );
+        Label {
+            at,
+            lines,
+            size,
+            region: None,
+            on_top,
+            always: false,
+        }
+    }
+
+    fn area(&self) -> Area {
+        (self.at, (self.at.0 + self.size.0, self.at.1 + self.size.1))
+    }
+
+    /// Put it by a system of radius `r`, right of it or else left, under
+    /// or over it, where nothing is yet; false if there's no room.
+    fn place(&mut self, (x, y): XY, r: f32, taken: &mut Taken) -> bool {
+        let aside = r + RING + 3.0;
+        let (w, h) = self.size;
+        let spots = [
+            (x + aside, y + 2.0),
+            (x + aside, y - h - 2.0),
+            (x - aside - w, y + 2.0),
+            (x - aside - w, y - h - 2.0),
+            (x - w / 2.0, y + aside),
+            (x - w / 2.0, y - aside - h),
+        ];
+        for at in spots {
+            self.at = at;
+            if taken.is_free(self.area()) {
+                taken.add(self.area());
+                return true;
+            }
+        }
+        self.at = spots[0];
+        if self.always {
+            taken.add(self.area());
+        }
+        self.always
+    }
+
+    /// What's behind it is dimmed, not hidden: gates go on under names.
+    fn paint_plate(&self, background: Hsla, window: &mut Window) {
+        let pad = PIECE_GAP / 2.0;
+        let plate = Bounds::from_corners(
+            pt((self.at.0 - pad, self.at.1)),
+            pt((self.at.0 + self.size.0 + pad, self.at.1 + self.size.1)),
+        );
+        window.paint_quad(fill(plate, background));
+    }
+
+    fn paint_text(&self, window: &mut Window, cx: &mut App) {
+        for (i, line) in self.lines.iter().enumerate() {
+            let mut x = self.at.0;
+            let y = self.at.1 + i as f32 * line_height();
+            for piece in line {
+                let _ = piece.paint(
+                    pt((x, y)),
+                    px(line_height()),
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
+                x += f32::from(piece.width) + PIECE_GAP;
+            }
+        }
+    }
+}
+
+fn line_height() -> f32 {
+    f32::from(text::DETAIL) * LEADING
+}
+
+fn pt((x, y): XY) -> Point<Pixels> {
+    point(px(x), px(y))
+}
+
+fn around((x, y): XY, r: f32) -> Bounds<Pixels> {
+    Bounds::from_corners(pt((x - r, y - r)), pt((x + r, y + r)))
+}
+
+fn disc(at: XY, r: f32, ink: Hsla, window: &mut Window) {
+    window.paint_quad(fill(around(at, r), ink).corner_radii(px(r)));
+}
+
+fn ring(at: XY, r: f32, width: f32, ink: Hsla, window: &mut Window) {
+    let ring = fill(around(at, r), gpui::transparent_black())
+        .corner_radii(px(r))
+        .border_widths(px(width))
+        .border_color(ink);
+    window.paint_quad(ring);
+}
+
+/// A straight line as one sprite: the picture of a line, stretched along
+/// and turned.
+fn line((ax, ay): XY, (bx, by): XY, width: f32, ink: Hsla, window: &mut Window, cx: &App) {
+    let (dx, dy) = (bx - ax, by - ay);
+    let len = dx.hypot(dy);
+    if len < 0.5 {
+        return;
+    }
+    let scale = window.scale_factor();
+    let side = size::S8;
+    // In device pixels: the sprite is a square at the origin, and turns
+    // about its middle.
+    let square = (f32::from(side) * scale).round();
+    let half = square / 2.0;
+    let (ux, uy) = (dx / len, dy / len);
+    let along = len * scale / square;
+    let across = width / LINE_WIDTH;
+    let turn = [[ux * along, -uy * across], [uy * along, ux * across]];
+    let middle = ((ax + dx / 2.0) * scale, (ay + dy / 2.0) * scale);
+    let transformation = TransformationMatrix {
+        rotation_scale: turn,
+        translation: [
+            middle.0 - (turn[0][0] + turn[0][1]) * half,
+            middle.1 - (turn[1][0] + turn[1][1]) * half,
+        ],
+    };
+    let bounds = Bounds::new(Point::default(), gpui::size(side, side));
+    let _ = window.paint_svg(
+        bounds,
+        "dopamisk/map-line".into(),
+        Some(LINE_SVG),
+        transformation,
+        ink,
+        cx,
+    );
+}
+
+fn dashed(a: XY, b: XY, (on, off): (f32, f32), ink: Hsla, window: &mut Window, cx: &App) {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len = dx.hypot(dy);
+    let at = |d: f32| (a.0 + dx * d / len, a.1 + dy * d / len);
+    let mut from = 0.0;
+    while from < len {
+        line(
+            at(from),
+            at((from + on).min(len)),
+            GATE_WIDTH,
+            ink,
+            window,
+            cx,
+        );
+        from += on + off;
+    }
+}
+
+/// The segment with `gap` cut off each end; whole if little would be left.
+fn shorten(a: XY, b: XY, gap: f32) -> (XY, XY) {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len = dx.hypot(dy);
+    if len <= 4.0 * gap {
+        return (a, b);
+    }
+    let (x, y) = (dx / len * gap, dy / len * gap);
+    ((a.0 + x, a.1 + y), (b.0 - x, b.1 - y))
+}
+
+/// Whether the segment comes near the box, for leaving out what isn't
+/// seen: by its bounds, which is close enough.
+fn touches(a: XY, b: XY, w: &Bounds<Pixels>) -> bool {
+    let (left, top) = (f32::from(w.origin.x), f32::from(w.origin.y));
+    let (right, bottom) = (f32::from(w.right()), f32::from(w.bottom()));
+    a.0.max(b.0) >= left && a.0.min(b.0) <= right && a.1.max(b.1) >= top && a.1.min(b.1) <= bottom
+}
+
+/// A system's radius at this zoom.
+pub fn radius(gap: f32) -> f32 {
+    (gap * RADIUS).clamp(RADII.0, RADII.1)
+}
+
+/// Where a stub ends, on screen.
+fn stub_end((x, y): XY, dir: XY) -> XY {
+    (x + dir.0 * STUB, y + dir.1 * STUB)
+}
+
+/// What's at a pixel of the map's window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hit {
+    /// A node of the chart.
+    Node(usize),
+    /// A region, by its name on New Eden or the end of a gate to it.
+    Region(u32),
+}
+
+/// How near a system the pointer has to be.
+const REACH: f32 = 12.0;
+
+impl Lens {
+    pub fn hit(&self, at: Point<Pixels>, chart: &Chart) -> Option<Hit> {
+        let at = (f32::from(at.x), f32::from(at.y));
+        let over = |((a, b), (c, d)): &Area| at.0 >= *a && at.0 <= *c && at.1 >= *b && at.1 <= *d;
+        // Before the systems: from afar the names are over many.
+        if let Some((region, _)) = self.regions.iter().find(|(_, area)| over(area)) {
+            return Some(Hit::Region(*region));
+        }
+        let camera = self.camera(chart);
+        let at = (at.0 - self.origin.0, at.1 - self.origin.1);
+        let at = camera.to_chart(at, self.size.0, self.size.1);
+        chart.nearest(at, REACH / camera.scale).map(Hit::Node)
+    }
+}
+
+impl Scene {
+    pub fn paint(
+        &self,
+        lens: &RefCell<Lens>,
+        shaped: &RefCell<Shaped>,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let origin = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+        let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        let camera = {
+            let mut lens = lens.borrow_mut();
+            (lens.origin, lens.size) = (origin, (w, h));
+            let look = lens.look.take().and_then(|s| self.chart.node(s));
+            if let Some(node) = look {
+                let close = lens
+                    .camera(&self.chart)
+                    .close_to(self.chart.nodes[node].at, &self.chart);
+                lens.cameras.insert(self.chart.kind, close);
+            }
+            lens.camera(&self.chart)
+        };
+        let mut shaped = shaped.borrow_mut();
+        if shaped.font != self.font {
+            *shaped = Shaped {
+                font: self.font.clone(),
+                ..Default::default()
+            };
+        }
+        let mask = ContentMask { bounds };
+        let regions = window.with_content_mask(Some(mask), |window| {
+            window.paint_quad(fill(bounds, color(self.tokens.map_background)));
+            self.paint_chart(camera, origin, bounds, &mut shaped, window, cx)
+        });
+        lens.borrow_mut().regions = regions;
+    }
+
+    fn system_color(&self, system: usize) -> Hsla {
+        match self.painted.systems.get(system).copied().flatten() {
+            Some(c) => color(Rgb(c)),
+            // Nothing to say: there, but quiet.
+            None => color(self.tokens.map_system).opacity(0.6),
+        }
+    }
+
+    /// Where the names that open a region went.
+    fn paint_chart(
+        &self,
+        camera: Camera,
+        origin: XY,
+        bounds: Bounds<Pixels>,
+        shaped: &mut Shaped,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<(u32, Area)> {
+        let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        let chart = &*self.chart;
+        let t = &self.tokens;
+        let gap = camera.gap(chart);
+        let r = radius(gap);
+        let place = |at: XY| {
+            let (x, y) = camera.to_screen(at, w, h);
+            (origin.0 + x, origin.1 + y)
+        };
+        let places: Vec<XY> = chart.nodes.iter().map(|n| place(n.at)).collect();
+        // Names reach right of a system, and a little below.
+        let near = Bounds::from_corners(
+            bounds.origin - pt((180.0, 60.0)),
+            bounds.bottom_right() + pt((20.0, 20.0)),
+        );
+        let seen: Vec<usize> = (0..places.len())
+            .filter(|&n| near.contains(&pt(places[n])))
+            .collect();
+        let stubs: Vec<(XY, XY, usize)> = (chart.stubs.iter())
+            .map(|s| {
+                (
+                    places[s.inside],
+                    stub_end(places[s.inside], s.dir),
+                    s.outside,
+                )
+            })
+            .filter(|(a, b, _)| touches(*a, *b, &near))
+            .collect();
+
+        window.paint_layer(|window| {
+            let gate = color(t.map_gate);
+            // Where names are, gates leave the systems some air.
+            let air = if gap >= CLOSE { r + GATE_GAP } else { 0.0 };
+            for g in &chart.gates {
+                let (a, b) = (places[g.a], places[g.b]);
+                if !touches(a, b, &bounds) {
+                    continue;
+                }
+                let (a, b) = shorten(a, b, air);
+                let far = g.crosses == Crosses::Region && chart.kind == Kind::NewEden;
+                let ink = gate.opacity(if far { FAR_GATE } else { GATE });
+                // Dashes are many sprites: only where they can be told.
+                let dash = g.crosses != Crosses::Nothing && !far && gap >= CLOSE;
+                match dash {
+                    true => dashed(a, b, DASH, ink, window, cx),
+                    false => line(a, b, GATE_WIDTH, ink, window, cx),
+                }
+            }
+            for &(a, b, _) in &stubs {
+                let (a, b) = shorten(a, b, r + GATE_GAP);
+                dashed(a, b, STUB_DASH, gate.opacity(GATE), window, cx);
+            }
+        });
+
+        let regions: Vec<(u32, XY)> = (chart.regions.iter())
+            .map(|&(region, middle)| (region, place(middle)))
+            .filter(|(_, middle)| near.contains(&pt(*middle)))
+            .collect();
+        let labels = self.labels(&places, &seen, &stubs, &regions, gap, shaped, window);
+        let background = color(t.map_background);
+        let (over, under): (Vec<&Label>, Vec<&Label>) = labels.iter().partition(|l| l.on_top);
+        // Names of regions are over their systems, so is what dims those.
+        let names: Vec<&Label> = (under.iter().copied())
+            .filter(|l| l.region.is_some())
+            .collect();
+        window.paint_layer(|window| {
+            for label in under.iter().filter(|l| l.region.is_none()) {
+                label.paint_plate(background.opacity(0.7), window);
+            }
+        });
+        window.paint_layer(|window| {
+            for &n in &seen {
+                if let Some(intel) = self.intel.get(&chart.nodes[n].system) {
+                    self.paint_intel(intel, places[n], r, window);
+                }
+            }
+            for &n in &seen {
+                let (at, ink) = (places[n], self.system_color(chart.nodes[n].system));
+                // Too small to tell a square from a disc, at a fifth of
+                // the quads.
+                match r > 2.0 {
+                    true => disc(at, r, ink, window),
+                    false => window.paint_quad(fill(around(at, r), ink)),
+                }
+            }
+            for &(_, end, system) in &stubs {
+                disc(end, r * 0.7, self.system_color(system), window);
+            }
+            self.paint_rings(&places, &stubs, r, window);
+        });
+        window.paint_layer(|window| {
+            for label in names {
+                let plate = match (self.pressed, label.region == self.hovered_region) {
+                    (Some(Hit::Region(region)), _) if Some(region) == label.region => {
+                        color(t.pressed)
+                    }
+                    (_, true) => color(t.hover),
+                    _ => background.opacity(0.7),
+                };
+                label.paint_plate(plate, window);
+            }
+        });
+        window.paint_layer(|window| {
+            for label in &under {
+                label.paint_text(window, cx);
+            }
+        });
+        window.paint_layer(|window| {
+            for label in &over {
+                label.paint_plate(background.opacity(0.85), window);
+            }
+        });
+        window.paint_layer(|window| {
+            for label in &over {
+                label.paint_text(window, cx);
+            }
+        });
+        let opens = |l: &Label| Some((l.region?, l.area()));
+        labels.iter().filter_map(opens).collect()
+    }
+
+    /// A glow the colour of its age, so it's seen from afar.
+    fn paint_intel(&self, intel: &Intel, at: XY, r: f32, window: &mut Window) {
+        let ink = self.intel_color(intel);
+        let around = r.max(SMALLEST_RING / 2.0) + RING + 2.0;
+        disc(at, around, ink.opacity(0.35), window);
+        ring(at, around, 1.0, ink, window);
+    }
+
+    fn intel_color(&self, intel: &Intel) -> Hsla {
+        color(self.intel_ink(intel))
+    }
+
+    fn intel_ink(&self, intel: &Intel) -> Rgb {
+        match intel.clear {
+            true => self.tokens.positive,
+            false => Rgb(colors::age_color(intel.age(self.now))),
+        }
+    }
+
+    fn paint_rings(&self, places: &[XY], stubs: &[(XY, XY, usize)], r: f32, window: &mut Window) {
+        let t = &self.tokens;
+        let size = (r + RING).max(SMALLEST_RING);
+        let mut done = HashSet::new();
+        for &(_, system) in self.positions.iter() {
+            if !done.insert(system) {
+                continue;
+            }
+            let node = self.chart.node(system).map(|n| places[n]);
+            let stub = || stubs.iter().find(|s| s.2 == system).map(|s| s.1);
+            if let Some(at) = node.or_else(stub) {
+                ring(at, size, 2.0, color(t.primary), window);
+            }
+        }
+        if let Some(Hit::Node(node)) = self.pressed {
+            if let Some(at) = places.get(node) {
+                disc(*at, size + RING, color(t.pressed).opacity(0.6), window);
+            }
+        }
+        for (node, ink) in [
+            (self.hovered, t.text_secondary),
+            (self.picked, t.text_strong),
+        ] {
+            if let Some(at) = node.and_then(|n| places.get(n)) {
+                ring(*at, size + RING, 1.0, color(ink), window);
+            }
+        }
+    }
+
+    /// Who's in each system: the main, or the first, and how many more.
+    fn pilots(&self) -> HashMap<usize, SharedString> {
+        let mut there: HashMap<usize, Vec<&str>> = HashMap::new();
+        for (name, system) in self.positions.iter() {
+            let names = there.entry(*system).or_default();
+            match Some(name) == self.main.as_ref() {
+                true => names.insert(0, name),
+                false => names.push(name),
+            }
+        }
+        let said = |names: Vec<&str>| match names.len() {
+            1 => names[0].to_string(),
+            n => format!("{} +{}", names[0], n - 1),
+        };
+        there
+            .into_iter()
+            .map(|(s, names)| (s, said(names).into()))
+            .collect()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn labels(
+        &self,
+        places: &[XY],
+        seen: &[usize],
+        stubs: &[(XY, XY, usize)],
+        regions: &[(u32, XY)],
+        gap: f32,
+        shaped: &mut Shaped,
+        window: &Window,
+    ) -> Vec<Label> {
+        let t = &self.tokens;
+        let pilots = self.pilots();
+        let r = radius(gap);
+        let mut labels: Vec<(XY, Label)> = Vec::new();
+        for &n in seen {
+            let system = self.chart.nodes[n].system;
+            let intel = self.intel.get(&system);
+            let new = intel.filter(|i| i.age(self.now) == Age::New);
+            let shown = Some(n) == self.picked || Some(n) == self.hovered;
+            if gap < NAMES && new.is_none() && !shown {
+                continue;
+            }
+            let (name, security) = self.name(system, shaped, window);
+            let mut lines = vec![vec![name, security]];
+            let mut say = |text: SharedString, ink: Rgb, shaped: &mut Shaped| {
+                lines.push(vec![shaped.shape(text, text::DETAIL, ink, window)]);
+            };
+            if let Some(names) = pilots.get(&system).filter(|_| gap >= NAMES) {
+                say(names.clone(), t.primary, shaped);
+            }
+            if let Some(intel) = intel {
+                let ago = ago(self.now - intel.time);
+                // What there is in a word: how many, or the first thing
+                // said when nobody counted.
+                let (what, rest) = match (intel.clear, intel.count, &intel.lines[..]) {
+                    (true, ..) => ("Clear".to_string(), &[][..]),
+                    (_, 0, [first, rest @ ..]) => (first.clone(), rest),
+                    (_, 1, lines) => ("1 hostile".into(), lines),
+                    (_, n, lines) => (format!("{n} hostiles"), lines),
+                };
+                say(
+                    format!("{what}, {ago}").into(),
+                    self.intel_ink(intel),
+                    shaped,
+                );
+                if new.is_some() || shown {
+                    let more = rest.iter().filter(|line| **line != what);
+                    for line in more.take(INTEL_LINES) {
+                        say(line.clone().into(), t.text, shaped);
+                    }
+                }
+            }
+            if gap >= NOTES {
+                if let Some(note) = (self.notes)(system) {
+                    say(note.into(), t.text_secondary, shaped);
+                }
+            }
+            // Up close, what matters is never left out for a neighbour;
+            // from afar there may be fights everywhere.
+            let matters = intel.is_some() || pilots.contains_key(&system);
+            let always = shown || (matters && gap >= NAMES);
+            let mut label = Label::new(places[n], lines, new.is_some() || always);
+            label.always = always;
+            labels.push((places[n], label));
+        }
+        for &(_, end, system) in stubs {
+            let (name, security) = self.name(system, shaped, window);
+            let id = self.data.systems[system].region;
+            let region = self.data.region(id).map_or("", |r| r.name.as_str());
+            let region = region.to_string().into();
+            let region = shaped.shape(region, text::DETAIL, t.text_secondary, window);
+            let mut label = Label::new(end, vec![vec![name, security], vec![region]], false);
+            label.region = Some(id);
+            labels.push((end, label));
+        }
+        // Those that say the most choose first: what's on top, then who
+        // and what is there. The rest as they come, so that they stay
+        // put while the map moves.
+        labels.sort_by_key(|(_, l)| (!l.always, !l.on_top, std::cmp::Reverse(l.lines.len())));
+        let mut taken = Taken::default();
+        if gap >= NAMES {
+            let disc = |(x, y): XY, r: f32| ((x - r, y - r), (x + r, y + r));
+            for &n in seen {
+                let system = self.chart.nodes[n].system;
+                let ringed = pilots.contains_key(&system) || self.intel.contains_key(&system);
+                taken.add(disc(places[n], if ringed { r + RING } else { r }));
+            }
+            stubs
+                .iter()
+                .for_each(|(_, end, _)| taken.add(disc(*end, r)));
+        }
+        labels.retain_mut(|(at, label)| label.place(*at, r, &mut taken));
+        let mut labels: Vec<Label> = labels.into_iter().map(|(_, label)| label).collect();
+        // From afar, the regions instead of the systems.
+        for &(region, (x, y)) in regions.iter().filter(|_| gap < NAMES) {
+            let name = self.data.region(region).map_or("", |r| r.name.as_str());
+            let name = shaped.shape(name.to_string().into(), text::BODY, t.text_strong, window);
+            let mut label = Label::new((x, y), vec![vec![name]], false);
+            label.region = Some(region);
+            let (w, h) = label.size;
+            let free = [0.0, -h, h].into_iter().any(|aside| {
+                label.at = (x - w / 2.0, y - h / 2.0 + aside);
+                taken.is_free(label.area())
+            });
+            if free {
+                taken.add(label.area());
+                labels.push(label);
+            }
+        }
+        labels
+    }
+
+    fn name(
+        &self,
+        system: usize,
+        shaped: &mut Shaped,
+        window: &Window,
+    ) -> (ShapedLine, ShapedLine) {
+        if let Some(done) = shaped.names.get(&system) {
+            return done.clone();
+        }
+        let s = &self.data.systems[system];
+        let font = shaped.font.clone();
+        let shape = |said: String, ink| shape(said.into(), &font, text::DETAIL, ink, window);
+        let security = colors::rounded_security(s.security);
+        let done = (
+            shape(s.name.clone(), self.tokens.text),
+            shape(format!("{security:.1}"), Rgb(security_color(s.security))),
+        );
+        shaped.names.insert(system, done.clone());
+        done
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gates_leave_room_for_systems() {
+        assert_eq!(
+            shorten((0.0, 0.0), (100.0, 0.0), 10.0),
+            ((10.0, 0.0), (90.0, 0.0))
+        );
+        // Too short to cut.
+        assert_eq!(
+            shorten((0.0, 0.0), (30.0, 0.0), 10.0),
+            ((0.0, 0.0), (30.0, 0.0))
+        );
+    }
+
+    #[test]
+    fn names_go_where_there_is_room() {
+        let mut taken = Taken::default();
+        let mut label = |at: XY, always| {
+            let mut label = Label::new(at, vec![], false);
+            label.always = always;
+            label.size = (80.0, 15.0);
+            label.place(at, 5.0, &mut taken).then_some(label.at)
+        };
+        let first = label((100.0, 100.0), false).unwrap();
+        assert!(first.0 > 100.0 && first.1 > 100.0);
+        let mut places = vec![first];
+        while let Some(at) = label((100.0, 100.0), false) {
+            places.push(at);
+            assert!(places.len() < 9);
+        }
+        assert!((4..=6).contains(&places.len()));
+        assert!(places[1].1 < 100.0 && places[2].0 < 20.0);
+        // Over them all, if it has to.
+        assert_eq!(label((100.0, 100.0), true), Some(first));
+        assert!(label((400.0, 100.0), false).is_some());
+    }
+
+    #[test]
+    fn gates_across_the_window_are_seen() {
+        let window = Bounds::from_corners(pt((0.0, 0.0)), pt((100.0, 100.0)));
+        assert!(touches((-50.0, 50.0), (150.0, 50.0), &window));
+        assert!(!touches((-50.0, 50.0), (-10.0, 90.0), &window));
+    }
+
+    #[test]
+    fn systems_grow_with_the_zoom() {
+        assert_eq!(radius(5.0), RADII.0);
+        assert_eq!(radius(1000.0), RADII.1);
+        assert!(radius(30.0) > radius(20.0));
+    }
+}

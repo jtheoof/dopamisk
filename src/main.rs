@@ -266,9 +266,14 @@ fn start_command(wm: Arc<dyn WindowManager>, config: Config) -> Result<()> {
 /// launch has nothing left to do. A headless daemon, an older version, or
 /// one that doesn't answer in time means: start a panel here as before.
 fn reopen_running_panel() -> bool {
+    running_panel_takes("show".into())
+}
+
+/// Send `request` to the running Dopamisk; true if its panel took it.
+fn running_panel_takes(request: String) -> bool {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(ipc::request("show"));
+        let _ = tx.send(ipc::request(&request));
     });
     matches!(
         rx.recv_timeout(Duration::from_secs(2)),
@@ -515,8 +520,21 @@ fn main() -> Result<()> {
         #[cfg(feature = "map")]
         "map" => {
             // `dopamisk map The Forge` works unquoted too.
-            let region = args.get(2..).map(|words| words.join(" "));
-            map::run(&config, region.as_deref().filter(|r| !r.is_empty()))?;
+            let name = args.get(2..).map(|words| words.join(" "));
+            let at = match name.filter(|n| !n.is_empty()) {
+                Some(name) => match map::find(&name) {
+                    Some(id) => Some(id),
+                    None => anyhow::bail!("no region or system named {name:?}"),
+                },
+                None => None,
+            };
+            let request = at.map_or("map".into(), |id| format!("map:{id}"));
+            if !running_panel_takes(request) {
+                // Nobody to ask: the map alone, until it's closed.
+                let live = LiveSettings::from_config(&config);
+                let at = panel_bridge::UiRequest::ShowOnMap(at);
+                panel::run(config, live, panel::Mode::Window(at))?;
+            }
         }
 
         // Development: the panel's window alone, with no daemon and no
@@ -584,7 +602,7 @@ fn main() -> Result<()> {
                 println!("  dopamisk switch N      - Switch to client N (targeted cycling)");
                 println!("  dopamisk N             - Shorthand for switch N");
                 println!("  dopamisk init-config   - Create default config.toml");
-                println!("  dopamisk map [REGION]  - Open the region map (builds with --features map)");
+                println!("  dopamisk map [NAME]    - Open the map, at a region or system (builds with --features map)");
                 println!();
                 println!("Advanced:");
                 println!("  dopamisk daemon        - Start daemon only (headless)");

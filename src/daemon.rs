@@ -27,6 +27,9 @@ pub enum Command {
     /// Show the config panel; replies "ok" when a panel in this process
     /// took the request, "no-panel" when the daemon runs headless.
     Show,
+    /// Show the map, at a system or region by its EVE ID or where the
+    /// main character is; replies as `Show` does.
+    Map(Option<u32>),
     Quit,
 }
 
@@ -41,8 +44,12 @@ impl Command {
             "stop-clients" => Some(Command::StopClients),
             "local-scan-snapshot" => Some(Command::LocalScanSnapshot),
             "show" => Some(Command::Show),
+            "map" => Some(Command::Map(None)),
             "quit" => Some(Command::Quit),
             _ => {
+                if let Some(id) = s.strip_prefix("map:") {
+                    return id.parse().ok().map(|id| Command::Map(Some(id)));
+                }
                 // Check for switch:N format
                 if let Some(num_str) = s.strip_prefix("switch:") {
                     if let Ok(num) = num_str.parse::<usize>() {
@@ -447,6 +454,12 @@ impl Daemon {
                     let reply = if shown { "ok" } else { "no-panel" };
                     writeln!(reader.get_mut(), "{reply}")?;
                 }
+                Command::Map(at) => {
+                    let request = crate::panel_bridge::UiRequest::ShowOnMap(at);
+                    let shown = cfg!(feature = "map") && crate::panel_bridge::request(request);
+                    let reply = if shown { "ok" } else { "no-panel" };
+                    writeln!(reader.get_mut(), "{reply}")?;
+                }
                 Command::Quit => {
                     std::process::exit(0);
                 }
@@ -521,6 +534,19 @@ mod tests {
     #[test]
     fn parses_show_command() {
         assert!(matches!(Command::from_str("show\n"), Some(Command::Show)));
+    }
+
+    #[test]
+    fn parses_map_commands() {
+        assert!(matches!(
+            Command::from_str("map\n"),
+            Some(Command::Map(None))
+        ));
+        assert!(matches!(
+            Command::from_str("map:30000142\n"),
+            Some(Command::Map(Some(30000142)))
+        ));
+        assert!(Command::from_str("map:Jita").is_none());
     }
 
     #[test]

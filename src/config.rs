@@ -299,6 +299,9 @@ pub struct Config {
     /// Intel: which chat channels it's read from, and for how long.
     #[serde(default)]
     pub intel: IntelSettings,
+    /// How the map was left.
+    #[serde(default)]
+    pub map: MapSettings,
     /// The size each feature's window was left at, by its title.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub windows: BTreeMap<String, (u32, u32)>,
@@ -346,6 +349,37 @@ impl Default for IntelSettings {
             kills: true,
             channels: Vec::new(),
             reports: IntelReports::default(),
+        }
+    }
+}
+
+/// `[map]` table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MapSettings {
+    /// What systems are coloured by: `security`, `hostiles`, `jumps`,
+    /// `kills`, `npc-kills`, `sovereignty` or `jump-range`.
+    pub colors: String,
+    /// The regions open in tabs, by name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<String>,
+    /// How many jumps around a system Nearby shows.
+    pub nearby_jumps: u32,
+    /// Whose jump range is shown: `capital`, `supercapital`, `lancer`,
+    /// `black-ops`, `jump-freighter` or `rorqual`.
+    pub ship: String,
+    /// The level of Jump Drive Calibration, 0 to 5.
+    pub jump_calibration: u8,
+}
+
+impl Default for MapSettings {
+    fn default() -> Self {
+        MapSettings {
+            colors: "security".into(),
+            regions: Vec::new(),
+            nearby_jumps: 5,
+            ship: "capital".into(),
+            jump_calibration: 5,
         }
     }
 }
@@ -793,6 +827,7 @@ impl Config {
             local_scan: ScanSettings::default(),
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
+            map: MapSettings::default(),
             windows: BTreeMap::new(),
         }
     }
@@ -927,6 +962,7 @@ mod tests {
             local_scan: ScanSettings::default(),
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
+            map: MapSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 1000,
             eve_height: 1080,
@@ -988,6 +1024,7 @@ mod tests {
             local_scan: ScanSettings::default(),
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
+            map: MapSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 1000,
             eve_height: 1080,
@@ -1048,6 +1085,7 @@ mod tests {
             local_scan: ScanSettings::default(),
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
+            map: MapSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 4147,
             eve_height: 2160,

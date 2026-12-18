@@ -178,6 +178,12 @@ pub struct Tokens {
     pub surface_menu: Rgb,
     pub surface_tooltip: Rgb,
 
+    // The map, the same in every theme.
+    pub map_background: Rgb,
+    /// A system, when its colour says nothing.
+    pub map_system: Rgb,
+    pub map_gate: Rgb,
+
     // Lines.
     pub border_field: Rgb,
     pub border_popup: Rgb,
@@ -249,6 +255,10 @@ impl Tokens {
             surface_popup,
             surface_menu: surface.mix(WHITE, 0.02),
             surface_tooltip: background.mix(BLACK, 0.85),
+
+            map_background: BLACK,
+            map_system: Rgb(0x878787),
+            map_gate: Rgb(0x767674),
 
             border_field: surface.mix(WHITE, 0.08),
             border_popup: surface.mix(WHITE, 0.09),
@@ -374,6 +384,7 @@ mod tests {
             ("selected_item", t.selected_item),
             ("control_fill", t.control_fill),
             ("control_fill_neutral", t.control_fill_neutral),
+            ("map_background", t.map_background),
         ];
         need(("text_strong", t.text_strong), &everywhere);
         // The primary button's label is text_strong.
@@ -393,6 +404,7 @@ mod tests {
             ("surface_sunken", t.surface_sunken),
             ("surface_popup", t.surface_popup),
             ("surface_tooltip", t.surface_tooltip),
+            ("map_background", t.map_background),
         ];
         need(("text_secondary", t.text_secondary), &plain);
         // Names and links.
