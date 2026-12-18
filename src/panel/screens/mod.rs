@@ -11,6 +11,7 @@ mod intel_rows;
 #[cfg(feature = "map")]
 mod map;
 mod reports;
+mod scanner;
 mod sync;
 mod threats;
 
@@ -44,6 +45,7 @@ pub fn windows(shared: &Shared, cx: &mut App) -> Vec<Box<dyn AnyScreen>> {
     vec![
         new::<reports::Reports>(shared, cx),
         new::<feed::Feed>(shared, cx),
+        new::<scanner::Scanner>(shared, cx),
         #[cfg(feature = "map")]
         new::<map::Map>(shared, cx),
     ]
@@ -142,6 +144,9 @@ pub struct Status {
     /// Whether a daemon runs with this panel (`dopamisk start`), or this
     /// is the window alone (`dopamisk panel`).
     pub with_daemon: bool,
+    /// Whether a feature's window runs by itself (`dopamisk map`): no
+    /// other may open.
+    pub one_window: bool,
     /// The version check's answer, once it came.
     pub update: Option<UpdateStatus>,
 }

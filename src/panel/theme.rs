@@ -137,6 +137,17 @@ pub mod size {
     pub const MAP_NUMBER: Pixels = px(110.);
     /// A colour in a legend.
     pub const SWATCH: Pixels = px(10.);
+    /// The scanner's totals, beside the pilots, and above them in a
+    /// window narrower than `NARROW`.
+    pub const TOTALS_W: Pixels = px(220.);
+    pub const TOTALS_H: Pixels = px(180.);
+    pub const NARROW: Pixels = px(720.);
+    /// The narrowest a column of the d-scan's parts gets.
+    pub const PART_MIN: Pixels = px(280.);
+    /// Its lines' amounts ("3", "12.1 AU") and "2 on grid" before them,
+    /// as wide on each so that they line up.
+    pub const AMOUNT: Pixels = px(60.);
+    pub const ON_GRID: Pixels = px(68.);
     /// Rift's spacing steps.
     pub const S2: Pixels = px(2.);
     pub const S4: Pixels = px(4.);

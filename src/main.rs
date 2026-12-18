@@ -32,7 +32,6 @@ mod panel_bridge;
 mod paths;
 mod preview_common;
 mod preview_positions;
-#[allow(dead_code)] // until the window uses it
 mod scanner;
 mod sync_model;
 mod theme;

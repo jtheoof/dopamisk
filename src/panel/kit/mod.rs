@@ -36,9 +36,7 @@ mod link;
 mod radio;
 mod slider;
 mod spinner;
-#[allow(dead_code)] // Until a window has tables.
 mod table;
-#[allow(dead_code)] // Until a window has tabs.
 mod tabs;
 
 pub use button::{Button, ButtonRow};
@@ -54,9 +52,7 @@ pub use link::Link;
 pub use radio::Radios;
 pub use slider::Slider;
 pub use spinner::Spinner;
-#[allow(unused_imports)] // Until a window has tables.
 pub use table::{fit_column, Table, TableCell, TableColumn, TableScroll};
-#[allow(unused_imports)] // Until a window has tabs.
 pub use tabs::Tabs;
 
 pub use gpui_base::slider::{SliderEvent, SliderState, SliderValue};
@@ -93,6 +89,9 @@ pub mod icons {
     pub const SYSTEM: IconName = IconName::Orbit;
     pub const PILOT: IconName = IconName::User;
     pub const SHIP: IconName = IconName::Rocket;
+    pub const SCANNER: IconName = IconName::Radar;
+    pub const PASTE: IconName = IconName::ClipboardPaste;
+    pub const COPY_IMAGE: IconName = IconName::Image;
     /// A row's drag handle.
     pub const GRIP: IconName = IconName::GripVertical;
 
@@ -129,7 +128,10 @@ pub mod assets {
             SatelliteDish,
             SlidersHorizontal,
             Orbit,
-            Rocket
+            Rocket,
+            Radar,
+            ClipboardPaste,
+            Image
         ]
     );
 

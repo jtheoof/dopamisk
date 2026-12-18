@@ -20,7 +20,6 @@ pub enum UiRequest {
     ShowOnMap(Option<u32>),
     /// Open a feature's window, by its title, if it isn't open. One that
     /// is stays where it is, without taking the focus from the game.
-    #[allow(dead_code)] // Until a feature asks.
     OpenFeature(&'static str),
     /// Flip preview-window visibility.
     TogglePreviews,
