@@ -72,6 +72,8 @@ pub mod size {
     /// The narrowest a text field or dropdown gets before the buttons
     /// beside it wrap to the next line.
     pub const FIELD_MIN: Pixels = px(160.);
+    /// A key recorder in a form row: fits "Press a key…" and the `×`.
+    pub const KEY_FIELD: Pixels = px(160.);
     /// A number input (a few digits and the spinner).
     pub const NUMBER_FIELD: Pixels = px(96.);
     /// A sidebar item: its pitch, its inset from the sidebar's edges, its

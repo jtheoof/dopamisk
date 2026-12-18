@@ -248,7 +248,13 @@ impl HotkeysView {
                     .min_w(size::NUMBER_FIELD)
                     .child(Dropdown::new(&self.modifiers[i]).disabled(disabled || unbound)),
             )
-            .child(div().flex_1().min_w(size::FIELD_MIN).child(key))
+            .child(
+                // Narrower only when the window is.
+                div()
+                    .w(size::KEY_FIELD)
+                    .min_w(size::NUMBER_FIELD)
+                    .child(key),
+            )
     }
 }
 
