@@ -165,7 +165,7 @@ impl ReportsView {
         if options != self.options {
             self.shown.remeasure();
         }
-        (self.shown).set(shown, intel_rows::row_height(options.compact));
+        (self.shown).set(shown, intel_rows::row_height(options.compact), None);
         self.heard = heard;
         self.options = options;
         cx.notify();

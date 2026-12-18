@@ -322,6 +322,9 @@ pub struct IntelSettings {
     /// How Intel Reports shows the messages, `[intel.reports]`.
     #[serde(skip_serializing_if = "IntelReports::is_default")]
     pub reports: IntelReports,
+    /// What the Intel Feed shows, `[intel.feed]`.
+    #[serde(skip_serializing_if = "IntelFeed::is_default")]
+    pub feed: IntelFeed,
 }
 
 /// `[intel.reports]` table.
@@ -349,6 +352,7 @@ impl Default for IntelSettings {
             kills: true,
             channels: Vec::new(),
             reports: IntelReports::default(),
+            feed: IntelFeed::default(),
         }
     }
 }
@@ -381,6 +385,65 @@ impl Default for MapSettings {
             ship: "capital".into(),
             jump_calibration: 5,
         }
+    }
+}
+
+/// `[intel.feed]` table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IntelFeed {
+    /// Which systems are shown, by how near they are.
+    pub near: Near,
+    /// How many jumps away at most, with `near = "jumps"`.
+    pub jumps: u32,
+    /// The nearest system first, not the last reported.
+    pub nearest_first: bool,
+    pub compact: bool,
+    pub show_region: bool,
+    /// Pilots, their ships and where in the system they are.
+    pub show_pilots: bool,
+    pub show_kills: bool,
+    /// Camps, bubbles, wormholes and the rest.
+    pub show_other: bool,
+    pub show_known_space: bool,
+    pub show_wormholes: bool,
+    pub show_abyssal: bool,
+}
+
+/// How near intel is to count.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Near {
+    /// Within some jumps of any of my characters.
+    #[default]
+    Jumps,
+    /// In a region one of them is in.
+    Regions,
+    Everywhere,
+}
+
+impl Default for IntelFeed {
+    fn default() -> Self {
+        IntelFeed {
+            near: Near::Jumps,
+            jumps: 9,
+            nearest_first: false,
+            compact: false,
+            show_region: false,
+            show_pilots: true,
+            show_kills: true,
+            show_other: true,
+            show_known_space: true,
+            show_wormholes: true,
+            // Nobody can follow them there.
+            show_abyssal: false,
+        }
+    }
+}
+
+impl IntelFeed {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
     }
 }
 
@@ -919,6 +982,17 @@ mod tests {
         let old = old.replace("[intel]\nexpire_secs = 300\n", "");
         assert!(!old.contains("intel"));
         assert_eq!(Config::parse(&old).unwrap().intel, IntelSettings::default());
+    }
+
+    #[test]
+    fn intel_feed_is_kept_once_changed() {
+        let mut c = Config::build_default(1920, 1080);
+        assert!(!toml::to_string_pretty(&c).unwrap().contains("feed"));
+        c.intel.feed.near = Near::Everywhere;
+        c.intel.feed.show_abyssal = true;
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(text.contains("[intel.feed]\nnear = \"everywhere\""));
+        assert_eq!(Config::parse(&text).unwrap().intel, c.intel);
     }
 
     #[test]

@@ -447,6 +447,10 @@ about stands out in the text without boxes: a 14 px icon in
 `text-secondary` before a name in `text-strong`, `primary` for systems.
 Words that ask for attention have a `warning` icon before them: they
 aren't in `warning` themselves, which isn't readable in every theme.
+In a list of what's known now, how long ago comes first, right aligned:
+in `text-strong` for a minute, then in `text-secondary`. What's older than
+the rest of its row says so before it ("3m ago:"), and what's gone is in
+`text-secondary` after a `positive` "Clear of", with no `warning` icon.
 
 **Link.** In `primary`, underlined under the pointer. A tab stop, the
 focus ring along its edge.

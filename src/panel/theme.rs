@@ -48,6 +48,8 @@ pub mod size {
     pub const FORM_ROW: Pixels = px(40.);
     /// A line of a list of messages: a compact one's whole row.
     pub const MESSAGE_LINE: Pixels = px(24.);
+    /// How long ago, before what's known of a system: fits "23h 59m".
+    pub const AGE: Pixels = px(52.);
     /// The pitch of checkbox and radio rows.
     pub const CHECK_ROW: Pixels = px(28.);
     pub const CHECKBOX: Pixels = px(16.);
