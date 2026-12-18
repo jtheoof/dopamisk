@@ -27,9 +27,9 @@ use crate::eve_settings::backup::{self, MAX_KEEP};
 use crate::eve_settings::graphics::Line;
 use crate::eve_settings::sync::{Base, Plan, Scan, What};
 use crate::panel::kit::{
-    icons, row, set_text, tooltip, Button, ButtonRow, Checkbox, Choices, Dropdown, FormRow,
-    GroupHeader, HelpIcon, InputEvent, InputState, Note, Radios, Section, SelectItem, Spinner,
-    StepAction, TextInput, Tone,
+    icons, row, set_text, Button, ButtonRow, Checkbox, Choices, Dropdown, FormRow, GroupHeader,
+    HelpIcon, InputEvent, InputState, Note, Radios, Section, SelectItem, Spinner, StepAction,
+    TextInput, Tip, Tone,
 };
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel_bridge::UiRequest;
@@ -483,13 +483,10 @@ impl SyncView {
                     format!("Found {}", home_relative(&scan.layout.root)),
                     Tone::Secondary,
                 ))
-                .tooltip(tooltip(
-                    format!(
-                        "Settings: {}\nLogs: {}",
-                        scan.layout.root.display(),
-                        scan.layout.logs.display()
-                    )
-                    .into(),
+                .tip(format!(
+                    "Settings: {}\nLogs: {}",
+                    scan.layout.root.display(),
+                    scan.layout.logs.display()
                 ))
                 .into_any_element(),
             Some(Err(e)) => Note::new(e.clone(), Tone::Negative).into_any_element(),

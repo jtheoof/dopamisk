@@ -25,8 +25,8 @@ use crate::config::Config;
 use crate::eve_settings::accounts::Accounts;
 use crate::keys::ModifierChoice;
 use crate::panel::kit::{
-    icons, modifier_items, set_text, tooltip, Button, ButtonRow, Checkbox, Choices, Dropdown,
-    InputEvent, InputState, KeyRecorder, Note, Section, TextInput, Tone,
+    icons, modifier_items, set_text, Button, ButtonRow, Checkbox, Choices, Dropdown, InputEvent,
+    InputState, KeyRecorder, Note, Section, TextInput, Tip, Tone,
 };
 use crate::panel::theme::{color, font, size, text, tokens};
 
@@ -578,9 +578,7 @@ impl CharactersView {
                     .truncate()
                     .text_size(text::BODY)
                     .text_color(color(t.text_secondary))
-                    .when(!account.is_empty(), |d| {
-                        d.tooltip(tooltip(account.clone().into()))
-                    })
+                    .when(!account.is_empty(), |d| d.tip(account.clone()))
                     .child(account),
             );
 
