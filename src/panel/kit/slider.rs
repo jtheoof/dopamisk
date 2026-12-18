@@ -73,19 +73,26 @@ impl RenderOnce for Slider {
                     .h(size::SLIDER_HIT)
                     .when(!disabled, |s| s.cursor_pointer())
                     .child(
-                        SliderIndicator::new(&self.state)
+                        div()
                             .relative()
                             .w_full()
                             .h(size::SLIDER_TRACK)
-                            .bg(color(t.slider_track))
-                            .border_1()
-                            .border_color(color(t.checkbox_border))
+                            .child(
+                                SliderIndicator::new(&self.state)
+                                    .size_full()
+                                    .bg(color(t.slider_track))
+                                    .border_1()
+                                    .border_color(color(t.checkbox_border)),
+                            )
+                            // Beside the track, not in it: a border is
+                            // painted over what's inside, and would cut
+                            // the handle in three.
                             .child(
                                 SliderThumb::new(&self.state)
                                     .axis(Axis::Horizontal)
                                     .disabled(disabled)
                                     .absolute()
-                                    .top(-size::LINE * 2.)
+                                    .top(-size::LINE)
                                     .left(relative(at))
                                     .ml(-size::SLIDER_THUMB_W / 2.)
                                     .w(size::SLIDER_THUMB_W)
