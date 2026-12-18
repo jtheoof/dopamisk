@@ -239,9 +239,11 @@ region = { x = 230, y = 610, width = 24, height = 420, client = [2560, 1440] }
 
 #### Intel channels
 
-The **Intel** screen lists the chat channels where your corporation, alliance or coalition reports hostiles. Dopamisk follows them in EVE's chat logs, so a character must have the channel open and EVE's "Log chat to file" must be on. Pick a channel from those found in the logs or type its name, and set the region it covers when it's only one: that settles which system a shortened name means. **Intel Expires After** sets how long a report counts (`expire_secs` under `[intel]` in `config.toml`, 0 for always).
+The **Intel** screen lists the chat channels where your corporation, alliance or coalition reports hostiles. Dopamisk follows them in EVE's chat logs, so a character must have the channel open and EVE's "Log chat to file" must be on. Pick a channel from those found in the logs or type its name, and set the region it covers when it's only one: that settles which system a shortened name means. **Intel Counts For** sets how long a report is taken as current, at most a day (`expire_secs` under `[intel]` in `config.toml`); Intel Reports lists the last hour whatever it is.
 
-To tell pilots' names from other words, Dopamisk asks ESI, EVE's public API, about the words in these channels that could be one, and gets from zKillboard who was active lately. The answers are kept in `~/.cache/dopamisk/pilots.json`. Nothing is asked while no intel channel is set.
+With **Kills from zKillboard** ticked, as it is to begin with, the kills zKillboard gets are intel as well: the attackers are where the kill was, until they're seen somewhere else.
+
+To tell pilots' names from other words, Dopamisk asks ESI, EVE's public API, about the words in these channels that could be one, and gets from zKillboard who was active lately. The answers are kept in `~/.cache/dopamisk/pilots.json`. Nothing is asked of either while no intel channel is set.
 
 #### Intel Reports
 

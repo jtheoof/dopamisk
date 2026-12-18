@@ -123,6 +123,11 @@ impl Api {
         })
     }
 
+    /// For other servers: their answers aren't looked at here.
+    pub fn client(&self) -> &reqwest::blocking::Client {
+        &self.client
+    }
+
     fn new(cache: &Path) -> Api {
         let client = reqwest::blocking::Client::builder()
             .timeout(TIMEOUT)
