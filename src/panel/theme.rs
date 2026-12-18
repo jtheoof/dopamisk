@@ -36,7 +36,7 @@ pub mod text {
 /// Spacing and sizes (docs/design.md, Spacing and density), logical px.
 /// Screens and widgets take every size from here: a unit test fails on a
 /// `px(<number>)` anywhere else in the panel.
-#[allow(dead_code)] // The whole scale, for the screens still to port.
+#[allow(dead_code)] // The whole scale, not only the steps in use.
 pub mod size {
     use gpui::{px, Pixels};
     /// A hairline: borders, the selected nav item's bar.

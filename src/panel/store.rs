@@ -190,7 +190,6 @@ impl Store {
 
     /// Change the accounts: read the file, apply `edit`, write it back
     /// atomically. Returns the accounts as written.
-    #[cfg_attr(feature = "panel-gpui", allow(dead_code))] // For the Characters screen.
     pub fn edit_accounts(&mut self, edit: impl FnOnce(&mut Accounts)) -> Result<Accounts, String> {
         let path = self.accounts_path();
         let mut accounts = Accounts::load_from(&path)?;

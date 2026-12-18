@@ -18,8 +18,7 @@
 //! hold it in an entity the screen's *view* creates; see the screen
 //! pattern in `super` (mod.rs) for how to keep it in step.
 
-// The kit is for the screens still to port too: not all of it is used
-// yet.
+// A kit: not every option of every widget is used by a screen.
 #![allow(dead_code, unused_imports)]
 
 mod button;
