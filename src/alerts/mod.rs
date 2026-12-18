@@ -6,7 +6,7 @@
 //! - `docked`: whether characters are, for the rules about undocked ones.
 //! - `game_log`: what happens to a character, from EVE's game logs.
 //! - `watch` follows the game logs and the chat on a thread, for
-//!   `panel::screens::alerts`, which has the window and does what the
+//!   `panel::screens::alerts`, which has the screen and does what the
 //!   rules say. Intel comes from `panel::intel`.
 //! - `sound`: the sounds of our own, and how all are played.
 //! - `installed`: those installed on the system.

@@ -318,7 +318,9 @@ fixed width in a screen.
 **Window.** Header strip: icon, title (or the tabs themselves as title),
 then `⋮`, `—`, `×` on the right. A 1 px divider below. No banner,
 no big app name. An action bar at the bottom for window-level buttons,
-right aligned.
+right aligned. A screen with a toolbar or a form of its own keeps them in
+place while the rest of it scrolls, set off by a 1 px divider: the form's
+buttons are right aligned too, above the window's.
 
 Dopamisk draws its own decorations on every desktop, as the client
 does, and asks for no server-side ones (so KWin draws no second title

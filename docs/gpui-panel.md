@@ -33,12 +33,13 @@ src/panel/
   screens/
     mod.rs      the Screen trait, Shared, and the list of screens
     display.rs  characters.rs  hotkeys.rs  sync.rs  threats.rs
+    intel.rs    alerts/
     logins.rs   the "EVE Logins" section of the Characters screen
 ```
 
 ## Writing a screen
 
-A screen lives in its own file under `src/panel/screens/` and needs no
+A screen lives in its own file, or folder, under `src/panel/screens/` and needs no
 change anywhere else: its line in `screens::all` is already there.
 
 It is two types:

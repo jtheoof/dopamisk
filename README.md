@@ -190,7 +190,7 @@ sudo evtest /dev/input/eventX # Replace X with the correct event number i.e even
 
 ### Config Panel & Previews
 
-`dopamisk start` opens the config panel and spawns one preview window per running EVE client. The panel has six screens: **Display** (display mode, preview windows, system tray), **Characters** (cycle order, per-character jump hotkeys, the main character, [EVE logins](#eve-logins)), **Hotkeys**, **Sync** (settings sync between characters, see below), **Threats** (Local threats and the grid scan, see below) and **Intel** (the intel channels, see below). Changes apply live and are saved on their own. The panel takes the EVE colour theme of the character ticked **Main** (Photon without one); the previews and the client list keep the `theme` of `config.toml`.
+`dopamisk start` opens the config panel and spawns one preview window per running EVE client. The panel has seven screens: **Display** (display mode, preview windows, system tray), **Characters** (cycle order, per-character jump hotkeys, the main character, [EVE logins](#eve-logins)), **Hotkeys**, **Sync** (settings sync between characters, see below), **Threats** (Local threats and the grid scan, see below), **Intel** (the intel channels, see below) and **Alerts** ([what to be told about](#alerts)). Changes apply live and are saved on their own. The panel takes the EVE colour theme of the character ticked **Main** (Photon without one); the previews and the client list keep the `theme` of `config.toml`.
 
 Previews and the list window:
 - **Left-click-drag** to reposition; edges snap to adjacent windows
@@ -217,7 +217,7 @@ While a login waits, for five minutes at most, Dopamisk listens on port 17865 of
 
 #### Dock
 
-**Dock** (Display screen, off by default) adds a narrow bar of icons along the **Left** or **Right** edge of a monitor, like EVE's Neocom: one for each feature's window (Intel Reports, Intel Feed, Intel Scanner, Map, Alerts) and one for Dopamisk's own window, with the settings.
+**Dock** (Display screen, off by default) adds a narrow bar of icons along the **Left** or **Right** edge of a monitor, like EVE's Neocom: one for each feature's window (Intel Reports, Intel Feed, Intel Scanner, Map) and one for Dopamisk's own window, with the settings.
 
 - Click an icon to open its window, to bring it to the front if it's open, or to close it if it already has the focus. If your focus follows the mouse, crossing the game on the way gives it the focus, so closing can take a second click. Open windows have a line at the edge of the screen, and an icon's name shows when the pointer is over it.
 - **Keep Other Windows Clear of It** (on by default) makes tiled and maximized windows leave 48 px for the dock, EVE clients included. Turn it off and the dock lies over them, and nothing moves or changes size; it then also covers the side of an alert's notification on the same edge, unless the alerts' **Distance from the Side** is at least 48 px.
@@ -315,7 +315,7 @@ To notice scans, Dopamisk looks at text as it's copied, on your computer only. A
 
 #### Alerts
 
-**Alerts**, the last one in the sidebar, opens in a window of its own. Start from one of its examples, change what you like, and the sentence at the top says what you made. The alerts work as long as Dopamisk runs (`dopamisk start`), with every window closed.
+The **Alerts** screen has the rules. Start from one of its examples, change what you like, and the sentence at the top says what you made. The alerts work as long as Dopamisk runs (`dopamisk start`), with every window closed.
 
 - **Intel Is Reported**: any pilot or ship, pilots and ship classes you choose, a gate camp, bubbles, a wormhole, an ESS or a skyhook, from and to a number of jumps from a system, from one of your characters or from any of them. It needs your [intel channels](#intel-channels). Kills on zKillboard count too, unless you untick them, but not those your own alliance or corporation made: to know them, Dopamisk asks ESI who your characters fly for. **Only Undocked Characters** leaves out the characters that are docked: it needs an [EVE login](#eve-logins) for each of them. Those that aren't logged in, and those EVE doesn't answer for within two seconds, count as undocked, so that no alert is missed.
 - **It Happens to You**: one of your characters is attacked, warp scrambled, decloaked, in combat or out of it, out of charges, done with an asteroid, or invited to a conversation. EVE writes these in its game logs, so "Log game info to file" must be on, and the game in English.
@@ -325,7 +325,7 @@ An alert shows a notification, sends a desktop notification, plays a sound, or d
 
 The notifications are Dopamisk's own: they show over the game, never take the keyboard, and you choose their monitor and place. **EVE's Monitor**, unless you choose another, is the one with the EVE client you used last, looked up each time a notification shows. On Sway it's the monitor you used last that shows a client, and without a client, or if your desktop doesn't say, it's the first one from the left. They work on KDE Plasma, Sway and Hyprland; on GNOME and X11, desktop notifications are sent instead. Click one for its details: all that was said, by whom, where and when, and which alert it's from, with buttons to show the system on the map, open the kill on zKillboard, or edit the alert. It then stays until you close it with its cross. A desktop notification is the one your desktop shows, where and for how long it's set to.
 
-Each alert has its own sound: one of Dopamisk's six, one installed on your system, or your own file. Those installed are listed by theme, from `sounds/` in `~/.local/share`, `/usr/local/share` and `/usr/share` (or your `XDG_DATA_HOME` and `XDG_DATA_DIRS`): put a file in `~/.local/share/sounds` to have it in the list. Picking one plays it. **Use Your Own File** takes one from anywhere. They are played with `pw-play` (PipeWire) or `paplay` (PulseAudio), for 15 seconds at most. If a sound's file is gone later, the window says so under its alert.
+Each alert has its own sound: one of Dopamisk's six, one installed on your system, or your own file. Those installed are listed by theme, from `sounds/` in `~/.local/share`, `/usr/local/share` and `/usr/share` (or your `XDG_DATA_HOME` and `XDG_DATA_DIRS`): put a file in `~/.local/share/sounds` to have it in the list. Picking one plays it. **Use Your Own File** takes one from anywhere. They are played with `pw-play` (PipeWire) or `paplay` (PulseAudio), for 15 seconds at most. If a sound's file is gone later, the screen says so under its alert.
 
 The rules are in `config.toml`:
 

@@ -9,7 +9,7 @@ use gpui_component::scroll::ScrollableElement as _;
 
 use super::draft::presets;
 use super::editor::{durations, filling, line, Editor};
-use super::{Alerts, Page};
+use super::{is_narrow, Alerts, Page};
 use crate::alerts::rules::{unread_because, AlertSettings, PopupSettings, Rule, Spot, When};
 use crate::panel::app::show_screen;
 use crate::panel::kit::{
@@ -444,7 +444,7 @@ impl AlertsView {
         } else {
             page = page.child(list);
         }
-        let narrow = window.viewport_size().width < size::NARROW;
+        let narrow = is_narrow(window);
         page.child(self.watchers(cx))
             .child(self.notifications(narrow, window, cx))
             .child(Section::new("Sound").child(self.amount(Amount::Volume, narrow, window, cx)))

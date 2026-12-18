@@ -1,5 +1,5 @@
-//! Intel Alerts, in its own window: the user's rules, "when this happens,
-//! do that". They work with every window closed.
+//! The Alerts screen: the user's rules, "when this happens, do that".
+//! They work with every window closed.
 //!
 //! [`Alerts`] (the state) gives what's new, from `shared.intel` and from
 //! `crate::alerts::watch`, to the engine, and does what the engine says.
@@ -37,6 +37,7 @@ use crate::intel::positions::now;
 use crate::notifications::{Notification, Origin};
 use crate::panel::intel::{Intel, News};
 use crate::panel::kit::icons;
+use crate::panel::theme::size;
 use crate::panel_bridge::UiRequest;
 pub use view::AlertsView;
 
@@ -85,7 +86,7 @@ struct Known {
     sides: bool,
 }
 
-/// What the window shows.
+/// What the screen shows.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Page {
     Rules,
@@ -111,10 +112,16 @@ fn sides_of(names: HashSet<String>) -> (HashSet<u64>, bool) {
     )
 }
 
+/// Whether there's only room for a field under its label, beside the
+/// sidebar.
+fn is_narrow(window: &Window) -> bool {
+    window.viewport_size().width - size::SIDEBAR < size::NARROW
+}
+
 impl Screen for Alerts {
     const TITLE: &'static str = "Alerts";
     const ICON: IconName = icons::ALERTS;
-    const DEFAULT_SIZE: (u32, u32) = (760, 720);
+    const FILLS: bool = true;
     type View = AlertsView;
 
     fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
@@ -151,13 +158,18 @@ impl Screen for Alerts {
         matches!(request, UiRequest::EditAlert(_))
     }
 
+    fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if visible {
+            self.find_gone(cx);
+        }
+    }
+
     fn view(
         state: Entity<Self>,
         shared: &Shared,
         window: &mut Window,
         cx: &mut Context<AlertsView>,
     ) -> AlertsView {
-        state.update(cx, |s, cx| s.find_gone(cx));
         AlertsView::new(state, shared, window, cx)
     }
 }
@@ -353,7 +365,7 @@ impl Alerts {
         cx.notify();
     }
 
-    /// Show in the window why a sound can't be played, if so.
+    /// Show on the screen why a sound can't be played, if so.
     fn say_trouble(&self, problem: oneshot::Receiver<String>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             if let Ok(problem) = problem.await {
@@ -449,14 +461,19 @@ impl Alerts {
         let Some(rule) = note.and_then(|n| alerts.rule_for(&n.because)) else {
             return;
         };
-        let rule = rule.clone();
+        self.lead_to(rule.clone(), false, cx);
+    }
+
+    /// Open the form as [`Alerts::open`] does, from elsewhere: not over
+    /// changes that aren't saved yet.
+    fn lead_to(&mut self, rule: Rule, is_new: bool, cx: &mut Context<Self>) {
         match &self.page {
             Page::Edit(draft) if draft.original.as_ref() == Some(&rule) => {}
             Page::Edit(draft) if draft.original.as_ref() != Some(&draft.rule()) => {
                 self.trouble = Some("Save or cancel this alert first, to edit another.".into());
                 cx.notify();
             }
-            _ => self.open(rule, false, cx),
+            _ => self.open(rule, is_new, cx),
         }
     }
 

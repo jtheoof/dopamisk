@@ -10,7 +10,7 @@ use gpui::{
 use gpui_component::scroll::ScrollableElement as _;
 
 use super::draft::{split, typed, Draft, Kind};
-use super::{Alerts, Page};
+use super::{is_narrow, Alerts, Page};
 use crate::alerts::installed::{self, Theme};
 use crate::alerts::rules::{duration, BuiltIn, Happening, Near, Reported, Sound};
 use crate::alerts::sound;
@@ -762,7 +762,7 @@ impl Render for Editor {
         let Some(d) = self.draft(cx).cloned() else {
             return div();
         };
-        let narrow = window.viewport_size().width < size::NARROW;
+        let narrow = is_narrow(window);
         let rule = d.rule();
         let says = column(size::S2)
             .flex_none()
