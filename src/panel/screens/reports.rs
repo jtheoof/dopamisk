@@ -302,9 +302,10 @@ fn say(
     words: &mut Vec<AnyElement>,
 ) {
     let (strong, aside) = (color(t.text_strong), color(t.text_secondary));
+    let id = words.len();
     let system = |i: usize, around: (&str, &str)| {
         system(
-            None,
+            id,
             i,
             around,
             options.show_region,
