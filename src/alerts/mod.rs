@@ -16,3 +16,4 @@ pub mod engine;
 pub mod game_log;
 pub mod rules;
 pub mod sound;
+pub mod watch;
