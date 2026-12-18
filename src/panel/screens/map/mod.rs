@@ -33,7 +33,7 @@ use crate::intel::positions::now;
 use crate::intel::state::Known;
 use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{Inputs, Mode, Painted};
-use crate::map::intel::{self, Layer};
+use crate::map::intel::{self, Age, Layer};
 use crate::map::jump_range::{self, Ship};
 use crate::map::status::{Status, Timer};
 use crate::panel::kit::icons;
@@ -114,6 +114,9 @@ pub struct Map {
     painted: Rc<Painted>,
     known: Rc<Known>,
     intel: Rc<Layer>,
+    /// The systems whose popup was closed, and when what it said then was
+    /// reported: it opens by itself again for what's newer.
+    closed: HashMap<usize, i64>,
     /// About the pilots shown.
     found_out: known::Known,
     status: Rc<Status>,
@@ -166,6 +169,7 @@ impl Screen for Map {
             }),
             known: Rc::default(),
             intel: Rc::default(),
+            closed: HashMap::new(),
             found_out: known::Known::default(),
             status: Rc::default(),
             timer: Timer::default(),
@@ -279,6 +283,8 @@ impl Map {
         if !Rc::ptr_eq(&known, &self.known) {
             self.intel = Rc::new(intel::layer(&known, self.data, eve_data::types()));
             self.known = known;
+            let intel = &self.intel;
+            (self.closed).retain(|system, time| intel.get(system).is_some_and(|i| i.time == *time));
         }
         self.arrived(cx);
         self.work_out();
@@ -399,16 +405,39 @@ impl Map {
             };
             self.follow = false;
         }
-        self.picked = Some(system);
+        self.pick(Some(system), cx);
         self.lens.borrow_mut().look = Some(system);
         self.changed(cx);
     }
 
     fn pick(&mut self, system: Option<usize>, cx: &mut Context<Self>) {
         if self.picked != system {
+            // Its popup said as much as the details.
+            let before = self.picked;
             self.picked = system;
+            self.close_popups(before, cx);
             cx.notify();
         }
+    }
+
+    /// Whether a system's intel opens a popup by itself, if it's in sight
+    /// and there's room: it's new, and wasn't closed.
+    fn opens_popup(&self, system: usize, now: i64) -> bool {
+        let Some(intel) = self.intel.get(&system) else {
+            return false;
+        };
+        let closed = self.closed.get(&system) == Some(&intel.time);
+        self.settings.popups && !intel.clear && intel.age(now) == Age::New && !closed
+    }
+
+    /// Don't open these by themselves again for the same intel.
+    fn close_popups(&mut self, systems: impl IntoIterator<Item = usize>, cx: &mut Context<Self>) {
+        for system in systems {
+            if let Some(intel) = self.intel.get(&system) {
+                self.closed.insert(system, intel.time);
+            }
+        }
+        cx.notify();
     }
 
     fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {

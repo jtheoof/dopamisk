@@ -309,13 +309,13 @@ To notice scans, Dopamisk looks at text as it's copied, on your computer only. A
 
 - **New Eden** is all of it: drag to move, turn the wheel to zoom, and names and details come out as there's room. Click a region's name to open it in a tab of its own. **Nearby** has the systems around your main, or around any other, a row per jump.
 - It follows your main from region to region until you open another one; **Follow My Main** brings it back.
-- A system with intel glows by how recent it is, with how many hostiles were reported. New intel opens a popup for a minute, the four nearest to your characters at most; after that it opens when you point at the system.
+- A system with intel glows by how recent it is, with how many hostiles were reported. New intel opens a popup for a minute, the two nearest to your characters at most; after that it opens when you point at the system. Close one with its ×, or all of them with `Esc`: it opens by itself again only for newer intel.
 - The popup says who was reported, how long ago, in what, at which gate, and who they fly for. Each pilot has their worst tags from zKillboard (Cyno, Super, Blops, Ganker...) and how dangerous they are, red from 50% on; `?` means zKillboard doesn't know. Point at a pilot for the rest, and click a pilot, an alliance, a ship, a kill or the system for its page on zKillboard. A click on the system on the map shows more of them, with the rest of what is known of it.
 - Up close, the ships reported go around their system, eight at most, with the outlines EVE's overview has. A faint ship with wings is a hostile whose ship nobody named. They turn for five minutes after the last report, then stand still; if your desktop asks for reduced motion, they never move.
 - **Legend** shows or hides what the colours and the ships stand for.
 - The button at the end of the options switches these off one by one: popups that open by themselves, tags and danger, portraits and logos, ships around systems.
 - **Colors** shows security status, hostiles, the last hour's jumps, ship and pod kills or NPC kills, sovereignty, or how far a ship with a jump drive reaches. The jumps, kills and sovereignty come from ESI, asked once an hour while the window is open.
-- Keys: arrows move, `+` and `-` zoom, `0` shows everything, `F` follows, `Ctrl+F` searches, `Esc` closes a system's details.
+- Keys: arrows move, `+` and `-` zoom, `0` shows everything, `F` follows, `Ctrl+F` searches, `Esc` closes the popups, then a system's details.
 
 While the map is open, Dopamisk asks about the pilots it shows and no others: zKillboard for their records, ESI for who they fly for, and EVE's image server for pictures. Only their IDs are sent, a few at a time, and for popups you didn't open yourself no more than 30 records at once, then one every two minutes. The answers are kept in `scanner.json`, `groups.json` and `pictures/` in `~/.cache/dopamisk/`. With tags and danger switched off, zKillboard isn't asked for records; with portraits and logos off, no picture is fetched.
 

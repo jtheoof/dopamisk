@@ -3,6 +3,7 @@
 
 use crate::eve_data::types::Types;
 use crate::intel::state::{Dated, Found};
+use crate::map::intel::NEW;
 use crate::pilots::stats::{Mark, Stats};
 
 /// What's said of a system, a row each.
@@ -211,6 +212,22 @@ fn threat(stats: Option<&Stats>) -> (u32, u32) {
     let tag = stats.marks().first().map_or(0, |m| m.tag.threat());
     // zKillboard has never seen them fight: not known either.
     (tag, stats.danger.unwrap_or(50))
+}
+
+/// For how long, in seconds, a popup that opened by itself fades before
+/// it goes: what's on it can still be read, and pointed at to stay.
+const FADES: i64 = 10;
+const FADED: f32 = 0.4;
+
+/// How much of a popup that opened by itself is left to see, `age`
+/// seconds after the last report: none once it isn't new any more.
+pub fn left(age: i64) -> f32 {
+    let left = NEW - age;
+    match left {
+        ..=0 => 0.0,
+        FADES.. => 1.0,
+        _ => FADED + (1.0 - FADED) * left as f32 / FADES as f32,
+    }
 }
 
 pub type XY = (f32, f32);
@@ -491,6 +508,14 @@ mod tests {
         // Clear of them, but not of what's there since.
         let popup = Popup::new(&[gone, said(40, Found::Ess)], MOST, types(), |_| None);
         assert_eq!((popup.time, popup.clear, popup.rows.len()), (40, false, 1));
+    }
+
+    #[test]
+    fn it_fades_before_it_goes() {
+        assert_eq!([-3, 0, NEW - FADES].map(left), [1.0; 3]);
+        let last: Vec<f32> = (NEW - FADES..NEW).map(left).collect();
+        assert!(last.is_sorted_by(|a, b| a > b) && last[9] > FADED);
+        assert_eq!([NEW, NEW + 900].map(left), [0.0; 2]);
     }
 
     #[test]

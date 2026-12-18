@@ -3,17 +3,19 @@
 //! picked.
 //!
 //! Drag or the arrows move the map, the wheel or + and - zoom, 0 shows
-//! all of it, F follows the main, Escape lets go of the system picked,
-//! Ctrl+F searches.
+//! all of it, F follows the main, Escape closes the popups, then lets go
+//! of the system picked, Ctrl+F searches.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     deferred, div, prelude::*, px, svg, AnyElement, Context, CursorStyle, Div, Entity, FocusHandle,
     Focusable as _, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StyleRefinement, WeakEntity, Window,
+    Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StyleRefinement, Task, WeakEntity,
+    Window,
 };
 
 use gpui_component::scroll::ScrollableElement as _;
@@ -30,7 +32,7 @@ use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{age_color, note, rounded_security, security_color, Inputs, Mode};
 use crate::map::intel::Age;
 use crate::map::jump_range::Ship;
-use crate::map::popup::{contains, on_the_way, place, Area, Most, Popup, Room, Spot, XY};
+use crate::map::popup::{contains, left, on_the_way, place, Area, Most, Popup, Room, Spot, XY};
 use crate::map::search::{self, Found};
 use crate::map::ships;
 use crate::panel::kit::frame;
@@ -50,13 +52,16 @@ const ZOOM: f32 = 1.25;
 /// How far the wheel turns, in pixels, for the map to be e times bigger.
 const WHEEL: f32 = 250.0;
 const KEYS: &str = "Drag or the arrow keys move the map, the wheel or + and - zoom, \
-    0 shows all of it. F follows your main, Ctrl+F searches, Esc closes a system's details. \
+    0 shows all of it. F follows your main, Ctrl+F searches, Esc closes the popups, then a \
+    system's details. \
     Click a system for its details, or a region's name to open it.";
 /// The most the search lists.
 const RESULTS: usize = 10;
+/// How often popups that fade are drawn.
+const FADE: Duration = Duration::from_secs(1);
 /// The most popups that open by themselves, the nearest to my characters
 /// first, and the most rows in one; and in the details of a system.
-const POPUPS: usize = 4;
+const POPUPS: usize = 2;
 const IN_POPUP: Most = Most {
     pilots: 5,
     ships: 3,
@@ -78,6 +83,8 @@ struct Open {
     popup: Rc<Popup>,
     /// The pointer is on its system, or on it.
     pointed: bool,
+    /// How much of it is left to see.
+    left: f32,
 }
 
 /// A colour of the legend.
@@ -196,8 +203,12 @@ pub struct MapView {
     hovered: Option<usize>,
     /// The region whose name the pointer is over.
     over_region: Option<u32>,
-    /// The popups of the last frame.
+    /// The popups of the last frame, and the systems whose popup would
+    /// have opened as well with fewer of them, or more room.
     popups: Vec<Open>,
+    left_out: Vec<usize>,
+    /// While one fades.
+    fading: Option<Task<()>>,
     /// Whose popup the pointer is on, as it was then: its rows stay in
     /// their places, whatever comes in meanwhile.
     held: Option<(usize, Rc<Popup>)>,
@@ -288,6 +299,8 @@ impl MapView {
             hovered: None,
             over_region: None,
             popups: Vec::new(),
+            left_out: Vec::new(),
+            fading: None,
             held: None,
             pointer: None,
             system_at: (0.0, 0.0),
@@ -438,7 +451,18 @@ impl MapView {
                 let follow = !self.state.read(cx).follow;
                 self.state.update(cx, |map, cx| map.set_follow(follow, cx));
             }
-            "escape" => self.unpick(window, cx),
+            "escape" => {
+                let map = self.state.read(cx);
+                let by_itself = |p: &&Open| map.opens_popup(p.system, now());
+                let open: Vec<usize> = (self.popups.iter().filter(by_itself))
+                    .map(|p| p.system)
+                    .collect();
+                if open.is_empty() {
+                    self.unpick(window, cx);
+                } else {
+                    self.close_popups(open, cx);
+                }
+            }
             _ => return,
         }
         cx.stop_propagation();
@@ -448,6 +472,17 @@ impl MapView {
     fn unpick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         self.state.update(cx, |map, cx| map.pick(None, cx));
+    }
+
+    /// Close these popups, and don't open others in their place.
+    fn close_popups(&mut self, mut systems: Vec<usize>, cx: &mut Context<Self>) {
+        if (self.hovered).is_some_and(|hovered| systems.contains(&hovered)) {
+            (self.hovered, self.held) = (None, None);
+        }
+        systems.append(&mut self.left_out);
+        self.state
+            .update(cx, |map, cx| map.close_popups(systems, cx));
+        cx.notify();
     }
 
     fn hit(&self, at: Point<Pixels>, cx: &gpui::App) -> Option<Hit> {
@@ -1149,13 +1184,13 @@ impl MapView {
 
     /// The popups to show now: of the system pointed at, and of those
     /// with new intel, as long as there's room.
-    fn open_popups(&mut self, cx: &gpui::App) -> Vec<Open> {
+    fn open_popups(&mut self, cx: &gpui::App) -> (Vec<Open>, Vec<usize>) {
         let map = self.state.read(cx);
         let mut lens = map.lens.borrow_mut();
         lens.go(&map.chart);
         let (w, h) = lens.size;
         if w <= 0.0 {
-            return Vec::new();
+            return Default::default();
         }
         let camera = lens.camera(&map.chart);
         let gap = camera.gap(&map.chart);
@@ -1174,12 +1209,11 @@ impl MapView {
         let jumps = &map.shared.intel.read(cx).jumps;
         let now = now();
         let mut new: Vec<(u32, i64, usize)> = Vec::new();
-        if map.settings.popups && canvas::is_close(gap) {
+        let mut could: Vec<usize> = Vec::new();
+        if canvas::is_close(gap) {
             let near = |system| jumps.get(system).copied().unwrap_or(u32::MAX);
-            let theirs = map.intel.iter().filter(|(system, intel)| {
-                let new = !intel.clear && intel.age(now) == Age::New;
-                new && Some(**system) != pointed && fits(system)
-            });
+            let theirs = (map.intel.iter())
+                .filter(|(system, _)| map.opens_popup(**system, now) && fits(system));
             let in_sight = |system| {
                 let seen = |p| contains(((0.0, 0.0), (w, h)), p);
                 at(system).is_some_and(|p| seen(p) && !card.is_some_and(|c| contains(c, p)))
@@ -1188,7 +1222,10 @@ impl MapView {
                 .filter(|&(_, _, system)| in_sight(system))
                 .collect();
             new.sort_unstable();
+            could = new.iter().map(|n| n.2).collect();
             new.truncate(POPUPS);
+            // That one is open already.
+            new.retain(|n| Some(n.2) != pointed);
         }
         let before: HashMap<usize, Spot> = self.popups.iter().map(|p| (p.system, p.spot)).collect();
         // Those there stay where they are, and the others go around them.
@@ -1241,6 +1278,10 @@ impl MapView {
                 area,
                 popup,
                 pointed,
+                left: match map.intel.get(&system) {
+                    Some(intel) if !pointed => left(now - intel.time),
+                    _ => 1.0,
+                },
             });
             true
         };
@@ -1275,7 +1316,23 @@ impl MapView {
                 }
             }
         }
-        open
+        could.retain(|&system| !open.iter().any(|p| p.system == system));
+        (open, could)
+    }
+
+    /// Draw again soon while a popup fades: the map's own clock is too
+    /// slow for it.
+    fn fade(&mut self, cx: &mut Context<Self>) {
+        if !self.popups.iter().any(|p| p.left < 1.0) {
+            self.fading = None;
+        } else if self.fading.is_none() {
+            self.fading = Some(cx.spawn(async move |view, cx| loop {
+                cx.background_executor().timer(FADE).await;
+                if view.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }));
+        }
     }
 
     /// Draw the popups.
@@ -1289,10 +1346,15 @@ impl MapView {
             let head = map.head(system, cx);
             let popup = open.popup.clone();
             let (x, y) = open.area.0;
+            let view = cx.weak_entity();
+            let close = move |_: &mut Window, cx: &mut gpui::App| {
+                let _ = view.update(cx, |view, cx| view.close_popups(vec![system], cx));
+            };
             let inside = state.update(cx, |map, cx| {
-                popup::popup(&head, &popup, &map.look(t, false), window, cx)
+                popup::popup(&head, &popup, &map.look(t, false), close, window, cx)
             });
-            let place = div().absolute().left(px(x)).top(px(y)).child(
+            let place = div().absolute().left(px(x)).top(px(y));
+            let place = place.opacity(open.left).child(
                 div()
                     .id(("popup", system))
                     // The map is dragged under the pointer, whatever
@@ -1364,7 +1426,8 @@ impl MapView {
     fn under(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(window, cx);
         self.card = self.card_side(cx);
-        self.popups = self.open_popups(cx);
+        (self.popups, self.left_out) = self.open_popups(cx);
+        self.fade(cx);
         self.details = self.details(cx);
         if self.details.is_none() {
             (self.over_rows, self.row) = (false, None);
