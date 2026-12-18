@@ -120,7 +120,7 @@ use crate::preview_x11::{
     TITLE_STRIP_HEIGHT, TITLE_TEXT_LEFT_PAD,
 };
 use crate::text_render::{self, Antialias, TextFont, TextMask};
-use crate::theme::{PanelPalette, PreviewTheme, Rgb};
+use crate::theme::{ListPalette, PreviewTheme, Rgb};
 use crate::window_manager::{
     detect_display_server, detect_wayland_compositor, DisplayServer, WaylandCompositor,
     WindowManager,
@@ -195,7 +195,7 @@ pub fn spawn(
     live: Arc<Mutex<LiveSettings>>,
     font: FontSettings,
     theme: PreviewTheme,
-    list_palette: PanelPalette,
+    list_palette: ListPalette,
 ) -> Result<()> {
     let (tx, rx) = mpsc::channel::<Result<()>>();
     std::thread::Builder::new()
@@ -652,7 +652,7 @@ struct Manager {
     last_reconcile: Instant,
     /// List display mode window, when that mode is on.
     list: Option<ListWindow>,
-    list_palette: PanelPalette,
+    list_palette: ListPalette,
     /// "Dopamisk" wordmark for the list's title strip.
     list_title: TextMask,
 }
@@ -664,7 +664,7 @@ impl Manager {
         live: Arc<Mutex<LiveSettings>>,
         font: FontSettings,
         theme: PreviewTheme,
-        list_palette: PanelPalette,
+        list_palette: ListPalette,
     ) -> Result<(EventQueue<Self>, Self)> {
         let title_font = TextFont::load_or_bundled(font.font.as_deref());
         let antialias = match font.antialias.as_deref() {
@@ -2131,7 +2131,7 @@ fn paint_list(
     canvas: &mut [u8],
     w: usize,
     h: usize,
-    pal: &PanelPalette,
+    pal: &ListPalette,
     title: &TextMask,
     rows: &[TextMask],
     active: Option<usize>,
@@ -2993,8 +2993,8 @@ mod tests {
     #[test]
     fn list_paints_theme_roles_and_marks_active_row() {
         for pal in [
-            crate::theme::Theme::DOPAMISK.panel,
-            crate::theme::Theme::NORD_DARK.panel,
+            crate::theme::Theme::DOPAMISK.list,
+            crate::theme::Theme::NORD_DARK.list,
         ] {
             let rows = 3;
             let (w, h) = (LIST_WIDTH as usize, list_window_height(rows) as usize);
@@ -3128,7 +3128,7 @@ mod tests {
                 antialias: None,
             },
             crate::theme::Theme::NORD_DARK.preview,
-            crate::theme::Theme::NORD_DARK.panel,
+            crate::theme::Theme::NORD_DARK.list,
         )
         .expect("bind Wayland globals");
         // Don't touch the user's saved list position.
@@ -3287,7 +3287,7 @@ mod tests {
             live,
             font,
             PreviewTheme::from_config(std::env::var("DOPAMISK_TEST_THEME").ok().as_deref(), None),
-            crate::theme::Theme::DOPAMISK.panel,
+            crate::theme::Theme::DOPAMISK.list,
         )
         .expect("bind Wayland globals");
         let qh = queue.handle();

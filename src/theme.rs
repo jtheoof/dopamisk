@@ -13,7 +13,7 @@
 //!
 //! `preview_theme` is accepted as an older name for `theme`. Nord colours
 //! are from the official palette (<https://www.nordtheme.com>): Polar Night
-//! nord0–3, Snow Storm nord4–6, Frost nord7–10, Aurora nord11–15.
+//! nord0–3, Snow Storm nord4–6, Frost nord7–10.
 
 use crate::config::PreviewColors;
 
@@ -39,24 +39,17 @@ pub struct PreviewTheme {
 
 /// Colours of the client list window, by role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PanelPalette {
-    /// Window, sidebar and footer background.
+pub struct ListPalette {
+    /// The window.
     pub background: Rgb,
-    /// Raised cards (a cycle-list row being dragged).
-    pub surface: Rgb,
-    /// Body text.
+    /// Characters' names.
     pub text: Rgb,
-    /// Brand/primary colour: header, active tab, links, section titles,
-    /// primary buttons.
+    /// Title strip, and the focused client.
     pub accent: Rgb,
     /// Text drawn on `accent`.
     pub on_accent: Rgb,
-    /// Dividers, outlines, hover fills.
+    /// Outlines, and what stands back.
     pub subtle: Rgb,
-    /// "Latest version" badge and success states.
-    pub success: Rgb,
-    /// Destructive / error states.
-    pub danger: Rgb,
 }
 
 /// A complete app theme.
@@ -65,7 +58,7 @@ pub struct Theme {
     // Read only by the Linux preview path.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub preview: PreviewTheme,
-    pub panel: PanelPalette,
+    pub list: ListPalette,
 }
 
 mod nord {
@@ -78,15 +71,12 @@ mod nord {
     pub const NORD6: Rgb = (0xec, 0xef, 0xf4);
     pub const NORD8: Rgb = (0x88, 0xc0, 0xd0);
     pub const NORD10: Rgb = (0x5e, 0x81, 0xac);
-    pub const NORD11: Rgb = (0xbf, 0x61, 0x6a);
-    pub const NORD14: Rgb = (0xa3, 0xbe, 0x8c);
 }
 
 const DOPAMISK_RED: Rgb = (196, 30, 58);
 const DOPAMISK_CREAM: Rgb = (252, 250, 242);
 const DOPAMISK_BLACK: Rgb = (30, 30, 30);
 const DOPAMISK_GOLD: Rgb = (180, 155, 105);
-const DOPAMISK_GREEN: Rgb = (60, 140, 70);
 
 impl Theme {
     /// The original Dopamisk look.
@@ -98,15 +88,12 @@ impl Theme {
             text: DOPAMISK_CREAM,
             background: (0, 0, 0),
         },
-        panel: PanelPalette {
+        list: ListPalette {
             background: DOPAMISK_CREAM,
-            surface: (255, 255, 255),
             text: DOPAMISK_BLACK,
             accent: DOPAMISK_RED,
             on_accent: DOPAMISK_CREAM,
             subtle: DOPAMISK_GOLD,
-            success: DOPAMISK_GREEN,
-            danger: DOPAMISK_RED,
         },
     };
 
@@ -119,15 +106,12 @@ impl Theme {
             text: nord::NORD6,
             background: nord::NORD0,
         },
-        panel: PanelPalette {
+        list: ListPalette {
             background: nord::NORD0,
-            surface: nord::NORD1,
             text: nord::NORD4,
             accent: nord::NORD8,
             on_accent: nord::NORD0,
             subtle: nord::NORD3,
-            success: nord::NORD14,
-            danger: nord::NORD11,
         },
     };
 
@@ -140,15 +124,12 @@ impl Theme {
             text: nord::NORD0,
             background: nord::NORD5,
         },
-        panel: PanelPalette {
+        list: ListPalette {
             background: nord::NORD6,
-            surface: nord::NORD5,
             text: nord::NORD0,
             accent: nord::NORD10,
             on_accent: nord::NORD6,
             subtle: nord::NORD4,
-            success: nord::NORD14,
-            danger: nord::NORD11,
         },
     };
 
@@ -266,20 +247,20 @@ mod tests {
         assert_eq!(d.preview.active, parse_hex("#88C0D0").unwrap());
         assert_eq!(d.preview.inactive, parse_hex("#3B4252").unwrap());
         assert_eq!(d.preview.text, parse_hex("#ECEFF4").unwrap());
-        assert_eq!(d.panel.background, parse_hex("#2E3440").unwrap());
-        assert_eq!(d.panel.text, parse_hex("#D8DEE9").unwrap());
-        assert_eq!(d.panel.accent, parse_hex("#88C0D0").unwrap());
+        assert_eq!(d.list.background, parse_hex("#2E3440").unwrap());
+        assert_eq!(d.list.text, parse_hex("#D8DEE9").unwrap());
+        assert_eq!(d.list.accent, parse_hex("#88C0D0").unwrap());
         let l = Theme::NORD_LIGHT;
         assert_eq!(l.preview.active, parse_hex("#5E81AC").unwrap());
         assert_eq!(l.preview.inactive, parse_hex("#D8DEE9").unwrap());
         assert_eq!(l.preview.text, parse_hex("#2E3440").unwrap());
-        assert_eq!(l.panel.background, parse_hex("#ECEFF4").unwrap());
-        assert_eq!(l.panel.accent, parse_hex("#5E81AC").unwrap());
+        assert_eq!(l.list.background, parse_hex("#ECEFF4").unwrap());
+        assert_eq!(l.list.accent, parse_hex("#5E81AC").unwrap());
     }
 
     #[test]
-    fn dopamisk_panel_matches_original_brand_colours() {
-        let p = Theme::DOPAMISK.panel;
+    fn dopamisk_list_matches_original_brand_colours() {
+        let p = Theme::DOPAMISK.list;
         assert_eq!(p.accent, (196, 30, 58));
         assert_eq!(p.background, (252, 250, 242));
         assert_eq!(p.subtle, (180, 155, 105));
