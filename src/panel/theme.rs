@@ -49,7 +49,9 @@ pub mod size {
     /// A line of a list of messages: a compact one's whole row.
     pub const MESSAGE_LINE: Pixels = px(24.);
     /// How long ago, before what's known of a system: fits "23h 59m".
-    pub const AGE: Pixels = px(52.);
+    pub const AGE: Pixels = px(60.);
+    /// The words before a line of options.
+    pub const OPTIONS_LABEL: Pixels = px(48.);
     /// The pitch of checkbox and radio rows.
     pub const CHECK_ROW: Pixels = px(28.);
     pub const CHECKBOX: Pixels = px(16.);
