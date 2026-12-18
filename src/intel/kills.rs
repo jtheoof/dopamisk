@@ -49,6 +49,8 @@ pub struct Kill {
 pub struct Pilot {
     pub id: u64,
     pub name: String,
+    /// Their alliance, or their corporation out of one.
+    pub side: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -71,6 +73,8 @@ struct Killmail {
 struct Party {
     /// Nobody for rats and structures.
     character_id: Option<u64>,
+    corporation_id: Option<u64>,
+    alliance_id: Option<u64>,
     ship_type_id: Option<u32>,
 }
 
@@ -85,7 +89,8 @@ impl Posted {
         let pilot = |p: &Party| {
             let id = p.character_id?;
             let name = names.get(&id)?.clone();
-            Some(Pilot { id, name })
+            let side = p.alliance_id.or(p.corporation_id);
+            Some(Pilot { id, name, side })
         };
         let types = eve_data::types();
         let mut ships: BTreeMap<u32, u32> = BTreeMap::new();
@@ -268,8 +273,9 @@ mod tests {
         let posted = r#"{"killmail_id": 7, "uploaded_at": 1797603156, "hash": "", "zkb": {},
             "esi": {"killmail_time": "2026-12-18T14:11:24Z", "solar_system_id": 30002187,
                 "victim": {"character_id": 1, "ship_type_id": 22456, "damage_taken": 3},
-                "attackers": [{"character_id": 2, "ship_type_id": 587},
-                    {"character_id": 3, "ship_type_id": 587},
+                "attackers": [{"character_id": 2, "ship_type_id": 587,
+                        "corporation_id": 8, "alliance_id": 9},
+                    {"character_id": 3, "ship_type_id": 587, "corporation_id": 8},
                     {"character_id": 4},
                     {"ship_type_id": 587}, {"ship_type_id": 35832}]}}"#;
         let posted: Posted = serde_json::from_str(posted).unwrap();
@@ -284,6 +290,8 @@ mod tests {
         );
         let attackers: Vec<&str> = kill.attackers.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(attackers, ["Bob", "Cyd"]);
+        let sides: Vec<_> = kill.attackers.iter().map(|p| p.side).collect();
+        assert_eq!(sides, [Some(9), Some(8)]);
         assert_eq!(kill.ships, [(587, 2)]);
     }
 
