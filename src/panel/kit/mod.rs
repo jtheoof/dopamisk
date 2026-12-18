@@ -55,7 +55,7 @@ pub use radio::Radios;
 pub use slider::Slider;
 pub use spinner::Spinner;
 #[allow(unused_imports)] // Until a window has tables.
-pub use table::{fit_column, Table, TableColumn, TableScroll};
+pub use table::{fit_column, Table, TableCell, TableColumn, TableScroll};
 #[allow(unused_imports)] // Until a window has tabs.
 pub use tabs::Tabs;
 

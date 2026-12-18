@@ -9,21 +9,23 @@
 //! header only says which column was picked. [`fit_column`] works out a
 //! column's width from its text.
 //!
-//! From the keyboard: the headers are buttons, and the rows take the
-//! focus to scroll with the arrows, Page Up and Down, Home and End.
+//! A click selects a row, a double-click opens it, where the view has
+//! something to open. From the keyboard, the headers are buttons, and the
+//! rows take the focus: the arrows, Page Up and Down, Home and End move
+//! the selection, or scroll where there's none, and Enter opens.
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
     canvas, div, prelude::*, uniform_list, AnyElement, App, ClickEvent, ElementId, IntoElement,
-    KeyDownEvent, Pixels, RenderOnce, ScrollHandle, ScrollStrategy, SharedString,
+    KeyDownEvent, Pixels, RenderOnce, Role, ScrollHandle, ScrollStrategy, SharedString,
     UniformListScrollHandle, Window,
 };
 use gpui_base::{Scrollbar, ScrollbarMode};
 
 use super::frame::{self, Cut, KeyPress};
-use super::{icons, Tip as _};
+use super::{icons, Tip as _, Truncated};
 use crate::panel::theme::{color, size, text, tokens};
 
 /// A column of a [`Table`].
@@ -97,9 +99,9 @@ impl TableScroll {
 /// The width a column needs for its title and `texts`, within
 /// `theme::size`'s limits. Work it out when the rows change, not at every
 /// frame.
-pub fn fit_column<'a>(
-    title: &'a str,
-    texts: impl Iterator<Item = &'a str>,
+pub fn fit_column(
+    title: &str,
+    texts: impl Iterator<Item = SharedString>,
     window: &Window,
     cx: &App,
 ) -> Pixels {
@@ -116,8 +118,11 @@ pub fn fit_column<'a>(
     // Laying out each text would be slow with thousands: the widest going
     // by its letters is as good.
     let mut letters: HashMap<char, Pixels> = HashMap::new();
-    let mut widest = ("", Pixels::ZERO);
+    let mut widest = (SharedString::default(), Pixels::ZERO);
     for text in texts {
+        if widest.1 >= size::COLUMN_MAX {
+            return size::COLUMN_MAX;
+        }
         let width = text.chars().fold(Pixels::ZERO, |sum, c| {
             let letter = letters
                 .entry(c)
@@ -129,14 +134,29 @@ pub fn fit_column<'a>(
         }
     }
     let title = measure(title) + size::ICON_SMALL + size::S4;
-    let widest = title.max(measure(widest.0)).max(widest.1);
+    let widest = title.max(measure(&widest.0)).max(widest.1);
     // A pixel more, as the width is rounded where it's drawn.
     (widest.ceil() + size::LINE + size::S8 * 2.).clamp(size::COLUMN_MIN, size::COLUMN_MAX)
 }
 
-type Cell = Rc<dyn Fn(usize, usize, &mut Window, &mut App) -> AnyElement>;
+/// What a cell of a [`Table`] shows.
+pub enum TableCell {
+    /// Cut off with "…" where it doesn't fit, and then all of it in a
+    /// tooltip.
+    Text(SharedString),
+    /// The same, less strong.
+    Secondary(SharedString),
+    Empty,
+    Element(AnyElement),
+}
+
+/// The group of a row, for what changes when it's under the pointer.
+const ROW: &str = "table-row";
+
+type Cell = Rc<dyn Fn(usize, usize, &mut Window, &mut App) -> TableCell>;
 type OnSort = Rc<dyn Fn(usize, &mut Window, &mut App)>;
-type OnRow = Rc<dyn Fn(usize, &ClickEvent, &mut Window, &mut App)>;
+type OnRow = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+type OnHover = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 pub struct Table {
@@ -146,19 +166,21 @@ pub struct Table {
     cell: Cell,
     scroll: TableScroll,
     sorted: Option<(usize, bool)>,
+    selected: Option<usize>,
     on_sort: Option<OnSort>,
-    on_click: Option<OnRow>,
+    on_select: Option<OnRow>,
+    on_open: Option<OnRow>,
+    on_hover: Option<OnHover>,
 }
 
 impl Table {
-    /// `cell` draws the content of a cell, by row and column: text takes
-    /// the table's size and colour, and is cut off with "…".
+    /// `cell` says what a cell shows, by row and column.
     pub fn new(
         id: impl Into<SharedString>,
         columns: Vec<TableColumn>,
         rows: usize,
         scroll: &TableScroll,
-        cell: impl Fn(usize, usize, &mut Window, &mut App) -> AnyElement + 'static,
+        cell: impl Fn(usize, usize, &mut Window, &mut App) -> TableCell + 'static,
     ) -> Self {
         Table {
             id: id.into(),
@@ -167,8 +189,11 @@ impl Table {
             cell: Rc::new(cell),
             scroll: scroll.clone(),
             sorted: None,
+            selected: None,
             on_sort: None,
-            on_click: None,
+            on_select: None,
+            on_open: None,
+            on_hover: None,
         }
     }
 
@@ -184,13 +209,41 @@ impl Table {
         self
     }
 
-    /// A row was clicked.
-    pub fn on_click(
-        mut self,
-        f: impl Fn(usize, &ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(f));
+    /// The selected row. The view keeps it, as the rows may change places.
+    pub fn selected(mut self, row: Option<usize>) -> Self {
+        self.selected = row;
         self
+    }
+
+    /// A row was selected, with a click or from the keyboard.
+    pub fn on_select(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_select = Some(Rc::new(f));
+        self
+    }
+
+    /// A row was opened: a double-click, or Enter on the selected one.
+    pub fn on_open(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_open = Some(Rc::new(f));
+        self
+    }
+
+    /// The pointer came over the rows, or left them: a good time to leave
+    /// them in their places.
+    pub fn on_hover(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_hover = Some(Rc::new(f));
+        self
+    }
+
+    /// Scroll sideways until a column is in sight.
+    fn show_column(&self, index: usize) {
+        let handle = &self.scroll.columns;
+        let before = self.columns[..index].iter();
+        let left = before.fold(Pixels::ZERO, |sum, c| sum + c.width);
+        let right = left + self.columns[index].width;
+        let mut offset = handle.offset();
+        let width = handle.bounds().size.width;
+        offset.x = offset.x.min(width - right).max(-left).min(Pixels::ZERO);
+        handle.set_offset(offset);
     }
 
     fn header(&self, index: usize, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -206,7 +259,14 @@ impl Table {
             .size(size::ICON_SMALL)
             .flex_none()
         });
-        let title = div().min_w_0().truncate().child(column.title.clone());
+        let title = div().min_w_0().map(|d| match &column.tip {
+            // Its own tooltip says more.
+            Some(_) => d.truncate().child(column.title.clone()),
+            None => {
+                let id = SharedString::from(format!("{}-title-{index}", self.id));
+                d.child(Truncated::new(id, column.title.clone()))
+            }
+        });
         let content = |d: gpui::Div| {
             if column.right {
                 d.justify_end().children(caret).child(title)
@@ -237,6 +297,17 @@ impl Table {
             .clone();
         let keys = KeyPress::new(&id, &focus, window, cx);
         let ring = frame::shows_ring(&focus, window);
+        let in_sight = window.use_keyed_state(
+            SharedString::from(format!("{}-sight-{index}", self.id)),
+            cx,
+            |_, _| false,
+        );
+        if ring != *in_sight.read(cx) {
+            in_sight.update(cx, |s, _| *s = ring);
+            if ring {
+                self.show_column(index);
+            }
+        }
         let spoken = match sorted {
             Some(true) => format!("{}, Sorted Largest First", column.title),
             Some(false) => format!("{}, Sorted Smallest First", column.title),
@@ -270,7 +341,7 @@ impl Table {
     }
 }
 
-/// A focus ring along an element's own edge.
+/// The place of a cell, its header's included.
 fn cell_box(column: &TableColumn) -> gpui::Div {
     div()
         .flex_none()
@@ -292,35 +363,81 @@ impl RenderOnce for Table {
             // The bar down the side lies over the end of the rows.
             .fold(size::SCROLLBAR, |sum, c| sum + c.width);
 
-        let (columns, cell, on_click) = (
-            self.columns.clone(),
-            self.cell.clone(),
-            self.on_click.clone(),
-        );
-        let row_id = id("row");
-        let hover = color(t.hover);
+        let (columns, cell, selected) = (self.columns.clone(), self.cell.clone(), self.selected);
+        let (select, open) = (self.on_select.clone(), self.on_open.clone());
+        let table = self.id.clone();
         let list = uniform_list(id("rows"), self.rows, move |range, window, cx| {
             range
                 .map(|row| {
-                    let cells = columns.iter().enumerate().map(|(i, column)| {
-                        cell_box(column)
-                            .flex()
-                            .items_center()
-                            .when(column.right, |d| d.justify_end())
-                            .px(size::S8)
-                            .child(div().min_w_0().truncate().child(cell(row, i, window, cx)))
-                    });
-                    let cells: Vec<_> = cells.collect();
+                    let chosen = selected == Some(row);
+                    let mut label = None;
+                    let cells: Vec<_> = columns
+                        .iter()
+                        .enumerate()
+                        .map(|(i, column)| {
+                            let place = cell_box(column)
+                                .flex()
+                                .items_center()
+                                .when(column.right, |d| d.justify_end())
+                                .px(size::S8);
+                            let content = cell(row, i, window, cx);
+                            if let (None, TableCell::Text(text)) = (&label, &content) {
+                                label = Some(text.clone());
+                            }
+                            let secondary = matches!(content, TableCell::Secondary(_));
+                            match content {
+                                TableCell::Empty => place,
+                                TableCell::Element(element) => place.child(element),
+                                TableCell::Text(text) | TableCell::Secondary(text) => {
+                                    let id = format!("{table}-cell-{row}-{i}");
+                                    let text = Truncated::new(SharedString::from(id), text);
+                                    // Too faint on a row that's lit up.
+                                    let faint = secondary && !chosen;
+                                    place.child(
+                                        div()
+                                            .min_w_0()
+                                            .when(!column.right, |d| d.w_full())
+                                            .when(faint, |d| {
+                                                d.text_color(color(t.text_secondary))
+                                                    .group_hover(ROW, |s| {
+                                                        s.text_color(color(t.text))
+                                                    })
+                                            })
+                                            .child(text),
+                                    )
+                                }
+                            }
+                        })
+                        .collect();
+                    let (select, open) = (select.clone(), open.clone());
                     div()
-                        .id(ElementId::NamedInteger(row_id.clone(), row as u64))
+                        .id(ElementId::NamedInteger(
+                            format!("{table}-row").into(),
+                            row as u64,
+                        ))
+                        .group(ROW)
+                        .role(Role::Row)
+                        .aria_row_index(row)
+                        .aria_selected(chosen)
+                        .when_some(label, |d, label| d.aria_label(label))
                         .flex()
                         .w_full()
                         .h(size::TABLE_ROW)
                         .pr(size::SCROLLBAR)
-                        .hover(|s| s.bg(hover))
-                        .when_some(on_click.clone(), |d, f| {
-                            d.cursor_pointer()
-                                .on_click(move |ev, window, cx| f(row, ev, window, cx))
+                        .hover(|s| s.bg(color(t.hover)))
+                        .when(chosen, |d| d.bg(color(t.selected)))
+                        .when(select.is_some() || open.is_some(), |d| {
+                            d.active(|s| s.bg(color(t.pressed))).on_click(
+                                move |ev: &ClickEvent, window, cx| {
+                                    let f = match ev.click_count() {
+                                        2 => &open,
+                                        _ => &select,
+                                    };
+                                    if let Some(f) = f {
+                                        f(row, window, cx);
+                                    }
+                                },
+                            )
                         })
                         .children(cells)
                 })
@@ -334,30 +451,69 @@ impl RenderOnce for Table {
             .read(cx)
             .clone();
         let ring = frame::shows_ring(&focus, window);
-        let (rows, scroll) = (self.rows, self.scroll.rows.clone());
+        let (rows, scroll) = (self.rows, self.scroll.clone());
+        let (select, open) = (self.on_select.clone(), self.on_open.clone());
         let keys = move |ev: &KeyDownEvent, window: &mut Window, cx: &mut App| {
             if ev.keystroke.modifiers.modified() || rows == 0 {
                 return;
             }
             let (top, page) = {
-                let handle = &scroll.0.borrow().base_handle;
+                let handle = &scroll.rows.0.borrow().base_handle;
                 let rows = |height: Pixels| (height / size::TABLE_ROW).floor().max(0.) as usize;
                 (rows(-handle.offset().y), rows(handle.bounds().size.height))
             };
             let page = page.max(1);
+            // From the selected row; the first press selects the first in
+            // sight.
+            let choose = select.is_some();
+            let from = if choose { selected } else { Some(top) };
+            let step = |to: &dyn Fn(usize) -> usize| from.map_or(top, to);
             let to = match ev.keystroke.key.as_str() {
-                "down" => top + 1,
-                "up" => top.saturating_sub(1),
-                "pagedown" => top + page,
-                "pageup" => top.saturating_sub(page),
+                "down" => step(&|row| row + 1),
+                "up" => step(&|row| row.saturating_sub(1)),
+                "pagedown" => step(&|row| row + page),
+                "pageup" => step(&|row| row.saturating_sub(page)),
                 "home" => 0,
                 "end" => rows - 1,
+                key @ ("left" | "right") => {
+                    let mut offset = scroll.columns.offset();
+                    let way = if key == "left" { 1. } else { -1. };
+                    offset.x = (offset.x + size::COLUMN_STEP * way)
+                        .max(-scroll.columns.max_offset().x)
+                        .min(Pixels::ZERO);
+                    scroll.columns.set_offset(offset);
+                    cx.stop_propagation();
+                    window.refresh();
+                    return;
+                }
+                "enter" => {
+                    if let (Some(open), Some(row)) = (&open, selected) {
+                        cx.stop_propagation();
+                        open(row, window, cx);
+                    }
+                    return;
+                }
                 _ => return,
             };
-            scroll.scroll_to_item_strict(to.min(rows - 1), ScrollStrategy::Top);
+            let to = to.min(rows - 1);
+            if let Some(select) = &select {
+                // No further than it takes to see it.
+                let strategy = if to < top {
+                    ScrollStrategy::Top
+                } else {
+                    ScrollStrategy::Bottom
+                };
+                if !(top..top + page).contains(&to) {
+                    scroll.rows.scroll_to_item_strict(to, strategy);
+                }
+                select(to, window, cx);
+            } else {
+                scroll.rows.scroll_to_item_strict(to, ScrollStrategy::Top);
+            }
             cx.stop_propagation();
             window.refresh();
         };
+        let on_hover = self.on_hover.clone();
         // The bar along the bottom has its own place, under the rows.
         let wider = self.scroll.columns.max_offset().x > Pixels::ZERO;
         let bar = |axis: Scrollbar| axis.mode(ScrollbarMode::Always).viewport_from_layout();
@@ -397,6 +553,11 @@ impl RenderOnce for Table {
                             .child(
                                 div()
                                     .id(id("body"))
+                                    .role(Role::Table)
+                                    .aria_row_count(self.rows)
+                                    .when_some(on_hover, |d, f| {
+                                        d.on_hover(move |over, window, cx| f(*over, window, cx))
+                                    })
                                     .track_focus(&focus)
                                     .on_key_down(keys)
                                     .flex_1()

@@ -122,6 +122,8 @@ pub mod size {
     /// The narrowest and widest a table's column gets to fit its text.
     pub const COLUMN_MIN: Pixels = px(40.);
     pub const COLUMN_MAX: Pixels = px(240.);
+    /// How far Left and Right scroll a table sideways.
+    pub const COLUMN_STEP: Pixels = px(80.);
     /// A scrollbar along a table's edge.
     pub const SCROLLBAR: Pixels = px(12.);
     /// The map: its search field, the list under it, and the card of the
