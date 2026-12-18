@@ -11,6 +11,8 @@ mod clock;
 mod config;
 mod cycle_state;
 mod daemon;
+#[allow(dead_code)] // until the intel screens use it
+mod eve_api;
 #[allow(dead_code)] // until the intel screens use all of it
 mod eve_data;
 mod eve_fonts;
