@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use gpui::{prelude::*, AnyView, App, Context, Entity, Render, Window};
 use gpui_kit_assets::IconName;
 
+use super::intel::Intel;
 use super::store::Store;
 use crate::config::{Config, LiveSettings};
 use crate::eve_settings::accounts::Accounts;
@@ -80,6 +81,9 @@ pub struct Shared {
     pub store: Entity<Store>,
     pub live: Arc<Mutex<LiveSettings>>,
     pub status: Entity<Status>,
+    /// What the intel channels say, and where the characters are.
+    #[allow(dead_code)] // until Intel Reports shows it
+    pub intel: Entity<Intel>,
 }
 
 impl Shared {

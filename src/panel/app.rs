@@ -15,6 +15,7 @@ use gpui_base::{set_reduce_motion_preference, ReduceMotionPreference};
 use gpui_component::Root;
 
 use super::chrome::Chrome;
+use super::intel::Intel;
 use super::screens::{self, AnyScreen, Shared, Status};
 use super::store::Store;
 use super::windows::Feature;
@@ -113,6 +114,7 @@ impl Panel {
             store: store.clone(),
             live,
             status,
+            intel: Intel::start(&store, cx),
         };
         let screens = screens::all(&shared, cx);
         let features = screens::windows(&shared, cx);
