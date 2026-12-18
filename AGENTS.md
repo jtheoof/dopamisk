@@ -96,7 +96,9 @@ scripts/check.sh
 
 It runs the checks CI runs on a pull request (commit messages, fmt,
 clippy, unit tests) and prints only what fails.
-Tools that aren't installed are skipped with a hint on how to get them.
+A check whose tool isn't installed is skipped, with a hint on how to get
+it and a warning at the end: install it and run the script again before
+pushing.
 
 `./run-tests.sh` also runs the integration tests, which need a display
 (see the comment at the top of that script). They open real windows and
