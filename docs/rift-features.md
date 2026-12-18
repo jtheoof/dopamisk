@@ -121,6 +121,13 @@ Dopamisk has a region map (`dopamisk map`) with your characters on it.
 - [x] keep: system colours by security, hostiles, jumps, kills, NPC
   kills and sovereignty
 - [x] keep: jump range from a system or character
+- [ ] keep: a popup over a system with intel: pilots with portrait, alliance
+  and ticker, ships, the gate they're at; a click opens zKillboard
+- [ ] not from Rift: pilots' tags, the system's worst one, and how
+  dangerous they are, from zKillboard
+- [ ] change: the ships around a system with intel, by class as in EVE's
+  overview; they turn while it's fresh, where Rift's always do
+- [ ] not from Rift: each part of the popup can be switched off
 - [ ] later: markers; Ansiblexes as connections; Thera and Turnur;
   storms, incursions, sovereignty upgrades, skyhooks
 - [ ] later: assets, clones and standings (need an EVE login)

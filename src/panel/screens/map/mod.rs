@@ -1,7 +1,9 @@
 //! The map: all of New Eden, a region to a tab, or the systems near one,
 //! with the characters, the intel, and systems coloured by what's asked
 //! of them. What it works out is in `crate::map`; here are its state
-//! (this file), its window (`view`) and the drawing (`canvas`).
+//! (this file), its window (`view`), the drawing (`canvas`), the popups
+//! over it (`popup`), what's found out for them (`known`) and the ships that
+//! turn around systems (`ships`).
 //!
 //! It follows the main character, the configured one or the first that's
 //! logged in: the region's tab goes where they go, until another region
@@ -9,6 +11,10 @@
 //! `panel_bridge::request(UiRequest::ShowOnMap(Some(id)))`.
 
 mod canvas;
+mod known;
+mod popup;
+mod ships;
+mod symbols;
 mod view;
 
 use std::cell::RefCell;
@@ -23,6 +29,7 @@ use super::{Screen, Shared};
 use crate::config::MapSettings;
 use crate::eve_api::Api;
 use crate::eve_data::{self, universe::Universe};
+use crate::intel::positions::now;
 use crate::intel::state::Known;
 use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{Inputs, Mode, Painted};
@@ -30,6 +37,8 @@ use crate::map::intel::{self, Layer};
 use crate::map::jump_range::{self, Ship};
 use crate::map::status::{Status, Timer};
 use crate::panel::kit::icons;
+use crate::panel::motion;
+use crate::panel::tokens::Tokens;
 use crate::panel_bridge::UiRequest;
 
 /// How often the ages of the intel move on, and EVE may be asked again.
@@ -62,6 +71,18 @@ impl Lens {
         let fit = || Camera::fit(chart, self.size.0, self.size.1);
         self.cameras.get(&chart.kind).copied().unwrap_or_else(fit)
     }
+
+    /// Bring the system asked for to the middle, once it's known how big
+    /// the window is.
+    fn go(&mut self, chart: &Chart) {
+        if self.size.0 <= 0.0 {
+            return;
+        }
+        if let Some(node) = self.look.take().and_then(|s| chart.node(s)) {
+            let close = self.camera(chart).close_to(chart.nodes[node].at, chart);
+            self.cameras.insert(chart.kind, close);
+        }
+    }
 }
 
 /// Where jumps are shown from, and how far each system in range is.
@@ -93,11 +114,17 @@ pub struct Map {
     painted: Rc<Painted>,
     known: Rc<Known>,
     intel: Rc<Layer>,
+    /// About the pilots shown.
+    found_out: known::Known,
     status: Rc<Status>,
     timer: Timer,
     lens: Rc<RefCell<Lens>>,
     /// While the window is open.
     ticking: Option<Task<()>>,
+    /// Nothing moves: the desktop asks for less motion, or hasn't said
+    /// yet. It's asked while the window is open.
+    still: bool,
+    watching: Option<Task<()>>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -139,10 +166,13 @@ impl Screen for Map {
             }),
             known: Rc::default(),
             intel: Rc::default(),
+            found_out: known::Known::default(),
             status: Rc::default(),
             timer: Timer::default(),
             lens: Rc::default(),
             ticking: None,
+            still: true,
+            watching: None,
             _subs: subs,
         };
         map.work_out();
@@ -173,8 +203,22 @@ impl Screen for Map {
                 }
             })
         });
+        self.watching = visible.then(|| {
+            cx.spawn(async move |this, cx| {
+                motion::watch(|less| {
+                    let _ = this.update(cx, |map, cx| {
+                        map.still = less;
+                        cx.notify();
+                    });
+                })
+                .await
+            })
+        });
         if visible {
             self.ask_status(cx);
+            self.found_out.open(cx);
+        } else {
+            self.found_out.close();
         }
     }
 
@@ -394,6 +438,47 @@ impl Map {
         self.settings.nearby_jumps = jumps;
         self.shared.edit(cx, move |c| c.map.nearby_jumps = jumps);
         self.changed(cx);
+    }
+
+    /// What's said of a system in its popup, besides the intel.
+    fn head(&self, system: usize, cx: &gpui::App) -> popup::Head {
+        let intel = self.shared.intel.read(cx);
+        let holders = self.status.holders.as_ref();
+        let holder = holders.and_then(|h| self.status.names.get(h.get(&system)?));
+        let mine = intel.positions.iter().filter(|(_, at)| *at == system);
+        let mine: Vec<&str> = mine.map(|(name, _)| name.as_str()).collect();
+        let heard = self.intel.get(&system);
+        popup::Head {
+            system,
+            count: heard.map_or(0, |i| i.count),
+            time: heard.map_or(0, |i| i.time),
+            clear: heard.is_some_and(|i| i.clear),
+            holder: holder.map(|h| h.clone().into()),
+            jumps: intel.jumps.get(&system).copied(),
+            mine: (!mine.is_empty()).then(|| {
+                let are = if mine.len() == 1 { "is" } else { "are" };
+                format!("{} {are}", mine.join(", ")).into()
+            }),
+        }
+    }
+
+    /// What the intel's rows are drawn from.
+    fn look<'a>(&'a self, t: &'a Tokens, keys: bool) -> popup::Look<'a> {
+        popup::Look {
+            t,
+            now: now(),
+            data: self.data,
+            known: &self.found_out,
+            settings: &self.settings,
+            keys,
+        }
+    }
+
+    /// Switch a part of the popups on or off.
+    fn set_option(&mut self, set: fn(&mut MapSettings, bool), on: bool, cx: &mut Context<Self>) {
+        set(&mut self.settings, on);
+        self.shared.edit(cx, move |c| set(&mut c.map, on));
+        cx.notify();
     }
 
     /// Show the systems around one; None for around the main.

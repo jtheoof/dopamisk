@@ -14,12 +14,13 @@ use gpui::{
     TextAlign, TextRun, TransformationMatrix, Window,
 };
 
-use super::Lens;
+use super::{ships, Lens};
 use crate::clock::ago;
 use crate::eve_data::universe::Universe;
 use crate::map::chart::{Camera, Chart, Crosses, Kind};
 use crate::map::colors::{self, security_color, Painted};
 use crate::map::intel::{Age, Intel, Layer};
+pub use crate::map::popup::{Area, XY};
 use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::{Rgb, Tokens};
 
@@ -46,6 +47,11 @@ const STUB: f32 = 70.0;
 /// A ring goes this far around a system, and is at least this big.
 const RING: f32 = 4.0;
 const SMALLEST_RING: f32 = 6.0;
+/// The ships around a system: how far their middles are past its glow.
+/// Eight of them have room on a ring this big.
+const SHIPS_AT: f32 = 8.0;
+/// From a system's glow to past its ships.
+const PAST_SHIPS: f32 = SHIPS_AT + ships::SIDE / 2.0 + 2.0;
 /// A line of text, as much taller than its letters.
 const LEADING: f32 = 1.2;
 /// The most lines new intel shows by itself.
@@ -55,10 +61,6 @@ const INTEL_LINES: usize = 3;
 const LINE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 3.25h8v1.5H0z"/></svg>"#;
 const LINE_WIDTH: f32 = 1.5;
 
-type XY = (f32, f32);
-/// From a corner to the other.
-pub type Area = (XY, XY);
-
 /// What a frame shows.
 pub struct Scene {
     pub data: &'static Universe,
@@ -67,6 +69,13 @@ pub struct Scene {
     pub notes: Box<dyn Fn(usize) -> Option<String>>,
     pub intel: Rc<Layer>,
     pub now: i64,
+    /// The systems with a popup, which says their names, and where the
+    /// popups are, from the map's corner.
+    pub popups: Vec<(usize, Area)>,
+    /// The map's corner in the window.
+    pub origin: XY,
+    /// Whether the ships reported are drawn around their systems.
+    pub ships_around: bool,
     /// Each character and their system.
     pub positions: Rc<Vec<(String, usize)>>,
     /// The one followed, named first.
@@ -146,6 +155,35 @@ fn shape(
     window.text_system().shape_line(text, at, &[run], None)
 }
 
+/// What goes over the ships: the names that matter, with what's said of
+/// their systems, and the rings around the systems pointed at and picked.
+#[derive(Default)]
+pub struct OnTop {
+    labels: Vec<Label>,
+    rings: Vec<(XY, f32, Hsla)>,
+}
+
+impl OnTop {
+    pub fn paint(&self, t: &Tokens, window: &mut Window, cx: &mut App) {
+        let background = color(t.map_background).opacity(0.85);
+        window.paint_layer(|window| {
+            for &(at, r, ink) in &self.rings {
+                ring(at, r, 1.0, ink, window);
+            }
+        });
+        window.paint_layer(|window| {
+            for label in &self.labels {
+                label.paint_plate(background, window);
+            }
+        });
+        window.paint_layer(|window| {
+            for label in &self.labels {
+                label.paint_text(window, cx);
+            }
+        });
+    }
+}
+
 /// Text by a system: its lines, each of one or more pieces.
 struct Label {
     at: XY,
@@ -157,6 +195,10 @@ struct Label {
     on_top: bool,
     /// There even without room.
     always: bool,
+    /// The lines it can't do without: the rest go when there's no room.
+    least: usize,
+    /// How much further from its system it starts.
+    aside: f32,
 }
 
 const PIECE_GAP: f32 = 5.0;
@@ -189,22 +231,27 @@ impl Taken {
 
 impl Label {
     fn new(at: XY, lines: Vec<Vec<ShapedLine>>, on_top: bool) -> Self {
+        Label {
+            at,
+            size: Self::size(&lines),
+            least: lines.len(),
+            lines,
+            region: None,
+            on_top,
+            always: false,
+            aside: 0.0,
+        }
+    }
+
+    fn size(lines: &[Vec<ShapedLine>]) -> XY {
         let width = |line: &Vec<ShapedLine>| {
             let pieces: f32 = line.iter().map(|p| f32::from(p.width)).sum();
             pieces + PIECE_GAP * line.len().saturating_sub(1) as f32
         };
-        let size = (
+        (
             lines.iter().map(width).fold(0.0, f32::max),
             lines.len() as f32 * line_height(),
-        );
-        Label {
-            at,
-            lines,
-            size,
-            region: None,
-            on_top,
-            always: false,
-        }
+        )
     }
 
     fn area(&self) -> Area {
@@ -212,9 +259,10 @@ impl Label {
     }
 
     /// Put it by a system of radius `r`, right of it or else left, under
-    /// or over it, where nothing is yet; false if there's no room.
+    /// or over it, where nothing is yet, shorter if it has to be; false if
+    /// there's no room.
     fn place(&mut self, (x, y): XY, r: f32, taken: &mut Taken) -> bool {
-        let aside = r + RING + 3.0;
+        let aside = r + RING + 3.0 + self.aside;
         let (w, h) = self.size;
         let spots = [
             (x + aside, y + 2.0),
@@ -230,6 +278,11 @@ impl Label {
                 taken.add(self.area());
                 return true;
             }
+        }
+        if self.lines.len() > self.least {
+            self.lines.pop();
+            self.size = Self::size(&self.lines);
+            return self.place((x, y), r, taken);
         }
         self.at = spots[0];
         if self.always {
@@ -370,6 +423,29 @@ pub fn radius(gap: f32) -> f32 {
     (gap * RADIUS).clamp(RADII.0, RADII.1)
 }
 
+/// From the middle of a system to its popup: past the glow, and the ships
+/// with `ships`.
+pub fn clearance(gap: f32, ships: bool) -> f32 {
+    let ships = ships && gap >= CLOSE;
+    let past = if ships { PAST_SHIPS } else { 0.0 };
+    radius(gap).max(SMALLEST_RING / 2.0) + RING + 4.0 + past
+}
+
+/// From the middle of a system to the middles of the ships around it.
+pub fn to_ships(gap: f32) -> f32 {
+    radius(gap).max(SMALLEST_RING / 2.0) + RING + 2.0 + SHIPS_AT
+}
+
+/// Whether ships are drawn around systems at this zoom.
+pub fn has_ships(gap: f32) -> bool {
+    gap >= CLOSE
+}
+
+/// Whether names are shown at this zoom, and popups open by themselves.
+pub fn is_close(gap: f32) -> bool {
+    gap >= NAMES
+}
+
 /// Where a stub ends, on screen.
 fn stub_end((x, y): XY, dir: XY) -> XY {
     (x + dir.0 * STUB, y + dir.1 * STUB)
@@ -385,7 +461,7 @@ pub enum Hit {
 }
 
 /// How near a system the pointer has to be.
-const REACH: f32 = 12.0;
+pub const REACH: f32 = 12.0;
 
 impl Lens {
     pub fn hit(&self, at: Point<Pixels>, chart: &Chart) -> Option<Hit> {
@@ -403,10 +479,12 @@ impl Lens {
 }
 
 impl Scene {
+    /// All but what goes on top, which it leaves in `on_top`.
     pub fn paint(
         &self,
         lens: &RefCell<Lens>,
         shaped: &RefCell<Shaped>,
+        on_top: &RefCell<OnTop>,
         bounds: Bounds<Pixels>,
         window: &mut Window,
         cx: &mut App,
@@ -416,13 +494,7 @@ impl Scene {
         let camera = {
             let mut lens = lens.borrow_mut();
             (lens.origin, lens.size) = (origin, (w, h));
-            let look = lens.look.take().and_then(|s| self.chart.node(s));
-            if let Some(node) = look {
-                let close = lens
-                    .camera(&self.chart)
-                    .close_to(self.chart.nodes[node].at, &self.chart);
-                lens.cameras.insert(self.chart.kind, close);
-            }
+            lens.go(&self.chart);
             lens.camera(&self.chart)
         };
         let mut shaped = shaped.borrow_mut();
@@ -434,11 +506,12 @@ impl Scene {
         }
         shaped.lines.next_frame();
         let mask = ContentMask { bounds };
-        let regions = window.with_content_mask(Some(mask), |window| {
+        let (regions, over) = window.with_content_mask(Some(mask), |window| {
             window.paint_quad(fill(bounds, color(self.tokens.map_background)));
             self.paint_chart(camera, origin, bounds, &mut shaped, window, cx)
         });
         lens.borrow_mut().regions = regions;
+        *on_top.borrow_mut() = over;
     }
 
     fn system_color(&self, system: usize) -> Hsla {
@@ -449,7 +522,7 @@ impl Scene {
         }
     }
 
-    /// Where the names that open a region went.
+    /// Where the names that open a region went, and what goes on top.
     fn paint_chart(
         &self,
         camera: Camera,
@@ -458,7 +531,7 @@ impl Scene {
         shaped: &mut Shaped,
         window: &mut Window,
         cx: &mut App,
-    ) -> Vec<(u32, Area)> {
+    ) -> (Vec<(u32, Area)>, OnTop) {
         let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         let chart = &*self.chart;
         let t = &self.tokens;
@@ -519,11 +592,11 @@ impl Scene {
             .collect();
         let labels = self.labels(&places, &seen, &stubs, &regions, gap, shaped, window);
         let background = color(t.map_background);
-        let (over, under): (Vec<&Label>, Vec<&Label>) = labels.iter().partition(|l| l.on_top);
+        let opens = |l: &Label| Some((l.region?, l.area()));
+        let opens = labels.iter().filter_map(opens).collect();
+        let (over, under): (Vec<Label>, Vec<Label>) = labels.into_iter().partition(|l| l.on_top);
         // Names of regions are over their systems, so is what dims those.
-        let names: Vec<&Label> = (under.iter().copied())
-            .filter(|l| l.region.is_some())
-            .collect();
+        let names = under.iter().filter(|l| l.region.is_some());
         window.paint_layer(|window| {
             for label in under.iter().filter(|l| l.region.is_none()) {
                 label.paint_plate(background.opacity(0.7), window);
@@ -566,18 +639,14 @@ impl Scene {
                 label.paint_text(window, cx);
             }
         });
-        window.paint_layer(|window| {
-            for label in &over {
-                label.paint_plate(background.opacity(0.85), window);
-            }
-        });
-        window.paint_layer(|window| {
-            for label in &over {
-                label.paint_text(window, cx);
-            }
-        });
-        let opens = |l: &Label| Some((l.region?, l.area()));
-        labels.iter().filter_map(opens).collect()
+        let rings = self.rings(&places, r);
+        (
+            opens,
+            OnTop {
+                labels: over,
+                rings,
+            },
+        )
     }
 
     /// A glow the colour of its age, so it's seen from afar.
@@ -586,6 +655,15 @@ impl Scene {
         let around = r.max(SMALLEST_RING / 2.0) + RING + 2.0;
         disc(at, around, ink.opacity(0.35), window);
         ring(at, around, 1.0, ink, window);
+    }
+
+    /// How much further the ships around a system go than its glow.
+    fn room_for_ships(&self, system: usize, gap: f32) -> f32 {
+        let ships = self.intel.get(&system).is_some_and(|i| !i.ships.is_empty());
+        match ships && self.ships_around && gap >= CLOSE {
+            true => PAST_SHIPS,
+            false => 0.0,
+        }
     }
 
     fn intel_color(&self, intel: &Intel) -> Hsla {
@@ -618,14 +696,18 @@ impl Scene {
                 disc(*at, size + RING, color(t.pressed).opacity(0.6), window);
             }
         }
-        for (node, ink) in [
-            (self.hovered, t.text_secondary),
-            (self.picked, t.text_strong),
-        ] {
-            if let Some(at) = node.and_then(|n| places.get(n)) {
-                ring(*at, size + RING, 1.0, color(ink), window);
-            }
-        }
+    }
+
+    /// Around the systems pointed at and picked.
+    fn rings(&self, places: &[XY], r: f32) -> Vec<(XY, f32, Hsla)> {
+        let size = (r + RING).max(SMALLEST_RING) + RING;
+        let shown = [
+            (self.hovered, self.tokens.text_secondary),
+            (self.picked, self.tokens.text_strong),
+        ];
+        let ring =
+            |(node, ink): (Option<usize>, Rgb)| Some((*places.get(node?)?, size, color(ink)));
+        shown.into_iter().filter_map(ring).collect()
     }
 
     /// Who's in each system: the main, or the first, and how many more.
@@ -665,6 +747,9 @@ impl Scene {
         let mut labels: Vec<(XY, Label)> = Vec::new();
         for &n in seen {
             let system = self.chart.nodes[n].system;
+            if self.popups.iter().any(|p| p.0 == system) {
+                continue;
+            }
             let intel = self.intel.get(&system);
             let new = intel.filter(|i| i.age(self.now) == Age::New);
             let shown = Some(n) == self.picked || Some(n) == self.hovered;
@@ -673,13 +758,16 @@ impl Scene {
             }
             let (name, security) = self.name(system, shaped, window);
             let mut lines = vec![vec![name, security]];
+            let mut least = 1;
             let mut say = |text: SharedString, ink: Rgb, shaped: &mut Shaped| {
                 lines.push(vec![shaped.shape(text, text::DETAIL, ink, window)]);
             };
             if let Some(names) = pilots.get(&system).filter(|_| gap >= NAMES) {
                 say(names.clone(), t.primary, shaped);
+                least += 1;
             }
             if let Some(intel) = intel {
+                least += 1;
                 let ago = ago(self.now - intel.time);
                 // What there is in a word: how many, or the first thing
                 // said when nobody counted.
@@ -694,7 +782,8 @@ impl Scene {
                     self.intel_ink(intel),
                     shaped,
                 );
-                if new.is_some() || shown {
+                // The details have the rest of the system picked.
+                if (new.is_some() || shown) && Some(n) != self.picked {
                     let more = rest.iter().filter(|line| **line != what);
                     for line in more.take(INTEL_LINES) {
                         say(line.clone().into(), t.text, shaped);
@@ -712,6 +801,8 @@ impl Scene {
             let always = shown || (matters && gap >= NAMES);
             let mut label = Label::new(places[n], lines, new.is_some() || always);
             label.always = always;
+            label.aside = self.room_for_ships(system, gap);
+            label.least = least;
             labels.push((places[n], label));
         }
         for &(_, end, system) in stubs {
@@ -724,17 +815,26 @@ impl Scene {
             label.region = Some(id);
             labels.push((end, label));
         }
-        // Those that say the most choose first: what's on top, then who
-        // and what is there. The rest as they come, so that they stay
-        // put while the map moves.
-        labels.sort_by_key(|(_, l)| (!l.always, !l.on_top, std::cmp::Reverse(l.lines.len())));
+        // Those that must be there choose first, the longest last: it can
+        // be shortened. Then those that say the most: who and what is
+        // there. The rest as they come, so that they stay put while the
+        // map moves.
+        labels.sort_by_key(|(_, l)| {
+            let lines = l.lines.len() as i32;
+            (!l.always, !l.on_top, if l.always { lines } else { -lines })
+        });
         let mut taken = Taken::default();
+        for &(_, (a, b)) in &self.popups {
+            let (x, y) = self.origin;
+            taken.add(((a.0 + x, a.1 + y), (b.0 + x, b.1 + y)));
+        }
         if gap >= NAMES {
             let disc = |(x, y): XY, r: f32| ((x - r, y - r), (x + r, y + r));
             for &n in seen {
                 let system = self.chart.nodes[n].system;
                 let ringed = pilots.contains_key(&system) || self.intel.contains_key(&system);
-                taken.add(disc(places[n], if ringed { r + RING } else { r }));
+                let around = if ringed { r + RING } else { r };
+                taken.add(disc(places[n], around + self.room_for_ships(system, gap)));
             }
             stubs
                 .iter()
@@ -837,6 +937,19 @@ mod tests {
         // Over them all, if it has to.
         assert_eq!(label((100.0, 100.0), true), Some(first));
         assert!(label((400.0, 100.0), false).is_some());
+    }
+
+    #[test]
+    fn labels_are_shortened_before_they_cover_another() {
+        // Room for a line and no more, all around.
+        let line = line_height();
+        let mut taken = Taken::default();
+        taken.add(((0.0, 103.0 + line), (300.0, 400.0)));
+        taken.add(((0.0, 0.0), (300.0, 97.0 - line)));
+        let mut label = Label::new((100.0, 100.0), vec![vec![], vec![], vec![]], true);
+        label.least = 1;
+        assert!(label.place((100.0, 100.0), 5.0, &mut taken));
+        assert_eq!(label.lines.len(), 1);
     }
 
     #[test]

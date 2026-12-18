@@ -1,33 +1,44 @@
 //! The map's window: the tabs and the search, what systems are coloured
-//! by, the chart, and over it the legend and the system picked.
+//! by, the chart, and over it the popups, the legend and the system
+//! picked.
 //!
 //! Drag or the arrows move the map, the wheel or + and - zoom, 0 shows
 //! all of it, F follows the main, Escape lets go of the system picked,
 //! Ctrl+F searches.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    canvas, deferred, div, prelude::*, Context, CursorStyle, Div, Entity, FocusHandle,
+    deferred, div, prelude::*, px, svg, AnyElement, Context, CursorStyle, Div, Entity, FocusHandle,
     Focusable as _, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, ScrollEvent, SharedString, Window,
+    Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StyleRefinement, WeakEntity, Window,
 };
 
-use super::canvas::{Hit, Scene, Shaped};
+use gpui_component::scroll::ScrollableElement as _;
+
+use super::canvas::{self, Hit, OnTop, Scene, Shaped, REACH};
+use super::popup;
+use super::ships::Ships;
+use super::symbols;
 use super::{Map, Shared, Tab, MOST_JUMPS};
 use crate::clock::ago;
+use crate::config::MapSettings;
 use crate::intel::positions::now;
 use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{age_color, note, rounded_security, security_color, Inputs, Mode};
 use crate::map::intel::Age;
 use crate::map::jump_range::Ship;
+use crate::map::popup::{contains, on_the_way, place, Area, Most, Popup, Room, Spot, XY};
 use crate::map::search::{self, Found};
+use crate::map::ships;
 use crate::panel::kit::frame;
 use crate::panel::kit::{
     column, icons, row, set_text, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, HelpIcon,
     InputEvent, InputState, Note, Tabs, TextInput, Tip as _, Tone, Truncated,
 };
+use crate::panel::screens::intel_rows::options_button;
 use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::{Rgb, Tokens};
 
@@ -43,6 +54,31 @@ const KEYS: &str = "Drag or the arrow keys move the map, the wheel or + and - zo
     Click a system for its details, or a region's name to open it.";
 /// The most the search lists.
 const RESULTS: usize = 10;
+/// The most popups that open by themselves, the nearest to my characters
+/// first, and the most rows in one; and in the details of a system.
+const POPUPS: usize = 4;
+const IN_POPUP: Most = Most {
+    pilots: 5,
+    ships: 3,
+    lost: 1,
+};
+const IN_CARD: Most = Most {
+    pilots: 20,
+    ships: 10,
+    lost: 5,
+};
+
+type Set = fn(&mut MapSettings, bool);
+
+/// A popup that's open.
+struct Open {
+    system: usize,
+    spot: Spot,
+    area: Area,
+    popup: Rc<Popup>,
+    /// The pointer is on its system, or on it.
+    pointed: bool,
+}
 
 /// A colour of the legend.
 fn swatch(ink: gpui::Hsla) -> Div {
@@ -122,10 +158,30 @@ impl Drag {
     }
 }
 
+/// A part of the map's window, drawn by `MapView` and kept as it is until
+/// that changes: the ships between two of them move, and these don't.
+struct Part {
+    view: WeakEntity<MapView>,
+    draw: fn(&mut MapView, &mut Window, &mut Context<MapView>) -> AnyElement,
+}
+
+impl Render for Part {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let draw = self.draw;
+        let drawn = self.view.update(cx, |view, cx| draw(view, window, cx));
+        drawn.unwrap_or_else(|_| div().into_any_element())
+    }
+}
+
 pub struct MapView {
+    /// What's under the ships, the ships, and what's over them.
+    under: Entity<Part>,
+    ships: Entity<Ships>,
+    over: Entity<Part>,
     state: Entity<Map>,
     focus: FocusHandle,
     shaped: Rc<RefCell<Shaped>>,
+    on_top: Rc<RefCell<OnTop>>,
     search: Entity<InputState>,
     results: Vec<Found>,
     /// The one Enter takes.
@@ -140,6 +196,27 @@ pub struct MapView {
     hovered: Option<usize>,
     /// The region whose name the pointer is over.
     over_region: Option<u32>,
+    /// The popups of the last frame.
+    popups: Vec<Open>,
+    /// Whose popup the pointer is on, as it was then: its rows stay in
+    /// their places, whatever comes in meanwhile.
+    held: Option<(usize, Rc<Popup>)>,
+    /// Where the pointer was last, from the map's corner.
+    pointer: Option<XY>,
+    /// Where the system pointed at was drawn, from the map's corner.
+    system_at: XY,
+    options_open: bool,
+    /// The intel in the details of the last frame, and whether its rows
+    /// stay in their places: the pointer or the keyboard is on them.
+    details: Option<(usize, Rc<Popup>)>,
+    over_rows: bool,
+    /// The row the keyboard is on.
+    row: Option<usize>,
+    rows: ScrollHandle,
+    /// The system whose details are shown, and whether at the left.
+    card: Option<(usize, bool)>,
+    /// Where the legend was drawn, from the map's corner.
+    legend_at: Rc<Cell<Option<Area>>>,
     drag: Option<Drag>,
     _subs: Vec<gpui::Subscription>,
 }
@@ -147,7 +224,7 @@ pub struct MapView {
 impl MapView {
     pub fn new(
         state: Entity<Map>,
-        _shared: &Shared,
+        shared: &Shared,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -185,10 +262,20 @@ impl MapView {
         });
         let focus = cx.focus_handle().tab_stop(true);
         window.focus(&focus, cx);
+        let view = cx.weak_entity();
+        let part = |draw, cx: &mut Context<Self>| {
+            let view = view.clone();
+            cx.new(|_| Part { view, draw })
+        };
+        let ships = state.clone();
         let mut view = MapView {
+            under: part(Self::under, cx),
+            ships: cx.new(|_| Ships::new(ships)),
+            over: part(Self::over, cx),
             state,
             focus,
             shaped: Rc::default(),
+            on_top: Rc::default(),
             search,
             results: Vec::new(),
             result: 0,
@@ -200,6 +287,17 @@ impl MapView {
             around,
             hovered: None,
             over_region: None,
+            popups: Vec::new(),
+            held: None,
+            pointer: None,
+            system_at: (0.0, 0.0),
+            options_open: false,
+            details: None,
+            over_rows: false,
+            row: None,
+            rows: ScrollHandle::new(),
+            card: None,
+            legend_at: Rc::default(),
             drag: None,
             _subs: vec![
                 pick_mode,
@@ -210,6 +308,13 @@ impl MapView {
                 type_around,
                 typed,
                 changed,
+                cx.observe_self(|view, cx| {
+                    view.under.update(cx, |_, cx| cx.notify());
+                    view.over.update(cx, |_, cx| cx.notify());
+                }),
+                // The colours may be others.
+                cx.observe(&shared.store, |_, _, cx| cx.notify()),
+                cx.observe_window_activation(window, |_, _, cx| cx.notify()),
             ],
         };
         view.sync(window, cx);
@@ -314,7 +419,7 @@ impl MapView {
         }
     }
 
-    fn key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = ev.keystroke.key.as_str();
         let modifiers = &ev.keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform {
@@ -333,10 +438,16 @@ impl MapView {
                 let follow = !self.state.read(cx).follow;
                 self.state.update(cx, |map, cx| map.set_follow(follow, cx));
             }
-            "escape" => self.state.update(cx, |map, cx| map.pick(None, cx)),
+            "escape" => self.unpick(window, cx),
             _ => return,
         }
         cx.stop_propagation();
+    }
+
+    /// Close the details. The keyboard goes back to the map.
+    fn unpick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        self.state.update(cx, |map, cx| map.pick(None, cx));
     }
 
     fn hit(&self, at: Point<Pixels>, cx: &gpui::App) -> Option<Hit> {
@@ -358,7 +469,9 @@ impl MapView {
     fn pointer(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if ev.pressed_button.is_none() {
             // Let go outside the window.
-            self.drag = None;
+            if self.drag.take().is_some() {
+                cx.notify();
+            }
         }
         if let Some(drag) = &mut self.drag {
             let by = ev.position - drag.last;
@@ -366,6 +479,10 @@ impl MapView {
             drag.last = ev.position;
             drag.moved += dx.hypot(dy);
             self.look(|c, chart, _| Some(c.pan(dx, dy, chart)), cx);
+            return;
+        }
+        self.pointer = Some(self.on_map(ev.position, cx));
+        if self.is_on_its_way() {
             return;
         }
         let hit = self.hit(ev.position, cx);
@@ -401,11 +518,48 @@ impl MapView {
     }
 
     /// The pointer came over the map, or left it.
-    fn enter(&mut self, over: &bool, _: &mut Window, cx: &mut Context<Self>) {
-        if !over {
-            (self.hovered, self.over_region) = (None, None);
-            cx.notify();
+    fn enter(&mut self, over: &bool, window: &mut Window, cx: &mut Context<Self>) {
+        if *over {
+            return;
         }
+        let at = self.on_map(window.mouse_position(), cx);
+        self.pointer = None;
+        self.over_region = None;
+        // Onto a popup: that one is pointed at now.
+        let onto = self.popups.iter().find(|p| contains(p.area, at));
+        self.hovered = onto.map(|p| p.system);
+        cx.notify();
+    }
+
+    fn on_map(&self, at: Point<Pixels>, cx: &gpui::App) -> XY {
+        let origin = self.state.read(cx).lens.borrow().origin;
+        (f32::from(at.x) - origin.0, f32::from(at.y) - origin.1)
+    }
+
+    /// Whether the pointer is between a system pointed at and its popup.
+    fn is_on_its_way(&self) -> bool {
+        let pointed = self.popups.iter().find(|p| p.pointed);
+        let (Some(open), Some(pointer)) = (pointed, self.pointer) else {
+            return false;
+        };
+        on_the_way(pointer, self.system_at, open.area, REACH)
+    }
+
+    /// The pointer came over a popup, or left it.
+    fn enter_popup(&mut self, system: usize, over: bool, window: &Window, cx: &mut Context<Self>) {
+        if over {
+            let there = self.popups.iter().find(|p| p.system == system);
+            self.held = there.map(|p| (system, p.popup.clone()));
+            self.hovered = Some(system);
+            self.over_region = None;
+        } else if self.held.as_ref().is_some_and(|(s, _)| *s == system) {
+            self.held = None;
+            self.pointer = Some(self.on_map(window.mouse_position(), cx));
+            if !self.is_on_its_way() {
+                self.hovered = None;
+            }
+        }
+        cx.notify();
     }
 
     fn wheel(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -552,7 +706,7 @@ impl MapView {
         };
         let state = self.state.clone();
         row()
-            .child(label("Colors"))
+            .child(label("Colors").w(size::OPTIONS_LABEL))
             .child(
                 wide(size::MAP_COLORS)
                     .child(Dropdown::new(&self.mode).accessibility_label("Colors")),
@@ -587,9 +741,57 @@ impl MapView {
                     .on_change(move |on, _, cx| state.update(cx, |map, cx| map.set_follow(on, cx))),
             )
             .child(HelpIcon::new("keys", KEYS))
+            .child(
+                options_button(self.options_open).on_click(cx.listener(|view, _, _, cx| {
+                    view.options_open = !view.options_open;
+                    cx.notify();
+                })),
+            )
     }
 
-    fn legend(&self, t: &Tokens, cx: &gpui::App) -> Option<Div> {
+    /// The parts of the popups, to switch on and off.
+    fn intel_options(&self, t: &Tokens, cx: &mut Context<Self>) -> Div {
+        let settings = &self.state.read(cx).settings;
+        let option = |id, label: &'static str, on, set: Set| {
+            let state = self.state.clone();
+            Checkbox::new(id).label(label).checked(on).on_change(
+                move |on, _, cx: &mut gpui::App| {
+                    state.update(cx, |map, cx| map.set_option(set, on, cx))
+                },
+            )
+        };
+        let label = div()
+            .flex_none()
+            .w(size::OPTIONS_LABEL)
+            .text_size(text::DETAIL)
+            .text_color(color(t.text_secondary))
+            .child("Intel");
+        row()
+            .child(label)
+            .child(option(
+                "popups",
+                "Popups for New Intel",
+                settings.popups,
+                |s, on| s.popups = on,
+            ))
+            .child(option("tags", "Tags and Danger", settings.tags, |s, on| {
+                s.tags = on
+            }))
+            .child(option(
+                "pictures",
+                "Portraits and Logos",
+                settings.pictures,
+                |s, on| s.pictures = on,
+            ))
+            .child(option(
+                "ships",
+                "Ships Around Systems",
+                settings.ships_around,
+                |s, on| s.ships_around = on,
+            ))
+    }
+
+    fn legend(&self, t: &Tokens, cx: &Context<Self>) -> Option<Div> {
         let map = self.state.read(cx);
         let entry = |(ink, label): (gpui::Hsla, String)| {
             div()
@@ -612,6 +814,14 @@ impl MapView {
             intel.push(age(Age::Old, "Older intel"));
             intel.push((color(t.positive), "Reported clear".into()));
         }
+        let drawn = map.settings.ships_around && {
+            let lens = map.lens.borrow();
+            canvas::has_ships(lens.camera(&map.chart).gap(&map.chart))
+        };
+        // Those of the whole chart: it stays as it is while the map moves.
+        let there = map.intel.iter().filter(|_| drawn);
+        let there = there.filter(|(system, _)| map.chart.node(**system).is_some());
+        let (ships, left) = ships::named(there.map(|(_, intel)| &intel.ships[..]));
         let missing = match (map.mode, colors) {
             (_, true) => None,
             (Mode::JumpRange, _) => Some("Type a system to jump from"),
@@ -621,27 +831,189 @@ impl MapView {
             _ => None,
         };
         if entries.is_empty() && intel.is_empty() && missing.is_none() {
+            self.legend_at.set(None);
             return None;
         }
-        let list = column(size::S2)
-            .absolute()
-            .left(size::S8)
-            .bottom(size::S8)
-            .p(size::S8)
-            .bg(color(t.map_background).opacity(0.8))
-            .text_size(text::DETAIL)
-            .text_color(color(t.text))
+        let systems = column(size::S2)
             .children(entries.drain(..).map(entry))
             .children(missing.map(|said| div().text_color(color(t.text_secondary)).child(said)))
             .when(colors && !intel.is_empty(), |d| d.child(div().h(size::S4)))
             .children(intel.into_iter().map(entry));
+        let around = ships.iter().map(|&class| {
+            let symbol = svg()
+                .data(symbols::of(class).1)
+                .flex_none()
+                .size(size::SHIP)
+                .text_color(color(symbols::ink(class, t)));
+            div()
+                .flex()
+                .items_center()
+                .gap(size::S8)
+                .child(symbol)
+                .child(symbols::label(class))
+        });
+        let left = (left > 0).then(|| {
+            let ink = color(t.text_secondary);
+            div().text_color(ink).child(format!("+{left} more"))
+        });
+        let view = cx.entity_id();
+        let at_right = self.card.is_some_and(|(_, at_left)| at_left);
+        let (measured, lens) = (self.legend_at.clone(), map.lens.clone());
+        let list = div()
+            .absolute()
+            .map(|d| match at_right {
+                true => d.right(size::S8),
+                false => d.left(size::S8),
+            })
+            .bottom(size::S8)
+            .flex()
+            .items_end()
+            .gap(size::S16)
+            .p(size::S8)
+            .bg(color(t.map_background).opacity(0.8))
+            .text_size(text::DETAIL)
+            .text_color(color(t.text))
+            .child(systems)
+            .when(!ships.is_empty(), |d| {
+                d.child(column(size::S2).children(around).children(left))
+            })
+            .child(
+                gpui::canvas(
+                    move |bounds, _, cx| {
+                        let (x, y) = lens.borrow().origin;
+                        let corner = |p: Point<Pixels>| (f32::from(p.x) - x, f32::from(p.y) - y);
+                        let area = (corner(bounds.origin), corner(bounds.bottom_right()));
+                        if measured.replace(Some(area)) != Some(area) {
+                            // The popups keep off it.
+                            cx.defer(move |cx| cx.notify(view));
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full()
+                .top_0()
+                .left_0(),
+            );
         Some(list)
     }
 
-    /// What's known of the system picked, and where to go from it.
-    fn card(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<Div> {
+    /// All the intel of the system picked.
+    fn details(&self, cx: &gpui::App) -> Option<(usize, Rc<Popup>)> {
         let map = self.state.read(cx);
         let picked = map.picked?;
+        let found = map.known.get(&picked).filter(|f| !f.is_empty())?;
+        let held = self.over_rows || self.row.is_some();
+        let before = self.details.as_ref().filter(|(s, _)| held && *s == picked);
+        Some(before.cloned().unwrap_or_else(|| {
+            let stats = |id| map.found_out.stats(id);
+            let types = crate::eve_data::types();
+            (picked, Rc::new(Popup::new(found, IN_CARD, types, stats)))
+        }))
+    }
+
+    /// Which side the details are on: the right, unless the system picked
+    /// is there. It's settled when it's picked.
+    fn card_side(&self, cx: &gpui::App) -> Option<(usize, bool)> {
+        let map = self.state.read(cx);
+        let picked = map.picked?;
+        if let Some(card) = self.card.filter(|(system, _)| *system == picked) {
+            return Some(card);
+        }
+        let mut lens = map.lens.borrow_mut();
+        lens.go(&map.chart);
+        let (w, h) = lens.size;
+        let card = f32::from(size::MAP_CARD + size::S8 * 2.);
+        let at_left = map.chart.node(picked).is_some_and(|node| {
+            let at = map.chart.nodes[node].at;
+            let (x, _) = lens.camera(&map.chart).to_screen(at, w, h);
+            x > w - card - REACH && x > card + REACH
+        });
+        Some((picked, at_left))
+    }
+
+    /// The same, drawn.
+    fn heard(
+        &mut self,
+        system: usize,
+        details: &Popup,
+        t: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Div, Div) {
+        let (head, rows, row) = self.state.update(cx, |map, cx| {
+            let look = map.look(t, true);
+            // As it is now, also while the rows are kept in their places.
+            let (said, ink) = match map.intel.get(&system) {
+                Some(intel) if !intel.clear => {
+                    let when = ago(look.now - intel.time);
+                    let said = match intel.count {
+                        0 => format!("Intel, {when} ago"),
+                        1 => format!("1 hostile, {when} ago"),
+                        n => format!("{n} hostiles, {when} ago"),
+                    };
+                    (said, Rgb(age_color(intel.age(look.now))))
+                }
+                other => {
+                    let time = other.map_or(details.time, |i| i.time);
+                    let when = ago(look.now - time);
+                    (format!("Reported clear {when} ago"), t.positive)
+                }
+            };
+            let worst = popup::worst(details, &look).filter(|_| map.settings.tags);
+            let head = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(size::S8)
+                .px(size::S12)
+                .text_size(text::BODY)
+                .child(swatch(color(ink)))
+                .child(said)
+                .children(worst);
+            let (rows, row) = popup::rows(details, system, &look, window, cx);
+            (head, rows, row)
+        });
+        if let Some(row) = row.filter(|_| row != self.row) {
+            self.rows.scroll_to_item(row);
+        }
+        self.row = row;
+        // Only these scroll: what's around them is always there.
+        let rows = div()
+            .id("details-rows")
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.rows)
+            .on_hover(cx.listener(|view, over: &bool, _, cx| {
+                view.over_rows = *over;
+                cx.notify();
+            }))
+            .children(rows);
+        let rows = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .child(rows)
+            .vertical_scrollbar(&self.rows);
+        (head, rows)
+    }
+
+    /// What's known of the system picked, and where to go from it.
+    fn card(
+        &mut self,
+        details: Option<&Popup>,
+        t: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let picked = self.state.read(cx).picked?;
+        let at_left = self.card.is_some_and(|(_, at_left)| at_left);
+        let heard = details.map(|details| self.heard(picked, details, t, window, cx));
+        let (heard, rows) = heard.unzip();
+        let map = self.state.read(cx);
         let s = &map.data.systems[picked];
         let region = map.data.region(s.region).map_or("", |r| r.name.as_str());
         let security = rounded_security(s.security);
@@ -677,33 +1049,6 @@ impl MapView {
                 facts.push(fact("Held By", name.clone()));
             }
         }
-        let heard = map.intel.get(&picked).map(|intel| {
-            let when = ago(now() - intel.time);
-            let (said, ink) = match intel.clear {
-                true => (format!("Reported clear {when} ago"), t.positive),
-                false => (
-                    format!("Intel, {when} ago"),
-                    Rgb(age_color(intel.age(now()))),
-                ),
-            };
-            column(size::S2)
-                .text_size(text::BODY)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(size::S8)
-                        .child(swatch(color(ink)))
-                        .child(said),
-                )
-                .children(
-                    intel
-                        .lines
-                        .iter()
-                        .cloned()
-                        .map(|l| Note::new(l, Tone::Normal).dense()),
-                )
-        });
         let go = |f: fn(&mut Map, usize, &mut Context<Map>)| {
             let state = self.state.clone();
             move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
@@ -740,12 +1085,10 @@ impl MapView {
             },
         )));
         let card = column(size::S8)
-            .id("card")
             // As tall as there's room for.
             .max_h_full()
-            .overflow_y_scroll()
             .w(size::MAP_CARD)
-            .p(size::S12)
+            .py(size::S12)
             .occlude()
             .bg(color(t.surface_popup))
             .border_1()
@@ -756,7 +1099,9 @@ impl MapView {
                 div()
                     .flex()
                     .items_center()
+                    .flex_none()
                     .gap(size::S8)
+                    .px(size::S12)
                     .text_size(text::BODY)
                     .child(div().text_color(color(t.text_strong)).child(s.name.clone()))
                     .child(
@@ -772,22 +1117,196 @@ impl MapView {
                             .child(Truncated::new("card-region", region.to_string())),
                     )
                     .child(
-                        Button::icon_only("unpick", icons::REMOVE, "Close").on_click(cx.listener(
-                            |view, _, _, cx| view.state.update(cx, |map, cx| map.pick(None, cx)),
-                        )),
+                        Button::icon_only("unpick", icons::REMOVE, "Close")
+                            .on_click(cx.listener(|view, _, window, cx| view.unpick(window, cx))),
                     ),
             )
             .children(heard)
-            .child(column(size::S2).children(facts))
-            .child(buttons);
+            .children(rows)
+            .child(column(size::S2).flex_none().px(size::S12).children(facts))
+            .child(div().flex_none().px(size::S12).child(buttons));
         let place = div()
             .absolute()
             .top_0()
-            .right_0()
+            .map(|d| if at_left { d.left_0() } else { d.right_0() })
             .h_full()
             .p(size::S8)
             .child(card);
         Some(place)
+    }
+
+    /// The popups to show now: of the system pointed at, and of those
+    /// with new intel, as long as there's room.
+    fn open_popups(&mut self, cx: &gpui::App) -> Vec<Open> {
+        let map = self.state.read(cx);
+        let mut lens = map.lens.borrow_mut();
+        lens.go(&map.chart);
+        let (w, h) = lens.size;
+        if w <= 0.0 {
+            return Vec::new();
+        }
+        let camera = lens.camera(&map.chart);
+        let gap = camera.gap(&map.chart);
+        let at = |system: usize| {
+            let node = map.chart.node(system)?;
+            Some(camera.to_screen(map.chart.nodes[node].at, w, h))
+        };
+        // The details, of the system picked: no popup for that one.
+        let card = self.card.map(|(_, at_left)| {
+            let wide = f32::from(size::MAP_CARD + size::S8 * 2.);
+            let left = if at_left { 0.0 } else { w - wide };
+            ((left, 0.0), (left + wide, h))
+        });
+        let fits = |system: &usize| Some(*system) != map.picked && map.intel.contains_key(system);
+        let pointed = self.hovered.filter(fits);
+        let jumps = &map.shared.intel.read(cx).jumps;
+        let now = now();
+        let mut new: Vec<(u32, i64, usize)> = Vec::new();
+        if map.settings.popups && canvas::is_close(gap) {
+            let near = |system| jumps.get(system).copied().unwrap_or(u32::MAX);
+            let theirs = map.intel.iter().filter(|(system, intel)| {
+                let new = !intel.clear && intel.age(now) == Age::New;
+                new && Some(**system) != pointed && fits(system)
+            });
+            let in_sight = |system| {
+                let seen = |p| contains(((0.0, 0.0), (w, h)), p);
+                at(system).is_some_and(|p| seen(p) && !card.is_some_and(|c| contains(c, p)))
+            };
+            new = (theirs.map(|(s, intel)| (near(s), -intel.time, *s)))
+                .filter(|&(_, _, system)| in_sight(system))
+                .collect();
+            new.sort_unstable();
+            new.truncate(POPUPS);
+        }
+        let before: HashMap<usize, Spot> = self.popups.iter().map(|p| (p.system, p.spot)).collect();
+        // Those there stay where they are, and the others go around them.
+        let mut systems: Vec<usize> = pointed.into_iter().chain(new.iter().map(|n| n.2)).collect();
+        systems.sort_by_key(|system| !before.contains_key(system));
+        let mine = map.shared.intel.read(cx);
+        let matter = map
+            .intel
+            .keys()
+            .chain(mine.positions.iter().map(|(_, s)| s));
+        let matter: Vec<XY> = matter.filter_map(|&s| at(s)).collect();
+        // What a popup nobody asked for never hides: what's going on
+        // elsewhere, and my characters.
+        let fresh = map
+            .intel
+            .iter()
+            .filter(|(_, i)| !i.clear && i.age(now) != Age::Old);
+        let keep: Vec<(usize, Area)> = (fresh.map(|(s, _)| s))
+            .chain(mine.positions.iter().map(|(_, s)| s))
+            .filter_map(|&s| {
+                let (x, y) = at(s)?;
+                Some((s, ((x - REACH, y - REACH), (x + REACH, y + REACH))))
+            })
+            .collect();
+        let found_out = &map.found_out;
+        let mut open: Vec<Open> = Vec::new();
+        let mut add = |system: usize, room: &Room, open: &mut Vec<Open>| -> bool {
+            let Some(at) = at(system) else { return false };
+            let held = self.held.as_ref().filter(|(s, _)| *s == system);
+            let popup = held.map(|(_, popup)| popup.clone()).unwrap_or_else(|| {
+                let found = map.known.get(&system).map_or(&[][..], Vec::as_slice);
+                let types = crate::eve_data::types();
+                Rc::new(Popup::new(found, IN_POPUP, types, |id| found_out.stats(id)))
+            });
+            let ships = map.settings.ships_around
+                && (map.intel.get(&system)).is_some_and(|i| !i.ships.is_empty());
+            let aside = canvas::clearance(gap, ships);
+            let size = (popup::width(&popup).into(), popup::height(&popup).into());
+            let Some((spot, area)) = place(at, aside, size, before.get(&system).copied(), room)
+            else {
+                return false;
+            };
+            let pointed = Some(system) == pointed;
+            if pointed {
+                self.system_at = at;
+            }
+            open.push(Open {
+                system,
+                spot,
+                area,
+                popup,
+                pointed,
+            });
+            true
+        };
+        for system in systems {
+            let mut taken: Vec<Area> = open.iter().map(|p| p.area).chain(card).collect();
+            let is_pointed = Some(system) == pointed;
+            if !is_pointed {
+                let others = keep.iter().filter(|(s, _)| *s != system);
+                taken.extend(others.map(|&(_, area)| area));
+                taken.extend(self.legend_at.get());
+            }
+            if let (false, false, Some((x, y))) =
+                (is_pointed, before.contains_key(&system), self.pointer)
+            {
+                // Not under the pointer, about to click something else.
+                taken.push(((x - REACH, y - REACH), (x + REACH, y + REACH)));
+            }
+            let room = |taken| Room {
+                size: (w, h),
+                taken,
+                systems: &matter,
+            };
+            let done = add(system, &room(&taken), &mut open);
+            if is_pointed && !done {
+                // What's asked for goes over what isn't.
+                let mut alone = Vec::new();
+                let beside: Vec<Area> = card.into_iter().collect();
+                if add(system, &room(&beside), &mut alone) || add(system, &room(&[]), &mut alone) {
+                    let over = alone[0].area;
+                    open.retain(|p| !crate::map::popup::overlaps(p.area, over));
+                    open.append(&mut alone);
+                }
+            }
+        }
+        open
+    }
+
+    /// Draw the popups.
+    fn popups(&self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
+        let state = self.state.clone();
+        let dragged = self.drag.as_ref().is_some_and(|d| !d.is_click());
+        let mut drawn = Vec::new();
+        for open in &self.popups {
+            let system = open.system;
+            let map = state.read(cx);
+            let head = map.head(system, cx);
+            let popup = open.popup.clone();
+            let (x, y) = open.area.0;
+            let inside = state.update(cx, |map, cx| {
+                popup::popup(&head, &popup, &map.look(t, false), window, cx)
+            });
+            let place = div().absolute().left(px(x)).top(px(y)).child(
+                div()
+                    .id(("popup", system))
+                    // The map is dragged under the pointer, whatever
+                    // comes by.
+                    .when(!dragged, |d| d.occlude())
+                    .on_hover(cx.listener(move |view, over: &bool, window, cx| {
+                        view.enter_popup(system, *over, window, cx)
+                    }))
+                    .on_scroll(cx.listener(Self::wheel))
+                    .child(inside),
+            );
+            drawn.push(place);
+        }
+        drawn
+    }
+
+    /// Have what isn't known of the pilots shown looked up.
+    fn look_up_pilots(&self, card: Option<&Popup>, window: &Window, cx: &mut Context<Self>) {
+        let map = self.state.read(cx);
+        let side = (f32::from(size::POPUP_PICTURE) * window.scale_factor()).round() as u32;
+        let open = self.popups.iter().map(|p| (&*p.popup, p.pointed));
+        let shown: Vec<(&Popup, bool)> = card.map(|c| (c, true)).into_iter().chain(open).collect();
+        if let Some(missing) = map.found_out.missing(&shown, &map.settings, side) {
+            let state = self.state.clone();
+            cx.defer(move |cx| state.update(cx, |map, cx| map.found_out.want(missing, cx)));
+        }
     }
 
     fn scene(&self, t: &Tokens, cx: &gpui::App) -> Scene {
@@ -810,6 +1329,9 @@ impl MapView {
             notes: Box::new(notes),
             intel: map.intel.clone(),
             now: now(),
+            popups: self.popups.iter().map(|p| (p.system, p.area)).collect(),
+            origin: map.lens.borrow().origin,
+            ships_around: map.settings.ships_around,
             positions: map.shared.intel.read(cx).positions.clone(),
             main: map.main(cx).map(|(name, _)| name),
             hovered: self.hovered.and_then(|s| map.chart.node(s)),
@@ -824,16 +1346,88 @@ impl MapView {
             font: font(cx),
         }
     }
+
+    /// The chart. What goes over it is settled first: names make room for
+    /// popups.
+    fn under(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let t = tokens(window, cx);
+        self.card = self.card_side(cx);
+        self.popups = self.open_popups(cx);
+        self.details = self.details(cx);
+        if self.details.is_none() {
+            (self.over_rows, self.row) = (false, None);
+        }
+        let details = self.details.as_ref().map(|(_, details)| details.clone());
+        self.look_up_pilots(details.as_deref(), window, cx);
+        let lens = self.state.read(cx).lens.clone();
+        let measured = lens.clone();
+        let view = cx.entity_id();
+        let scene = self.scene(&t, cx);
+        let (shaped, on_top) = (self.shaped.clone(), self.on_top.clone());
+        gpui::canvas(
+            move |bounds, _, cx| {
+                // The popups go by the map's size: again, now that it's
+                // another one.
+                let (w, h) = (bounds.size.width.into(), bounds.size.height.into());
+                if measured.borrow().size != (w, h) {
+                    measured.borrow_mut().size = (w, h);
+                    cx.defer(move |cx| cx.notify(view));
+                }
+            },
+            move |bounds, _, window, cx| scene.paint(&lens, &shaped, &on_top, bounds, window, cx),
+        )
+        .size_full()
+        .into_any_element()
+    }
+
+    /// The names that matter most, the legend, the popups and the details.
+    fn over(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let t = tokens(window, cx);
+        let details = self.details.as_ref().map(|(_, details)| details.clone());
+        let legend = self.legend(&t, cx);
+        let popups = self.popups(&t, window, cx);
+        let card = self.card(details.as_deref(), &t, window, cx);
+        let map = self.state.read(cx);
+        let lost = map.tab == Tab::Nearby && map.centre().is_none();
+        let on_top = self.on_top.clone();
+        let names = gpui::canvas(
+            |_, _, _| {},
+            move |_, _, window, cx| on_top.borrow().paint(&t, window, cx),
+        );
+        div()
+            .relative()
+            .size_full()
+            .child(names.absolute().size_full())
+            .when(frame::shows_ring(&self.focus, window), |d| {
+                d.child(frame::edge_ring(color(t.border_primary)))
+            })
+            .children(legend)
+            .children(popups)
+            .children(card)
+            .when(lost, |d| {
+                let said = "Type a system above, or log a character in, to see what's around it.";
+                d.child(
+                    div()
+                        .absolute()
+                        .top(size::S8)
+                        .left(size::S8)
+                        .child(Note::new(said, Tone::Secondary)),
+                )
+            })
+            .into_any_element()
+    }
 }
 
 impl Render for MapView {
+    /// Every step of the ships comes by here: what takes time is in the
+    /// parts.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(window, cx);
-        let map = self.state.read(cx);
-        let lost = map.tab == Tab::Nearby && map.centre().is_none();
-        let lens = map.lens.clone();
-        let scene = self.scene(&t, cx);
-        let shaped = self.shaped.clone();
+        // What had the keyboard is gone, such as a row of old intel.
+        if window.focused(cx).is_none() {
+            let focus = self.focus.clone();
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
         let cursor = match (
             &self.drag,
             self.hovered.is_some() || self.over_region.is_some(),
@@ -842,6 +1436,7 @@ impl Render for MapView {
             (_, true) => CursorStyle::PointingHand,
             _ => CursorStyle::Arrow,
         };
+        let all = || StyleRefinement::default().absolute().size_full();
         let chart = div()
             .id("chart")
             .relative()
@@ -857,31 +1452,16 @@ impl Render for MapView {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|view, _, _, _| view.drag = None),
+                cx.listener(|view, _, _, cx| {
+                    if view.drag.take().is_some() {
+                        cx.notify();
+                    }
+                }),
             )
             .on_scroll(cx.listener(Self::wheel))
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, _, window, cx| scene.paint(&lens, &shaped, bounds, window, cx),
-                )
-                .size_full(),
-            )
-            .when(frame::shows_ring(&self.focus, window), |d| {
-                d.child(frame::edge_ring(color(t.border_primary)))
-            })
-            .children(self.legend(&t, cx))
-            .children(self.card(&t, cx))
-            .when(lost, |d| {
-                let said = "Type a system above, or log a character in, to see what's around it.";
-                d.child(
-                    div()
-                        .absolute()
-                        .top(size::S8)
-                        .left(size::S8)
-                        .child(Note::new(said, Tone::Secondary)),
-                )
-            });
+            .child(self.under.clone().cached(all()))
+            .child(self.ships.clone())
+            .child(self.over.clone().cached(all()));
         let bar = column(size::S8)
             .flex_none()
             .px(size::S12)
@@ -894,7 +1474,8 @@ impl Render for MapView {
                     .child(div().flex_1().min_w_0().child(self.tabs(cx)))
                     .child(self.search_box(&t, window, cx)),
             )
-            .child(self.options(&t, cx));
+            .child(self.options(&t, cx))
+            .when(self.options_open, |d| d.child(self.intel_options(&t, cx)));
         div()
             .size_full()
             .flex()
