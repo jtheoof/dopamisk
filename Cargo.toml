@@ -64,6 +64,9 @@ ab_glyph = "0.2"
 # The channel that carries tray and IPC requests to the config panel
 # (see panel_bridge.rs). Already in the tree through gpui.
 futures = "0.3"
+# To find a screen by its name: gpui only gives a UUID made from it.
+# Already in the tree through gpui.
+uuid = { version = "1", features = ["v5"] }
 # HTTP client for the version check. rustls-tls keeps it pure-ish Rust so
 # cargo-xwin cross-builds work without a system OpenSSL/SChannel.
 reqwest = { version = "0.12", features = [
