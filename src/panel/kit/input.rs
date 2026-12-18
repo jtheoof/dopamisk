@@ -10,8 +10,11 @@
 //! [`set_text`] (never on every edit: it moves the cursor).
 
 use std::rc::Rc;
+use std::time::Duration;
 
-use gpui::{div, prelude::*, App, Entity, Focusable, IntoElement, RenderOnce, Window};
+use gpui::{
+    div, prelude::*, App, Entity, Focusable, IntoElement, MouseButton, RenderOnce, Task, Window,
+};
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable};
 
@@ -19,6 +22,11 @@ use super::frame::{self, Cut};
 use crate::panel::theme::{color, kit_size, size, text, tokens};
 
 pub use gpui_component::input::StepAction;
+
+/// A spinner arrow held down steps again after this long, then at this
+/// pace, about as a held key does.
+const REPEAT_DELAY: Duration = Duration::from_millis(400);
+const REPEAT_EVERY: Duration = Duration::from_millis(40);
 
 type OnStep = Rc<dyn Fn(StepAction, &mut Window, &mut App)>;
 
@@ -63,7 +71,13 @@ impl RenderOnce for TextInput {
         };
         let disabled = self.disabled;
         let step = self.on_step.filter(|_| !disabled);
+        // The repeated steps of the arrow held down, until it's released.
+        let held =
+            window.use_keyed_state(("text-input-held", self.state.entity_id()), cx, |_, _| {
+                None::<Task<()>>
+            });
         let arrow = |icon: IconName, action: StepAction, f: OnStep| {
+            let (press, release, release_out) = (held.clone(), held.clone(), held.clone());
             div()
                 .id(match action {
                     StepAction::Increment => "increment",
@@ -78,9 +92,17 @@ impl RenderOnce for TextInput {
                 .text_color(color(t.text_secondary))
                 .hover(|s| s.text_color(color(t.text_strong)))
                 .child(Icon::new(icon).size(size::ICON_SMALL))
-                .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
+                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
                     cx.stop_propagation();
-                    f(action, w, cx)
+                    f(action, w, cx);
+                    let repeat = repeat(action, f.clone(), w, cx);
+                    press.update(cx, |held, _| *held = Some(repeat));
+                })
+                .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+                    release.update(cx, |held, _| *held = None)
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+                    release_out.update(cx, |held, _| *held = None)
                 })
         };
         div()
@@ -144,6 +166,23 @@ impl RenderOnce for TextInput {
                 )
             })
     }
+}
+
+/// Step again and again while an arrow is held: until the task is
+/// dropped, or the window loses focus (the release may go elsewhere).
+fn repeat(action: StepAction, f: OnStep, window: &mut Window, cx: &mut App) -> Task<()> {
+    window.spawn(cx, async move |cx| {
+        cx.background_executor().timer(REPEAT_DELAY).await;
+        while let Ok(true) = cx.update(|window, cx| {
+            let active = window.is_window_active();
+            if active {
+                f(action, window, cx);
+            }
+            active
+        }) {
+            cx.background_executor().timer(REPEAT_EVERY).await;
+        }
+    })
 }
 
 /// Set an input's text if it isn't that already: setting it moves the
