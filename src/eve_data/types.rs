@@ -131,6 +131,14 @@ impl Types {
         self.types.get(&id)
     }
 
+    /// The classes there are ships of, such as Interdictor, by name.
+    pub fn ship_classes(&self) -> Vec<&str> {
+        let ships = self.types.values().map(|t| &self.groups[&t.group]);
+        let ships = ships.filter(|g| g.category == SHIP);
+        let classes: std::collections::BTreeSet<&str> = ships.map(|g| g.name.as_str()).collect();
+        classes.into_iter().collect()
+    }
+
     /// The group of a type, such as Frigate, also of one `get` has no
     /// name for.
     pub fn group_of(&self, id: u32) -> Option<&Group> {
@@ -225,6 +233,8 @@ mod tests {
         let sabre = t.ship("Sabre").unwrap();
         let group = t.group_of(sabre.id).unwrap();
         assert_eq!(group.name, "Interdictor");
+        let classes = t.ship_classes();
+        assert!(classes.contains(&"Interdictor") && !classes.contains(&"Wreck"));
         assert_eq!(t.category_name(group.category), Some("Ship"));
         assert!(sabre.mass > 1e6);
         assert!(t.is_type_name("Veldspar") && !t.is_type_name("veldspar"));
