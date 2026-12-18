@@ -12,6 +12,7 @@ const SHIPS: usize = 10;
 const DAY: i64 = 24 * 3600;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Stats {
     /// Percent: how much of their fights they win. None without fights.
     pub danger: Option<u32>,
@@ -26,6 +27,7 @@ pub struct Stats {
     /// 0 to 100.
     pub fleet_commander: u32,
     pub tags: Vec<Tag>,
+    pub seen: Seen,
     /// Kills by kind of space, most first.
     pub space: Vec<(Space, u32)>,
     /// Flown lately, most first.
@@ -45,6 +47,20 @@ pub struct Cynos {
     pub standard: u32,
     pub covert: u32,
     pub industrial: u32,
+}
+
+/// How many times zKillboard saw what the other tags are about: baits and
+/// ganks in a year, the ships in 90 days.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Seen {
+    pub bait: u32,
+    pub ganks: u32,
+    pub capital: u32,
+    pub supercarrier: u32,
+    pub titan: u32,
+    pub black_ops: u32,
+    pub logistics: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +132,30 @@ impl Tag {
             Tag::Rookie => "Rookie",
         }
     }
+
+    /// How much it matters who has it, when they're near: what can bring
+    /// a fleet first.
+    pub fn threat(self) -> u32 {
+        match self {
+            Tag::Cyno => 9,
+            Tag::Titan => 8,
+            Tag::Supercarrier => 7,
+            Tag::BlackOps => 6,
+            Tag::Capital => 5,
+            Tag::Bait => 4,
+            Tag::FleetCommander => 3,
+            Tag::Ganker => 2,
+            Tag::Logistics => 1,
+            Tag::Rookie => 0,
+        }
+    }
+}
+
+/// A tag, and how many times it was earned; 0 when that isn't counted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mark {
+    pub tag: Tag,
+    pub count: u32,
 }
 
 impl Stats {
@@ -126,6 +166,7 @@ impl Stats {
         let label = |name: &str| number(&answer["labels"][name]["shipsDestroyed"]).unwrap_or(0);
         let (kills, losses) = (count("shipsDestroyed"), count("shipsLost"));
         let fought = kills + losses > 0;
+        let flown = |key: &str| number(&answer["activityTags"][key]).unwrap_or(0);
         let cyno = |key: &str| number(&answer["cyno"][key]).unwrap_or(0);
         let mut space: Vec<(Space, u32)> = Space::ALL
             .iter()
@@ -148,6 +189,15 @@ impl Stats {
             },
             fleet_commander: number(&answer["fc"]["score"]).unwrap_or(0),
             tags: Vec::new(),
+            seen: Seen {
+                bait: number(&answer["bait"]["count"]).unwrap_or(0),
+                ganks: count("gankerCount"),
+                capital: flown("capital"),
+                supercarrier: flown("super"),
+                titan: flown("titan"),
+                black_ops: flown("blops"),
+                logistics: flown("logi"),
+            },
             space,
             recent_ships: ships(&answer["recentShips"]),
             top_ships: ships(&answer["topShips"]),
@@ -161,18 +211,48 @@ impl Stats {
         stats
     }
 
+    /// The tags as zKillboard's pages have them, the greatest threat first:
+    /// one ship lost with a cyno is enough there, where the scanner, which
+    /// tells the likely cynos of a whole Local, waits for a second.
+    pub fn marks(&self) -> Vec<Mark> {
+        let cyno = self.cynos.all > 0;
+        let mut tags = self.tags.clone();
+        if cyno {
+            tags.retain(|&t| t != Tag::Rookie);
+            if !tags.contains(&Tag::Cyno) {
+                tags.push(Tag::Cyno);
+            }
+        }
+        tags.sort_by_key(|t| std::cmp::Reverse(t.threat()));
+        let count = |tag| match tag {
+            Tag::Cyno => self.cynos.all,
+            Tag::Bait => self.seen.bait,
+            Tag::Titan => self.seen.titan,
+            Tag::Supercarrier => self.seen.supercarrier,
+            Tag::Capital => self.seen.capital,
+            Tag::BlackOps => self.seen.black_ops,
+            Tag::Logistics => self.seen.logistics,
+            Tag::Ganker => self.seen.ganks,
+            Tag::FleetCommander | Tag::Rookie => 0,
+        };
+        let mark = |tag| Mark {
+            tag,
+            count: count(tag),
+        };
+        tags.into_iter().map(mark).collect()
+    }
+
     fn tags_from(&self, answer: &Value, now: i64) -> Vec<Tag> {
-        let flew = |key: &str| number(&answer["activityTags"][key]).unwrap_or(0) > 0;
-        let count = |v: &Value| number(v).unwrap_or(0);
-        let biggest = if flew("titan") {
+        let seen = &self.seen;
+        let biggest = if seen.titan > 0 {
             Some(Tag::Titan)
-        } else if flew("super") {
+        } else if seen.supercarrier > 0 {
             Some(Tag::Supercarrier)
         } else {
-            flew("capital").then_some(Tag::Capital)
+            (seen.capital > 0).then_some(Tag::Capital)
         };
         let cyno = self.cynos.all >= 2;
-        let bait = count(&answer["bait"]["count"]) >= 2;
+        let bait = seen.bait >= 2;
         let born = answer["info"]["birthday"].as_str().and_then(date);
         let new = born.is_some_and(|born| now - born < 180 * DAY);
         let loses = self.kills == 0 || self.losses > self.kills;
@@ -183,9 +263,9 @@ impl Stats {
             is(Tag::Cyno, cyno),
             is(Tag::Bait, bait),
             biggest,
-            is(Tag::BlackOps, flew("blops")),
-            is(Tag::Logistics, flew("logi")),
-            is(Tag::Ganker, count(&answer["gankerCount"]) >= 3),
+            is(Tag::BlackOps, seen.black_ops > 0),
+            is(Tag::Logistics, seen.logistics > 0),
+            is(Tag::Ganker, seen.ganks >= 3),
             is(Tag::Rookie, rookie),
         ]
         .into_iter()
@@ -290,6 +370,16 @@ mod tests {
         assert_eq!(s.recent_ships.len(), 1);
         assert_eq!(s.affiliates, [(99, 111)]);
         assert_eq!(s.associates, [7]);
+        let marks: Vec<(Tag, u32)> = s.marks().iter().map(|m| (m.tag, m.count)).collect();
+        assert_eq!(
+            marks,
+            [
+                (Tag::Cyno, 4),
+                (Tag::Titan, 1),
+                (Tag::FleetCommander, 0),
+                (Tag::Logistics, 3)
+            ]
+        );
         // It's remembered on disk.
         let kept = serde_json::to_string(&s).unwrap();
         assert_eq!(serde_json::from_str::<Stats>(&kept).unwrap(), s);
@@ -307,6 +397,22 @@ mod tests {
         for nothing in [json!(null), json!([]), json!({"error": "Invalid"})] {
             assert_eq!(Stats::read(&nothing, NOW), Stats::default());
         }
+    }
+
+    #[test]
+    fn one_cyno_is_enough_for_a_mark() {
+        let new = json!({
+            "shipsLost": 1, "cyno": {"count": 1, "standard": 1},
+            "info": {"birthday": "2026-12-16T00:51:08Z"},
+        });
+        let s = Stats::read(&new, NOW);
+        assert_eq!(s.tags, [Tag::Rookie]);
+        let cyno = Mark {
+            tag: Tag::Cyno,
+            count: 1,
+        };
+        assert_eq!(s.marks(), [cyno]);
+        assert_eq!(Stats::default().marks(), []);
     }
 
     #[test]
