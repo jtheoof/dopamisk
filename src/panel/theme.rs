@@ -134,6 +134,9 @@ pub mod size {
     pub const MAP_SEARCH: Pixels = px(180.);
     pub const MAP_RESULTS: Pixels = px(260.);
     pub const MAP_CARD: Pixels = px(380.);
+    /// The list of what was reported lately. With the map at its narrowest
+    /// useful, 720, a popup still fits beside it.
+    pub const MAP_HISTORY: Pixels = px(320.);
     /// The popup over a system with intel: a row, the pictures, tags, how
     /// long ago, how dangerous and the ticker in it.
     pub const MAP_POPUP: Pixels = px(380.);

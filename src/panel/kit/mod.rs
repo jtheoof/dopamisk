@@ -108,7 +108,13 @@ pub mod icons {
         gpui_component::Icon::empty().path(super::assets::CARET_DOWN)
     }
 
-    /// The same pointing up: a table's column sorted smallest first.
+    /// What was reported lately: waves from a dot, as on EVE's button for
+    /// its notifications.
+    pub fn history() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::HISTORY)
+    }
+
+    /// The caret pointing up: a table's column sorted smallest first.
     pub fn caret_up() -> gpui_component::Icon {
         gpui_component::Icon::empty().path(super::assets::CARET_UP)
     }
@@ -153,6 +159,9 @@ pub mod assets {
     pub const CARET_UP: &str = "icons/dopamisk/caret-up.svg";
     const CARET_UP_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M1 7.5h8L5 3z" fill="currentColor"/></svg>"#;
 
+    pub const HISTORY: &str = "icons/dopamisk/history.svg";
+    const HISTORY_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="3.500" cy="12.500" r="1.900" fill="currentColor"/><path d="M2 7.300a6.700 6.700 0 0 1 6.700 6.700M2 2.500a11.500 11.500 0 0 1 11.500 11.500" fill="none" stroke="currentColor" stroke-width="2"/></svg>"#;
+
     pub struct Assets;
 
     impl AssetSource for Assets {
@@ -162,6 +171,9 @@ pub mod assets {
             }
             if path == CARET_UP {
                 return Ok(Some(Cow::Borrowed(CARET_UP_SVG)));
+            }
+            if path == HISTORY {
+                return Ok(Some(Cow::Borrowed(HISTORY_SVG)));
             }
             // Ours first: the Kit's set errs on a path it doesn't have.
             match Extra.load(path)? {

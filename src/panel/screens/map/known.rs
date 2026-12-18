@@ -177,10 +177,11 @@ impl Known {
     }
 
     /// What's missing of the popups shown, each with whether somebody
-    /// asked for it. None if that's what is asked for already.
+    /// asked for it, and of the pilots whose tag alone is. None if that's what is asked for already.
     pub fn missing(
         &self,
         popups: &[(&Popup, bool)],
+        tagged: &[u64],
         settings: &MapSettings,
         side: u32,
     ) -> Option<Missing> {
@@ -231,6 +232,11 @@ impl Known {
                 {
                     add(&mut wanted.pictures, Picture::Ship(*ship));
                 }
+            }
+        }
+        for &id in tagged {
+            if settings.tags && self.records.is_due(&id, now) {
+                add(&mut wanted.unasked, id);
             }
         }
         wanted.unasked.retain(|id| !wanted.records.contains(id));
@@ -312,12 +318,18 @@ mod tests {
         };
         known.take(Learnt::FliesFor(vec![(1, Some(flies_for))]));
         let all = MapSettings::default();
-        let wanted = known.missing(&[(&popup, false)], &all, 20).unwrap().wanted;
-        assert_eq!(wanted.unasked, (2..=UNASKED as u64).collect::<Vec<_>>());
+        let wanted = known
+            .missing(&[(&popup, false)], &[2, 40], &all, 20)
+            .unwrap()
+            .wanted;
+        assert_eq!(wanted.unasked, [2, 3, 4, 5, 6, 7, 8, 40]);
         assert_eq!((wanted.records.len(), &wanted.pilots), (0, &vec![2]));
         assert_eq!(wanted.groups, [GroupId::Alliance(80)]);
         assert_eq!(wanted.pictures.len(), 3);
-        let wanted = known.missing(&[(&popup, true)], &all, 20).unwrap().wanted;
+        let wanted = known
+            .missing(&[(&popup, true)], &[], &all, 20)
+            .unwrap()
+            .wanted;
         assert_eq!((wanted.records.len(), wanted.unasked.len()), (19, 0));
         // Nothing of what's switched off.
         let off = MapSettings {
@@ -325,7 +337,10 @@ mod tests {
             pictures: false,
             ..MapSettings::default()
         };
-        let wanted = known.missing(&[(&popup, true)], &off, 20).unwrap().wanted;
+        let wanted = known
+            .missing(&[(&popup, true)], &[], &off, 20)
+            .unwrap()
+            .wanted;
         assert!(wanted.records.is_empty() && wanted.pictures.is_empty());
     }
 }

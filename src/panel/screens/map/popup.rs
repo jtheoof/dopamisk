@@ -5,7 +5,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, img, prelude::*, AnyElement, App, Div, ElementId, Pixels, SharedString, Stateful, Window,
+    div, img, prelude::*, AnyElement, App, ClickEvent, Div, ElementId, Pixels, SharedString,
+    Stateful, Window,
 };
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
@@ -15,7 +16,7 @@ use crate::clock::ago;
 use crate::config::MapSettings;
 use crate::eve_data::{self, universe::Universe};
 use crate::map::colors::{rounded_security, security_color};
-use crate::map::popup::{Popup, Row, What};
+use crate::map::popup::{self, Popup, Row, What};
 use crate::panel::kit::{frame, icons, Tip as _};
 use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::{Rgb, Tokens};
@@ -30,7 +31,7 @@ const TAGS: usize = 2;
 /// From this danger on, in percent, zKillboard calls a pilot dangerous.
 const DANGEROUS: u32 = 50;
 /// The group of a row, for what changes in it while it's pointed at.
-const ROW: &str = "intel-row";
+pub const ROW: &str = "intel-row";
 
 /// What the rows are drawn from.
 pub struct Look<'a> {
@@ -124,7 +125,7 @@ fn title(head: &Head, look: &Look) -> Stateful<Div> {
         .cursor_pointer()
         .hover(|s| s.bg(color(t.hover)))
         .active(|s| s.bg(color(t.pressed)))
-        .on_click(move |_, _, cx| cx.open_url(&url))
+        .on_click(move |ev, _, cx| open(ev, &url, cx))
         .tip("The kills here, on zKillboard")
         .child(
             div()
@@ -162,7 +163,7 @@ fn cross(t: &Tokens, close: impl Fn(&mut Window, &mut App) + 'static) -> Statefu
         .text_color(color(t.text_secondary))
         .hover(|s| s.bg(color(t.hover)).text_color(color(t.text_strong)))
         .active(|s| s.bg(color(t.pressed)))
-        .tip("Close until there's newer intel. Esc closes them all.")
+        .tip("Close until there's newer intel. Esc closes all that opened by themselves.")
         .on_click(move |_, window, cx| close(window, cx))
         .child(Icon::new(icons::REMOVE).size(size::ICON))
 }
@@ -170,7 +171,11 @@ fn cross(t: &Tokens, close: impl Fn(&mut Window, &mut App) + 'static) -> Statefu
 /// How many, the worst there is, and how far.
 fn summary(head: &Head, popup: &Popup, look: &Look) -> Div {
     let t = look.t;
-    let worst = look.settings.tags.then(|| worst(popup, look)).flatten();
+    let worst = look
+        .settings
+        .tags
+        .then(|| worst(&popup.pilots, look))
+        .flatten();
     let said = match (head.clear, head.count) {
         (true, _) => format!("Reported clear {} ago", ago(look.now - head.time)),
         (_, 0) => "No count".into(),
@@ -202,9 +207,9 @@ fn summary(head: &Head, popup: &Popup, look: &Look) -> Div {
         }))
 }
 
-/// The tag of the whole system: the worst of its pilots'.
-pub fn worst(popup: &Popup, look: &Look) -> Option<Div> {
-    let (mark, how_many) = popup.worst(|id| look.known.stats(id))?;
+/// The tag of a whole system: the worst of its pilots'.
+pub fn worst(pilots: &[u64], look: &Look) -> Option<Div> {
+    let (mark, how_many) = popup::worst(pilots, |id| look.known.stats(id))?;
     let label = match how_many {
         1 => short(mark.tag).to_string(),
         n => format!("{n} × {}", short(mark.tag)),
@@ -241,7 +246,7 @@ pub fn rows(
 }
 
 /// "27s", "4m", "1h".
-fn age(secs: i64) -> String {
+pub fn age(secs: i64) -> String {
     let said = ago(secs);
     said.split(' ').next().unwrap_or_default().to_string()
 }
@@ -393,6 +398,14 @@ fn row(
     (line.into_any_element(), focused || in_flag)
 }
 
+/// Not by the second click of two: the first may have been on what was
+/// there before, such as the list of what was reported.
+fn open(ev: &ClickEvent, url: &str, cx: &mut App) {
+    if ev.click_count() < 2 {
+        cx.open_url(url);
+    }
+}
+
 /// Open a page by a click, or by the keyboard where that can get there,
 /// and whether that is what's on it now.
 fn link_to(
@@ -422,9 +435,9 @@ fn link_to(
                 }
             })
         })
-        .on_click(move |_, _, cx| {
+        .on_click(move |ev, _, cx| {
             cx.stop_propagation();
-            cx.open_url(&url);
+            open(ev, &url, cx);
         })
         .when(ring, |d| {
             d.child(frame::edge_ring(color(look.t.border_primary)))
@@ -544,7 +557,7 @@ fn danger(record: Record, t: &Tokens) -> Div {
 }
 
 /// Text in a colour that's hard to read on a row pointed at: plain there.
-fn inked(text: Div, ink: Rgb, t: &Tokens) -> Div {
+pub fn inked(text: Div, ink: Rgb, t: &Tokens) -> Div {
     let plain = color(t.text);
     text.text_color(color(ink))
         .group_hover(ROW, move |s| s.text_color(plain))

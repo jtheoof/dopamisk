@@ -182,17 +182,17 @@ impl Popup {
             _ => None,
         })
     }
+}
 
-    /// The worst tag of all its pilots, and how many of them have it.
-    pub fn worst<'a>(&self, stats: impl Fn(u64) -> Option<&'a Stats>) -> Option<(Mark, u32)> {
-        let first = |id: &u64| stats(*id)?.marks().first().copied();
-        let marks: Vec<Mark> = self.pilots.iter().filter_map(first).collect();
-        let worst = *marks.iter().max_by_key(|m| (m.tag.threat(), m.count))?;
-        // A lone rookie is no tag for a whole system.
-        let says = worst.tag.threat() > 0;
-        let same = marks.iter().filter(|m| m.tag == worst.tag).count();
-        says.then_some((worst, same as u32))
-    }
+/// The worst tag of all these pilots, and how many of them have it.
+pub fn worst<'a>(pilots: &[u64], stats: impl Fn(u64) -> Option<&'a Stats>) -> Option<(Mark, u32)> {
+    let first = |id: &u64| stats(*id)?.marks().first().copied();
+    let marks: Vec<Mark> = pilots.iter().filter_map(first).collect();
+    let worst = *marks.iter().max_by_key(|m| (m.tag.threat(), m.count))?;
+    // A lone rookie is no tag for a whole system.
+    let says = worst.tag.threat() > 0;
+    let same = marks.iter().filter(|m| m.tag == worst.tag).count();
+    says.then_some((worst, same as u32))
 }
 
 /// Rows for `count` of them, at most `most`: no row to say that there's
@@ -215,9 +215,9 @@ fn threat(stats: Option<&Stats>) -> (u32, u32) {
 }
 
 /// For how long, in seconds, a popup that opened by itself fades before
-/// it goes: what's on it can still be read, and pointed at to stay.
+/// it goes. It's all there again when it's pointed at.
 const FADES: i64 = 10;
-const FADED: f32 = 0.4;
+const FADED: f32 = 0.55;
 
 /// How much of a popup that opened by itself is left to see, `age`
 /// seconds after the last report: none once it isn't new any more.
@@ -228,6 +228,11 @@ pub fn left(age: i64) -> f32 {
         FADES.. => 1.0,
         _ => FADED + (1.0 - FADED) * left as f32 / FADES as f32,
     }
+}
+
+/// In how many seconds that's another answer.
+pub fn steps_in(age: i64) -> i64 {
+    (NEW - FADES + 1 - age).max(1)
 }
 
 pub type XY = (f32, f32);
@@ -489,9 +494,9 @@ mod tests {
         assert_eq!(popup.rows[3].time, 8);
         // The harmless one after those nobody knows.
         assert_eq!(popup.pilots, [4, 2, 5, 8, 7, 6, 3, 1]);
-        let (worst, how_many) = popup.worst(|id| stats.get(&id)).unwrap();
-        assert_eq!((worst.tag, how_many), (Tag::Cyno, 1));
-        assert_eq!(popup.worst(|_| None), None);
+        let (mark, how_many) = worst(&popup.pilots, |id| stats.get(&id)).unwrap();
+        assert_eq!((mark.tag, how_many), (Tag::Cyno, 1));
+        assert_eq!(worst(&popup.pilots, |_| None), None);
         // One more than there's room for is shown, not counted.
         let popup = Popup::new(&found[..4], MOST, types(), |_| None);
         assert_eq!(popup.shown().count(), 4);
@@ -516,6 +521,10 @@ mod tests {
         let last: Vec<f32> = (NEW - FADES..NEW).map(left).collect();
         assert!(last.is_sorted_by(|a, b| a > b) && last[9] > FADED);
         assert_eq!([NEW, NEW + 900].map(left), [0.0; 2]);
+        for age in 0..NEW {
+            let next = age + steps_in(age);
+            assert!(left(next) < left(age) && left(next - 1) == left(age));
+        }
     }
 
     #[test]

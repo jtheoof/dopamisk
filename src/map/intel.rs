@@ -72,8 +72,8 @@ impl Intel {
         let there: Vec<&Found> = found.iter().map(|d| &d.found).collect();
         let words = words(&there, data, types);
         let what = words.rest.into_iter().chain(words.lost);
-        let what = what.chain(words.ships).chain(words.pilots).collect();
-        (count(&there), what)
+        let what = what.chain(words.ships).chain(words.pilots);
+        (count(&there), what.chain(words.no_visual).collect())
     }
 
     pub fn age(&self, now: i64) -> Age {
@@ -108,6 +108,8 @@ struct Words {
     ships: Option<String>,
     lost: Option<String>,
     rest: Vec<String>,
+    /// Nobody was seen, though they're there.
+    no_visual: Option<String>,
 }
 
 /// A line each, the most important first.
@@ -118,14 +120,15 @@ fn lines(there: &[&Found], data: &Universe, types: &Types) -> Vec<String> {
         ships,
         lost,
         rest,
+        no_visual,
     } = words(there, data, types);
     let who = pilots.or(crowd).into_iter().chain(ships);
-    who.chain(rest).chain(lost).collect()
+    who.chain(rest).chain(no_visual).chain(lost).collect()
 }
 
 fn words(there: &[&Found], data: &Universe, types: &Types) -> Words {
     let (mut pilots, mut others, mut ships) = (Vec::new(), 0, Vec::new());
-    let (mut rest, mut lost) = (Vec::new(), Vec::new());
+    let (mut rest, mut lost, mut no_visual) = (Vec::new(), Vec::new(), None);
     let name = |id: u32| types.get(id).map_or("Unknown ship", |t| t.name.as_str());
     for found in there {
         match found {
@@ -135,14 +138,14 @@ fn words(there: &[&Found], data: &Universe, types: &Types) -> Words {
                 let name = name(*ship);
                 ships.push(match count {
                     0 | 1 => name.to_string(),
-                    n => format!("{n}x {name}"),
+                    n => format!("{n} × {name}"),
                 });
             }
             Found::Gate { to, ansiblex } => {
                 let what = if *ansiblex { "Ansiblex" } else { "gate" };
                 rest.push(format!("On the {} {what}", data.systems[*to].name));
             }
-            Found::NoVisual => rest.push("No visual".into()),
+            Found::NoVisual => no_visual = Some("No visual".into()),
             Found::Wormhole => rest.push("Wormhole".into()),
             Found::Spike => rest.push("Spike".into()),
             Found::Ess => rest.push("ESS".into()),
@@ -182,6 +185,7 @@ fn words(there: &[&Found], data: &Universe, types: &Types) -> Words {
         ships: (!ships.is_empty()).then(|| ships.join(", ")),
         lost,
         rest,
+        no_visual,
     }
 }
 
@@ -244,7 +248,7 @@ mod tests {
         let first = &layer[&1];
         assert_eq!((first.time, first.count, first.clear), (20, 4, false));
         assert_eq!(first.danger, 4);
-        assert_eq!(first.lines, ["Pilot 1 +3", "2x Sabre", "On the Jita gate"]);
+        assert_eq!(first.lines, ["Pilot 1 +3", "2 × Sabre", "On the Jita gate"]);
         let clear = &layer[&2];
         assert_eq!((clear.time, clear.count, clear.clear), (30, 0, true));
         assert!(clear.lines.is_empty());

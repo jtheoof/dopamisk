@@ -2,8 +2,9 @@
 //! with the characters, the intel, and systems coloured by what's asked
 //! of them. What it works out is in `crate::map`; here are its state
 //! (this file), its window (`view`), the drawing (`canvas`), the popups
-//! over it (`popup`), what's found out for them (`known`) and the ships that
-//! turn around systems (`ships`).
+//! over it (`popup`), the list of what was reported lately (`history`),
+//! what's found out for them (`known`) and the ships that turn around
+//! systems (`ships`).
 //!
 //! It follows the main character, the configured one or the first that's
 //! logged in: the region's tab goes where they go, until another region
@@ -11,6 +12,7 @@
 //! `panel_bridge::request(UiRequest::ShowOnMap(Some(id)))`.
 
 mod canvas;
+mod history;
 mod known;
 mod popup;
 mod ships;
@@ -33,13 +35,20 @@ use crate::intel::positions::now;
 use crate::intel::state::Known;
 use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{Inputs, Mode, Painted};
+use crate::map::history::History;
 use crate::map::intel::{self, Age, Layer};
 use crate::map::jump_range::{self, Ship};
+use crate::map::popup::contains;
 use crate::map::status::{Status, Timer};
+use crate::panel::intel::News;
 use crate::panel::kit::icons;
 use crate::panel::motion;
 use crate::panel::tokens::Tokens;
 use crate::panel_bridge::UiRequest;
+
+/// Kills count as reported within so many jumps of my characters: they
+/// come from all of New Eden.
+const NEAR: u32 = 9;
 
 /// How often the ages of the intel move on, and EVE may be asked again.
 const TICK: Duration = Duration::from_secs(5);
@@ -117,6 +126,10 @@ pub struct Map {
     /// The systems whose popup was closed, and when what it said then was
     /// reported: it opens by itself again for what's newer.
     closed: HashMap<usize, i64>,
+    /// What was reported lately, kept up while the window is closed, and
+    /// whether it's listed.
+    history: History,
+    listing: bool,
     /// About the pilots shown.
     found_out: known::Known,
     status: Rc<Status>,
@@ -144,6 +157,7 @@ impl Screen for Map {
         let new_eden = Rc::new(Chart::new(data, Kind::NewEden));
         let subs = vec![
             cx.observe(&shared.intel, |map, _, cx| map.heard(cx)),
+            cx.subscribe(&shared.intel, |map, _, news, cx| map.came(news, cx)),
             cx.observe(&shared.store, |map, _, cx| map.configured(cx)),
         ];
         let mut map = Map {
@@ -170,6 +184,8 @@ impl Screen for Map {
             known: Rc::default(),
             intel: Rc::default(),
             closed: HashMap::new(),
+            history: History::default(),
+            listing: false,
             found_out: known::Known::default(),
             status: Rc::default(),
             timer: Timer::default(),
@@ -288,6 +304,60 @@ impl Map {
         }
         self.arrived(cx);
         self.work_out();
+        cx.notify();
+    }
+
+    /// Reports and kills came, for the history.
+    fn came(&mut self, news: &News, cx: &mut Context<Self>) {
+        if news.restart {
+            self.history = History::default();
+        }
+        let now = now();
+        for heard in &news.heard {
+            let system = heard.sense.moved_to.or(heard.system);
+            if let Some(system) = system.filter(|&s| self.is_on_map(s)) {
+                (self.history).report(heard.report.time, system, &heard.sense, now);
+            }
+        }
+        let jumps = self.shared.intel.read(cx).jumps.clone();
+        for kill in &news.kills {
+            if !self.is_on_map(kill.system) {
+                continue;
+            }
+            let near = jumps.get(&kill.system).is_some_and(|&n| n <= NEAR);
+            let counts = near || self.sees(kill.system);
+            self.history.kill(kill, counts, now);
+        }
+        cx.notify();
+    }
+
+    /// Whether a system is in sight in the window, and close enough for
+    /// its popup.
+    fn sees(&self, system: usize) -> bool {
+        let lens = self.lens.borrow();
+        let (w, h) = lens.size;
+        let camera = lens.camera(&self.chart);
+        self.ticking.is_some()
+            && w > 0.0
+            && canvas::is_close(camera.gap(&self.chart))
+            && self.chart.node(system).is_some_and(|node| {
+                let at = camera.to_screen(self.chart.nodes[node].at, w, h);
+                contains(((0.0, 0.0), (w, h)), at)
+            })
+    }
+
+    /// Pick a system, and bring it to the middle if it isn't in sight.
+    fn look_at(&mut self, system: usize, cx: &mut Context<Self>) {
+        if self.sees(system) {
+            self.pick(Some(system), cx);
+        } else {
+            self.show(system, cx);
+        }
+    }
+
+    /// List what was reported lately, or put the list away.
+    fn list(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.listing = on;
         cx.notify();
     }
 
