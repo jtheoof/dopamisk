@@ -1,0 +1,232 @@
+//! Item types, from `assets/eve/types.json`: ships by the names players
+//! give them, and what a d-scan shows.
+
+use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
+
+const JSON: &str = include_str!("../../assets/eve/types.json");
+
+/// Category IDs, as in the game's data.
+pub const SHIP: u32 = 6;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Type {
+    pub id: u32,
+    pub name: String,
+    pub group: u32,
+    /// In kg, for ships.
+    pub mass: f64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Group {
+    pub id: u32,
+    pub name: String,
+    pub category: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Row {
+    Ship(u32, String, u32, f64),
+    Other(u32, String, u32),
+}
+
+#[derive(Deserialize)]
+struct File {
+    categories: Vec<(u32, String)>,
+    groups: Vec<Group>,
+    types: Vec<Row>,
+    unnamed: Vec<(u32, u32)>,
+}
+
+pub struct Types {
+    categories: HashMap<u32, String>,
+    groups: HashMap<u32, Group>,
+    types: HashMap<u32, Type>,
+    /// Types the file has no name for, and their group.
+    unnamed: HashMap<u32, u32>,
+    names: HashSet<String>,
+    /// Lowercase name to type.
+    ships: HashMap<String, u32>,
+}
+
+/// Short names and usual misspellings, lowercase.
+const NICKNAMES: &[(&str, &str)] = &[
+    ("kiki", "Kikimora"),
+    ("iki", "Ikitursa"),
+    ("stileto", "Stiletto"),
+    ("stilleto", "Stiletto"),
+    ("stilletto", "Stiletto"),
+    ("pod", "Capsule"),
+    ("execuror", "Exequror"),
+    ("exequoror", "Exequror"),
+    ("exeq", "Exequror"),
+    ("incursis", "Incursus"),
+    ("cerb", "Cerberus"),
+    ("orthus", "Orthrus"),
+    ("retri", "Retribution"),
+    ("sythe", "Scythe"),
+    ("trasher", "Thrasher"),
+    ("auguror", "Augoror"),
+    ("porp", "Porpoise"),
+    ("bni", "Brutix Navy Issue"),
+    ("eni", "Exequror Navy Issue"),
+    // Any of the four empires' shuttles.
+    ("shuttle", "Caldari Shuttle"),
+];
+
+impl Types {
+    pub(super) fn load() -> Result<Self, String> {
+        let file: File =
+            serde_json::from_str(JSON).map_err(|e| format!("type data doesn't parse: {e}"))?;
+        let types: HashMap<u32, Type> = file
+            .types
+            .into_iter()
+            .map(|row| {
+                let (id, name, group, mass) = match row {
+                    Row::Ship(id, name, group, mass) => (id, name, group, mass),
+                    Row::Other(id, name, group) => (id, name, group, 0.),
+                };
+                let t = Type {
+                    id,
+                    name,
+                    group,
+                    mass,
+                };
+                (id, t)
+            })
+            .collect();
+        let groups: HashMap<u32, Group> = file.groups.into_iter().map(|g| (g.id, g)).collect();
+        let mut ships: HashMap<String, u32> = HashMap::new();
+        for t in types.values().filter(|t| groups[&t.group].category == SHIP) {
+            let id = ships.entry(t.name.to_lowercase()).or_insert(t.id);
+            *id = t.id.min(*id);
+        }
+        let by_name = |name: &str| ships.get(&name.to_lowercase()).copied();
+        let short: Vec<(String, u32)> = NICKNAMES
+            .iter()
+            .filter_map(|&(short, name)| Some((short.to_string(), by_name(name)?)))
+            .collect();
+        ships.extend(short);
+        Ok(Types {
+            names: types.values().map(|t| t.name.clone()).collect(),
+            categories: file.categories.into_iter().collect(),
+            unnamed: file.unnamed.into_iter().collect(),
+            groups,
+            types,
+            ships,
+        })
+    }
+
+    pub fn get(&self, id: u32) -> Option<&Type> {
+        self.types.get(&id)
+    }
+
+    /// The group of a type, such as Frigate, also of one `get` has no
+    /// name for.
+    pub fn group_of(&self, id: u32) -> Option<&Group> {
+        let group = self.types.get(&id).map(|t| t.group);
+        self.groups
+            .get(&group.or_else(|| self.unnamed.get(&id).copied())?)
+    }
+
+    pub fn category_name(&self, id: u32) -> Option<&str> {
+        self.categories.get(&id).map(String::as_str)
+    }
+
+    /// Whether an item is called exactly that.
+    pub fn is_type_name(&self, name: &str) -> bool {
+        self.names.contains(name)
+    }
+
+    /// The ship a player means: its name in any case, a short name, or
+    /// "navy drake", "drake navy", "fleet hurricane".
+    pub fn ship(&self, name: &str) -> Option<&Type> {
+        let name = name.to_lowercase();
+        let full = |n: &str| self.ships.get(n).and_then(|id| self.types.get(id));
+        let variant = |base: &str, kinds: [&str; 3]| {
+            let base = full(base).map_or_else(|| base.to_string(), |t| t.name.to_lowercase());
+            kinds
+                .iter()
+                .find_map(|k| full(&k.replace("{}", &base)))
+                .filter(|t| t.name.to_lowercase() != base)
+        };
+        let navy = match (name.strip_prefix("navy "), name.strip_suffix(" navy")) {
+            (Some(base), None) | (None, Some(base)) => Some(base),
+            _ => None,
+        };
+        if let Some(base) = navy {
+            let kinds = ["{} navy issue", "caldari navy {}", "imperial navy {}"];
+            return variant(base.trim(), kinds)
+                .or_else(|| variant(base.trim(), ["federation navy {}"; 3]));
+        }
+        if let Some(base) = name.strip_prefix("fleet ") {
+            let kinds = ["{} fleet issue", "republic fleet {}", "republic fleet {}"];
+            return variant(base.trim(), kinds);
+        }
+        full(&name)
+    }
+
+    /// The names of the ship classes, sorted.
+    pub fn ship_classes(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = self
+            .groups
+            .values()
+            .filter(|g| g.category == SHIP)
+            .map(|g| g.name.as_str())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::eve_data::types;
+
+    fn ship(name: &str) -> Option<&'static str> {
+        types().ship(name).map(|t| t.name.as_str())
+    }
+
+    #[test]
+    fn ships_by_what_players_call_them() {
+        for (said, name) in [
+            ("sabre", "Sabre"),
+            ("KIKI", "Kikimora"),
+            ("pod", "Capsule"),
+            ("navy drake", "Drake Navy Issue"),
+            ("cerb", "Cerberus"),
+            ("exeq navy", "Exequror Navy Issue"),
+            ("navy hookbill", "Caldari Navy Hookbill"),
+            ("Navy Slicer", "Imperial Navy Slicer"),
+            ("navy comet", "Federation Navy Comet"),
+            ("fleet hurricane", "Hurricane Fleet Issue"),
+            ("fleet firetail", "Republic Fleet Firetail"),
+        ] {
+            assert_eq!(ship(said), Some(name), "{said}");
+        }
+        for not in ["jita", "navy", "navy sabre", "navy navy drake", "fleet", ""] {
+            assert_eq!(ship(not), None, "{not}");
+        }
+        // Every nickname names a ship there is.
+        for (short, name) in super::NICKNAMES {
+            assert_eq!(ship(short), Some(*name));
+        }
+    }
+
+    #[test]
+    fn groups_and_categories() {
+        let t = types();
+        let sabre = t.ship("Sabre").unwrap();
+        let group = t.group_of(sabre.id).unwrap();
+        assert_eq!(group.name, "Interdictor");
+        assert_eq!(t.category_name(group.category), Some("Ship"));
+        assert!(sabre.mass > 1e6);
+        assert!(t.ship_classes().contains(&"Titan"));
+        assert!(t.is_type_name("Veldspar") && !t.is_type_name("veldspar"));
+        // A wreck: not published, but known on a d-scan.
+        assert_eq!(t.group_of(26468).unwrap().name, "Wreck");
+    }
+}

@@ -13,9 +13,9 @@
 //! top bar moves the window and has a close button.
 
 use super::colors::{BACKGROUND, BAR, BORDER, DIM, HERE, OUTLINE, PLATE, TEXT};
-use super::data::MapData;
 use super::pilots::Positions;
 use super::region::{region_color, security_color, Camera, RegionMap};
+use crate::eve_data::universe::{Space, Universe};
 use gpui::{
     canvas, div, fill, point, prelude::*, px, rgb, rgba, size, App, Bounds, Context, FocusHandle,
     Font, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -48,7 +48,7 @@ struct Viewport {
 }
 
 pub struct MapView {
-    data: Rc<MapData>,
+    data: &'static Universe,
     font: SharedString,
     map: Rc<RegionMap>,
     viewport: Rc<RefCell<Viewport>>,
@@ -74,14 +74,14 @@ fn f(p: Pixels) -> f32 {
 
 impl MapView {
     pub fn new(
-        data: Rc<MapData>,
+        data: &'static Universe,
         region: u32,
         font: SharedString,
         main: Option<String>,
         follow: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        let map = Rc::new(RegionMap::new(&data, region));
+        let map = Rc::new(RegionMap::new(data, region));
         Self {
             data,
             font,
@@ -115,6 +115,7 @@ impl MapView {
             positions
                 .into_iter()
                 .filter_map(|(name, system)| Some((name, self.data.find(&system)?)))
+                .filter(|&(_, i)| self.data.systems[i].map.is_some())
                 .collect(),
         );
         self.follow_main(cx);
@@ -148,7 +149,7 @@ impl MapView {
     /// Show `region`, fitted to the window.
     fn switch_region(&mut self, region: u32, cx: &mut Context<Self>) {
         if region != self.map.region {
-            self.map = Rc::new(RegionMap::new(&self.data, region));
+            self.map = Rc::new(RegionMap::new(self.data, region));
             self.viewport.borrow_mut().camera = None;
         }
         self.picker_open = false;
@@ -168,7 +169,7 @@ impl MapView {
         let (w, h) = vp.size;
         self.map.stubs.iter().find_map(|stub| {
             let s = &self.data.systems[stub.inside];
-            let (sx, sy) = camera.to_screen((s.x, s.y), w, h);
+            let (sx, sy) = camera.to_screen(s.xy(), w, h);
             let (ex, ey) = (sx + stub.dir.0 * STUB_LENGTH, sy + stub.dir.1 * STUB_LENGTH);
             let near_end = (x - ex).powi(2) + (y - ey).powi(2) < 14.0f32.powi(2);
             let on_label = x >= ex + 8.0 && x <= ex + 120.0 && y >= ey && y <= ey + 34.0;
@@ -309,6 +310,7 @@ impl MapView {
 
     fn picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.map.region;
+        let known = (self.data.regions.iter()).filter(|r| r.space() == Space::Known);
         div()
             .id("region-picker")
             // Keep the wheel and clicks over the list from reaching the map
@@ -324,7 +326,7 @@ impl MapView {
             .border_1()
             .border_color(rgb(OUTLINE))
             .py(px(4.0))
-            .children(self.data.regions.iter().enumerate().map(|(i, r)| {
+            .children(known.enumerate().map(|(i, r)| {
                 let id = r.id;
                 div()
                     .id(("region", i))
@@ -347,7 +349,7 @@ impl Render for MapView {
             window.window_decorations(),
             gpui::Decorations::Client { .. }
         );
-        let (data, map, viewport) = (self.data.clone(), self.map.clone(), self.viewport.clone());
+        let (data, map, viewport) = (self.data, self.map.clone(), self.viewport.clone());
         let scene = Scene {
             font: self.font.clone(),
             security_colors: self.security_colors,
@@ -361,7 +363,7 @@ impl Render for MapView {
                 canvas(
                     |_, _, _| {},
                     move |bounds, _, window, cx| {
-                        scene.paint(&data, &map, &viewport, bounds, window, cx)
+                        scene.paint(data, &map, &viewport, bounds, window, cx)
                     },
                 )
                 .size_full(),
@@ -447,7 +449,7 @@ struct Scene {
 impl Scene {
     fn paint(
         &self,
-        data: &MapData,
+        data: &Universe,
         map: &RegionMap,
         viewport: &RefCell<Viewport>,
         bounds: Bounds<Pixels>,
@@ -466,7 +468,7 @@ impl Scene {
         };
         let screen = |i: usize| {
             let s = &data.systems[i];
-            let (x, y) = camera.to_screen((s.x, s.y), w, h);
+            let (x, y) = camera.to_screen(s.xy(), w, h);
             (ox + x, oy + y)
         };
         let visible = |(x, y): (f32, f32)| {

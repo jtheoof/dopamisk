@@ -1,0 +1,367 @@
+//! New Eden: its systems, regions and gates, from CCP's static data
+//! export (SDE): `assets/eve/universe.json`, made by
+//! `scripts/eve-data.py`. See `docs/eve-data.md` for where it comes from
+//! and how to update it.
+//!
+//! A system on the game's map has its place there, the SDE's
+//! `position2D` (CCP's schematic layout), divided by the file's `scale`,
+//! with y pointing down. Every system has its place in space.
+
+use serde::Deserialize;
+use std::collections::{HashMap, VecDeque};
+
+const SDE_JSON: &str = include_str!("../../assets/eve/universe.json");
+
+/// Which SDE release the data comes from.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Source {
+    pub release: Option<String>,
+    pub build_number: Option<u64>,
+}
+
+/// Each `systems` row of the file, as a JSON array in this order.
+#[derive(Debug, Clone, Deserialize)]
+pub struct System {
+    pub id: u32,
+    pub name: String,
+    pub region: u32,
+    pub constellation: u32,
+    pub security: f32,
+    /// On the game's map, if it's there: known space is.
+    pub map: Option<(f32, f32)>,
+    /// In space, in light years.
+    pub position: (f32, f32, f32),
+}
+
+impl System {
+    /// Its place on the map; the corner for one that isn't on it.
+    pub fn xy(&self) -> (f32, f32) {
+        self.map.unwrap_or_default()
+    }
+
+    /// How far away `other` is, in light years.
+    pub fn light_years(&self, other: &System) -> f32 {
+        let (a, b) = (self.position, other.position);
+        ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2) + (a.2 - b.2).powi(2)).sqrt()
+    }
+}
+
+/// What part of EVE a region is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Space {
+    Known,
+    Wormhole,
+    /// Abyssal pockets, the Void and others one doesn't travel to.
+    Abyssal,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Region {
+    pub id: u32,
+    pub name: String,
+}
+
+impl Region {
+    pub fn space(&self) -> Space {
+        match self.id / 1_000_000 {
+            10 => Space::Known,
+            11 => Space::Wormhole,
+            _ => Space::Abyssal,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct File {
+    source: Source,
+    regions: Vec<Region>,
+    systems: Vec<System>,
+    gates: Vec<(u32, u32)>,
+}
+
+pub struct Universe {
+    pub source: Source,
+    /// Sorted by name.
+    pub regions: Vec<Region>,
+    pub systems: Vec<System>,
+    /// Indices into `systems`, each pair once.
+    pub gates: Vec<(usize, usize)>,
+    by_name: HashMap<String, usize>,
+    /// The first 2 to 4 letters of the known-space names, lowercase, to
+    /// the systems that start so.
+    by_start: HashMap<String, Vec<usize>>,
+    /// Per system, those a gate leads to.
+    neighbours: Vec<Vec<usize>>,
+}
+
+impl Universe {
+    /// The data built into this binary.
+    pub fn load() -> Result<Self, String> {
+        Self::parse(SDE_JSON)
+    }
+
+    fn parse(json: &str) -> Result<Self, String> {
+        let file: File =
+            serde_json::from_str(json).map_err(|e| format!("map data doesn't parse: {e}"))?;
+        let by_id: HashMap<u32, usize> = file
+            .systems
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.id, i))
+            .collect();
+        let mut gates = Vec::with_capacity(file.gates.len());
+        for (a, b) in file.gates {
+            match (by_id.get(&a), by_id.get(&b)) {
+                (Some(&a), Some(&b)) => gates.push((a, b)),
+                _ => return Err(format!("map data has a gate to an unknown system: {a}-{b}")),
+            }
+        }
+        let by_name = file
+            .systems
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.name.to_lowercase(), i))
+            .collect();
+        let mut by_start: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, s) in file.systems.iter().enumerate() {
+            if s.map.is_none() {
+                continue;
+            }
+            for n in 2..=4 {
+                if let Some(start) = s.name.get(..n).filter(|_| s.name.len() > n) {
+                    by_start.entry(start.to_lowercase()).or_default().push(i);
+                }
+            }
+        }
+        let mut neighbours = vec![Vec::new(); file.systems.len()];
+        for &(a, b) in &gates {
+            neighbours[a].push(b);
+            neighbours[b].push(a);
+        }
+        let mut regions = file.regions;
+        regions.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(Self {
+            source: file.source,
+            regions,
+            systems: file.systems,
+            gates,
+            by_name,
+            by_start,
+            neighbours,
+        })
+    }
+
+    /// A system by name, as the Local chat log writes it (case ignored).
+    pub fn find(&self, name: &str) -> Option<usize> {
+        self.by_name.get(&name.trim().to_lowercase()).copied()
+    }
+
+    /// The system a player means: its name in any case, with 0 and O
+    /// mixed up, or its first 2 to 4 letters. One that could be several
+    /// is the only one in `regions` (names), or none.
+    pub fn find_said(&self, said: &str, regions: &[String]) -> Option<usize> {
+        self.find_start(said, regions)
+            .or_else(|| self.find_start(&said.replace('0', "O"), regions))
+            .or_else(|| self.find_start(&said.replace('O', "0"), regions))
+    }
+
+    fn find_start(&self, said: &str, regions: &[String]) -> Option<usize> {
+        if let Some(i) = self.find(said) {
+            return Some(i);
+        }
+        let found = self.by_start.get(&said.to_lowercase())?;
+        if let [one] = found[..] {
+            return Some(one);
+        }
+        let there = |i: &usize| {
+            let region = self.region(self.systems[*i].region);
+            region.is_some_and(|r| regions.contains(&r.name))
+        };
+        let mut there = found.iter().copied().filter(there);
+        there.next().filter(|_| there.next().is_none())
+    }
+
+    /// How many gates away each system is from the nearest of `from`, up
+    /// to `max`.
+    pub fn jumps(&self, from: impl IntoIterator<Item = usize>, max: u32) -> HashMap<usize, u32> {
+        let mut jumps: HashMap<usize, u32> = from.into_iter().map(|i| (i, 0)).collect();
+        let mut queue: VecDeque<usize> = jumps.keys().copied().collect();
+        while let Some(at) = queue.pop_front() {
+            let next = jumps[&at] + 1;
+            if next > max {
+                break;
+            }
+            for &i in &self.neighbours[at] {
+                if let std::collections::hash_map::Entry::Vacant(e) = jumps.entry(i) {
+                    e.insert(next);
+                    queue.push_back(i);
+                }
+            }
+        }
+        jumps
+    }
+
+    pub fn region(&self, id: u32) -> Option<&Region> {
+        self.regions.iter().find(|r| r.id == id)
+    }
+}
+
+/// Checks on the committed data. They also guard an update made with
+/// `scripts/eve-data.py`: see `docs/eve-data.md`.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn data() -> Universe {
+        Universe::load().expect("assets/eve/universe.json loads")
+    }
+
+    fn region_of(data: &Universe, system: &str) -> String {
+        let s = &data.systems[data.find(system).unwrap()];
+        data.region(s.region).unwrap().name.clone()
+    }
+
+    #[test]
+    fn records_its_release() {
+        let data = data();
+        assert!(
+            data.source.release.is_some(),
+            "update with the SDE API, not --from"
+        );
+        assert!(data.source.build_number.is_some());
+    }
+
+    #[test]
+    fn has_all_of_known_space() {
+        let data = data();
+        // 5,485 systems in 70 regions in December 2026, and 3,005 more. A big drop means the
+        // export changed shape, not New Eden.
+        let known = data.systems.iter().filter(|s| s.map.is_some()).count();
+        assert!(known > 5000, "{known} systems");
+        assert!(data.systems.len() > known + 2600, "wormholes");
+        assert!(data.regions.len() >= 65, "{} regions", data.regions.len());
+        assert!(data.gates.len() > 6500, "{} gates", data.gates.len());
+    }
+
+    #[test]
+    fn every_system_is_in_a_known_region() {
+        let data = data();
+        let regions: HashSet<u32> = data.regions.iter().map(|r| r.id).collect();
+        for s in &data.systems {
+            assert!(
+                regions.contains(&s.region),
+                "{} in unknown region {}",
+                s.name,
+                s.region
+            );
+        }
+    }
+
+    #[test]
+    fn ids_and_names_are_unique() {
+        let data = data();
+        let ids: HashSet<u32> = data.systems.iter().map(|s| s.id).collect();
+        assert_eq!(ids.len(), data.systems.len());
+        assert_eq!(data.by_name.len(), data.systems.len());
+    }
+
+    #[test]
+    fn gates_join_two_different_systems_once() {
+        let data = data();
+        let mut seen = HashSet::new();
+        for &(a, b) in &data.gates {
+            assert_ne!(a, b);
+            assert!(seen.insert((a.min(b), a.max(b))), "duplicate gate");
+        }
+    }
+
+    #[test]
+    fn no_two_systems_share_a_position() {
+        let data = data();
+        let mut seen = HashSet::new();
+        for s in &data.systems {
+            let Some((x, y)) = s.map else { continue };
+            assert!(seen.insert((x as i64, y as i64)), "{} overlaps", s.name);
+        }
+    }
+
+    #[test]
+    fn landmarks() {
+        let data = data();
+        assert_eq!(region_of(&data, "Jita"), "The Forge");
+        assert_eq!(region_of(&data, "Amarr"), "Domain");
+        assert_eq!(region_of(&data, "N2IS-B"), "Deklein");
+        assert_eq!(region_of(&data, "n2is-b"), "Deklein");
+        let jita = data.find("Jita").unwrap();
+        let perimeter = data.find("Perimeter").unwrap();
+        assert!(data
+            .gates
+            .iter()
+            .any(|&g| g == (jita, perimeter) || g == (perimeter, jita)));
+        let jita = &data.systems[jita];
+        assert!(jita.security > 0.9 && jita.security < 1.0);
+    }
+
+    #[test]
+    fn schematic_layout_keeps_neighbours_close() {
+        // position2D is a schematic layout: gates inside a region are short
+        // compared with the region. Deklein's 3T7-M8 and N2IS-B are
+        // neighbours on CCP's map.
+        let data = data();
+        let a = &data.systems[data.find("3T7-M8").unwrap()];
+        let b = &data.systems[data.find("N2IS-B").unwrap()];
+        let deklein: Vec<&System> = data
+            .systems
+            .iter()
+            .filter(|s| s.region == a.region)
+            .collect();
+        let width = deklein.iter().map(|s| s.xy().0).fold(f32::MIN, f32::max)
+            - deklein.iter().map(|s| s.xy().0).fold(f32::MAX, f32::min);
+        let gate = (a.xy().0 - b.xy().0).hypot(a.xy().1 - b.xy().1);
+        assert!(gate < width / 4.0, "gate {gate}, region {width}");
+    }
+
+    #[test]
+    fn systems_as_players_say_them() {
+        let data = data();
+        let name = |said: &str, regions: &[&str]| {
+            let regions: Vec<String> = regions.iter().map(|r| r.to_string()).collect();
+            data.find_said(said, &regions)
+                .map(|i| data.systems[i].name.as_str())
+        };
+        assert_eq!(name("n2is-b", &[]), Some("N2IS-B"));
+        assert_eq!(name("N2IS", &[]), Some("N2IS-B"));
+        assert_eq!(name("3T7", &["Deklein"]), Some("3T7-M8"));
+        // An O for the zero; but O-VWPB is there as well as 0-VWPB.
+        assert_eq!(name("O-3VW8", &[]), Some("0-3VW8"));
+        assert_eq!(name("O-VWPB", &[]), Some("O-VWPB"));
+        assert_eq!(name("J105934", &[]), Some("J105934"));
+        // Several start with it, and no region says which.
+        assert_eq!(name("ji", &[]), None);
+        assert_eq!(name("jita gate", &[]), None);
+        assert_eq!(name("", &[]), None);
+    }
+
+    #[test]
+    fn distances() {
+        let data = data();
+        let (jita, amarr) = (data.find("Jita").unwrap(), data.find("Amarr").unwrap());
+        let jumps = data.jumps([jita], 3);
+        assert_eq!(jumps[&jita], 0);
+        assert_eq!(jumps[&data.find("Perimeter").unwrap()], 1);
+        assert!(!jumps.contains_key(&amarr) && jumps.values().all(|&n| n <= 3));
+        let far = data.jumps([jita], 100);
+        assert!((9..60).contains(&far[&amarr]), "{}", far[&amarr]);
+        let ly = data.systems[jita].light_years(&data.systems[amarr]);
+        assert!((10. ..60.).contains(&ly), "{ly}");
+    }
+
+    #[test]
+    fn rejects_a_gate_to_nowhere() {
+        let json = r#"{"source":{"release":"r","buildNumber":1},"scale":1,
+            "regions":[[1,"A"]],"systems":[[10,"S",1,2,0.5,[0,0],[0,0,0]]],"gates":[[10,11]]}"#;
+        assert!(Universe::parse(json).is_err());
+    }
+}

@@ -1,7 +1,7 @@
 //! What one region's map shows, and the camera over it. No gpui here:
 //! the view draws what this module works out.
 
-use super::data::MapData;
+use crate::eve_data::universe::Universe;
 
 /// A gate leaving the region, drawn as a short dashed stub from
 /// `inside` towards `outside`, which is in another region.
@@ -24,7 +24,7 @@ pub struct Gate {
 
 pub struct RegionMap {
     pub region: u32,
-    /// Indices into `MapData::systems`.
+    /// Indices into `Universe::systems`.
     pub systems: Vec<usize>,
     pub gates: Vec<Gate>,
     pub stubs: Vec<Stub>,
@@ -33,7 +33,7 @@ pub struct RegionMap {
 }
 
 impl RegionMap {
-    pub fn new(data: &MapData, region: u32) -> Self {
+    pub fn new(data: &Universe, region: u32) -> Self {
         let systems: Vec<usize> = (0..data.systems.len())
             .filter(|&i| data.systems[i].region == region)
             .collect();
@@ -56,11 +56,12 @@ impl RegionMap {
         let mut bounds = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
         for &i in &systems {
             let s = &data.systems[i];
+            let (x, y) = s.xy();
             bounds = (
-                bounds.0.min(s.x),
-                bounds.1.min(s.y),
-                bounds.2.max(s.x),
-                bounds.3.max(s.y),
+                bounds.0.min(x),
+                bounds.1.min(y),
+                bounds.2.max(x),
+                bounds.3.max(y),
             );
         }
         if systems.is_empty() {
@@ -76,9 +77,10 @@ impl RegionMap {
     }
 }
 
-fn stub(data: &MapData, inside: usize, outside: usize) -> Stub {
+fn stub(data: &Universe, inside: usize, outside: usize) -> Stub {
     let (a, b) = (&data.systems[inside], &data.systems[outside]);
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let ((ax, ay), (bx, by)) = (a.xy(), b.xy());
+    let (dx, dy) = (bx - ax, by - ay);
     let len = (dx * dx + dy * dy).sqrt();
     let dir = if len > 0.0 {
         (dx / len, dy / len)
@@ -218,18 +220,18 @@ pub fn security_color(security: f32) -> u32 {
 mod tests {
     use super::*;
 
-    fn data() -> MapData {
-        MapData::load().unwrap()
+    fn data() -> &'static Universe {
+        crate::eve_data::universe()
     }
 
-    fn region_id(data: &MapData, name: &str) -> u32 {
+    fn region_id(data: &Universe, name: &str) -> u32 {
         data.regions.iter().find(|r| r.name == name).unwrap().id
     }
 
     #[test]
     fn deklein_has_its_systems_gates_and_stubs() {
         let data = data();
-        let map = RegionMap::new(&data, region_id(&data, "Deklein"));
+        let map = RegionMap::new(data, region_id(data, "Deklein"));
         let names: Vec<&str> = map
             .systems
             .iter()
@@ -258,7 +260,7 @@ mod tests {
     #[test]
     fn stubs_point_away_from_the_region() {
         let data = data();
-        let map = RegionMap::new(&data, region_id(&data, "Deklein"));
+        let map = RegionMap::new(data, region_id(data, "Deklein"));
         for s in &map.stubs {
             let len = (s.dir.0 * s.dir.0 + s.dir.1 * s.dir.1).sqrt();
             assert!((len - 1.0).abs() < 1e-4);

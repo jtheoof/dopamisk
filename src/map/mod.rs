@@ -3,16 +3,15 @@
 //! opened and closed without the panel.
 
 pub mod colors;
-pub mod data;
 mod pilots;
 pub mod region;
 mod view;
 
 use crate::config::Config;
+use crate::eve_data::universe::Space;
 use crate::ui_font;
 use anyhow::{anyhow, Result};
 use gpui::{prelude::*, px, size, App, Bounds, TitlebarOptions, WindowBounds, WindowOptions};
-use std::rc::Rc;
 use std::time::Duration;
 
 /// How often the window checks for new positions.
@@ -25,11 +24,11 @@ const DEFAULT_REGION: &str = "The Forge";
 /// name to open on (any case); without one the map opens where the main
 /// character is, and follows them.
 pub fn run(config: &Config, region: Option<&str>) -> Result<()> {
-    let data = Rc::new(data::MapData::load().map_err(|e| anyhow!(e))?);
+    let data = crate::eve_data::universe();
     let find_region = |name: &str| {
         data.regions
             .iter()
-            .find(|r| r.name.eq_ignore_ascii_case(name))
+            .find(|r| r.space() == Space::Known && r.name.eq_ignore_ascii_case(name))
             .map(|r| r.id)
     };
     let pilots = pilots::Pilots::start(config.eve_settings_dir.clone());
