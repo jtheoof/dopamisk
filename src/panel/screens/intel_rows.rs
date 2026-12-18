@@ -1,0 +1,405 @@
+//! What the windows showing intel share: the list of rows they scroll,
+//! how a system, a pilot or a ship is drawn in one, the toolbar over it,
+//! and what's shown instead when there's no intel.
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
+
+use gpui::{
+    div, list, prelude::*, AnyElement, App, Context, Div, FocusHandle, FollowMode, Hsla,
+    KeyDownEvent, ListAlignment, ListOffset, ListState, Pixels, SharedString, Stateful, Window,
+};
+use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::Icon;
+use gpui_kit_assets::IconName;
+
+use super::Shared;
+use crate::eve_data;
+use crate::panel::intel::Reading;
+use crate::panel::kit::{frame, icons, Button, Note, Tone};
+use crate::panel::theme::{color, size, tokens};
+use crate::panel::tokens::Tokens;
+
+/// A row of [`Rows`].
+pub trait Row: 'static {
+    /// Tells it from the others, whatever it says now.
+    fn key(row: &Rc<Self>) -> usize;
+}
+
+/// A long list of rows that differ in height: only those in sight are
+/// drawn. It's told which came, went or moved rather than starting over,
+/// so it stays where it's scrolled to.
+pub struct Rows<T> {
+    rows: Rc<Vec<Rc<T>>>,
+    list: ListState,
+    newest_last: bool,
+    /// To scroll it with the keys.
+    focus: FocusHandle,
+}
+
+impl<T: Row> Rows<T> {
+    /// `newest_last`: it begins at the end, and follows it.
+    pub fn new(newest_last: bool, cx: &mut App) -> Self {
+        Rows {
+            rows: Rc::default(),
+            list: new_list(newest_last),
+            newest_last,
+            focus: cx.focus_handle().tab_stop(true),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// Turn it over, which starts it over.
+    pub fn set_newest_last(&mut self, newest_last: bool) {
+        if newest_last != self.newest_last {
+            self.newest_last = newest_last;
+            self.list = new_list(newest_last);
+            self.rows = Rc::default();
+        }
+    }
+
+    /// The rows are of another height now.
+    pub fn remeasure(&self) {
+        self.list.remeasure();
+    }
+
+    /// Show `rows`. One not drawn yet is guessed to be `height` high, for
+    /// the scrollbar.
+    pub fn set(&mut self, rows: Vec<Rc<T>>, height: Pixels) {
+        let keys = |rows: &[Rc<T>]| rows.iter().map(T::key).collect::<Vec<_>>();
+        let top = self.list.logical_scroll_top();
+        let at_top = top.item_ix == 0 && top.offset_in_item <= size::LINE;
+        // From the last, for the places of those before to stay right.
+        for (old, count) in changes(&keys(&self.rows), &keys(&rows)).into_iter().rev() {
+            self.list.splice(old, count);
+        }
+        if at_top && !self.newest_last {
+            // New ones come in at the top: stay there, not on the old one.
+            self.list.scroll_to(ListOffset::default());
+        }
+        self.list = self.list.clone().with_uniform_item_height(height);
+        self.rows = Rc::new(rows);
+    }
+
+    /// The list, filling what's left of its window. Each row is drawn by
+    /// `draw`.
+    pub fn element<V: 'static>(
+        &self,
+        id: &'static str,
+        draw: impl Fn(&Rc<T>, &mut Window, &mut App) -> AnyElement + 'static,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> Stateful<Div> {
+        let rows = self.rows.clone();
+        let rows = list(self.list.clone(), move |i, window, cx| match rows.get(i) {
+            Some(row) => draw(row, window, cx),
+            None => div().into_any_element(),
+        });
+        let ring = frame::shows_ring(&self.focus, window);
+        let border = color(tokens(window, cx).border_primary);
+        let list = self.list.clone();
+        div()
+            .id(id)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(move |_, ev: &KeyDownEvent, _, cx| {
+                if scroll(&list, ev) {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(rows.size_full())
+            .vertical_scrollbar(&self.list)
+            .when(ring, |d| d.child(frame::edge_ring(border)))
+    }
+}
+
+fn new_list(newest_last: bool) -> ListState {
+    let (alignment, follow) = if newest_last {
+        (ListAlignment::Bottom, FollowMode::Tail)
+    } else {
+        (ListAlignment::Top, FollowMode::Normal)
+    };
+    let list = ListState::new(0, alignment, size::PREVIEW_MAX);
+    list.set_follow_mode(follow);
+    list
+}
+
+/// Scroll a list as a key says, if it says so.
+fn scroll(list: &ListState, ev: &KeyDownEvent) -> bool {
+    if ev.keystroke.modifiers.modified() {
+        return false;
+    }
+    let line = size::MESSAGE_LINE;
+    let page = (list.viewport_bounds().size.height - line).max(line);
+    match ev.keystroke.key.as_str() {
+        "down" => list.scroll_by(line),
+        "up" => list.scroll_by(-line),
+        "pagedown" => list.scroll_by(page),
+        "pageup" => list.scroll_by(-page),
+        "home" => list.scroll_to(ListOffset::default()),
+        "end" => list.scroll_to_end(),
+        _ => return false,
+    }
+    true
+}
+
+/// What turns `old` into `new`: ranges of `old`, and how many rows take
+/// their place. The most rows that can stay do.
+fn changes(old: &[usize], new: &[usize]) -> Vec<(Range<usize>, usize)> {
+    let mut changes = Vec::new();
+    let (mut next_old, mut next_new) = (0, 0);
+    let end = (old.len(), new.len());
+    for (in_old, in_new) in staying(old, new).into_iter().chain([end]) {
+        if in_old > next_old || in_new > next_new {
+            changes.push((next_old..in_old, in_new - next_new));
+        }
+        (next_old, next_new) = (in_old + 1, in_new + 1);
+    }
+    changes
+}
+
+/// The longest run of rows in both, in the same order: their places.
+fn staying(old: &[usize], new: &[usize]) -> Vec<(usize, usize)> {
+    let places: HashMap<usize, usize> = new.iter().enumerate().map(|(i, &k)| (k, i)).collect();
+    // Each row in both, and the one before it in the best run to it.
+    let mut both: Vec<(usize, usize, Option<usize>)> = Vec::new();
+    // The end of the best run of each length, by its place in `both`.
+    let mut ends: Vec<usize> = Vec::new();
+    for (in_old, key) in old.iter().enumerate() {
+        let Some(&in_new) = places.get(key) else {
+            continue;
+        };
+        let length = ends.partition_point(|&e| both[e].1 < in_new);
+        let before = length.checked_sub(1).map(|i| ends[i]);
+        match ends.get_mut(length) {
+            Some(end) => *end = both.len(),
+            None => ends.push(both.len()),
+        }
+        both.push((in_old, in_new, before));
+    }
+    let mut run = Vec::new();
+    let mut at = ends.last().copied();
+    while let Some(i) = at {
+        let (in_old, in_new, before) = both[i];
+        run.push((in_old, in_new));
+        at = before;
+    }
+    run.reverse();
+    run
+}
+
+/// How high a row of one line is.
+pub fn row_height(compact: bool) -> Pixels {
+    size::MESSAGE_LINE + padding(compact) * 2.
+}
+
+/// Above and below a row.
+fn padding(compact: bool) -> Pixels {
+    if compact {
+        Pixels::ZERO
+    } else {
+        size::S4
+    }
+}
+
+/// A row: when, then words that wrap like a sentence's.
+pub fn row(
+    key: usize,
+    compact: bool,
+    when: impl IntoElement,
+    words: Vec<AnyElement>,
+    t: &Tokens,
+) -> AnyElement {
+    div()
+        // Its own, whatever comes in before it: links keep a state.
+        .id(("row", key))
+        .flex()
+        .w_full()
+        .gap(size::S12)
+        .px(size::S12)
+        .py(padding(compact))
+        .line_height(size::MESSAGE_LINE)
+        .when(!compact, |d| d.border_b_1().border_color(color(t.divider)))
+        .child(when)
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap_x(size::S8)
+                .children(words),
+        )
+        .into_any_element()
+}
+
+/// Some words.
+pub fn part(color: Hsla, text: impl Into<SharedString>) -> Div {
+    div().min_w_0().text_color(color).child(text.into())
+}
+
+/// Words after an icon.
+fn marked(mark: Hsla, icon: IconName, color: Hsla, text: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap(size::S4)
+        .text_color(color)
+        .child(
+            Icon::new(icon)
+                .size(size::ICON)
+                .flex_none()
+                .text_color(mark),
+        )
+        .child(div().min_w_0().child(text.into()))
+}
+
+/// "N2IS-B 3 j", and its region with `region`: a system, with what's
+/// said around its name.
+pub fn system(
+    system: usize,
+    (before, after): (&str, &str),
+    region: bool,
+    jumps: Option<u32>,
+    t: &Tokens,
+) -> AnyElement {
+    let aside = color(t.text_secondary);
+    let universe = eve_data::universe();
+    let system = &universe.systems[system];
+    let region = universe.region(system.region).filter(|_| region);
+    let name = format!("{before}{}{after}", system.name);
+    marked(aside, icons::SYSTEM, color(t.primary), name)
+        .children(region.map(|r| part(aside, r.name.clone())))
+        .children(jumps.map(|n| part(aside, format!("{n} j"))))
+        .into_any_element()
+}
+
+pub fn pilot(name: impl Into<SharedString>, ink: Hsla, t: &Tokens) -> AnyElement {
+    marked(color(t.text_secondary), icons::PILOT, ink, name).into_any_element()
+}
+
+/// "3 × Sabre".
+pub fn ships(name: &str, count: u32, ink: Hsla, t: &Tokens) -> AnyElement {
+    let text = match count {
+        1 => name.to_string(),
+        n => format!("{n} × {name}"),
+    };
+    marked(color(t.text_secondary), icons::SHIP, ink, text).into_any_element()
+}
+
+/// Words that ask for attention.
+pub fn alert(text: impl Into<SharedString>, t: &Tokens) -> AnyElement {
+    let mark = color(t.warning);
+    marked(mark, icons::ALERT, color(t.text_strong), text).into_any_element()
+}
+
+pub fn ship_name(ship: u32) -> Option<&'static str> {
+    eve_data::types().get(ship).map(|t| t.name.as_str())
+}
+
+/// The strip over the list.
+pub fn toolbar() -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .flex_none()
+        .items_center()
+        .gap(size::S8)
+        .px(size::S12)
+        .py(size::S8)
+}
+
+/// A field of the toolbar.
+pub fn field(field: impl IntoElement) -> Div {
+    div().flex_1().min_w(size::FIELD_MIN).child(field)
+}
+
+/// The button of the toolbar that shows or hides the options.
+pub fn options_button(open: bool) -> Button {
+    let label = if open { "Hide Options" } else { "Show Options" };
+    Button::icon_only("options", icons::SETTINGS, label)
+        .tip(label)
+        .selected(open)
+}
+
+/// Said where the list would be.
+pub fn instead(note: impl Into<SharedString>, button: Option<Button>) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(size::S8)
+        .items_start()
+        .p(size::S12)
+        .child(Note::new(note, Tone::Secondary))
+        .children(button)
+        .into_any_element()
+}
+
+/// Why there can't be any intel, if that's so.
+pub fn no_intel(shared: &Shared, cx: &App) -> Option<AnyElement> {
+    if shared.config(cx).intel.channels.is_empty() {
+        let choose = Button::new("choose", "Choose Intel Channels")
+            .on_click(|_, _, cx| crate::panel::app::show_screen("Intel", cx));
+        let note = "Choose the chat channels where intel is reported, and it shows here.";
+        return Some(instead(note, Some(choose)));
+    }
+    let note = match shared.intel.read(cx).reading {
+        Reading::Started => "Reading the chat logs…",
+        Reading::NoLogs => {
+            "EVE's chat logs weren't found. The Sync screen can set where EVE keeps its settings."
+        }
+        Reading::Done => return None,
+    };
+    Some(instead(note, None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_what_changed() {
+        assert_eq!(changes(&[1, 2], &[1, 2]), []);
+        assert_eq!(changes(&[1, 2], &[0, 1, 2]), [(0..0, 1)]);
+        assert_eq!(changes(&[1, 2], &[1, 2, 3, 4]), [(2..2, 2)]);
+        assert_eq!(changes(&[1, 2, 3], &[3]), [(0..2, 0)]);
+        assert_eq!(changes(&[], &[3]), [(0..0, 1)]);
+        assert_eq!(changes(&[3], &[]), [(0..1, 0)]);
+        // One in, one out.
+        assert_eq!(changes(&[1, 2, 3], &[0, 1, 2]), [(0..0, 1), (2..3, 0)]);
+        // One moves to the top, or to the bottom: the others stay.
+        assert_eq!(changes(&[1, 2, 3], &[3, 1, 2]), [(0..0, 1), (2..3, 0)]);
+        assert_eq!(changes(&[1, 2, 3], &[2, 3, 1]), [(0..1, 0), (3..3, 1)]);
+    }
+
+    #[test]
+    fn changes_lead_to_the_new_rows() {
+        let shuffled = |by: usize| {
+            (0..40)
+                .map(move |i| i * by % 41)
+                .filter(move |i| i % 5 != by % 5)
+        };
+        for (a, b) in [(1, 7), (3, 20), (12, 12), (40, 1)] {
+            let (old, new): (Vec<usize>, Vec<usize>) =
+                (shuffled(a).collect(), shuffled(b).collect());
+            let mut rows: Vec<Option<usize>> = old.iter().copied().map(Some).collect();
+            for (range, count) in changes(&old, &new).into_iter().rev() {
+                rows.splice(range, std::iter::repeat_n(None, count));
+            }
+            assert_eq!(rows.len(), new.len());
+            assert!(rows
+                .iter()
+                .zip(&new)
+                .all(|(r, n)| r.is_none_or(|r| r == *n)));
+        }
+    }
+}
