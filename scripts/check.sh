@@ -14,14 +14,16 @@
 #   scripts/check.sh            # base is origin/master
 #   scripts/check.sh <base>     # commits are checked from <base>..HEAD
 #
-# A tool that isn't installed is skipped with a hint on how to get it;
-# CI still runs that check. Exits non-zero if any check fails.
+# A check that can't run, for want of a tool for instance, is skipped, and
+# a warning at the end repeats it: CI still runs that check, so it may
+# fail there. Exits non-zero if any check fails.
 
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
 base=${1:-origin/master}
 failed=0
+skipped=
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 
@@ -44,10 +46,11 @@ step() {
 
 skip() {
     printf 'skip  %s: %s\n' "$1" "$2"
+    skipped+="${skipped:+, }$1"
 }
 
 if ! command -v committed >/dev/null; then
-    skip commits "install with: cargo install --locked committed"
+    skip commits "install committed: pacman -S committed, or cargo install --locked committed"
 elif ! git rev-parse --verify --quiet "$base" >/dev/null; then
     skip commits "no such base: $base"
 else
@@ -59,5 +62,9 @@ step "clippy linux" cargo clippy --all-targets --locked -- -D warnings
 step "clippy linux map" cargo clippy --all-targets --locked --features map -- -D warnings
 
 step tests cargo test --locked --features map
+
+if [ -n "$skipped" ]; then
+    printf '\nWARNING: not checked: %s. CI checks it and may fail: run this again\nonce it can be checked, before pushing.\n' "$skipped"
+fi
 
 exit "$failed"
