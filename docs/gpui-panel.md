@@ -20,6 +20,7 @@ src/panel/
   windows.rs    the features' windows, and bringing a window to the front
   dock.rs       the sidebar as a bar along a screen's edge
   logins.rs     who is logged in with EVE, for the screens
+  pilots.rs     what was found out about the pilots shown, for them too
   layer.rs      small windows over the game (layer-shell), and the screens
   store.rs      config.toml and eve_accounts.toml, shared by every screen
   theme.rs      tokens for a window, type scale, spacing, the Kit's theme
@@ -35,12 +36,14 @@ src/panel/
     display.rs  characters.rs  hotkeys.rs  sync.rs  threats.rs
     intel.rs    alerts/
     logins.rs   the "EVE Logins" section of the Characters screen
+    intel_card.rs  rows of pilots and ships, for the map and the alerts
 ```
 
 ## Writing a screen
 
-A screen lives in its own file, or folder, under `src/panel/screens/` and needs no
-change anywhere else: its line in `screens::all` is already there.
+A screen lives in its own file, or folder, under `src/panel/screens/`
+and needs no change anywhere else: its line in `screens::all` is already
+there.
 
 It is two types:
 

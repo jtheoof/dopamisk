@@ -42,6 +42,10 @@ pub struct Look<'a> {
     /// What zKillboard makes of the pilots, and portraits and logos.
     pub tags: bool,
     pub pictures: bool,
+    /// How long ago each was said, before it.
+    pub ages: bool,
+    /// The rows lead to zKillboard. Not where a click is for all of them.
+    pub links: bool,
     /// The rows can be reached with Tab. Not in popups: they come and go.
     pub keys: bool,
 }
@@ -95,8 +99,7 @@ pub fn named(system: usize, look: &Look) -> Div {
                 .child(system.name.clone()),
         )
         .child(
-            div()
-                .text_color(color(Rgb(security_color(system.security))))
+            inked(div(), Rgb(security_color(system.security)), look.t)
                 .child(format!("{security:.1}")),
         )
 }
@@ -106,6 +109,27 @@ pub fn hostiles(count: u32) -> String {
         1 => "1 hostile".to_string(),
         n => format!("{n} hostiles"),
     }
+}
+
+/// Camps, bubbles and the like, after a sign that asks for attention.
+pub fn alert(said: &[&str], look: &Look) -> Div {
+    let t = look.t;
+    let sign = Icon::new(icons::ALERT).size(size::ICON);
+    div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap(size::S4)
+        .child(square().child(sign.text_color(color(t.warning))))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(color(t.text_strong))
+                .child(said.join(", ")),
+        )
 }
 
 /// The rows, and the one that has the keyboard's focus.
@@ -169,14 +193,7 @@ fn row(
     let aside = t.text_secondary;
     let here = look.data.systems[system].id;
     let (link, tip, parts): (Option<Page>, SharedString, Vec<AnyElement>) = match &row.what {
-        What::Alert(said) => {
-            let said = words(said.join(", ")).text_color(color(t.text_strong));
-            let parts = vec![
-                icon(icons::ALERT, t.warning).into_any_element(),
-                said.into_any_element(),
-            ];
-            (None, "".into(), parts)
-        }
+        What::Alert(said) => (None, "".into(), vec![alert(said, look).into_any_element()]),
         What::Pilot { id, name } => {
             let mut parts = pilot(*id, name, look);
             let (flag, has_focus) = flag_of(*id, look, window, cx);
@@ -250,7 +267,25 @@ fn row(
                 lost.into_any_element(),
                 words(name(*id).to_string()).into_any_element(),
             ];
+            // The tooltip says whose, where there is one.
+            let whose = victim.clone().filter(|_| !look.links);
+            let whose = whose.map(|v| inked(words(v).text_right(), aside, t).into_any_element());
+            let parts = parts.into_iter().chain(whose).collect();
             (Some(Page::Kill(*kill)), tip.into(), parts)
+        }
+        What::More(left) => {
+            let each = [
+                (left.pilots, "pilot", "pilots"),
+                (left.ships, "ship", "ships"),
+                (left.others, "more", "more"),
+            ];
+            let each = each.into_iter().filter(|(n, ..)| *n > 0);
+            let each =
+                each.map(|(n, one, many)| format!("+{n} {}", if n == 1 { one } else { many }));
+            let said = words(each.collect::<Vec<_>>().join(", "));
+            let said = inked(said, aside, t);
+            let parts = vec![square().into_any_element(), said.into_any_element()];
+            (None, "".into(), parts)
         }
         What::MoreLost(n) => {
             let said = words(format!("+{n} more lost")).text_color(color(aside));
@@ -270,7 +305,13 @@ fn row(
         .text_right()
         .map(|d| inked(d, if fresh { t.text_strong } else { aside }, t))
         .child(age.to_string());
-    let line = line().group(ROW).relative().child(when).children(parts);
+    let line = (line().relative())
+        .when(look.ages, |d| d.child(when))
+        .children(parts);
+    if !look.links {
+        return (line.into_any_element(), false);
+    }
+    let line = line.group(ROW);
     let Some(page) = link else {
         return (line.into_any_element(), false);
     };
@@ -369,7 +410,7 @@ fn flag_of(pilot: u64, look: &Look, window: &mut Window, cx: &mut App) -> (AnyEl
         .map(|d| inked(d, t.text_secondary, t))
         .child(picture(flag.map(logo), icons::CHARACTERS, look))
         .children(group.map(|g| div().min_w_0().truncate().child(format!("[{}]", g.ticker))));
-    let (Some(flag), Some(group)) = (flag, group) else {
+    let (Some(flag), Some(group), true) = (flag, group, look.links) else {
         return (flag_box.into_any_element(), false);
     };
     let page = match flag {

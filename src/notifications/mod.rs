@@ -6,6 +6,8 @@
 //! made of plain text only, tidied by [`Notification::tidied`], and of
 //! numbers, which are all that a link is made from.
 
+pub mod card;
+
 use crate::clock::{ago, LocalTime};
 use crate::eve_data;
 use crate::intel::state::Found;

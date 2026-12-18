@@ -633,6 +633,8 @@ impl Map {
                 known,
                 tags: self.settings.tags,
                 pictures: self.settings.pictures,
+                ages: true,
+                links: true,
                 keys,
             };
             draw(&look, cx)
