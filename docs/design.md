@@ -14,6 +14,8 @@ not be a copy of CCP's UI:
 - No CCP logos, icons, art or screenshots in the repository or the
   binary. EVE Sans Neue is loaded at run time from the EVE shared
   cache, never bundled (the region map's font loader does this).
+  Outlines drawn by us after the overview's are fine where players know
+  them by heart, such as those of ships on the map.
 - Same visual language (dark, quiet, dense, colour only where it means
   something), with our own layouts and our own words.
 
@@ -544,6 +546,56 @@ characters' systems have a ring in the theme accent, and those with
 intel a glow in red, orange or brown by its age, green once reported
 clear.
 
+The popup over a system with intel, ours as well:
+
+- **Light**: `surface-popup`, a 1 px border, 24 px rows. Two lines say
+  which system, who holds it, how many are there, the worst tag and how
+  far it is; then the worst pilots, and the ships. What's left out is
+  counted ("+12 more") and is in the system's details. An age is written
+  once for the rows that share it.
+- **Tags are outlines**, red for what can bring a fleet (Cyno, Titan,
+  Super, Blops, Cap) and grey for the rest, two to a pilot at most. Only
+  the system's own is filled, and only if it's one of the red ones.
+- **Danger is a number**, red from 50% and green below, but plain beside
+  a red tag: a cyno is never shown as harmless. Unknown is a grey `?`.
+  The tooltip has the words, Dangerous or Snuggly, and the figures.
+- **Its size is known at once.** Pictures, tags and tickers have their
+  place before they come, with an icon until then, and the rows stay put
+  while the pointer is on them.
+- **It hides nothing that matters.** Never its own system, nor another
+  popup; one that opens by itself also keeps off my characters and other
+  new intel and the legend, and stays a label when there's no room. It's
+  narrower when no pilot is named.
+- **The system picked has its details instead**, at the right, or at the
+  left if it would be under them: the same rows, as many as there are up
+  to a limit, scrolling between the count above and the facts below.
+  They can be reached with Tab. Rows stay put here as well; how many and
+  how long ago is always as it is now.
+- On a row pointed at, dim and coloured text turns to `text`: the
+  coloured ones don't have enough contrast on `hover`.
+
+Ships reported are small symbols around their system, told apart by
+shape and not by colour. They're drawn by us, with the outlines EVE's
+overview has, so that players know them at once. Somebody whose ship
+nobody named gets an outline EVE doesn't have, and a fainter one: it
+mustn't pass for a frigate. The legend names the classes on the chart,
+eight at most and always that one, and counts the rest. Over the ships
+go the names of systems with intel, with my characters, pointed at or
+picked, and the rings around the last two.
+
+They turn around their system, slowly and upright, while the intel is
+less than five minutes old, and then stand still where they are. This is
+the one exception to "No decorative motion", because it says something:
+what moves may still be there. So that it stays worth it:
+
+- It's slow, a turn in half a minute, and never blinks, speeds up or
+  changes size. Eight ships to a system and eight systems turn at most,
+  the nearest to my characters first.
+- If the desktop asks for reduced motion, nothing moves.
+- It takes ten steps a second, which draw the ships again and nothing
+  else of the map, and none while nothing fresh is seen or the window
+  isn't.
+
 ## Responsiveness
 
 Whatever the player does shows in the next frame. A window that draws
@@ -559,7 +611,8 @@ late feels sluggish even when nothing is slow.
   press can be cancelled by moving off.
 - **No decorative motion.** Lists, tooltips and screens appear and go
   at once: no fade, slide or show delay, a toolkit's defaults included.
-  The one thing that moves is the spinner, while a job runs.
+  Two things move, and both say something: the spinner, while a job
+  runs, and the ships around a system with fresh intel on the map.
 - **Nothing slow on the UI thread.** Writing files, reading more than a
   small one, scanning folders or processes, waiting for a reply from
   another process and decoding large images run in the background, and

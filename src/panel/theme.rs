@@ -133,13 +133,27 @@ pub mod size {
     /// system picked.
     pub const MAP_SEARCH: Pixels = px(180.);
     pub const MAP_RESULTS: Pixels = px(260.);
-    pub const MAP_CARD: Pixels = px(280.);
+    pub const MAP_CARD: Pixels = px(380.);
+    /// The popup over a system with intel: a row, the pictures, tags, how
+    /// long ago, how dangerous and the ticker in it.
+    pub const MAP_POPUP: Pixels = px(380.);
+    /// Without any pilot named.
+    pub const MAP_POPUP_NARROW: Pixels = px(264.);
+    pub const POPUP_ROW: Pixels = px(24.);
+    pub const POPUP_PICTURE: Pixels = px(20.);
+    pub const POPUP_TAG: Pixels = px(18.);
+    pub const POPUP_AGE: Pixels = px(28.);
+    /// A logo and its ticker, five letters at most.
+    pub const POPUP_FLAG: Pixels = px(80.);
+    pub const DANGER: Pixels = px(36.);
     /// What it's coloured by; a ship; a number of jumps or a level.
     pub const MAP_COLORS: Pixels = px(190.);
     pub const MAP_SHIP: Pixels = px(250.);
     pub const MAP_NUMBER: Pixels = px(110.);
     /// A colour in a legend.
     pub const SWATCH: Pixels = px(10.);
+    /// A ship in it, as big as on the map.
+    pub const SHIP: Pixels = px(16.);
     /// The scanner's totals, beside the pilots, and above them in a
     /// window narrower than `NARROW`.
     pub const TOTALS_W: Pixels = px(220.);
