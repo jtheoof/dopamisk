@@ -90,6 +90,9 @@ pub mod size {
     pub const NAV_ROW: Pixels = px(48.);
     pub const NAV_INSET: Pixels = px(12.);
     pub const NAV_ICON: Pixels = px(24.);
+    /// The dock, and the room beside it for an icon's name.
+    pub const DOCK: Pixels = px(48.);
+    pub const DOCK_TIP: Pixels = px(240.);
     pub const SECTION_GAP: Pixels = px(48.);
     /// Icons in buttons and fields.
     pub const ICON: Pixels = px(14.);
