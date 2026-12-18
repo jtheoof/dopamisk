@@ -388,14 +388,11 @@ impl SwayManager {
     fn extract_windows(node: &Value, windows: &mut Vec<Value>) {
         if let Some(node_type) = node.get("type").and_then(|t| t.as_str()) {
             if node_type == "con" || node_type == "floating_con" {
-                if let Some(app_id) = node.get("app_id") {
-                    if !app_id.is_null() {
-                        windows.push(node.clone());
-                    }
-                } else if let Some(window_properties) = node.get("window_properties") {
-                    if !window_properties.is_null() {
-                        windows.push(node.clone());
-                    }
+                // A container has neither. An XWayland window, as EVE's
+                // are, has the second, and a null `app_id`.
+                let has = |key: &str| node.get(key).is_some_and(|v| !v.is_null());
+                if has("app_id") || has("window_properties") {
+                    windows.push(node.clone());
                 }
             }
         }
@@ -1398,5 +1395,36 @@ mod hyprland_tests {
     fn window_id_is_low_32_bits() {
         assert_eq!(hypr_window_id(0x55eb_4b6c_12e0), 0x4b6c_12e0);
         assert_ne!(hypr_window_id(0x55eb_4b6c_12e0), 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sway_lists_x11_windows_too() {
+        let tree = serde_json::json!({
+            "type": "root",
+            "nodes": [{
+                "type": "con", "name": null, "app_id": null,
+                "nodes": [
+                    {"type": "con", "name": "EVE - Ana Prime", "app_id": null,
+                     "window_properties": {"class": "steam_app_8500"}},
+                    {"type": "con", "name": "Terminal", "app_id": "foot"},
+                ],
+                "floating_nodes": [
+                    {"type": "floating_con", "name": "Float", "app_id": null,
+                     "window_properties": {"class": "x"}},
+                ],
+            }],
+        });
+        let mut windows = Vec::new();
+        SwayManager::extract_windows(&tree, &mut windows);
+        let names: Vec<_> = windows
+            .iter()
+            .filter_map(SwayManager::get_window_title)
+            .collect();
+        assert_eq!(names, ["EVE - Ana Prime", "Terminal", "Float"]);
     }
 }
