@@ -348,7 +348,9 @@ Sub-items are indented, at detail size.
 can be closed has a `×` at its right end, and Delete closes it.
 
 **Section.** Header at header size, then an optional one-line subtitle
-in `text-secondary`, then rows. No underline rule under the header.
+in `text-secondary`, then rows. No underline rule under the header. A
+button for the whole section is at the right of the header, once, rather
+than on each row.
 Rows follow each other at their own pitch (40 for a form row, 28 for
 a checkbox or radio row), with no gap; lines of text, group headers
 and boxes bring a little space of their own.
