@@ -222,7 +222,7 @@ impl AlertsView {
             }
         }
         let popup = &alerts.popup;
-        let mut screens = vec![Choice::new(None, "The First One")];
+        let mut screens = vec![Choice::new(None, "EVE's Monitor")];
         let connected = layer::screens(cx).read(cx).choices().to_vec();
         let gone = (popup.screen.iter()).filter(|s| !connected.iter().any(|c| c.name == **s));
         let gone = gone.map(|s| Choice::new(Some(s.clone()), format!("{s} (Not Connected)")));
@@ -285,11 +285,19 @@ impl AlertsView {
                 Tone::Secondary,
             ));
         }
-        let centered = self.shared.config(cx).alerts.popup.spot.is_centered();
+        let popup = &self.shared.config(cx).alerts.popup;
+        let (centered, on_eves) = (popup.spot.is_centered(), popup.screen.is_none());
         let state = self.state.clone();
         section
             .subtitle("A click dismisses one. They never take the keyboard from the game.")
             .child(line("Monitor", narrow).child(filling(Dropdown::new(&self.screen))))
+            .when(on_eves, |s| {
+                s.child(Note::new(
+                    "Where the EVE client you used last is. If that isn't known, the first \
+                     monitor from the left.",
+                    Tone::Secondary,
+                ))
+            })
             .child(line("Place", narrow).child(filling(Dropdown::new(&self.spot))))
             .when(!centered, |s| {
                 s.child(self.amount(Amount::Side, narrow, window, cx))

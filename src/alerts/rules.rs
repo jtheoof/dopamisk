@@ -104,7 +104,8 @@ impl Default for AlertSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PopupSettings {
-    /// The monitor's connector ("DP-1"). Unset, the first from the left.
+    /// The monitor's connector ("DP-1"). Unset, the one EVE is on (see
+    /// `crate::eve_monitor`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen: Option<String>,
     pub spot: Spot,
