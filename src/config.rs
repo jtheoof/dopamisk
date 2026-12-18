@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -299,6 +299,9 @@ pub struct Config {
     /// Intel: which chat channels it's read from, and for how long.
     #[serde(default)]
     pub intel: IntelSettings,
+    /// The size each feature's window was left at, by its title.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub windows: BTreeMap<String, (u32, u32)>,
 }
 
 /// `[intel]` table.
@@ -765,6 +768,7 @@ impl Config {
             local_scan: ScanSettings::default(),
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
+            windows: BTreeMap::new(),
         }
     }
 
@@ -898,6 +902,7 @@ mod tests {
             local_scan: ScanSettings::default(),
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
+            windows: BTreeMap::new(),
             eve_width: 1000,
             eve_height: 1080,
             enable_mouse_buttons: true,
@@ -958,6 +963,7 @@ mod tests {
             local_scan: ScanSettings::default(),
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
+            windows: BTreeMap::new(),
             eve_width: 1000,
             eve_height: 1080,
             enable_mouse_buttons: true,
@@ -1017,6 +1023,7 @@ mod tests {
             local_scan: ScanSettings::default(),
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
+            windows: BTreeMap::new(),
             eve_width: 4147,
             eve_height: 2160,
             enable_mouse_buttons: true,

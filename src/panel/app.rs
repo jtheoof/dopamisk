@@ -17,6 +17,7 @@ use gpui_component::Root;
 use super::chrome::Chrome;
 use super::screens::{self, AnyScreen, Shared, Status};
 use super::store::Store;
+use super::windows::Feature;
 use super::{kit, theme};
 use crate::config::{Config, LiveSettings};
 use crate::panel_bridge::{self, UiRequest};
@@ -72,6 +73,8 @@ pub struct Panel {
     pub screens: Vec<Box<dyn AnyScreen>>,
     /// The screen shown, an index in `screens`.
     pub active: usize,
+    /// The features with windows of their own, in sidebar order.
+    pub features: Vec<Feature>,
     window: Option<AnyWindowHandle>,
     opening: bool,
     tray: Option<crate::tray::Tray>,
@@ -112,6 +115,7 @@ impl Panel {
             status,
         };
         let screens = screens::all(&shared, cx);
+        let features = screens::windows(&shared, cx);
         let subs = vec![
             // "Keep running in the tray" may be switched on or off.
             cx.observe(&store, |panel, _, cx| panel.sync_tray(cx)),
@@ -125,6 +129,7 @@ impl Panel {
             shared,
             screens,
             active: 0,
+            features: features.into_iter().map(Feature::new).collect(),
             window: None,
             opening: false,
             tray: None,
@@ -179,7 +184,7 @@ impl Panel {
             }
             UiRequest::Quit => self.quit(cx),
             other => {
-                for screen in &self.screens {
+                for screen in self.all_screens() {
                     screen.request(&other, cx);
                 }
             }
@@ -378,7 +383,13 @@ impl Panel {
 
     /// What a screen is writing, if any.
     pub fn busy(&self, cx: &App) -> Option<&'static str> {
-        self.screens.iter().find_map(|s| s.busy(cx))
+        self.all_screens().find_map(|s| s.busy(cx))
+    }
+
+    /// The panel's and the features'.
+    fn all_screens(&self) -> impl Iterator<Item = &dyn AnyScreen> {
+        let features = self.features.iter().map(|f| f.screen.as_ref());
+        self.screens.iter().map(|s| s.as_ref()).chain(features)
     }
 
     /// Close the window, its own button or the desktop's: refused while a
@@ -398,7 +409,7 @@ impl Panel {
     }
 
     fn window_closed(&mut self, id: WindowId, cx: &mut Context<Self>) {
-        if self.window.map(|w| w.window_id()) != Some(id) {
+        if self.feature_closed(id, cx) || self.window.map(|w| w.window_id()) != Some(id) {
             return;
         }
         self.window = None;
