@@ -303,8 +303,11 @@ fn write_edits(path: &Path, fallback: &Config, edits: &[Edit]) -> Result<Config,
 }
 
 /// Write `text` to `path` through a temporary file in the same folder, so
-/// a reader sees the old file or the new one, never half of one.
+/// a reader sees the old file or the new one, never half of one. A link
+/// (to a dotfiles repository, say) stays one: the file it leads to is
+/// replaced, and keeps its permissions.
 fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+    let path = &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let dir = path.parent().ok_or("no folder")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let name = path
@@ -315,6 +318,9 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     let written = (|| {
         use std::io::Write;
         let mut file = std::fs::File::create(&tmp)?;
+        if let Ok(old) = std::fs::metadata(path) {
+            file.set_permissions(old.permissions())?;
+        }
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
         std::fs::rename(&tmp, path)
@@ -451,6 +457,24 @@ mod tests {
         store.edit(|c| c.start_in_tray = true);
         store.flush().unwrap();
         assert!(on_disk(&dir).start_in_tray);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_config_stays_linked() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let (dir, dotfiles) = (temp_dir(), temp_dir());
+        write(&dotfiles, &config());
+        let real = dotfiles.join("config.toml");
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&real, dir.join("config.toml")).unwrap();
+        let mut store = Store::at(dir.clone(), config());
+        store.edit(|c| c.preview_width = 444);
+        store.flush().unwrap();
+        assert!(dir.join("config.toml").is_symlink());
+        assert_eq!(on_disk(&dotfiles).preview_width, 444);
+        let mode = std::fs::metadata(&real).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]
