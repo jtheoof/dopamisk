@@ -429,6 +429,7 @@ pub struct MapSettings {
     pub tags: bool,
     /// The ships reported, as symbols around the system.
     pub ships_around: bool,
+    pub legend: bool,
 }
 
 impl Default for MapSettings {
@@ -443,6 +444,7 @@ impl Default for MapSettings {
             pictures: true,
             tags: true,
             ships_around: true,
+            legend: true,
         }
     }
 }
