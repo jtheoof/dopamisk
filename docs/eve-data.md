@@ -53,6 +53,10 @@ with `source`: the SDE URL, `release` and `buildNumber`.
 - `unnamed`: `[typeID, groupID]` of what isn't published but shows on a
   d-scan (wrecks, beacons, NPCs)
 
+`words.txt` isn't CCP's: common English words, from the English Speller
+Database, with its notice at the top, which must stay. It doesn't follow
+EVE's patches.
+
 ## Updating
 
 When CCP publishes a new SDE (after most patches), from the repository

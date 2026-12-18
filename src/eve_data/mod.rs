@@ -1,9 +1,11 @@
 //! What EVE is made of, built into the binary: systems, regions and gates
-//! (`universe`) and item types (`types`). From `assets/eve/`, made by
+//! (`universe`), item types (`types`), and English words to tell names
+//! from plain talk (`words`). From `assets/eve/`, made by
 //! `scripts/eve-data.py`; see `docs/eve-data.md`.
 
 pub mod types;
 pub mod universe;
+pub mod words;
 
 use std::sync::OnceLock;
 use types::Types;
