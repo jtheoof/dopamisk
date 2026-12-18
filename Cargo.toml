@@ -127,6 +127,12 @@ ksni = { version = "0.3", default-features = false, features = [
   "blocking",
   "async-io",
 ] }
+# Whether the desktop asks for less motion (its Settings portal). Already
+# in the tree, with these features, through gpui-base.
+ashpd = { version = "0.13", default-features = false, features = [
+  "async-io",
+  "settings",
+] }
 # The system's keyring (Secret Service), where logins with EVE are kept.
 # Already in the tree, with these features, through gpui.
 oo7 = { version = "0.7", default-features = false, features = [
