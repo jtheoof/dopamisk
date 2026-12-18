@@ -8,6 +8,7 @@
 
 mod draft;
 mod editor;
+mod popup;
 mod view;
 
 use std::collections::HashSet;
@@ -19,14 +20,14 @@ use gpui::{App, AppContext as _, Context, Entity, Task, Window};
 use gpui_kit_assets::IconName;
 
 use self::draft::Draft;
+use self::popup::Popups;
 use super::{Screen, Shared};
 use crate::alerts::engine::{Alert, Engine};
-use crate::alerts::rules::{Rule, Sound, When};
+use crate::alerts::rules::{PopupSettings, Rule, Sound, When};
 use crate::alerts::sound;
 use crate::alerts::watch::{self, Wanted};
 use crate::eve_api::Api;
 use crate::intel::positions::now;
-use crate::notify::{self, Urgency};
 use crate::panel::intel::{Intel, News};
 use crate::panel::kit::icons;
 pub use view::AlertsView;
@@ -39,6 +40,7 @@ const NPC_CORPORATIONS: std::ops::Range<u64> = 1_000_000..2_000_000;
 pub struct Alerts {
     shared: Shared,
     engine: Engine,
+    popups: Entity<Popups>,
     /// What the follower reads.
     wanted: Arc<Mutex<Wanted>>,
     /// The characters whose sides were asked for.
@@ -70,6 +72,7 @@ impl Screen for Alerts {
         let mut alerts = Alerts {
             shared: shared.clone(),
             engine: Engine::new(now()),
+            popups: cx.new(|cx| Popups::new(shared, cx)),
             wanted: Arc::default(),
             asked: HashSet::new(),
             page: Page::Rules,
@@ -206,8 +209,12 @@ impl Alerts {
     }
 
     fn alert(&mut self, alert: &Alert, cx: &mut Context<Self>) {
-        if alert.popup || alert.desktop {
-            notify::send(&alert.title, &alert.lines.join("\n"), Urgency::Normal);
+        let popup = alert.popup && Popups::supported(cx);
+        if popup {
+            self.popups.update(cx, |p, cx| p.show(alert, cx));
+        }
+        if alert.desktop || (alert.popup && !popup) {
+            popup::send_to_desktop(alert);
         }
         if let Some(sound) = &alert.sound {
             self.play(sound, cx);
@@ -296,6 +303,26 @@ impl Alerts {
     fn switch_group(&mut self, group: String, on: bool, cx: &mut Context<Self>) {
         self.shared
             .edit(cx, move |c| draft::switch_group(&mut c.alerts, &group, on));
+    }
+
+    fn set_popup(
+        &mut self,
+        set: impl Fn(&mut PopupSettings) + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.shared.edit(cx, move |c| set(&mut c.alerts.popup));
+    }
+
+    /// One to see where they are.
+    fn show_sample(&mut self, cx: &mut Context<Self>) {
+        let alert = Alert {
+            title: "Alerts show here".into(),
+            lines: vec!["Click one to dismiss it.".into()],
+            popup: true,
+            desktop: false,
+            sound: None,
+        };
+        self.alert(&alert, cx);
     }
 
     fn set_volume(&mut self, volume: u8, cx: &mut Context<Self>) {

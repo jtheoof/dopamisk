@@ -1,0 +1,342 @@
+//! Notifications of our own, over the game, as EVE's: a few small cards
+//! on the screen and in the place the user chose. A click dismisses one.
+//! They never take the keyboard, and clicks anywhere else are the game's.
+//!
+//! They're in one window (see `panel::layer`), open while there's a card.
+//! Its size is fixed, since layer-shell windows are placed when they open;
+//! only the cards are drawn, and take clicks.
+
+use std::time::{Duration, Instant};
+
+use gpui::layer_shell::Anchor;
+use gpui::{
+    canvas, div, prelude::*, px, AnyWindowHandle, Context, Edges, Entity, IntoElement, Render,
+    Subscription, Task, WeakEntity, Window,
+};
+
+use crate::alerts::engine::Alert;
+use crate::alerts::rules::{PopupSettings, Spot};
+use crate::notify::{self, Urgency};
+use crate::panel::kit::frame::{self, Cut};
+use crate::panel::layer;
+use crate::panel::screens::Shared;
+use crate::panel::theme::{color, font, size, text, tokens};
+
+/// Cards at once; the oldest goes when another comes.
+const CARDS: usize = 4;
+/// How often to look for those whose time is over.
+const TICK: Duration = Duration::from_millis(250);
+
+struct Card {
+    id: usize,
+    alert: Alert,
+    until: Instant,
+}
+
+pub struct Popups {
+    shared: Shared,
+    /// The oldest first.
+    cards: Vec<Card>,
+    next_id: usize,
+    window: Option<AnyWindowHandle>,
+    opening: bool,
+    /// The pointer is on them: they stay.
+    held: bool,
+    /// How the window was opened.
+    placed: PopupSettings,
+    tick: Option<Task<()>>,
+    _subs: Vec<Subscription>,
+}
+
+impl Popups {
+    pub fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
+        let this: WeakEntity<Self> = cx.weak_entity();
+        let subs = vec![
+            cx.on_window_closed(move |cx, id| {
+                let _ = this.update(cx, |p, _| {
+                    if p.window.is_some_and(|w| w.window_id() == id) {
+                        p.window = None;
+                        p.held = false;
+                    }
+                });
+            }),
+            // Its screen went, or the one chosen is back.
+            cx.observe(&layer::screens(cx), |p, _, cx| p.place(cx)),
+            cx.observe(&shared.store, |p, _, cx| {
+                if p.placed != p.shared.config(cx).alerts.popup {
+                    p.place(cx);
+                }
+            }),
+        ];
+        Popups {
+            shared: shared.clone(),
+            cards: Vec::new(),
+            next_id: 0,
+            window: None,
+            opening: false,
+            held: false,
+            placed: shared.config(cx).alerts.popup.clone(),
+            tick: None,
+            _subs: subs,
+        }
+    }
+
+    /// Whether they can be shown on this desktop.
+    pub fn supported(cx: &gpui::App) -> bool {
+        layer::screens(cx).read(cx).supported() == Some(true)
+    }
+
+    pub fn show(&mut self, alert: &Alert, cx: &mut Context<Self>) {
+        let secs = self.shared.config(cx).alerts.popup.secs.max(1);
+        self.next_id += 1;
+        self.cards.push(Card {
+            id: self.next_id,
+            alert: alert.clone(),
+            until: Instant::now() + Duration::from_secs(secs.into()),
+        });
+        let over = self.cards.len().saturating_sub(CARDS);
+        self.cards.drain(..over);
+        if self.window.is_none() {
+            self.open(cx);
+        }
+        if self.tick.is_none() {
+            self.tick = Some(cx.spawn(async move |this, cx| loop {
+                cx.background_executor().timer(TICK).await;
+                if !matches!(this.update(cx, |p, cx| p.expire(cx)), Ok(true)) {
+                    break;
+                }
+            }));
+        }
+        cx.notify();
+    }
+
+    /// Whether any is left.
+    fn expire(&mut self, cx: &mut Context<Self>) -> bool {
+        let before = self.cards.len();
+        if !self.held {
+            let now = Instant::now();
+            self.cards.retain(|c| c.until > now);
+        }
+        if self.cards.is_empty() {
+            self.close(cx);
+            self.tick = None;
+        }
+        if self.cards.len() != before {
+            cx.notify();
+        }
+        !self.cards.is_empty()
+    }
+
+    fn dismiss(&mut self, id: usize, cx: &mut Context<Self>) {
+        self.cards.retain(|c| c.id != id);
+        if self.cards.is_empty() {
+            self.close(cx);
+        }
+        cx.notify();
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.held = false;
+        if let Some(window) = self.window.take() {
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+            });
+        }
+    }
+
+    /// Where the settings say now: a window can't be moved.
+    fn place(&mut self, cx: &mut Context<Self>) {
+        if self.opening {
+            return;
+        }
+        self.close(cx);
+        if !self.cards.is_empty() {
+            self.open(cx);
+        }
+    }
+
+    fn open(&mut self, cx: &mut Context<Self>) {
+        if self.opening {
+            return;
+        }
+        let settings = self.shared.config(cx).alerts.popup.clone();
+        self.placed.clone_from(&settings);
+        let screens = layer::screens(cx);
+        let screen = screens.read(cx).pick(settings.screen.as_deref()).cloned();
+        let Some(display) = screen.and_then(|s| layer::display(&s.name, cx)) else {
+            self.failed(cx);
+            return;
+        };
+        let (side, edge) = (px(settings.side as f32), px(settings.edge as f32));
+        let margin = Edges {
+            top: edge,
+            bottom: edge,
+            left: side,
+            right: side,
+        };
+        let size = gpui::size(size::POPUP_W, size::POPUP_H);
+        let options = layer::options(
+            "dopamisk-alerts",
+            display,
+            anchor(settings.spot),
+            size,
+            margin,
+        );
+        self.opening = true;
+        let popups = cx.entity();
+        let opened = cx.open_window(options, move |_, cx| {
+            cx.new(|cx| PopupView::new(popups, settings.spot, cx))
+        });
+        cx.spawn(async move |this, cx| {
+            let opened = opened.await;
+            let _ = this.update(cx, |p, cx| {
+                p.opening = false;
+                match opened {
+                    Ok(window) => {
+                        p.window = Some(window.into());
+                        let moved = p.placed != p.shared.config(cx).alerts.popup;
+                        if p.cards.is_empty() || moved {
+                            p.place(cx);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("Alerts: couldn't open the notification: {e:#}");
+                        p.failed(cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The desktop says it instead.
+    fn failed(&mut self, cx: &mut Context<Self>) {
+        for card in self.cards.drain(..) {
+            send_to_desktop(&card.alert);
+        }
+        cx.notify();
+    }
+}
+
+pub fn send_to_desktop(alert: &Alert) {
+    notify::send(&alert.title, &alert.lines.join("\n"), Urgency::Normal);
+}
+
+fn anchor(spot: Spot) -> Anchor {
+    match spot {
+        Spot::TopLeft => Anchor::TOP | Anchor::LEFT,
+        Spot::Top => Anchor::TOP,
+        Spot::TopRight => Anchor::TOP | Anchor::RIGHT,
+        Spot::BottomLeft => Anchor::BOTTOM | Anchor::LEFT,
+        Spot::Bottom => Anchor::BOTTOM,
+        Spot::BottomRight => Anchor::BOTTOM | Anchor::RIGHT,
+    }
+}
+
+struct PopupView {
+    popups: Entity<Popups>,
+    spot: Spot,
+    _sub: Subscription,
+}
+
+impl PopupView {
+    fn new(popups: Entity<Popups>, spot: Spot, cx: &mut Context<Self>) -> Self {
+        let sub = cx.observe(&popups, |_, _, cx| cx.notify());
+        PopupView {
+            popups,
+            spot,
+            _sub: sub,
+        }
+    }
+}
+
+impl Render for PopupView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(window, cx);
+        // gpui keeps the pointer's last place once it's gone, and takes it
+        // to be at the top left before it ever came: a card there would
+        // look hovered. The window is drawn again when this changes.
+        let hover = window.is_window_hovered().then(|| color(t.hover));
+        let cards = self.popups.read(cx).cards.iter().map(|card| {
+            let (popups, id) = (self.popups.clone(), card.id);
+            let mut lines = card.alert.lines.clone();
+            let last = lines.pop();
+            div()
+                .id(("card", id))
+                .relative()
+                .flex()
+                .flex_col()
+                .gap(size::S2)
+                .px(size::S12)
+                .py(size::S8)
+                .cursor_pointer()
+                .hover(|s| s)
+                .child(frame::backdrop(
+                    Cut::BottomRight,
+                    Some(color(t.surface_popup)),
+                    hover,
+                    Some(color(t.pressed)),
+                    color(t.border_popup),
+                ))
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(size::S2)
+                        .bg(color(t.warning)),
+                )
+                .child(
+                    div()
+                        .text_size(text::BODY)
+                        .text_color(color(t.text_strong))
+                        .line_clamp(2)
+                        .child(card.alert.title.clone()),
+                )
+                .children(lines.into_iter().map(|line| {
+                    div()
+                        .text_size(text::DETAIL)
+                        .text_color(color(t.text))
+                        .truncate()
+                        .child(line)
+                }))
+                .children(last.map(|line| {
+                    div()
+                        .text_size(text::DETAIL)
+                        .text_color(color(t.text_secondary))
+                        .line_clamp(3)
+                        .child(line)
+                }))
+                .on_click(move |_, _, cx| popups.update(cx, |p, cx| p.dismiss(id, cx)))
+        });
+        let popups = self.popups.clone();
+        let cards = div()
+            .id("cards")
+            .relative()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(size::S8)
+            .on_hover(move |on, _, cx| {
+                popups.update(cx, |p, _| p.held = *on);
+            })
+            // Only they take clicks, not what's around them.
+            .child(
+                canvas(
+                    |bounds, window, _| window.set_input_region(Some(&[bounds])),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .children(cards);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .font_family(font(cx))
+            .when(self.spot.is_bottom(), |d| d.justify_end())
+            .child(cards)
+    }
+}
