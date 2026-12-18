@@ -38,7 +38,9 @@ pub use dropdown::{Choices, Dropdown};
 pub use frame::Cut;
 pub use input::{set_text, StepAction, TextInput};
 pub use key_recorder::{keystroke_code, modifier_items, KeyRecorder};
-pub use layout::{column, row, FormRow, GroupHeader, HelpIcon, Note, Section, Tip, Tone};
+pub use layout::{
+    column, row, FormRow, GroupHeader, HelpIcon, Note, Section, Tip, Tone, Truncated,
+};
 pub use radio::Radios;
 pub use slider::Slider;
 pub use spinner::Spinner;

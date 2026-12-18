@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use gpui::{
-    anchored, deferred, div, prelude::*, relative, AnyElement, AnyView, App, Context, Div,
+    anchored, canvas, deferred, div, prelude::*, relative, AnyElement, AnyView, App, Context, Div,
     ElementId, IntoElement, ParentElement, Render, RenderOnce, SharedString, Window,
 };
 use gpui_component::Icon;
@@ -249,6 +249,61 @@ impl RenderOnce for HelpIcon {
                     )
             })
             .tip(text)
+    }
+}
+
+/// One line of text that ends in "…" where it doesn't fit, and then
+/// shows all of it in a tooltip. Give it a width (it fills its parent).
+#[derive(IntoElement)]
+pub struct Truncated {
+    id: ElementId,
+    text: SharedString,
+}
+
+impl Truncated {
+    pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
+        Truncated {
+            id: id.into(),
+            text: text.into(),
+        }
+    }
+}
+
+impl RenderOnce for Truncated {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let cut = window.use_keyed_state(self.id.clone(), cx, |_, _| false);
+        let tip = *cut.read(cx);
+        let text = self.text.clone();
+        div()
+            .id(self.id)
+            .relative()
+            .w_full()
+            .truncate()
+            .when(tip, |d| d.tip(self.text.clone()))
+            .child(self.text)
+            .child(
+                // Laid out with the text's own style, so measured as drawn.
+                canvas(
+                    move |bounds, window, cx| {
+                        let style = window.text_style();
+                        let font_size = style.font_size.to_pixels(window.rem_size());
+                        let run = style.to_run(text.len());
+                        let line = window
+                            .text_system()
+                            .shape_line(text, font_size, &[run], None);
+                        let now = line.width > bounds.size.width;
+                        if now != *cut.read(cx) {
+                            cut.update(cx, |cut, cx| {
+                                *cut = now;
+                                cx.notify();
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
     }
 }
 

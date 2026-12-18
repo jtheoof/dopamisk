@@ -25,7 +25,7 @@ use crate::eve_settings::accounts::Accounts;
 use crate::keys::ModifierChoice;
 use crate::panel::kit::{
     icons, modifier_items, set_text, Button, ButtonRow, Checkbox, Choices, Dropdown, InputEvent,
-    InputState, KeyRecorder, Note, Section, TextInput, Tip, Tone,
+    InputState, KeyRecorder, Note, Section, TextInput, Tone, Truncated,
 };
 use crate::panel::theme::{color, font, size, text, tokens};
 
@@ -573,14 +573,11 @@ impl CharactersView {
             )
             .child(
                 div()
-                    .id(id("account", &name))
                     .flex_1()
                     .min_w_0()
-                    .truncate()
                     .text_size(text::BODY)
                     .text_color(color(t.text_secondary))
-                    .when(!account.is_empty(), |d| d.tip(account.clone()))
-                    .child(account),
+                    .child(Truncated::new(id("account", &name), account)),
             );
 
         let drop_state = state.clone();

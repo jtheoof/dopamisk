@@ -445,6 +445,9 @@ primary.
 the long explanation, on hover or when it takes keyboard focus (it's
 a tab stop, with the focus ring).
 
+**Cut-off text.** One line that doesn't fit ends in "…" and shows all
+of it in a tooltip. Text that fits gets no tooltip repeating it.
+
 **Preview box.** What an action will do (a sync plan, a diff): a box in
 `surface-sunken` with a 1 px `border-field`, the lines dense inside,
 scrolling past a few hundred pixels. Lines under another are indented
