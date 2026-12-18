@@ -19,8 +19,8 @@ use super::screens::{self, AnyScreen, Shared, Status};
 use super::store::Store;
 use super::{kit, theme};
 use crate::config::{Config, LiveSettings};
-use crate::map::fonts;
 use crate::panel_bridge::{self, UiRequest};
+use crate::ui_font;
 
 /// How often the store looks for edits to write.
 const TICK: Duration = Duration::from_millis(100);
@@ -41,7 +41,7 @@ pub enum Mode {
 /// Run the panel on this (the main) thread until it quits.
 pub fn run(config: Config, live: Arc<Mutex<LiveSettings>>, mode: Mode) -> anyhow::Result<()> {
     panel_bridge::install();
-    let font = fonts::load_or_log("Panel");
+    let font = ui_font::load_or_log("Panel");
     gpui_platform::application()
         .with_assets(kit::assets::Assets)
         // Closing the window doesn't quit: with the tray up Dopamisk
@@ -52,7 +52,7 @@ pub fn run(config: Config, live: Arc<Mutex<LiveSettings>>, mode: Mode) -> anyhow
             // No animations, whatever the desktop prefers: a dropdown's
             // list would fade in over 150 ms. `kit::Spinner` still turns.
             set_reduce_motion_preference(ReduceMotionPreference::Reduce, cx);
-            let family = fonts::register(font, "Panel", cx);
+            let family = ui_font::register(font, "Panel", cx);
             let store = cx.new(|_| Store::open(config));
             theme::init(family, &store, cx);
             let app = cx.new(|cx| Panel::new(store, live, mode, cx));

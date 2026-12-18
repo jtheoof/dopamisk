@@ -1,7 +1,7 @@
-//! EVE Sans Neue, the game's UI font, for the map's text. CCP's font
-//! can't be shipped with Dopamisk, so it's read from the local EVE
-//! install at start-up (`crate::eve_fonts`), as Rift does. Without it the
-//! map falls back to gpui's default sans.
+//! EVE Sans Neue, the game's UI font, for the gpui windows (the config
+//! panel and the map). CCP's font can't be shipped with Dopamisk, so it's
+//! read from the local EVE install at start-up (`crate::eve_fonts`), as
+//! Rift does. Without it they fall back to gpui's default sans.
 
 /// The font files to hand gpui, and the family name to ask for.
 pub struct EveFont {

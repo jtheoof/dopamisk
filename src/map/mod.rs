@@ -4,12 +4,12 @@
 
 pub mod colors;
 pub mod data;
-pub mod fonts;
 mod pilots;
 pub mod region;
 mod view;
 
 use crate::config::Config;
+use crate::ui_font;
 use anyhow::{anyhow, Result};
 use gpui::{prelude::*, px, size, App, Bounds, TitlebarOptions, WindowBounds, WindowOptions};
 use std::rc::Rc;
@@ -39,9 +39,9 @@ pub fn run(config: &Config, region: Option<&str>) -> Result<()> {
         Some(name) => find_region(name).ok_or_else(|| anyhow!("no region named {name:?}"))?,
         None => find_region(DEFAULT_REGION).ok_or_else(|| anyhow!("no {DEFAULT_REGION}"))?,
     };
-    let font = fonts::load_or_log("Map");
+    let font = ui_font::load_or_log("Map");
     gpui_platform::application().run(move |cx: &mut App| {
-        let family = fonts::register(font, "Map", cx);
+        let family = ui_font::register(font, "Map", cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
