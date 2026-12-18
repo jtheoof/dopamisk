@@ -92,7 +92,7 @@ impl Screen for Sync {
     }
 
     fn busy(&self) -> Option<&'static str> {
-        self.tab.busy
+        self.tab.writing()
     }
 }
 

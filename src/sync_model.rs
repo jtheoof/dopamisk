@@ -133,6 +133,8 @@ pub struct SyncTab {
     pub auto: AutoSync,
     /// What the job being run does, while one runs.
     pub busy: Option<&'static str>,
+    /// Whether that job writes EVE's settings.
+    writes: bool,
     /// Whether the job has run long enough to show it (see `show_busy`).
     pub busy_shown: bool,
     /// Counts the jobs started.
@@ -174,6 +176,8 @@ impl Effect {
 pub struct Job {
     /// What it does, to show while it runs.
     pub label: &'static str,
+    /// Whether it writes EVE's settings, and mustn't be cut short.
+    writes: bool,
     work: Box<dyn FnOnce() -> Done + Send>,
 }
 
@@ -181,7 +185,15 @@ impl Job {
     fn new(label: &'static str, work: impl FnOnce() -> Done + Send + 'static) -> Job {
         Job {
             label,
+            writes: false,
             work: Box::new(work),
+        }
+    }
+
+    fn writing(label: &'static str, work: impl FnOnce() -> Done + Send + 'static) -> Job {
+        Job {
+            writes: true,
+            ..Job::new(label, work)
         }
     }
 
@@ -254,6 +266,7 @@ impl SyncTab {
             clients: 0,
             auto: AutoSync::Idle,
             busy: None,
+            writes: false,
             busy_shown: false,
             job: 0,
             generation: 0,
@@ -345,8 +358,15 @@ impl SyncTab {
         self.stale();
     }
 
+    /// The running job, if it writes EVE's settings: not to be cut short
+    /// by closing the window.
+    pub fn writing(&self) -> Option<&'static str> {
+        self.busy.filter(|_| self.writes)
+    }
+
     fn start(&mut self, job: Job) -> Job {
         self.busy = Some(job.label);
+        self.writes = job.writes;
         self.busy_shown = false;
         self.job += 1;
         job
@@ -703,7 +723,7 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
                 return Effect::default();
             };
             let (staged, root, store) = (plan.staged.clone(), layout.root.clone(), store(config));
-            Effect::job(s.start(Job::new("Copying the settings…", move || {
+            Effect::job(s.start(Job::writing("Copying the settings…", move || {
                 Done(DoneKind::Applied(sync::apply(
                     &staged,
                     &root,
@@ -717,7 +737,7 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
                 return Effect::default();
             };
             let store = store(config);
-            Effect::job(s.start(Job::new("Undoing…", move || {
+            Effect::job(s.start(Job::writing("Undoing…", move || {
                 Done(DoneKind::Undone(sync::undo(&applied, &store)))
             })))
         }
@@ -777,7 +797,7 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
             };
             let reason = format!("copy graphics from {} to {}", plan.from, plan.to);
             let (staged, root, store) = (plan.staged.clone(), layout.root.clone(), store(config));
-            Effect::job(s.start(Job::new("Copying the graphics…", move || {
+            Effect::job(s.start(Job::writing("Copying the graphics…", move || {
                 let result = sync::apply(&staged, &root, &reason, &store);
                 Done(DoneKind::GfxApplied(result, backup::list(&backup::root())))
             })))
@@ -787,7 +807,7 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
                 return Effect::default();
             };
             let store = store(config);
-            Effect::job(s.start(Job::new("Undoing…", move || {
+            Effect::job(s.start(Job::writing("Undoing…", move || {
                 let result = sync::undo(&applied, &store);
                 Done(DoneKind::GfxUndone(result, backup::list(&backup::root())))
             })))
@@ -873,7 +893,7 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
                 return Effect::default();
             };
             let store = store(config);
-            Effect::job(s.start(Job::new("Restoring…", move || {
+            Effect::job(s.start(Job::writing("Restoring…", move || {
                 let when = b.when();
                 let result = backup::plan_restore(&b, None).and_then(|plan| {
                     if plan.is_empty() {
@@ -890,7 +910,7 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
                 return Effect::default();
             };
             let store = store(config);
-            Effect::job(s.start(Job::new("Undoing…", move || {
+            Effect::job(s.start(Job::writing("Undoing…", move || {
                 Done(DoneKind::RestoreUndone(sync::undo(&applied, &store)))
             })))
         }
@@ -929,6 +949,7 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
 /// Take a job's result. May start another job (a scan after a write).
 pub fn finish(config: &Config, s: &mut SyncTab, done: Done) -> Effect {
     s.busy = None;
+    s.writes = false;
     let shown = std::mem::take(&mut s.busy_shown);
     let mut rescan = false;
     match done.0 {
@@ -1092,7 +1113,7 @@ fn step_after_stop(config: &Config, s: &mut SyncTab) -> Effect {
             s.auto = AutoSync::Syncing;
             s.stale();
             let (config, accounts) = (config.clone(), s.accounts.clone());
-            return Effect::job(s.start(Job::new("Syncing after stop…", move || {
+            return Effect::job(s.start(Job::writing("Syncing after stop…", move || {
                 Done(DoneKind::AutoSynced(sync_after_stop(&config, &accounts)))
             })));
         }
