@@ -973,7 +973,7 @@ impl Render for SyncView {
                 .gap(size::S8)
                 .px(size::S8)
                 .bg(color(t.surface_tooltip))
-                .child(Spinner::new().color(color(t.text_secondary)))
+                .child(Spinner::new())
                 .child(Note::new(label, Tone::Secondary))
         });
         div()
