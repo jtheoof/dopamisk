@@ -18,7 +18,7 @@ use crate::panel::kit::{
     icons, set_text, Button, Checkbox, Choice, Choices, Dropdown, FormRow, InputEvent, InputState,
     Note, Section, TextInput, Tone, Truncated,
 };
-use crate::panel::theme::size;
+use crate::panel::theme::{size, text};
 
 /// How long intel counts, in seconds.
 const EXPIRES: [(u32, &str); 9] = [
@@ -253,14 +253,18 @@ impl Render for IntelView {
                     .gap(size::S8)
                     .h(size::FORM_ROW)
                     .child(
+                        // As a form row's label and control.
                         div()
-                            .flex_1()
-                            .min_w_0()
+                            .flex_none()
+                            .w(size::LABEL_COLUMN - size::S8)
+                            .pr(size::S4)
+                            .text_size(text::DETAIL)
                             .child(Truncated::new(("channel", i), name.clone())),
                     )
                     .child(
                         div()
-                            .w(size::LABEL_COLUMN)
+                            .flex_1()
+                            .min_w_0()
                             .child(Dropdown::new(region).accessibility_label(label)),
                     )
                     .child(
@@ -291,9 +295,10 @@ impl Render for IntelView {
                 FormRow::new("Add by Name").child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .gap(size::S8)
                         .w_full()
-                        .child(div().flex_1().min_w_0().child(
+                        .child(div().flex_1().min_w(size::FIELD_MIN).child(
                             TextInput::new(&self.typed).placeholder("As on its tab in the game"),
                         ))
                         .child(Button::new("add", "Add").disabled(nothing_typed).on_click(
@@ -303,9 +308,7 @@ impl Render for IntelView {
             );
         let state = self.state.clone();
         let more = Section::new("What Counts")
-            .subtitle(
-                "The kills of all of New Eden are a minute or two old when zKillboard has them.",
-            )
+            .subtitle("How long a report is taken as current, and whether kills count as reports.")
             .child(
                 Checkbox::new("kills")
                     .label("Kills from zKillboard")

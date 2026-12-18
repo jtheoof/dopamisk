@@ -12,11 +12,21 @@ use gpui::{prelude::*, App, Context, Entity};
 use super::store::Store;
 use crate::config::Config;
 use crate::eve_data;
-use crate::intel::follow::{self, Heard, Settings, Update};
+use crate::intel::follow::{self, Heard, Settings, Update, HISTORY};
+use crate::intel::positions::now;
 use crate::intel::state::Known;
 
 /// How many messages are kept.
 const HEARD: usize = 1000;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Reading {
+    /// Being read: who the pilots are may take a few seconds.
+    #[default]
+    Started,
+    NoLogs,
+    Done,
+}
 
 #[derive(Default)]
 pub struct Intel {
@@ -30,6 +40,8 @@ pub struct Intel {
     pub jumps: Rc<HashMap<usize, u32>>,
     /// The channels there are logs of, to choose from.
     pub channels: Rc<Vec<String>>,
+    /// Whether the channels were read.
+    pub reading: Reading,
     settings: Arc<Mutex<Settings>>,
     _subs: Vec<gpui::Subscription>,
 }
@@ -52,6 +64,10 @@ impl Intel {
             let follow_config = cx.observe(store, |intel: &mut Intel, store, cx| {
                 let wanted = wanted(store.read(cx).config());
                 if let Ok(mut settings) = intel.settings.lock() {
+                    if settings.reads_others(&wanted) {
+                        intel.reading = Reading::Started;
+                        cx.notify();
+                    }
                     if *settings != wanted {
                         *settings = wanted;
                     }
@@ -66,6 +82,14 @@ impl Intel {
     }
 
     fn take(&mut self, update: Update, cx: &mut Context<Self>) {
+        self.reading = if update.no_logs {
+            Reading::NoLogs
+        } else if update.restart || self.reading == Reading::Done {
+            Reading::Done
+        } else {
+            // Of the channels there were before.
+            self.reading
+        };
         if update.restart {
             self.heard = Rc::default();
             self.known = Rc::default();
@@ -75,6 +99,10 @@ impl Intel {
             heard.extend(update.heard.into_iter().map(Rc::new));
             let old = heard.len().saturating_sub(HEARD);
             heard.drain(..old);
+        }
+        let since = now() - HISTORY;
+        if self.heard.first().is_some_and(|h| h.report.time < since) {
+            Rc::make_mut(&mut self.heard).retain(|h| h.report.time >= since);
         }
         if let Some(known) = update.known {
             self.known = Rc::new(known);

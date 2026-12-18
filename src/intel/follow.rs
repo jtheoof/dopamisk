@@ -21,7 +21,7 @@ const POLL: Duration = Duration::from_millis(500);
 /// How often to look for EVE's logs where there were none.
 const RETRY: Duration = Duration::from_secs(10);
 /// How far back to read the channels to begin with, in seconds.
-const HISTORY: i64 = 3600;
+pub const HISTORY: i64 = 3600;
 /// How long intel counts at most, in seconds: kills keep coming.
 const MAX_EXPIRE: u32 = 24 * 3600;
 
@@ -30,6 +30,14 @@ const MAX_EXPIRE: u32 = 24 * 3600;
 pub struct Settings {
     pub intel: IntelSettings,
     pub eve_settings_dir: Option<PathBuf>,
+}
+
+impl Settings {
+    /// Whether `other` reads other logs, or other channels in them.
+    pub fn reads_others(&self, other: &Settings) -> bool {
+        self.intel.channels != other.intel.channels
+            || self.eve_settings_dir != other.eve_settings_dir
+    }
 }
 
 /// A message of an intel channel.
@@ -47,6 +55,8 @@ pub struct Heard {
 pub struct Update {
     /// The channels were changed: what was heard before is void.
     pub restart: bool,
+    /// EVE's logs weren't found: nothing else is known.
+    pub no_logs: bool,
     /// The oldest first.
     pub heard: Vec<Heard>,
     /// All of it, if it changed.
@@ -74,10 +84,7 @@ fn run(settings: &Mutex<Settings>, updates: &UnboundedSender<Update>) {
     let mut follower: Option<Follower> = None;
     while !updates.is_closed() {
         let wanted = settings.lock().map(|s| s.clone()).unwrap_or_default();
-        let same = |f: &Follower| {
-            f.settings.intel.channels == wanted.intel.channels
-                && f.settings.eve_settings_dir == wanted.eve_settings_dir
-        };
+        let same = |f: &Follower| !f.settings.reads_others(&wanted);
         let restart = !follower.as_ref().is_some_and(same);
         if restart {
             match Layout::discover(wanted.eve_settings_dir.as_deref()) {
@@ -86,7 +93,13 @@ fn run(settings: &Mutex<Settings>, updates: &UnboundedSender<Update>) {
                     follower = Some(Follower::new(logs, wanted.clone()));
                 }
                 Err(_) => {
-                    // The panel's other screens say what's wrong.
+                    let update = Update {
+                        no_logs: true,
+                        ..Default::default()
+                    };
+                    if updates.unbounded_send(update).is_err() {
+                        return;
+                    }
                     std::thread::sleep(RETRY);
                     continue;
                 }
