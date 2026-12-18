@@ -177,6 +177,7 @@ impl AlertsView {
                 this.sync(window, cx)
             }),
             cx.observe_in(&state, window, |this, _, window, cx| this.sync(window, cx)),
+            cx.observe(&state.read(cx).popups.clone(), |_, _, cx| cx.notify()),
             cx.observe_in(&shared.store, window, |this, _, window, cx| {
                 this.sync(window, cx)
             }),
@@ -288,6 +289,7 @@ impl AlertsView {
         let popup = &self.shared.config(cx).alerts.popup;
         let (centered, on_eves) = (popup.spot.is_centered(), popup.screen.is_none());
         let state = self.state.clone();
+        let trouble = self.state.read(cx).popups.read(cx).trouble.clone();
         section
             .subtitle("Click one for its details, or its cross to dismiss it.")
             .help("They show over the game, and never take the keyboard from it.")
@@ -311,6 +313,7 @@ impl AlertsView {
                     },
                 )),
             )
+            .children(trouble.map(|t| Note::new(t, Tone::Negative)))
     }
 
     /// A rule: whether it's on, what it says, and what can be done to it.

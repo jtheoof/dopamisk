@@ -73,6 +73,8 @@ pub struct Popups {
     /// How the window was opened.
     placed: PopupSettings,
     tick: Option<Task<()>>,
+    /// Why the one that was to show where they are didn't.
+    pub trouble: Option<SharedString>,
     _subs: Vec<Subscription>,
 }
 
@@ -107,6 +109,7 @@ impl Popups {
             moved: false,
             placed: shared.config(cx).alerts.popup.clone(),
             tick: None,
+            trouble: None,
             _subs: subs,
         }
     }
@@ -118,6 +121,7 @@ impl Popups {
 
     pub fn show_sample(&mut self, alert: &Alert, cx: &mut Context<Self>) {
         self.cards.retain(|c| !c.sample);
+        self.trouble = None;
         self.add(alert, true, cx);
     }
 
@@ -274,7 +278,7 @@ impl Popups {
         let screens = layer::screens(cx);
         let screen = screens.read(cx).pick(screen.as_deref()).cloned();
         let Some(display) = screen.and_then(|s| layer::display(&s.name, cx)) else {
-            self.failed(cx);
+            self.failed("no monitor to show it on", cx);
             return;
         };
         let (side, edge) = (px(settings.side as f32), px(settings.edge as f32));
@@ -305,13 +309,14 @@ impl Popups {
                 match opened {
                     Ok(window) => {
                         p.window = Some(window.into());
+                        p.trouble = None;
                         if p.cards.is_empty() || moved {
                             p.place(cx);
                         }
                     }
                     Err(e) => {
                         eprintln!("Alerts: couldn't open the notification: {e:#}");
-                        p.failed(cx);
+                        p.failed("the window couldn't be opened", cx);
                     }
                 }
             });
@@ -319,11 +324,19 @@ impl Popups {
         .detach();
     }
 
-    /// The desktop says it instead.
-    fn failed(&mut self, cx: &mut Context<Self>) {
-        // Not those sent there already.
-        for card in self.cards.drain(..).filter(|c| !c.alert.desktop) {
-            send_to_desktop(&card.alert);
+    /// The desktop says it instead, but for a sample: it's about ours.
+    fn failed(&mut self, why: &str, cx: &mut Context<Self>) {
+        for card in self.cards.drain(..) {
+            if card.sample {
+                let trouble = format!(
+                    "Nothing shown: {why}. Until it can be, alerts are sent as desktop \
+                     notifications."
+                );
+                self.trouble = Some(trouble.into());
+            } else if !card.alert.desktop {
+                // Not those sent there already.
+                send_to_desktop(&card.alert);
+            }
         }
         cx.notify();
     }
