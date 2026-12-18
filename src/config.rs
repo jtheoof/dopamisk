@@ -419,6 +419,8 @@ pub enum Near {
     Jumps,
     /// In a region one of them is in.
     Regions,
+    /// In a region open on the map, the main character's included.
+    Map,
     Everywhere,
 }
 
