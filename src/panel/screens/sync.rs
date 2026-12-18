@@ -899,7 +899,7 @@ impl SyncView {
                 "Client running. Quit the game when done; waiting for every client to \
                  close…",
             ),
-            DetectState::Settling(..) => {
+            DetectState::Settling(..) | DetectState::Reading => {
                 Note::new("Client closed. Reading what it saved…", Tone::Normal).into_any_element()
             }
             DetectState::Failed(e) => ButtonRow::new()
