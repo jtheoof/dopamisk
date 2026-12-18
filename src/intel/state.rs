@@ -84,7 +84,7 @@ impl Found {
     }
 
     /// Gone once the system is clear.
-    fn clearable(&self) -> bool {
+    pub fn clearable(&self) -> bool {
         self.with_pilots() || matches!(self, Found::Spike | Found::GateCamp)
     }
 
@@ -621,6 +621,7 @@ mod tests {
         let pilot = |id, name: &str| super::super::kills::Pilot {
             id,
             name: name.into(),
+            side: None,
         };
         let at = |system| universe().find(system).unwrap();
         let (sabre, loki) = (
