@@ -38,6 +38,7 @@ type OnStep = Rc<dyn Fn(StepAction, &mut Window, &mut App)>;
 pub struct TextInput {
     state: Entity<InputState>,
     placeholder: Option<SharedString>,
+    accessibility_label: Option<SharedString>,
     disabled: bool,
     on_step: Option<OnStep>,
     search: bool,
@@ -48,6 +49,7 @@ impl TextInput {
         TextInput {
             state: state.clone(),
             placeholder: None,
+            accessibility_label: None,
             disabled: false,
             on_step: None,
             search: false,
@@ -59,6 +61,12 @@ impl TextInput {
     /// colour, too faint on `hover`.
     pub fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
         self.placeholder = Some(text.into());
+        self
+    }
+
+    /// What a screen reader calls it, when the placeholder doesn't say.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
         self
     }
 
@@ -94,7 +102,7 @@ impl RenderOnce for TextInput {
         };
         let disabled = self.disabled;
         let step = self.on_step.filter(|_| !disabled);
-        let name = self.placeholder.clone();
+        let name = self.accessibility_label.or(self.placeholder.clone());
         let placeholder = self
             .placeholder
             .filter(|_| self.state.read(cx).value().is_empty());
