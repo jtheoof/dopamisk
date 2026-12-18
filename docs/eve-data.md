@@ -50,6 +50,8 @@ with `source`: the SDE URL, `release` and `buildNumber`.
 - `groups`: `[groupID, name, categoryID]`
 - `types`: `[typeID, name, groupID]`, with the mass in kg after it for
   ships. Skins, blueprints and the like are left out
+- `ship_names`: `[name, typeID]`, the ships' names in the game's other
+  languages: players link ships in their own
 - `unnamed`: `[typeID, groupID]` of what isn't published but shows on a
   d-scan (wrecks, beacons, NPCs)
 
