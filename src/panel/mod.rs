@@ -81,6 +81,7 @@ mod layer;
 mod literals;
 mod logins;
 mod motion;
+mod pilots;
 mod screens;
 mod store;
 mod theme;
