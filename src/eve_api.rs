@@ -20,12 +20,13 @@ const ESI_DATE: &str = "2026-12-01";
 const IMAGES: &str = "https://images.evetech.net";
 const ZKILLBOARD: &str = "https://zkillboard.com/api";
 const TIMEOUT: Duration = Duration::from_secs(10);
-/// Names per request, at most what ESI takes.
-const NAMES: usize = 500;
+/// Names per request: ESI takes 500, but about 40 ms for each, and more
+/// than 10 s is too long.
+const NAMES: usize = 25;
 /// IDs per request, at most what ESI takes.
 const IDS: usize = 1000;
-/// Portraits asked for at the same time.
-const PORTRAITS: usize = 8;
+/// Requests at the same time.
+const PARALLEL: usize = 8;
 const DAY: u64 = 24 * 3600;
 
 /// How likely it is that somebody talks about this pilot. Many English
@@ -184,10 +185,10 @@ impl Api {
         }
         let mut found: Vec<Named> = Vec::new();
         let mut asked: Vec<&String> = Vec::new();
-        for names in names.chunks(NAMES) {
-            let Some(answer) = self.post::<Found>("universe/ids", &names) else {
-                continue;
-            };
+        let chunks: Vec<&[String]> = names.chunks(NAMES).collect();
+        let answers = in_parallel(&chunks, |names| self.post::<Found>("universe/ids", names));
+        for (names, answer) in chunks.into_iter().zip(answers) {
+            let Some(answer) = answer else { continue };
             found.extend(answer.characters);
             asked.extend(names);
         }
@@ -246,17 +247,8 @@ impl Api {
                 None => return known,
             },
         };
-        let per_thread = rest.len().div_ceil(PORTRAITS).max(1);
-        let portraits: Vec<(u64, Option<String>)> = std::thread::scope(|scope| {
-            let ask = |ids: &[u64]| ids.iter().map(|&i| (i, self.portrait(i))).collect();
-            let threads: Vec<_> = rest
-                .chunks(per_thread)
-                .map(|ids| scope.spawn(move || -> Vec<_> { ask(ids) }))
-                .collect();
-            let join = |t: std::thread::ScopedJoinHandle<'_, Vec<_>>| t.join().unwrap_or_default();
-            threads.into_iter().flat_map(join).collect()
-        });
-        for (id, etag) in portraits {
+        let portraits = in_parallel(&rest, |&id| self.portrait(id));
+        for (id, etag) in rest.into_iter().zip(portraits) {
             let Some(etag) = etag else { continue };
             let dormant = etag == *blank;
             known.insert(
@@ -396,6 +388,30 @@ impl Api {
     }
 }
 
+/// `ask` about each item, a few at the same time; the answers in the
+/// items' order.
+pub fn in_parallel<T: Sync, R: Send>(items: &[T], ask: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        let mut answers = Vec::new();
+        loop {
+            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(item) = items.get(i) else {
+                return answers;
+            };
+            answers.push((i, ask(item)));
+        }
+    };
+    let mut answers: Vec<(usize, R)> = std::thread::scope(|scope| {
+        let threads = PARALLEL.min(items.len());
+        let threads: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
+        let join = |t: std::thread::ScopedJoinHandle<'_, _>| t.join().expect("asking panicked");
+        threads.into_iter().flat_map(join).collect()
+    });
+    answers.sort_unstable_by_key(|&(i, _)| i);
+    answers.into_iter().map(|(_, answer)| answer).collect()
+}
+
 fn now() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.map_or(0, |d| d.as_secs())
@@ -487,6 +503,14 @@ mod tests {
         assert!(fresh(Activity::Active, 29) && !fresh(Activity::Active, 31));
         assert!(fresh(Activity::Inactive, 0) && !fresh(Activity::Inactive, 2));
         assert!(fresh(Activity::Dormant, 6) && !fresh(Activity::Dormant, 8));
+    }
+
+    #[test]
+    fn parallel_answers_are_in_order() {
+        let items: Vec<u32> = (0..100).collect();
+        assert_eq!(in_parallel(&items, |n| n * 2)[..3], [0, 2, 4]);
+        assert_eq!(in_parallel(&items, |n| n * 2).len(), 100);
+        assert!(in_parallel(&[0; 0], |n| *n).is_empty());
     }
 
     /// Asks the real servers. `cargo test -- --ignored eve_api`
