@@ -177,6 +177,12 @@ The rest, in `src/panel/mod.rs`'s docs:
   the outer corners), a `GroupHeader` over a group of rows. Don't
   add gaps between rows: their heights are the pitch.
 
+A screen scrolls as a whole, in the panel's margins. One that keeps
+something in place while the rest scrolls, such as Alerts with its
+toolbar and the buttons of its form, sets `Screen::FILLS` and brings its
+own margins and scrolling. `Screen::opens_for` says which requests open
+the panel at it, as "Edit Alert" on a notification does.
+
 ## Writing a feature with its own window
 
 Features such as Intel Reports open in a window of their own from the

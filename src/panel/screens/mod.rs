@@ -61,6 +61,10 @@ pub trait Screen: Sized + 'static {
     const ICON: IconName;
     /// The size of its window the first time, for a feature with one.
     const DEFAULT_SIZE: (u32, u32) = (480, 600);
+    /// Whether a screen of the panel fills its window beside the sidebar,
+    /// as a feature does its own: it sets its margins, and scrolls what
+    /// needs it itself.
+    const FILLS: bool = false;
     /// The screen in one window: its widgets' own state and its look.
     type View: Render;
 
@@ -83,7 +87,8 @@ pub trait Screen: Sized + 'static {
     /// panel handles Open, TogglePreviews and Quit; screens get the rest.
     fn request(&mut self, _request: &UiRequest, _cx: &mut Context<Self>) {}
 
-    /// Whether a request also opens the feature's window, or raises it.
+    /// Whether a request also opens the feature's window, or the panel at
+    /// this screen, or raises it.
     fn opens_for(_request: &UiRequest) -> bool {
         false
     }
@@ -160,6 +165,7 @@ pub trait AnyScreen {
     fn title(&self) -> &'static str;
     fn icon(&self) -> IconName;
     fn default_size(&self) -> (u32, u32);
+    fn fills(&self) -> bool;
     fn view(&self, shared: &Shared, window: &mut Window, cx: &mut App) -> AnyView;
     fn shown(&self, visible: bool, cx: &mut App);
     fn request(&self, request: &UiRequest, cx: &mut App);
@@ -183,6 +189,10 @@ impl<S: Screen> AnyScreen for Entity<S> {
 
     fn default_size(&self) -> (u32, u32) {
         S::DEFAULT_SIZE
+    }
+
+    fn fills(&self) -> bool {
+        S::FILLS
     }
 
     fn view(&self, shared: &Shared, window: &mut Window, cx: &mut App) -> AnyView {

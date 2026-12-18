@@ -238,6 +238,9 @@ impl Panel {
                 let opens = |f: &Feature| f.screen.opens_for(&other);
                 if let Some(index) = self.features.iter().position(opens) {
                     self.open_feature(index, cx);
+                } else if let Some(index) = self.screens.iter().position(|s| s.opens_for(&other)) {
+                    self.select(index, cx);
+                    self.open_window(cx);
                 }
             }
         }

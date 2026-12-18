@@ -95,6 +95,7 @@ impl Render for Chrome {
             .iter()
             .map(|s| (s.title(), s.icon()))
             .collect();
+        let fills = panel.screens[active].fills();
         let update = panel.shared.status.read(cx).update.clone();
         let features: Vec<(&'static str, IconName, bool)> = panel
             .features
@@ -157,18 +158,15 @@ impl Render for Chrome {
                     }),
             );
 
-        let body = div()
-            .id("screen")
-            .flex_1()
-            .h_full()
-            .min_w_0()
-            .child(
-                div()
-                    .px(size::S24)
-                    .py(size::S16)
-                    .child(self.views[active].clone()),
-            )
-            .overflow_y_scrollbar();
+        let view = self.views[active].clone();
+        let body = div().id("screen").flex_1().h_full().min_w_0();
+        let body = if fills {
+            body.child(view).into_any_element()
+        } else {
+            body.child(div().px(size::S24).py(size::S16).child(view))
+                .overflow_y_scrollbar()
+                .into_any_element()
+        };
 
         let version = match update {
             // A status, not a label: sentence case.
