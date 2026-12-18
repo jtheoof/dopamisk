@@ -16,9 +16,10 @@ use crate::panel::kit::{
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::Tokens;
+use crate::pilots;
 use crate::scanner::dscan::{distance, DScan, Filter, Line, Section};
 use crate::scanner::pilots::{Cell, Column, Roster, State};
-use crate::scanner::{load, thousands};
+use crate::scanner::thousands;
 
 /// The lines shown of a part of a d-scan that lists things one by one.
 const LINES: usize = 100;
@@ -185,7 +186,7 @@ impl ScannerView {
     /// in they only grow, so that nothing goes back and forth.
     fn measure(&mut self, window: &Window, cx: &App) {
         self.stale = false;
-        let now = load::now();
+        let now = pilots::now();
         let state = self.state.read(cx);
         let Some(roster) = roster(state) else { return };
         let columns = state.columns(cx);
@@ -239,7 +240,7 @@ impl ScannerView {
         let selected = self
             .selected
             .and_then(|pilot| roster.order.iter().position(|&i| i == pilot));
-        let now = load::now();
+        let now = pilots::now();
         let (draw, sort, open, hold) = (
             self.state.clone(),
             self.state.clone(),

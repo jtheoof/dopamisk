@@ -29,6 +29,7 @@ mod notify;
 mod panel;
 mod panel_bridge;
 mod paths;
+mod pilots;
 mod preview_common;
 mod preview_positions;
 mod scanner;
