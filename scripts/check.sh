@@ -9,7 +9,8 @@
 #   clippy linux    cargo clippy --all-targets -D warnings, without and
 #                   with the region map (--features map), and with the
 #                   gpui config panel (--features panel-gpui)
-#   tests           cargo test --locked --features map
+#   tests           cargo test --locked --features map, and the gpui
+#                   config panel's tests (--features panel-gpui)
 #
 # Usage:
 #   scripts/check.sh            # base is origin/master
@@ -61,5 +62,6 @@ step "clippy linux map" cargo clippy --all-targets --locked --features map -- -D
 step "clippy linux panel-gpui" cargo clippy --all-targets --locked --features panel-gpui -- -D warnings
 
 step tests cargo test --locked --features map
+step "tests panel-gpui" cargo test --locked --features panel-gpui --bin dopamisk panel::
 
 exit "$failed"
