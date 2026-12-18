@@ -268,6 +268,9 @@ pub struct Config {
     /// follows it if the client moves. Linux Wayland previews only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview_output: Option<String>,
+    /// The sidebar as a bar along a screen's edge.
+    #[serde(default)]
+    pub dock: DockSettings,
     /// Keep Dopamisk running with a tray icon when the panel window is
     /// closed, instead of quitting. Needs a system tray (on Linux, a
     /// StatusNotifierItem host); without one, closing quits as before.
@@ -312,6 +315,42 @@ pub struct Config {
     /// The size each feature's window was left at, by its title.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub windows: BTreeMap<String, (u32, u32)>,
+}
+
+/// `[dock]` table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DockSettings {
+    pub side: DockSide,
+    /// The monitor it's on, by connector name (e.g. "DP-1"). Unset, or
+    /// while that one isn't connected, the first from the left.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub monitor: Option<String>,
+    /// Whether tiled and maximized windows make room for it, EVE clients
+    /// included. Otherwise it lies over them. Full screen ones stay as
+    /// they are either way.
+    pub reserve: bool,
+}
+
+impl Default for DockSettings {
+    fn default() -> Self {
+        Self {
+            side: DockSide::Off,
+            monitor: None,
+            reserve: true,
+        }
+    }
+}
+
+/// The edge the dock is along.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DockSide {
+    /// No dock: the sidebar is in Dopamisk's window alone.
+    #[default]
+    Off,
+    Left,
+    Right,
 }
 
 /// `[intel]` table.
@@ -927,6 +966,7 @@ impl Config {
             theme: None,
             preview_colors: None,
             preview_output: None,
+            dock: DockSettings::default(),
             close_to_tray: false,
             start_in_tray: false,
             main_character: None,
@@ -1094,6 +1134,7 @@ mod tests {
             theme: None,
             preview_colors: None,
             preview_output: None,
+            dock: DockSettings::default(),
             close_to_tray: false,
             start_in_tray: false,
             main_character: None,
@@ -1158,6 +1199,7 @@ mod tests {
             theme: None,
             preview_colors: None,
             preview_output: None,
+            dock: DockSettings::default(),
             close_to_tray: false,
             start_in_tray: false,
             main_character: None,
@@ -1221,6 +1263,7 @@ mod tests {
             theme: None,
             preview_colors: None,
             preview_output: None,
+            dock: DockSettings::default(),
             close_to_tray: false,
             start_in_tray: false,
             main_character: None,
@@ -1345,6 +1388,30 @@ mod tests {
         // Saved back under the new name.
         let saved = toml::to_string_pretty(&config).unwrap();
         assert!(saved.contains("theme = \"nord\"") && !saved.contains("preview_theme"));
+    }
+
+    #[test]
+    fn dock_is_off_unless_asked_for() {
+        let mut config = Config::build_default(2560, 1440);
+        assert_eq!(config.dock.side, DockSide::Off);
+
+        config.dock = DockSettings {
+            side: DockSide::Right,
+            monitor: Some("DP-1".into()),
+            reserve: false,
+        };
+        let text = toml::to_string_pretty(&config).unwrap();
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.dock, config.dock);
+
+        // A config from before the dock, and one with the side alone.
+        let mut table: toml::Table = toml::from_str(&text).unwrap();
+        table.remove("dock");
+        let old: Config = toml::from_str(&toml::to_string(&table).unwrap()).unwrap();
+        assert_eq!(old.dock, DockSettings::default());
+        let dock: DockSettings = toml::from_str("side = \"left\"").unwrap();
+        assert_eq!((dock.side, dock.monitor), (DockSide::Left, None));
+        assert!(dock.reserve);
     }
 
     #[test]
