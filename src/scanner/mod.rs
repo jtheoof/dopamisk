@@ -12,7 +12,9 @@
 //!
 //! Based on Rift's Intel Scanner.
 
+pub mod clipboard;
 pub mod dscan;
+pub mod focus;
 pub mod load;
 pub mod parse;
 pub mod pilots;
