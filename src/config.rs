@@ -314,6 +314,27 @@ pub struct IntelSettings {
     /// The intel channels, `[[intel.channels]]`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub channels: Vec<IntelChannel>,
+    /// How Intel Reports shows the messages, `[intel.reports]`.
+    #[serde(skip_serializing_if = "IntelReports::is_default")]
+    pub reports: IntelReports,
+}
+
+/// `[intel.reports]` table.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IntelReports {
+    /// The newest at the bottom, as in the game's chat.
+    pub newest_last: bool,
+    pub compact: bool,
+    pub show_reporter: bool,
+    pub show_channel: bool,
+    pub show_region: bool,
+}
+
+impl IntelReports {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl Default for IntelSettings {
@@ -321,6 +342,7 @@ impl Default for IntelSettings {
         IntelSettings {
             expire_secs: 300,
             channels: Vec::new(),
+            reports: IntelReports::default(),
         }
     }
 }

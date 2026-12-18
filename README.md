@@ -243,6 +243,10 @@ The **Intel** screen lists the chat channels where your corporation, alliance or
 
 To tell pilots' names from other words, Dopamisk asks ESI, EVE's public API, about the words in these channels that could be one, and gets from zKillboard who was active lately. The answers are kept in `~/.cache/dopamisk/pilots.json`. Nothing is asked while no intel channel is set.
 
+#### Intel Reports
+
+**Intel Reports**, at the bottom of the sidebar, opens in a window of its own: the last hour of the intel channels, with the systems, pilots, ships, camps and kills standing out, and how many jumps each system is from your nearest character. Search finds what was meant as well as what was written ("sabre" also finds it in Chinese), and the options show the reporter, the channel or the region, put the newest last, or make the rows compact. The times are EVE's.
+
 ## Configuration
 
 Config file: `~/.config/dopamisk/config.toml`

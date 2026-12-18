@@ -224,6 +224,7 @@ mod tests {
             intel: IntelSettings {
                 expire_secs: 300,
                 channels: vec![channel],
+                ..Default::default()
             },
             eve_settings_dir: None,
         };

@@ -65,9 +65,26 @@ pub fn run(config: Config, live: Arc<Mutex<LiveSettings>>, mode: Mode) -> anyhow
 }
 
 /// Keeps the panel alive for as long as the app runs.
-struct PanelGlobal(#[allow(dead_code)] Entity<Panel>);
+struct PanelGlobal(Entity<Panel>);
 
 impl Global for PanelGlobal {}
+
+/// Open the panel at a screen, by its title: for a feature's window to
+/// lead to its settings.
+pub fn show_screen(title: &'static str, cx: &mut App) {
+    let Some(panel) = cx.try_global::<PanelGlobal>().map(|g| g.0.clone()) else {
+        return;
+    };
+    // The screen asking may be the panel's: not while it's updated.
+    cx.defer(move |cx| {
+        panel.update(cx, |panel, cx| {
+            if let Some(i) = panel.screens.iter().position(|s| s.title() == title) {
+                panel.select(i, cx);
+            }
+            panel.open_window(cx);
+        });
+    });
+}
 
 pub struct Panel {
     pub shared: Shared,

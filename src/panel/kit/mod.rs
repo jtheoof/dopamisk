@@ -69,6 +69,12 @@ pub mod icons {
     pub const MOVE_UP: IconName = IconName::ChevronUp;
     pub const MOVE_DOWN: IconName = IconName::ChevronDown;
     pub const INTEL: IconName = IconName::Radio;
+    pub const REPORTS: IconName = IconName::MessageSquareText;
+    pub const SETTINGS: IconName = IconName::SlidersHorizontal;
+    /// What intel is about, next to its name.
+    pub const SYSTEM: IconName = IconName::Orbit;
+    pub const PILOT: IconName = IconName::User;
+    pub const SHIP: IconName = IconName::Rocket;
     /// A row's drag handle.
     pub const GRIP: IconName = IconName::GripVertical;
 
@@ -94,7 +100,11 @@ pub mod assets {
             ShieldAlert,
             CircleQuestionMark,
             GripVertical,
-            Radio
+            Radio,
+            MessageSquareText,
+            SlidersHorizontal,
+            Orbit,
+            Rocket
         ]
     );
 
