@@ -481,12 +481,12 @@ counts the rest ("+5 ships").
 focus ring along its edge. It leads to a web page or to something in
 Dopamisk, and has a tooltip where its words don't say which.
 
-**Notification.** Ours, over the game: a card in `surface-popup` with a
-1 px `border-popup`, its bottom-right corner cut, and a 2 px `warning` bar
+**Notification.** Dopamisk's own, over the game; the desktop's is always
+called a "desktop notification". A card in `surface-popup` with a 1 px
+`border-popup`, its bottom-right corner cut, and a 2 px `warning` bar
 at its left. The title in `text-strong`, where it is and what was said in
 `text`, three lines at most. A click dismisses it, and it stays while the
-pointer is on it. The intel report it's about has
-the same bar.
+pointer is on it. The intel report it's about has the same bar.
 
 **Tree.** Chevron, folder icon, label. Children indented 16 px.
 

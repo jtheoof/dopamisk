@@ -275,12 +275,12 @@ impl AlertsView {
             )
     }
 
-    /// Where the notifications over the game are.
+    /// Where our own notifications are.
     fn notifications(&self, narrow: bool, window: &Window, cx: &Context<Self>) -> Section {
-        let section = Section::new("Notifications over the Game");
+        let section = Section::new("Notifications");
         if layer::screens(cx).read(cx).supported() == Some(false) {
             return section.child(Note::new(
-                "This desktop can't show them over the game, so desktop notifications are sent \
+                "Dopamisk can't show its own on this desktop, so desktop notifications are sent \
                  instead.",
                 Tone::Secondary,
             ));
@@ -288,7 +288,7 @@ impl AlertsView {
         let centered = self.shared.config(cx).alerts.popup.spot.is_centered();
         let state = self.state.clone();
         section
-            .subtitle("They never take the keyboard from the game. A click dismisses one.")
+            .subtitle("A click dismisses one. They never take the keyboard from the game.")
             .child(line("Monitor", narrow).child(filling(Dropdown::new(&self.screen))))
             .child(line("Place", narrow).child(filling(Dropdown::new(&self.spot))))
             .when(!centered, |s| {
