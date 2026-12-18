@@ -397,6 +397,12 @@ impl Api {
         self.json(self.client.get(format!("{ZKILLBOARD}/{path}")))
     }
 
+    /// A picture from EVE's image server: `path` as in its documentation.
+    pub fn image(&self, path: &str) -> Option<Vec<u8>> {
+        let answer = self.send(self.client.get(format!("{IMAGES}/{path}")))?;
+        Some(answer.bytes().ok()?.to_vec())
+    }
+
     /// How long nothing is asked, as the servers said to slow down: what's
     /// asked meanwhile gets no answer.
     pub fn quiet_for(&self) -> Option<Duration> {
