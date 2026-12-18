@@ -15,6 +15,10 @@ use std::sync::{Mutex, OnceLock};
 pub enum UiRequest {
     /// Show the panel window, opening it if it's closed.
     Open,
+    /// Show a system or a region, by its EVE ID, on the map, opening its
+    /// window if it's closed; without one, where the main character is.
+    #[allow(dead_code)] // until the map has a window
+    ShowOnMap(Option<u32>),
     /// Flip preview-window visibility.
     TogglePreviews,
     /// Quit Dopamisk.

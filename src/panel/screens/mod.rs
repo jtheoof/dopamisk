@@ -70,6 +70,11 @@ pub trait Screen: Sized + 'static {
     /// panel handles Open, TogglePreviews and Quit; screens get the rest.
     fn request(&mut self, _request: &UiRequest, _cx: &mut Context<Self>) {}
 
+    /// Whether a request also opens the feature's window, or raises it.
+    fn opens_for(_request: &UiRequest) -> bool {
+        false
+    }
+
     /// What the screen is writing, while it is: the window won't close
     /// and the panel won't quit meanwhile.
     fn busy(&self) -> Option<&'static str> {
@@ -140,6 +145,7 @@ pub trait AnyScreen {
     fn view(&self, shared: &Shared, window: &mut Window, cx: &mut App) -> AnyView;
     fn shown(&self, visible: bool, cx: &mut App);
     fn request(&self, request: &UiRequest, cx: &mut App);
+    fn opens_for(&self, request: &UiRequest) -> bool;
     fn busy(&self, cx: &App) -> Option<&'static str>;
 }
 
@@ -172,6 +178,10 @@ impl<S: Screen> AnyScreen for Entity<S> {
 
     fn request(&self, request: &UiRequest, cx: &mut App) {
         self.update(cx, |s, cx| s.request(request, cx));
+    }
+
+    fn opens_for(&self, request: &UiRequest) -> bool {
+        S::opens_for(request)
     }
 
     fn busy(&self, cx: &App) -> Option<&'static str> {

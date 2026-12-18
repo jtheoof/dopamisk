@@ -38,6 +38,10 @@ pub enum Mode {
     /// `dopamisk panel`: the window alone, for development. No tray
     /// (it would show on the desktop's real tray), and closing quits.
     Alone,
+    /// `dopamisk map` when no Dopamisk runs: only the feature's window
+    /// this request opens. Closing it quits.
+    #[allow(dead_code)] // until `dopamisk map` uses it
+    Window(UiRequest),
 }
 
 /// Run the panel on this (the main) thread until it quits.
@@ -160,6 +164,12 @@ impl Panel {
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
+        if let Mode::Window(request) = self.mode {
+            self.listen(cx);
+            self.tick(cx);
+            self.request(request, cx);
+            return;
+        }
         self.sync_tray(cx);
         // Start hidden only if the tray came up, so there's always a way
         // back to the window.
@@ -205,6 +215,10 @@ impl Panel {
             other => {
                 for screen in self.all_screens() {
                     screen.request(&other, cx);
+                }
+                let opens = |f: &Feature| f.screen.opens_for(&other);
+                if let Some(index) = self.features.iter().position(opens) {
+                    self.open_feature(index, cx);
                 }
             }
         }
@@ -287,7 +301,7 @@ impl Panel {
 
     /// Show or remove the tray icon to match "keep running in the tray".
     fn sync_tray(&mut self, cx: &mut Context<Self>) {
-        if self.mode == Mode::Alone {
+        if self.mode != Mode::WithDaemon {
             return;
         }
         let want = self.shared.config(cx).close_to_tray;
@@ -428,13 +442,29 @@ impl Panel {
     }
 
     fn window_closed(&mut self, id: WindowId, cx: &mut Context<Self>) {
-        if self.feature_closed(id, cx) || self.window.map(|w| w.window_id()) != Some(id) {
+        if self.feature_closed(id, cx) {
+            let alone = matches!(self.mode, Mode::Window(_));
+            if alone && !self.features.iter().any(Feature::is_open) {
+                self.flush(cx);
+                cx.quit();
+            }
+            return;
+        }
+        if self.window.map(|w| w.window_id()) != Some(id) {
             return;
         }
         self.window = None;
         self.show_active(false, cx);
         // With the tray up, Dopamisk keeps running behind it.
         if self.tray.is_none() {
+            cx.quit();
+        }
+    }
+
+    /// A feature's window didn't open: with no other, there's nothing to
+    /// run for.
+    pub fn feature_failed(&self, cx: &mut Context<Self>) {
+        if matches!(self.mode, Mode::Window(_)) {
             cx.quit();
         }
     }
