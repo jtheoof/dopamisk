@@ -22,7 +22,7 @@ use gpui::{
 use gpui_component::select::SelectItem;
 use gpui_component::Icon;
 
-use super::frame::{self, Cut};
+use super::frame::{self, Cut, KeyPress};
 use super::icons;
 use crate::keys::{self, ModifierChoice, MODIFIER_CHOICES};
 use crate::panel::theme::{color, size, text, tokens};
@@ -258,7 +258,9 @@ impl RenderOnce for KeyRecorder {
             (s.focus.clone(), s.armed && !self.disabled)
         };
         let disabled = self.disabled;
+        let keys = KeyPress::new(&self.id, &focus, window, cx);
         let ring = !disabled && !armed && frame::shows_ring(&focus, window);
+        let clear_keys = KeyPress::new(&clear_id, &clear_focus, window, cx);
         let clear_ring = !disabled && frame::shows_ring(&clear_focus, window);
         let (inside, hover, border, label_color) = match (disabled, armed) {
             (true, _) => (None, None, t.text_disabled, t.text_disabled),
@@ -312,11 +314,12 @@ impl RenderOnce for KeyRecorder {
             .h_full()
             .items_center()
             .justify_center()
-            .px(size::S12)
+            // Less than a button's: "Press a key…" fits a narrow one.
+            .px(size::S8)
             .min_w_0()
             .overflow_hidden()
             .text_color(color(label_color))
-            .when(!disabled, |b| b.cursor_pointer())
+            .when(!disabled, |b| keys.listen(b.cursor_pointer()))
             // Truncated rather than drawn past the frame in a narrow
             // window.
             .child(div().min_w_0().truncate().child(shown))
@@ -348,13 +351,16 @@ impl RenderOnce for KeyRecorder {
             .when(armed, |d| {
                 d.on_mouse_down_out(move |_, window, cx| disarm(&outside, window, cx))
             })
-            .child(frame::backdrop(
-                cut,
-                inside.map(color),
-                hover.map(color),
-                (!disabled).then(|| color(t.pressed)),
-                color(border),
-            ))
+            .child(
+                frame::backdrop(
+                    cut,
+                    inside.map(color),
+                    hover.map(color),
+                    (!disabled).then(|| color(t.pressed)),
+                    color(border),
+                )
+                .held(keys.down),
+            )
             .when(ring, |d| {
                 d.child(frame::focus_ring(cut, color(t.border_primary)))
             })
@@ -369,11 +375,18 @@ impl RenderOnce for KeyRecorder {
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .size(size::CONTROL)
+                        // Inside the frame's border.
+                        .w(size::CONTROL)
+                        .h(size::CONTROL - size::LINE * 2.)
                         .mr(size::CUT)
+                        // A press on it isn't one on the recorder.
+                        .block_mouse_except_scroll()
                         .cursor_pointer()
                         .text_color(color(t.text_secondary))
                         .hover(|s| s.text_color(color(t.text_strong)))
+                        .active(|s| s.bg(color(t.pressed)))
+                        .map(|b| clear_keys.listen(b))
+                        .when(clear_keys.down, |b| b.bg(color(t.pressed)))
                         .child(Icon::new(icons::REMOVE).size(size::ICON))
                         .when(clear_ring, |b| {
                             b.child(frame::inner_focus_ring(color(t.border_primary)))

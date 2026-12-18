@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui::{div, prelude::*, App, Axis, IntoElement, RenderOnce, SharedString, Window};
 
-use super::frame::{self, Cut};
+use super::frame::{self, Cut, KeyPress};
 use crate::panel::theme::{color, size, text, tokens};
 
 type OnSelect = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -87,6 +87,7 @@ impl RenderOnce for Radios {
                 .read(cx)
                 .clone();
             let ring = frame::shows_ring(&focus, window);
+            let keys = KeyPress::new(&id.clone().into(), &focus, window, cx);
             let checked = self.selected == Some(i);
             let on_select = self.on_select.clone();
             group = group.child(
@@ -104,9 +105,12 @@ impl RenderOnce for Radios {
                     .px(size::S4)
                     .when(i == 0 || self.vertical, |r| r.ml(-size::S4))
                     .when(!disabled, |r| {
-                        r.cursor_pointer()
-                            .hover(|s| s.bg(color(t.hover)))
-                            .active(|s| s.bg(color(t.pressed)))
+                        keys.listen(
+                            r.cursor_pointer()
+                                .hover(|s| s.bg(color(t.hover)))
+                                .active(|s| s.bg(color(t.pressed))),
+                        )
+                        .when(keys.down, |r| r.bg(color(t.pressed)))
                     })
                     .when(ring, |r| {
                         r.child(frame::focus_ring(Cut::None, color(t.border_primary)))

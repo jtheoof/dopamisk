@@ -3,9 +3,11 @@
 //! and Dropdown). gpui's boxes can't cut a corner, so it's painted. Also
 //! the keyboard focus ring every control shares.
 
+use std::sync::Arc;
+
 use gpui::{
-    canvas, div, fill, point, prelude::*, App, Bounds, FocusHandle, Hsla, IntoElement, MouseButton,
-    PathBuilder, Pixels, RenderOnce, Window,
+    canvas, div, fill, point, prelude::*, App, Bounds, Context, ElementId, Entity, FocusHandle,
+    Hsla, IntoElement, KeyDownEvent, MouseButton, PathBuilder, Pixels, RenderOnce, Window,
 };
 
 use crate::panel::theme::size;
@@ -103,6 +105,7 @@ pub fn backdrop(
         inside,
         hover,
         pressed,
+        held: false,
         border,
     }
 }
@@ -114,7 +117,17 @@ pub struct Backdrop {
     inside: Option<Hsla>,
     hover: Option<Hsla>,
     pressed: Option<Hsla>,
+    held: bool,
     border: Hsla,
+}
+
+impl Backdrop {
+    /// Pressed from the keyboard (see [`KeyPress`]), which only the
+    /// control's focused element hears.
+    pub fn held(mut self, held: bool) -> Self {
+        self.held = held;
+        self
+    }
 }
 
 impl RenderOnce for Backdrop {
@@ -124,25 +137,19 @@ impl RenderOnce for Backdrop {
             inside,
             hover,
             pressed,
+            held: by_key,
             border,
         } = self;
         // Held down? Kept under the control's id. Not gpui's `active`
         // style: a focusable part of the control (a dropdown's value)
         // takes the press before a frame around it hears of it.
         let held = window.use_keyed_state("held", cx, |_, _| false);
-        let fill = pressed.filter(|_| *held.read(cx));
-        let set = move |on: bool| {
+        let fill = pressed.filter(|_| by_key || *held.read(cx));
+        let to = move |on: bool| {
             let held = held.clone();
-            move |cx: &mut App| {
-                held.update(cx, |held, cx| {
-                    if *held != on {
-                        *held = on;
-                        cx.notify();
-                    }
-                })
-            }
+            move |cx: &mut App| held.update(cx, |held, cx| set(held, on, cx))
         };
-        let (down, up, up_out) = (set(true), set(false), set(false));
+        let (down, up, up_out) = (to(true), to(false), to(false));
         div()
             .absolute()
             .top_0()
@@ -169,6 +176,48 @@ impl RenderOnce for Backdrop {
                 .size_full(),
             )
     }
+}
+
+/// Enter or Space held down on a control: it acts when the key comes
+/// back up, as with the mouse, and shows `pressed` until then.
+pub struct KeyPress {
+    held: Entity<bool>,
+    /// Held down now.
+    pub down: bool,
+}
+
+impl KeyPress {
+    /// Of the control `id`, with `focus`.
+    pub fn new(id: &ElementId, focus: &FocusHandle, window: &mut Window, cx: &mut App) -> Self {
+        let id = ElementId::NamedChild(Arc::new(id.clone()), "key-held".into());
+        let held = window.use_keyed_state(id, cx, |_, _| false);
+        // The key may come up elsewhere once focus has moved.
+        let down = *held.read(cx) && focus.is_focused(window) && window.is_window_active();
+        KeyPress { held, down }
+    }
+
+    /// Listen on `element`, the one that takes the focus.
+    pub fn listen<E: InteractiveElement>(&self, element: E) -> E {
+        let (down, up) = (self.held.clone(), self.held.clone());
+        element
+            .capture_key_down(move |ev, _, cx| {
+                let on = is_press(ev);
+                down.update(cx, |held, cx| set(held, on, cx));
+            })
+            .capture_key_up(move |_, _, cx| up.update(cx, |held, cx| set(held, false, cx)))
+    }
+}
+
+fn set(held: &mut bool, on: bool, cx: &mut Context<bool>) {
+    if *held != on {
+        *held = on;
+        cx.notify();
+    }
+}
+
+/// Whether a key presses the control that has the focus.
+pub fn is_press(ev: &KeyDownEvent) -> bool {
+    matches!(ev.keystroke.key.as_str(), "enter" | "space") && !ev.keystroke.modifiers.modified()
 }
 
 /// Whether `focus` shows its ring: focused from the keyboard, in the

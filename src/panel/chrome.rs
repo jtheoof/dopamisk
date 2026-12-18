@@ -17,6 +17,7 @@ use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
 use super::app::Panel;
+use super::kit::frame::KeyPress;
 use super::kit::{frame, icons, Button, Cut, Note, Tone};
 use super::theme::{color, font, size, text, tokens};
 use crate::version_check::UpdateStatus;
@@ -261,6 +262,7 @@ fn title_button(
         .use_keyed_state(id, cx, |_, cx| cx.focus_handle())
         .read(cx)
         .clone();
+    let keys = KeyPress::new(&id.into(), &focus, window, cx);
     let ring = frame::shows_ring(&focus, window);
     gpui_base::Button::new(id)
         .track_focus(&focus)
@@ -274,6 +276,8 @@ fn title_button(
         .text_color(color(t.text_secondary))
         .hover(|s| s.bg(color(t.hover)).text_color(color(t.text_strong)))
         .active(|s| s.bg(color(t.pressed)))
+        .map(|b| keys.listen(b))
+        .when(keys.down, |b| b.bg(color(t.pressed)))
         // Not a drag of the title bar.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .when(ring, |b| {
@@ -359,7 +363,7 @@ fn nav_item(
         .read(cx)
         .clone();
     let ring = frame::shows_ring(&focus, window);
-    let (panel, pressed) = (panel.clone(), panel.clone());
+    let (panel, pressed, key_pressed) = (panel.clone(), panel.clone(), panel.clone());
     gpui_base::Button::new(id)
         .track_focus(&focus)
         .selected(selected)
@@ -395,10 +399,16 @@ fn nav_item(
         .child(Icon::new(icon).size(size::NAV_ICON))
         .child(title)
         // On press, not release: the screen shows sooner, and there's
-        // nothing to take back. The click is for the keyboard.
+        // nothing to take back. The click, on release, is for a screen
+        // reader's.
         .capture_any_mouse_down(move |ev, _, cx| {
             if ev.button == MouseButton::Left {
                 pressed.update(cx, |p, cx| p.select(index, cx));
+            }
+        })
+        .on_key_down(move |ev, _, cx| {
+            if frame::is_press(ev) {
+                key_pressed.update(cx, |p, cx| p.select(index, cx));
             }
         })
         .on_click(move |_, _, cx| panel.update(cx, |p, cx| p.select(index, cx)))

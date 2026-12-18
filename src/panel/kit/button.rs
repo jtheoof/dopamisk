@@ -18,7 +18,7 @@ use gpui::{
 };
 use gpui_component::Icon;
 
-use super::frame::{self, Cut};
+use super::frame::{self, Cut, KeyPress};
 use crate::panel::theme::{color, size, text, tokens};
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -122,6 +122,7 @@ impl RenderOnce for Button {
             .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
             .read(cx)
             .clone();
+        let keys = KeyPress::new(&self.id, &focus, window, cx);
         let ring = !self.disabled && frame::shows_ring(&focus, window);
         let (inside, hover, border, label) = match (self.disabled, self.kind) {
             (true, _) => (None, None, t.text_disabled, t.text_disabled),
@@ -157,14 +158,17 @@ impl RenderOnce for Button {
             .text_size(text::BODY)
             .text_color(color(label))
             .whitespace_nowrap()
-            .when(!disabled, |b| b.cursor_pointer().hover(|s| s))
-            .child(frame::backdrop(
-                cut,
-                inside.map(color),
-                hover.map(color),
-                (!disabled).then(|| color(t.pressed)),
-                color(border),
-            ))
+            .when(!disabled, |b| keys.listen(b.cursor_pointer().hover(|s| s)))
+            .child(
+                frame::backdrop(
+                    cut,
+                    inside.map(color),
+                    hover.map(color),
+                    (!disabled).then(|| color(t.pressed)),
+                    color(border),
+                )
+                .held(keys.down),
+            )
             .when(ring, |b| {
                 b.child(frame::focus_ring(cut, color(t.border_primary)))
             })
