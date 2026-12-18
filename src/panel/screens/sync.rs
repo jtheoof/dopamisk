@@ -205,9 +205,8 @@ impl SyncView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let dir = cx.new(|cx| InputState::new(window, cx).placeholder("Found automatically"));
-        let detect_name = cx
-            .new(|cx| InputState::new(window, cx).placeholder("Your launcher login, for example"));
+        let dir = cx.new(|cx| InputState::new(window, cx));
+        let detect_name = cx.new(|cx| InputState::new(window, cx));
         let keep = cx.new(|cx| InputState::new(window, cx));
         let mut subs = vec![
             cx.subscribe_in(&dir, window, |this, input, ev: &InputEvent, _, cx| {
@@ -365,7 +364,7 @@ impl SyncView {
     }
 
     fn account_row(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) -> AccountRow {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Account name"));
+        let name = cx.new(|cx| InputState::new(window, cx));
         let s1 = cx.subscribe_in(&name, window, move |this, input, ev: &InputEvent, _, cx| {
             this.on_text(input, ev, move |v| SyncMsg::AccountName(id, v), None, cx)
         });
@@ -474,7 +473,7 @@ impl SyncView {
                     div()
                         .flex_1()
                         .min_w(size::FIELD_MIN)
-                        .child(TextInput::new(&self.dir)),
+                        .child(TextInput::new(&self.dir).placeholder("Found automatically")),
                 )
                 .child(
                     ButtonRow::new()
@@ -822,7 +821,10 @@ impl SyncView {
                 continue;
             };
             sec = sec.child(GroupHeader::new(format!("Account {id}")));
-            sec = sec.child(FormRow::new("Name").child(TextInput::new(&account.name)));
+            sec = sec.child(
+                FormRow::new("Name")
+                    .child(TextInput::new(&account.name).placeholder("Account name")),
+            );
             sec = sec.child(FormRow::new("Profile").child(Dropdown::new(&account.profile)));
             let mut chars = FormRow::new("Characters");
             if a.characters.is_empty() {
@@ -936,10 +938,10 @@ impl SyncView {
                 col = col
                     .child(
                         FormRow::new("Account Name").child(
-                            div()
-                                .flex_1()
-                                .min_w(size::FIELD_MIN)
-                                .child(TextInput::new(&self.detect_name)),
+                            div().flex_1().min_w(size::FIELD_MIN).child(
+                                TextInput::new(&self.detect_name)
+                                    .placeholder("Your launcher login, for example"),
+                            ),
                         ),
                     )
                     .child(
