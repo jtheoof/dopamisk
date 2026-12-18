@@ -66,6 +66,16 @@ impl Intel {
         }
     }
 
+    /// How many hostiles were `found`, 0 when nobody said, and the rest
+    /// in short: what can be cut off at the end comes last.
+    pub fn summary(found: &[Dated], data: &Universe, types: &Types) -> (u32, Vec<String>) {
+        let there: Vec<&Found> = found.iter().map(|d| &d.found).collect();
+        let words = words(&there, data, types);
+        let what = words.rest.into_iter().chain(words.lost);
+        let what = what.chain(words.ships).chain(words.pilots).collect();
+        (count(&there), what)
+    }
+
     pub fn age(&self, now: i64) -> Age {
         match now - self.time {
             ..NEW => Age::New,
@@ -89,7 +99,31 @@ fn count(there: &[&Found]) -> u32 {
     pilots.max(ships)
 }
 
+/// What's in a system, in words.
+struct Words {
+    /// Named, with how many more there are.
+    pilots: Option<String>,
+    /// How many there are, when nobody's named.
+    crowd: Option<String>,
+    ships: Option<String>,
+    lost: Option<String>,
+    rest: Vec<String>,
+}
+
+/// A line each, the most important first.
 fn lines(there: &[&Found], data: &Universe, types: &Types) -> Vec<String> {
+    let Words {
+        pilots,
+        crowd,
+        ships,
+        lost,
+        rest,
+    } = words(there, data, types);
+    let who = pilots.or(crowd).into_iter().chain(ships);
+    who.chain(rest).chain(lost).collect()
+}
+
+fn words(there: &[&Found], data: &Universe, types: &Types) -> Words {
     let (mut pilots, mut others, mut ships) = (Vec::new(), 0, Vec::new());
     let (mut rest, mut lost) = (Vec::new(), Vec::new());
     let name = |id: u32| types.get(id).map_or("Unknown ship", |t| t.name.as_str());
@@ -119,7 +153,6 @@ fn lines(there: &[&Found], data: &Universe, types: &Types) -> Vec<String> {
             Found::Kill { lost: ship, .. } => lost.push(name(*ship)),
         }
     }
-    let mut lines = Vec::new();
     let unnamed = others as usize + pilots.len().saturating_sub(NAMES);
     let named = pilots
         .iter()
@@ -127,27 +160,29 @@ fn lines(there: &[&Found], data: &Universe, types: &Types) -> Vec<String> {
         .copied()
         .collect::<Vec<_>>()
         .join(", ");
-    match (named.is_empty(), unnamed) {
-        (true, 0) => {}
-        (true, 1) => lines.push("1 hostile".into()),
-        (true, n) => lines.push(format!("{n} hostiles")),
-        (false, 0) => lines.push(named),
-        (false, n) => lines.push(format!("{named} +{n}")),
-    }
-    if !ships.is_empty() {
-        lines.push(ships.join(", "));
-    }
-    lines.extend(rest);
-    match lost.len() {
-        0 => {}
-        n @ 1..=LOST => lines.push(format!("{} lost", lost[..n].join(", "))),
-        n => lines.push(format!(
+    let (pilots, crowd) = match (named.is_empty(), unnamed) {
+        (true, 0) => (None, None),
+        (true, 1) => (None, Some("1 hostile".into())),
+        (true, n) => (None, Some(format!("{n} hostiles"))),
+        (false, 0) => (Some(named), None),
+        (false, n) => (Some(format!("{named} +{n}")), None),
+    };
+    let lost = match lost.len() {
+        0 => None,
+        n @ 1..=LOST => Some(format!("{} lost", lost[..n].join(", "))),
+        n => Some(format!(
             "{} and {} more lost",
             lost[..LOST].join(", "),
             n - LOST
         )),
+    };
+    Words {
+        pilots,
+        crowd,
+        ships: (!ships.is_empty()).then(|| ships.join(", ")),
+        lost,
+        rest,
     }
-    lines
 }
 
 #[cfg(test)]

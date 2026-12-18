@@ -54,6 +54,9 @@ pub struct Intel {
 /// channels are read from an hour back.
 #[derive(Clone)]
 pub struct News {
+    /// The channels are read from the start, maybe others: what was heard
+    /// before comes again.
+    pub restart: bool,
     pub heard: Vec<Rc<Heard>>,
     pub kills: Vec<Kill>,
 }
@@ -123,6 +126,7 @@ impl Intel {
             self.known = Rc::default();
         }
         let news = News {
+            restart: update.restart,
             heard: update.heard.into_iter().map(Rc::new).collect(),
             kills: update.kills,
         };
@@ -154,7 +158,7 @@ impl Intel {
         if let Some(channels) = update.channels {
             self.channels = Rc::new(channels);
         }
-        if !news.heard.is_empty() || !news.kills.is_empty() {
+        if news.restart || !news.heard.is_empty() || !news.kills.is_empty() {
             cx.emit(news);
         }
         cx.notify();
