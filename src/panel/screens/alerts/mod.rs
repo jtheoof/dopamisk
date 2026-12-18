@@ -12,21 +12,22 @@ mod popup;
 mod view;
 
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::StreamExt as _;
-use gpui::{App, AppContext as _, Context, Entity, Task, Window};
+use gpui::{AppContext as _, Context, Entity, Task, Window};
 use gpui_kit_assets::IconName;
 
 use self::draft::Draft;
 use self::popup::Popups;
 use super::{Screen, Shared};
 use crate::alerts::engine::{Alert, Engine};
-use crate::alerts::rules::{PopupSettings, Rule, Sound, When};
+use crate::alerts::rules::{AlertSettings, Rule, Sound, When};
 use crate::alerts::sound;
 use crate::alerts::watch::{self, Wanted};
-use crate::eve_api::Api;
+use crate::eve_api::{Affiliation, Api};
 use crate::intel::positions::now;
 use crate::panel::intel::{Intel, News};
 use crate::panel::kit::icons;
@@ -34,6 +35,8 @@ pub use view::AlertsView;
 
 /// How often to see whether a fight is over, while one is waited for.
 const TICK: Duration = Duration::from_secs(1);
+/// How long until characters that couldn't be asked about are again.
+const RETRY: Duration = Duration::from_secs(60);
 /// The corporations of the game itself, where anybody can be: not a side.
 const NPC_CORPORATIONS: std::ops::Range<u64> = 1_000_000..2_000_000;
 
@@ -43,14 +46,30 @@ pub struct Alerts {
     popups: Entity<Popups>,
     /// What the follower reads.
     wanted: Arc<Mutex<Wanted>>,
+    /// What was last looked at to know my characters: see `Known`.
+    known: Option<Known>,
     /// The characters whose sides were asked for.
     asked: HashSet<String>,
     page: Page,
     /// The last rule removed, and its place, to put it back.
     removed: Option<(usize, Rule)>,
+    /// Why the last sound tried couldn't be played.
+    trouble: Option<String>,
     drafts: usize,
     /// Waits for the end of a fight.
     tick: Option<Task<()>>,
+}
+
+/// What my characters are found from. Finding them reads a file, which
+/// each change of any setting shouldn't do.
+#[derive(PartialEq)]
+struct Known {
+    characters: Vec<String>,
+    main: Option<String>,
+    /// Those in the game.
+    positions: Rc<Vec<(String, usize)>>,
+    /// Whether a rule needs to know who they fly for.
+    sides: bool,
 }
 
 /// What the window shows.
@@ -60,6 +79,23 @@ pub enum Page {
     /// What to start a new rule from.
     New,
     Edit(Box<Draft>),
+}
+
+/// Who these characters fly for, and whether all could be asked about.
+/// Waits for the network.
+fn sides_of(names: HashSet<String>) -> (HashSet<u64>, bool) {
+    let names: Vec<String> = names.into_iter().collect();
+    let pilots = Api::shared().pilots(&names);
+    let found = names.iter().all(|n| pilots.contains_key(n));
+    let ids: Vec<u64> = pilots.into_values().flatten().map(|p| p.id).collect();
+    let sides = Api::shared().affiliations(&ids);
+    let all = found && ids.iter().all(|id| sides.contains_key(id));
+    let side = |a: Affiliation| a.alliance.unwrap_or(a.corporation);
+    let sides = sides.into_values().map(side);
+    (
+        sides.filter(|s| !NPC_CORPORATIONS.contains(s)).collect(),
+        all,
+    )
 }
 
 impl Screen for Alerts {
@@ -74,9 +110,11 @@ impl Screen for Alerts {
             engine: Engine::new(now()),
             popups: cx.new(|cx| Popups::new(shared, cx)),
             wanted: Arc::default(),
+            known: None,
             asked: HashSet::new(),
             page: Page::Rules,
             removed: None,
+            trouble: None,
             drafts: 0,
             tick: None,
         };
@@ -103,6 +141,9 @@ impl Alerts {
         cx.observe(&self.shared.store, |this, _, cx| this.config_changed(cx))
             .detach();
         cx.subscribe(&self.shared.intel, Self::intel_came).detach();
+        // A character logged in.
+        cx.observe(&self.shared.intel, |this, _, cx| this.find_mine(cx))
+            .detach();
         let mut news = watch::start(Arc::clone(&self.wanted));
         cx.spawn(async move |this, cx| {
             while let Some(news) = news.next().await {
@@ -131,32 +172,46 @@ impl Alerts {
         let config = self.shared.config(cx);
         // Their kills aren't news. Nobody's asked about without a rule.
         let kills = |r: &Rule| matches!(&r.when, When::Intel(i) if i.kills);
-        let ask = config.intel.kills && config.alerts.active().any(kills);
-        let listed = config.characters.iter().chain(&config.main_character);
+        let known = Known {
+            characters: config.characters.clone(),
+            main: config.main_character.clone(),
+            positions: self.shared.intel.read(cx).positions.clone(),
+            sides: config.intel.kills && config.alerts.active().any(kills),
+        };
+        if self.known.as_ref() == Some(&known) {
+            return;
+        }
+        let listed = known.characters.iter().chain(&known.main);
         let mut names: HashSet<String> = listed.cloned().collect();
         let accounts = self.shared.accounts(cx).unwrap_or_default();
         names.extend(accounts.list.into_iter().flat_map(|a| a.characters));
-        let positions = self.shared.intel.read(cx).positions.clone();
-        names.extend(positions.iter().map(|(name, _)| name.clone()));
+        names.extend(known.positions.iter().map(|(name, _)| name.clone()));
+        let ask = known.sides;
+        self.known = Some(known);
         self.engine.mine.names.clone_from(&names);
         if !ask || names.is_empty() || names == self.asked {
             return;
         }
         self.asked.clone_from(&names);
-        let sides = cx.background_spawn(async move {
-            let names: Vec<String> = names.into_iter().collect();
-            let pilots = Api::shared().pilots(&names);
-            let ids: Vec<u64> = pilots.into_values().flatten().map(|p| p.id).collect();
-            let sides = Api::shared().affiliations(&ids).into_values();
-            let side = |a: crate::eve_api::Affiliation| a.alliance.unwrap_or(a.corporation);
-            sides
-                .map(side)
-                .filter(|s| !NPC_CORPORATIONS.contains(s))
-                .collect::<HashSet<u64>>()
-        });
+        let sides = cx.background_spawn(async move { sides_of(names) });
         cx.spawn(async move |this, cx| {
-            let sides = sides.await;
-            let _ = this.update(cx, |s, _| s.engine.mine.sides = sides);
+            let (sides, all) = sides.await;
+            let retry = this.update(cx, |s, _| {
+                if all {
+                    s.engine.mine.sides = sides;
+                } else {
+                    s.engine.mine.sides.extend(sides);
+                }
+                !all
+            });
+            if matches!(retry, Ok(true)) {
+                cx.background_executor().timer(RETRY).await;
+                let _ = this.update(cx, |s, cx| {
+                    s.asked.clear();
+                    s.known = None;
+                    s.find_mine(cx);
+                });
+            }
         })
         .detach();
     }
@@ -218,12 +273,25 @@ impl Alerts {
             popup::send_to_desktop(alert);
         }
         if let Some(sound) = &alert.sound {
-            self.play(sound, cx);
+            // In the log.
+            drop(sound::play(sound, self.shared.config(cx).alerts.volume));
         }
     }
 
-    fn play(&self, sound: &Sound, cx: &App) {
-        sound::play(sound, self.shared.config(cx).alerts.volume);
+    /// Play a sound for the user to hear it, or to know why they can't.
+    fn try_sound(&mut self, sound: &Sound, cx: &mut Context<Self>) {
+        self.trouble = None;
+        let problem = sound::play(sound, self.shared.config(cx).alerts.volume);
+        cx.spawn(async move |this, cx| {
+            if let Ok(problem) = problem.await {
+                let _ = this.update(cx, |s, cx| {
+                    s.trouble = Some(problem);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Do what `rule` does, as if it had happened.
@@ -233,13 +301,18 @@ impl Alerts {
             lines: vec![rule.when.sentence()],
             popup: rule.popup,
             desktop: rule.desktop,
-            sound: rule.sound.clone(),
+            sound: None,
         };
         self.alert(&alert, cx);
+        self.trouble = None;
+        if let Some(sound) = &rule.sound {
+            self.try_sound(sound, cx);
+        }
     }
 
     fn show(&mut self, page: Page, cx: &mut Context<Self>) {
         self.page = page;
+        self.trouble = None;
         cx.notify();
     }
 
@@ -306,14 +379,6 @@ impl Alerts {
             .edit(cx, move |c| draft::switch_group(&mut c.alerts, &group, on));
     }
 
-    fn set_popup(
-        &mut self,
-        set: impl Fn(&mut PopupSettings) + Send + 'static,
-        cx: &mut Context<Self>,
-    ) {
-        self.shared.edit(cx, move |c| set(&mut c.alerts.popup));
-    }
-
     /// One to see where they are.
     fn show_sample(&mut self, cx: &mut Context<Self>) {
         let alert = Alert {
@@ -323,10 +388,14 @@ impl Alerts {
             desktop: false,
             sound: None,
         };
-        self.alert(&alert, cx);
+        self.popups.update(cx, |p, cx| p.show_sample(&alert, cx));
     }
 
-    fn set_volume(&mut self, volume: u8, cx: &mut Context<Self>) {
-        self.shared.edit(cx, move |c| c.alerts.volume = volume);
+    fn set_alerts(
+        &mut self,
+        set: impl Fn(&mut AlertSettings) + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.shared.edit(cx, move |c| set(&mut c.alerts));
     }
 }
