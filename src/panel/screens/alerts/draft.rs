@@ -189,7 +189,8 @@ pub fn keep(settings: &mut AlertSettings, original: Option<&Rule>, rule: &Rule) 
             settings.rules.remove(place);
         }
         Some(place) => settings.rules[place] = rule.clone(),
-        None if twin.is_some() => {}
+        // Who makes it again wants it, also if it was switched off.
+        None if twin.is_some() => switch(settings, rule, rule.enabled),
         None => settings.rules.push(rule.clone()),
     }
     drop_empty_groups(settings);
@@ -312,6 +313,9 @@ mod tests {
         switch(&mut settings, &rule(1), false);
         assert!(!settings.rules[0].enabled && settings.rules[1].enabled);
         // Switched off since it was opened: still the one.
+        switch(&mut settings, &rule(2), false);
+        keep(&mut settings, None, &rule(2));
+        assert!(settings.rules[1].enabled);
         keep(&mut settings, Some(&rule(1)), &rule(5));
         assert_eq!(settings.rules, [rule(5), rule(2)]);
         // Changed into another one.
