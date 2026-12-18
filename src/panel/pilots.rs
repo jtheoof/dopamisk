@@ -12,7 +12,7 @@ use gpui::{Context, RenderImage, Task};
 
 use crate::config::MapSettings;
 use crate::eve_api::Affiliation;
-use crate::map::popup::{Popup, What};
+use crate::intel::popup::{Popup, What};
 use crate::pilots::groups::{Group, GroupId};
 use crate::pilots::lookup::{Learnt, Lookup, Wanted};
 use crate::pilots::pictures::Picture;
@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn wants_only_what_is_shown_and_unknown() {
-        let row = |id| crate::map::popup::Row {
+        let row = |id| crate::intel::popup::Row {
             time: 0,
             what: What::Pilot {
                 id,

@@ -43,6 +43,7 @@ use crate::panel::intel::{AskedFor, News, Told};
 use crate::panel::kit::icons;
 use crate::panel::motion;
 use crate::panel::pilots::Viewer;
+use crate::panel::screens::intel_card::Look;
 use crate::panel::tokens::Tokens;
 use crate::panel_bridge::UiRequest;
 
@@ -622,15 +623,16 @@ impl Map {
         t: &Tokens,
         keys: bool,
         cx: &mut gpui::App,
-        draw: impl FnOnce(&popup::Look, &mut gpui::App) -> R,
+        draw: impl FnOnce(&Look, &mut gpui::App) -> R,
     ) -> R {
         self.shared.pilots.clone().update(cx, |known, cx| {
-            let look = popup::Look {
+            let look = Look {
                 t,
                 now: now(),
                 data: self.data,
                 known,
-                settings: &self.settings,
+                tags: self.settings.tags,
+                pictures: self.settings.pictures,
                 keys,
             };
             draw(&look, cx)
