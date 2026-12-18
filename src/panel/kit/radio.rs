@@ -104,7 +104,9 @@ impl RenderOnce for Radios {
                     .px(size::S4)
                     .when(i == 0 || self.vertical, |r| r.ml(-size::S4))
                     .when(!disabled, |r| {
-                        r.cursor_pointer().hover(|s| s.bg(color(t.hover)))
+                        r.cursor_pointer()
+                            .hover(|s| s.bg(color(t.hover)))
+                            .active(|s| s.bg(color(t.pressed)))
                     })
                     .when(ring, |r| {
                         r.child(frame::focus_ring(Cut::None, color(t.border_primary)))

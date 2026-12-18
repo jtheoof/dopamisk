@@ -4,8 +4,8 @@
 //! the keyboard focus ring every control shares.
 
 use gpui::{
-    canvas, fill, point, Bounds, FocusHandle, Hsla, IntoElement, PathBuilder, Pixels, Styled,
-    Window,
+    canvas, div, fill, point, prelude::*, App, Bounds, FocusHandle, Hsla, IntoElement, MouseButton,
+    PathBuilder, Pixels, RenderOnce, Window,
 };
 
 use crate::panel::theme::size;
@@ -87,24 +87,88 @@ pub fn paint(
 /// is over it. The element needs both a hover style and an id: gpui only
 /// repaints on a hover change for an element that has the two, and
 /// without them the fill changes late, when something else repaints.
+///
+/// `pressed` replaces both from the moment the mouse button goes down on
+/// the control until it's released, wherever that is: the control answers
+/// at once, though it acts on release.
 pub fn backdrop(
     cut: Cut,
     inside: Option<Hsla>,
     hover: Option<Hsla>,
+    pressed: Option<Hsla>,
     border: Hsla,
-) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let hovered = bounds.contains(&window.mouse_position());
-            let inside = if hovered { hover.or(inside) } else { inside };
-            paint(bounds, cut, inside, border, window);
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+) -> Backdrop {
+    Backdrop {
+        cut,
+        inside,
+        hover,
+        pressed,
+        border,
+    }
+}
+
+/// See [`backdrop`].
+#[derive(IntoElement)]
+pub struct Backdrop {
+    cut: Cut,
+    inside: Option<Hsla>,
+    hover: Option<Hsla>,
+    pressed: Option<Hsla>,
+    border: Hsla,
+}
+
+impl RenderOnce for Backdrop {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Backdrop {
+            cut,
+            inside,
+            hover,
+            pressed,
+            border,
+        } = self;
+        // Held down? Kept under the control's id. Not gpui's `active`
+        // style: a focusable part of the control (a dropdown's value)
+        // takes the press before a frame around it hears of it.
+        let held = window.use_keyed_state("held", cx, |_, _| false);
+        let fill = pressed.filter(|_| *held.read(cx));
+        let set = move |on: bool| {
+            let held = held.clone();
+            move |cx: &mut App| {
+                held.update(cx, |held, cx| {
+                    if *held != on {
+                        *held = on;
+                        cx.notify();
+                    }
+                })
+            }
+        };
+        let (down, up, up_out) = (set(true), set(false), set(false));
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .when(pressed.is_some(), |d| {
+                d.capture_any_mouse_down(move |ev, _, cx| {
+                    if ev.button == MouseButton::Left {
+                        down(cx)
+                    }
+                })
+            })
+            .capture_any_mouse_up(move |_, _, cx| up(cx))
+            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| up_out(cx))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let hovered = bounds.contains(&window.mouse_position());
+                        let rest = if hovered { hover.or(inside) } else { inside };
+                        paint(bounds, cut, fill.or(rest), border, window);
+                    },
+                )
+                .size_full(),
+            )
+    }
 }
 
 /// Whether `focus` shows its ring: focused from the keyboard, in the

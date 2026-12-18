@@ -273,6 +273,7 @@ fn title_button(
         .h_full()
         .text_color(color(t.text_secondary))
         .hover(|s| s.bg(color(t.hover)).text_color(color(t.text_strong)))
+        .active(|s| s.bg(color(t.pressed)))
         // Not a drag of the title bar.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .when(ring, |b| {

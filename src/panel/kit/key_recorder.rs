@@ -352,6 +352,7 @@ impl RenderOnce for KeyRecorder {
                 cut,
                 inside.map(color),
                 hover.map(color),
+                (!disabled).then(|| color(t.pressed)),
                 color(border),
             ))
             .when(ring, |d| {

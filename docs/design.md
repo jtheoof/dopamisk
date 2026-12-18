@@ -229,6 +229,7 @@ the shadow optional anyway.
 | Token | Value | Derivation |
 |---|---|---|
 | `hover` | `#2a363b` | primary 16% over the row: nav items, secondary buttons, checkbox and radio rows (box and label), dropdown and input frames, the slider's row |
+| `pressed` | `#3e4e56` | primary 25%: a control held down (button, dropdown, key binding, checkbox and radio rows, title bar buttons), primary button included. Ours, computed: no screenshot shows one |
 | `selected` | `#333f43` | primary 25% (EVE: 14–33% by theme; 17% in Nord): selected nav item |
 | `selected-item` | `#313c41` | primary 12%: highlighted dropdown item |
 | `control-fill` | `#2a3033` | primary 8%: secondary button |
@@ -363,6 +364,9 @@ the value (or the placeholder) in `text-disabled`, no focus.
 `text`, an optional icon left of the label. The bottom-right corner is cut
 like the dropdown. Primary (one per dialog at most): 1 px
 `border-primary` and `primary-fill`, `primary-hover` under the pointer.
+Held down, either is filled with `pressed` from the moment the mouse
+button goes down: it acts on release, but answers at once. So do
+dropdowns, key bindings, checkbox and radio rows.
 Disabled: border and label at `text-disabled`, no fill. Labels say
 what happens ("Log Off Safely"), not "OK". Buttons side by side, 8 px
 apart, cut only their outer corners: the first one's bottom-left, the

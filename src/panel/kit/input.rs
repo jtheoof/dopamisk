@@ -99,6 +99,8 @@ impl RenderOnce for TextInput {
                 Cut::BottomRight,
                 Some(color(t.surface_sunken)),
                 (!disabled).then(|| color(t.hover)),
+                // Pressing it already shows: it takes focus.
+                None,
                 color(border),
             ))
             .child(
