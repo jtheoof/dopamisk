@@ -1,9 +1,10 @@
 //! Slider (docs/design.md, Slider): a 6 px dark track with a 1 px grey
 //! border and no filled part; the handle a 4 × 8 px `primary` tick. No
 //! value shown: put a number input next to it when the value matters.
-//! Arrow keys step it; hover fills its row with `hover`, keyboard focus
-//! draws the ring around it. The value lives in gpui-base's `SliderState`, an entity the
-//! screen's view owns: subscribe to its `SliderEvent`s.
+//! Nothing changes under the pointer, as in the client. Arrow keys step
+//! it; keyboard focus draws the ring around its row. The value lives in
+//! gpui-base's `SliderState`, an entity the screen's view owns: subscribe
+//! to its `SliderEvent`s.
 
 use gpui::{
     div, prelude::*, relative, App, Axis, Entity, IntoElement, RenderOnce, SharedString, Window,
@@ -99,14 +100,11 @@ impl RenderOnce for Slider {
                     ),
             );
         div()
-            // Without an id, gpui doesn't repaint when hover changes.
-            .id(("slider-row", self.state.entity_id()))
             .relative()
             .flex()
             .flex_1()
             .items_center()
             .px(size::S4)
-            .when(!disabled, |d| d.hover(|s| s.bg(color(t.hover))))
             .when(ring, |d| {
                 d.child(frame::focus_ring(Cut::None, color(t.border_primary)))
             })

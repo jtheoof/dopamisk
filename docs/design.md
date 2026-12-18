@@ -230,7 +230,7 @@ the shadow optional anyway.
 
 | Token | Value | Derivation |
 |---|---|---|
-| `hover` | `#2a363b` | primary 16% over the row: nav items, secondary buttons, checkbox and radio rows (box and label), dropdown and input frames, the slider's row |
+| `hover` | `#2a363b` | primary 16% over the row: nav items, secondary buttons, checkbox and radio rows (box and label), dropdown and input frames |
 | `pressed` | `#3e4e56` | primary 25%: a control held down (button, dropdown, key binding, checkbox and radio rows, title bar buttons), primary button included. Ours, computed: no screenshot shows one |
 | `selected` | `#333f43` | primary 25% (EVE: 14–33% by theme; 17% in Nord): selected nav item |
 | `selected-item` | `#313c41` | primary 12%: highlighted dropdown item |
@@ -409,7 +409,8 @@ Hover and disabled as the checkbox's.
 
 **Slider.** A 6 px high track across the control column: 1 px
 `checkbox-border`, near-black fill (`#0e0e0f`), no filled part. The
-handle is a 4 × 8 px `primary` tick. No value shown by default; put a
+handle is a 4 × 8 px `primary` tick. No hover fill: nothing changes
+under the pointer, as in the client. No value shown by default; put a
 number input next to it when the exact value matters (frames per
 second, pixels). Disabled: the handle at primary 45% and the label in
 `text-disabled-label`.
@@ -465,7 +466,8 @@ Whatever the player does shows in the next frame. A window that draws
 late feels sluggish even when nothing is slow.
 
 - **Every input answers at once.** Hover, press, focus and typing each
-  change something on screen straight away. A control that acts on
+  change something on screen straight away (a slider, which follows the
+  pointer once pressed, doesn't react to hover). A control that acts on
   release shows `pressed` from the moment the button goes down. In
   gpui, a hover style only repaints in time on an element with an id.
 - **Act on press when there's nothing to take back**: a sidebar item.
