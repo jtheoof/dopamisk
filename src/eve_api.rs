@@ -344,6 +344,13 @@ impl Api {
         self.json(self.client.get(format!("{ZKILLBOARD}/{path}")))
     }
 
+    /// How long nothing is asked, as the servers said to slow down: what's
+    /// asked meanwhile gets no answer.
+    pub fn quiet_for(&self) -> Option<Duration> {
+        let until = (*self.quiet_until.lock().unwrap())?;
+        until.checked_duration_since(Instant::now())
+    }
+
     pub fn post<T: serde::de::DeserializeOwned>(
         &self,
         path: &str,
