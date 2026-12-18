@@ -890,13 +890,14 @@ impl MapView {
             .on_select(move |i, _, cx| {
                 state.update(cx, |map, cx| map.set_popups_for(which[i], cx));
             });
-        let none = self.state.read(cx).no_alerts(cx).map(|why| {
+        let none = self.state.read(cx).no_alerts(cx).map(|(why, can_help)| {
             row()
-                .flex_none()
                 .child(Note::new(why, Tone::Negative).dense())
-                .child(Link::to("to-alerts", "Open Alerts", |cx| {
-                    show_screen("Alerts", cx)
-                }))
+                .when(can_help, |d| {
+                    d.child(Link::to("to-alerts", "Open Alerts", |cx| {
+                        show_screen("Alerts", cx)
+                    }))
+                })
         });
         row()
             .child(label)
@@ -906,7 +907,8 @@ impl MapView {
                 settings.popups,
                 |s, on| s.popups = on,
             ))
-            .child(popups_for)
+            // Apart from the options that aren't about popups.
+            .child(div().mr(size::S8).child(popups_for))
             .child(
                 self.option("tags", "Tags and Danger", settings.tags, |s, on| {
                     s.tags = on
@@ -1154,7 +1156,10 @@ impl MapView {
                 .child(swatch(color(ink)))
                 .child(said)
                 .children(worst)
-                .children(popup::bell(&map.alerts_of(system), t));
+                .children(
+                    popup::which_alerts(&map.alerts_of(system))
+                        .map(|which| HelpIcon::new("alerted", which).icon(icons::ALERTS)),
+                );
             let (rows, row) = popup::rows(details, system, &look, window, cx);
             (head, rows, row)
         });
@@ -1438,8 +1443,7 @@ impl MapView {
         let nothing = entries.is_empty().then(|| {
             let shared = &self.state.read(cx).shared;
             no_intel(shared, cx).unwrap_or_else(|| {
-                let said =
-                    "Nothing was reported yet. What opens a popup on the map is listed here.";
+                let said = "Nothing was reported yet. What's reported on the map is listed here.";
                 div()
                     .px(size::S12)
                     .pb(size::S4)

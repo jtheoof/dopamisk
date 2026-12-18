@@ -610,15 +610,18 @@ The popup over a system with intel, ours as well:
   to a limit, scrolling between the count above and the facts below.
   They can be reached with Tab. Rows stay put here as well; how many and
   how long ago is always as it is now.
-- **A small bell marks what an alert asks for**, in `text-strong` after
-  the count, with the alert's sentence in its tooltip: in the popup, the
+- **A small bell marks what an alert asks for**, 14 px in `text-strong`
+  after the count and the tag, with the alert's sentence in its tooltip: in the popup, the
   details and the list below. It's there as well when the alert was
   pausing and said nothing. The map shows all intel; alerts decide what
   interrupts.
 - **Which open by themselves** is chosen beside the option that switches
   them on: "All Intel", or "Only My Alerts", where one opens when an
   alert asks for it and fades by when that was. If none can open, the
-  option says why in `negative`, with a link to Alerts.
+  option says why in `negative`, with a link to Alerts. A choice that
+  belongs to a checkbox stands right after it, with 16 px before the
+  next option. The map alone (`dopamisk map` without Dopamisk) has no
+  alerts: the option says that, and there's no Notify Me About This.
 - **Notify Me About This**, on a line of its own below the details'
   other buttons, starts an alert for that system in Alerts. Nothing is
   saved until the player does, and an alert being edited isn't lost.

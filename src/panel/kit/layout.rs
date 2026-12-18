@@ -8,6 +8,7 @@ use gpui::{
     ElementId, IntoElement, ParentElement, Render, RenderOnce, SharedString, Window,
 };
 use gpui_component::Icon;
+use gpui_kit_assets::IconName;
 
 use super::frame::{self, Cut};
 use crate::panel::theme::{color, size, text, tokens};
@@ -211,6 +212,7 @@ impl RenderOnce for GroupHeader {
 pub struct HelpIcon {
     id: ElementId,
     text: SharedString,
+    icon: Option<IconName>,
 }
 
 impl HelpIcon {
@@ -218,7 +220,14 @@ impl HelpIcon {
         HelpIcon {
             id: id.into(),
             text: text.into(),
+            icon: None,
         }
+    }
+
+    /// Another icon than the `?`, that says something by itself.
+    pub fn icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
     }
 }
 
@@ -239,13 +248,13 @@ impl RenderOnce for HelpIcon {
             .relative()
             .flex()
             .items_center()
-            .text_color(color(if ring {
+            .text_color(color(if ring || self.icon.is_some() {
                 t.text_strong
             } else {
                 t.text_secondary
             }))
             .hover(|s| s.text_color(color(t.text_strong)))
-            .child(Icon::new(super::icons::HELP).size(size::ICON))
+            .child(Icon::new(self.icon.unwrap_or(super::icons::HELP)).size(size::ICON))
             .when(ring, |d| {
                 // Focused from the keyboard: the ring, and the
                 // explanation without waiting for a hover.

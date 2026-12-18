@@ -304,7 +304,7 @@ impl Map {
             self.intel = Rc::new(intel::layer(&known, self.data, eve_data::types()));
             self.known = known;
             let intel = &self.intel;
-            (self.closed).retain(|system, time| intel.get(system).is_some_and(|i| i.time == *time));
+            (self.closed).retain(|system, _| intel.contains_key(system));
         }
         self.arrived(cx);
         self.work_out();
@@ -534,19 +534,19 @@ impl Map {
     }
 
     /// Why no popup opens by itself, if none can with "Only My Alerts".
-    fn no_alerts(&self, cx: &gpui::App) -> Option<&'static str> {
+    /// And whether Alerts can help.
+    fn no_alerts(&self, cx: &gpui::App) -> Option<(&'static str, bool)> {
         if !self.settings.popups || self.settings.popups_for != PopupsFor::Alerts {
             return None;
         }
         let alerts = &self.shared.config(cx).alerts;
         let intel = |r: &Rule| matches!(r.when, When::Intel(_)) && r.when.problem().is_none();
-        if !alerts.active().any(intel) {
-            Some("No alert for intel is on, so no popup opens.")
-        } else if self.shared.status.read(cx).one_window {
-            Some("Alerts need Dopamisk running, so no popup opens.")
-        } else {
-            None
+        if self.shared.status.read(cx).one_window {
+            let why = "Alerts need Dopamisk running, so none opens by itself.";
+            return Some((why, false));
         }
+        let why = "No alert for intel is on, so none opens by itself.";
+        (!alerts.active().any(intel)).then_some((why, true))
     }
 
     /// Don't open these by themselves again for the same intel.
