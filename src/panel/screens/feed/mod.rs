@@ -12,7 +12,7 @@
 
 mod model;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -27,7 +27,7 @@ use super::intel_rows::{self, alert, part, pilot, ship_name, ships, system, Rows
 use super::{Screen, Shared};
 use crate::clock::ago;
 use crate::config::{IntelFeed, Near};
-use crate::eve_data;
+use crate::eve_data::{self, universe::Region};
 use crate::intel::positions::now;
 use crate::intel::state::{Found, Known};
 use crate::panel::kit::{
@@ -147,6 +147,9 @@ fn near_choices(options: &IntelFeed) -> Vec<Choice<(Near, u32)>> {
         Choice::new((Near::Everywhere, 0), "All of New Eden"),
         Choice::new((Near::Regions, 0), "My Characters' Regions"),
     ];
+    if cfg!(feature = "map") || options.near == Near::Map {
+        choices.push(Choice::new((Near::Map, 0), "Regions Open on the Map"));
+    }
     let mut jumps = JUMPS.to_vec();
     // Set to another by hand, in the file.
     if options.near == Near::Jumps && !jumps.contains(&options.jumps) {
@@ -194,6 +197,7 @@ pub struct FeedView {
     /// What the rows were made from.
     known: Rc<Known>,
     jumps: Rc<HashMap<usize, u32>>,
+    regions: HashSet<u32>,
     rows: Rows<Row>,
     /// Those in the list, by system.
     by_system: HashMap<usize, Rc<Row>>,
@@ -249,6 +253,7 @@ impl FeedView {
             options: shared.config(cx).intel.feed.clone(),
             known: Rc::default(),
             jumps: Rc::default(),
+            regions: HashSet::new(),
             rows: Rows::new(false, cx),
             by_system: HashMap::new(),
             farther: 0,
@@ -279,6 +284,9 @@ impl FeedView {
             self.show_near(window, cx);
             self.update(cx);
             cx.notify();
+        } else if self.regions != self.regions(cx) {
+            // Opened or closed on the map.
+            self.update(cx);
         } else if self.rows.is_empty() {
             // The intel channels may have been chosen.
             cx.notify();
@@ -300,9 +308,31 @@ impl FeedView {
         }
     }
 
+    /// The regions intel counts in, by ID, if it's by region.
+    fn regions(&self, cx: &App) -> HashSet<u32> {
+        let universe = eve_data::universe();
+        let positions = &self.shared.intel.read(cx).positions;
+        let region = |&(_, system): &(String, usize)| universe.systems[system].region;
+        match self.options.near {
+            Near::Jumps | Near::Everywhere => HashSet::new(),
+            Near::Regions => positions.iter().map(region).collect(),
+            Near::Map => {
+                let config = self.shared.config(cx);
+                // The map follows the main, or the first who's there.
+                let main = config.main_character.as_ref();
+                let main = positions.iter().find(|(name, _)| Some(name) == main);
+                let open = |r: &&Region| config.map.regions.contains(&r.name);
+                (universe.regions.iter().filter(open).map(|r| r.id))
+                    .chain(main.or_else(|| positions.first()).map(region))
+                    .collect()
+            }
+        }
+    }
+
     /// Show what's known now.
     fn update(&mut self, cx: &mut Context<Self>) {
         self.pointer.waiting = None;
+        self.regions = self.regions(cx);
         let intel = self.shared.intel.read(cx);
         (self.known, self.jumps) = (intel.known.clone(), intel.jumps.clone());
         let term = self.search.read(cx).value().trim().to_lowercase();
@@ -310,7 +340,7 @@ impl FeedView {
             options: &self.options,
             term: &term,
             jumps: &self.jumps,
-            positions: &intel.positions,
+            regions: &self.regions,
         };
         let rows: Vec<Rc<Row>> = (model::rows(&self.known, &asked).into_iter())
             .map(|row| match self.by_system.get(&row.system) {
@@ -444,7 +474,9 @@ impl FeedView {
         if self.farther == 0 {
             return intel_rows::instead("No system matches.", None);
         }
-        let why = if self.shared.intel.read(cx).positions.is_empty() {
+        let why = if self.options.near == Near::Map {
+            "Nothing in the regions open on the map."
+        } else if self.shared.intel.read(cx).positions.is_empty() {
             "None of your characters is in the game, so nothing is near them."
         } else {
             "Nothing near your characters."
@@ -605,11 +637,11 @@ mod tests {
     #[test]
     fn jumps_set_by_hand_can_be_chosen() {
         let mut options = IntelFeed::default();
-        assert_eq!(near_choices(&options).len(), 6);
+        let count = near_choices(&options).len();
         options.jumps = 1;
         let choices = near_choices(&options);
-        assert_eq!(choices[6].label.as_ref(), "Within 1 Jump");
-        assert_eq!(choices[6].value, near_choice(&options));
+        assert_eq!(choices[count].label.as_ref(), "Within 1 Jump");
+        assert_eq!(choices[count].value, near_choice(&options));
         options.near = Near::Regions;
         assert_eq!(near_choices(&options)[1].value, near_choice(&options));
     }

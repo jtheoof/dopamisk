@@ -251,9 +251,9 @@ To tell pilots' names from other words, Dopamisk asks ESI, EVE's public API, abo
 
 #### Intel Feed
 
-**Intel Feed**, below it, shows what's known right now, a row per system: how long ago, how many jumps from your nearest character, who and what is there, and the last kills, each leading to its page on zKillboard. A system reported clear says so, and of what. A big fight shows a few pilots and ships and counts the rest.
+**Intel Feed**, below it, shows what's known right now, a row per system: how long ago, how many jumps from your nearest character, who and what is there, and the last kills, each leading to its page on zKillboard. A system reported clear says so, and of what. A big fight shows a few pilots and ships and counts the rest. In builds with the map, a click on a system shows it there, here and in Intel Reports.
 
-Kills come from all of New Eden, so to begin with only systems within 9 jumps of any of your characters are shown. The list at the top changes that to 7, 5 or 3 jumps, your characters' regions, or everywhere; another number of jumps goes in `config.toml` (`jumps` under `[intel.feed]`). The options choose between pilots and ships, kills and other intel, between known space, wormholes and abyssal space (off to begin with), and put the nearest system first instead of the last reported. Rows wait a moment while the pointer moves over them, so they don't move as you click.
+Kills come from all of New Eden, so to begin with only systems within 9 jumps of any of your characters are shown. The list at the top changes that to 7, 5 or 3 jumps, your characters' regions, the regions open on the map, or everywhere; another number of jumps goes in `config.toml` (`jumps` under `[intel.feed]`). The options choose between pilots and ships, kills and other intel, between known space, wormholes and abyssal space (off to begin with), and put the nearest system first instead of the last reported. Rows wait a moment while the pointer moves over them, so they don't move as you click.
 
 #### Map
 

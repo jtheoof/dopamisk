@@ -80,16 +80,14 @@ pub struct Asked<'a> {
     /// Lowercase.
     pub term: &'a str,
     pub jumps: &'a HashMap<usize, u32>,
-    pub positions: &'a [(String, usize)],
+    /// The regions that count, by ID, where it's regions that do.
+    pub regions: &'a HashSet<u32>,
 }
 
 /// The rows to show, in order.
 pub fn rows(known: &Known, asked: &Asked) -> Vec<Row> {
-    let systems = &eve_data::universe().systems;
-    let regions = asked.positions.iter().map(|&(_, s)| systems[s].region);
-    let regions: HashSet<u32> = regions.collect();
     let mut rows: Vec<Row> = (known.iter())
-        .filter(|(&system, _)| is_near(system, asked, &regions) && in_space(system, asked.options))
+        .filter(|(&system, _)| is_near(system, asked) && in_space(system, asked.options))
         .filter_map(|(&system, known)| {
             let shown: Vec<&Dated> = (known.iter())
                 .filter(|d| is_shown(&d.found, asked.options))
@@ -115,10 +113,13 @@ pub fn rows(known: &Known, asked: &Asked) -> Vec<Row> {
     rows
 }
 
-fn is_near(system: usize, asked: &Asked, regions: &HashSet<u32>) -> bool {
+fn is_near(system: usize, asked: &Asked) -> bool {
     match asked.options.near {
         Near::Everywhere => true,
-        Near::Regions => regions.contains(&eve_data::universe().systems[system].region),
+        Near::Regions | Near::Map => {
+            let region = eve_data::universe().systems[system].region;
+            asked.regions.contains(&region)
+        }
         Near::Jumps => (asked.jumps.get(&system)).is_some_and(|&n| n <= asked.options.jumps),
     }
 }
@@ -318,12 +319,12 @@ mod tests {
 
     fn names(known: &Known, options: &IntelFeed, term: &str) -> Vec<String> {
         let universe = eve_data::universe();
-        let positions = [("Main".to_string(), system("Jita"))];
+        let regions = HashSet::from([universe.systems[system("Jita")].region]);
         let asked = Asked {
             options,
             term,
             jumps: &universe.jumps([system("Jita")], u32::MAX),
-            positions: &positions,
+            regions: &regions,
         };
         let rows = rows(known, &asked);
         (rows.iter())
