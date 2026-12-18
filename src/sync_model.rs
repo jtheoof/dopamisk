@@ -51,7 +51,9 @@ pub enum SyncMsg {
     Preview,
     Apply,
     Undo,
-    ClientsPoll,
+    /// The number of EVE clients running, counted every second by the
+    /// panel, off its UI thread: it scans every process.
+    Clients(usize),
     StopClients,
     /// The tray's Stop EVE clients was used.
     ClientsStopping,
@@ -701,8 +703,8 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
                 Done(DoneKind::Undone(sync::undo(&applied, &store)))
             })))
         }
-        SyncMsg::ClientsPoll => {
-            s.poll_clients();
+        SyncMsg::Clients(clients) => {
+            s.clients = clients;
             step_detect(s);
             step_after_stop(config, s)
         }

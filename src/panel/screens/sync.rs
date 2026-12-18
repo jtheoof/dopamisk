@@ -23,6 +23,7 @@ use gpui_kit_assets::IconName;
 
 use super::{Screen, Shared};
 use crate::config::Config;
+use crate::eve_match::running_client_pids;
 use crate::eve_settings::backup::{self, MAX_KEEP};
 use crate::eve_settings::graphics::Line;
 use crate::eve_settings::sync::{Base, Plan, Scan, What};
@@ -94,7 +95,7 @@ impl Screen for Sync {
 impl Sync {
     pub fn dispatch(&mut self, msg: SyncMsg, cx: &mut Context<Self>) {
         // Someone may have saved the accounts since: edit those.
-        if !matches!(msg, SyncMsg::ClientsPoll) {
+        if !matches!(msg, SyncMsg::Clients(_)) {
             if let Ok(accounts) = self.shared.accounts(cx) {
                 self.tab.accounts = accounts;
             }
@@ -133,7 +134,8 @@ impl Sync {
     }
 
     /// Count the clients every second while the screen is seen or Detect
-    /// or sync after stop waits on them.
+    /// or sync after stop waits on them. Off the UI thread: counting
+    /// scans every process.
     fn poll(&mut self, cx: &mut Context<Self>) {
         if self.polling || !(self.visible || self.tab.watching()) {
             return;
@@ -141,12 +143,18 @@ impl Sync {
         self.polling = true;
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(POLL).await;
+            let count = cx.background_spawn(async { running_client_pids().len() });
+            let clients = count.await;
             let go_on = this.update(cx, |s, cx| {
                 if !(s.visible || s.tab.watching()) {
                     s.polling = false;
                     return false;
                 }
-                s.dispatch(SyncMsg::ClientsPoll, cx);
+                // Nothing to do, or to redraw, while the count stays the
+                // same, unless something waits for a moment to pass.
+                if clients != s.tab.clients || s.tab.watching() {
+                    s.dispatch(SyncMsg::Clients(clients), cx);
+                }
                 true
             });
             if !matches!(go_on, Ok(true)) {

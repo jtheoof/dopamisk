@@ -949,7 +949,8 @@ fn subscription(panel: &Panel) -> Subscription<Message> {
     if panel.active_tab == Tab::Sync || panel.sync.watching() {
         subs.push(
             iced::time::every(Duration::from_secs(1))
-                .map(|_| Message::Sync(sync_tab::SyncMsg::ClientsPoll)),
+                .map(|_| crate::eve_match::running_client_pids().len())
+                .map(|clients| Message::Sync(sync_tab::SyncMsg::Clients(clients))),
         );
     }
     // The Threats tab's per-client status changes on its own.
