@@ -91,7 +91,10 @@ impl Panel {
                         feature.screen.shown(true, cx);
                         cx.notify();
                     }
-                    Err(e) => eprintln!("Panel: couldn't open {title}: {e}"),
+                    Err(e) => {
+                        eprintln!("Panel: couldn't open {title}: {e}");
+                        panel.feature_failed(cx);
+                    }
                 }
             });
         })
