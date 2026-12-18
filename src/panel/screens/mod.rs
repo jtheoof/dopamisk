@@ -9,6 +9,7 @@ mod feed;
 mod hotkeys;
 mod intel;
 mod intel_rows;
+mod logins;
 mod map;
 mod reports;
 mod scanner;
@@ -21,6 +22,7 @@ use gpui::{prelude::*, AnyView, App, Context, Entity, Render, Window};
 use gpui_kit_assets::IconName;
 
 use super::intel::Intel;
+use super::logins::Logins;
 use super::store::Store;
 use crate::config::{Config, LiveSettings};
 use crate::eve_settings::accounts::Accounts;
@@ -102,6 +104,8 @@ pub struct Shared {
     pub status: Entity<Status>,
     /// What the intel channels say, and where the characters are.
     pub intel: Entity<Intel>,
+    /// Who is logged in with EVE.
+    pub logins: Entity<Logins>,
 }
 
 impl Shared {

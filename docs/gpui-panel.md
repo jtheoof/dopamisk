@@ -19,6 +19,7 @@ src/panel/
   chrome.rs     title bar (our own decorations), sidebar and action bar
   windows.rs    the features' windows, and bringing a window to the front
   dock.rs       the sidebar as a bar along a screen's edge
+  logins.rs     who is logged in with EVE, for the screens
   layer.rs      small windows over the game (layer-shell), and the screens
   store.rs      config.toml and eve_accounts.toml, shared by every screen
   theme.rs      tokens for a window, type scale, spacing, the Kit's theme
@@ -32,6 +33,7 @@ src/panel/
   screens/
     mod.rs      the Screen trait, Shared, and the list of screens
     display.rs  characters.rs  hotkeys.rs  sync.rs  threats.rs
+    logins.rs   the "EVE Logins" section of the Characters screen
 ```
 
 ## Writing a screen

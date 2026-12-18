@@ -15,8 +15,6 @@ mod daemon;
 mod eve_api;
 mod eve_data;
 mod eve_fonts;
-// Nothing logs in yet.
-#[allow(dead_code)]
 mod eve_login;
 mod eve_settings;
 mod intel;
