@@ -12,5 +12,6 @@
 // Until the window uses all of it.
 #![allow(dead_code)]
 
+pub mod engine;
 pub mod game_log;
 pub mod rules;
