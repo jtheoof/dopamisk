@@ -34,6 +34,8 @@ mod preview_positions;
 mod sync_model;
 mod theme;
 mod tray;
+#[cfg(feature = "map")]
+mod ui_font;
 mod window_manager;
 
 mod version_check;
