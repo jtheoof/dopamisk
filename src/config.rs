@@ -302,6 +302,9 @@ pub struct Config {
     /// How the map was left.
     #[serde(default)]
     pub map: MapSettings,
+    /// The Intel Scanner: when it opens, whom it leaves out, its table.
+    #[serde(default)]
+    pub scanner: ScannerSettings,
     /// The size each feature's window was left at, by its title.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub windows: BTreeMap<String, (u32, u32)>,
@@ -446,6 +449,42 @@ impl Default for IntelFeed {
 impl IntelFeed {
     fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+}
+
+/// `[scanner]` table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScannerSettings {
+    /// Scan a list of pilots as soon as it's copied in the game.
+    pub watch_pilots: bool,
+    /// The same of a d-scan.
+    pub watch_dscans: bool,
+    /// Leave out the characters Dopamisk knows as yours.
+    pub leave_out_own: bool,
+    /// Pilots, corporations and alliances left out, by name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
+    /// The pilots' table's columns, left to right; empty for the usual
+    /// ones. Names in `scanner::pilots::Column::key`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<String>,
+    /// The column the pilots are sorted by.
+    pub sort: String,
+    pub largest_first: bool,
+}
+
+impl Default for ScannerSettings {
+    fn default() -> Self {
+        ScannerSettings {
+            watch_pilots: true,
+            watch_dscans: true,
+            leave_out_own: true,
+            left_out: Vec::new(),
+            columns: Vec::new(),
+            sort: "danger".into(),
+            largest_first: true,
+        }
     }
 }
 
@@ -893,6 +932,7 @@ impl Config {
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
             map: MapSettings::default(),
+            scanner: ScannerSettings::default(),
             windows: BTreeMap::new(),
         }
     }
@@ -963,6 +1003,25 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scanner_settings_are_kept() {
+        let mut c = Config::build_default(1920, 1080);
+        c.scanner.left_out = vec!["Ana Prime".into()];
+        c.scanner.columns = vec!["pilot".into(), "kills".into()];
+        c.scanner.watch_pilots = false;
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert_eq!(Config::parse(&text).unwrap().scanner, c.scanner);
+        // A file from before, or with only some of it.
+        let mut file: toml::Table = toml::from_str(&text).unwrap();
+        file.remove("scanner");
+        let before = file.to_string();
+        let old = Config::parse(&before).unwrap();
+        assert_eq!(old.scanner, ScannerSettings::default());
+        let some = Config::parse(&format!("{before}\n[scanner]\nsort = \"kills\"\n")).unwrap();
+        assert_eq!(some.scanner.sort, "kills");
+        assert!(some.scanner.watch_dscans);
+    }
 
     #[test]
     fn intel_channels_are_kept() {
@@ -1039,6 +1098,7 @@ mod tests {
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
             map: MapSettings::default(),
+            scanner: ScannerSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 1000,
             eve_height: 1080,
@@ -1101,6 +1161,7 @@ mod tests {
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
             map: MapSettings::default(),
+            scanner: ScannerSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 1000,
             eve_height: 1080,
@@ -1162,6 +1223,7 @@ mod tests {
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
             map: MapSettings::default(),
+            scanner: ScannerSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 4147,
             eve_height: 2160,
