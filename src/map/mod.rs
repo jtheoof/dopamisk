@@ -4,10 +4,17 @@
 
 #[allow(dead_code)] // until the map is a window of the panel
 pub mod chart;
+#[allow(dead_code)] // until the map is a window of the panel
 pub mod colors;
+#[allow(dead_code)] // until the map is a window of the panel
+pub mod intel;
+#[allow(dead_code)] // until the map is a window of the panel
+pub mod jump_range;
 pub mod region;
 #[allow(dead_code)] // until the map is a window of the panel
 pub mod search;
+#[allow(dead_code)] // until the map is a window of the panel
+pub mod status;
 mod view;
 
 use crate::config::Config;
