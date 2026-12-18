@@ -323,9 +323,9 @@ fn marked(mark: Hsla, icon: IconName, color: Hsla, words: AnyElement) -> Div {
 
 /// "N2IS-B 3 j", and its region with `region`: a system, with what's
 /// said around its name. A click shows it on the map, if it's on it and
-/// this build has one: with an `id`, its own in its row.
+/// this build has one. `id` is its own in its row.
 pub fn system(
-    id: Option<usize>,
+    id: usize,
     system: usize,
     (before, after): (&str, &str),
     region: bool,
@@ -337,8 +337,7 @@ pub fn system(
     let system = &universe.systems[system];
     let region = universe.region(system.region).filter(|_| region);
     let name = format!("{before}{}{after}", system.name);
-    let on_map = cfg!(feature = "map") && system.map.is_some();
-    let name = if let Some(id) = id.filter(|_| on_map) {
+    let name = if cfg!(feature = "map") && system.map.is_some() {
         let eve_id = system.id;
         let show = move |_: &mut App| {
             panel_bridge::request(UiRequest::ShowOnMap(Some(eve_id)));
