@@ -1,0 +1,504 @@
+//! The map: all of New Eden, a region to a tab, or the systems near one,
+//! with the characters, the intel, and systems coloured by what's asked
+//! of them. What it works out is in `crate::map`; here are its state
+//! (this file), its window (`view`) and the drawing (`canvas`).
+//!
+//! It follows the main character, the configured one or the first that's
+//! logged in: the region's tab goes where they go, until another region
+//! is opened by hand. Other windows show a system on it with
+//! `panel_bridge::request(UiRequest::ShowOnMap(Some(id)))`.
+
+mod canvas;
+mod view;
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::{prelude::*, Context, Entity, Task, Window};
+use gpui_kit_assets::IconName;
+
+use super::{Screen, Shared};
+use crate::config::MapSettings;
+use crate::eve_api::Api;
+use crate::eve_data::{self, universe::Universe};
+use crate::intel::state::Known;
+use crate::map::chart::{Camera, Chart, Kind};
+use crate::map::colors::{Inputs, Mode, Painted};
+use crate::map::intel::{self, Layer};
+use crate::map::jump_range::{self, Ship};
+use crate::map::status::{Status, Timer};
+use crate::panel::kit::icons;
+use crate::panel_bridge::UiRequest;
+
+/// How often the ages of the intel move on, and EVE may be asked again.
+const TICK: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    NewEden,
+    Nearby,
+    /// By its ID.
+    Region(u32),
+}
+
+/// Where the map looks, kept while its window is closed. The canvas
+/// writes what it measured.
+#[derive(Default)]
+pub struct Lens {
+    /// Where a chart was moved to; one that wasn't fits the window.
+    cameras: HashMap<Kind, Camera>,
+    /// A system to bring to the middle when next drawn.
+    look: Option<usize>,
+    origin: (f32, f32),
+    size: (f32, f32),
+    /// Where the names that open a region are in the window.
+    regions: Vec<(u32, canvas::Area)>,
+}
+
+impl Lens {
+    fn camera(&self, chart: &Chart) -> Camera {
+        let fit = || Camera::fit(chart, self.size.0, self.size.1);
+        self.cameras.get(&chart.kind).copied().unwrap_or_else(fit)
+    }
+}
+
+/// Where jumps are shown from, and how far each system in range is.
+type Reach = Option<(usize, HashMap<usize, f32>)>;
+
+pub struct Map {
+    shared: Shared,
+    data: &'static Universe,
+    settings: MapSettings,
+    mode: Mode,
+    ship: Ship,
+    tab: Tab,
+    /// The tabs after New Eden and Nearby.
+    regions: Vec<u32>,
+    /// The region's tab that following opened: it goes when they leave.
+    followed: Option<u32>,
+    follow: bool,
+    /// The system Nearby is about, and the one jumps start from: where
+    /// the main is unless one was typed.
+    around: Option<usize>,
+    from: Option<usize>,
+    picked: Option<usize>,
+    /// Where the main was when last looked at.
+    home: Option<usize>,
+    chart: Rc<Chart>,
+    /// Kept: it takes longest to make.
+    new_eden: Rc<Chart>,
+    reach: Rc<Reach>,
+    painted: Rc<Painted>,
+    known: Rc<Known>,
+    intel: Rc<Layer>,
+    status: Rc<Status>,
+    timer: Timer,
+    lens: Rc<RefCell<Lens>>,
+    /// While the window is open.
+    ticking: Option<Task<()>>,
+    _subs: Vec<gpui::Subscription>,
+}
+
+impl Screen for Map {
+    const TITLE: &'static str = "Map";
+    const ICON: IconName = icons::MAP;
+    const DEFAULT_SIZE: (u32, u32) = (1280, 900);
+    type View = view::MapView;
+
+    fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
+        let data = eve_data::universe();
+        let settings = shared.config(cx).map.clone();
+        let id = |name: &String| data.regions.iter().find(|r| r.name == *name).map(|r| r.id);
+        let new_eden = Rc::new(Chart::new(data, Kind::NewEden));
+        let subs = vec![
+            cx.observe(&shared.intel, |map, _, cx| map.heard(cx)),
+            cx.observe(&shared.store, |map, _, cx| map.configured(cx)),
+        ];
+        let mut map = Map {
+            shared: shared.clone(),
+            data,
+            mode: Mode::from_key(&settings.colors).unwrap_or(Mode::Security),
+            ship: Ship::from_key(&settings.ship).unwrap_or(Ship::Capital),
+            tab: Tab::NewEden,
+            regions: settings.regions.iter().filter_map(id).collect(),
+            settings,
+            followed: None,
+            follow: true,
+            around: None,
+            from: None,
+            picked: None,
+            home: None,
+            chart: new_eden.clone(),
+            new_eden,
+            reach: Rc::default(),
+            painted: Rc::new(Painted {
+                systems: Vec::new(),
+                legend: Vec::new(),
+            }),
+            known: Rc::default(),
+            intel: Rc::default(),
+            status: Rc::default(),
+            timer: Timer::default(),
+            lens: Rc::default(),
+            ticking: None,
+            _subs: subs,
+        };
+        map.work_out();
+        map
+    }
+
+    fn view(
+        state: Entity<Self>,
+        shared: &Shared,
+        window: &mut Window,
+        cx: &mut Context<view::MapView>,
+    ) -> view::MapView {
+        view::MapView::new(state, shared, window, cx)
+    }
+
+    fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.ticking = visible.then(|| {
+            cx.spawn(async move |this, cx| loop {
+                cx.background_executor().timer(TICK).await;
+                let there = this.update(cx, |map, cx| {
+                    map.ask_status(cx);
+                    if !map.intel.is_empty() {
+                        cx.notify();
+                    }
+                });
+                if there.is_err() {
+                    break;
+                }
+            })
+        });
+        if visible {
+            self.ask_status(cx);
+        }
+    }
+
+    fn request(&mut self, request: &UiRequest, cx: &mut Context<Self>) {
+        let UiRequest::ShowOnMap(at) = request else {
+            return;
+        };
+        if at.is_some() && self.home.is_none() {
+            // `dopamisk map NAME`: where the main is comes out later, and
+            // mustn't take its place.
+            self.follow = false;
+        }
+        match at {
+            None => self.set_follow(true, cx),
+            Some(id) if self.data.region(*id).is_some() => self.open(Tab::Region(*id), cx),
+            Some(id) => {
+                if let Some(system) = self.data.systems.iter().position(|s| s.id == *id) {
+                    self.show(system, cx);
+                }
+            }
+        }
+    }
+
+    fn opens_for(request: &UiRequest) -> bool {
+        matches!(request, UiRequest::ShowOnMap(_))
+    }
+}
+
+impl Map {
+    /// The character followed, and the system they're in.
+    fn main(&self, cx: &gpui::App) -> Option<(String, usize)> {
+        let positions = &self.shared.intel.read(cx).positions;
+        let main = self.shared.config(cx).main_character.as_ref();
+        (positions.iter().find(|(name, _)| Some(name) == main))
+            .or_else(|| positions.first())
+            .cloned()
+    }
+
+    fn region_of(&self, system: usize) -> u32 {
+        self.data.systems[system].region
+    }
+
+    fn is_on_map(&self, system: usize) -> bool {
+        self.data.systems[system].map.is_some()
+    }
+
+    fn tabs(&self) -> Vec<Tab> {
+        let regions = self.regions.iter().copied().map(Tab::Region);
+        [Tab::NewEden, Tab::Nearby]
+            .into_iter()
+            .chain(regions)
+            .collect()
+    }
+
+    /// Something was heard, or a character moved.
+    fn heard(&mut self, cx: &mut Context<Self>) {
+        let known = self.shared.intel.read(cx).known.clone();
+        if !Rc::ptr_eq(&known, &self.known) {
+            self.intel = Rc::new(intel::layer(&known, self.data, eve_data::types()));
+            self.known = known;
+        }
+        self.arrived(cx);
+        self.work_out();
+        cx.notify();
+    }
+
+    /// Follow the main if they're somewhere else now.
+    fn arrived(&mut self, cx: &mut Context<Self>) {
+        let home = self.main(cx).map(|(_, system)| system);
+        if home == self.home {
+            return;
+        }
+        let first = self.home.is_none();
+        self.home = home;
+        if self.follow {
+            self.go_home(first);
+        }
+    }
+
+    /// Show where the main is, on the tab that's open; on their region's
+    /// with `region`.
+    fn go_home(&mut self, region: bool) {
+        let Some(home) = self.home.filter(|&h| self.is_on_map(h)) else {
+            return;
+        };
+        match self.tab {
+            Tab::Nearby if !region => {}
+            Tab::NewEden if !region => self.lens.borrow_mut().look = Some(home),
+            _ => {
+                let region = self.region_of(home);
+                if self.tab == Tab::Region(region) {
+                    return;
+                }
+                let last = self.followed.take();
+                if !self.regions.contains(&region) {
+                    match self.regions.iter().position(|&r| Some(r) == last) {
+                        Some(at) => self.regions[at] = region,
+                        None => self.regions.push(region),
+                    }
+                    self.followed = Some(region);
+                }
+                self.tab = Tab::Region(region);
+            }
+        }
+    }
+
+    fn set_follow(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.follow = on;
+        if on {
+            self.home = self.main(cx).map(|(_, system)| system);
+            self.go_home(true);
+        }
+        self.changed(cx);
+    }
+
+    /// Show a tab, opening a region's. Another region than the main's
+    /// stops following.
+    fn open(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if let Tab::Region(region) = tab {
+            if !self.regions.contains(&region) {
+                self.regions.push(region);
+            }
+            if self.home.map(|h| self.region_of(h)) != Some(region) {
+                self.follow = false;
+                // Theirs now, not the one following would replace.
+                if self.followed == Some(region) {
+                    self.followed = None;
+                }
+            }
+        }
+        self.tab = tab;
+        self.save_regions(cx);
+        self.changed(cx);
+    }
+
+    fn close(&mut self, region: u32, cx: &mut Context<Self>) {
+        let Some(at) = self.regions.iter().position(|&r| r == region) else {
+            return;
+        };
+        self.regions.remove(at);
+        self.followed = self.followed.filter(|&r| r != region);
+        if self.tab == Tab::Region(region) {
+            // Its neighbour; New Eden when there's none.
+            let next = self.regions.get(at).or(self.regions.last());
+            self.tab = next.map_or(Tab::NewEden, |&r| Tab::Region(r));
+            self.follow = false;
+        }
+        self.lens.borrow_mut().cameras.remove(&Kind::Region(region));
+        self.save_regions(cx);
+        self.changed(cx);
+    }
+
+    /// The regions opened by hand are there next time.
+    fn save_regions(&mut self, cx: &mut Context<Self>) {
+        let kept = self.regions.iter().filter(|&&r| Some(r) != self.followed);
+        let names: Vec<String> = kept
+            .filter_map(|&r| Some(self.data.region(r)?.name.clone()))
+            .collect();
+        if names != self.settings.regions {
+            self.settings.regions = names.clone();
+            self.shared.edit(cx, move |c| c.map.regions = names.clone());
+        }
+    }
+
+    /// Bring a system to the middle and pick it: on the chart that's open
+    /// if it's there, else on its region's if that's open, else on New
+    /// Eden.
+    fn show(&mut self, system: usize, cx: &mut Context<Self>) {
+        if !self.is_on_map(system) {
+            return;
+        }
+        if self.chart.node(system).is_none() {
+            let region = self.region_of(system);
+            self.tab = if self.regions.contains(&region) {
+                Tab::Region(region)
+            } else {
+                Tab::NewEden
+            };
+            self.follow = false;
+        }
+        self.picked = Some(system);
+        self.lens.borrow_mut().look = Some(system);
+        self.changed(cx);
+    }
+
+    fn pick(&mut self, system: Option<usize>, cx: &mut Context<Self>) {
+        if self.picked != system {
+            self.picked = system;
+            cx.notify();
+        }
+    }
+
+    fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        self.mode = mode;
+        self.settings.colors = mode.key().into();
+        self.shared
+            .edit(cx, move |c| c.map.colors = mode.key().into());
+        self.changed(cx);
+    }
+
+    fn set_ship(&mut self, ship: Ship, cx: &mut Context<Self>) {
+        self.ship = ship;
+        self.settings.ship = ship.key().into();
+        self.shared
+            .edit(cx, move |c| c.map.ship = ship.key().into());
+        self.changed(cx);
+    }
+
+    fn set_calibration(&mut self, level: u8, cx: &mut Context<Self>) {
+        self.settings.jump_calibration = level;
+        self.shared
+            .edit(cx, move |c| c.map.jump_calibration = level);
+        self.changed(cx);
+    }
+
+    fn set_nearby_jumps(&mut self, jumps: u32, cx: &mut Context<Self>) {
+        self.settings.nearby_jumps = jumps;
+        self.shared.edit(cx, move |c| c.map.nearby_jumps = jumps);
+        self.changed(cx);
+    }
+
+    /// Show the systems around one; None for around the main.
+    fn set_around(&mut self, system: Option<usize>, cx: &mut Context<Self>) {
+        self.around = system;
+        self.changed(cx);
+    }
+
+    /// Show how far one can jump from a system; None for from the main's.
+    fn set_from(&mut self, system: Option<usize>, cx: &mut Context<Self>) {
+        self.from = system;
+        self.changed(cx);
+    }
+
+    /// config.toml changed, maybe by hand; or the main is another one.
+    fn configured(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.shared.config(cx).map.clone();
+        if wanted != self.settings {
+            self.mode = Mode::from_key(&wanted.colors).unwrap_or(Mode::Security);
+            self.ship = Ship::from_key(&wanted.ship).unwrap_or(Ship::Capital);
+            // Open tabs stay as they are: they're this window's.
+            self.settings = wanted;
+            self.changed(cx);
+        }
+        let home = self.home;
+        self.arrived(cx);
+        if home != self.home {
+            self.changed(cx);
+        }
+    }
+
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.work_out();
+        cx.notify();
+    }
+
+    /// Where Nearby is about, if anywhere.
+    fn centre(&self) -> Option<usize> {
+        self.around.or(self.home).filter(|&s| self.is_on_map(s))
+    }
+
+    /// Make the chart and the colours for what's chosen. Both take well
+    /// under a frame.
+    fn work_out(&mut self) {
+        let jumps = self.settings.nearby_jumps.clamp(1, MOST_JUMPS);
+        let kind = match (self.tab, self.centre()) {
+            (Tab::Region(region), _) => Kind::Region(region),
+            (Tab::Nearby, Some(centre)) => Kind::Nearby { centre, jumps },
+            _ => Kind::NewEden,
+        };
+        if kind != self.chart.kind {
+            if let Kind::Nearby { .. } = self.chart.kind {
+                self.lens.borrow_mut().cameras.remove(&self.chart.kind);
+            }
+            self.chart = match kind {
+                Kind::NewEden => self.new_eden.clone(),
+                _ => Rc::new(Chart::new(self.data, kind)),
+            };
+        }
+        let from = self.from.or(self.home).filter(|&s| self.is_on_map(s));
+        self.reach = Rc::new(from.filter(|_| self.mode == Mode::JumpRange).map(|from| {
+            let range = self.ship.range(self.settings.jump_calibration);
+            (from, jump_range::reach(self.data, from, range))
+        }));
+        let shown: Vec<usize> = self.chart.nodes.iter().map(|n| n.system).collect();
+        self.painted = Rc::new(Painted::new(self.mode, &self.inputs(), &shown));
+    }
+
+    fn inputs(&self) -> Inputs<'_> {
+        Inputs {
+            data: self.data,
+            status: &self.status,
+            intel: &self.intel,
+            reach: self
+                .reach
+                .as_ref()
+                .as_ref()
+                .map(|(from, reach)| (*from, reach)),
+        }
+    }
+
+    /// Ask EVE what happened in the last hour, if it's time to.
+    fn ask_status(&mut self, cx: &mut Context<Self>) {
+        if !self.timer.start(Instant::now()) {
+            return;
+        }
+        let (data, last) = (self.data, (*self.status).clone());
+        let asked = cx.background_spawn(async move { Status::ask(Api::shared(), data, last) });
+        cx.spawn(async move |this, cx| {
+            let status = asked.await;
+            let _ = this.update(cx, |map, cx| {
+                map.timer.done(status.is_complete());
+                map.status = Rc::new(status);
+                map.changed(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Whether what's coloured by isn't known yet.
+    fn is_waiting(&self) -> bool {
+        self.mode.needs_status() && self.painted.legend.is_empty()
+    }
+}
+
+/// The most jumps around a system: a row past it would be too long to
+/// read.
+const MOST_JUMPS: u32 = 10;

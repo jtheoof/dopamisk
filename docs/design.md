@@ -478,12 +478,16 @@ them as they are, and what a job replaces stays until it's done.
 
 ## Map
 
-Black background. Systems are grey discs (`#878787`) with a dark ring.
-Gates are grey lines (`#767674`), with dashes for jumps out of the
-region. System names are small `text`, followed by the security
-status in its security colour. Colour on a system means data (jumps,
-kills, our characters), never decoration. Our own choice, not taken
-from EVE: our characters' systems are marked in the theme accent.
+Black background. Systems are discs, gates are grey lines (`#767674`),
+with dashes for jumps out of the constellation or the region. System
+names are small `text`, followed by the security status in its security
+colour; a name that has no room isn't shown until there is some. Colour
+on a system means data (security, jumps, kills, our characters), never
+decoration, and a legend says what; a system with nothing to say is a
+quiet grey (`#878787`). Our own choices, not taken from EVE: our
+characters' systems have a ring in the theme accent, and those with
+intel a glow in red, orange or brown by its age, green once reported
+clear.
 
 ## Responsiveness
 

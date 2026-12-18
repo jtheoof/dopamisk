@@ -249,6 +249,16 @@ To tell pilots' names from other words, Dopamisk asks ESI, EVE's public API, abo
 
 **Intel Reports**, at the bottom of the sidebar, opens in a window of its own: the last hour of the intel channels, with the systems, pilots, ships, camps and kills standing out, and how many jumps each system is from your nearest character. Search finds what was meant as well as what was written ("sabre" also finds it in Chinese), and the options show the reporter, the channel or the region, put the newest last, or make the rows compact. The times are EVE's.
 
+#### Map
+
+Builds with the `map` feature have a **Map** below Intel Reports, also in the tray menu and as `dopamisk map [NAME]`, which takes a region or a system. Without a running Dopamisk, that command opens the map alone.
+
+- **New Eden** is all of it: drag to move, turn the wheel to zoom, and names and details come out as there's room. Click a region's name to open it in a tab of its own. **Nearby** has the systems around your main, or around any other, a row per jump.
+- It follows your main from region to region until you open another one; **Follow My Main** brings it back.
+- A system with intel glows by how recent it is, with how many hostiles were reported. New intel shows its details for a minute; after that they're shown when you point at the system.
+- **Colors** shows security status, hostiles, the last hour's jumps, ship and pod kills or NPC kills, sovereignty, or how far a ship with a jump drive reaches. The jumps, kills and sovereignty come from ESI, asked once an hour while the window is open.
+- Keys: arrows move, `+` and `-` zoom, `0` shows everything, `F` follows, `Ctrl+F` searches, `Esc` closes a system's details.
+
 ## Configuration
 
 Config file: `~/.config/dopamisk/config.toml`
@@ -319,7 +329,7 @@ sudo dnf install wmctrl
 
 For **mouse button support**, add yourself to the `input` group (see Mouse Bindings section).
 
-Dopamisk needs **libxkbcommon** (with its X11 part) to start, whichever command you run. X11 and Wayland desktops already have it. The config panel and the region map draw with Vulkan, or OpenGL where Vulkan is missing.
+Dopamisk needs **libxkbcommon** (with its X11 part) to start, whichever command you run. X11 and Wayland desktops already have it. The config panel and the map draw with Vulkan, or OpenGL where Vulkan is missing.
 
 ## Wayland Support & Known Limitations
 
@@ -339,7 +349,7 @@ Dopamisk needs **libxkbcommon** (with its X11 part) to start, whichever command 
 # Install Rust (Dopamisk needs the latest stable)
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
-# Build, with the region map (`dopamisk map`)
+# Build, with the map (`dopamisk map`)
 cargo build --release --features map
 
 # Or without it

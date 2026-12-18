@@ -2,90 +2,14 @@
 //! alerts read (`local_scan::systems`): needs neither ESI nor the daemon.
 
 use crate::clock::LocalTime;
-use crate::eve_settings::layout::Layout;
 use crate::local_scan::systems::SystemTracker;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
-const POLL: Duration = Duration::from_secs(1);
-const RETRY: Duration = Duration::from_secs(10);
 /// EVE's daily downtime, 11:00 UTC, which closes every client.
 const DOWNTIME: i64 = 11 * 3600;
 
 /// Character name and system name, sorted by character.
 pub type Positions = Vec<(String, String)>;
-
-#[derive(Default)]
-struct Shared {
-    version: u64,
-    positions: Positions,
-}
-
-/// The latest positions, updated by a background thread, for the map's
-/// own process.
-#[cfg_attr(not(feature = "map"), allow(dead_code))]
-#[derive(Clone, Default)]
-pub struct Pilots {
-    shared: Arc<Mutex<Shared>>,
-}
-
-impl Pilots {
-    /// Start following the logs of the EVE settings in `eve_settings_dir`
-    /// (found automatically when `None`). The first read happens before
-    /// this returns, so the map can open where the characters are.
-    pub fn start(eve_settings_dir: Option<PathBuf>) -> Self {
-        let pilots = Self::default();
-        let mut tracker = match Layout::discover(eve_settings_dir.as_deref()) {
-            Ok(layout) => {
-                let mut tracker = SystemTracker::new(SystemTracker::chatlogs_dir(&layout.logs));
-                pilots.update(&mut tracker);
-                Some(tracker)
-            }
-            Err(e) => {
-                eprintln!("Map: {e}; retrying in {}s", RETRY.as_secs());
-                None
-            }
-        };
-        let this = pilots.clone();
-        std::thread::Builder::new()
-            .name("map-pilots".into())
-            .spawn(move || loop {
-                match &mut tracker {
-                    Some(tracker) => {
-                        this.update(tracker);
-                        std::thread::sleep(POLL);
-                    }
-                    None => {
-                        std::thread::sleep(RETRY);
-                        if let Ok(layout) = Layout::discover(eve_settings_dir.as_deref()) {
-                            tracker = Some(SystemTracker::new(SystemTracker::chatlogs_dir(
-                                &layout.logs,
-                            )));
-                        }
-                    }
-                }
-            })
-            .expect("spawn the map's log reader");
-        pilots
-    }
-
-    fn update(&self, tracker: &mut SystemTracker) {
-        let positions = current(tracker);
-        let mut shared = self.shared.lock().unwrap();
-        if shared.positions != positions {
-            shared.positions = positions;
-            shared.version += 1;
-        }
-    }
-
-    /// The positions, if they changed since `seen` (a version this
-    /// returned before; start with 0).
-    pub fn changed_since(&self, seen: u64) -> Option<(u64, Positions)> {
-        let shared = self.shared.lock().unwrap();
-        (shared.version != seen).then(|| (shared.version, shared.positions.clone()))
-    }
-}
 
 /// Read what the logs gained, and tell where the characters logged in
 /// since the last downtime are.

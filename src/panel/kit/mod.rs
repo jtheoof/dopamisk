@@ -73,6 +73,7 @@ pub mod icons {
     pub const HOTKEYS: IconName = IconName::Keyboard;
     pub const SYNC: IconName = IconName::RefreshCw;
     pub const THREATS: IconName = IconName::ShieldAlert;
+    pub const MAP: IconName = IconName::Map;
     pub const HELP: IconName = IconName::CircleQuestionMark;
     pub const GITHUB: IconName = IconName::Github;
     pub const MINIMIZE: IconName = IconName::WindowMinimize;
@@ -118,6 +119,7 @@ pub mod assets {
             Monitor,
             Users,
             Keyboard,
+            Map,
             ShieldAlert,
             CircleQuestionMark,
             GripVertical,
