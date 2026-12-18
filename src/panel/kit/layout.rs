@@ -20,6 +20,7 @@ pub struct Section {
     title: SharedString,
     subtitle: Option<SharedString>,
     help: Option<SharedString>,
+    action: Option<AnyElement>,
     children: Vec<AnyElement>,
 }
 
@@ -30,8 +31,15 @@ impl Section {
             title: title.into(),
             subtitle: None,
             help: None,
+            action: None,
             children: Vec::new(),
         }
+    }
+
+    /// A button for the whole section, at the right of its header.
+    pub fn action(mut self, button: impl IntoElement) -> Self {
+        self.action = Some(button.into_any_element());
+        self
     }
 
     /// One line, sentence case.
@@ -68,7 +76,11 @@ impl RenderOnce for Section {
                     .text_size(text::HEADER)
                     .text_color(color(t.text_strong))
                     .child(self.title)
-                    .when_some(self.help, |d, help| d.child(HelpIcon::new(id, help))),
+                    .when_some(self.help, |d, help| d.child(HelpIcon::new(id, help)))
+                    .when_some(self.action, |d, action| {
+                        d.child(div().flex_1())
+                            .child(div().flex_none().child(action))
+                    }),
             )
             .when_some(self.subtitle, |d, s| {
                 d.child(
