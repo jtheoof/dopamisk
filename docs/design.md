@@ -343,7 +343,8 @@ waiting for the release.
 Sub-items are indented, at detail size.
 
 **Tabs.** Text only. Selected: `text-strong` with a 1 px
-`tab-underline`. Others: `text-secondary`. No boxes around tabs.
+`tab-underline`. Others: `text-secondary`. No boxes around tabs. One that
+can be closed has a `×` at its right end, and Delete closes it.
 
 **Section.** Header at header size, then an optional one-line subtitle
 in `text-secondary`, then rows. No underline rule under the header.
@@ -439,7 +440,10 @@ no delay.
 
 **List and table.** 22–24 px rows, column headers in `text-secondary`
 with a small sort caret, hover `hover`, selection `selected`. Rows may be
-tinted to mean something (standings). Numbers right aligned.
+tinted to mean something (standings). Numbers right aligned. A click
+selects a row; a double-click or Enter opens it, if it leads somewhere.
+Rows stay in their places while the pointer is over them, whatever
+comes in meanwhile.
 
 **Messages.** Lines of 24 px, a compact row being one line, others with
 4 px above and below and a `divider` between them. What a message is
@@ -481,7 +485,9 @@ with padding, never with spaces.
 top right of the screen, without moving anything, and the buttons that
 wait for it grey out. A job over within 150 ms shows neither: the
 screen would only flicker. A job that leads straight to another keeps
-them as they are, and what a job replaces stays until it's done.
+them as they are, and what a job replaces stays until it's done. What
+came of it shows in the same place: for a few seconds if it went well,
+until the next action if not.
 
 ## Map
 

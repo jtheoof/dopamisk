@@ -10,7 +10,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, App, ElementId, IntoElement, KeyDownEvent, MouseButton, RenderOnce,
+    div, prelude::*, App, ElementId, IntoElement, KeyDownEvent, MouseButton, RenderOnce, Role,
     ScrollHandle, SharedString, Window,
 };
 use gpui_component::Icon;
@@ -149,7 +149,9 @@ impl RenderOnce for Tabs {
                             .text_color(color(t.text_secondary))
                             .hover(|s| s.bg(color(t.hover)).text_color(color(t.text_strong)))
                             .active(|s| s.bg(color(t.pressed)))
-                            .tip("Close")
+                            .role(Role::Button)
+                            .aria_label(format!("Close {label}"))
+                            .tip("Close (Delete)")
                             // Not a press of the tab.
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(move |_, window, cx| {
