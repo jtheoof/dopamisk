@@ -2,8 +2,9 @@
 
 The config panel is drawn with gpui, with GPUI Kit's widgets
 (gpui-component) and our own, styled after the EVE client
-([design.md](design.md)). It replaced a panel on iced: why, in
-[gpui-panel-spike.md](gpui-panel-spike.md).
+([design.md](design.md)). It replaced a panel on iced in December 2026:
+gpui already drew the map, and brought keyboard focus, accessibility and
+the widgets a form needs.
 
 `dopamisk start` runs it on the main thread, next to the daemon's worker
 thread. `dopamisk panel` opens the window alone, with no daemon and no
