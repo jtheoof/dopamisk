@@ -325,7 +325,9 @@ then `⋮`, `—`, `×` on the right. A 1 px divider below. No banner,
 no big app name. An action bar at the bottom for window-level buttons,
 right aligned. A screen with a toolbar or a form of its own keeps them in
 place while the rest of it scrolls, set off by a 1 px divider: the form's
-buttons are right aligned too, above the window's.
+buttons are right aligned too, above the window's. The footer belongs to
+the window, not to a screen: "Get Version" there isn't the screen's
+primary button, which it may have besides.
 
 Dopamisk draws its own decorations on every desktop, as the client
 does, and asks for no server-side ones (so KWin draws no second title
