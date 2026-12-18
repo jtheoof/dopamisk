@@ -151,7 +151,7 @@ pub mod size {
     /// The alerts' notifications over the game: the cards' width, and the
     /// room there is for them.
     pub const POPUP_W: Pixels = px(360.);
-    pub const POPUP_H: Pixels = px(520.);
+    pub const POPUP_H: Pixels = px(680.);
     /// Rift's spacing steps.
     pub const S2: Pixels = px(2.);
     pub const S4: Pixels = px(4.);

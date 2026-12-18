@@ -120,7 +120,7 @@ impl Editor {
             };
             // To hear what was picked.
             if let Some(sound @ Sound::BuiltIn(_)) = &sound {
-                this.state.read(cx).play(sound, cx);
+                this.state.update(cx, |s, cx| s.try_sound(sound, cx));
             }
             this.change(cx, |d| d.does_mut().sound = sound);
         });
@@ -412,7 +412,13 @@ impl Editor {
                     d.intel.kills = on
                 })
                 .disabled(!kills),
-            );
+            )
+            .when(!kills, |s| {
+                s.child(Note::new(
+                    "Kills are switched off on the Intel screen.",
+                    Tone::Secondary,
+                ))
+            });
         vec![what.into_any_element(), place.into_any_element()]
     }
 
@@ -472,12 +478,14 @@ impl Editor {
         let others = groups.into_iter().filter(|g| Some(g) != chosen.as_ref());
         let others = others.map(|name| {
             let label = SharedString::from(name.clone());
-            Button::new(SharedString::from(format!("group-{name}")), label).on_click(cx.listener(
-                move |this, _, window, cx| {
+            let says = format!("Use Group {name}");
+            Button::new(SharedString::from(format!("group-{name}")), label)
+                .tip(says.clone())
+                .accessibility_label(says)
+                .on_click(cx.listener(move |this, _, window, cx| {
                     set_text(&this.group, &name, window, cx);
                     this.change(cx, |d| d.does_mut().group = Some(name.clone()));
-                },
-            ))
+                }))
         });
         Section::new("What to Do")
             .child(self.flag(
@@ -495,7 +503,7 @@ impl Editor {
                 s.child(
                     line("Sound File", narrow)
                         .child(filling(
-                            TextInput::new(&self.file).placeholder("/home/you/horn.ogg"),
+                            TextInput::new(&self.file).placeholder("The file's whole path"),
                         ))
                         .child(Button::new("pick", "Choose File").on_click(
                             cx.listener(|this, _, window, cx| this.pick_file(window, cx)),
@@ -636,7 +644,7 @@ impl Render for Editor {
             Kind::Game => self.game(&d, narrow),
             Kind::Chat => self.chat(narrow),
         };
-        let form = column(size::S24)
+        let form = column(size::SECTION_GAP)
             .px(size::S24)
             .py(size::S16)
             .child(kinds)
@@ -649,21 +657,32 @@ impl Render for Editor {
         };
         let trying = rule.clone();
         let state = self.state.clone();
-        let mut buttons = ButtonRow::new()
+        let nothing = !(rule.popup || rule.desktop || rule.sound.is_some());
+        let buttons = ButtonRow::new()
             .button(
-                Button::new("save", "Save")
-                    .primary()
-                    .disabled(problem.is_some())
-                    .on_click(act(|s, cx| s.save(cx))),
+                Button::new("cancel", "Cancel")
+                    .tall()
+                    .on_click(act(|s, cx| s.show(Page::Rules, cx))),
             )
             .button(
                 Button::new("try", "Try It")
+                    .tall()
+                    .disabled(nothing)
                     .on_click(move |_, _, cx| state.update(cx, |s, cx| s.try_rule(&trying, cx))),
             )
-            .button(Button::new("cancel", "Cancel").on_click(act(|s, cx| s.show(Page::Rules, cx))));
-        if let Some(problem) = problem {
-            buttons = buttons.trailing(Note::new(problem, Tone::Secondary));
-        }
+            .button(
+                Button::new("save", "Save")
+                    .tall()
+                    .primary()
+                    .disabled(problem.is_some())
+                    .on_click(act(|s, cx| s.save(cx))),
+            );
+        let trouble = self.state.read(cx).trouble.clone();
+        let note = match (trouble, problem) {
+            (Some(trouble), _) => Some(Note::new(trouble, Tone::Negative)),
+            (None, Some(problem)) => Some(Note::new(problem, Tone::Secondary)),
+            (None, None) => None,
+        };
         let rule_off = || div().flex_none().h(size::LINE).bg(color(t.divider));
         div()
             .flex()
@@ -681,10 +700,12 @@ impl Render for Editor {
             .child(
                 row()
                     .flex_none()
-                    .px(size::S24)
-                    .py(size::S4)
+                    .gap(size::S12)
+                    .px(size::S12)
+                    .py(size::S8)
                     .bg(color(t.surface_header))
-                    .child(buttons),
+                    .child(div().flex_1().min_w_0().children(note))
+                    .child(div().flex_none().child(buttons)),
             )
     }
 }

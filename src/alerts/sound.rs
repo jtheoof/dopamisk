@@ -5,6 +5,7 @@
 //! neither there's no sound, said once in the log.
 
 use super::rules::{BuiltIn, Sound};
+use futures::channel::oneshot;
 use std::f32::consts::TAU;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -20,15 +21,17 @@ const AT_ONCE: usize = 3;
 
 static PLAYING: AtomicUsize = AtomicUsize::new(0);
 
-/// Play `sound` at `volume`, 0 to 100, without waiting for it.
-pub fn play(sound: &Sound, volume: u8) {
+/// Play `sound` at `volume`, 0 to 100, without waiting for it. What's
+/// returned says why it couldn't be played, if so.
+pub fn play(sound: &Sound, volume: u8) -> oneshot::Receiver<String> {
+    let (problem, receiver) = oneshot::channel();
     // Not from a unit test: the developer would hear it.
     if cfg!(test) || volume == 0 {
-        return;
+        return receiver;
     }
     if PLAYING.fetch_add(1, Ordering::Relaxed) >= AT_ONCE {
         PLAYING.fetch_sub(1, Ordering::Relaxed);
-        return;
+        return receiver;
     }
     let sound = sound.clone();
     let play = move || {
@@ -37,7 +40,12 @@ pub fn play(sound: &Sound, volume: u8) {
             Sound::File(path) => play_file(path, volume),
         };
         if let Err(e) = played {
-            eprintln!("Alerts: couldn't play {}: {e}", sound.name());
+            // One without a player would say so at each alert.
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if e.kind() != ErrorKind::Unsupported || !SAID.swap(true, Ordering::Relaxed) {
+                eprintln!("Alerts: couldn't play {}: {e}", sound.name());
+            }
+            let _ = problem.send(format!("Couldn't play {}: {e}.", sound.name()));
         }
         PLAYING.fetch_sub(1, Ordering::Relaxed);
     };
@@ -46,6 +54,7 @@ pub fn play(sound: &Sound, volume: u8) {
         PLAYING.fetch_sub(1, Ordering::Relaxed);
         eprintln!("Alerts: couldn't play a sound: {e}");
     }
+    receiver
 }
 
 /// How the players are asked: no shell, and nothing in `path` can be
@@ -91,11 +100,10 @@ fn play_file(path: &Path, volume: u8) -> std::io::Result<()> {
             Err(e) => return Err(e),
         }
     }
-    static SAID: AtomicBool = AtomicBool::new(false);
-    if !SAID.swap(true, Ordering::Relaxed) {
-        eprintln!("Alerts: no sound: pw-play (PipeWire) and paplay are missing, or can't play it");
-    }
-    Ok(())
+    Err(std::io::Error::new(
+        ErrorKind::Unsupported,
+        "pw-play (PipeWire) and paplay are missing, or can't read it",
+    ))
 }
 
 /// Whether it ended well, or was playing for long enough.

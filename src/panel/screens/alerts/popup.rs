@@ -31,6 +31,8 @@ struct Card {
     id: usize,
     alert: Alert,
     until: Instant,
+    /// Only shows where they are: another one takes its place.
+    sample: bool,
 }
 
 pub struct Popups {
@@ -40,8 +42,8 @@ pub struct Popups {
     next_id: usize,
     window: Option<AnyWindowHandle>,
     opening: bool,
-    /// The pointer is on them: they stay.
-    held: bool,
+    /// They have to be placed anew once the window is open.
+    moved: bool,
     /// How the window was opened.
     placed: PopupSettings,
     tick: Option<Task<()>>,
@@ -56,7 +58,6 @@ impl Popups {
                 let _ = this.update(cx, |p, _| {
                     if p.window.is_some_and(|w| w.window_id() == id) {
                         p.window = None;
-                        p.held = false;
                     }
                 });
             }),
@@ -74,7 +75,7 @@ impl Popups {
             next_id: 0,
             window: None,
             opening: false,
-            held: false,
+            moved: false,
             placed: shared.config(cx).alerts.popup.clone(),
             tick: None,
             _subs: subs,
@@ -86,13 +87,23 @@ impl Popups {
         layer::screens(cx).read(cx).supported() == Some(true)
     }
 
+    pub fn show_sample(&mut self, alert: &Alert, cx: &mut Context<Self>) {
+        self.cards.retain(|c| !c.sample);
+        self.add(alert, true, cx);
+    }
+
     pub fn show(&mut self, alert: &Alert, cx: &mut Context<Self>) {
+        self.add(alert, false, cx);
+    }
+
+    fn add(&mut self, alert: &Alert, sample: bool, cx: &mut Context<Self>) {
         let secs = self.shared.config(cx).alerts.popup.secs.max(1);
         self.next_id += 1;
         self.cards.push(Card {
             id: self.next_id,
             alert: alert.clone(),
             until: Instant::now() + Duration::from_secs(secs.into()),
+            sample,
         });
         let over = self.cards.len().saturating_sub(CARDS);
         self.cards.drain(..over);
@@ -113,7 +124,12 @@ impl Popups {
     /// Whether any is left.
     fn expire(&mut self, cx: &mut Context<Self>) -> bool {
         let before = self.cards.len();
-        if !self.held {
+        // Only the cards take the pointer: they stay while it's on them.
+        let held = self.window.is_some_and(|w| {
+            w.update(cx, |_, window, _| window.is_window_hovered())
+                .unwrap_or(false)
+        });
+        if !held {
             let now = Instant::now();
             self.cards.retain(|c| c.until > now);
         }
@@ -136,7 +152,6 @@ impl Popups {
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
-        self.held = false;
         if let Some(window) = self.window.take() {
             cx.defer(move |cx| {
                 let _ = window.update(cx, |_, window, _| window.remove_window());
@@ -147,6 +162,7 @@ impl Popups {
     /// Where the settings say now: a window can't be moved.
     fn place(&mut self, cx: &mut Context<Self>) {
         if self.opening {
+            self.moved = true;
             return;
         }
         self.close(cx);
@@ -191,10 +207,10 @@ impl Popups {
             let opened = opened.await;
             let _ = this.update(cx, |p, cx| {
                 p.opening = false;
+                let moved = std::mem::take(&mut p.moved);
                 match opened {
                     Ok(window) => {
                         p.window = Some(window.into());
-                        let moved = p.placed != p.shared.config(cx).alerts.popup;
                         if p.cards.is_empty() || moved {
                             p.place(cx);
                         }
@@ -211,7 +227,8 @@ impl Popups {
 
     /// The desktop says it instead.
     fn failed(&mut self, cx: &mut Context<Self>) {
-        for card in self.cards.drain(..) {
+        // Not those sent there already.
+        for card in self.cards.drain(..).filter(|c| !c.alert.desktop) {
             send_to_desktop(&card.alert);
         }
         cx.notify();
@@ -304,13 +321,13 @@ impl Render for PopupView {
                 .children(last.map(|line| {
                     div()
                         .text_size(text::DETAIL)
-                        .text_color(color(t.text_secondary))
+                        // Secondary is too faint on the hover fill.
+                        .text_color(color(t.text))
                         .line_clamp(3)
                         .child(line)
                 }))
                 .on_click(move |_, _, cx| popups.update(cx, |p, cx| p.dismiss(id, cx)))
         });
-        let popups = self.popups.clone();
         let cards = div()
             .id("cards")
             .relative()
@@ -318,9 +335,6 @@ impl Render for PopupView {
             .flex()
             .flex_col()
             .gap(size::S8)
-            .on_hover(move |on, _, cx| {
-                popups.update(cx, |p, _| p.held = *on);
-            })
             // Only they take clicks, not what's around them.
             .child(
                 canvas(
