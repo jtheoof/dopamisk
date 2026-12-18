@@ -19,6 +19,7 @@ mod daemon;
 mod eve_fonts;
 mod eve_settings;
 mod ipc;
+mod keys;
 mod local_scan;
 mod lock;
 #[cfg(feature = "map")]
