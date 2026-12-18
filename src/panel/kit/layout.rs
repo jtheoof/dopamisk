@@ -352,7 +352,8 @@ impl Render for Tooltip {
     }
 }
 
-fn tooltip_box(text: SharedString, window: &Window, cx: &App) -> Div {
+/// What a tooltip is drawn as, for one that isn't `.tip`'s.
+pub fn tooltip_box(text: SharedString, window: &Window, cx: &App) -> Div {
     let t = tokens(window, cx);
     div()
         .font_family(crate::panel::theme::font(cx))

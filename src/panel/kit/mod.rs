@@ -46,7 +46,7 @@ pub use frame::Cut;
 pub use input::{commit_typing, set_text, StepAction, TextInput};
 pub use key_recorder::{keystroke_code, modifier_items, KeyRecorder};
 pub use layout::{
-    column, row, FormRow, GroupHeader, HelpIcon, Note, Section, Tip, Tone, Truncated,
+    column, row, tooltip_box, FormRow, GroupHeader, HelpIcon, Note, Section, Tip, Tone, Truncated,
 };
 pub use link::Link;
 pub use radio::Radios;
@@ -82,7 +82,10 @@ pub mod icons {
     pub const INTEL: IconName = IconName::Radio;
     pub const REPORTS: IconName = IconName::MessageSquareText;
     pub const FEED: IconName = IconName::SatelliteDish;
+    /// A window's options.
     pub const SETTINGS: IconName = IconName::SlidersHorizontal;
+    /// Dopamisk's own settings.
+    pub const GEAR: IconName = IconName::Settings;
     /// Before words that ask for attention.
     pub const ALERT: IconName = IconName::TriangleAlert;
     /// What intel is about, next to its name.
@@ -131,6 +134,7 @@ pub mod assets {
             MessageSquareText,
             SatelliteDish,
             SlidersHorizontal,
+            Settings,
             Orbit,
             Rocket,
             Radar,
