@@ -1,0 +1,429 @@
+//! What the Threats screen shows, worked out from the scanner's state
+//! and the config without gpui widgets, so it can be tested: each
+//! client's line, where each overview tab is selected, the region in
+//! words, what applying the picker's box saves.
+
+use std::collections::HashMap;
+
+use image::RgbImage;
+
+use crate::config::{OverviewTab, ScanRegion, ScanSettings};
+use crate::local_scan::{self, overview, ClientStatus, GridStatus, GridView, SeenTab, Watch};
+use crate::notify::Urgency;
+use crate::panel::kit::Tone;
+
+/// One client in a watcher's list: its character, its system, and what
+/// the watcher sees there, in words and a tone.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ClientLine {
+    pub name: String,
+    pub system: String,
+    pub seen: String,
+    pub tone: Tone,
+}
+
+/// What the scanner sees right now, as the screen shows it.
+#[derive(Default, PartialEq, Eq)]
+pub struct Seen {
+    /// The threat toggle hotkey paused both watchers.
+    pub paused: bool,
+    /// Every client's Local, by character name.
+    pub local: Vec<ClientLine>,
+    /// Every client's overview, by character name.
+    pub grid: Vec<ClientLine>,
+    /// For each overview tab (by its place from the left), the clients
+    /// where it is selected now, by name.
+    pub selected_in: HashMap<usize, Vec<String>>,
+}
+
+impl Seen {
+    /// What the scanner's shared state says now.
+    pub fn read(shared: Option<&local_scan::Shared>) -> Seen {
+        let Some(shared) = shared else {
+            return Seen::default();
+        };
+        let local = shared.status();
+        let grid = shared.grid_status();
+        Seen {
+            paused: shared.paused(),
+            local: sorted(&local, local_line),
+            grid: sorted(&grid, grid_line),
+            selected_in: selected_in(&grid),
+        }
+    }
+}
+
+/// One line per client, by name.
+fn sorted<S>(status: &HashMap<String, S>, line: fn(&str, &S) -> ClientLine) -> Vec<ClientLine> {
+    let mut lines: Vec<ClientLine> = status.iter().map(|(n, s)| line(n, s)).collect();
+    lines.sort_by(|a, b| a.name.cmp(&b.name));
+    lines
+}
+
+/// The system, or "?" when it isn't known yet.
+fn system(system: &Option<String>) -> String {
+    system.clone().unwrap_or_else(|| "?".into())
+}
+
+/// What the Local watcher sees in a client.
+pub fn local_line(name: &str, s: &ClientStatus) -> ClientLine {
+    let (seen, tone) = match (s.last_shot.elapsed() < s.fresh_for, s.threats) {
+        (false, _) => (STALE.to_string(), Tone::Negative),
+        (true, None) => ("region outside the frame".to_string(), Tone::Negative),
+        (true, Some(0)) => ("clear".to_string(), Tone::Positive),
+        (true, Some(n)) => (local_scan::threats_label(n), Tone::Negative),
+    };
+    ClientLine {
+        name: name.to_string(),
+        system: system(&s.system),
+        seen,
+        tone,
+    }
+}
+
+/// What a client shows when it sent no frame lately.
+const STALE: &str = "no frames (minimized?)";
+
+/// What the grid scan sees in a client: red when it can't watch or
+/// alerts, green when a tab that alerts is empty, dim otherwise (a tab
+/// that doesn't alert, or none selected).
+pub fn grid_line(name: &str, s: &GridStatus) -> ClientLine {
+    let fresh = s.fresh();
+    let tone = match (fresh, &s.view) {
+        (false, _)
+        | (
+            _,
+            GridView::Outside
+            | GridView::NotSetUp
+            | GridView::UnknownTab
+            | GridView::Changed { .. },
+        ) => Tone::Negative,
+        (
+            _,
+            GridView::Tab {
+                alert: true,
+                entries: 0,
+                ..
+            },
+        ) => Tone::Positive,
+        (_, GridView::Tab { alert: true, .. }) => Tone::Negative,
+        _ => Tone::Secondary,
+    };
+    ClientLine {
+        name: name.to_string(),
+        system: system(&s.system),
+        seen: if fresh {
+            s.view.describe()
+        } else {
+            STALE.to_string()
+        },
+        tone,
+    }
+}
+
+/// For each tab, the clients where it is selected right now, by name.
+pub fn selected_in(status: &HashMap<String, GridStatus>) -> HashMap<usize, Vec<String>> {
+    let mut by_tab: HashMap<usize, Vec<String>> = HashMap::new();
+    for (name, s) in status {
+        if let (true, GridView::Tab { index, .. }) = (s.fresh(), &s.view) {
+            by_tab.entry(*index).or_default().push(name.clone());
+        }
+    }
+    for names in by_tab.values_mut() {
+        names.sort();
+    }
+    by_tab
+}
+
+/// "420×300 at 12,340 on 1920×1080": the box, and the size of the
+/// client window it was drawn on. Short, to fit beside its label.
+pub fn describe(r: &ScanRegion) -> String {
+    let on = match r.client {
+        Some([w, h]) => format!(" on {w}×{h}"),
+        None => String::new(),
+    };
+    format!("{}×{} at {},{}{on}", r.width, r.height, r.x, r.y)
+}
+
+/// Whether the overview's tabs were set up with the region (by applying
+/// the picker with a tab selected in the box).
+pub fn tabs_set_up(s: &ScanSettings) -> bool {
+    s.region.is_some_and(|r| r.tab_line.is_some())
+        && !s.tabs.is_empty()
+        && s.tabs.iter().all(|t| t.span.is_some())
+}
+
+/// The urgencies, in the order of the radio buttons.
+pub const URGENCIES: [Urgency; 3] = Urgency::ALL;
+
+pub fn urgency_index(u: Urgency) -> Option<usize> {
+    URGENCIES.iter().position(|x| *x == u)
+}
+
+/// A watcher's settings in the config.
+pub fn settings(config: &crate::config::Config, watch: Watch) -> &ScanSettings {
+    match watch {
+        Watch::Local => &config.local_scan,
+        Watch::Grid => &config.grid_scan,
+    }
+}
+
+pub fn settings_mut(config: &mut crate::config::Config, watch: Watch) -> &mut ScanSettings {
+    match watch {
+        Watch::Local => &mut config.local_scan,
+        Watch::Grid => &mut config.grid_scan,
+    }
+}
+
+/// The grid scan's region was applied: the tabs to save (`None`: leave
+/// them as they are) and what to say. `strip` is the tabs the picker's
+/// box had, when it had a selected tab.
+pub fn grid_picked(
+    saved: &[OverviewTab],
+    region: &ScanRegion,
+    strip: Option<&[SeenTab]>,
+) -> (Option<Vec<OverviewTab>>, Result<String, String>) {
+    match strip {
+        Some(strip) if region.tab_line.is_some() => (
+            Some(local_scan::merge_tabs(saved, strip)),
+            Ok(format!(
+                "Region saved, with {} tab{}.",
+                strip.len(),
+                if strip.len() == 1 { "" } else { "s" }
+            )),
+        ),
+        _ => (
+            None,
+            Err(
+                "Region saved, but the box had no selected tab: the tabs aren't set up. \
+                 Change Region… with the overview's tabs in the box."
+                    .into(),
+            ),
+        ),
+    }
+}
+
+/// A tab label's picture as gpui draws it (BGRA), with only the label's
+/// text kept, on a clear background: it reads as coloured text in the
+/// list, not a snippet of the game.
+pub fn label_pixels(picture: &RgbImage) -> image::RgbaImage {
+    let (w, h) = picture.dimensions();
+    image::RgbaImage::from_fn(w, h, |x, y| {
+        let p = picture.get_pixel(x, y);
+        let alpha = if overview::label_text(picture, x, y) {
+            u8::MAX
+        } else {
+            0
+        };
+        image::Rgba([p[2], p[1], p[0], alpha])
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    fn region(tab_line: Option<u32>) -> ScanRegion {
+        ScanRegion {
+            x: 12,
+            y: 340,
+            width: 420,
+            height: 300,
+            client: Some([1920, 1080]),
+            tab_line,
+        }
+    }
+
+    fn local(threats: Option<u32>, age: Duration) -> ClientStatus {
+        ClientStatus {
+            system: Some("Jita".into()),
+            threats,
+            flags: Vec::new(),
+            last_shot: Instant::now() - age,
+            fresh_for: Duration::from_secs(5),
+        }
+    }
+
+    fn grid(view: GridView, age: Duration) -> GridStatus {
+        GridStatus {
+            system: None,
+            view,
+            picked: 0,
+            marks: Vec::new(),
+            last_shot: Instant::now() - age,
+        }
+    }
+
+    fn tab_view(index: usize, alert: bool, entries: u32) -> GridView {
+        GridView::Tab {
+            index,
+            name: format!("Tab {}", index + 1),
+            alert,
+            entries,
+        }
+    }
+
+    /// `Tone` has no `Debug`: compare its name.
+    fn tone(t: Tone) -> &'static str {
+        match t {
+            Tone::Normal => "normal",
+            Tone::Secondary => "secondary",
+            Tone::Positive => "positive",
+            Tone::Negative => "negative",
+        }
+    }
+
+    /// What a line says, and its tone's name.
+    fn said(l: &ClientLine) -> (&str, &'static str) {
+        (l.seen.as_str(), tone(l.tone))
+    }
+
+    #[test]
+    fn local_lines_say_what_the_flags_are() {
+        let now = Duration::ZERO;
+        let clear = local_line("A", &local(Some(0), now));
+        assert_eq!(said(&clear), ("clear", "positive"));
+        assert_eq!(clear.system, "Jita");
+        let red = local_line("A", &local(Some(3), now));
+        assert_eq!(said(&red), ("3 threats", "negative"));
+        let out = local_line("A", &local(None, now));
+        assert_eq!(said(&out), ("region outside the frame", "negative"));
+        let stale = local_line("A", &local(Some(0), Duration::from_secs(10)));
+        assert_eq!(said(&stale), (STALE, "negative"));
+    }
+
+    #[test]
+    fn grid_lines_are_red_when_blind_or_alerting() {
+        let now = Duration::ZERO;
+        let line = |view| grid_line("A", &grid(view, now));
+        let tone_of = |view| tone(line(view).tone);
+        assert_eq!(
+            said(&line(tab_view(0, true, 0))),
+            ("Tab 1: 0 entries", "positive")
+        );
+        assert_eq!(
+            said(&line(tab_view(0, true, 2))),
+            ("Tab 1: 2 entries", "negative")
+        );
+        assert_eq!(
+            said(&line(tab_view(1, false, 2))),
+            ("Tab 2: no alert", "secondary")
+        );
+        assert_eq!(tone_of(GridView::NoTab), "secondary");
+        assert_eq!(tone_of(GridView::Outside), "negative");
+        assert_eq!(tone_of(GridView::NotSetUp), "negative");
+        assert_eq!(line(tab_view(0, false, 0)).system, "?");
+        let stale = grid_line("A", &grid(tab_view(0, true, 0), Duration::from_secs(60)));
+        assert_eq!(said(&stale), (STALE, "negative"));
+    }
+
+    #[test]
+    fn tabs_list_where_they_are_selected_now() {
+        let now = Duration::ZERO;
+        let status = HashMap::from([
+            ("Zed".to_string(), grid(tab_view(0, true, 0), now)),
+            ("Amy".to_string(), grid(tab_view(0, true, 0), now)),
+            ("Bob".to_string(), grid(tab_view(2, false, 0), now)),
+            (
+                "Old".to_string(),
+                grid(tab_view(1, false, 0), Duration::from_secs(60)),
+            ),
+            ("Off".to_string(), grid(GridView::NoTab, now)),
+        ]);
+        let by_tab = selected_in(&status);
+        assert_eq!(by_tab[&0], ["Amy", "Zed"]);
+        assert_eq!(by_tab[&2], ["Bob"]);
+        assert!(!by_tab.contains_key(&1));
+        assert_eq!(by_tab.len(), 2);
+    }
+
+    #[test]
+    fn regions_read_as_words() {
+        assert_eq!(describe(&region(None)), "420×300 at 12,340 on 1920×1080");
+        let bare = ScanRegion {
+            client: None,
+            ..region(None)
+        };
+        assert_eq!(describe(&bare), "420×300 at 12,340");
+    }
+
+    fn tab(span: Option<[u32; 2]>) -> OverviewTab {
+        OverviewTab {
+            name: String::new(),
+            grid: "00".repeat(32),
+            colour: [1, 2, 3],
+            alert: false,
+            version: overview::LABEL_VERSION,
+            span,
+        }
+    }
+
+    #[test]
+    fn tabs_are_set_up_with_a_tab_line_and_spans() {
+        let mut s = ScanSettings {
+            region: Some(region(Some(4))),
+            tabs: vec![tab(Some([0, 20])), tab(Some([30, 50]))],
+            ..ScanSettings::default()
+        };
+        assert!(tabs_set_up(&s));
+        s.tabs[1].span = None;
+        assert!(!tabs_set_up(&s));
+        s.tabs.clear();
+        assert!(!tabs_set_up(&s));
+        s.tabs = vec![tab(Some([0, 20]))];
+        s.region = Some(region(None));
+        assert!(!tabs_set_up(&s));
+        s.region = None;
+        assert!(!tabs_set_up(&s));
+    }
+
+    fn seen_tab(left: u32) -> SeenTab {
+        SeenTab {
+            label: overview::Label {
+                bits: [left as u64, 0, 0, 0],
+                colour: [200, 100, 50],
+            },
+            span: [left, left + 20],
+            picture: RgbImage::new(4, 2),
+        }
+    }
+
+    #[test]
+    fn applying_the_box_sets_the_tabs_up_only_with_a_tab_line() {
+        let strip = [seen_tab(0), seen_tab(40)];
+        let (tabs, note) = grid_picked(&[], &region(Some(4)), Some(&strip));
+        let tabs = tabs.expect("tabs set up");
+        assert_eq!(tabs.len(), 2);
+        assert_eq!(tabs[1].span, Some([40, 60]));
+        assert_eq!(note, Ok("Region saved, with 2 tabs.".into()));
+
+        let (_, one) = grid_picked(&[], &region(Some(4)), Some(&strip[..1]));
+        assert_eq!(one, Ok("Region saved, with 1 tab.".into()));
+
+        let (tabs, note) = grid_picked(&[], &region(None), Some(&strip));
+        assert!(tabs.is_none());
+        assert!(note.is_err());
+        let (tabs, note) = grid_picked(&[], &region(Some(4)), None);
+        assert!(tabs.is_none());
+        assert!(note.is_err());
+    }
+
+    #[test]
+    fn urgencies_follow_the_radio_buttons() {
+        for (i, u) in URGENCIES.iter().enumerate() {
+            assert_eq!(urgency_index(*u), Some(i));
+        }
+    }
+
+    #[test]
+    fn label_pictures_keep_only_the_text_in_bgra() {
+        // A dark picture: no label text in it, so all clear.
+        let picture = RgbImage::from_pixel(3, 2, image::Rgb([10, 20, 30]));
+        let pixels = label_pixels(&picture);
+        assert_eq!(pixels.dimensions(), (3, 2));
+        assert!(pixels.pixels().all(|p| p[3] == 0));
+        assert_eq!(pixels.get_pixel(0, 0).0[..3], [30, 20, 10]);
+    }
+}
