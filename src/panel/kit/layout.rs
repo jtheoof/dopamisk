@@ -147,6 +147,9 @@ impl RenderOnce for FormRow {
             .flex_wrap()
             .items_center()
             .gap(size::S8)
+            // One line is still a row high; controls that wrap keep the
+            // gap between them and the next row's.
+            .py(size::S4)
             .min_h(size::FORM_ROW)
             .children(self.children);
         if self.stacked {
