@@ -70,7 +70,7 @@ fn parse_message(line: &str) -> Option<(i64, &str, &str)> {
 }
 
 /// `2026.11.28 01:12:08`, as Unix time.
-pub(super) fn parse_time(stamp: &str) -> Option<i64> {
+pub(crate) fn parse_time(stamp: &str) -> Option<i64> {
     let mut n = stamp
         .trim_end_matches('Z')
         .split(['.', ' ', ':', '-', 'T'])
