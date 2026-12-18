@@ -1,0 +1,382 @@
+//! What happened lately in the systems on the map: the reports that open
+//! a popup there, also while nobody looks. One entry for what goes on in
+//! a system, however many messages tell of it. How it's drawn is in
+//! `panel::screens::map::history`.
+//!
+//! It's kept in memory only, and goes when Dopamisk quits.
+
+use std::rc::Rc;
+
+use crate::eve_data::{types::Types, universe::Universe};
+use crate::intel::kills::Kill;
+use crate::intel::state::{merge, Dated, Found, Sense};
+use crate::map::intel::{Intel, NEW};
+
+/// The most entries kept.
+const MOST: usize = 50;
+/// After this long without a word of a system, in seconds, what's said of
+/// it next is something else.
+const QUIET: i64 = 900;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    /// Its index in the universe.
+    pub system: usize,
+    /// When it was last told of, Unix time.
+    pub time: i64,
+    /// When it was first.
+    began: i64,
+    /// The system was said to be clear, of what the entry before has.
+    pub clear: bool,
+    found: Vec<Dated>,
+    /// Counts up with each piece of news; 0 for what was old when heard.
+    news: u64,
+}
+
+/// What an entry says.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Said {
+    /// How many hostiles; 0 when nobody said.
+    pub count: u32,
+    /// The rest, what matters the most first.
+    pub what: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct History {
+    /// The newest first.
+    entries: Rc<Vec<Entry>>,
+    news: u64,
+    seen: u64,
+}
+
+impl Entry {
+    pub fn said(&self, data: &Universe, types: &Types) -> Said {
+        let (count, what) = Intel::summary(&self.found, data, types);
+        Said { count, what }
+    }
+
+    pub fn pilots(&self) -> impl Iterator<Item = u64> + '_ {
+        self.found.iter().filter_map(|d| match d.found {
+            Found::Pilot { id, .. } => Some(id),
+            _ => None,
+        })
+    }
+}
+
+impl History {
+    pub fn entries(&self) -> &Rc<Vec<Entry>> {
+        &self.entries
+    }
+
+    /// How many have news since they were last looked at. That it's clear
+    /// is none to look for.
+    pub fn unseen(&self) -> usize {
+        let unseen = |e: &&Entry| e.news > self.seen && !e.clear;
+        self.entries.iter().filter(unseen).count()
+    }
+
+    /// All of it was looked at.
+    pub fn see(&mut self) {
+        self.seen = self.news;
+    }
+
+    /// A report of `system`, as [`crate::intel::state::State`] takes it.
+    pub fn report(&mut self, time: i64, system: usize, sense: &Sense, now: i64) {
+        if !sense.questions.is_empty() {
+            return;
+        }
+        if sense.clear {
+            self.clear(time, system);
+            return;
+        }
+        let moved = sense.moved_to;
+        let found: Vec<Found> = (sense.found.iter())
+            .filter(|f| moved.is_none() || f.with_pilots())
+            .cloned()
+            .collect();
+        // A gate, or that nobody was seen, says nothing alone.
+        let says = |f: &Found| !matches!(f, Found::Gate { .. } | Found::NoVisual);
+        let named = moved.is_some() || !sense.systems.is_empty();
+        let news = self.news_at(time, now);
+        match self.going_on(system, time) {
+            Some(entry) if !found.is_empty() => {
+                merge(&mut entry.found, time, named, &found);
+                entry.tell(time, news);
+            }
+            None if found.iter().any(says) => {
+                let mut known = Vec::new();
+                merge(&mut known, time, named, &found);
+                self.begin(system, time, known, news);
+            }
+            _ => {}
+        }
+        self.tidy();
+    }
+
+    /// A kill: part of what goes on there if something does, else
+    /// something new if it `counts`. They're often known a minute or two
+    /// late, when no popup opens for them either.
+    pub fn kill(&mut self, kill: &Kill, counts: bool, now: i64) {
+        let time = kill.time;
+        let lost = Found::Kill {
+            id: kill.id,
+            lost: kill.lost,
+            victim: kill.victim.as_ref().map(|p| p.name.clone()),
+        };
+        let pilots = kill.attackers.iter().map(|p| Found::Pilot {
+            id: p.id,
+            name: p.name.clone(),
+        });
+        let ships = (kill.ships.iter()).map(|&(ship, count)| Found::Ship { ship, count });
+        let mut found: Vec<Found> = pilots.chain(ships).collect();
+        let news = self.news_at(time, now);
+        // What it belongs to may be over.
+        let during = |e: &&mut Entry| {
+            e.system == kill.system && !e.clear && time <= e.time && time >= e.began - QUIET
+        };
+        if let Some(entry) = Rc::make_mut(&mut self.entries).iter_mut().find(during) {
+            // Who's there was told since.
+            merge(&mut entry.found, time, false, &[lost]);
+            return;
+        }
+        found.push(lost);
+        if let Some(entry) = self.going_on(kill.system, time) {
+            merge(&mut entry.found, time, false, &found);
+            entry.tell(time, news);
+        } else if counts && now - time < NEW {
+            let mut known = Vec::new();
+            merge(&mut known, time, false, &found);
+            self.begin(kill.system, time, known, news);
+        }
+        self.tidy();
+    }
+
+    /// Only of what was told before: there's nothing else to clear.
+    fn clear(&mut self, time: i64, system: usize) {
+        let last = self.entries.iter().position(|e| e.system == system);
+        match last.map(|i| &mut Rc::make_mut(&mut self.entries)[i]) {
+            Some(last) if last.clear => last.time = last.time.max(time),
+            Some(last) if last.time <= time => {
+                // No news to count.
+                self.begin(system, time, Vec::new(), 0);
+                Rc::make_mut(&mut self.entries)[0].clear = true;
+            }
+            _ => {}
+        }
+        self.tidy();
+    }
+
+    /// What's happening in a system at `time`, if that isn't over.
+    fn going_on(&mut self, system: usize, time: i64) -> Option<&mut Entry> {
+        let last = self.entries.iter().position(|e| e.system == system)?;
+        let last = &mut Rc::make_mut(&mut self.entries)[last];
+        (!last.clear && time - last.time < QUIET).then_some(last)
+    }
+
+    fn news_at(&mut self, time: i64, now: i64) -> u64 {
+        if now - time >= NEW {
+            return 0;
+        }
+        self.news += 1;
+        self.news
+    }
+
+    fn begin(&mut self, system: usize, time: i64, found: Vec<Dated>, news: u64) {
+        let entry = Entry {
+            system,
+            time,
+            began: time,
+            clear: false,
+            found,
+            news,
+        };
+        // Before those told of in the same second.
+        Rc::make_mut(&mut self.entries).insert(0, entry);
+    }
+
+    fn tidy(&mut self) {
+        let entries = Rc::make_mut(&mut self.entries);
+        entries.sort_by_key(|e| std::cmp::Reverse(e.time));
+        entries.truncate(MOST);
+    }
+}
+
+impl Entry {
+    fn tell(&mut self, time: i64, news: u64) {
+        self.time = self.time.max(time);
+        self.news = self.news.max(news);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::eve_data::{types, universe};
+    use crate::intel::kills::Pilot;
+
+    const HERE: usize = 7;
+
+    fn pilot(id: u64) -> Found {
+        Found::Pilot {
+            id,
+            name: format!("Pilot {id}"),
+        }
+    }
+
+    fn sense(found: &[Found]) -> Sense {
+        Sense {
+            systems: vec![HERE],
+            found: found.to_vec(),
+            ..Default::default()
+        }
+    }
+
+    fn clear() -> Sense {
+        Sense {
+            clear: true,
+            ..sense(&[])
+        }
+    }
+
+    fn kill(time: i64) -> Kill {
+        Kill {
+            id: 77,
+            time,
+            system: HERE,
+            lost: types().ship("Loki").unwrap().id,
+            victim: None,
+            attackers: vec![Pilot {
+                id: 1,
+                name: "Pilot 1".into(),
+                side: None,
+            }],
+            ships: vec![(types().ship("Sabre").unwrap().id, 1)],
+        }
+    }
+
+    /// When, how many and what, the newest first.
+    fn all(history: &History) -> Vec<(i64, u32, String)> {
+        let say = |e: &Entry| {
+            let said = e.said(universe(), types());
+            let what = if e.clear {
+                "clear".into()
+            } else {
+                said.what.join("; ")
+            };
+            (e.time, said.count, what)
+        };
+        history.entries().iter().map(say).collect()
+    }
+
+    #[test]
+    fn one_entry_for_what_goes_on_in_a_system() {
+        let mut history = History::default();
+        history.report(100, HERE, &sense(&[pilot(1), Found::GateCamp]), 100);
+        history.report(110, HERE + 1, &sense(&[Found::Others(3)]), 110);
+        assert_eq!(history.unseen(), 2);
+        // The same, told again by somebody else, and by who answers.
+        history.report(120, HERE, &sense(&[pilot(1), pilot(2)]), 120);
+        let answer = Sense {
+            systems: vec![],
+            ..sense(&[Found::Bubbles])
+        };
+        history.report(125, HERE, &answer, 125);
+        assert_eq!(history.unseen(), 2);
+        assert_eq!(
+            all(&history),
+            [
+                (125, 2, "Gate camp; Bubbles; Pilot 1, Pilot 2".into()),
+                (110, 3, "".into()),
+            ]
+        );
+        assert_eq!(history.entries()[0].pilots().collect::<Vec<_>>(), [1, 2]);
+        // Much later it's something else.
+        history.report(125 + QUIET, HERE, &sense(&[pilot(3)]), 125 + QUIET);
+        assert_eq!(all(&history).len(), 3);
+        assert_eq!(all(&history)[0].2, "Pilot 3");
+    }
+
+    #[test]
+    fn counts_what_is_new() {
+        let mut history = History::default();
+        // Read from the logs at the start.
+        history.report(100, HERE, &sense(&[pilot(1)]), 100 + NEW);
+        assert_eq!((history.entries().len(), history.unseen()), (1, 0));
+        history.report(170, HERE, &sense(&[pilot(1)]), 171);
+        assert_eq!(history.unseen(), 1);
+        history.see();
+        assert_eq!(history.unseen(), 0);
+        history.report(180, HERE, &sense(&[pilot(2)]), 181);
+        assert_eq!((history.entries().len(), history.unseen()), (1, 1));
+    }
+
+    #[test]
+    fn says_once_that_it_is_clear() {
+        let mut history = History::default();
+        // Of what?
+        history.report(90, HERE, &clear(), 90);
+        assert!(history.entries().is_empty());
+        history.report(100, HERE, &sense(&[pilot(1)]), 100);
+        history.report(130, HERE, &clear(), 130);
+        history.report(140, HERE, &clear(), 140);
+        let before = (100, 1, "Pilot 1".to_string());
+        assert_eq!(all(&history), [(140, 0, "clear".into()), before.clone()]);
+        assert_eq!(history.unseen(), 1);
+        // Back at once: that's new.
+        history.report(140, HERE, &sense(&[pilot(1)]), 140);
+        assert_eq!(all(&history)[0], (140, 1, "Pilot 1".into()));
+        assert_eq!((all(&history).len(), history.unseen()), (3, 2));
+    }
+
+    #[test]
+    fn leaves_out_what_opens_no_popup() {
+        let mut history = History::default();
+        let question = Sense {
+            questions: vec![crate::intel::read::Question::Location],
+            ..sense(&[pilot(1)])
+        };
+        history.report(100, HERE, &question, 100);
+        history.report(100, HERE, &sense(&[]), 100);
+        history.report(100, HERE, &sense(&[Found::NoVisual]), 100);
+        history.kill(&kill(100), false, 100);
+        history.kill(&kill(100), true, 100 + NEW);
+        assert!(history.entries().is_empty());
+        // "No visual" of somebody does.
+        history.report(100, HERE, &sense(&[pilot(1)]), 100);
+        history.report(110, HERE, &sense(&[Found::NoVisual]), 110);
+        assert_eq!(all(&history), [(110, 1, "No visual; Pilot 1".into())]);
+    }
+
+    #[test]
+    fn a_kill_is_part_of_what_goes_on() {
+        let mut history = History::default();
+        history.kill(&kill(100), true, 110);
+        let lost = |time| (time, 1, "Loki lost; Sabre; Pilot 1".to_string());
+        assert_eq!(all(&history), [lost(100)]);
+        let mut history = History::default();
+        history.report(100, HERE, &sense(&[pilot(1), pilot(2)]), 100);
+        history.see();
+        // Known late: no news, though it's there.
+        history.kill(&kill(200), false, 200 + NEW);
+        let both = "Loki lost; Sabre; Pilot 2, Pilot 1".to_string();
+        assert_eq!(all(&history), [(200, 2, both)]);
+        assert_eq!(history.unseen(), 0);
+        // Later still, when it was over: who's there doesn't change.
+        let mut history = History::default();
+        history.report(100, HERE, &sense(&[pilot(2)]), 100);
+        history.report(130, HERE, &clear(), 130);
+        history.kill(&kill(90), true, 135);
+        assert_eq!(all(&history)[1], (100, 1, "Loki lost; Pilot 2".into()));
+    }
+
+    #[test]
+    fn keeps_the_last_ones() {
+        let mut history = History::default();
+        for i in 0..MOST + 5 {
+            history.report(i as i64, i, &sense(&[pilot(1)]), 0);
+        }
+        assert_eq!(history.entries().len(), MOST);
+        assert_eq!(history.entries()[0].system, MOST + 4);
+    }
+}

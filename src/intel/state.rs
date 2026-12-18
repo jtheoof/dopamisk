@@ -75,7 +75,7 @@ pub enum Found {
 
 impl Found {
     /// Goes where the pilots go.
-    fn with_pilots(&self) -> bool {
+    pub fn with_pilots(&self) -> bool {
         use Found::*;
         matches!(
             self,
@@ -268,6 +268,23 @@ pub fn danger(known: &[Dated]) -> u32 {
     pilots.max(ships) + more
 }
 
+/// Add what was seen in a system to what's `known` of it; with `replace`,
+/// whoever was said to be there before isn't any more.
+pub fn merge(known: &mut Vec<Dated>, time: i64, replace: bool, found: &[Found]) {
+    let who = |f: &Found| f.is_pilot() || f.is_ship() || matches!(f, Found::Others(_));
+    if replace && found.iter().any(who) {
+        known.retain(|d| !d.found.with_pilots());
+    }
+    for found in found {
+        known.retain(|d| !d.found.same(found));
+        known.push(Dated {
+            time,
+            found: found.clone(),
+            cleared: None,
+        });
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct State {
     known: Known,
@@ -369,22 +386,8 @@ impl State {
         self.leave_others(at, &found);
     }
 
-    /// Something was seen in a system; with `replace`, whoever was said
-    /// to be there before isn't any more.
     fn add(&mut self, time: i64, at: usize, replace: bool, found: &[Found]) {
-        let known = self.known.entry(at).or_default();
-        let who = |f: &Found| f.is_pilot() || f.is_ship() || matches!(f, Found::Others(_));
-        if replace && found.iter().any(who) {
-            known.retain(|d| !d.found.with_pilots());
-        }
-        for found in found {
-            known.retain(|d| !d.found.same(found));
-            known.push(Dated {
-                time,
-                found: found.clone(),
-                cleared: None,
-            });
-        }
+        merge(self.known.entry(at).or_default(), time, replace, found);
     }
 
     /// The pilots `found` in `to` have left every other system. If they
