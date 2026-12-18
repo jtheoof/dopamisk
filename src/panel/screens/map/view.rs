@@ -1132,7 +1132,8 @@ impl MapView {
                 .text_size(text::BODY)
                 .child(swatch(color(ink)))
                 .child(said)
-                .children(worst);
+                .children(worst)
+                .children(popup::bell(&map.alerts_of(system), t));
             let (rows, row) = popup::rows(details, system, &look, window, cx);
             (head, rows, row)
         });
@@ -1563,8 +1564,8 @@ impl MapView {
                 area,
                 popup,
                 pointed,
-                left: match map.intel.get(&system) {
-                    Some(intel) if !pointed => left(now - intel.time),
+                left: match map.popup_since(system, now) {
+                    Some(since) if !pointed => left(now - since),
                     _ => 1.0,
                 },
             });
@@ -1611,8 +1612,8 @@ impl MapView {
         let map = self.state.read(cx);
         let now = now();
         let fade = |p: &Open| {
-            let intel = map.intel.get(&p.system)?;
-            (map.opens_popup(p.system, now)).then(|| steps_in(now - intel.time))
+            let since = map.popup_since(p.system, now)?;
+            Some(steps_in(now - since))
         };
         let waits = self.resting.waiting.map(|_| 1);
         let soon = self.popups.iter().filter_map(fade).chain(waits).min();

@@ -99,6 +99,9 @@ pub struct Engine {
     tokens: u32,
     refilled: i64,
     sounded: Option<(i64, Sound)>,
+    /// The sentences of the rules that the last report or kill fits, also
+    /// when they rest or there's no room for another alert.
+    fits: Vec<String>,
 }
 
 impl Engine {
@@ -117,7 +120,15 @@ impl Engine {
             tokens: BURST,
             refilled: now,
             sounded: None,
+            fits: Vec::new(),
         }
+    }
+
+    /// The sentences of the rules that what was just [`Engine::heard`] or
+    /// [`Engine::killed`] fits, whether it alerted or a rule's pause held
+    /// it back. None for what isn't judged: what's old, or repeated.
+    pub fn take_fits(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.fits)
     }
 
     /// The rules that count from now on. One that was changed starts
@@ -180,6 +191,7 @@ impl Engine {
 
     /// Something was said in an intel channel.
     pub fn heard(&mut self, heard: &Heard, now: i64) -> Option<Alert> {
+        self.fits.clear();
         let report = &heard.report;
         if !self.is_news(report.time, now, FRESH) || report.author == EVE_SYSTEM {
             return None;
@@ -243,6 +255,7 @@ impl Engine {
 
     /// Somebody was killed.
     pub fn killed(&mut self, kill: &Kill, now: i64) -> Option<Alert> {
+        self.fits.clear();
         if !self.is_news(kill.time, now, FRESH_KILL) {
             return None;
         }
@@ -283,9 +296,10 @@ impl Engine {
         now: i64,
     ) -> Option<Alert> {
         let killed = note.kill.map(|_| note.time);
-        if found.is_empty() || systems.is_empty() || !self.has_room(now) {
+        if found.is_empty() || systems.is_empty() {
             return None;
         }
+        let has_room = self.has_room(now);
         let mut hits: Vec<Hit> = Vec::new();
         for rule in &self.rules {
             let When::Intel(intel) = &rule.when else {
@@ -304,6 +318,7 @@ impl Engine {
             let Some((system, jumps, from)) = places.min_by_key(|p| p.1) else {
                 continue;
             };
+            self.fits.push(rule.when.sentence());
             let resting = self.rests.iter().any(|r| {
                 let paused = now - r.at < i64::from(rule.repeat_secs);
                 let same_fight =
@@ -319,6 +334,11 @@ impl Engine {
                     from,
                 });
             }
+        }
+        // Rules that differ in what they do say the same.
+        self.fits.dedup();
+        if !has_room {
+            return None;
         }
         // The nearest tells it best.
         hits.sort_by_key(|h| h.jumps);
@@ -1100,6 +1120,24 @@ mod tests {
         assert_eq!(game.say(1002, "Scout", "N2IS-B  Ana"), None);
         assert!(game.say(1005, "Scout", "N2IS-B  Bob").is_some());
         assert!(game.say(1040, "Scout", "N2IS-B  Ana").is_some());
+    }
+
+    #[test]
+    fn a_resting_rule_still_fits() {
+        let mut game = intel(near(system("N2IS-B"), 0, 2));
+        let sentence = ["When any pilot is reported within 2 jumps of N2IS-B"];
+        assert!(game.say(1001, "Scout", "N2IS-B  Ana").is_some());
+        assert_eq!(game.engine.take_fits(), sentence);
+        assert!(game.engine.take_fits().is_empty());
+        // Too soon for another alert, but it's what it asks for.
+        assert!(game.say(1005, "Scout", "N2IS-B  Bob").is_none());
+        assert_eq!(game.engine.take_fits(), sentence);
+        // Neither a question nor something far away.
+        assert!(game.say(1006, "Scout", "N2IS-B status?").is_none());
+        assert!(game.engine.take_fits().is_empty());
+        let far = format!("{}  Cyd", away("N2IS-B", 4));
+        assert!(game.say(1007, "Scout", &far).is_none());
+        assert!(game.engine.take_fits().is_empty());
     }
 
     #[test]

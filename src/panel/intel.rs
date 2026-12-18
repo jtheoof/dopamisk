@@ -63,6 +63,21 @@ pub struct News {
 
 impl EventEmitter<News> for Intel {}
 
+/// Some of the news is what alerts ask for, whether they alerted or were
+/// resting. It comes after the [`News`] it's from.
+pub struct AskedFor {
+    pub what: Told,
+    /// The alerts' sentences.
+    pub alerts: Vec<String>,
+}
+
+pub enum Told {
+    Heard(Rc<Heard>),
+    Kill(Kill),
+}
+
+impl EventEmitter<AskedFor> for Intel {}
+
 impl Intel {
     /// Start following the channels set in the config.
     pub fn start(store: &Entity<Store>, cx: &mut App) -> Entity<Intel> {
