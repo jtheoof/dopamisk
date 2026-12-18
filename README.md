@@ -315,7 +315,7 @@ To notice scans, Dopamisk looks at text as it's copied, on your computer only. A
 
 #### Alerts
 
-The **Alerts** screen has the rules. Start from one of its examples, change what you like, and the sentence at the top says what you made. The alerts work as long as Dopamisk runs (`dopamisk start`), with every window closed.
+The **Alerts** screen has the rules. No alert goes off until there's one that's on: without any, the screen says so, and adds the most useful one in a click (hostiles reported within 5 jumps of your characters). Or start from one of its examples, change what you like, and the sentence at the top says what you made. The alerts work as long as Dopamisk runs (`dopamisk start`), with every window closed.
 
 - **Intel Is Reported**: any pilot or ship, pilots and ship classes you choose, a gate camp, bubbles, a wormhole, an ESS or a skyhook, from and to a number of jumps from a system, from one of your characters or from any of them. It needs your [intel channels](#intel-channels). Kills on zKillboard count too, unless you untick them, but not those your own alliance or corporation made: to know them, Dopamisk asks ESI who your characters fly for. **Only Undocked Characters** leaves out the characters that are docked: it needs an [EVE login](#eve-logins) for each of them. Those that aren't logged in, and those EVE doesn't answer for within two seconds, count as undocked, so that no alert is missed.
 - **It Happens to You**: one of your characters is attacked, warp scrambled, decloaked, in combat or out of it, out of charges, done with an asteroid, or invited to a conversation. EVE writes these in its game logs, so "Log game info to file" must be on, and the game in English.

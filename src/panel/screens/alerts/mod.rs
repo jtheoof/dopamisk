@@ -503,6 +503,14 @@ impl Alerts {
         self.show(Page::Rules, cx);
     }
 
+    /// For who has none. It may be the one just removed.
+    fn add_most_useful(&mut self, cx: &mut Context<Self>) {
+        let rule = draft::most_useful();
+        self.removed.take_if(|(_, removed)| removed.same(&rule));
+        self.set_alerts(move |a| draft::keep(a, None, &rule), cx);
+        cx.notify();
+    }
+
     fn remove(&mut self, rule: Rule, cx: &mut Context<Self>) {
         let rules = &self.shared.config(cx).alerts.rules;
         let Some(index) = rules.iter().position(|r| r.same(&rule)) else {
