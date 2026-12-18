@@ -81,10 +81,38 @@ pub struct Scene {
     pub font: SharedString,
 }
 
+/// What was made for this frame or the one before; the rest is dropped.
+struct Recent<K, V> {
+    now: HashMap<K, V>,
+    before: HashMap<K, V>,
+}
+
+impl<K, V> Default for Recent<K, V> {
+    fn default() -> Self {
+        Recent {
+            now: HashMap::new(),
+            before: HashMap::new(),
+        }
+    }
+}
+
+impl<K: Eq + std::hash::Hash, V: Clone> Recent<K, V> {
+    fn next_frame(&mut self) {
+        self.before = std::mem::take(&mut self.now);
+    }
+
+    fn get(&mut self, key: K, make: impl FnOnce() -> V) -> V {
+        let before = &mut self.before;
+        let kept = |key: &K| before.remove(key).unwrap_or_else(make);
+        self.now.entry(key).or_insert_with_key(kept).clone()
+    }
+}
+
 /// Lines of text already shaped: names stay the same from frame to frame.
 #[derive(Default)]
 pub struct Shaped {
-    lines: HashMap<(SharedString, u32, u32), ShapedLine>,
+    /// Those with an age in them are new all the time.
+    lines: Recent<(SharedString, u32, u32), ShapedLine>,
     /// By system: its name, its security.
     names: HashMap<usize, (ShapedLine, ShapedLine)>,
     font: SharedString,
@@ -95,7 +123,7 @@ impl Shaped {
         let key = (text.clone(), f32::from(at).to_bits(), ink.0);
         let font = &self.font;
         let shape = || shape(text, font, at, ink, window);
-        self.lines.entry(key).or_insert_with(shape).clone()
+        self.lines.get(key, shape)
     }
 }
 
@@ -403,6 +431,7 @@ impl Scene {
                 ..Default::default()
             };
         }
+        shaped.lines.next_frame();
         let mask = ContentMask { bounds };
         let regions = window.with_content_mask(Some(mask), |window| {
             window.paint_quad(fill(bounds, color(self.tokens.map_background)));
@@ -756,6 +785,22 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_no_longer_drawn_is_forgotten() {
+        let mut lines = Recent::default();
+        assert_eq!(lines.get("Jita", || 1), 1);
+        assert_eq!(lines.get("3 hostiles, 1s", || 2), 2);
+        lines.next_frame();
+        // Kept, and made once, for as long as it's drawn.
+        assert_eq!(lines.get("Jita", || 10), 1);
+        assert_eq!(lines.get("Jita", || 10), 1);
+        assert_eq!(lines.get("3 hostiles, 2s", || 3), 3);
+        lines.next_frame();
+        assert_eq!(lines.get("Jita", || 10), 1);
+        assert_eq!(lines.get("3 hostiles, 1s", || 4), 4);
+        assert_eq!((lines.now.len(), lines.before.len()), (2, 1));
+    }
 
     #[test]
     fn gates_leave_room_for_systems() {
