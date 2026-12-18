@@ -5,19 +5,86 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// `[alerts]` table.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Written", into = "Written")]
 pub struct AlertSettings {
     /// How loud the sounds are, 0 to 100.
     pub volume: u8,
     /// The groups switched off, by name.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub groups_off: Vec<String>,
     /// `[alerts.popup]`.
     pub popup: PopupSettings,
     /// `[[alerts.rules]]`.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<Rule>,
+    /// Those there that make no sense, from a typo or a later version.
+    /// They're kept, to be written back as they are.
+    pub unread: Vec<toml::Value>,
+}
+
+/// [`AlertSettings`] as it's written. Rules are written by hand, too: one
+/// that can't be read must not keep the whole config from being.
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct Written {
+    volume: u32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    groups_off: Vec<String>,
+    popup: PopupSettings,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    rules: Vec<WrittenRule>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum WrittenRule {
+    Read(Rule),
+    Unread(toml::Value),
+}
+
+impl Default for Written {
+    fn default() -> Self {
+        AlertSettings::default().into()
+    }
+}
+
+impl From<Written> for AlertSettings {
+    fn from(written: Written) -> Self {
+        let mut settings = AlertSettings {
+            volume: written.volume.min(100) as u8,
+            groups_off: written.groups_off,
+            popup: written.popup,
+            rules: Vec::new(),
+            unread: Vec::new(),
+        };
+        for rule in written.rules {
+            match rule {
+                WrittenRule::Read(rule) => settings.rules.push(rule),
+                WrittenRule::Unread(value) => settings.unread.push(value),
+            }
+        }
+        settings
+    }
+}
+
+impl From<AlertSettings> for Written {
+    fn from(settings: AlertSettings) -> Self {
+        let rules = settings.rules.into_iter().map(WrittenRule::Read);
+        let unread = settings.unread.into_iter().map(WrittenRule::Unread);
+        Written {
+            volume: settings.volume.into(),
+            groups_off: settings.groups_off,
+            popup: settings.popup,
+            rules: rules.chain(unread).collect(),
+        }
+    }
+}
+
+/// What's wrong with a rule that can't be read, on a line.
+pub fn unread_because(rule: &toml::Value) -> String {
+    match rule.clone().try_into::<Rule>() {
+        Ok(_) => String::new(),
+        Err(e) => e.message().lines().next().unwrap_or_default().to_string(),
+    }
 }
 
 impl Default for AlertSettings {
@@ -27,6 +94,7 @@ impl Default for AlertSettings {
             groups_off: Vec::new(),
             popup: PopupSettings::default(),
             rules: Vec::new(),
+            unread: Vec::new(),
         }
     }
 }
@@ -519,7 +587,7 @@ impl When {
             When::Intel(i) => {
                 let mut what: Vec<String> = i.of.iter().map(|r| r.words().to_string()).collect();
                 what.extend(i.pilots.iter().cloned());
-                what.extend(i.ship_classes.iter().cloned());
+                what.extend(i.ship_classes.iter().map(|c| format!("any {c}")));
                 if what.is_empty() {
                     what.push("nothing yet".into());
                 }
@@ -657,7 +725,10 @@ mod tests {
                 intel(&[Ships], system(), 2, 2),
                 "When any ship is reported 2 jumps from N2IS-B",
             ),
-            (named, "When Ana Prime or Interdictor is reported in N2IS-B"),
+            (
+                named,
+                "When Ana Prime or any Interdictor is reported in N2IS-B",
+            ),
         ] {
             assert_eq!(When::Intel(intel).sentence(), says);
         }
@@ -792,5 +863,26 @@ mod tests {
             panic!("{:?}", read.rules[0].when);
         };
         assert_eq!((i.from, i.to, i.kills), (0, 3, true));
+    }
+
+    #[test]
+    fn a_rule_with_a_typo_is_left_out_and_kept() {
+        let text = r#"
+            volume = 300
+            [[rules]]
+            when = { what = "intel", of = ["pilot"] }
+            [[rules]]
+            when = { what = "game", of = ["scrambled"] }
+            [[rules]]
+            when = { what = "from-a-later-version", at = 3 }
+        "#;
+        let read: AlertSettings = toml::from_str(text).unwrap();
+        assert_eq!((read.volume, read.rules.len()), (100, 1));
+        assert_eq!(read.unread.len(), 2);
+        let why = unread_because(&read.unread[0]);
+        assert!(why.contains("pilot"), "{why}");
+        let again = toml::to_string_pretty(&read).unwrap();
+        assert!(again.contains("from-a-later-version") && again.contains("\"pilot\""));
+        assert_eq!(toml::from_str::<AlertSettings>(&again).unwrap(), read);
     }
 }
