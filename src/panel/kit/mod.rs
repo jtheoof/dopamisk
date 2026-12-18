@@ -41,7 +41,7 @@ mod tabs;
 
 pub use button::{Button, ButtonRow};
 pub use checkbox::Checkbox;
-pub use dropdown::{Choice, Choices, Dropdown};
+pub use dropdown::{Choice, Choices, Dropdown, Group};
 pub use frame::Cut;
 pub use input::{commit_typing, set_text, StepAction, TextInput};
 pub use key_recorder::{keystroke_code, modifier_items, KeyRecorder};

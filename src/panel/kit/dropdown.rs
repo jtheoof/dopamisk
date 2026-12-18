@@ -9,13 +9,14 @@
 //! without its own frame and restyled through the kit theme (see
 //! `theme::restyle_kit`). Its value lives in a `SelectState` entity: use
 //! [`Choices`] to hold one and keep it in step with the screen's state.
+//! A long list can be in named [`Group`]s.
 
 use gpui::{
-    div, prelude::*, App, Context, Entity, Focusable, IntoElement, RenderOnce, SharedString,
-    Subscription, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, Focusable, IntoElement, RenderOnce,
+    SharedString, Subscription, Window,
 };
-use gpui_component::select::{Select, SelectEvent, SelectItem, SelectState};
-use gpui_component::{Icon, Sizable};
+use gpui_component::select::{Select, SelectDelegate, SelectEvent, SelectItem, SelectState};
+use gpui_component::{Icon, IndexPath, Sizable};
 
 use super::frame::{self, Cut};
 use super::icons;
@@ -24,9 +25,80 @@ use crate::panel::theme::{color, kit_size, size, text, tokens};
 /// The group of a dropdown's frame, for its placeholder.
 const GROUP: &str = "dropdown";
 
+/// Items of a dropdown under a name of their own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Group<T> {
+    /// `None` only in a list without groups: GPUI Kit gives all names the
+    /// height of the first.
+    title: Option<SharedString>,
+    pub items: Vec<T>,
+}
+
+impl<T> Group<T> {
+    pub fn new(title: impl Into<SharedString>, items: Vec<T>) -> Self {
+        Group {
+            title: Some(title.into()),
+            items,
+        }
+    }
+
+    pub fn title(&self) -> &str {
+        self.title.as_deref().unwrap_or_default()
+    }
+}
+
+/// What GPUI Kit's list asks for what it shows.
+pub struct Groups<T>(Vec<Group<T>>);
+
+impl<T: SelectItem + 'static> SelectDelegate for Groups<T> {
+    type Item = T;
+
+    fn sections_count(&self, _: &App) -> usize {
+        self.0.len()
+    }
+
+    fn items_count(&self, section: usize) -> usize {
+        self.0.get(section).map_or(0, |g| g.items.len())
+    }
+
+    fn item(&self, ix: IndexPath) -> Option<&T> {
+        self.0.get(ix.section)?.items.get(ix.row)
+    }
+
+    fn position<V>(&self, value: &V) -> Option<IndexPath>
+    where
+        T: SelectItem<Value = V>,
+        V: PartialEq,
+    {
+        self.0.iter().enumerate().find_map(|(section, group)| {
+            let row = group.items.iter().position(|i| i.value() == value)?;
+            Some(IndexPath::default().section(section).row(row))
+        })
+    }
+
+    fn render_section_header(
+        &self,
+        section: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let title = self.0.get(section)?.title.clone()?;
+        let t = tokens(window, cx);
+        let header = div()
+            // In line with the items' text.
+            .px(size::S4)
+            .pt(size::S8)
+            .pb(size::S4)
+            .text_size(text::DETAIL)
+            .text_color(color(t.text_secondary))
+            .child(title);
+        Some(header.into_any_element())
+    }
+}
+
 #[derive(IntoElement)]
 pub struct Dropdown<T: SelectItem + 'static> {
-    state: Entity<SelectState<Vec<T>>>,
+    state: Entity<SelectState<Groups<T>>>,
     items: Vec<T>,
     placeholder: Option<SharedString>,
     accessibility_label: Option<SharedString>,
@@ -37,7 +109,7 @@ impl<T: SelectItem + Clone + 'static> Dropdown<T> {
     pub fn new(choices: &Choices<T>) -> Self {
         Dropdown {
             state: choices.state.clone(),
-            items: choices.items.clone(),
+            items: choices.items().cloned().collect(),
             placeholder: None,
             accessibility_label: None,
             disabled: false,
@@ -197,8 +269,15 @@ impl<V: Clone + PartialEq + 'static> SelectItem for Choice<V> {
 /// A dropdown's state and the items it was last given, so they're only
 /// replaced when they change (replacing them closes an open list).
 pub struct Choices<T: SelectItem + 'static> {
-    state: Entity<SelectState<Vec<T>>>,
-    items: Vec<T>,
+    state: Entity<SelectState<Groups<T>>>,
+    groups: Vec<Group<T>>,
+}
+
+impl<T: SelectItem + 'static> Choices<T> {
+    /// The items last given.
+    pub fn items(&self) -> impl Iterator<Item = &T> {
+        self.groups.iter().flat_map(|g| &g.items)
+    }
 }
 
 impl<T: SelectItem + PartialEq + Clone + 'static> Choices<T> {
@@ -212,11 +291,11 @@ impl<T: SelectItem + PartialEq + Clone + 'static> Choices<T> {
     where
         T::Value: Clone,
     {
-        let state = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let state = cx.new(|cx| SelectState::new(Groups(Vec::new()), None, window, cx));
         let sub = cx.subscribe_in(
             &state,
             window,
-            move |this, _, ev: &SelectEvent<Vec<T>>, window, cx| {
+            move |this, _, ev: &SelectEvent<Groups<T>>, window, cx| {
                 if let SelectEvent::Confirm(Some(v)) = ev {
                     on_pick(this, v.clone(), window, cx);
                 }
@@ -225,15 +304,10 @@ impl<T: SelectItem + PartialEq + Clone + 'static> Choices<T> {
         (
             Choices {
                 state,
-                items: Vec::new(),
+                groups: Vec::new(),
             },
             sub,
         )
-    }
-
-    /// The items last given.
-    pub fn items(&self) -> &[T] {
-        &self.items
     }
 
     /// Show `items` with `selected` picked, touching the widget only
@@ -247,10 +321,24 @@ impl<T: SelectItem + PartialEq + Clone + 'static> Choices<T> {
     ) where
         T::Value: PartialEq,
     {
-        if self.items != items {
-            self.items = items.clone();
+        let group = Group { title: None, items };
+        self.set_groups(vec![group], selected, window, cx);
+    }
+
+    /// [`Choices::set`] with the items in groups.
+    pub fn set_groups(
+        &mut self,
+        groups: Vec<Group<T>>,
+        selected: Option<&T::Value>,
+        window: &mut Window,
+        cx: &mut App,
+    ) where
+        T::Value: PartialEq,
+    {
+        if self.groups != groups {
+            self.groups = groups.clone();
             self.state
-                .update(cx, |s, cx| s.set_items(items, window, cx));
+                .update(cx, |s, cx| s.set_items(Groups(groups), window, cx));
         }
         let current = self.state.read(cx).selected_value().cloned();
         if current.as_ref() != selected {

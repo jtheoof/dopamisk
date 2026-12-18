@@ -370,7 +370,9 @@ size in `text`, a small `▾` at the right. The bottom-right corner is cut
 at 45°, about 6 px. The `▾` is a small filled triangle, not an
 outline chevron. Open: a `surface-popup` list with 1 px
 `border-popup`, the current item on `selected-item`. Hover: `hover`
-fill. The list opens at once, with no fade or slide. Focus: the
+fill. The list opens at once, with no fade or slide, on the current item.
+A long one is in groups, each under its name in `text-secondary` at detail
+size, and scrolls. Focus: the
 border in `border-primary`. Disabled: same frame,
 the value (or the placeholder) in `text-disabled`, no focus. The
 placeholder turns from `text-secondary` to `text` under the pointer,
