@@ -84,7 +84,9 @@ pub fn paint(
 
 /// A frame behind a control's content: put it first among the children
 /// of a `.relative()` element. `hover` replaces `inside` while the pointer
-/// is over it (the element needs a hover style so gpui repaints it).
+/// is over it. The element needs both a hover style and an id: gpui only
+/// repaints on a hover change for an element that has the two, and
+/// without them the fill changes late, when something else repaints.
 pub fn backdrop(
     cut: Cut,
     inside: Option<Hsla>,

@@ -65,6 +65,10 @@ impl RenderOnce for TextInput {
         let step = self.on_step.filter(|_| !disabled);
         let arrow = |icon: IconName, action: StepAction, f: OnStep| {
             div()
+                .id(match action {
+                    StepAction::Increment => "increment",
+                    StepAction::Decrement => "decrement",
+                })
                 .flex()
                 .items_center()
                 .justify_center()
@@ -80,6 +84,8 @@ impl RenderOnce for TextInput {
                 })
         };
         div()
+            // The hover fill needs an id (see `frame::backdrop`).
+            .id(("text-input", self.state.entity_id()))
             .relative()
             .flex()
             .items_center()

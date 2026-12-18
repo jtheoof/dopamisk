@@ -99,6 +99,8 @@ impl RenderOnce for Slider {
                     ),
             );
         div()
+            // Without an id, gpui doesn't repaint when hover changes.
+            .id(("slider-row", self.state.entity_id()))
             .relative()
             .flex()
             .flex_1()
