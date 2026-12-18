@@ -1,0 +1,15 @@
+//! Intel Alerts, after Rift (see `docs/rift-features.md`): rules the user
+//! writes, "when this happens, do that".
+//!
+//! - `rules`: a rule, as it's kept in config.toml, and as a sentence.
+//! - `engine`: which rules something new sets off, and what to show.
+//! - `game_log`: what happens to a character, from EVE's game logs.
+//! - `watch` follows the game logs and the chat on a thread, for
+//!   `panel::screens::alerts`, which has the window and does what the
+//!   rules say. Intel comes from `panel::intel`.
+//! - `sound`: the sounds.
+
+// Until the window uses all of it.
+#![allow(dead_code)]
+
+pub mod game_log;
