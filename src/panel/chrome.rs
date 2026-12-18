@@ -10,6 +10,7 @@ use std::sync::{Arc, LazyLock};
 use gpui::{
     div, img, prelude::*, AnyView, App, Context, CursorStyle, Decorations, Entity, Image,
     ImageFormat, IntoElement, MouseButton, Render, ResizeEdge, SharedString, Tiling, Window,
+    WindowBounds,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
@@ -57,8 +58,15 @@ impl Chrome {
             cx.observe(&panel, |_, _, cx| cx.notify()),
             cx.observe(&shared.status, |_, _, cx| cx.notify()),
             // Keep the window's size for next time.
+            // The content's size, without the shadow GPUI Kit's Root
+            // keeps round a client-decorated window (`bounds()` includes
+            // it, and saving that grew the window each launch), and only
+            // a floating window's: not a maximized or fullscreen one.
             cx.observe_window_bounds(window, move |_, window, cx| {
-                let s = window.bounds().size;
+                let WindowBounds::Windowed(inner) = window.inner_window_bounds() else {
+                    return;
+                };
+                let s = inner.size;
                 let (w, h) = (
                     f32::from(s.width).round() as u32,
                     f32::from(s.height).round() as u32,
