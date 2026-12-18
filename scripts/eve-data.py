@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Build assets/map/sde.json, the region map's data, from CCP's SDE.
+"""Build assets/eve/universe.json and types.json from CCP's SDE.
 
-Downloads mapRegions, mapSolarSystems and mapStargates from the latest
-SDE release (https://sde.evetech.net/), keeps the systems that have a
-`position2D` (known space) and the gates between them, writes one
-compact JSON file, and prints what changed against the file it
-replaces. See docs/map-data.md for the format and how to update.
+Downloads the tables it needs from the latest SDE release
+(https://sde.evetech.net/), writes the systems, regions and gates to one
+compact JSON file and the item types to another, and prints what changed
+against the files they replace. See docs/eve-data.md for the formats and
+how to update.
 
 Usage:
-    python3 scripts/map-data.py            # latest release
-    python3 scripts/map-data.py --from DIR # <table>.jsonl files already
+    python3 scripts/eve-data.py            # latest release
+    python3 scripts/eve-data.py --from DIR # <table>.jsonl files already
                                            # downloaded into DIR
 Only the Python standard library is needed.
 """
@@ -22,17 +22,33 @@ import urllib.request
 from pathlib import Path
 
 SDE = "https://sde.evetech.net/tranquility/latest/"
-TABLES = ("mapRegions", "mapSolarSystems", "mapStargates")
-OUT = Path(__file__).resolve().parent.parent / "assets" / "map" / "sde.json"
+TABLES = (
+    "mapRegions",
+    "mapSolarSystems",
+    "mapStargates",
+    "types",
+    "groups",
+    "categories",
+)
+ASSETS = Path(__file__).resolve().parent.parent / "assets" / "eve"
+OUT = ASSETS / "universe.json"
+TYPES_OUT = ASSETS / "types.json"
 # position2D is in metres (about 1e17 across New Eden). Divided by this,
 # it fits in integers of a few thousand, which keeps the file small and
 # still separates every system.
 SCALE = 1e13
+# Metres in a light year, as EVE counts jump range.
+LIGHT_YEAR = 9.4607304725808e15
+# Types by category. Those nobody names in chat or sees on a d-scan are
+# left out, which keeps the file to a third.
+SKIPPED = {"SKINs", "Blueprint", "Personalization", "Special Edition Assets", "Expert Systems"}
+# Not published, but on a d-scan: wrecks, beacons, NPCs.
+ON_SCAN = {"Celestial", "Entity"}
 
 
 def fetch(url):
     request = urllib.request.Request(
-        url, headers={"Accept-Encoding": "gzip", "User-Agent": "dopamisk-map-data"}
+        url, headers={"Accept-Encoding": "gzip", "User-Agent": "dopamisk-eve-data"}
     )
     with urllib.request.urlopen(request, timeout=120) as response:
         body = response.read()
@@ -46,7 +62,7 @@ def rows(text):
 
 
 def load(source_dir):
-    """The three tables, and where they came from."""
+    """The tables, and where they came from."""
     if source_dir:
         tables = {t: rows((source_dir / f"{t}.jsonl").read_text("utf-8")) for t in TABLES}
         return tables, {"url": str(source_dir), "release": None, "buildNumber": None}
@@ -64,10 +80,39 @@ def load(source_dir):
     return tables, source
 
 
+def flat(position):
+    if position is None:
+        return None
+    return [round(position["x"] / SCALE), round(-position["y"] / SCALE)]
+
+
+def build_types(tables, source):
+    categories = {c["categoryID"]: c["name"]["en"] for c in tables["categories"]}
+    groups = {g["groupID"]: g for g in tables["groups"]}
+    category = lambda t: categories[groups[t["groupID"]]["categoryID"]]
+    named = [t for t in tables["types"] if t.get("published") and category(t) not in SKIPPED]
+    scanned = [t for t in tables["types"] if not t.get("published") and category(t) in ON_SCAN]
+    used = {t["groupID"] for t in named + scanned}
+    used_categories = {groups[g]["categoryID"] for g in used}
+    return {
+        "source": source,
+        # [categoryID, name]
+        "categories": sorted([i, n] for i, n in categories.items() if i in used_categories),
+        # [groupID, name, categoryID]
+        "groups": sorted([i, groups[i]["name"]["en"], groups[i]["categoryID"]] for i in used),
+        # [typeID, name, groupID], and the mass in kg for ships
+        "types": sorted(
+            [t["typeID"], t["name"]["en"], t["groupID"]]
+            + ([round(t.get("mass", 0))] if category(t) == "Ship" else [])
+            for t in named
+        ),
+        # [typeID, groupID]: a d-scan gives their name
+        "unnamed": sorted([t["typeID"], t["groupID"]] for t in scanned),
+    }
+
+
 def build(tables, source):
-    systems = [
-        s for s in tables["mapSolarSystems"] if s.get("position2D") is not None
-    ]
+    systems = tables["mapSolarSystems"]
     ids = {s["solarSystemID"] for s in systems}
     used_regions = {s["regionID"] for s in systems}
     gates = sorted(
@@ -86,7 +131,9 @@ def build(tables, source):
             if r["regionID"] in used_regions
         ),
         # [solarSystemID, name, regionID, constellationID, securityStatus,
-        #  x, y]: position2D / scale, y pointing down (screen axes).
+        #  map, position]: map is [x, y], position2D / scale with y
+        #  pointing down (screen axes), null for systems not on the map;
+        #  position is [x, y, z] in light years.
         "systems": sorted(
             [
                 s["solarSystemID"],
@@ -94,8 +141,8 @@ def build(tables, source):
                 s["regionID"],
                 s["constellationID"],
                 round(s["securityStatus"], 4),
-                round(s["position2D"]["x"] / SCALE),
-                round(-s["position2D"]["y"] / SCALE),
+                flat(s.get("position2D")),
+                [round(s["position"][axis] / LIGHT_YEAR, 3) for axis in "xyz"],
             ]
             for s in systems
         ),
@@ -120,7 +167,7 @@ def report(old, new):
         i for i in after.keys() & before.keys() if after[i][2:4] != before[i][2:4]
     )
     placed = sorted(
-        i for i in after.keys() & before.keys() if after[i][5:7] != before[i][5:7]
+        i for i in after.keys() & before.keys() if after[i][5] != before[i][5]
     )
     old_gates = {tuple(g) for g in old["gates"]}
     new_gates = {tuple(g) for g in new["gates"]}
@@ -148,24 +195,47 @@ def report(old, new):
         print("regions changed")
 
 
+def report_types(old, new):
+    before = {t[0]: t for t in old["types"]} if old else {}
+    after = {t[0]: t for t in new["types"]}
+    print(f"types: {len(before)} -> {len(after)}")
+    ships = {g[0] for g in new["groups"] if g[2] == 6}
+    added = [after[i][1] for i in sorted(after.keys() - before.keys()) if after[i][2] in ships]
+    removed = [before[i][1] for i in sorted(before.keys() - after.keys()) if before[i][2] in ships]
+    for label, names in (("ships added", added), ("ships removed", removed)):
+        if names:
+            print(f"  {label}: {len(names)} ({', '.join(names[:20])})")
+
+
+def write(path, data):
+    """One row per line: diffs stay readable."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    parts = []
+    for key, value in data.items():
+        if isinstance(value, list):
+            rows = ",\n".join(
+                json.dumps(x, ensure_ascii=False, separators=(",", ":")) for x in value
+            )
+            parts.append(f'"{key}": [\n{rows}\n]')
+        else:
+            parts.append(f'"{key}": {json.dumps(value)}')
+    path.write_text("{\n" + ",\n".join(parts) + "\n}\n", encoding="utf-8", newline="\n")
+    print(f"wrote {path}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--from", dest="source_dir", type=Path)
     args = parser.parse_args()
-    old = json.loads(OUT.read_text("utf-8")) if OUT.exists() else None
-    new = build(*load(args.source_dir))
-    report(old, new)
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    with open(OUT, "w", encoding="utf-8", newline="\n") as f:
-        # One system or gate per line: diffs stay readable.
-        f.write("{\n")
-        f.write(f'"source": {json.dumps(new["source"])},\n')
-        f.write(f'"scale": {json.dumps(new["scale"])},\n')
-        for key in ("regions", "systems", "gates"):
-            items = ",\n".join(json.dumps(x, ensure_ascii=False, separators=(",", ":")) for x in new[key])
-            f.write(f'"{key}": [\n{items}\n]' + (",\n" if key != "gates" else "\n"))
-        f.write("}\n")
-    print(f"wrote {OUT}")
+    read = lambda path: json.loads(path.read_text("utf-8")) if path.exists() else None
+    tables, source = load(args.source_dir)
+    for path, make, tell in (
+        (OUT, build, report),
+        (TYPES_OUT, build_types, report_types),
+    ):
+        new = make(tables, source)
+        tell(read(path), new)
+        write(path, new)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,91 @@
+# EVE's game data
+
+Dopamisk has New Eden's systems and EVE's item types built in, for the
+map and for reading intel and d-scans. They're generated from CCP's
+Static Data Export (SDE) by `scripts/eve-data.py` and committed in
+`assets/eve/`, so a build needs no network. This page says where the data
+comes from and how to update it after an EVE patch.
+
+## Source
+
+The SDE API: <https://sde.evetech.net/tranquility/latest/>, documented
+at <https://developers.eveonline.com/docs/services/static-data/>.
+`latest/` answers with the current release (`release`, `buildNumber`).
+These tables are used, as JSON Lines:
+
+- `mapRegions`: `regionID`, `name.en`
+- `mapSolarSystems`: `solarSystemID`, `name.en`, `regionID`,
+  `constellationID`, `securityStatus`, `position`, `position2D`
+- `mapStargates`: `solarSystemID`, `destination.solarSystemID`
+- `types`: `typeID`, `name.en`, `groupID`, `published`, `mass`
+- `groups`, `categories`: their IDs and `name.en`
+
+`position2D` is CCP's schematic 2D layout of the map, the one the game
+shows, not a projection of the 3D `position`. Only known space has one.
+
+The SDE page states no licence of its own. CCP publishes the SDE for
+third-party tools, and Rift ships the same data, but check CCP's
+developer terms before relying on more of it.
+
+## Format
+
+JSON objects with one row per line, so that updates diff well. Both start
+with `source`: the SDE URL, `release` and `buildNumber`.
+
+`universe.json`, read by `src/eve_data/universe.rs`:
+
+- `scale`: what `position2D` was divided by (1e13)
+- `regions`: `[regionID, name]`
+- `systems`: `[solarSystemID, name, regionID, constellationID,
+  securityStatus, map, position]`, sorted by ID. `map` is `[x, y]`,
+  `position2D` divided by `scale` and rounded, with y negated so it
+  points down as on screen; `null` outside known space. `position` is
+  `[x, y, z]` in light years
+- `gates`: `[solarSystemID, solarSystemID]`, each pair once, smaller ID
+  first
+
+`types.json`, read by `src/eve_data/types.rs`:
+
+- `categories`: `[categoryID, name]`
+- `groups`: `[groupID, name, categoryID]`
+- `types`: `[typeID, name, groupID]`, with the mass in kg after it for
+  ships. Skins, blueprints and the like are left out
+- `unnamed`: `[typeID, groupID]` of what isn't published but shows on a
+  d-scan (wrecks, beacons, NPCs)
+
+## Updating
+
+When CCP publishes a new SDE (after most patches), from the repository
+root:
+
+1. `python3 scripts/eve-data.py`
+
+   It needs Python 3 and nothing else. It downloads the tables
+   (about 160 MB), rewrites both files, and prints the release and what
+   changed against the previous file: systems added, removed, renamed,
+   moved to another region or constellation, or moved on the map, and
+   gates added or removed, and the same for ships. With `--from DIR` it reads
+   `<table>.jsonl` files from `DIR` instead, but then can't record the
+   release, which the tests require: use it only to try things out.
+
+2. Read the report. Expect small changes (a renamed system, a new
+   gate). Hundreds of systems gone or moved usually means the export's
+   format changed: check the tables' schemas
+   (`<table>.schema.json` next to each table) against the field list
+   above and fix the script before going further.
+
+3. `cargo test eve_data`
+
+   The tests in `src/eve_data/` check that the file parses, that it
+   still covers known space (counts), that every system's region and
+   every gate's ends exist, that IDs, names and positions are unique,
+   and that a few landmarks hold (Jita in The Forge, the Jita–Perimeter
+   gate, N2IS-B in Deklein, short gates inside a region). If CCP really
+   renamed or moved a landmark, update the test and say so in the
+   commit.
+
+4. Commit only the two files in `assets/eve/` (and the script or tests, if they
+   had to change, in their own commits), as
+   `fix: update EVE's game data to SDE <release>`, with the script's
+   report in the body. `fix` makes the next release carry it in its
+   notes.

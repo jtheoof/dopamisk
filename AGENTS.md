@@ -107,11 +107,12 @@ they take over focus while they run: run them when you're away from the
 keyboard or in a nested compositor, and never from an agent without
 asking.
 
-## Map data
+## EVE's game data
 
-`assets/map/sde.json`, the region map's systems and gates, is generated
-from CCP's static data by `scripts/map-data.py`. To update it after an
-EVE patch, or to change what it holds, follow `docs/map-data.md`.
+`assets/eve/universe.json` and `types.json`, the systems, gates and item
+types, are generated from CCP's static data by `scripts/eve-data.py`. To
+update them after an EVE patch, or to change what they hold, follow
+`docs/eve-data.md`.
 
 ## Agents
 
