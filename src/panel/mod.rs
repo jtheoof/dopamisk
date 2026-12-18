@@ -12,6 +12,9 @@
 //!   literals: a test in `literals` fails on one anywhere else.
 //! - `kit`: the widgets. `store`: config.toml and eve_accounts.toml.
 //! - `screens`: one file per screen.
+//! - `windows`: features in windows of their own, opened from the
+//!   sidebar. They're screens as well, listed in `screens::windows`: a
+//!   view fills its window, and scrolls what needs it itself.
 //!
 //! # The screen pattern
 //!
@@ -73,5 +76,6 @@ mod screens;
 mod store;
 mod theme;
 mod tokens;
+mod windows;
 
 pub use app::{run, Mode};

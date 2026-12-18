@@ -30,12 +30,20 @@ pub fn all(shared: &Shared, cx: &mut App) -> Vec<Box<dyn AnyScreen>> {
     ]
 }
 
-/// A screen of the panel: its state, which lives as long as the app,
+/// The features with windows of their own, in the order of the sidebar,
+/// below the screens.
+pub fn windows(_shared: &Shared, _cx: &mut App) -> Vec<Box<dyn AnyScreen>> {
+    vec![]
+}
+
+/// A screen of the panel, or a feature in its own window: its state, which lives as long as the app,
 /// and its view, rebuilt in each window the panel opens.
 pub trait Screen: Sized + 'static {
     /// The sidebar label, in Title Case.
     const TITLE: &'static str;
     const ICON: IconName;
+    /// The size of its window the first time, for a feature with one.
+    const DEFAULT_SIZE: (u32, u32) = (480, 600);
     /// The screen in one window: its widgets' own state and its look.
     type View: Render;
 
@@ -122,6 +130,7 @@ pub struct Status {
 pub trait AnyScreen {
     fn title(&self) -> &'static str;
     fn icon(&self) -> IconName;
+    fn default_size(&self) -> (u32, u32);
     fn view(&self, shared: &Shared, window: &mut Window, cx: &mut App) -> AnyView;
     fn shown(&self, visible: bool, cx: &mut App);
     fn request(&self, request: &UiRequest, cx: &mut App);
@@ -140,6 +149,10 @@ impl<S: Screen> AnyScreen for Entity<S> {
 
     fn icon(&self) -> IconName {
         S::ICON
+    }
+
+    fn default_size(&self) -> (u32, u32) {
+        S::DEFAULT_SIZE
     }
 
     fn view(&self, shared: &Shared, window: &mut Window, cx: &mut App) -> AnyView {

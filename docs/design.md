@@ -329,6 +329,11 @@ the tray" is on; refused while a write is under way). A 1 px
 and its edges resize it. `⋮` is left out until there's a menu to put
 behind it.
 
+Features open in windows of their own from the sidebar, below its
+screens and a divider: the same header, with the feature's icon, and no
+action bar. An item whose window is open has the 1 px `selected-bar`
+on its left, without the fill.
+
 **Sidebar navigation.** Icon (24 px) + label at header size, items 44
 px high and 48 apart, inset 12 px from the sidebar's edges (`145722`).
 Selected item: `selected` fill across the item and a 1 px

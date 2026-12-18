@@ -8,7 +8,7 @@
 use std::sync::{Arc, LazyLock};
 
 use gpui::{
-    div, img, prelude::*, AnyView, App, Context, CursorStyle, Decorations, Entity, Image,
+    div, img, prelude::*, AnyView, App, Context, CursorStyle, Decorations, Div, Entity, Image,
     ImageFormat, IntoElement, MouseButton, Render, ResizeEdge, SharedString, Tiling, Window,
     WindowBounds,
 };
@@ -60,21 +60,12 @@ impl Chrome {
             cx.observe(&panel, |_, _, cx| cx.notify()),
             cx.observe(&shared.status, |_, _, cx| cx.notify()),
             // Keep the window's size for next time.
-            // The content's size, without the shadow GPUI Kit's Root
-            // keeps round a client-decorated window (`bounds()` includes
-            // it, and saving that grew the window each launch), and only
-            // a floating window's: not a maximized or fullscreen one.
             cx.observe_window_bounds(window, move |_, window, cx| {
-                let WindowBounds::Windowed(inner) = window.inner_window_bounds() else {
+                let Some((w, h)) = floating_size(window) else {
                     return;
                 };
-                let s = inner.size;
-                let (w, h) = (
-                    f32::from(s.width).round() as u32,
-                    f32::from(s.height).round() as u32,
-                );
                 let config = shared.config(cx);
-                if (w, h) != (config.window_width, config.window_height) && w > 0 && h > 0 {
+                if (w, h) != (config.window_width, config.window_height) {
                     shared.edit(cx, move |c| {
                         c.window_width = w;
                         c.window_height = h;
@@ -101,10 +92,11 @@ impl Render for Chrome {
             .map(|s| (s.title(), s.icon()))
             .collect();
         let update = panel.shared.status.read(cx).update.clone();
-        let tiling = match window.window_decorations() {
-            Decorations::Client { tiling } => Some(tiling),
-            Decorations::Server => None,
-        };
+        let features: Vec<(&'static str, IconName, bool)> = panel
+            .features
+            .iter()
+            .map(|f| (f.screen.title(), f.screen.icon(), f.is_open()))
+            .collect();
 
         let nav = div()
             .flex()
@@ -118,8 +110,46 @@ impl Render for Chrome {
             .border_r_1()
             .border_color(color(t.divider))
             .children(items.into_iter().enumerate().map(|(i, (title, icon))| {
-                nav_item(i, title, icon, i == active, &self.panel, window, cx)
-            }));
+                let mark = if i == active {
+                    Mark::Selected
+                } else {
+                    Mark::None
+                };
+                let select = |p: &mut Panel, i, cx: &mut Context<Panel>| p.select(i, cx);
+                nav_item(
+                    ("nav", i),
+                    title,
+                    icon,
+                    mark,
+                    &self.panel,
+                    select,
+                    window,
+                    cx,
+                )
+            }))
+            .when(!features.is_empty(), |nav| {
+                nav.child(div().flex_none().h(size::LINE).bg(color(t.divider)))
+            })
+            .children(
+                features
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (title, icon, open))| {
+                        let mark = if open { Mark::Open } else { Mark::None };
+                        let open =
+                            |p: &mut Panel, i, cx: &mut Context<Panel>| p.open_feature(i, cx);
+                        nav_item(
+                            ("feature", i),
+                            title,
+                            icon,
+                            mark,
+                            &self.panel,
+                            open,
+                            window,
+                            cx,
+                        )
+                    }),
+            );
 
         let body = div()
             .id("screen")
@@ -170,38 +200,90 @@ impl Render for Chrome {
                     .on_click(|_, _, cx| cx.open_url(REPO)),
             );
 
-        div()
-            .relative()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(color(t.surface))
-            .font_family(font(cx))
-            .text_size(text::BODY)
-            .text_color(color(t.text))
-            // Our own decorations: a hairline round the window where it
-            // isn't against a screen edge or another window.
-            .when_some(tiling, |d, tiling| {
-                d.border_color(color(t.border_field))
-                    .when(!tiling.top, |d| d.border_t_1())
-                    .when(!tiling.bottom, |d| d.border_b_1())
-                    .when(!tiling.left, |d| d.border_l_1())
-                    .when(!tiling.right, |d| d.border_r_1())
-            })
-            .child(title_bar(&self.panel, window, cx))
+        let weak = self.panel.downgrade();
+        let close = move |window: &mut Window, cx: &mut App| {
+            // As the desktop's close: refused while a screen writes, to
+            // the tray when "keep running in the tray" is on.
+            if weak.update(cx, |p, cx| p.close(window, cx)).is_err() {
+                window.remove_window();
+            }
+        };
+        let bar = title_bar("Dopamisk", TitleIcon::Logo, close, window, cx);
+        window_frame(window, cx)
+            .child(bar)
             .child(div().flex().flex_1().min_h_0().child(nav).child(body))
             .child(footer)
-            .when_some(tiling, |d, tiling| d.children(resize_edges(tiling)))
+            .children(resize_handles(window))
     }
 }
 
-/// The title bar: the icon and "Dopamisk" at title size. Dragging it
+fn tiling(window: &Window) -> Option<Tiling> {
+    match window.window_decorations() {
+        Decorations::Client { tiling } => Some(tiling),
+        Decorations::Server => None,
+    }
+}
+
+/// A floating window's size, to open it so next time: not a maximized or
+/// fullscreen one's. It's the content's, without the shadow GPUI Kit's
+/// Root keeps round a client-decorated window (`bounds()` includes it, and
+/// saving that grew the window each launch).
+pub fn floating_size(window: &Window) -> Option<(u32, u32)> {
+    let WindowBounds::Windowed(inner) = window.inner_window_bounds() else {
+        return None;
+    };
+    let whole = |p: gpui::Pixels| f32::from(p).round() as u32;
+    let (w, h) = (whole(inner.size.width), whole(inner.size.height));
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+/// A window of Dopamisk's, to fill from the top: the body's colours and
+/// type, and a hairline round it where it isn't against a screen edge or
+/// another window. Ends with [`resize_handles`], over the rest.
+pub fn window_frame(window: &mut Window, cx: &mut App) -> Div {
+    let t = tokens(window, cx);
+    div()
+        .relative()
+        .size_full()
+        .flex()
+        .flex_col()
+        .bg(color(t.surface))
+        .font_family(font(cx))
+        .text_size(text::BODY)
+        .text_color(color(t.text))
+        .when_some(tiling(window), |d, tiling| {
+            d.border_color(color(t.border_field))
+                .when(!tiling.top, |d| d.border_t_1())
+                .when(!tiling.bottom, |d| d.border_b_1())
+                .when(!tiling.left, |d| d.border_l_1())
+                .when(!tiling.right, |d| d.border_r_1())
+        })
+}
+
+/// What resizes a window with our own decorations: its edges.
+pub fn resize_handles(window: &Window) -> Vec<gpui::AnyElement> {
+    tiling(window).map(resize_edges).unwrap_or_default()
+}
+
+/// What's left of a window's title.
+pub enum TitleIcon {
+    /// Dopamisk's own.
+    Logo,
+    Glyph(IconName),
+}
+
+/// The title bar: an icon and the window's title at title size. Dragging it
 /// moves the window (right-click opens the desktop's window menu), and
 /// its right end has minimize and close: Dopamisk draws its own
 /// decorations everywhere, as the client does.
-fn title_bar(panel: &Entity<Panel>, window: &mut Window, cx: &mut App) -> impl IntoElement {
+pub fn title_bar(
+    title: &'static str,
+    icon: TitleIcon,
+    close: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
     let t = tokens(window, cx);
-    let panel = panel.downgrade();
     div()
         .id("title-bar")
         .flex()
@@ -217,13 +299,16 @@ fn title_bar(panel: &Entity<Panel>, window: &mut Window, cx: &mut App) -> impl I
         .on_mouse_down(MouseButton::Right, |ev, window, _| {
             window.show_window_menu(ev.position)
         })
-        .child(img(ICON.clone()).size(size::LOGO))
+        .child(match icon {
+            TitleIcon::Logo => img(ICON.clone()).size(size::LOGO).into_any_element(),
+            TitleIcon::Glyph(icon) => Icon::new(icon).size(size::LOGO).into_any_element(),
+        })
         .child(
             div()
                 .flex_1()
                 .text_size(text::TITLE)
                 .text_color(color(t.text_strong))
-                .child("Dopamisk"),
+                .child(title),
         )
         .child(title_button(
             "minimize",
@@ -239,13 +324,7 @@ fn title_bar(panel: &Entity<Panel>, window: &mut Window, cx: &mut App) -> impl I
             icons::CLOSE,
             window,
             cx,
-            move |window, cx| {
-                // As the desktop's close: refused while a screen writes,
-                // to the tray when "keep running in the tray" is on.
-                if panel.update(cx, |p, cx| p.close(window, cx)).is_err() {
-                    window.remove_window();
-                }
-            },
+            close,
         ))
 }
 
@@ -342,22 +421,34 @@ fn resize_edges(tiling: Tiling) -> Vec<gpui::AnyElement> {
     .collect()
 }
 
+/// How a sidebar item stands out.
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+    None,
+    /// The screen shown.
+    Selected,
+    /// A feature whose window is open.
+    Open,
+}
+
 /// A sidebar item, as the client's (EVE 145722): 44 px high, 48 apart,
 /// inset 12 px in the sidebar, a 24 px icon and the label at header
 /// size. Selected: the `selected` fill and a 1 px `selected-bar` on its
-/// left edge, text `text-strong`. Keyboard focus: the ring around it,
-/// over the layout.
+/// left edge, text `text-strong`. A feature whose window is open has the
+/// bar alone. Keyboard focus: the ring around it, over the layout.
+#[allow(clippy::too_many_arguments)]
 fn nav_item(
-    index: usize,
+    id: (&'static str, usize),
     title: &'static str,
     icon: IconName,
-    selected: bool,
+    mark: Mark,
     panel: &Entity<Panel>,
+    press: fn(&mut Panel, usize, &mut Context<Panel>),
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
     let t = tokens(window, cx);
-    let id = ("nav", index);
+    let (index, selected) = (id.1, mark == Mark::Selected);
     let focus = window
         .use_keyed_state(id, cx, |_, cx| cx.focus_handle())
         .read(cx)
@@ -382,7 +473,7 @@ fn nav_item(
         .text_color(color(if selected { t.text_strong } else { t.text }))
         .when(selected, |b| b.bg(color(t.selected)))
         .when(!selected, |b| b.hover(|s| s.bg(color(t.hover))))
-        .when(selected, |b| {
+        .when(mark != Mark::None, |b| {
             b.child(
                 div()
                     .absolute()
@@ -403,13 +494,13 @@ fn nav_item(
         // reader's.
         .capture_any_mouse_down(move |ev, _, cx| {
             if ev.button == MouseButton::Left {
-                pressed.update(cx, |p, cx| p.select(index, cx));
+                pressed.update(cx, |p, cx| press(p, index, cx));
             }
         })
         .on_key_down(move |ev, _, cx| {
             if frame::is_press(ev) {
-                key_pressed.update(cx, |p, cx| p.select(index, cx));
+                key_pressed.update(cx, |p, cx| press(p, index, cx));
             }
         })
-        .on_click(move |_, _, cx| panel.update(cx, |p, cx| p.select(index, cx)))
+        .on_click(move |_, _, cx| panel.update(cx, |p, cx| press(p, index, cx)))
 }

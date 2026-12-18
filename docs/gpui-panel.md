@@ -171,6 +171,23 @@ The rest, in `src/panel/mod.rs`'s docs:
   the outer corners), a `GroupHeader` over a group of rows. Don't
   add gaps between rows: their heights are the pitch.
 
+## Writing a feature with its own window
+
+Features such as Intel Reports open in a window of their own from the
+sidebar, as in EVE. One is a `Screen` as above, in its own folder under
+`src/panel/screens/`, listed in `screens::windows` instead of
+`screens::all`, and:
+
+- its view fills the window under the title bar: it sets its own margins
+  and scrolls what needs it, rather than the whole window;
+- `Screen::DEFAULT_SIZE` is the window's size the first time. The size
+  it's left at is kept in config.toml, under `[windows]`;
+- `Screen::shown` says when its window opened or closed. The state
+  lives on with the window closed, so an alert can still work;
+- a size literal it needs goes in `theme::size`, like a screen's.
+
+`src/panel/windows.rs` opens and closes them.
+
 ## Which files a screen may touch
 
 Touch: its own file in `src/panel/screens/`, and its model if it
