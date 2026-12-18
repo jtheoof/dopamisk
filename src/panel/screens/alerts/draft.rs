@@ -119,6 +119,8 @@ impl Draft {
     }
 }
 
+const HOSTILES: [Reported; 3] = [Reported::Pilots, Reported::Ships, Reported::GateCamp];
+
 /// What there is to start from: the name, and the rule.
 pub fn presets() -> Vec<(&'static str, Rule)> {
     use Happening::*;
@@ -138,16 +140,15 @@ pub fn presets() -> Vec<(&'static str, Rule)> {
         };
         Rule::new(When::Game(game), sound)
     };
-    let hostile = [Reported::Pilots, Reported::Ships, Reported::GateCamp];
     let system = Near::System(String::new());
     vec![
         (
             "Hostiles near You",
-            intel(&hostile, Near::AnyCharacter, 5, BuiltIn::Warning),
+            intel(&HOSTILES, Near::AnyCharacter, 5, BuiltIn::Warning),
         ),
         (
             "Hostiles near a System",
-            intel(&hostile, system, 3, BuiltIn::Pulse),
+            intel(&HOSTILES, system, 3, BuiltIn::Pulse),
         ),
         ("Under Attack", game(&[Attacked], BuiltIn::Alarm)),
         ("Warp Scrambled", game(&[Scrambled], BuiltIn::Alarm)),
@@ -164,6 +165,18 @@ pub fn presets() -> Vec<(&'static str, Rule)> {
             Rule::new(When::Chat(Chat::default()), BuiltIn::Ping),
         ),
     ]
+}
+
+/// What to start from for a system on the map: hostiles reported there,
+/// and only there.
+pub fn hostiles_in(system: &str) -> Rule {
+    let intel = Intel {
+        of: HOSTILES.to_vec(),
+        near: Near::System(system.into()),
+        to: 0,
+        ..Default::default()
+    };
+    Rule::new(When::Intel(intel), BuiltIn::Pulse)
 }
 
 /// Keep `rule`, in the place of `original` if it's still there.
@@ -251,6 +264,16 @@ mod tests {
             let unfinished = ["Hostiles near a System", "Chat Message"].contains(&name);
             assert_eq!(draft.problem().is_some(), unfinished, "{name}");
         }
+    }
+
+    #[test]
+    fn an_alert_for_a_system_can_be_saved_as_it_is() {
+        let draft = Draft::of(0, hostiles_in("N2IS-B"), None);
+        assert_eq!(draft.problem(), None);
+        assert_eq!(
+            draft.rule().when.sentence(),
+            "When any pilot, any ship or a gate camp is reported in N2IS-B"
+        );
     }
 
     #[test]

@@ -619,6 +619,9 @@ The popup over a system with intel, ours as well:
   them on: "All Intel", or "Only My Alerts", where one opens when an
   alert asks for it and fades by when that was. If none can open, the
   option says why in `negative`, with a link to Alerts.
+- **Notify Me About This**, on a line of its own below the details'
+  other buttons, starts an alert for that system in Alerts. Nothing is
+  saved until the player does, and an alert being edited isn't lost.
 - On a row pointed at, dim and coloured text turns to `text`: the
   coloured ones don't have enough contrast on `hover`.
 

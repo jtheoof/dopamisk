@@ -133,6 +133,7 @@ Dopamisk has a region map (`dopamisk map`) with your characters on it.
 - [ ] not from Rift: what one of my alerts asks for has a bell
 - [ ] not from Rift: all intel opens popups, or only what an alert asks
   for
+- [ ] not from Rift: start an alert for a system from its details
 - [ ] change: what was reported lately is a list over the map, with a count
   of what's new, instead of Rift's panel of notifications
 - [ ] later: markers; Ansiblexes as connections; Thera and Turnur;
