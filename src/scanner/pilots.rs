@@ -1,0 +1,959 @@
+//! The pilots of a scan: what's known of each so far, the columns of
+//! their table, how they sort, and the totals by alliance and
+//! corporation.
+
+use super::load::Update;
+use super::stats::Stats;
+use super::thousands;
+use crate::eve_data::types;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+const DAY: i64 = 24 * 3600;
+
+/// A corporation or an alliance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub id: u64,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum State {
+    /// EVE is being asked.
+    #[default]
+    Looking,
+    /// No pilot has that name.
+    Nobody,
+    /// EVE didn't answer.
+    NoAnswer,
+    Found(Found),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    pub id: u64,
+    pub corporation: Option<Named>,
+    pub alliance: Option<Named>,
+    /// The faction they fight for in Faction Warfare.
+    pub faction: Option<Named>,
+}
+
+/// Something asked for apart from the rest.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Later<T> {
+    #[default]
+    Loading,
+    NoAnswer,
+    Known(T),
+}
+
+impl<T> Later<T> {
+    pub fn known(&self) -> Option<&T> {
+        match self {
+            Later::Known(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
+/// From the pilot's public sheet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Details {
+    /// Seconds since 1970.
+    pub born: i64,
+    pub security: f32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Pilot {
+    /// As copied, until EVE says how it's written.
+    pub name: String,
+    pub state: State,
+    pub details: Later<Details>,
+    pub stats: Later<Stats>,
+    /// Which of the groups that fight together, and how many are in it.
+    pub partners: Option<(usize, usize)>,
+    /// Left out: neither shown nor asked about.
+    hidden: bool,
+    /// Somebody's finding out, or has found out, what there is to know.
+    asked: bool,
+}
+
+impl Pilot {
+    fn found(&self) -> Option<&Found> {
+        match &self.state {
+            State::Found(found) => Some(found),
+            _ => None,
+        }
+    }
+
+    fn stats(&self) -> Option<&Stats> {
+        self.found()?;
+        self.stats.known()
+    }
+
+    fn details(&self) -> Option<&Details> {
+        self.found()?;
+        self.details.known()
+    }
+
+    /// Something about them got no answer.
+    fn unanswered(&self) -> bool {
+        match self.state {
+            State::NoAnswer => true,
+            State::Found(_) => self.details == Later::NoAnswer || self.stats == Later::NoAnswer,
+            _ => false,
+        }
+    }
+
+    /// Why there's nothing to say of them, if so.
+    fn problem(&self) -> Option<&'static str> {
+        match self.state {
+            State::Nobody => Some("No such pilot"),
+            State::NoAnswer => Some("No answer"),
+            _ => None,
+        }
+    }
+}
+
+/// A column of the pilots' table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Column {
+    Pilot,
+    Corporation,
+    Alliance,
+    Militia,
+    Age,
+    Security,
+    Danger,
+    Gang,
+    Solo,
+    Kills,
+    Losses,
+    Tags,
+    Cynos,
+    FleetCommander,
+    Space,
+    RecentShips,
+    TopShips,
+    Affiliates,
+    Partners,
+}
+
+impl Column {
+    /// In the order they're first listed.
+    pub const ALL: [Column; 19] = [
+        Column::Pilot,
+        Column::Corporation,
+        Column::Alliance,
+        Column::Tags,
+        Column::Danger,
+        Column::Gang,
+        Column::Solo,
+        Column::Kills,
+        Column::Losses,
+        Column::RecentShips,
+        Column::Age,
+        Column::Security,
+        Column::Cynos,
+        Column::FleetCommander,
+        Column::Space,
+        Column::TopShips,
+        Column::Affiliates,
+        Column::Partners,
+        Column::Militia,
+    ];
+
+    /// How many of `ALL` show until the user chooses.
+    const SHOWN: usize = 12;
+
+    pub fn defaults() -> Vec<Column> {
+        Self::ALL[..Self::SHOWN].to_vec()
+    }
+
+    /// Its name in config.toml.
+    pub fn key(self) -> &'static str {
+        match self {
+            Column::Pilot => "pilot",
+            Column::Corporation => "corporation",
+            Column::Alliance => "alliance",
+            Column::Militia => "militia",
+            Column::Age => "age",
+            Column::Security => "security",
+            Column::Danger => "danger",
+            Column::Gang => "gang",
+            Column::Solo => "solo",
+            Column::Kills => "kills",
+            Column::Losses => "losses",
+            Column::Tags => "tags",
+            Column::Cynos => "cynos",
+            Column::FleetCommander => "fleet-commander",
+            Column::Space => "space",
+            Column::RecentShips => "recent-ships",
+            Column::TopShips => "top-ships",
+            Column::Affiliates => "affiliates",
+            Column::Partners => "partners",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Column> {
+        Self::ALL.into_iter().find(|c| c.key() == key)
+    }
+
+    /// The columns config.toml lists, the pilot's always among them.
+    /// Nothing listed: the defaults.
+    pub fn from_config(keys: &[String]) -> Vec<Column> {
+        if keys.is_empty() {
+            return Self::defaults();
+        }
+        let mut columns: Vec<Column> = Vec::new();
+        for column in keys.iter().filter_map(|k| Self::from_key(k)) {
+            if !columns.contains(&column) {
+                columns.push(column);
+            }
+        }
+        if !columns.contains(&Column::Pilot) {
+            columns.insert(0, Column::Pilot);
+        }
+        columns
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Column::Pilot => "Pilot",
+            Column::Corporation => "Corporation",
+            Column::Alliance => "Alliance",
+            Column::Militia => "Militia",
+            Column::Age => "Age",
+            Column::Security => "Security",
+            Column::Danger => "Danger",
+            Column::Gang => "Gang",
+            Column::Solo => "Solo",
+            Column::Kills => "Kills",
+            Column::Losses => "Losses",
+            Column::Tags => "Tags",
+            Column::Cynos => "Cynos",
+            Column::FleetCommander => "FC Score",
+            Column::Space => "Space",
+            Column::RecentShips => "Recent Ships",
+            Column::TopShips => "Top Ships",
+            Column::Affiliates => "Affiliates",
+            Column::Partners => "Partners",
+        }
+    }
+
+    pub fn help(self) -> &'static str {
+        match self {
+            Column::Pilot => "The pilot's name. Double-click a pilot, or press Enter, to open zKillboard",
+            Column::Corporation => "The pilot's corporation",
+            Column::Alliance => "The alliance of the pilot's corporation",
+            Column::Militia => "The faction the pilot fights for in Faction Warfare",
+            Column::Age => "How long ago the pilot was made",
+            Column::Security => "The pilot's security status",
+            Column::Danger => "How often the pilot comes out on top, from zKillboard",
+            Column::Gang => "How much of the killing is done in a gang, and how large it is on average",
+            Column::Solo => "Ships destroyed alone",
+            Column::Kills => "Ships the pilot helped destroy",
+            Column::Losses => "Ships the pilot lost",
+            Column::Tags => "What the pilot is likely to be: FC for fleet commander, Cyno for those who light cynos",
+            Column::Cynos => "Ships lost with a cyno fitted: any, then covert ones",
+            Column::FleetCommander => "How likely the pilot is to command fleets, out of 100, from zKillboard",
+            Column::Space => "Where most of the pilot's kills are",
+            Column::RecentShips => "Ships seen on killmails lately, the most flown first",
+            Column::TopShips => "Ships seen most on killmails since the start",
+            Column::Affiliates => "Alliances the pilot fights alongside",
+            Column::Partners => "Pilots of this scan who fight together share a letter, with how many they are",
+        }
+    }
+
+    /// Whether it holds numbers, lined up on the right.
+    pub fn is_number(self) -> bool {
+        matches!(
+            self,
+            Column::Age
+                | Column::Security
+                | Column::Danger
+                | Column::Gang
+                | Column::Solo
+                | Column::Kills
+                | Column::Losses
+                | Column::Cynos
+                | Column::FleetCommander
+        )
+    }
+
+    /// Whether the largest comes first when its header is first clicked.
+    /// Names start at A.
+    pub fn largest_first(self) -> bool {
+        !matches!(
+            self,
+            Column::Pilot
+                | Column::Corporation
+                | Column::Alliance
+                | Column::Militia
+                | Column::Security
+                | Column::Partners
+        )
+    }
+}
+
+/// What a cell says.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Cell {
+    Text(String),
+    /// Nothing to say.
+    Empty,
+    /// Not known yet.
+    Loading,
+    /// The server that knows didn't answer.
+    NoAnswer,
+    /// Why the whole row is empty.
+    Problem(&'static str),
+}
+
+impl Cell {
+    pub fn text(&self) -> &str {
+        match self {
+            Cell::Text(text) => text,
+            Cell::Empty => "",
+            Cell::Loading => "…",
+            Cell::NoAnswer => "?",
+            Cell::Problem(text) => text,
+        }
+    }
+}
+
+/// The pilots of a scan, sorted, with their totals.
+#[derive(Debug, Clone, Default)]
+pub struct Roster {
+    pub pilots: Vec<Pilot>,
+    /// Indices into `pilots`, as the table lists them: those left out
+    /// aren't there.
+    pub order: Vec<usize>,
+    pub alliances: Vec<(String, usize)>,
+    pub corporations: Vec<(String, usize)>,
+    pub militias: Vec<(String, usize)>,
+    /// How many are still waited for.
+    pub waiting: usize,
+    /// How many got no answer, or not to everything.
+    pub unanswered: usize,
+    /// Names of the alliances fought alongside.
+    names: HashMap<u64, String>,
+}
+
+impl Roster {
+    pub fn new(names: &[String]) -> Roster {
+        let pilots: Vec<Pilot> = names
+            .iter()
+            .map(|name| Pilot {
+                name: name.clone(),
+                ..Pilot::default()
+            })
+            .collect();
+        Roster {
+            order: (0..pilots.len()).collect(),
+            waiting: pilots.len(),
+            pilots,
+            ..Roster::default()
+        }
+    }
+
+    /// The pilots to ask about, marked as asked: new ones, those no longer
+    /// left out, and those that got no answer.
+    pub fn take_unanswered(&mut self) -> Vec<String> {
+        let mut names = Vec::new();
+        for pilot in self.pilots.iter_mut().filter(|p| !p.hidden) {
+            if pilot.asked && !pilot.unanswered() {
+                continue;
+            }
+            pilot.asked = true;
+            if pilot.state == State::NoAnswer {
+                pilot.state = State::Looking;
+            }
+            if pilot.details == Later::NoAnswer {
+                pilot.details = Later::Loading;
+            }
+            if pilot.stats == Later::NoAnswer {
+                pilot.stats = Later::Loading;
+            }
+            names.push(pilot.name.clone());
+        }
+        names
+    }
+
+    /// Take in what was found out. `settle` once all of it is in.
+    pub fn apply(&mut self, update: Update) {
+        match update {
+            Update::Who(answers) => {
+                let mut answers: HashMap<String, (String, State)> = answers
+                    .into_iter()
+                    .map(|(asked, name, state)| (asked.to_lowercase(), (name, state)))
+                    .collect();
+                for pilot in &mut self.pilots {
+                    let Some((name, state)) = answers.remove(&pilot.name.to_lowercase()) else {
+                        continue;
+                    };
+                    pilot.name = name;
+                    if state == State::NoAnswer && pilot.found().is_some() {
+                        // Asked again for the rest, which won't come now.
+                        if pilot.details == Later::Loading {
+                            pilot.details = Later::NoAnswer;
+                        }
+                        if pilot.stats == Later::Loading {
+                            pilot.stats = Later::NoAnswer;
+                        }
+                    } else {
+                        pilot.state = state;
+                    }
+                }
+            }
+            Update::Details(id, details) => {
+                if let Some(pilot) = self.by_id(id) {
+                    pilot.details = details.map_or(Later::NoAnswer, Later::Known);
+                }
+            }
+            Update::Stats(id, stats) => {
+                if let Some(pilot) = self.by_id(id) {
+                    pilot.stats = stats.map_or(Later::NoAnswer, Later::Known);
+                }
+            }
+            Update::Names(names) => self.names.extend(names),
+        }
+    }
+
+    fn by_id(&mut self, id: u64) -> Option<&mut Pilot> {
+        let is = |p: &&mut Pilot| p.found().is_some_and(|f| f.id == id);
+        self.pilots.iter_mut().find(is)
+    }
+
+    /// Leave out the pilots named, and those of the corporations and
+    /// alliances named, and only them. `left_out` is lowercase.
+    pub fn leave_out(&mut self, left_out: &HashSet<String>) {
+        let out = |name: &str| left_out.contains(&name.to_lowercase());
+        let named = |n: &Option<Named>| n.as_ref().is_some_and(|n| out(&n.name));
+        for pilot in &mut self.pilots {
+            let found = pilot.found();
+            pilot.hidden = out(&pilot.name)
+                || found.is_some_and(|f| named(&f.corporation) || named(&f.alliance));
+            // Nobody goes on asking about them.
+            pilot.asked &= !pilot.hidden;
+        }
+    }
+
+    fn shown(&self) -> impl Iterator<Item = &Pilot> {
+        self.pilots.iter().filter(|p| !p.hidden)
+    }
+
+    /// Work out again what follows from the pilots: groups, totals, and
+    /// the order, unless it's to stay as it is.
+    pub fn settle(&mut self, sort: Option<(Column, bool)>, now: i64) {
+        self.find_partners();
+        self.alliances = totals(self.shown().map(|p| p.found()?.alliance.as_ref()));
+        self.corporations = totals(self.shown().map(|p| p.found()?.corporation.as_ref()));
+        self.militias = totals(self.shown().map(|p| p.found()?.faction.as_ref()));
+        let waits = |p: &&Pilot| match p.state {
+            State::Looking => true,
+            State::Found(_) => p.details == Later::Loading || p.stats == Later::Loading,
+            _ => false,
+        };
+        self.waiting = self.shown().filter(waits).count();
+        self.unanswered = self.shown().filter(|p| p.unanswered()).count();
+        match sort {
+            Some(sort) => self.sort(sort, now),
+            None => {
+                let shown = |&i: &usize| !self.pilots[i].hidden;
+                let mut order: Vec<usize> = self.order.iter().copied().filter(shown).collect();
+                let listed: HashSet<usize> = order.iter().copied().collect();
+                let new = (0..self.pilots.len()).filter(|i| !listed.contains(i));
+                order.extend(new.filter(shown));
+                self.order = order;
+            }
+        }
+    }
+
+    /// Sort by a column, largest first or not. Pilots it says nothing of
+    /// come last either way, and equals stay as they were copied.
+    pub fn sort(&mut self, (column, largest_first): (Column, bool), now: i64) {
+        let keys: Vec<Option<Key>> = self
+            .pilots
+            .iter()
+            .map(|p| self.key(p, column, now))
+            .collect();
+        let shown = |&i: &usize| !self.pilots[i].hidden;
+        let mut order: Vec<usize> = (0..self.pilots.len()).filter(shown).collect();
+        order.sort_by(|&a, &b| match (&keys[a], &keys[b]) {
+            (Some(a), Some(b)) if largest_first => b.cmp(a),
+            (Some(a), Some(b)) => a.cmp(b),
+            (a, b) => b.is_some().cmp(&a.is_some()),
+        });
+        self.order = order;
+    }
+
+    fn key(&self, pilot: &Pilot, column: Column, now: i64) -> Option<Key> {
+        let number = |n: u32| Some(Key::Number(f64::from(n)));
+        let some = |n: u32| number(n).filter(|_| n > 0);
+        let stats = pilot.stats();
+        match column {
+            Column::Age => Some(Key::Number((now - pilot.details()?.born) as f64)),
+            Column::Security => Some(Key::Number(f64::from(pilot.details()?.security))),
+            Column::Danger => number(stats?.danger?),
+            Column::Gang => number(stats?.gang?),
+            Column::Solo => number(stats?.solo),
+            Column::Kills => number(stats?.kills),
+            Column::Losses => number(stats?.losses),
+            Column::Cynos => some(stats?.cynos.all),
+            Column::FleetCommander => some(stats?.fleet_commander),
+            // Those that say most first.
+            Column::Tags => some(stats?.tags.len() as u32),
+            Column::RecentShips => some(uses(&stats?.recent_ships)),
+            Column::TopShips => some(uses(&stats?.top_ships)),
+            Column::Affiliates => some(stats?.affiliates.iter().map(|a| a.1).sum()),
+            Column::Partners => Some(Key::Number(pilot.partners?.0 as f64)),
+            _ => match self.cell(pilot, column, now) {
+                Cell::Text(text) => Some(Key::Text(text.to_lowercase())),
+                _ => None,
+            },
+        }
+    }
+
+    /// The cells of a pilot's row. Why it's empty, if it is, shows in the
+    /// first after the name.
+    pub fn row(&self, pilot: &Pilot, columns: &[Column], now: i64) -> Vec<Cell> {
+        (0..columns.len())
+            .map(|i| self.row_cell(pilot, columns, i, now))
+            .collect()
+    }
+
+    /// One of them.
+    pub fn row_cell(&self, pilot: &Pilot, columns: &[Column], i: usize, now: i64) -> Cell {
+        match pilot.problem() {
+            Some(problem) if columns.iter().position(|&c| c != Column::Pilot) == Some(i) => {
+                Cell::Problem(problem)
+            }
+            _ => self.cell(pilot, columns[i], now),
+        }
+    }
+
+    /// What `column` says of a pilot.
+    fn cell(&self, pilot: &Pilot, column: Column, now: i64) -> Cell {
+        if column == Column::Pilot {
+            return Cell::Text(pilot.name.clone());
+        }
+        let found = match &pilot.state {
+            State::Looking => return Cell::Loading,
+            State::Found(found) => found,
+            State::Nobody | State::NoAnswer => return Cell::Empty,
+        };
+        let name = |n: &Option<Named>| match n {
+            Some(n) => Cell::Text(n.name.clone()),
+            None => Cell::Empty,
+        };
+        match column {
+            Column::Corporation => return name(&found.corporation),
+            Column::Alliance => return name(&found.alliance),
+            Column::Militia => return name(&found.faction),
+            Column::Partners => {
+                return match pilot.partners {
+                    Some((group, size)) => Cell::Text(format!("{} ({size})", letters(group))),
+                    None if pilot.stats == Later::Loading => Cell::Loading,
+                    None => Cell::Empty,
+                }
+            }
+            Column::Age | Column::Security => {
+                return match &pilot.details {
+                    Later::Loading => Cell::Loading,
+                    Later::NoAnswer => Cell::NoAnswer,
+                    Later::Known(d) if column == Column::Age => Cell::Text(age(d.born, now)),
+                    Later::Known(d) => Cell::Text(security(d.security)),
+                }
+            }
+            _ => {}
+        }
+        let stats = match &pilot.stats {
+            Later::Loading => return Cell::Loading,
+            Later::NoAnswer => return Cell::NoAnswer,
+            Later::Known(stats) => stats,
+        };
+        let count = |n: u32| Some(thousands(u64::from(n)));
+        let text = match column {
+            Column::Danger => stats.danger.map(|d| format!("{d}%")),
+            Column::Gang => stats.gang.map(|g| match stats.gang_size {
+                Some(size) => format!("{g}% ~{}", thousands(u64::from(size))),
+                None => format!("{g}%"),
+            }),
+            Column::Solo => count(stats.solo),
+            Column::Kills => count(stats.kills),
+            Column::Losses => count(stats.losses),
+            Column::Tags => Some(list(stats.tags.iter().map(|t| t.name()))),
+            Column::Cynos if stats.cynos.all == 0 => None,
+            Column::Cynos if stats.cynos.covert == 0 => count(stats.cynos.all),
+            Column::Cynos => Some(format!(
+                "{} ({} covert)",
+                stats.cynos.all, stats.cynos.covert
+            )),
+            Column::FleetCommander => count(stats.fleet_commander).filter(|n| n != "0"),
+            Column::Space => stats.space.first().map(|&(space, kills)| {
+                let all: u32 = stats.space.iter().map(|s| s.1).sum();
+                format!("{} {}%", space.name(), kills * 100 / all.max(1))
+            }),
+            Column::RecentShips => Some(ships(&stats.recent_ships)),
+            Column::TopShips => Some(ships(&stats.top_ships)),
+            Column::Affiliates => Some(list(
+                stats
+                    .affiliates
+                    .iter()
+                    .filter_map(|(id, _)| self.names.get(id))
+                    .map(String::as_str),
+            )),
+            _ => None,
+        };
+        match text.filter(|t| !t.is_empty()) {
+            Some(text) => Cell::Text(text),
+            None => Cell::Empty,
+        }
+    }
+
+    /// Put in groups the pilots who show up on each other's killmails.
+    fn find_partners(&mut self) {
+        let ids: HashMap<u64, usize> = self
+            .pilots
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| !p.hidden)
+            .filter_map(|(i, p)| Some((p.found()?.id, i)))
+            .collect();
+        let mut leader: Vec<usize> = (0..self.pilots.len()).collect();
+        fn lead(leader: &mut [usize], mut i: usize) -> usize {
+            while leader[i] != i {
+                leader[i] = leader[leader[i]];
+                i = leader[i];
+            }
+            i
+        }
+        for (i, pilot) in self.pilots.iter().enumerate().filter(|(_, p)| !p.hidden) {
+            let associates = pilot.stats().map_or(&[][..], |s| &s.associates);
+            for &other in associates.iter().filter_map(|id| ids.get(id)) {
+                let (a, b) = (lead(&mut leader, i), lead(&mut leader, other));
+                leader[a.max(b)] = a.min(b);
+            }
+        }
+        let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for i in 0..self.pilots.len() {
+            groups.entry(lead(&mut leader, i)).or_default().push(i);
+        }
+        for pilot in &mut self.pilots {
+            pilot.partners = None;
+        }
+        let together = groups.into_values().filter(|g| g.len() > 1);
+        for (n, group) in together.enumerate() {
+            for &i in &group {
+                self.pilots[i].partners = Some((n, group.len()));
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Key {
+    Number(f64),
+    Text(String),
+}
+
+impl Eq for Key {}
+
+impl PartialOrd for Key {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Key {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Key::Number(a), Key::Number(b)) => a.total_cmp(b),
+            (Key::Text(a), Key::Text(b)) => a.cmp(b),
+            (Key::Number(_), Key::Text(_)) => Ordering::Less,
+            (Key::Text(_), Key::Number(_)) => Ordering::Greater,
+        }
+    }
+}
+
+fn list<'a>(words: impl Iterator<Item = &'a str>) -> String {
+    words.collect::<Vec<_>>().join(", ")
+}
+
+fn uses(ships: &[super::stats::Ship]) -> u32 {
+    ships.iter().map(|s| s.kills + s.losses).sum()
+}
+
+fn ships(ships: &[super::stats::Ship]) -> String {
+    let data = types();
+    list(
+        ships
+            .iter()
+            .filter_map(|s| data.get(s.type_id))
+            .map(|t| t.name.as_str()),
+    )
+}
+
+/// How many there are of each, most first.
+fn totals<'a>(of: impl Iterator<Item = Option<&'a Named>>) -> Vec<(String, usize)> {
+    let mut counts: HashMap<u64, (&str, usize)> = HashMap::new();
+    for named in of.flatten() {
+        counts.entry(named.id).or_insert((&named.name, 0)).1 += 1;
+    }
+    let mut totals: Vec<(String, usize)> = counts
+        .into_values()
+        .map(|(name, n)| (name.to_string(), n))
+        .collect();
+    totals.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    totals
+}
+
+/// "New" for the first month, then "5 months", "3 years".
+fn age(born: i64, now: i64) -> String {
+    let months = (now - born) / (DAY * 365 / 12);
+    match (months / 12, months) {
+        (_, ..=0) => "New".into(),
+        (0, 1) => "1 month".into(),
+        (0, n) => format!("{n} months"),
+        (1, _) => "1 year".into(),
+        (n, _) => format!("{n} years"),
+    }
+}
+
+/// With one decimal, never rounded up to 0 from below.
+fn security(status: f32) -> String {
+    let rounded = (status * 10.).round() / 10.;
+    if rounded == 0. && status < 0. {
+        "-0.0".into()
+    } else {
+        format!("{:.1}", rounded + 0.)
+    }
+}
+
+/// A, B, ... Z, AA, AB...
+fn letters(mut n: usize) -> String {
+    let mut out = Vec::new();
+    loop {
+        out.push(b'A' + (n % 26) as u8);
+        if n < 26 {
+            break;
+        }
+        n = n / 26 - 1;
+    }
+    out.iter().rev().map(|&b| b as char).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::stats::{Ship, Tag};
+    use super::*;
+
+    const NOW: i64 = 1_797_600_000; // 2026-12-18
+
+    fn found(id: u64, corporation: &str, alliance: Option<&str>) -> State {
+        let named = |name: &str| Named {
+            id: name.len() as u64,
+            name: name.into(),
+        };
+        State::Found(Found {
+            id,
+            corporation: Some(named(corporation)),
+            alliance: alliance.map(named),
+            faction: None,
+        })
+    }
+
+    fn roster() -> Roster {
+        let mut r = Roster::new(&["ana prime", "Bob", "Cy", "Dee"].map(String::from));
+        r.apply(Update::Who(vec![
+            (
+                "Ana Prime".into(),
+                "Ana Prime".into(),
+                found(1, "Red", Some("Reds")),
+            ),
+            ("bob".into(), "Bob".into(), found(2, "Blue", None)),
+            ("Cy".into(), "Cy".into(), State::Nobody),
+            ("Dee".into(), "Dee".into(), found(4, "Red", Some("Reds"))),
+        ]));
+        r
+    }
+
+    fn names(r: &Roster) -> Vec<&str> {
+        r.order.iter().map(|&i| r.pilots[i].name.as_str()).collect()
+    }
+
+    #[test]
+    fn fills_in_step_by_step() {
+        let mut r = Roster::new(&["ana prime".to_string()]);
+        let cell = |r: &Roster, i: usize, c| r.cell(&r.pilots[i], c, NOW);
+        assert_eq!(cell(&r, 0, Column::Corporation), Cell::Loading);
+        r = roster();
+        r.settle(Some((Column::Danger, true)), NOW);
+        assert_eq!(r.waiting, 3);
+        assert_eq!(r.pilots[0].name, "Ana Prime");
+        assert_eq!(cell(&r, 0, Column::Corporation), Cell::Text("Red".into()));
+        assert_eq!(cell(&r, 1, Column::Alliance), Cell::Empty);
+        let row = r.row(
+            &r.pilots[2],
+            &[Column::Pilot, Column::Kills, Column::Corporation],
+            NOW,
+        );
+        let row: Vec<&str> = row.iter().map(Cell::text).collect();
+        assert_eq!(row, ["Cy", "No such pilot", ""]);
+        assert_eq!(cell(&r, 0, Column::Danger), Cell::Loading);
+        assert_eq!(r.alliances, [("Reds".to_string(), 2)]);
+        assert_eq!(
+            r.corporations,
+            [("Red".to_string(), 2), ("Blue".to_string(), 1)]
+        );
+
+        let stats = Stats {
+            danger: Some(80),
+            gang: Some(91),
+            gang_size: Some(13),
+            kills: 1589,
+            tags: vec![Tag::FleetCommander, Tag::Cyno],
+            recent_ships: vec![Ship {
+                type_id: 22456,
+                kills: 2,
+                losses: 0,
+            }],
+            affiliates: vec![(9, 5), (10, 1)],
+            associates: vec![1, 77],
+            ..Stats::default()
+        };
+        r.apply(Update::Stats(4, Some(stats)));
+        r.apply(Update::Stats(1, None));
+        r.apply(Update::Names(HashMap::from([(9, "Friends".to_string())])));
+        let details = Details {
+            born: NOW - 800 * DAY,
+            security: -0.04,
+        };
+        r.apply(Update::Details(4, Some(details)));
+        r.settle(Some((Column::Danger, true)), NOW);
+        assert_eq!(r.waiting, 2);
+        for (column, text) in [
+            (Column::Danger, "80%"),
+            (Column::Gang, "91% ~13"),
+            (Column::Kills, "1,589"),
+            (Column::Tags, "FC, Cyno"),
+            (Column::RecentShips, "Sabre"),
+            (Column::Affiliates, "Friends"),
+            (Column::Age, "2 years"),
+            (Column::Security, "-0.0"),
+            (Column::Partners, "A (2)"),
+        ] {
+            assert_eq!(cell(&r, 3, column).text(), text, "{column:?}");
+        }
+        assert_eq!(cell(&r, 0, Column::Danger), Cell::NoAnswer);
+        // Dee's killmails say it for both.
+        assert_eq!(cell(&r, 0, Column::Partners).text(), "A (2)");
+        // The only one known first, the rest as copied.
+        assert_eq!(names(&r), ["Dee", "Ana Prime", "Bob", "Cy"]);
+    }
+
+    #[test]
+    fn sorts_either_way_with_unknowns_last() {
+        let mut r = roster();
+        for (id, kills) in [(1, 5), (2, 50), (4, 7)] {
+            let stats = Stats {
+                kills,
+                ..Stats::default()
+            };
+            r.apply(Update::Stats(id, Some(stats)));
+        }
+        r.sort((Column::Kills, true), NOW);
+        assert_eq!(names(&r), ["Bob", "Dee", "Ana Prime", "Cy"]);
+        r.sort((Column::Kills, false), NOW);
+        assert_eq!(names(&r), ["Ana Prime", "Dee", "Bob", "Cy"]);
+        r.sort((Column::Alliance, false), NOW);
+        assert_eq!(names(&r), ["Ana Prime", "Dee", "Bob", "Cy"]);
+        r.sort((Column::Pilot, true), NOW);
+        assert_eq!(names(&r), ["Dee", "Cy", "Bob", "Ana Prime"]);
+    }
+
+    #[test]
+    fn leaves_out_by_pilot_corporation_or_alliance() {
+        let mut r = roster();
+        let mut left = |names: &[&str]| {
+            r.leave_out(&names.iter().map(|n| n.to_string()).collect());
+            r.settle(None, NOW);
+            r.order.len()
+        };
+        assert_eq!(left(&[]), 4);
+        assert_eq!(left(&["bob"]), 3);
+        assert_eq!(left(&["reds"]), 2);
+        assert_eq!(left(&["blue", "red"]), 1);
+        // They come back.
+        assert_eq!(left(&[]), 4);
+        assert_eq!(r.alliances, [("Reds".to_string(), 2)]);
+    }
+
+    #[test]
+    fn asks_again_about_those_without_an_answer() {
+        let mut r = roster();
+        r.leave_out(&HashSet::from(["bob".to_string()]));
+        assert_eq!(r.take_unanswered(), ["Ana Prime", "Cy", "Dee"]);
+        assert!(r.take_unanswered().is_empty());
+        // Bob is back, and Ana's record didn't come.
+        r.leave_out(&HashSet::new());
+        r.apply(Update::Stats(1, None));
+        r.settle(None, NOW);
+        assert_eq!(r.unanswered, 1);
+        assert_eq!(r.take_unanswered(), ["Ana Prime", "Bob"]);
+        r.settle(None, NOW);
+        assert_eq!((r.unanswered, r.waiting), (0, 3));
+        // What was known of Ana stays if EVE is silent this time.
+        let silent = ("Ana Prime".into(), "Ana Prime".into(), State::NoAnswer);
+        r.apply(Update::Who(vec![silent]));
+        r.settle(None, NOW);
+        assert!(r.pilots[0].found().is_some());
+        assert_eq!(r.unanswered, 1);
+    }
+
+    #[test]
+    fn keeps_the_order_when_told() {
+        let mut r = roster();
+        r.settle(Some((Column::Pilot, true)), NOW);
+        assert_eq!(names(&r), ["Dee", "Cy", "Bob", "Ana Prime"]);
+        r.leave_out(&HashSet::from(["cy".to_string()]));
+        r.settle(None, NOW);
+        assert_eq!(names(&r), ["Dee", "Bob", "Ana Prime"]);
+    }
+
+    #[test]
+    fn columns_from_the_config() {
+        let from = |keys: &[&str]| {
+            let keys: Vec<String> = keys.iter().map(|k| k.to_string()).collect();
+            Column::from_config(&keys)
+        };
+        assert_eq!(from(&[]), Column::defaults());
+        assert_eq!(
+            from(&["kills", "pilot", "later-version", "kills"]),
+            [Column::Kills, Column::Pilot]
+        );
+        assert_eq!(from(&["age"]), [Column::Pilot, Column::Age]);
+        for column in Column::ALL {
+            assert_eq!(Column::from_key(column.key()), Some(column));
+        }
+    }
+
+    #[test]
+    fn words() {
+        assert_eq!(age(NOW - 3 * DAY, NOW), "New");
+        assert_eq!(age(NOW - 31 * DAY, NOW), "1 month");
+        assert_eq!(age(NOW - 200 * DAY, NOW), "6 months");
+        assert_eq!(age(NOW - 366 * DAY, NOW), "1 year");
+        assert_eq!(security(5.0), "5.0");
+        assert_eq!(security(0.0), "0.0");
+        assert_eq!(security(-9.96), "-10.0");
+        assert_eq!(letters(0), "A");
+        assert_eq!(letters(25), "Z");
+        assert_eq!(letters(26), "AA");
+        assert_eq!(letters(701), "ZZ");
+        assert_eq!(letters(702), "AAA");
+    }
+}

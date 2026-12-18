@@ -13,7 +13,10 @@
 //! Based on Rift's Intel Scanner.
 
 pub mod dscan;
+pub mod load;
 pub mod parse;
+pub mod pilots;
+pub mod stats;
 
 /// `n` with a comma every three digits, as in the game.
 pub fn thousands(n: u64) -> String {
