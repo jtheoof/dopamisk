@@ -12,6 +12,8 @@
 //!   [`Note`], [`ButtonRow`]:
 //!   layout and text.
 //! - [`Tabs`]: a strip of tabs, closable or not.
+//! - [`Table`] (with [`TableColumn`], and [`TableScroll`] kept by the
+//!   view): sortable columns over rows drawn only where they're seen.
 //! - [`KeyRecorder`] (with [`modifier_items`] for its modifier
 //!   dropdown): records a hotkey as the config stores it.
 //!
@@ -32,6 +34,8 @@ mod layout;
 mod radio;
 mod slider;
 mod spinner;
+#[allow(dead_code)] // Until a window has tables.
+mod table;
 #[allow(dead_code)] // Until a window has tabs.
 mod tabs;
 
@@ -47,6 +51,8 @@ pub use layout::{
 pub use radio::Radios;
 pub use slider::Slider;
 pub use spinner::Spinner;
+#[allow(unused_imports)] // Until a window has tables.
+pub use table::{fit_column, Table, TableColumn, TableScroll};
 #[allow(unused_imports)] // Until a window has tabs.
 pub use tabs::Tabs;
 
@@ -88,6 +94,11 @@ pub mod icons {
     pub fn caret_down() -> gpui_component::Icon {
         gpui_component::Icon::empty().path(super::assets::CARET_DOWN)
     }
+
+    /// The same pointing up: a table's column sorted smallest first.
+    pub fn caret_up() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::CARET_UP)
+    }
 }
 
 /// GPUI Kit's default icons plus the panel's own (see `icons`).
@@ -117,12 +128,18 @@ pub mod assets {
     pub const CARET_DOWN: &str = "icons/dopamisk/caret-down.svg";
     const CARET_DOWN_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M1 3h8L5 7.5z" fill="currentColor"/></svg>"#;
 
+    pub const CARET_UP: &str = "icons/dopamisk/caret-up.svg";
+    const CARET_UP_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M1 7.5h8L5 3z" fill="currentColor"/></svg>"#;
+
     pub struct Assets;
 
     impl AssetSource for Assets {
         fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
             if path == CARET_DOWN {
                 return Ok(Some(Cow::Borrowed(CARET_DOWN_SVG)));
+            }
+            if path == CARET_UP {
+                return Ok(Some(Cow::Borrowed(CARET_UP_SVG)));
             }
             // Ours first: the Kit's set errs on a path it doesn't have.
             match Extra.load(path)? {

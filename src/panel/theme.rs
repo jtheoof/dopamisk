@@ -111,6 +111,13 @@ pub mod size {
     /// A tab, and the `×` in it.
     pub const TAB: Pixels = px(32.);
     pub const TAB_CLOSE: Pixels = px(16.);
+    /// A row of a table, its header included.
+    pub const TABLE_ROW: Pixels = px(24.);
+    /// The narrowest and widest a table's column gets to fit its text.
+    pub const COLUMN_MIN: Pixels = px(40.);
+    pub const COLUMN_MAX: Pixels = px(240.);
+    /// A scrollbar along a table's edge.
+    pub const SCROLLBAR: Pixels = px(12.);
     /// Rift's spacing steps.
     pub const S2: Pixels = px(2.);
     pub const S4: Pixels = px(4.);
