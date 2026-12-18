@@ -92,6 +92,10 @@ pub mod icons {
     pub const SCANNER: IconName = IconName::Radar;
     pub const PASTE: IconName = IconName::ClipboardPaste;
     pub const COPY_IMAGE: IconName = IconName::Image;
+    pub const ALERTS: IconName = IconName::Bell;
+    /// Try what an alert does.
+    pub const TRY: IconName = IconName::Play;
+    pub const EDIT: IconName = IconName::Pencil;
     /// A row's drag handle.
     pub const GRIP: IconName = IconName::GripVertical;
 
@@ -131,7 +135,10 @@ pub mod assets {
             Rocket,
             Radar,
             ClipboardPaste,
-            Image
+            Image,
+            Bell,
+            Play,
+            Pencil
         ]
     );
 
