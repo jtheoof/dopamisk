@@ -75,6 +75,8 @@ pub struct Panel {
     window: Option<AnyWindowHandle>,
     opening: bool,
     tray: Option<crate::tray::Tray>,
+    /// Whether the tray icon was wanted when last looked at.
+    tray_wanted: bool,
     mode: Mode,
     /// `show_previews` in the live settings at the last tick, to tell
     /// the toggle-previews hotkey (live changed) from a hand edit of
@@ -126,6 +128,7 @@ impl Panel {
             window: None,
             opening: false,
             tray: None,
+            tray_wanted: false,
             mode,
             last_live,
             _subs: subs,
@@ -264,6 +267,12 @@ impl Panel {
             return;
         }
         let want = self.shared.config(cx).close_to_tray;
+        if want == self.tray_wanted {
+            // Where there's no tray, don't ask again at every edit: it
+            // waits for an answer over D-Bus.
+            return;
+        }
+        self.tray_wanted = want;
         let error = if !want {
             self.tray = None;
             None
