@@ -14,6 +14,7 @@
 //! - `screens`: one file per screen.
 //! - `intel`: what the intel channels say, followed in the background.
 //! - `dock`: the sidebar as a bar along a screen's edge, as EVE's Neocom.
+//! - `logins`: who is logged in with EVE, and logging in and out.
 //! - `layer`: windows over the game, and the screens they can be on.
 //! - `windows`: features in windows of their own, opened from the
 //!   sidebar. They're screens as well, listed in `screens::windows`: a
@@ -78,6 +79,7 @@ mod kit;
 mod layer;
 #[cfg(test)]
 mod literals;
+mod logins;
 mod screens;
 mod store;
 mod theme;

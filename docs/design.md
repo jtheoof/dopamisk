@@ -520,6 +520,9 @@ screen would only flicker. A job that leads straight to another keeps
 them as they are, and what a job replaces stays until it's done. What
 came of it shows in the same place: for a few seconds if it went well,
 until the next action if not.
+A job that waits for the player somewhere else, such as a login in the
+browser, says what to do there under the header of the section it was
+started from, with a button to cancel it.
 
 ## Map
 

@@ -1,5 +1,6 @@
 //! The Characters screen: the cycle order, the main character, and a
-//! hotkey per character that jumps to its client.
+//! hotkey per character that jumps to its client. Below them, the logins
+//! with EVE (`super::logins`).
 //!
 //! [`Characters`] (the state) changes the config through the store, one
 //! character at a time, by name: an edit runs again on the file as it is
@@ -24,8 +25,8 @@ use crate::config::Config;
 use crate::eve_settings::accounts::Accounts;
 use crate::keys::ModifierChoice;
 use crate::panel::kit::{
-    commit_typing, icons, modifier_items, set_text, Button, ButtonRow, Checkbox, Choices, Dropdown,
-    InputEvent, InputState, KeyRecorder, Note, Section, TextInput, Tone, Truncated,
+    column, commit_typing, icons, modifier_items, set_text, Button, ButtonRow, Checkbox, Choices,
+    Dropdown, InputEvent, InputState, KeyRecorder, Note, Section, TextInput, Tone, Truncated,
 };
 use crate::panel::theme::{color, font, size, text, tokens};
 
@@ -72,6 +73,7 @@ impl Screen for Characters {
         if visible {
             // The Sync screen, or Detect, may have changed them since.
             self.accounts = self.shared.accounts(cx);
+            self.shared.logins.update(cx, |l, cx| l.look(cx));
             cx.notify();
         }
     }
@@ -305,6 +307,7 @@ impl CharactersView {
             cx.observe_in(&shared.store, window, |this, _, window, cx| {
                 this.sync_widgets(window, cx)
             }),
+            cx.observe(&shared.logins, |_, _, cx| cx.notify()),
         ];
         let mut view = CharactersView {
             state,
@@ -695,7 +698,9 @@ impl Render for CharactersView {
                 Tone::Negative,
             )));
         }
-        sec
+        column(size::SECTION_GAP)
+            .child(sec)
+            .child(super::logins::section(&self.shared, window, cx))
     }
 }
 

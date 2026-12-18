@@ -263,6 +263,7 @@ impl Alerts {
                     s.tell(&news, cx);
                     s.asking = false;
                     // EVE may have refused a login.
+                    s.shared.logins.update(cx, |l, cx| l.sync(cx));
                     s.next_intel(cx);
                 });
             })
