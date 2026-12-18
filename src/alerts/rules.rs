@@ -262,8 +262,6 @@ pub enum When {
 }
 
 /// Intel: any of `of`, `pilots` and `ship_classes`, near a place.
-// Room for "only undocked characters", once there's an EVE login: a field
-// here that's false when it isn't written.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Intel {
@@ -280,6 +278,14 @@ pub struct Intel {
     pub to: u32,
     /// Whether the kills zKillboard gets count as reports.
     pub kills: bool,
+    /// Near characters: not those known to be docked, from their login with
+    /// EVE.
+    #[serde(skip_serializing_if = "is_false")]
+    pub undocked: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !b
 }
 
 impl Default for Intel {
@@ -292,6 +298,7 @@ impl Default for Intel {
             from: 0,
             to: 5,
             kills: true,
+            undocked: false,
         }
     }
 }
@@ -640,18 +647,28 @@ impl Intel {
     /// "within 5 jumps of N2IS-B".
     fn place_words(&self) -> String {
         let who = match &self.near {
+            Near::AnyCharacter if self.undocked => "your undocked characters",
             Near::AnyCharacter => "your characters",
             Near::Character(name) | Near::System(name) if name.is_empty() => "…",
             Near::Character(name) | Near::System(name) => name,
         };
         let jumps = |n: u32| if n == 1 { "jump" } else { "jumps" };
-        match (self.from, self.to) {
+        let place = match (self.from, self.to) {
             (0, 0) if matches!(self.near, Near::System(_)) => format!("in {who}"),
             (0, 0) => format!("in the same system as {who}"),
             (0, to) => format!("within {to} {} of {who}", jumps(to)),
             (from, to) if from == to => format!("{to} {} from {who}", jumps(to)),
             (from, to) => format!("{from} to {to} jumps from {who}"),
+        };
+        match &self.near {
+            Near::Character(_) if self.undocked => format!("{place}, while undocked"),
+            _ => place,
         }
+    }
+
+    /// Whether where a character is docked makes a difference.
+    pub fn asks_docked(&self) -> bool {
+        self.undocked && !matches!(self.near, Near::System(_))
     }
 }
 
@@ -707,7 +724,19 @@ mod tests {
         let mut named = intel(&[], system(), 0, 0);
         named.pilots = vec!["Ana Prime".into()];
         named.ship_classes = vec!["Interdictor".into()];
+        let undocked = |near: Near| Intel {
+            undocked: true,
+            ..intel(&[Ess], near, 0, 5)
+        };
         for (intel, says) in [
+            (
+                undocked(Near::AnyCharacter),
+                "When an ESS is reported within 5 jumps of your undocked characters",
+            ),
+            (
+                undocked(Near::Character("Ben".into())),
+                "When an ESS is reported within 5 jumps of Ben, while undocked",
+            ),
             (
                 intel(&[Pilots, Ships], Near::AnyCharacter, 0, 5),
                 "When any pilot or any ship is reported within 5 jumps of your characters",
@@ -829,6 +858,10 @@ mod tests {
         let mut settings = AlertSettings::default();
         let mut classes = intel(&[Reported::GateCamp], Near::System("N2IS-B".into()), 1, 3);
         classes.ship_classes = vec!["Interdictor".into()];
+        // Not there unless it's on: an older Dopamisk's is left as it was.
+        let text = toml::to_string(&classes).unwrap();
+        assert!(!text.contains("undocked"), "{text}");
+        classes.undocked = true;
         settings.rules = vec![
             Rule::new(When::Intel(classes), BuiltIn::Alarm),
             Rule::new(
@@ -866,6 +899,7 @@ mod tests {
             panic!("{:?}", read.rules[0].when);
         };
         assert_eq!((i.from, i.to, i.kills), (0, 3, true));
+        assert!(!i.undocked);
     }
 
     #[test]

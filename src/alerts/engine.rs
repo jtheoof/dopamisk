@@ -83,6 +83,9 @@ pub struct Engine {
     pub mine: Mine,
     /// Where my characters in the game are.
     pub positions: Vec<(String, usize)>,
+    /// Those of them known to be docked: ask for the ones
+    /// [`Engine::unsure`] names. Anyone else may be in space.
+    pub docked: HashSet<String>,
     rests: Vec<Rest>,
     fights: Vec<Fight>,
     /// The last messages, which may be repeated, or read again: their
@@ -105,6 +108,7 @@ impl Engine {
             rules: Vec::new(),
             mine: Mine::default(),
             positions: Vec::new(),
+            docked: HashSet::new(),
             rests: Vec::new(),
             fights: Vec::new(),
             said: VecDeque::new(),
@@ -131,6 +135,45 @@ impl Engine {
         self.fights.retain(|f| rules.contains(&f.rule));
     }
 
+    /// The characters for whom it matters, for what was just heard or seen on
+    /// a killmail, whether they're docked: rules for undocked ones that it
+    /// would set off near them.
+    pub fn unsure<'a>(
+        &self,
+        heard: impl Iterator<Item = &'a Heard>,
+        kills: impl Iterator<Item = &'a Kill>,
+        now: i64,
+    ) -> HashSet<String> {
+        let rules = || {
+            self.rules.iter().filter_map(|r| match &r.when {
+                When::Intel(intel) if intel.asks_docked() => Some(intel),
+                _ => None,
+            })
+        };
+        let mut unsure = HashSet::new();
+        if rules().next().is_none() {
+            return unsure;
+        }
+        let heard = heard
+            .filter(|h| self.is_news(h.report.time, now, FRESH))
+            .map(|h| (h.sense.found.clone(), places(h), false));
+        let kills = kills
+            .filter(|k| self.is_news(k.time, now, FRESH_KILL))
+            .map(|k| (seen(k), vec![k.system], true));
+        for (found, systems, is_kill) in heard.chain(kills) {
+            for intel in rules().filter(|i| i.kills || !is_kill) {
+                if intel.what(&found).is_none() {
+                    continue;
+                }
+                for &system in &systems {
+                    let near = intel.near(system, &self.positions);
+                    unsure.extend(near.map(|(_, name)| name.clone()));
+                }
+            }
+        }
+        unsure
+    }
+
     fn is_news(&self, time: i64, now: i64, fresh: i64) -> bool {
         time >= self.started && now - time <= fresh
     }
@@ -155,12 +198,7 @@ impl Engine {
             found.retain(|f| !f.clearable());
         }
         found.retain(|f| !matches!(f, Found::Pilot { name, .. } if self.mine.names.contains(name)));
-        // Where they are now, or any system named with it.
-        let systems = match heard.sense.moved_to {
-            Some(to) => vec![to],
-            None if heard.sense.systems.is_empty() => heard.system.into_iter().collect(),
-            None => heard.sense.systems.clone(),
-        };
+        let systems = places(heard);
         let said = format!("{}: {text}", report.author);
         let alert = self.intel(&found, &systems, None, said.clone(), now)?;
         self.once(report.time, &said, alert)
@@ -216,12 +254,7 @@ impl Engine {
         if kill.attackers.iter().any(ours) {
             return None;
         }
-        let pilots = kill.attackers.iter().map(|p| Found::Pilot {
-            id: p.id,
-            name: p.name.clone(),
-        });
-        let ships = (kill.ships.iter()).map(|&(ship, count)| Found::Ship { ship, count });
-        let found: Vec<Found> = pilots.chain(ships).collect();
+        let found = seen(kill);
         let lost = eve_data::types().get(kill.lost).map(|t| t.name.as_str());
         let lost = lost.unwrap_or("Ship");
         let said = match &kill.victim {
@@ -255,7 +288,7 @@ impl Engine {
                 continue;
             };
             let places = systems.iter().filter_map(|&system| {
-                let (jumps, from) = intel.place(system, &self.positions)?;
+                let (jumps, from) = intel.place(system, &self.positions, &self.docked)?;
                 Some((system, jumps, from))
             });
             let Some((system, jumps, from)) = places.min_by_key(|p| p.1) else {
@@ -473,6 +506,25 @@ impl Alert {
     }
 }
 
+/// Where what was heard is: where they are now, or any system named with it.
+fn places(heard: &Heard) -> Vec<usize> {
+    match heard.sense.moved_to {
+        Some(to) => vec![to],
+        None if heard.sense.systems.is_empty() => heard.system.into_iter().collect(),
+        None => heard.sense.systems.clone(),
+    }
+}
+
+/// Who killed, and in what.
+fn seen(kill: &Kill) -> Vec<Found> {
+    let pilots = kill.attackers.iter().map(|p| Found::Pilot {
+        id: p.id,
+        name: p.name.clone(),
+    });
+    let ships = (kill.ships.iter()).map(|&(ship, count)| Found::Ship { ship, count });
+    pilots.chain(ships).collect()
+}
+
 /// A rule set off by intel.
 struct Hit {
     rule: Rule,
@@ -589,9 +641,13 @@ impl Intel {
     }
 
     /// How far `system` is, if it's near enough, and from where.
-    fn place(&self, system: usize, positions: &[(String, usize)]) -> Option<(u32, Option<String>)> {
+    fn place(
+        &self,
+        system: usize,
+        positions: &[(String, usize)],
+        docked: &HashSet<String>,
+    ) -> Option<(u32, Option<String>)> {
         let universe = eve_data::universe();
-        let jumps = universe.jumps([system], self.to);
         let from = |name: &str, jumps: u32| match jumps {
             0 => format!("In {name}'s system"),
             1 => format!("1 jump from {name}"),
@@ -600,24 +656,35 @@ impl Intel {
         match &self.near {
             Near::System(name) => {
                 let there = universe.find(name)?;
-                let jumps = *jumps.get(&there)?;
+                let jumps = *universe.jumps([system], self.to).get(&there)?;
                 let name = &universe.systems[there].name;
                 let words = (jumps > 0).then(|| from(name, jumps));
                 (jumps >= self.from).then_some((jumps, words))
             }
-            near => {
-                let chosen = |name: &str| match near {
-                    Near::Character(chosen) => chosen.eq_ignore_ascii_case(name),
-                    _ => true,
-                };
-                (positions.iter())
-                    .filter(|(name, _)| chosen(name))
-                    .filter_map(|(name, at)| Some((*jumps.get(at)?, name)))
-                    .filter(|(jumps, _)| *jumps >= self.from)
-                    .min()
-                    .map(|(jumps, name)| (jumps, Some(from(name, jumps))))
-            }
+            _ => (self.near(system, positions))
+                .filter(|(_, name)| !(self.undocked && docked.contains(*name)))
+                .min()
+                .map(|(jumps, name)| (jumps, Some(from(name, jumps)))),
         }
+    }
+
+    /// The characters it's about that are near enough to `system`, docked
+    /// or not, and how near.
+    fn near<'a>(
+        &self,
+        system: usize,
+        positions: &'a [(String, usize)],
+    ) -> impl Iterator<Item = (u32, &'a String)> + use<'a, '_> {
+        let jumps = eve_data::universe().jumps([system], self.to);
+        let chosen = |name: &str| match &self.near {
+            Near::AnyCharacter => true,
+            Near::Character(chosen) => chosen.eq_ignore_ascii_case(name),
+            Near::System(_) => false,
+        };
+        (positions.iter())
+            .filter(move |(name, _)| chosen(name))
+            .filter_map(move |(name, at)| Some((*jumps.get(at)?, name)))
+            .filter(|(jumps, _)| *jumps >= self.from)
     }
 }
 
@@ -875,6 +942,66 @@ mod tests {
         let mut gone = intel(near(Near::Character("Ben".into()), 0, 3));
         place(&mut gone);
         assert_eq!(gone.say(1001, "Scout", "N2IS-B  Ana"), None);
+    }
+
+    #[test]
+    fn only_undocked_characters() {
+        let far = away("N2IS-B", 4);
+        let undocked = |near: Near, to: u32| {
+            let mut game = intel(Intel {
+                undocked: true,
+                ..self::near(near, 0, to)
+            });
+            game.engine.positions = vec![("Mia".into(), at(&far)), ("Max".into(), at("N2IS-B"))];
+            game
+        };
+        let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
+        let max = || Near::Character("max".into());
+        // Who it depends on.
+        let unsure = |game: &mut Game, said: &str| {
+            let heard = game.hear(1001, "Scout", said);
+            let news = [&heard].into_iter();
+            game.engine.unsure(news, [].into_iter(), 1001)
+        };
+        let mut any = undocked(Near::AnyCharacter, 5);
+        assert_eq!(unsure(&mut any, "N2IS-B  Ana"), names(&["Mia", "Max"]));
+        assert_eq!(unsure(&mut any, "N2IS-B  clear"), names(&[]));
+        assert_eq!(unsure(&mut any, "Jita  Ana"), names(&[]));
+        let mut near_by = undocked(Near::AnyCharacter, 3);
+        assert_eq!(unsure(&mut near_by, "N2IS-B  Ana"), names(&["Max"]));
+        assert_eq!(
+            unsure(&mut undocked(max(), 5), "N2IS-B  Ana"),
+            names(&["Max"])
+        );
+        let mut place = undocked(system("N2IS-B"), 5);
+        assert_eq!(unsure(&mut place, "N2IS-B  Ana"), names(&[]));
+        let dead = kill(7, 1001, &[("Ana", 5)]);
+        let by_kill =
+            |game: &Game, now| game.engine.unsure([].into_iter(), [&dead].into_iter(), now);
+        assert_eq!(by_kill(&near_by, 1001), names(&["Max"]));
+        assert_eq!(by_kill(&near_by, 2000), names(&[]), "no news");
+        let mut plain = intel(self::near(Near::AnyCharacter, 0, 5));
+        plain.engine.positions.clone_from(&any.engine.positions);
+        assert_eq!(unsure(&mut plain, "N2IS-B  Ana"), names(&[]));
+
+        // Nothing known: as any rule.
+        let alert = any.say(1002, "Scout", "N2IS-B  Bob").unwrap();
+        assert_eq!(alert.lines[0], "In Max's system");
+        let line = |docked: &[&str], near: Near| {
+            let mut game = undocked(near, 5);
+            game.engine.docked = names(docked);
+            let alert = game.say(1001, "Scout", "N2IS-B  Ana");
+            alert.map(|a| a.lines[0].clone())
+        };
+        let from_mia = Some("4 jumps from Mia".to_string());
+        assert_eq!(line(&["Max"], Near::AnyCharacter), from_mia);
+        assert_eq!(line(&["Max", "Mia"], Near::AnyCharacter), None);
+        assert_eq!(line(&["Max"], max()), None);
+        assert!(line(&["Mia"], max()).is_some());
+        assert!(line(&["Max", "Mia"], system("N2IS-B")).is_some());
+        // Docked is nothing to a rule that doesn't ask.
+        plain.engine.docked = names(&["Max", "Mia"]);
+        assert!(plain.say(1002, "Scout", "N2IS-B  Bob").is_some());
     }
 
     #[test]

@@ -11,7 +11,7 @@ mod editor;
 mod popup;
 mod view;
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -25,11 +25,13 @@ use gpui_kit_assets::IconName;
 use self::draft::Draft;
 use self::popup::Popups;
 use super::{Screen, Shared};
+use crate::alerts::docked::docked;
 use crate::alerts::engine::{Alert, Engine};
 use crate::alerts::rules::{AlertSettings, Rule, Sound, When};
 use crate::alerts::sound;
 use crate::alerts::watch::{self, Wanted};
 use crate::eve_api::{Affiliation, Api};
+use crate::eve_login::Logins;
 use crate::intel::positions::now;
 use crate::panel::intel::{Intel, News};
 use crate::panel::kit::icons;
@@ -62,6 +64,10 @@ pub struct Alerts {
     drafts: usize,
     /// Waits for the end of a fight.
     tick: Option<Task<()>>,
+    /// Intel not looked at yet, the oldest first: EVE is asked who is docked
+    /// for the one before it.
+    queue: VecDeque<News>,
+    asking: bool,
 }
 
 /// What my characters are found from. Finding them reads a file, which
@@ -122,6 +128,8 @@ impl Screen for Alerts {
             gone: HashSet::new(),
             drafts: 0,
             tick: None,
+            queue: VecDeque::new(),
+            asking: false,
         };
         // Alone in its process, a feature leaves the alerts to the panel.
         if !shared.status.read(cx).one_window {
@@ -225,6 +233,45 @@ impl Alerts {
     fn intel_came(&mut self, intel: Entity<Intel>, news: &News, cx: &mut Context<Self>) {
         let positions = intel.read(cx).positions.clone();
         self.engine.positions.clone_from(&positions);
+        self.queue.push_back(news.clone());
+        self.next_intel(cx);
+    }
+
+    /// Alert on the intel that came, in its order. When a rule is only for
+    /// undocked characters, EVE is asked about those near it first.
+    fn next_intel(&mut self, cx: &mut Context<Self>) {
+        while !self.asking {
+            let Some(news) = self.queue.pop_front() else {
+                return;
+            };
+            let heard = news.heard.iter().map(|h| h.as_ref());
+            let unsure = self.engine.unsure(heard, news.kills.iter(), now());
+            self.engine.docked.clear();
+            if unsure.is_empty() {
+                self.tell(&news, cx);
+                continue;
+            }
+            self.asking = true;
+            let positions = self.engine.positions.iter();
+            let who = positions.filter(|(name, _)| unsure.contains(name));
+            let who: Vec<(String, usize)> = who.cloned().collect();
+            let found = cx.background_spawn(async move { docked(Logins::shared(), who) });
+            cx.spawn(async move |this, cx| {
+                let found = found.await;
+                let _ = this.update(cx, |s, cx| {
+                    s.engine.docked = found;
+                    s.tell(&news, cx);
+                    s.asking = false;
+                    // EVE may have refused a login.
+                    s.next_intel(cx);
+                });
+            })
+            .detach();
+        }
+    }
+
+    fn tell(&mut self, news: &News, cx: &mut Context<Self>) {
+        let intel = self.shared.intel.clone();
         let now = now();
         for heard in &news.heard {
             if let Some(alert) = self.engine.heard(heard, now) {
