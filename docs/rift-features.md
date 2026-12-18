@@ -21,30 +21,30 @@ No screen: what the others read.
 
 Chat logs
 
-- [ ] keep: follow every channel of every character, as it's written
-- [ ] keep: a message seen by several characters counts once
-- [ ] keep: settings for the intel channels: a name, and a region or all
+- [x] keep: follow every channel of every character, as it's written
+- [x] keep: a message seen by several characters counts once
+- [x] keep: settings for the intel channels: a name, and a region or all
   of them, which settles names that could be two systems
-- [ ] change: pick a channel from those found in the logs, or type it
+- [x] change: pick a channel from those found in the logs, or type it
 
 Reading a message
 
-- [ ] keep: systems, also shortened or misspelt ones
-- [ ] keep: ships, plurals and nicknames, with how many ("3x Sabre")
-- [ ] keep: pilots, looked up by name in EVE's public API and remembered
-- [ ] keep: numbers ("+5", "=12"), clear, no visual, spike, gate camp,
+- [x] keep: systems, also shortened or misspelt ones
+- [x] keep: ships, plurals and nicknames, with how many ("3x Sabre")
+- [x] keep: pilots, looked up by name in EVE's public API and remembered
+- [x] keep: numbers ("+5", "=12"), clear, no visual, spike, gate camp,
   bubbles, combat probes, wormhole, ESS, skyhook
-- [ ] keep: gates and Ansiblexes, "jumped to", kill links, questions
+- [x] keep: gates and Ansiblexes, "jumped to", kill links, questions
 - [ ] later: d-scan links (dscan.info, adashboard.info)
 
 What's known of each system
 
-- [ ] keep: a new report of a system replaces the last one; a pilot seen
+- [x] keep: a new report of a system replaces the last one; a pilot seen
   elsewhere has moved; a pilot killed is gone
-- [ ] keep: "clear" clears a system, and shows that it was
-- [ ] keep: an answer is read with the question before it
-- [ ] keep: intel expires after a time you choose
-- [ ] keep: kills from zKillboard as intel (the Feed shows them)
+- [x] keep: "clear" clears a system, and shows that it was
+- [x] keep: an answer is read with the question before it
+- [x] keep: intel expires after a time you choose
+- [x] keep: kills from zKillboard as intel (the Feed shows them)
 
 EVE login
 
@@ -55,11 +55,11 @@ EVE login
 
 The messages of the intel channels, with what was recognised marked.
 
-- [ ] keep: systems, ships, pilots and the rest stand out in the message
-- [ ] keep: time, and optionally reporter, channel and region
-- [ ] keep: jumps from your nearest character to each system
-- [ ] keep: show one channel only; search
-- [ ] keep: newest first or last; compact rows
+- [x] keep: systems, ships, pilots and the rest stand out in the message
+- [x] keep: time, and optionally reporter, channel and region
+- [x] keep: jumps from your nearest character to each system
+- [x] keep: show one channel only; search
+- [x] keep: newest first or last; compact rows
 - [ ] keep: a message that set off an alert is highlighted
 - [ ] later: pilots' corporation, alliance and portrait
 - [ ] later: standings (needs an EVE login)
@@ -68,15 +68,15 @@ The messages of the intel channels, with what was recognised marked.
 
 What's known now, one row per system.
 
-- [ ] keep: what's there, how long ago, and cleared systems
-- [ ] keep: sort by time or by distance
-- [ ] keep: only systems within 3, 5, 7 or 9 jumps, or in your
+- [x] keep: what's there, how long ago, and cleared systems
+- [x] keep: sort by time or by distance
+- [x] keep: only systems within 3, 5, 7 or 9 jumps, or in your
   characters' regions
-- [ ] keep: show or hide pilots and ships, and other intel
-- [ ] keep: search; compact rows
-- [ ] keep: a click shows the system on the map
-- [ ] keep: kills; only the regions open on the map
-- [ ] keep: wormhole and abyssal space filters
+- [x] keep: show or hide pilots and ships, and other intel
+- [x] keep: search; compact rows
+- [x] keep: a click shows the system on the map
+- [x] keep: kills; only the regions open on the map
+- [x] keep: wormhole and abyssal space filters
 
 ## 4. Intel Alerts
 
@@ -114,13 +114,13 @@ Managing them
 
 Dopamisk has a region map (`dopamisk map`) with your characters on it.
 
-- [ ] keep: intel on each system, coloured by how recent it is and
+- [x] keep: intel on each system, coloured by how recent it is and
   counted; its details on hover, or shown by themselves for a while
-- [ ] keep: all of New Eden, regions in tabs, search
-- [ ] keep: the systems around a character, by distance
-- [ ] keep: system colours by security, hostiles, jumps, kills, NPC
+- [x] keep: all of New Eden, regions in tabs, search
+- [x] keep: the systems around a character, by distance
+- [x] keep: system colours by security, hostiles, jumps, kills, NPC
   kills and sovereignty
-- [ ] keep: jump range from a system or character
+- [x] keep: jump range from a system or character
 - [ ] later: markers; Ansiblexes as connections; Thera and Turnur;
   storms, incursions, sovereignty upgrades, skyhooks
 - [ ] later: assets, clones and standings (need an EVE login)
@@ -131,15 +131,15 @@ Dopamisk has a region map (`dopamisk map`) with your characters on it.
 Copy pilots from Local, or a d-scan, and see who and what they are. It
 asks EVE's public API and zKillboard about the pilots copied.
 
-- [ ] keep: opens by itself when a pilot list or a d-scan is copied
-- [ ] keep: pilots with age, corporation, alliance, security status
-- [ ] keep: zKillboard's danger, gang, solo, kills and losses, ships flown
-- [ ] keep: likely cynos and fleet commanders
-- [ ] keep: totals by alliance and corporation
-- [ ] keep: d-scan by ship class and ship, structures, and the rest
-- [ ] keep: several scans in tabs; sort; choose and order the columns
-- [ ] keep: leave out your own characters and those you name
-- [ ] keep: share a scan as an image; affiliates; faction warfare
+- [x] keep: opens by itself when a pilot list or a d-scan is copied
+- [x] keep: pilots with age, corporation, alliance, security status
+- [x] keep: zKillboard's danger, gang, solo, kills and losses, ships flown
+- [x] keep: likely cynos and fleet commanders
+- [x] keep: totals by alliance and corporation
+- [x] keep: d-scan by ship class and ship, structures, and the rest
+- [x] keep: several scans in tabs; sort; choose and order the columns
+- [x] keep: leave out your own characters and those you name
+- [x] keep: share a scan as an image; affiliates; faction warfare
 
 ## 7. Dock
 
