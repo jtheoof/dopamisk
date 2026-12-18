@@ -12,12 +12,10 @@ mod clock;
 mod config;
 mod cycle_state;
 mod daemon;
-// The login with EVE uses it.
-#[allow(dead_code)]
 mod eve_api;
 mod eve_data;
 mod eve_fonts;
-// The login with EVE uses it.
+// Nothing logs in yet.
 #[allow(dead_code)]
 mod eve_login;
 mod eve_settings;

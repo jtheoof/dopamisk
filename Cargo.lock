@@ -1235,6 +1235,7 @@ version = "0.0.0"
 dependencies = [
  "ab_glyph",
  "anyhow",
+ "base64 0.22.1",
  "daemonize",
  "dirs 5.0.1",
  "evdev",
@@ -1252,7 +1253,9 @@ dependencies = [
  "interprocess",
  "ksni",
  "nix",
+ "oo7",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "smithay-client-toolkit",
