@@ -361,6 +361,8 @@ impl Engine {
         note.place.clone_from(&first.from);
         note.system = Some(system.id);
         note.found.extend_from_slice(found);
+        let asked = |f: &&Found| hits.iter().any(|h| h.rule.when.names(f));
+        note.asked = found.iter().filter(asked).cloned().collect();
         let rules: Vec<&Rule> = hits.iter().map(|h| &h.rule).collect();
         self.alert(&rules, note, now)
     }
@@ -579,27 +581,41 @@ struct Hit {
     from: Option<String>,
 }
 
+impl When {
+    fn names(&self, found: &Found) -> bool {
+        matches!(self, When::Intel(intel) if intel.names(found))
+    }
+}
+
 impl Intel {
+    /// Whether it asks for this in particular, rather than for any pilot
+    /// or ship.
+    fn names(&self, found: &Found) -> bool {
+        let any = |of: Reported| self.of.contains(&of);
+        match found {
+            Found::Pilot { name, .. } => self.pilots.iter().any(|p| p.eq_ignore_ascii_case(name)),
+            Found::Ship { ship, .. } => {
+                let group = eve_data::types().group_of(*ship);
+                let same = |c: &String| group.is_some_and(|g| c.eq_ignore_ascii_case(&g.name));
+                self.ship_classes.iter().any(same)
+            }
+            Found::Wormhole => any(Reported::Wormhole),
+            Found::Ess => any(Reported::Ess),
+            Found::Skyhook => any(Reported::Skyhook),
+            _ => false,
+        }
+    }
+
     /// What of `found` it's about, for a title. None if nothing is.
     fn what(&self, found: &[Found]) -> Option<String> {
-        let types = eve_data::types();
-        let chosen = found.iter().find_map(|f| match f {
-            Found::Pilot { name, .. } => {
-                let same = |p: &String| p.eq_ignore_ascii_case(name);
-                self.pilots.iter().any(same).then(|| name.clone())
-            }
+        let named = || found.iter().filter(|f| self.names(f));
+        let chosen = named().find_map(|f| match f {
+            Found::Pilot { name, .. } => Some(name.clone()),
             _ => None,
         });
         let class = || {
-            found.iter().find_map(|f| match f {
-                Found::Ship { ship, count } => {
-                    let group = &types.group_of(*ship)?.name;
-                    let chosen = self
-                        .ship_classes
-                        .iter()
-                        .any(|c| c.eq_ignore_ascii_case(group));
-                    chosen.then(|| ships(*ship, *count))?
-                }
+            named().find_map(|f| match f {
+                Found::Ship { ship, count } => ships(*ship, *count),
                 _ => None,
             })
         };
@@ -1237,6 +1253,27 @@ mod tests {
             "{found:?}"
         );
         assert_eq!(found.len(), 2);
+        // Any pilot and any ship would do.
+        assert_eq!(alert.note.asked, []);
+    }
+
+    #[test]
+    fn a_notification_has_what_was_asked_for() {
+        let mut game = intel(Intel {
+            pilots: vec!["ana".into()],
+            ship_classes: vec!["Interdictor".into()],
+            ..near(system("N2IS-B"), 0, 0)
+        });
+        let alert = game
+            .say(START + 5, "Scout", "N2IS-B  Ana  drake  sabre")
+            .unwrap();
+        let sabre = types().ship("Sabre").unwrap().id;
+        let asked = &alert.note.asked;
+        assert!(
+            matches!(&asked[..], [Found::Pilot { name, .. }, Found::Ship { ship, .. }]
+                if name == "Ana" && *ship == sabre),
+            "{asked:?}"
+        );
     }
 
     #[test]

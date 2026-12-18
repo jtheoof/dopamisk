@@ -48,6 +48,8 @@ pub struct Notification {
     pub kill: Option<u64>,
     /// What's there, for intel and kills: their cards draw it.
     pub found: Vec<Found>,
+    /// Those of them the player chose by name or kind: they're why it came.
+    pub asked: Vec<Found>,
     /// What the player asked to be told, a sentence each.
     pub because: Vec<String>,
 }
@@ -65,6 +67,7 @@ impl Notification {
             system: None,
             kill: None,
             found: Vec::new(),
+            asked: Vec::new(),
             because: Vec::new(),
         }
     }
@@ -77,7 +80,7 @@ impl Notification {
         }
         self.title = tidy(&self.title, LONGEST);
         self.text = tidy(&self.text, LONGEST_TEXT);
-        for found in &mut self.found {
+        for found in self.found.iter_mut().chain(&mut self.asked) {
             match found {
                 Found::Pilot { name, .. } => *name = tidy(name, LONGEST),
                 Found::Kill { victim, .. } => {
