@@ -248,6 +248,7 @@ impl RenderOnce for KeyRecorder {
             _watch: Vec::new(),
         });
         let clear_id = ElementId::NamedChild(Arc::new(self.id.clone()), "clear".into());
+        let frame_id = ElementId::NamedChild(Arc::new(self.id.clone()), "frame".into());
         let clear_focus = window
             .use_keyed_state(clear_id.clone(), cx, |_, cx| cx.focus_handle())
             .read(cx)
@@ -329,6 +330,8 @@ impl RenderOnce for KeyRecorder {
                 })
             });
         div()
+            // The hover fill needs an id (see `frame::backdrop`).
+            .id(frame_id)
             .relative()
             .flex()
             // Shrinks with the window, down to a number field's width.

@@ -76,6 +76,8 @@ where
             t.border_field
         };
         let frame = div()
+            // The hover fill needs an id (see `frame::backdrop`).
+            .id(("dropdown", self.state.entity_id()))
             .relative()
             .flex()
             .items_center()
