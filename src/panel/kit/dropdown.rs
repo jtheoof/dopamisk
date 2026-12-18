@@ -26,6 +26,7 @@ pub struct Dropdown<T: SelectItem + 'static> {
     state: Entity<SelectState<Vec<T>>>,
     items: Vec<T>,
     placeholder: Option<SharedString>,
+    accessibility_label: Option<SharedString>,
     disabled: bool,
 }
 
@@ -35,6 +36,7 @@ impl<T: SelectItem + Clone + 'static> Dropdown<T> {
             state: choices.state.clone(),
             items: choices.items.clone(),
             placeholder: None,
+            accessibility_label: None,
             disabled: false,
         }
     }
@@ -42,6 +44,13 @@ impl<T: SelectItem + Clone + 'static> Dropdown<T> {
     /// Shown while nothing is picked: sentence case, capital first.
     pub fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
         self.placeholder = Some(text.into());
+        self
+    }
+
+    /// What a screen reader calls it ("Forward Key Modifier"): its form
+    /// row's label, when the row isn't enough.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
         self
     }
 
@@ -119,6 +128,7 @@ where
                     .with_size(kit_size())
                     .icon(icons::caret_down())
                     .when_some(self.placeholder, |s, p| s.placeholder(p))
+                    .when_some(self.accessibility_label, |s, l| s.accessibility_label(l))
                     .w_full()
                     .h_full(),
             )
