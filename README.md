@@ -190,7 +190,7 @@ sudo evtest /dev/input/eventX # Replace X with the correct event number i.e even
 
 ### Config Panel & Previews
 
-`dopamisk start` opens the config panel and spawns one preview window per running EVE client. The panel has six screens: **Display** (display mode, preview windows, system tray), **Characters** (cycle order, per-character jump hotkeys, the main character), **Hotkeys**, **Sync** (settings sync between characters, see below), **Threats** (Local threats and the grid scan, see below) and **Intel** (the intel channels, see below). Changes apply live and are saved on their own. The panel takes the EVE colour theme of the character ticked **Main** (Photon without one); the previews and the client list keep the `theme` of `config.toml`.
+`dopamisk start` opens the config panel and spawns one preview window per running EVE client. The panel has six screens: **Display** (display mode, preview windows, system tray), **Characters** (cycle order, per-character jump hotkeys, the main character, [EVE logins](#eve-logins)), **Hotkeys**, **Sync** (settings sync between characters, see below), **Threats** (Local threats and the grid scan, see below) and **Intel** (the intel channels, see below). Changes apply live and are saved on their own. The panel takes the EVE colour theme of the character ticked **Main** (Photon without one); the previews and the client list keep the `theme` of `config.toml`.
 
 Previews and the list window:
 - **Left-click-drag** to reposition; edges snap to adjacent windows
@@ -199,6 +199,21 @@ Previews and the list window:
 - **Frame Rate** (Display screen, Wayland) sets how often previews refresh: 20 fps by default, up to your fastest monitor's refresh rate. A preview never refreshes faster than its client draws, and a higher rate can make background clients draw more. `DOPAMISK_PREVIEW_FPS` overrides it. X11 previews follow the client by themselves.
 
 With **Keep Running in the Tray** on (Display screen → System Tray), closing the panel leaves Dopamisk running behind a tray icon; click the icon to reopen the panel, or right-click it to show/hide previews, restack or quit. **Start Hidden in the Tray** skips the panel at launch, which suits autostart. On Linux the icon needs a StatusNotifierItem tray: KDE Plasma, waybar's `tray` module (Hyprland, Sway), or GNOME with the AppIndicator extension. Without one, closing the panel quits as usual, unless the dock (below) is on.
+
+#### EVE logins
+
+Some things only a character can see. To use them, log in with EVE on the **Characters** screen, under **EVE Logins**: your browser opens EVE's own login page, where you choose the character, once for each. Dopamisk never sees your password. It works without any login, too, apart from what needs one:
+
+- **Alerts** [only near undocked characters](#alerts): Dopamisk asks EVE whether a character is docked (the scope `esi-location.read_location.v1`).
+
+What's kept, and where:
+
+- In your system's keyring (GNOME Keyring, KWallet or any other Secret Service), one entry per character: its name, what you allowed, and the refresh token that EVE gave Dopamisk (with those of your earlier logins, for **Log Out** to end them as well). They're under the service `dopamisk-eve-login`, and nowhere else: without a keyring, you can't log in.
+- In memory, while Dopamisk runs: the tokens that last 20 minutes, and EVE's last answers.
+
+To take it back, press **Log Out**: the entry is removed, and EVE is told that the token doesn't count any more. You can also do it on EVE's site, under [Authorized Apps](https://developers.eveonline.com/authorized-apps); Dopamisk then asks you to log in again.
+
+While a login waits, for five minutes at most, Dopamisk listens on port 17865 of your own computer (`localhost`) for the browser to come back. To use an EVE application of your own, [register one](https://developers.eveonline.com/applications) with the scope above and the callback `http://localhost:17865/callback`, and put its client ID in `~/.config/dopamisk/client_id`. There's no client secret to give.
 
 #### Dock
 
@@ -302,7 +317,7 @@ To notice scans, Dopamisk looks at text as it's copied, on your computer only. A
 
 **Alerts**, the last one in the sidebar, opens in a window of its own. Start from one of its examples, change what you like, and the sentence at the top says what you made. The alerts work as long as Dopamisk runs (`dopamisk start`), with every window closed.
 
-- **Intel Is Reported**: any pilot or ship, pilots and ship classes you choose, a gate camp, bubbles, a wormhole, an ESS or a skyhook, from and to a number of jumps from a system, from one of your characters or from any of them. It needs your [intel channels](#intel-channels). Kills on zKillboard count too, unless you untick them, but not those your own alliance or corporation made: to know them, Dopamisk asks ESI who your characters fly for.
+- **Intel Is Reported**: any pilot or ship, pilots and ship classes you choose, a gate camp, bubbles, a wormhole, an ESS or a skyhook, from and to a number of jumps from a system, from one of your characters or from any of them. It needs your [intel channels](#intel-channels). Kills on zKillboard count too, unless you untick them, but not those your own alliance or corporation made: to know them, Dopamisk asks ESI who your characters fly for. **Only Undocked Characters** leaves out the characters that are docked: it needs an [EVE login](#eve-logins) for each of them. Those that aren't logged in, and those EVE doesn't answer for within two seconds, count as undocked, so that no alert is missed.
 - **It Happens to You**: one of your characters is attacked, warp scrambled, decloaked, in combat or out of it, out of charges, done with an asteroid, or invited to a conversation. EVE writes these in its game logs, so "Log game info to file" must be on, and the game in English.
 - **Somebody Writes**: a message in any chat channel your characters have open, by its channel, its sender or its words.
 

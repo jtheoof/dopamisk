@@ -15,11 +15,13 @@ use crate::alerts::installed::{self, Theme};
 use crate::alerts::rules::{duration, BuiltIn, Happening, Near, Reported, Sound};
 use crate::alerts::sound;
 use crate::eve_data;
+use crate::eve_login::{Known, Use};
+use crate::panel::app::show_screen;
 use crate::panel::kit::{
     column, row, set_text, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, FormRow, Group,
-    InputEvent, InputState, Note, Section, Tabs, TextInput, Tone,
+    InputEvent, InputState, Link, Note, Section, Tabs, TextInput, Tone,
 };
-use crate::panel::screens::Shared;
+use crate::panel::screens::{logins::without, Shared};
 use crate::panel::theme::{color, size, text, tokens};
 
 /// Jumps to choose from.
@@ -91,7 +93,10 @@ impl Editor {
             cx.observe_in(&shared.intel, window, |this, _, window, cx| {
                 this.sync(window, cx)
             }),
+            cx.observe(&shared.logins, |_, _, cx| cx.notify()),
         ];
+        // For who can be told to be docked.
+        shared.logins.update(cx, |l, cx| l.look(cx));
         // A dropdown that sets a value of the draft.
         macro_rules! choices {
             ($set:expr) => {{
@@ -465,6 +470,14 @@ impl Editor {
                         Dropdown::new(&self.to).accessibility_label("Farthest, in Jumps"),
                     )),
             )
+            .when(!system, |s| {
+                s.child(
+                    self.flag("Only Undocked Characters", d.intel.undocked, |d, on| {
+                        d.intel.undocked = on
+                    }),
+                )
+            })
+            .when(d.intel.asks_docked(), |s| s.children(self.unknown(d, cx)))
             .child(
                 self.flag("Kills on zKillboard Count Too", d.intel.kills, |d, on| {
                     d.intel.kills = on
@@ -478,6 +491,48 @@ impl Editor {
                 ))
             });
         vec![what.into_any_element(), place.into_any_element()]
+    }
+
+    /// Which of the rule's characters EVE doesn't tell about, and what to do.
+    fn unknown(&self, d: &Draft, cx: &Context<Self>) -> Option<AnyElement> {
+        let (says, tone) = match &self.shared.logins.read(cx).known {
+            Known::Unread => return None,
+            Known::Trouble(problem) => (
+                format!("{problem} Every character counts as undocked meanwhile."),
+                Tone::Negative,
+            ),
+            Known::Read(logins) => {
+                let characters = match &d.intel.near {
+                    Near::Character(name) => vec![name.clone()],
+                    _ => self.shared.config(cx).characters.clone(),
+                };
+                let able = logins.iter().filter(|l| l.allows(Use::Docked));
+                let able: Vec<&str> = able.map(|l| l.name.as_str()).collect();
+                let without = without(&able, &characters);
+                let says = match &without[..] {
+                    [] if !characters.is_empty() => return None,
+                    [] => "A character without an EVE login counts as undocked.".to_string(),
+                    [one] => {
+                        format!("{one} has no working EVE login, so it always counts as undocked.")
+                    }
+                    several => format!(
+                        "These have no working EVE login, so they always count as undocked: {}.",
+                        several.join(", ")
+                    ),
+                };
+                (says, Tone::Secondary)
+            }
+        };
+        let link = Link::to("eve-logins", "EVE Logins on the Characters screen", |cx| {
+            show_screen("Characters", cx)
+        });
+        Some(
+            column(size::S2)
+                .pb(size::S4)
+                .child(Note::new(says, tone))
+                .child(div().flex().text_size(text::BODY).child(link))
+                .into_any_element(),
+        )
     }
 
     fn game(&self, d: &Draft, narrow: bool) -> Vec<AnyElement> {
