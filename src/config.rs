@@ -273,7 +273,8 @@ pub struct Config {
     pub dock: DockSettings,
     /// Keep Dopamisk running with a tray icon when the panel window is
     /// closed, instead of quitting. Needs a system tray (on Linux, a
-    /// StatusNotifierItem host); without one, closing quits as before.
+    /// StatusNotifierItem host); without one, closing quits as before,
+    /// unless the dock is on.
     #[serde(default)]
     pub close_to_tray: bool,
     /// With `close_to_tray`, start with only the tray icon and no panel

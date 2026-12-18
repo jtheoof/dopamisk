@@ -18,12 +18,13 @@ use gpui::{
 use gpui_kit_assets::IconName;
 
 use super::{Screen, Shared};
-use crate::config::{Config, DisplayMode, OutputChoice, MIN_PREVIEW_FPS};
+use crate::config::{Config, DisplayMode, DockSide, OutputChoice, MIN_PREVIEW_FPS};
 use crate::panel::kit::{
     icons, row, set_text, Button, ButtonRow, Checkbox, Choices, Dropdown, FormRow, HelpIcon,
     InputEvent, InputState, Note, Radios, Section, SelectItem, Slider, SliderEvent, SliderState,
     StepAction, TextInput, Tone,
 };
+use crate::panel::layer;
 use crate::panel::theme::{color, size, text, tokens};
 
 /// How often the screen looks at what the preview manager publishes,
@@ -33,6 +34,9 @@ const POLL: Duration = Duration::from_secs(1);
 
 /// The display modes, in the order of their radio buttons.
 const MODES: [DisplayMode; 2] = [DisplayMode::Previews, DisplayMode::List];
+
+/// Where the dock can be, in the order of its radio buttons.
+const SIDES: [DockSide; 3] = [DockSide::Off, DockSide::Left, DockSide::Right];
 
 /// What the preview manager publishes in the live settings for the
 /// panel: empty or `None` where it doesn't apply (the panel then hides
@@ -67,6 +71,19 @@ impl Display {
         self.shared.live(|l| l.preview_output = live);
         self.shared
             .edit(cx, move |c| c.preview_output = output.clone());
+    }
+
+    fn set_dock_side(&mut self, side: DockSide, cx: &mut Context<Self>) {
+        self.shared.edit(cx, move |c| c.dock.side = side);
+    }
+
+    fn set_dock_monitor(&mut self, monitor: Option<String>, cx: &mut Context<Self>) {
+        self.shared
+            .edit(cx, move |c| c.dock.monitor = monitor.clone());
+    }
+
+    fn set_dock_reserve(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.shared.edit(cx, move |c| c.dock.reserve = on);
     }
 
     fn set_locked(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -347,8 +364,8 @@ fn constrain_dimensions(target_width: u32, ratio: f64) -> (u32, u32) {
     }
 }
 
-/// A choice in the Preview Monitor dropdown: Auto (`None`) or a monitor
-/// by its connector name.
+/// A choice in a monitor dropdown: a monitor by its connector name, or
+/// Auto (`None`) for the previews.
 #[derive(Clone, PartialEq)]
 struct Monitor {
     name: Option<String>,
@@ -367,18 +384,24 @@ impl SelectItem for Monitor {
     }
 }
 
-/// Auto, the monitors published, and the one in the config if it isn't
-/// connected now: kept as a choice so the setting isn't changed behind
-/// the user's back.
-fn monitors(outputs: &[OutputChoice], configured: Option<&str>) -> Vec<Monitor> {
+/// The previews' choices: Auto, and the monitors.
+fn preview_monitors(outputs: &[OutputChoice], configured: Option<&str>) -> Vec<Monitor> {
     let mut list = vec![Monitor {
         name: None,
         label: "Auto (EVE Client's Monitor)".into(),
     }];
-    list.extend(outputs.iter().map(|o| Monitor {
+    list.extend(monitors(outputs, configured));
+    list
+}
+
+/// The monitors connected, and the one in the config if it isn't: kept as
+/// a choice so the setting isn't changed behind the user's back.
+fn monitors(outputs: &[OutputChoice], configured: Option<&str>) -> Vec<Monitor> {
+    let monitor = |o: &OutputChoice| Monitor {
         name: Some(o.name.clone()),
         label: o.label.clone(),
-    }));
+    };
+    let mut list: Vec<_> = outputs.iter().map(monitor).collect();
     if let Some(name) = configured {
         if !outputs.iter().any(|o| o.name == name) {
             list.push(Monitor {
@@ -401,6 +424,7 @@ pub struct DisplayView {
     state: Entity<Display>,
     shared: Shared,
     monitor: Choices<Monitor>,
+    dock_monitor: Choices<Monitor>,
     fields: Vec<FieldWidgets>,
     _subs: Vec<Subscription>,
 }
@@ -415,8 +439,16 @@ impl DisplayView {
         let (monitor, pick) = Choices::new(window, cx, |this: &mut Self, name, _, cx| {
             this.state.update(cx, |s, cx| s.set_output(name, cx))
         });
+        let (dock_monitor, pick_dock) = Choices::new(window, cx, |this: &mut Self, name, _, cx| {
+            this.state.update(cx, |s, cx| s.set_dock_monitor(name, cx))
+        });
         let mut subs = vec![
             pick,
+            pick_dock,
+            // The monitors the dock can be on.
+            cx.observe_in(&layer::screens(cx), window, |this, _, window, cx| {
+                this.show(window, cx)
+            }),
             // Config → widgets: this screen's edits, another screen's,
             // the daemon's, a hand edit of config.toml.
             cx.observe_in(&shared.store, window, |this, _, window, cx| {
@@ -471,6 +503,7 @@ impl DisplayView {
             state,
             shared: shared.clone(),
             monitor,
+            dock_monitor,
             fields,
             _subs: subs,
         };
@@ -517,11 +550,17 @@ impl DisplayView {
         let outputs = state.read(cx).published.outputs.clone();
         let configured = config.preview_output.clone();
         self.monitor.set(
-            monitors(&outputs, configured.as_deref()),
+            preview_monitors(&outputs, configured.as_deref()),
             Some(&configured),
             window,
             cx,
         );
+        let screens = layer::screens(cx).read(cx);
+        let choices = monitors(screens.choices(), config.dock.monitor.as_deref());
+        // None chosen: the one it's on.
+        let chosen =
+            (config.dock.monitor.clone()).or_else(|| screens.pick(None).map(|s| s.name.clone()));
+        self.dock_monitor.set(choices, Some(&chosen), window, cx);
         cx.notify();
     }
 
@@ -743,6 +782,52 @@ impl DisplayView {
         sec
     }
 
+    fn dock_section(&self, config: &Config, cx: &App) -> Section {
+        let supported = layer::screens(cx).read(cx).supported() != Some(false);
+        let state = self.state.clone();
+        let mut sec = Section::new("Dock")
+            .subtitle("The sidebar as a bar of icons along an edge of a monitor.")
+            .help(
+                "It lies over the game, as the previews do. While its monitor isn't \
+                 connected, it's on the first one from the left. While it's there, closing \
+                 Dopamisk's window doesn't quit. On Sway, windows don't show over a full \
+                 screen game.",
+            );
+        if supported {
+            sec = sec.child(FormRow::new("Dock Monitor").child(Dropdown::new(&self.dock_monitor)));
+        }
+        sec = sec.child(
+            FormRow::new("Side").disabled(!supported).child(
+                Radios::new("dock-side", ["Off", "Left", "Right"])
+                    .selected(SIDES.iter().position(|s| *s == config.dock.side))
+                    .disabled(!supported)
+                    .on_select(move |i, _, cx| {
+                        state.update(cx, |s, cx| s.set_dock_side(SIDES[i], cx))
+                    }),
+            ),
+        );
+        if !supported {
+            return sec.child(Note::new(
+                "The dock needs Hyprland, Sway or KDE Plasma, on Wayland.",
+                Tone::Secondary,
+            ));
+        }
+        if config.dock.side != DockSide::Off {
+            sec = sec.child(Self::with_help(
+                self.checkbox(
+                    "dock-reserve",
+                    "Keep Other Windows Clear of It",
+                    config.dock.reserve,
+                    Display::set_dock_reserve,
+                ),
+                "dock-reserve-help",
+                "Tiled and maximized windows make room for the dock, EVE clients too. Full \
+                 screen ones stay as they are, and so do the previews.",
+            ));
+        }
+        sec
+    }
+
     fn tray_section(&self, config: &Config, cx: &App) -> Section {
         let status = self.shared.status.read(cx);
         let mut sec = Section::new("System Tray")
@@ -751,7 +836,7 @@ impl DisplayView {
             sec = sec.help(
                 "Needs a desktop tray: KDE Plasma, the tray module of waybar (Hyprland, \
                  Sway), or GNOME with the AppIndicator extension. Without one, closing the \
-                 window quits.",
+                 window quits, unless the dock is on.",
             );
         }
         sec = sec
@@ -774,10 +859,15 @@ impl DisplayView {
                 ),
             );
         if let Some(err) = &status.tray_error {
+            let docked = config.dock.side != DockSide::Off
+                && layer::screens(cx).read(cx).supported() == Some(true);
+            let quits = if docked {
+                ""
+            } else {
+                ", so closing the window still quits Dopamisk"
+            };
             sec = sec.child(Note::new(
-                format!(
-                    "Tray icon unavailable ({err}), so closing the window still quits Dopamisk."
-                ),
+                format!("Tray icon unavailable ({err}){quits}."),
                 Tone::Negative,
             ));
         }
@@ -800,6 +890,7 @@ impl Render for DisplayView {
             .gap(size::SECTION_GAP)
             .child(self.mode_section(&config, cx))
             .child(self.previews_section(&config, window, cx))
+            .child(self.dock_section(&config, cx))
             .child(self.tray_section(&config, cx))
     }
 }
@@ -852,15 +943,15 @@ mod tests {
         }];
         let names = |list: Vec<Monitor>| list.into_iter().map(|m| m.name).collect::<Vec<_>>();
         assert_eq!(
-            names(monitors(&outputs, None)),
+            names(preview_monitors(&outputs, None)),
             vec![None, Some("DP-1".to_string())]
         );
         assert_eq!(
             names(monitors(&outputs, Some("DP-1"))),
-            vec![None, Some("DP-1".to_string())]
+            vec![Some("DP-1".to_string())]
         );
         let missing = monitors(&outputs, Some("HDMI-A-1"));
-        assert_eq!(missing.len(), 3);
-        assert_eq!(missing[2].label, "HDMI-A-1 (Not Connected)");
+        assert_eq!(missing.len(), 2);
+        assert_eq!(missing[1].label, "HDMI-A-1 (Not Connected)");
     }
 }

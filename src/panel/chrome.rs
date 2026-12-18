@@ -56,7 +56,11 @@ impl Chrome {
 
         let subs = vec![
             // The tint follows focus (EVE's "Only tint active window").
-            cx.observe_window_activation(window, |_, _, cx| cx.notify()),
+            cx.observe_window_activation(window, |chrome, _, cx| {
+                cx.notify();
+                // The dock shows which window has the focus.
+                chrome.panel.update(cx, |_, cx| cx.notify());
+            }),
             cx.observe(&panel, |_, _, cx| cx.notify()),
             cx.observe(&shared.status, |_, _, cx| cx.notify()),
             // Keep the window's size for next time.

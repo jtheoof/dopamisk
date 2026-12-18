@@ -15,6 +15,7 @@ use gpui_base::{set_reduce_motion_preference, ReduceMotionPreference};
 use gpui_component::Root;
 
 use super::chrome::Chrome;
+use super::dock::Dock;
 use super::intel::Intel;
 use super::screens::{self, AnyScreen, Shared, Status};
 use super::store::Store;
@@ -98,12 +99,14 @@ pub struct Panel {
     pub active: usize,
     /// The features with windows of their own, in sidebar order.
     pub features: Vec<Feature>,
-    window: Option<AnyWindowHandle>,
+    pub window: Option<AnyWindowHandle>,
     opening: bool,
+    /// The sidebar as a bar along a screen's edge, if it's wanted.
+    pub dock: Dock,
     tray: Option<crate::tray::Tray>,
     /// Whether the tray icon was wanted when last looked at.
     tray_wanted: bool,
-    mode: Mode,
+    pub mode: Mode,
     /// `show_previews` in the live settings at the last tick, to tell
     /// the toggle-previews hotkey (live changed) from a hand edit of
     /// config.toml (the config changed).
@@ -143,7 +146,12 @@ impl Panel {
         let features = screens::windows(&shared, cx);
         let subs = vec![
             // "Keep running in the tray" may be switched on or off.
-            cx.observe(&store, |panel, _, cx| panel.sync_tray(cx)),
+            // And the dock moved, or its screen unplugged.
+            cx.observe(&store, |panel, _, cx| {
+                panel.sync_tray(cx);
+                panel.sync_dock(cx);
+            }),
+            cx.observe(&layer::screens(cx), |panel, _, cx| panel.sync_dock(cx)),
             cx.on_window_closed(|cx, id| {
                 if let Some(panel) = cx.try_global::<PanelGlobal>().map(|g| g.0.clone()) {
                     panel.update(cx, |panel, cx| panel.window_closed(id, cx));
@@ -157,6 +165,7 @@ impl Panel {
             features: features.into_iter().map(Feature::new).collect(),
             window: None,
             opening: false,
+            dock: Dock::default(),
             tray: None,
             tray_wanted: false,
             mode,
@@ -391,10 +400,11 @@ impl Panel {
                     Ok(handle) => {
                         panel.window = Some(handle.into());
                         panel.show_active(true, cx);
+                        cx.notify();
                     }
                     Err(e) => {
                         eprintln!("Panel: couldn't open the window: {e}");
-                        if panel.tray.is_none() {
+                        if panel.tray.is_none() && !panel.has_dock(cx) {
                             cx.quit();
                         }
                     }
@@ -447,6 +457,9 @@ impl Panel {
     }
 
     fn window_closed(&mut self, id: WindowId, cx: &mut Context<Self>) {
+        if self.dock_closed(id, cx) {
+            return;
+        }
         if self.feature_closed(id, cx) {
             let alone = matches!(self.mode, Mode::Window(_));
             if alone && !self.features.iter().any(Feature::is_open) {
@@ -460,8 +473,9 @@ impl Panel {
         }
         self.window = None;
         self.show_active(false, cx);
-        // With the tray up, Dopamisk keeps running behind it.
-        if self.tray.is_none() {
+        cx.notify();
+        // With the tray or the dock up, Dopamisk keeps running behind it.
+        if self.tray.is_none() && !self.has_dock(cx) {
             cx.quit();
         }
     }

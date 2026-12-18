@@ -17,6 +17,9 @@ src/panel/
   mod.rs        the module docs: the screen pattern, in full
   app.rs        the window's lifecycle, the tray, requests, timers
   chrome.rs     title bar (our own decorations), sidebar and action bar
+  windows.rs    the features' windows, and bringing a window to the front
+  dock.rs       the sidebar as a bar along a screen's edge
+  layer.rs      small windows over the game (layer-shell), and the screens
   store.rs      config.toml and eve_accounts.toml, shared by every screen
   theme.rs      tokens for a window, type scale, spacing, the Kit's theme
   tokens.rs     colours derived from the theme's four seeds
