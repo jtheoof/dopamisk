@@ -12,6 +12,7 @@
 //!
 //! Based on Rift's Intel Scanner.
 
+pub mod dscan;
 pub mod parse;
 
 /// `n` with a comma every three digits, as in the game.

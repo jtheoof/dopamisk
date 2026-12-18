@@ -170,7 +170,7 @@ mod tests {
     #[test]
     fn a_d_scan() {
         let text = "587\tBob's Rifter\tRifter\t1,234 km\n\
-                    40\tJita - Star\tSun G5\t14.3 AU\n\
+                    6\tJita - Star\tSun G5\t14.3 AU\n\
                     22456\t*\tSabre\t-\n";
         let Some(Copied::DScan(entries)) = read(text) else {
             panic!("not read")

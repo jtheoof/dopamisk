@@ -1,0 +1,393 @@
+//! A d-scan put in order: ships by class and by type, structures, and the
+//! rest by what they are.
+
+use super::parse::Entry;
+use crate::eve_data::types::SHIP;
+use crate::eve_data::{types, universe};
+use std::collections::HashMap;
+
+/// Categories and groups, as in the game's data.
+const CELESTIAL: u32 = 2;
+const STATION: u32 = 3;
+const DRONE: u32 = 18;
+const DEPLOYABLE: u32 = 22;
+const STARBASE: u32 = 23;
+const SOVEREIGNTY: u32 = 40;
+const ORBITAL: u32 = 46;
+const STRUCTURE: u32 = 65;
+const SUN: u32 = 6;
+const PLANET: u32 = 7;
+const MOON: u32 = 8;
+const STARGATE: u32 = 10;
+const BIOMASS: u32 = 14;
+const WRECK: u32 = 186;
+const CONTROL_TOWER: u32 = 365;
+
+/// As far as a ship can be and still be on the same grid, in metres.
+const GRID: f64 = 8_000_000.;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    pub type_id: u32,
+    /// In English where Dopamisk knows the type, else as the game wrote it.
+    pub type_name: String,
+    pub group: Option<u32>,
+    pub group_name: String,
+    pub category: Option<u32>,
+    pub name: String,
+    pub distance: Option<f64>,
+    /// In kg, for ships.
+    mass: f64,
+}
+
+impl Item {
+    pub fn on_grid(&self) -> bool {
+        self.distance.is_some_and(|d| d < GRID)
+    }
+}
+
+/// Which items to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Filter {
+    #[default]
+    All,
+    OnGrid,
+    OffGrid,
+}
+
+/// How many, and how many of those on grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Count {
+    pub all: usize,
+    pub on_grid: usize,
+}
+
+impl Count {
+    fn add(&mut self, item: &Item) {
+        self.all += 1;
+        self.on_grid += usize::from(item.on_grid());
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Line {
+    pub name: String,
+    /// The class of a ship, the type of a structure...
+    pub detail: String,
+    /// None for a line that's one thing.
+    pub count: Option<Count>,
+    /// Of a line that's one thing, where the game gave it.
+    pub distance: Option<f64>,
+    /// The names given to the things counted, for those that have one.
+    pub names: Vec<String>,
+}
+
+/// A titled part of the d-scan.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Section {
+    pub title: &'static str,
+    pub count: Count,
+    pub lines: Vec<Line>,
+    /// The mass of the ships, in kg, for wormholes.
+    pub mass: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DScan {
+    pub items: Vec<Item>,
+    /// The system it was made in, from its planets, moons and structures.
+    pub system: Option<&'static str>,
+}
+
+impl DScan {
+    pub fn new(entries: Vec<Entry>) -> Self {
+        let data = types();
+        let items: Vec<Item> = entries
+            .into_iter()
+            .map(|e| {
+                let known = data.get(e.type_id);
+                let group = data.group_of(e.type_id);
+                Item {
+                    type_id: e.type_id,
+                    type_name: known.map_or(e.type_name, |t| t.name.clone()),
+                    group: group.map(|g| g.id),
+                    group_name: group.map_or_else(String::new, |g| g.name.clone()),
+                    category: group.map(|g| g.category),
+                    name: e.name,
+                    distance: e.distance,
+                    mass: known.map_or(0., |t| t.mass),
+                }
+            })
+            .collect();
+        let system = system(&items);
+        DScan { items, system }
+    }
+
+    /// The parts there's something in, most telling first.
+    pub fn sections(&self, filter: Filter) -> Vec<Section> {
+        let mut ships = Vec::new();
+        let mut structures = Vec::new();
+        let mut rest: [(&'static str, Vec<&Item>); 9] = [
+            // A tower's guns, hardeners, silos: there may be dozens.
+            ("Starbase", vec![]),
+            ("Deployables", vec![]),
+            ("Drones", vec![]),
+            ("Wrecks", vec![]),
+            ("Corpses", vec![]),
+            ("Stations", vec![]),
+            ("Stargates", vec![]),
+            ("Celestials", vec![]),
+            ("Other", vec![]),
+        ];
+        let shown = self.items.iter().filter(|i| match filter {
+            Filter::All => true,
+            Filter::OnGrid => i.on_grid(),
+            Filter::OffGrid => !i.on_grid(),
+        });
+        for item in shown {
+            let part = match (item.category, item.group) {
+                (Some(SHIP), _) => &mut ships,
+                (Some(STRUCTURE | SOVEREIGNTY | ORBITAL), _) | (_, Some(CONTROL_TOWER)) => {
+                    &mut structures
+                }
+                (Some(STARBASE), _) => &mut rest[0].1,
+                (Some(DEPLOYABLE), _) => &mut rest[1].1,
+                (Some(DRONE), _) => &mut rest[2].1,
+                (_, Some(WRECK)) => &mut rest[3].1,
+                (_, Some(BIOMASS)) => &mut rest[4].1,
+                (Some(STATION), _) => &mut rest[5].1,
+                (_, Some(STARGATE)) => &mut rest[6].1,
+                (Some(CELESTIAL), _) => &mut rest[7].1,
+                _ => &mut rest[8].1,
+            };
+            part.push(item);
+        }
+        let mass = ships.iter().map(|i| i.mass).sum();
+        let mut sections = vec![
+            Section {
+                mass: Some(mass),
+                ..section(
+                    "Ships by Class",
+                    &ships,
+                    by(&ships, |i| (i.group_name.clone(), String::new())),
+                )
+            },
+            section("Ships", &ships, by_type(&ships)),
+            section("Structures", &structures, self.one_each(&structures)),
+        ];
+        for (title, items) in &rest {
+            // Named after what's there, and few: each its own line.
+            let lines = match *title {
+                "Stations" | "Stargates" => self.one_each(items),
+                _ => by_type(items),
+            };
+            sections.push(section(title, items, lines));
+        }
+        sections.retain(|s| s.count.all > 0);
+        sections
+    }
+
+    /// A line for each, nearest first.
+    fn one_each(&self, items: &[&Item]) -> Vec<Line> {
+        let mut items = items.to_vec();
+        let far = |i: &Item| i.distance.unwrap_or(f64::MAX);
+        items.sort_by(|a, b| far(a).total_cmp(&far(b)).then_with(|| a.name.cmp(&b.name)));
+        items
+            .into_iter()
+            .map(|i| Line {
+                name: self.without_system(&i.name).to_string(),
+                detail: i.type_name.clone(),
+                count: None,
+                distance: i.distance,
+                names: Vec::new(),
+            })
+            .collect()
+    }
+
+    /// A structure's name starts with its system's: said once is enough.
+    fn without_system<'a>(&self, name: &'a str) -> &'a str {
+        let rest = self.system.and_then(|s| name.strip_prefix(s));
+        rest.and_then(|r| r.strip_prefix(" - ").or_else(|| r.strip_prefix(" » ")))
+            .unwrap_or(name)
+    }
+}
+
+fn section(title: &'static str, items: &[&Item], lines: Vec<Line>) -> Section {
+    let mut count = Count::default();
+    items.iter().for_each(|i| count.add(i));
+    Section {
+        title,
+        count,
+        lines,
+        mass: None,
+    }
+}
+
+fn by_type(items: &[&Item]) -> Vec<Line> {
+    by(items, |i| {
+        // "Wreck · Wreck" says nothing.
+        let same = i.type_name.contains(&i.group_name);
+        let group = if same { "" } else { i.group_name.as_str() };
+        (i.type_name.clone(), group.to_string())
+    })
+}
+
+/// A line for each name and detail `key` gives, most first.
+fn by(items: &[&Item], key: impl Fn(&Item) -> (String, String)) -> Vec<Line> {
+    let mut lines: HashMap<(String, String), (Count, Vec<String>)> = HashMap::new();
+    for item in items {
+        let (count, names) = lines.entry(key(item)).or_default();
+        count.add(item);
+        // Most ships keep the type's name, or have none.
+        if !matches!(item.name.as_str(), "" | "*") && item.name != item.type_name {
+            names.push(item.name.clone());
+        }
+    }
+    let mut lines: Vec<Line> = lines
+        .into_iter()
+        .map(|((name, detail), (count, names))| Line {
+            name,
+            detail,
+            count: Some(count),
+            distance: None,
+            names,
+        })
+        .collect();
+    let most = |l: &Line| l.count.map_or(1, |c| c.all);
+    lines.sort_by(|a, b| most(b).cmp(&most(a)).then_with(|| a.name.cmp(&b.name)));
+    lines
+}
+
+/// The system most names of planets, moons and structures start with.
+fn system(items: &[Item]) -> Option<&'static str> {
+    let mut named: HashMap<usize, usize> = HashMap::new();
+    for item in items {
+        let name = match (item.category, item.group) {
+            // "Jita IV", "Jita IV - Moon 4", "Jita - Star".
+            (_, Some(PLANET)) => item.name.rsplit_once(' ').map(|(system, _)| system),
+            (_, Some(MOON)) => item
+                .name
+                .split_once(" - ")
+                .and_then(|(planet, _)| planet.rsplit_once(' '))
+                .map(|(system, _)| system),
+            (_, Some(SUN)) | (Some(STRUCTURE), _) => item
+                .name
+                .split_once(" - ")
+                .or_else(|| item.name.split_once(" » "))
+                .map(|(system, _)| system),
+            _ => None,
+        };
+        if let Some(system) = name.and_then(|n| universe().find(n)) {
+            *named.entry(system).or_default() += 1;
+        }
+    }
+    let (system, _) = named.into_iter().max_by_key(|&(s, n)| (n, s))?;
+    Some(universe().systems[system].name.as_str())
+}
+
+/// "950 m", "1,234 km" or "14.3 AU", as the game writes it.
+pub fn distance(metres: f64) -> String {
+    const AU: f64 = 149_597_870_700.;
+    if metres >= AU / 10. {
+        format!("{:.1} AU", metres / AU)
+    } else if metres >= 10_000. {
+        format!("{} km", super::thousands((metres / 1000.).round() as u64))
+    } else {
+        format!("{} m", super::thousands(metres.round() as u64))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::parse::{read, Copied};
+    use super::*;
+
+    fn scan(text: &str) -> DScan {
+        let Some(Copied::DScan(entries)) = read(text) else {
+            panic!("not a d-scan")
+        };
+        DScan::new(entries)
+    }
+
+    const SCAN: &str = "22456\tone\tSabre\t12 km\n\
+        22456\tSabre\tSabre\t-\n\
+        587\ttwo\tRifter\t-\n\
+        35832\tJita - Home\tAstrahus\t5,000 km\n\
+        6\tJita - Star\tSun\t2.0 AU\n\
+        13\tJita IV\tPlanet (Gas)\t14.3 AU\n\
+        14\tJita IV - Moon 4\tMoon\t14.2 AU\n\
+        26468\tWreck\tSome Wreck\t20 km\n\
+        99999999\tThing\tNew Thing\t-\n";
+
+    #[test]
+    fn in_order() {
+        let scan = scan(SCAN);
+        assert_eq!(scan.system, Some("Jita"));
+        let sections = scan.sections(Filter::All);
+        let titles: Vec<&str> = sections.iter().map(|s| s.title).collect();
+        assert_eq!(
+            titles,
+            [
+                "Ships by Class",
+                "Ships",
+                "Structures",
+                "Wrecks",
+                "Celestials",
+                "Other"
+            ]
+        );
+        let classes = &sections[0];
+        assert_eq!(classes.count, Count { all: 3, on_grid: 1 });
+        assert!(classes.mass.unwrap() > 1e6);
+        assert_eq!(classes.lines[0].name, "Interdictor");
+        assert_eq!(classes.lines[0].count, Some(Count { all: 2, on_grid: 1 }));
+        let sabres = &sections[1].lines[0];
+        assert_eq!(
+            (sabres.name.as_str(), sabres.detail.as_str()),
+            ("Sabre", "Interdictor")
+        );
+        assert_eq!(sabres.names, ["one"]);
+        assert_eq!(sections[2].lines[0].name, "Home");
+        assert_eq!(sections[2].lines[0].detail, "Astrahus");
+        // A type the game data doesn't have keeps the d-scan's name.
+        assert_eq!(sections[5].lines[0].name, "New Thing");
+    }
+
+    #[test]
+    fn towers_are_structures() {
+        let text = "16213\tOurs\tCaldari Control Tower\t20 km\n\
+            16692\tGun\tLarge Railgun Battery\t20 km\n\
+            16692\tGun\tLarge Railgun Battery\t20 km\n\
+            81080\tOrbital Skyhook (Jita IV)\tOrbital Skyhook\t20 km\n\
+            32458\tHub\tSovereignty Hub\t20 km";
+        let sections = scan(text).sections(Filter::All);
+        let counts: Vec<_> = sections.iter().map(|s| (s.title, s.count.all)).collect();
+        assert_eq!(counts, [("Structures", 3), ("Starbase", 2)]);
+        // The tower on a line of its own, its guns counted.
+        let towers = &sections[0].lines;
+        assert!(towers.iter().any(|l| l.detail == "Caldari Control Tower"));
+        assert_eq!(sections[1].lines.len(), 1);
+    }
+
+    #[test]
+    fn by_grid() {
+        let scan = scan(SCAN);
+        let ships = |filter| {
+            let sections = scan.sections(filter);
+            sections.iter().find(|s| s.title == "Ships").unwrap().count
+        };
+        assert_eq!(ships(Filter::OnGrid).all, 1);
+        assert_eq!(ships(Filter::OffGrid).all, 2);
+        assert!(!scan
+            .sections(Filter::OnGrid)
+            .iter()
+            .any(|s| s.title == "Celestials"));
+    }
+
+    #[test]
+    fn distances() {
+        assert_eq!(distance(950.), "950 m");
+        assert_eq!(distance(1_234_000.), "1,234 km");
+        assert_eq!(distance(2.14e12), "14.3 AU");
+    }
+}
