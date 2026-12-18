@@ -365,7 +365,7 @@ impl SwayManager {
         Ok(Self)
     }
 
-    fn get_tree(&self) -> Result<Value> {
+    pub fn get_tree(&self) -> Result<Value> {
         let output = Command::new("swaymsg")
             .arg("-t")
             .arg("get_tree")
@@ -766,7 +766,7 @@ fn hyprctl_failure(success: bool, stdout: &str, stderr: &str) -> Option<String> 
 }
 
 /// Run `hyprctl <args>`, returning stdout or the reported failure.
-fn run_hyprctl(args: &[String]) -> Result<Vec<u8>> {
+pub fn run_hyprctl(args: &[String]) -> Result<Vec<u8>> {
     let output = Command::new("hyprctl")
         .args(args)
         .output()

@@ -40,6 +40,8 @@ mod window_manager;
 mod version_check;
 
 mod eve_match;
+#[cfg(unix)]
+mod eve_monitor;
 
 #[cfg(unix)]
 mod input_actions;

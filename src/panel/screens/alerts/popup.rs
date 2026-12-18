@@ -6,8 +6,10 @@
 //! Its size is fixed, since layer-shell windows are placed when they open;
 //! only the cards are drawn, and take clicks.
 
+use std::pin::pin;
 use std::time::{Duration, Instant};
 
+use futures::future::{select, Either};
 use gpui::layer_shell::Anchor;
 use gpui::{
     canvas, div, prelude::*, px, AnyWindowHandle, Context, Edges, Entity, IntoElement, Render,
@@ -16,6 +18,7 @@ use gpui::{
 
 use crate::alerts::engine::Alert;
 use crate::alerts::rules::{PopupSettings, Spot};
+use crate::eve_monitor;
 use crate::notify::{self, Urgency};
 use crate::panel::kit::frame::{self, Cut};
 use crate::panel::layer;
@@ -26,6 +29,8 @@ use crate::panel::theme::{color, font, size, text, tokens};
 const CARDS: usize = 4;
 /// How often to look for those whose time is over.
 const TICK: Duration = Duration::from_millis(250);
+/// How long to wait to be told which monitor EVE is on.
+const ANSWER: Duration = Duration::from_millis(500);
 
 struct Card {
     id: usize,
@@ -177,8 +182,39 @@ impl Popups {
         }
         let settings = self.shared.config(cx).alerts.popup.clone();
         self.placed.clone_from(&settings);
+        if settings.screen.is_some() {
+            let screen = settings.screen.clone();
+            self.open_on(screen, settings, cx);
+            return;
+        }
+        // Asked each time they show, and not in between: EVE may have
+        // moved, and it costs nothing meanwhile.
+        self.opening = true;
+        let asked = cx.background_spawn(async { eve_monitor::last_used() });
+        let late = cx.background_executor().timer(ANSWER);
+        cx.spawn(async move |this, cx| {
+            let screen = match select(asked, pin!(late)).await {
+                Either::Left((screen, _)) => screen,
+                Either::Right(_) => None,
+            };
+            let _ = this.update(cx, |p, cx| {
+                p.opening = false;
+                // Changed, or dismissed, meanwhile.
+                if std::mem::take(&mut p.moved) || p.cards.is_empty() {
+                    p.place(cx);
+                } else {
+                    p.open_on(screen, settings, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Open them on the monitor `screen`, or on the first one if it isn't
+    /// there.
+    fn open_on(&mut self, screen: Option<String>, settings: PopupSettings, cx: &mut Context<Self>) {
         let screens = layer::screens(cx);
-        let screen = screens.read(cx).pick(settings.screen.as_deref()).cloned();
+        let screen = screens.read(cx).pick(screen.as_deref()).cloned();
         let Some(display) = screen.and_then(|s| layer::display(&s.name, cx)) else {
             self.failed(cx);
             return;
