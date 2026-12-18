@@ -885,19 +885,17 @@ impl SyncView {
         let detect = (!s.detecting())
             .then_some(SyncMsg::DetectStart)
             .and_then(|m| Self::job(s, m));
-        sec = sec.child(
-            div()
-                .pt(size::S8)
-                .child(ButtonRow::new().button(self.button("detect", "Detect Account", detect))),
-        );
-        sec = sec.child(self.detect_view(s));
+        sec = sec.child(div().pt(size::S8).child(self.detect_view(s, detect)));
         if let Some(e) = &s.accounts_error {
             sec = sec.child(Note::new(e.clone(), Tone::Negative));
         }
         sec
     }
 
-    fn detect_view(&self, s: &model::SyncTab) -> AnyElement {
+    /// The Detect Account button, and in its place (it's the last thing on
+    /// the screen: below it would be out of view) what Detect does.
+    fn detect_view(&self, s: &model::SyncTab, detect: Option<SyncMsg>) -> AnyElement {
+        let start = || self.button("detect", "Detect Account", detect);
         let cancel = || self.button("detect-cancel", "Cancel", Some(SyncMsg::DetectCancel));
         let waiting = |text: &'static str| {
             ButtonRow::new()
@@ -906,7 +904,7 @@ impl SyncView {
                 .into_any_element()
         };
         match &s.detect {
-            DetectState::Idle => div().into_any_element(),
+            DetectState::Idle => ButtonRow::new().button(start()).into_any_element(),
             DetectState::Waiting(_) => waiting(
                 "Start one client, log in the characters of one account, then quit the \
                  game. Waiting for a client to start…",
@@ -919,6 +917,7 @@ impl SyncView {
                 Note::new("Client closed. Reading what it saved…", Tone::Normal).into_any_element()
             }
             DetectState::Failed(e) => ButtonRow::new()
+                .button(start())
                 .button(self.button("detect-ok", "Dismiss", Some(SyncMsg::DetectCancel)))
                 .trailing(Note::new(e.clone(), Tone::Negative))
                 .into_any_element(),

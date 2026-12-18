@@ -203,8 +203,9 @@ enum DoneKind {
     Applied(Result<Applied, String>),
     Undone(Result<Applied, String>),
     GfxPlanned(u64, Result<GraphicsPlan, String>),
-    GfxApplied(Result<Applied, String>),
-    GfxUndone(Result<Applied, String>),
+    /// With the backups as they are after it.
+    GfxApplied(Result<Applied, String>, Vec<Backup>),
+    GfxUndone(Result<Applied, String>, Vec<Backup>),
     Restored {
         when: String,
         result: Result<Option<Applied>, String>,
@@ -330,11 +331,6 @@ impl SyncTab {
         {
             self.restore_pick = None;
         }
-    }
-
-    /// List the backups again, after one was made.
-    fn refresh_backups(&mut self) {
-        self.set_backups(backup::list(&backup::root()));
     }
 
     /// The plan, if one was made, is out of date.
@@ -686,7 +682,9 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
         }
         SyncMsg::Preview => {
             s.result = None;
-            s.stale();
+            // The plan shown stays until this one comes; Apply does
+            // nothing while a job runs.
+            s.generation += 1;
             let (generation, config, scan, accounts) = (
                 s.generation,
                 config.clone(),
@@ -755,7 +753,6 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
         }
         SyncMsg::GfxPreview => {
             s.gfx_result = None;
-            s.gfx_plan = None;
             let (Some(layout), Some(from), Some(to)) =
                 (s.layout().cloned(), s.gfx_from.clone(), s.gfx_to.clone())
             else {
@@ -781,9 +778,8 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
             let reason = format!("copy graphics from {} to {}", plan.from, plan.to);
             let (staged, root, store) = (plan.staged.clone(), layout.root.clone(), store(config));
             Effect::job(s.start(Job::new("Copying the graphics…", move || {
-                Done(DoneKind::GfxApplied(sync::apply(
-                    &staged, &root, &reason, &store,
-                )))
+                let result = sync::apply(&staged, &root, &reason, &store);
+                Done(DoneKind::GfxApplied(result, backup::list(&backup::root())))
             })))
         }
         SyncMsg::GfxUndo => {
@@ -792,7 +788,8 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
             };
             let store = store(config);
             Effect::job(s.start(Job::new("Undoing…", move || {
-                Done(DoneKind::GfxUndone(sync::undo(&applied, &store)))
+                let result = sync::undo(&applied, &store);
+                Done(DoneKind::GfxUndone(result, backup::list(&backup::root())))
             })))
         }
         SyncMsg::DetectStart => {
@@ -801,7 +798,7 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
                 s.detect = DetectState::Failed("EVE settings not found.".into());
                 return Effect::default();
             };
-            s.detect = DetectState::Idle;
+            // The last answer stays until this one comes.
             Effect::job(s.start(Job::new("Looking at the settings files…", move || {
                 let clients = crate::eve_match::running_client_pids().len();
                 Done(DoneKind::DetectReady(clients, detect::snapshot(&layout)))
@@ -932,7 +929,7 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
 /// Take a job's result. May start another job (a scan after a write).
 pub fn finish(config: &Config, s: &mut SyncTab, done: Done) -> Effect {
     s.busy = None;
-    s.busy_shown = false;
+    let shown = std::mem::take(&mut s.busy_shown);
     let mut rescan = false;
     match done.0 {
         DoneKind::Scanned {
@@ -969,21 +966,21 @@ pub fn finish(config: &Config, s: &mut SyncTab, done: Done) -> Effect {
                 s.gfx_plan = Some(plan);
             }
         }
-        DoneKind::GfxApplied(result) => match result {
+        DoneKind::GfxApplied(result, backups) => match result {
             Ok(applied) => {
                 s.gfx_result = Some(Ok(applied_summary(&applied)));
                 s.gfx_applied = Some(applied);
                 s.gfx_plan = None;
-                s.refresh_backups();
+                s.set_backups(backups);
             }
             Err(e) => s.gfx_result = Some(Err(e)),
         },
-        DoneKind::GfxUndone(result) => match result {
+        DoneKind::GfxUndone(result, backups) => match result {
             Ok(_) => {
                 s.gfx_result = Some(Ok("Undone.".into()));
                 s.gfx_applied = None;
                 s.gfx_plan = None;
-                s.refresh_backups();
+                s.set_backups(backups);
             }
             Err(e) => s.gfx_result = Some(Err(e)),
         },
@@ -1016,7 +1013,9 @@ pub fn finish(config: &Config, s: &mut SyncTab, done: Done) -> Effect {
         DoneKind::DetectReady(clients, before) => {
             s.clients = clients;
             s.detect = if clients > 0 {
-                DetectState::Failed("Close every EVE client first, then start Detect again.".into())
+                DetectState::Failed(
+                    "Close every EVE client first, then press Detect Account again.".into(),
+                )
             } else {
                 DetectState::Waiting(before)
             };
@@ -1051,7 +1050,10 @@ pub fn finish(config: &Config, s: &mut SyncTab, done: Done) -> Effect {
         }
     }
     if rescan {
-        Effect::job(s.rescan(config))
+        let job = s.rescan(config);
+        // Straight on: what shows that a job runs stays as it is.
+        s.busy_shown = shown;
+        Effect::job(job)
     } else {
         Effect::default()
     }
@@ -1212,6 +1214,33 @@ mod tests {
         assert!(!s.busy_shown && !s.show_busy(first));
         let _job = update(&mut config, &mut s, SyncMsg::Preview).job.unwrap();
         assert!(!s.show_busy(first));
+    }
+
+    /// A write's rescan doesn't blink what shows that a job runs.
+    #[test]
+    fn a_job_led_to_by_another_stays_shown() {
+        let (mut config, mut s) = tab();
+        let done = || Done(DoneKind::AutoSynced(Err("x".into())));
+        assert!(finish(&config, &mut s, done()).job.is_some());
+        assert!(!s.busy_shown);
+        let number = s.job;
+        assert!(s.show_busy(number));
+        assert!(finish(&config, &mut s, done()).job.is_some());
+        assert!(s.busy.is_some() && s.busy_shown);
+        // A job of its own starts unseen.
+        let _ = finish(&config, &mut s, Done(DoneKind::Planned(0, Err("x".into()))));
+        let _job = update(&mut config, &mut s, SyncMsg::Preview).job.unwrap();
+        assert!(!s.busy_shown);
+    }
+
+    #[test]
+    fn a_plan_stays_until_the_next_one() {
+        let (mut config, mut s) = tab();
+        s.plan = Some(Err("old".into()));
+        let job = update(&mut config, &mut s, SyncMsg::Preview).job.unwrap();
+        assert!(matches!(&s.plan, Some(Err(e)) if e == "old"));
+        let _ = finish(&config, &mut s, job.run());
+        assert!(matches!(&s.plan, Some(Err(e)) if e != "old"));
     }
 
     #[test]

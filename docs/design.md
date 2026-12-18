@@ -446,7 +446,8 @@ the long explanation, on hover or when it takes keyboard focus (it's
 a tab stop, with the focus ring).
 
 **Cut-off text.** One line that doesn't fit ends in "…" and shows all
-of it in a tooltip. Text that fits gets no tooltip repeating it.
+of it in a tooltip. Text that fits gets no tooltip repeating it. A
+control's own value (a dropdown's, say) is left as it is.
 
 **Preview box.** What an action will do (a sync plan, a diff): a box in
 `surface-sunken` with a 1 px `border-field`, the lines dense inside,
@@ -456,7 +457,8 @@ with padding, never with spaces.
 **Busy.** While a job runs, a spinner and what it does show over the
 top right of the screen, without moving anything, and the buttons that
 wait for it grey out. A job over within 150 ms shows neither: the
-screen would only flicker.
+screen would only flicker. A job that leads straight to another keeps
+them as they are, and what a job replaces stays until it's done.
 
 ## Map
 
