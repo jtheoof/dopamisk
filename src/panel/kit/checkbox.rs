@@ -20,6 +20,7 @@ type OnChange = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub struct Checkbox {
     id: ElementId,
     label: Option<SharedString>,
+    accessibility_label: Option<SharedString>,
     checked: bool,
     disabled: bool,
     on_change: Option<OnChange>,
@@ -30,6 +31,7 @@ impl Checkbox {
         Checkbox {
             id: id.into(),
             label: None,
+            accessibility_label: None,
             checked: false,
             disabled: false,
             on_change: None,
@@ -39,6 +41,13 @@ impl Checkbox {
     /// The label right of the box, in Title Case.
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// What a screen reader says, for a box whose text is next to it and
+    /// too long for a label.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
         self
     }
 
@@ -127,6 +136,9 @@ impl RenderOnce for Checkbox {
                     }))
                     .child(label.clone()),
             );
+        }
+        if let Some(label) = self.accessibility_label {
+            base = base.accessibility_label(label);
         }
         if let Some(f) = self.on_change {
             base = base.on_change(move |state, _, w, cx| f(state == CheckboxState::Checked, w, cx));
