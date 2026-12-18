@@ -1,0 +1,651 @@
+//! Logins against a made-up EVE, with made-up characters. Nothing here
+//! asks the real one, or the real keyring.
+
+use super::*;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64;
+use base64::Engine as _;
+use ring::rand::SystemRandom;
+use ring::signature::{self, EcdsaKeyPair, KeyPair as _};
+use serde_json::json;
+use std::io::{Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
+
+const CLIENT: &str = "madeupclient";
+const SCOPE: &str = "esi-location.read_location.v1";
+const ANA: u64 = 7;
+
+/// Signs as EVE does. Made for each test.
+struct Signer(EcdsaKeyPair);
+
+impl Signer {
+    fn new() -> Signer {
+        let kind = &signature::ECDSA_P256_SHA256_FIXED_SIGNING;
+        let rng = SystemRandom::new();
+        let key = EcdsaKeyPair::generate_pkcs8(kind, &rng).unwrap();
+        Signer(EcdsaKeyPair::from_pkcs8(kind, key.as_ref(), &rng).unwrap())
+    }
+
+    fn keys(&self) -> String {
+        let point = self.0.public_key().as_ref();
+        let (x, y) = (BASE64.encode(&point[1..33]), BASE64.encode(&point[33..]));
+        let key = json!({"kty": "EC", "alg": "ES256", "kid": "k", "x": x, "y": y});
+        // One nobody knows how to use does no harm.
+        json!({"keys": [{"kty": "odd", "kid": "k"}, key], "more": true}).to_string()
+    }
+
+    fn sign(&self, header: serde_json::Value, claims: &serde_json::Value) -> Token {
+        let part = |v: &serde_json::Value| BASE64.encode(v.to_string());
+        let text = format!("{}.{}", part(&header), part(claims));
+        let signature = self.0.sign(&SystemRandom::new(), text.as_bytes()).unwrap();
+        Token::new(format!("{text}.{}", BASE64.encode(signature)))
+    }
+
+    fn token(&self, claims: &serde_json::Value) -> Token {
+        self.sign(json!({"alg": "ES256", "kid": "k"}), claims)
+    }
+}
+
+fn claims(id: u64, name: &str) -> serde_json::Value {
+    json!({
+        "iss": "https://login.eveonline.com",
+        "aud": [CLIENT, "EVE Online"],
+        "sub": format!("CHARACTER:EVE:{id}"),
+        "name": name,
+        "exp": now() + 1200,
+        "scp": [SCOPE],
+    })
+}
+
+/// What the made-up EVE does.
+struct Eve {
+    signer: Signer,
+    claims: serde_json::Value,
+    /// The refresh token that counts now, and how many it gave.
+    refresh: String,
+    given: usize,
+    /// Give another refresh token each time.
+    rotates: bool,
+    offline: bool,
+    /// What another Dopamisk does while EVE answers.
+    meanwhile: Option<Box<dyn Fn() + Send>>,
+    /// ESI takes access tokens only from this one on.
+    from: usize,
+    max_age: u32,
+    docked: bool,
+    /// All that was asked: the path, the authorization, the body.
+    asked: Vec<(String, String, String)>,
+}
+
+impl Eve {
+    fn answer(&mut self, path: &str, authorization: &str, body: &str) -> (u16, String, String) {
+        self.asked
+            .push((path.into(), authorization.into(), body.into()));
+        let plain = |status, body: String| (status, String::new(), body);
+        let has = |part: String| body.split('&').any(|p| p == part);
+        if self.offline {
+            return plain(503, "down".into());
+        }
+        match path {
+            "/oauth/jwks" => plain(200, self.signer.keys()),
+            "/v2/oauth/token" => {
+                let good =
+                    has("code=thecode".into()) || has(format!("refresh_token={}", self.refresh));
+                if !good {
+                    return plain(400, r#"{"error":"invalid_grant"}"#.into());
+                }
+                if let Some(meanwhile) = &self.meanwhile {
+                    meanwhile();
+                }
+                self.given += 1;
+                if self.rotates {
+                    self.refresh = format!("refresh{}", self.given);
+                }
+                self.claims["given"] = self.given.into();
+                let access = self.signer.token(&self.claims);
+                let grant = json!({
+                    "access_token": access.reveal(),
+                    "refresh_token": self.refresh,
+                    "expires_in": 1199,
+                    "token_type": "Bearer",
+                });
+                plain(200, grant.to_string())
+            }
+            "/v2/oauth/revoke" => {
+                self.refresh = "none".into();
+                plain(200, String::new())
+            }
+            "/characters/7/location" => {
+                let claims = authorization.split('.').nth(1).unwrap_or_default();
+                let claims = BASE64.decode(claims).unwrap_or_default();
+                let claims: serde_json::Value = serde_json::from_slice(&claims).unwrap_or_default();
+                if claims["given"].as_u64().unwrap_or(0) < self.from as u64 {
+                    return plain(401, r#"{"error":"token"}"#.into());
+                }
+                let mut place = json!({"solar_system_id": 30000142});
+                if self.docked {
+                    place["station_id"] = 60003760.into();
+                }
+                let max_age = format!("Cache-Control: max-age={}\r\n", self.max_age);
+                (200, max_age, place.to_string())
+            }
+            _ => plain(404, "{}".into()),
+        }
+    }
+}
+
+fn serve(mut stream: TcpStream, eve: &Mutex<Eve>) -> Option<()> {
+    let mut request = Vec::new();
+    let mut part = [0; 4096];
+    let (head, body) = loop {
+        let n = stream.read(&mut part).ok().filter(|n| *n > 0)?;
+        request.extend_from_slice(&part[..n]);
+        let text = String::from_utf8_lossy(&request).into_owned();
+        let Some((head, body)) = text.split_once("\r\n\r\n") else {
+            continue;
+        };
+        let length = head.lines().find_map(|l| {
+            let (name, value) = l.split_once(": ")?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.parse::<usize>().ok())?
+        });
+        if body.len() >= length.unwrap_or(0) {
+            break (head.to_string(), body.to_string());
+        }
+    };
+    let path = head.split(' ').nth(1)?.to_string();
+    let authorization = head
+        .lines()
+        .find_map(|l| l.strip_prefix("authorization: Bearer "));
+    let (status, headers, body) = lock(eve).answer(&path, authorization.unwrap_or_default(), &body);
+    let answer = format!(
+        "HTTP/1.1 {status} So\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(answer.as_bytes()).ok()
+}
+
+#[derive(Default)]
+struct Drawer {
+    records: Mutex<Vec<Record>>,
+    /// What every use of it says.
+    trouble: Mutex<Option<Problem>>,
+}
+
+impl Keep for Arc<Drawer> {
+    fn unlock(&self) -> Result<(), Problem> {
+        lock(&self.trouble).clone().map_or(Ok(()), Err)
+    }
+    fn all(&self) -> Result<Vec<Record>, Problem> {
+        self.unlock()?;
+        Ok(lock(&self.records).clone())
+    }
+    fn read(&self, id: u64) -> Result<Option<Record>, Problem> {
+        Ok(self.all()?.into_iter().find(|r| r.id == id))
+    }
+    fn write(&self, record: &Record) -> Result<(), Problem> {
+        self.remove(record.id)?;
+        lock(&self.records).push(record.clone());
+        Ok(())
+    }
+    fn remove(&self, id: u64) -> Result<(), Problem> {
+        self.unlock()?;
+        lock(&self.records).retain(|r| r.id != id);
+        Ok(())
+    }
+}
+
+struct World {
+    eve: Arc<Mutex<Eve>>,
+    drawer: Arc<Drawer>,
+    logins: Logins,
+}
+
+/// Ana is logged in, with a refresh token and no access token yet.
+fn world() -> World {
+    let eve = Arc::new(Mutex::new(Eve {
+        signer: Signer::new(),
+        claims: claims(ANA, "Ana Prime"),
+        refresh: "refresh0".into(),
+        given: 0,
+        rotates: false,
+        offline: false,
+        meanwhile: None,
+        from: 0,
+        max_age: 60,
+        docked: true,
+        asked: Vec::new(),
+    }));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    let shared = eve.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let eve = shared.clone();
+            std::thread::spawn(move || serve(stream, &eve));
+        }
+    });
+    let drawer = Arc::new(Drawer::default());
+    lock(&drawer.records).push(Record {
+        id: ANA,
+        name: "Ana Prime".into(),
+        scopes: vec![SCOPE.into()],
+        client_id: CLIENT.into(),
+        refresh: Some(Token::new("refresh0".into())),
+        older: Vec::new(),
+    });
+    let logins = Logins {
+        api: Box::leak(Box::new(Api::of(&server))),
+        sso: Sso::of(&server),
+        keep: Box::new(drawer.clone()),
+        client_id: || Some(CLIENT.into()),
+        held: Mutex::default(),
+        known: Mutex::default(),
+    };
+    World {
+        eve,
+        drawer,
+        logins,
+    }
+}
+
+impl World {
+    fn ask(&self) -> Result<serde_json::Value, Problem> {
+        self.logins.get(ANA, Use::Docked, "characters/7/location")
+    }
+
+    fn asked(&self, path: &str) -> usize {
+        let eve = lock(&self.eve);
+        eve.asked.iter().filter(|(p, ..)| p == path).count()
+    }
+
+    fn kept(&self) -> Option<Token> {
+        self.drawer.read(ANA).unwrap().unwrap().refresh
+    }
+}
+
+/// Log in as the browser and the user would: the page, then the callback.
+fn log_in(world: &World, code: &str) -> Result<Login, Problem> {
+    let callback = Callback::open(0).unwrap();
+    let port = callback.port();
+    let waiting = world.logins.waiting(CLIENT.into(), callback).unwrap();
+    let page = reqwest::Url::parse(&waiting.page).unwrap();
+    let of = |name: &str| {
+        let value = page.query_pairs().find(|(n, _)| n == name);
+        value.unwrap().1.into_owned()
+    };
+    assert_eq!(of("redirect_uri"), "http://localhost:17865/callback");
+    assert_eq!(of("response_type"), "code");
+    assert_eq!(of("code_challenge_method"), "S256");
+    assert_eq!(
+        (of("client_id"), of("scope")),
+        (CLIENT.into(), SCOPE.into())
+    );
+    let (state, challenge) = (of("state"), of("code_challenge"));
+    let code = code.to_string();
+    let browser = std::thread::spawn(move || {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let request = format!(
+            "GET /callback?code={code}&state={state} HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut page = String::new();
+        let _ = stream.read_to_string(&mut page);
+    });
+    let answered = waiting.wait(&AtomicBool::new(false)).unwrap();
+    let login = world.logins.finish(answered);
+    browser.join().unwrap();
+    // The proof is the one the page was opened with.
+    let eve = lock(&world.eve);
+    let (_, _, body) = eve.asked.iter().find(|a| a.0 == "/v2/oauth/token").unwrap();
+    let verifier = body
+        .split('&')
+        .find_map(|p| p.strip_prefix("code_verifier="));
+    let hash = ring::digest::digest(&ring::digest::SHA256, verifier.unwrap().as_bytes());
+    assert_eq!(BASE64.encode(hash), challenge);
+    assert!(!body.contains("secret"));
+    login
+}
+
+#[test]
+fn a_client_id_of_ones_own_is_read_or_refused() {
+    assert_eq!(own_client_id(" abc123\n"), Some("abc123".into()));
+    for bad in ["", "\n", "abc 123", "abc&scope=all", &"a".repeat(65)] {
+        assert_eq!(own_client_id(bad), None, "{bad}");
+    }
+    assert_eq!(own_client_id(CLIENT_ID), Some(CLIENT_ID.into()));
+}
+
+#[test]
+fn a_login_is_kept_and_used() {
+    let world = world();
+    lock(&world.drawer.records).clear();
+    let login = log_in(&world, "thecode").unwrap();
+    assert_eq!((login.id, login.name.as_str()), (ANA, "Ana Prime"));
+    assert!(login.allows(Use::Docked));
+    assert_eq!(world.logins.known().of("ana prime"), Some(&login));
+    assert_eq!(world.kept().unwrap().reveal(), "refresh0");
+    assert_eq!(world.ask().unwrap()["station_id"], 60003760);
+    // With the token of the login itself.
+    assert_eq!(world.asked("/v2/oauth/token"), 1);
+}
+
+#[test]
+fn a_login_with_a_bad_code_changes_nothing() {
+    let world = world();
+    let before = world.kept();
+    assert_eq!(log_in(&world, "bad"), Err(Problem::NoAnswer));
+    assert_eq!(world.kept(), before);
+}
+
+#[test]
+fn an_answer_that_counts_is_not_asked_for_again() {
+    let world = world();
+    for _ in 0..3 {
+        assert_eq!(world.ask().unwrap()["solar_system_id"], 30000142);
+    }
+    assert_eq!(world.asked("/characters/7/location"), 1);
+    assert_eq!(world.asked("/v2/oauth/token"), 1);
+    assert_eq!(world.asked("/oauth/jwks"), 1);
+    // Many at the same time are one, too.
+    let world = self::world();
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| world.ask().unwrap());
+        }
+    });
+    assert_eq!(world.asked("/characters/7/location"), 1);
+    assert_eq!(world.asked("/v2/oauth/token"), 1);
+}
+
+#[test]
+fn the_newest_refresh_token_is_kept() {
+    let world = world();
+    lock(&world.eve).rotates = true;
+    world.ask().unwrap();
+    assert_eq!(world.kept().unwrap().reveal(), "refresh1");
+    // ESI doesn't take the access token any more: another one, once.
+    let mut eve = lock(&world.eve);
+    (eve.from, eve.max_age) = (2, 0);
+    drop(eve);
+    world.logins.api.forget(ANA);
+    world.ask().unwrap();
+    assert_eq!(world.kept().unwrap().reveal(), "refresh2");
+    lock(&world.eve).from = 99;
+    assert_eq!(world.ask(), Err(Problem::NoAnswer));
+    assert_eq!(world.asked("/v2/oauth/token"), 3);
+}
+
+#[test]
+fn a_refresh_token_the_keyring_did_not_take_is_not_lost() {
+    let world = world();
+    lock(&world.eve).rotates = true;
+    let held = world.logins.held(ANA);
+    // As it is after the keyring failed when that one came.
+    lock(&held).unkept = Some((CLIENT.into(), Token::new("refresh0".into())));
+    lock(&world.drawer.records)[0].refresh = Some(Token::new("old".into()));
+    world.ask().unwrap();
+    assert_eq!(world.kept().unwrap().reveal(), "refresh1");
+    assert!(lock(&held).unkept.is_none());
+}
+
+#[test]
+fn access_taken_back_is_said_and_not_tried_again() {
+    let world = world();
+    lock(&world.eve).refresh = "another".into();
+    assert_eq!(world.ask(), Err(Problem::TakenBack));
+    assert_eq!(world.ask(), Err(Problem::TakenBack));
+    assert_eq!(world.asked("/v2/oauth/token"), 1);
+    let known = world.logins.known();
+    let login = known.of("Ana Prime").unwrap();
+    assert!(login.taken_back && !login.allows(Use::Docked));
+    assert_eq!(world.kept(), None);
+}
+
+#[test]
+fn another_dopamisk_may_have_used_the_refresh_token() {
+    let world = world();
+    lock(&world.eve).refresh = "newer".into();
+    let held = world.logins.held(ANA);
+    lock(&held).unkept = Some((CLIENT.into(), Token::new("older".into())));
+    lock(&world.drawer.records)[0].refresh = Some(Token::new("newer".into()));
+    world.ask().unwrap();
+    assert_eq!(world.asked("/v2/oauth/token"), 2);
+    assert_eq!(world.kept().unwrap().reveal(), "newer");
+}
+
+#[test]
+fn an_offline_eve_takes_no_login_away() {
+    let world = world();
+    lock(&world.eve).offline = true;
+    assert_eq!(world.ask(), Err(Problem::NoAnswer));
+    assert_eq!(world.ask(), Err(Problem::NoAnswer));
+    assert_eq!(world.asked("/v2/oauth/token"), 1, "not again at once");
+    assert!(world.kept().is_some());
+}
+
+#[test]
+fn a_login_without_a_scope_says_so_and_one_for_another_is_refused() {
+    let world = world();
+    lock(&world.eve).claims["scp"] = json!("publicData");
+    assert_eq!(world.ask(), Err(Problem::Lacks(Use::Docked)));
+    let world = self::world();
+    lock(&world.eve).claims["sub"] = json!("CHARACTER:EVE:8");
+    assert!(matches!(world.ask(), Err(Problem::BadToken(_))));
+    assert_eq!(world.asked("/characters/7/location"), 0);
+}
+
+#[test]
+fn logging_out_revokes_and_forgets() {
+    let world = world();
+    world.ask().unwrap();
+    assert_eq!(world.logins.log_out(ANA), Ok(true));
+    assert!(lock(&world.drawer.records).is_empty());
+    assert_eq!(world.logins.known(), Known::Read(Vec::new()));
+    let revoked = lock(&world.eve).asked.last().unwrap().clone();
+    assert_eq!(revoked.0, "/v2/oauth/revoke");
+    assert!(revoked.2.contains("token=refresh0") && revoked.2.contains(CLIENT));
+    assert_eq!(world.ask(), Err(Problem::NotLoggedIn));
+    // EVE can't be told: it's gone here all the same.
+    let world = self::world();
+    lock(&world.eve).offline = true;
+    assert_eq!(world.logins.log_out(ANA), Ok(false));
+    assert!(lock(&world.drawer.records).is_empty());
+}
+
+#[test]
+fn a_refresh_does_not_undo_a_log_out_elsewhere() {
+    let world = world();
+    let drawer = world.drawer.clone();
+    let mut eve = lock(&world.eve);
+    eve.rotates = true;
+    eve.meanwhile = Some(Box::new(move || lock(&drawer.records).clear()));
+    drop(eve);
+    assert_eq!(world.ask(), Err(Problem::NotLoggedIn));
+    assert!(lock(&world.drawer.records).is_empty());
+    let revoked = lock(&world.eve).asked.last().unwrap().clone();
+    assert_eq!(revoked.0, "/v2/oauth/revoke");
+    assert!(revoked.2.contains("token=refresh1"));
+}
+
+#[test]
+fn a_refresh_does_not_undo_a_login_elsewhere() {
+    let world = world();
+    let drawer = world.drawer.clone();
+    let mut eve = lock(&world.eve);
+    eve.rotates = true;
+    eve.meanwhile = Some(Box::new(move || {
+        lock(&drawer.records)[0].refresh = Some(Token::new("newer".into()));
+    }));
+    drop(eve);
+    world.ask().unwrap();
+    assert_eq!(world.kept().unwrap().reveal(), "newer");
+    // The other one counts still: Log Out ends it too.
+    let older = lock(&world.drawer.records)[0].older.clone();
+    assert_eq!(older, [Token::new("refresh1".into())]);
+}
+
+#[test]
+fn a_token_the_keyring_did_not_take_is_revoked_too() {
+    for log_out in [true, false] {
+        let world = world();
+        let held = world.logins.held(ANA);
+        lock(&held).unkept = Some((CLIENT.into(), Token::new("unkept".into())));
+        // Logged out in another Dopamisk.
+        lock(&world.drawer.records).clear();
+        if log_out {
+            assert_eq!(world.logins.log_out(ANA), Ok(true));
+        } else {
+            assert_eq!(world.ask(), Err(Problem::NotLoggedIn));
+        }
+        let eve = lock(&world.eve);
+        let (path, _, body) = eve.asked.last().unwrap();
+        assert!(path.ends_with("revoke") && body.contains("token=unkept"));
+    }
+}
+
+#[test]
+fn a_login_goes_on_with_the_application_it_was_given_to() {
+    let world = world();
+    lock(&world.drawer.records)[0].client_id = "before".into();
+    // The made-up EVE signs for CLIENT, so the answer isn't taken.
+    assert!(world.ask().is_err());
+    world.logins.log_out(ANA).unwrap();
+    let eve = lock(&world.eve);
+    let sent = |path: &str| eve.asked.iter().find(|a| a.0 == path).unwrap().2.clone();
+    assert!(sent("/v2/oauth/token").contains("client_id=before"));
+    assert!(sent("/v2/oauth/revoke").contains("client_id=before"));
+}
+
+#[test]
+fn logging_out_revokes_earlier_logins_too() {
+    let world = world();
+    lock(&world.eve).rotates = true;
+    log_in(&world, "thecode").unwrap();
+    assert_eq!(world.asked("/v2/oauth/revoke"), 0);
+    assert_eq!(world.kept().unwrap().reveal(), "refresh1");
+    assert_eq!(world.logins.log_out(ANA), Ok(true));
+    let eve = lock(&world.eve);
+    for token in ["token=refresh0", "token=refresh1"] {
+        let revoked = |a: &&(String, String, String)| a.0.ends_with("revoke");
+        assert!(eve
+            .asked
+            .iter()
+            .filter(revoked)
+            .any(|a| a.2.contains(token)));
+    }
+}
+
+#[test]
+fn a_login_that_is_not_kept_is_revoked() {
+    let world = world();
+    lock(&world.eve).claims["iss"] = json!("https://login.evil.example");
+    assert!(matches!(
+        log_in(&world, "thecode"),
+        Err(Problem::BadToken(_))
+    ));
+    assert_eq!(world.asked("/v2/oauth/revoke"), 1);
+}
+
+#[test]
+fn what_esi_did_not_answer_is_not_asked_again_at_once() {
+    let world = world();
+    world.ask().unwrap();
+    world.logins.api.forget(ANA);
+    lock(&world.eve).offline = true;
+    for _ in 0..3 {
+        assert_eq!(world.ask(), Err(Problem::NoAnswer));
+    }
+    assert_eq!(world.asked("/characters/7/location"), 2);
+}
+
+#[test]
+fn without_a_keyring_nothing_is_started() {
+    let world = world();
+    *lock(&world.drawer.trouble) = Some(Problem::NoKeyring);
+    assert_eq!(world.logins.start().err(), Some(Problem::NoKeyring));
+    assert_eq!(world.logins.look(), Known::Trouble(Problem::NoKeyring));
+    assert_eq!(world.ask(), Err(Problem::NoKeyring));
+    assert!(lock(&world.eve).asked.is_empty());
+}
+
+#[test]
+fn only_a_token_eve_signed_for_dopamisk_counts() {
+    let world = world();
+    let signer = Signer::new();
+    let who = |token: &Token| world.logins.sso.who(token, CLIENT, now());
+    let good = claims(ANA, "Ana Prime");
+    let sign = |claims: &serde_json::Value| lock(&world.eve).signer.token(claims);
+    let ana = Who {
+        id: ANA,
+        name: "Ana Prime".into(),
+        scopes: vec![SCOPE.into()],
+    };
+    assert_eq!(who(&sign(&good)), Ok(ana));
+    for (name, value) in [
+        ("iss", json!("https://login.evil.example")),
+        ("aud", json!([CLIENT])),
+        ("aud", json!("EVE Online")),
+        ("aud", json!(["another", "EVE Online"])),
+        ("exp", json!(now() - 120)),
+        ("sub", json!("CORPORATION:EVE:7")),
+        ("sub", json!("CHARACTER:EVE:")),
+    ] {
+        let mut bad = good.clone();
+        bad[name] = value;
+        assert!(
+            matches!(who(&sign(&bad)), Err(Problem::BadToken(_))),
+            "{bad}"
+        );
+    }
+    let is_bad = |token: Token| assert!(matches!(who(&token), Err(Problem::BadToken(_))));
+    // Signed by somebody else, by nobody, or changed since.
+    is_bad(signer.token(&good));
+    let sign_as = |header| lock(&world.eve).signer.sign(header, &good);
+    is_bad(sign_as(json!({"alg": "none", "kid": "k"})));
+    is_bad(sign_as(json!({"alg": "HS256", "kid": "k"})));
+    is_bad(sign_as(json!({"alg": "ES256", "kid": "other"})));
+    let token = sign(&good);
+    let (text, signature) = token.reveal().rsplit_once('.').unwrap();
+    is_bad(Token::new(format!("{text}.")));
+    let (header, _) = text.split_once('.').unwrap();
+    let other = BASE64.encode(claims(8, "Ben").to_string());
+    is_bad(Token::new(format!("{header}.{other}.{signature}")));
+    is_bad(Token::new("not.a.token".into()));
+    is_bad(Token::new(String::new()));
+}
+
+/// Signed with RSA, as EVE does, by a key made for this and thrown away.
+#[test]
+fn a_token_signed_with_rsa_is_read() {
+    const N: &str = "q6TPlc2ZaGniHb7Zi3LmVa4BX_hgaYaECvZUmjlRzRBLRdCGhwFiP7saYsOwh-RBKX\
+     BXOBNZt7MoCHJB92OTv6QqMOwxjub87tyP22IUCaZfS1Ww8oGJFsylGqdhIR3wl4Q_\
+     RCneiSSRyr3j6mwOQINNMrrvPDw3Hko5Qb20ronofN1XhPC_fuR4xxRr09Ptx3Hx8w\
+     bSemb6ql6bscSV_kBx8fGGXd3W5nRjlsliwUwAlJkjm7rot1mLyf24GeMkw_1tcWN_\
+     SMQb1TJlBvvA2uRR4ujTh57u53M6SRWJC392Vcm9ghJi7_bvLVjcc_i65csq3eCGQs\
+     WZmB2kGey9FQ";
+    const TOKEN: &str = "eyJhbGciOiJSUzI1NiIsImtpZCI6IkpXVC1TaWduYXR1cmUtS2V5IiwidHlwIjoiSl\
+     dUIn0.eyJzY3AiOiJlc2ktbG9jYXRpb24ucmVhZF9sb2NhdGlvbi52MSIsImp0aSI6\
+     Im1hZGUtdXAiLCJraWQiOiJKV1QtU2lnbmF0dXJlLUtleSIsInN1YiI6IkNIQVJBQ1\
+     RFUjpFVkU6NyIsImF6cCI6Im1hZGV1cGNsaWVudCIsInRlbmFudCI6InRyYW5xdWls\
+     aXR5IiwidGllciI6ImxpdmUiLCJyZWdpb24iOiJ3b3JsZCIsImF1ZCI6WyJtYWRldX\
+     BjbGllbnQiLCJFVkUgT25saW5lIl0sIm5hbWUiOiJBbmEgUHJpbWUiLCJvd25lciI6\
+     Im1hZGUtdXAiLCJleHAiOjIwMDAwMDEyMDAsImlhdCI6MjAwMDAwMDAwMCwiaXNzIj\
+     oiaHR0cHM6Ly9sb2dpbi5ldmVvbmxpbmUuY29tIn0.mAzWX6VEt6jKDecZT_1OjSFu\
+     vAfSso0sVp6h65AkphVmOp2otH7W9AxIF7uAG3rT85TY8MgArbD99stnxEORbAzcuj\
+     EKiZbEGyreFxWJYF4K9226kEwRLOgyQz5qSDka0j-\
+     WODIgYFG2Pb2p5Pjx22qbCrvVIUZzMjXU_P-\
+     8qzXtSO2OThwDX9jLvbofkvW0oc3NFClcVbTJ2km-MvzrOesJS-\
+     JMpcsaHMW0feU275b53XVmkfT_WjBgmZ24e-nt6Xs2eQ-0VIwFpZsHZKkCd-\
+     no09qRW35MB1Y0Pvdyyh5_lqIMU4fWgS-va9GChknMRtKeQyFPW9WTd8NZt6dorw";
+    let keys = json!({"keys": [{
+        "kty": "RSA", "alg": "RS256", "kid": "JWT-Signature-Key", "use": "sig",
+        "e": "AQAB", "n": N,
+    }]});
+    let who = sso::who_by(&keys.to_string(), TOKEN, CLIENT, 2_000_000_000).unwrap();
+    assert_eq!((who.id, who.name.as_str()), (ANA, "Ana Prime"));
+    assert_eq!(who.scopes, [SCOPE]);
+    let late = sso::who_by(&keys.to_string(), TOKEN, CLIENT, 2_000_001_300);
+    assert!(matches!(late, Err(Problem::BadToken(_))));
+    let none = keys.to_string().replace("RS256", "ES256");
+    assert!(sso::who_by(&none, TOKEN, CLIENT, 2_000_000_000).is_err());
+}

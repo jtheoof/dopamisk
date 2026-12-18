@@ -74,6 +74,13 @@ reqwest = { version = "0.12", features = [
   "json",
   "rustls-tls",
 ], default-features = false }
+
+# The login with EVE (see eve_login): the signature of its tokens, and the
+# hash and random numbers of PKCE. Already in the tree through rustls, so
+# no crate for JWTs: what one would add is a page of code.
+ring = "0.17"
+# Already in the tree through reqwest.
+base64 = "0.22"
 # Until when ESI's answers count: reads its dates. No dependencies.
 httpdate = "1"
 
@@ -115,6 +122,12 @@ swash = "0.2"
 ksni = { version = "0.3", default-features = false, features = [
   "blocking",
   "async-io",
+] }
+# The system's keyring (Secret Service), where logins with EVE are kept.
+# Already in the tree, with these features, through gpui.
+oo7 = { version = "0.7", default-features = false, features = [
+  "async-std",
+  "native_crypto",
 ] }
 
 [target.'cfg(windows)'.dependencies]

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="dark">
+<title>{title}</title>
+<style>
+html { background: #0d1113; color-scheme: dark; }
+body {
+  box-sizing: border-box; min-height: 100vh; margin: 0; padding: 2rem 1.5rem;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 50% 35%, #ff6e931f, #ff6e9300 28rem);
+  color: #c6c6c6; font: 1.125rem/1.6 system-ui, sans-serif; text-align: center;
+}
+svg { display: block; width: clamp(8rem, 34vmin, 14rem); height: auto; }
+p, h1 { max-width: 32rem; margin: 0; text-wrap: balance; }
+.name { margin-top: .5rem; color: #ff6e93; font-size: 1.25rem; letter-spacing: .08em; }
+h1 {
+  max-width: 44rem; margin: .75rem 0 1rem;
+  color: #ffe3bd; font-size: clamp(1.75rem, 6vw, 2.75rem); font-weight: 600; line-height: 1.2;
+}
+.do { margin-top: 1.5rem; color: #e9eaea; }
+.small { margin-top: 2.5rem; color: #919292; font-size: .875rem; }
+@media (prefers-reduced-motion: no-preference) {
+  svg { animation: arrive .7s ease-out; }
+  @keyframes arrive { from { opacity: 0; transform: translateY(1rem) rotate(-12deg); } }
+}
+</style>
+<body>
+<div aria-hidden="true">{logo}</div>
+<p class="name">Dopamisk</p>
+<h1>{says}</h1>
+{more}
+<p class="small">{small}</p>
+</body>
+</html>
