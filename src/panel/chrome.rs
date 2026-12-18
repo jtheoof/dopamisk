@@ -357,7 +357,10 @@ fn title_button(
         .w(size::TITLE_BUTTON)
         .h_full()
         .text_color(color(t.text_secondary))
-        .hover(|s| s.bg(color(t.hover)).text_color(color(t.text_strong)))
+        // gpui keeps the pointer's last place once it left.
+        .when(window.is_window_hovered(), |b| {
+            b.hover(|s| s.bg(color(t.hover)).text_color(color(t.text_strong)))
+        })
         .active(|s| s.bg(color(t.pressed)))
         .map(|b| keys.listen(b))
         .when(keys.down, |b| b.bg(color(t.pressed)))
@@ -476,7 +479,10 @@ fn nav_item(
         .cursor_pointer()
         .text_color(color(if selected { t.text_strong } else { t.text }))
         .when(selected, |b| b.bg(color(t.selected)))
-        .when(!selected, |b| b.hover(|s| s.bg(color(t.hover))))
+        // gpui keeps the pointer's last place once it left.
+        .when(!selected && window.is_window_hovered(), |b| {
+            b.hover(|s| s.bg(color(t.hover)))
+        })
         .when(mark != Mark::None, |b| {
             b.child(
                 div()
