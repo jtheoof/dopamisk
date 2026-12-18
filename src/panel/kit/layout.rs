@@ -1,6 +1,8 @@
 //! Layout pieces (docs/design.md, Section, Form row, Help, Tooltip) and
 //! text in the type scale.
 
+use std::time::Duration;
+
 use gpui::{
     anchored, deferred, div, prelude::*, relative, AnyElement, AnyView, App, Context, Div,
     ElementId, IntoElement, ParentElement, Render, RenderOnce, SharedString, Window,
@@ -243,13 +245,23 @@ impl RenderOnce for HelpIcon {
                         )),
                     )
             })
-            .tooltip(tooltip(text))
+            .tip(text)
     }
 }
 
-/// A tooltip: `surface-tooltip`, the text in `text`, no border. For
-/// `.tooltip(...)` on any element with an id.
-pub fn tooltip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+/// `.tip(text)` on any element with an id: the panel's tooltip, shown
+/// at once. Use it rather than gpui's `.tooltip()`, which waits 500 ms.
+pub trait Tip: StatefulInteractiveElement {
+    fn tip(self, text: impl Into<SharedString>) -> Self {
+        self.tooltip(tooltip(text.into()))
+            .tooltip_show_delay(Duration::ZERO)
+    }
+}
+
+impl<E: StatefulInteractiveElement> Tip for E {}
+
+/// A tooltip: `surface-tooltip`, the text in `text`, no border.
+fn tooltip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |_, cx| {
         let text = text.clone();
         cx.new(|_| Tooltip { text }).into()

@@ -8,7 +8,7 @@
 //!   unstyled widgets (focus, keys, accessibility).
 //! - [`Dropdown`] (with [`Choices`]) and [`TextInput`] (with a number
 //!   variant): GPUI Kit's `Select` and `Input` inside our field frame.
-//! - [`Section`], [`FormRow`], [`GroupHeader`], [`HelpIcon`], [`tooltip`],
+//! - [`Section`], [`FormRow`], [`GroupHeader`], [`HelpIcon`], [`Tip`],
 //!   [`Note`], [`ButtonRow`]:
 //!   layout and text.
 //! - [`KeyRecorder`] (with [`modifier_items`] for its modifier
@@ -37,7 +37,7 @@ pub use dropdown::{Choices, Dropdown};
 pub use frame::Cut;
 pub use input::{set_text, StepAction, TextInput};
 pub use key_recorder::{keystroke_code, modifier_items, KeyRecorder};
-pub use layout::{column, row, tooltip, FormRow, GroupHeader, HelpIcon, Note, Section, Tone};
+pub use layout::{column, row, FormRow, GroupHeader, HelpIcon, Note, Section, Tip, Tone};
 pub use radio::Radios;
 pub use slider::Slider;
 

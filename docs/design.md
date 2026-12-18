@@ -411,7 +411,8 @@ optional icon column on the left, `›` for submenus, separators as 1 px
 `divider`. A dangerous item carries a `warning` icon.
 
 **Tooltip.** `surface-tooltip`, title in `text`, details in
-`text-secondary`, 8–12 px padding, no border.
+`text-secondary`, 8–12 px padding, no border. It shows at once, with
+no delay.
 
 **List and table.** 22–24 px rows, column headers in `text-secondary`
 with a small sort caret, hover `hover`, selection `selected`. Rows may be
