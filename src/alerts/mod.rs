@@ -3,6 +3,7 @@
 //!
 //! - `rules`: a rule, as it's kept in config.toml, and as a sentence.
 //! - `engine`: which rules something new sets off, and what to show.
+//! - `docked`: whether characters are, for the rules about undocked ones.
 //! - `game_log`: what happens to a character, from EVE's game logs.
 //! - `watch` follows the game logs and the chat on a thread, for
 //!   `panel::screens::alerts`, which has the window and does what the
@@ -10,6 +11,7 @@
 //! - `sound`: the sounds of our own, and how all are played.
 //! - `installed`: those installed on the system.
 
+pub mod docked;
 pub mod engine;
 pub mod game_log;
 pub mod installed;

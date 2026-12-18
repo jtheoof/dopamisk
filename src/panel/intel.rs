@@ -52,6 +52,7 @@ pub struct Intel {
 
 /// What just came, for the alerts. It may be from a while ago: the
 /// channels are read from an hour back.
+#[derive(Clone)]
 pub struct News {
     pub heard: Vec<Rc<Heard>>,
     pub kills: Vec<Kill>,
