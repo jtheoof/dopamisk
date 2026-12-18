@@ -59,6 +59,8 @@ pub struct Update {
     pub no_logs: bool,
     /// The oldest first.
     pub heard: Vec<Heard>,
+    /// Those zKillboard got, which `known` has too.
+    pub kills: Vec<Kill>,
     /// All of it, if it changed.
     pub known: Option<Known>,
     /// Where each character is, if one moved.
@@ -111,6 +113,7 @@ fn run(settings: &Mutex<Settings>, updates: &UnboundedSender<Update>) {
             let kills = follower.kills(wanted.intel.kills);
             let mut update = follower.poll(now(), &kills, ask);
             update.restart = restart;
+            update.kills = kills;
             if update != Update::default() && updates.unbounded_send(update).is_err() {
                 return;
             }

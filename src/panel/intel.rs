@@ -1,18 +1,20 @@
 //! Intel for the screens: what the follower (`crate::intel::follow`)
 //! says, kept on the UI thread for as long as the app runs. Screens
-//! observe the entity; each change notifies once.
+//! observe the entity; each change notifies once. What's new in it comes
+//! as an event, [`News`].
 
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use futures::StreamExt as _;
-use gpui::{prelude::*, App, Context, Entity};
+use gpui::{prelude::*, App, Context, Entity, EventEmitter};
 
 use super::store::Store;
 use crate::config::Config;
 use crate::eve_data;
 use crate::intel::follow::{self, Heard, Settings, Update, HISTORY};
+use crate::intel::kills::Kill;
 use crate::intel::positions::now;
 use crate::intel::state::Known;
 
@@ -45,6 +47,15 @@ pub struct Intel {
     settings: Arc<Mutex<Settings>>,
     _subs: Vec<gpui::Subscription>,
 }
+
+/// What just came, for the alerts. It may be from a while ago: the
+/// channels are read from an hour back.
+pub struct News {
+    pub heard: Vec<Rc<Heard>>,
+    pub kills: Vec<Kill>,
+}
+
+impl EventEmitter<News> for Intel {}
 
 impl Intel {
     /// Start following the channels set in the config.
@@ -94,9 +105,13 @@ impl Intel {
             self.heard = Rc::default();
             self.known = Rc::default();
         }
-        if !update.heard.is_empty() {
+        let news = News {
+            heard: update.heard.into_iter().map(Rc::new).collect(),
+            kills: update.kills,
+        };
+        if !news.heard.is_empty() {
             let heard = Rc::make_mut(&mut self.heard);
-            heard.extend(update.heard.into_iter().map(Rc::new));
+            heard.extend(news.heard.iter().cloned());
             let old = heard.len().saturating_sub(HEARD);
             heard.drain(..old);
         }
@@ -114,6 +129,9 @@ impl Intel {
         }
         if let Some(channels) = update.channels {
             self.channels = Rc::new(channels);
+        }
+        if !news.heard.is_empty() || !news.kills.is_empty() {
+            cx.emit(news);
         }
         cx.notify();
     }
