@@ -11,6 +11,7 @@ use gpui::{
     prelude::*, px, size, AnyWindowHandle, App, Bounds, Context, Entity, Global, QuitMode,
     TitlebarOptions, WindowBounds, WindowDecorations, WindowId, WindowOptions,
 };
+use gpui_base::{set_reduce_motion_preference, ReduceMotionPreference};
 use gpui_component::Root;
 
 use super::chrome::Chrome;
@@ -48,6 +49,9 @@ pub fn run(config: Config, live: Arc<Mutex<LiveSettings>>, mode: Mode) -> anyhow
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
+            // No animations, whatever the desktop prefers: a dropdown's
+            // list would fade in over 150 ms. `kit::Spinner` still turns.
+            set_reduce_motion_preference(ReduceMotionPreference::Reduce, cx);
             let family = fonts::register(font, "Panel", cx);
             let store = cx.new(|_| Store::open(config));
             theme::init(family, &store, cx);

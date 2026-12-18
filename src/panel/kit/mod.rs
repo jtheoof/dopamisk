@@ -30,6 +30,7 @@ mod key_recorder;
 mod layout;
 mod radio;
 mod slider;
+mod spinner;
 
 pub use button::{Button, ButtonRow};
 pub use checkbox::Checkbox;
@@ -40,11 +41,11 @@ pub use key_recorder::{keystroke_code, modifier_items, KeyRecorder};
 pub use layout::{column, row, FormRow, GroupHeader, HelpIcon, Note, Section, Tip, Tone};
 pub use radio::Radios;
 pub use slider::Slider;
+pub use spinner::Spinner;
 
 pub use gpui_base::slider::{SliderEvent, SliderState, SliderValue};
 pub use gpui_component::input::{InputEvent, InputState};
 pub use gpui_component::select::{SelectEvent, SelectItem, SelectState};
-pub use gpui_component::spinner::Spinner;
 
 /// The icons the panel uses beyond GPUI Kit's default set, served with
 /// it (see `assets`).
