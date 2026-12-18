@@ -145,7 +145,7 @@ asks EVE's public API and zKillboard about the pilots copied.
 
 Not from Rift: the sidebar as EVE's Neocom, opening every window.
 
-- [ ] off (a window, as now), or docked left or right of a chosen screen
-- [ ] a click opens, focuses or closes a window; open ones are marked
-- [ ] Hyprland, Sway and KDE Plasma; a window elsewhere, as GNOME and X11
+- [x] off (a window, as now), or docked left or right of a chosen screen
+- [x] a click opens, focuses or closes a window; open ones are marked
+- [x] Hyprland, Sway and KDE Plasma; a window elsewhere, as GNOME and X11
   have nothing to dock it with
