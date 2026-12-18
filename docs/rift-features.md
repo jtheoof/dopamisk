@@ -44,7 +44,12 @@ What's known of each system
 - [ ] keep: "clear" clears a system, and shows that it was
 - [ ] keep: an answer is read with the question before it
 - [ ] keep: intel expires after a time you choose
-- [ ] later: kills from zKillboard as intel
+- [ ] keep: kills from zKillboard as intel (the Feed shows them)
+
+EVE login
+
+- [ ] keep: log in with EVE, per character, for what needs it: undocked
+  pilots, EVE notifications, contact labels and standings
 
 ## 2. Intel Reports
 
@@ -70,8 +75,8 @@ What's known now, one row per system.
 - [ ] keep: show or hide pilots and ships, and other intel
 - [ ] keep: search; compact rows
 - [ ] keep: a click shows the system on the map
-- [ ] later: kills; only the regions open on the map
-- [ ] drop: wormhole and abyssal space filters
+- [ ] keep: kills; only the regions open on the map
+- [ ] keep: wormhole and abyssal space filters
 
 ## 4. Intel Alerts
 
@@ -88,9 +93,9 @@ When
 - [ ] keep: in combat, attacked, scrambled, decloaked, combat over, out
   of charges, invited to a conversation, asteroid depleted
 - [ ] later: any line of the game log you choose
-- [ ] later: only undocked characters; EVE notifications; contact labels
+- [ ] keep: only undocked characters; EVE notifications; contact labels
   (all need an EVE login)
-- [ ] drop: planetary industry, Jabber
+- [ ] later: planetary industry, Jabber
 
 Then
 
@@ -119,7 +124,7 @@ Dopamisk has a region map (`dopamisk map`) with your characters on it.
 - [ ] later: markers; Ansiblexes as connections; Thera and Turnur;
   storms, incursions, sovereignty upgrades, skyhooks
 - [ ] later: assets, clones and standings (need an EVE login)
-- [ ] drop: industry indices, planetary industry, asset safety
+- [ ] later: industry indices, planetary industry, asset safety
 
 ## 6. Intel Scanner
 
@@ -134,7 +139,7 @@ asks EVE's public API and zKillboard about the pilots copied.
 - [ ] keep: d-scan by ship class and ship, structures, and the rest
 - [ ] keep: several scans in tabs; sort; choose and order the columns
 - [ ] keep: leave out your own characters and those you name
-- [ ] later: share a scan as an image; affiliates; faction warfare
+- [ ] keep: share a scan as an image; affiliates; faction warfare
 
 ## 7. Dock
 
