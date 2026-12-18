@@ -83,7 +83,7 @@ impl Shared {
     /// Change the config: at once for every screen (observe `store`), in
     /// config.toml once edits stop. `edit` must set only what changed:
     /// capture the new value, as in `move |c| c.show_previews = on`.
-    pub fn edit(&self, cx: &mut App, edit: impl Fn(&mut Config) + 'static) {
+    pub fn edit(&self, cx: &mut App, edit: impl Fn(&mut Config) + Send + 'static) {
         self.store.update(cx, |store, cx| {
             store.edit(edit);
             cx.notify();

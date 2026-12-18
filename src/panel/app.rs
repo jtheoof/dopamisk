@@ -200,12 +200,20 @@ impl Panel {
 
     fn on_tick(&mut self, slow: bool, cx: &mut Context<Self>) {
         let store = self.shared.store.clone();
-        store.update(cx, |s, cx| {
-            // A write merges what's on disk: the config may have changed.
-            if s.flush_if_due(Instant::now()) {
-                cx.notify();
-            }
-        });
+        if let Some(save) = store.update(cx, |s, _| s.save_if_due(Instant::now())) {
+            // Writing waits for the disk: not on the UI thread.
+            let store = store.clone();
+            cx.spawn(async move |_, cx| {
+                let job = save.clone();
+                cx.background_spawn(async move { job.run() }).await;
+                store.update(cx, |s, cx| {
+                    // It merges what's on disk: the config may have changed.
+                    let _ = s.finish_save(&save);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         if !slow {
             return;
         }
