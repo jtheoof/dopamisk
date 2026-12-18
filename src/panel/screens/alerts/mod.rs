@@ -167,6 +167,7 @@ impl Alerts {
         let now = now();
         for heard in &news.heard {
             if let Some(alert) = self.engine.heard(heard, now) {
+                intel.update(cx, |intel, cx| intel.mark_alerted(heard, cx));
                 self.alert(&alert, cx);
             }
         }

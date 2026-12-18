@@ -3,7 +3,7 @@
 //! observe the entity; each change notifies once. What's new in it comes
 //! as an event, [`News`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -34,6 +34,8 @@ pub enum Reading {
 pub struct Intel {
     /// The intel channels' messages, the oldest first.
     pub heard: Rc<Vec<Rc<Heard>>>,
+    /// Those of them that set off an alert, by address.
+    alerted: Rc<HashSet<usize>>,
     /// What's known of each system now.
     pub known: Rc<Known>,
     /// Where each character is.
@@ -92,6 +94,20 @@ impl Intel {
         })
     }
 
+    /// `heard` set off an alert.
+    pub fn mark_alerted(&mut self, heard: &Rc<Heard>, cx: &mut Context<Self>) {
+        let there = |h: &Rc<Heard>| Rc::ptr_eq(h, heard);
+        if self.heard.iter().any(there) {
+            Rc::make_mut(&mut self.alerted).insert(address(heard));
+            cx.notify();
+        }
+    }
+
+    /// The messages that set off an alert, to ask with [`is_alerted`].
+    pub fn alerted(&self) -> Rc<HashSet<usize>> {
+        self.alerted.clone()
+    }
+
     fn take(&mut self, update: Update, cx: &mut Context<Self>) {
         self.reading = if update.no_logs {
             Reading::NoLogs
@@ -119,6 +135,13 @@ impl Intel {
         if self.heard.first().is_some_and(|h| h.report.time < since) {
             Rc::make_mut(&mut self.heard).retain(|h| h.report.time >= since);
         }
+        if !self.alerted.is_empty() {
+            // An address is another message's once it's gone.
+            let there: HashSet<usize> = self.heard.iter().map(address).collect();
+            if !self.alerted.is_subset(&there) {
+                Rc::make_mut(&mut self.alerted).retain(|a| there.contains(a));
+            }
+        }
         if let Some(known) = update.known {
             self.known = Rc::new(known);
         }
@@ -135,6 +158,14 @@ impl Intel {
         }
         cx.notify();
     }
+}
+
+fn address(heard: &Rc<Heard>) -> usize {
+    Rc::as_ptr(heard) as usize
+}
+
+pub fn is_alerted(heard: &Rc<Heard>, alerted: &HashSet<usize>) -> bool {
+    alerted.contains(&address(heard))
 }
 
 fn wanted(config: &Config) -> Settings {
