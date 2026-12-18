@@ -404,6 +404,16 @@ impl Default for IntelSettings {
     }
 }
 
+/// The intel that opens popups on the map by itself.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PopupsFor {
+    #[default]
+    All,
+    /// What one of the alerts that are on asks for.
+    Alerts,
+}
+
 /// `[map]` table.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -423,6 +433,8 @@ pub struct MapSettings {
     pub jump_calibration: u8,
     /// New intel near my characters opens its popup by itself.
     pub popups: bool,
+    /// Which of it does.
+    pub popups_for: PopupsFor,
     /// Portraits and logos in the popups, from EVE's image server.
     pub pictures: bool,
     /// What zKillboard makes of the pilots: their tags, their danger.
@@ -441,6 +453,7 @@ impl Default for MapSettings {
             ship: "capital".into(),
             jump_calibration: 5,
             popups: true,
+            popups_for: PopupsFor::All,
             pictures: true,
             tags: true,
             ships_around: true,

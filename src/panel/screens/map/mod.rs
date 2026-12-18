@@ -28,7 +28,8 @@ use gpui::{prelude::*, Context, Entity, Task, Window};
 use gpui_kit_assets::IconName;
 
 use super::{Screen, Shared};
-use crate::config::MapSettings;
+use crate::alerts::rules::{Rule, When};
+use crate::config::{MapSettings, PopupsFor};
 use crate::eve_api::Api;
 use crate::eve_data::{self, universe::Universe};
 use crate::intel::positions::now;
@@ -513,19 +514,39 @@ impl Map {
     }
 
     /// Since when a system's intel opens a popup by itself, if it's in
-    /// sight and there's room: it's new, and wasn't closed.
+    /// sight and there's room: it's new, and wasn't closed. With "Only My
+    /// Alerts", since an alert asked for it.
     fn popup_since(&self, system: usize, now: i64) -> Option<i64> {
         let intel = self.intel.get(&system)?;
         if !self.settings.popups || intel.clear {
             return None;
         }
-        let since = intel.time;
+        let since = match self.settings.popups_for {
+            PopupsFor::All => intel.time,
+            PopupsFor::Alerts => self.history.alerted(system)?.alerted?,
+        };
         let closed = self.closed.get(&system).is_some_and(|&at| since <= at);
         (now - since < NEW && !closed).then_some(since)
     }
 
     fn opens_popup(&self, system: usize, now: i64) -> bool {
         self.popup_since(system, now).is_some()
+    }
+
+    /// Why no popup opens by itself, if none can with "Only My Alerts".
+    fn no_alerts(&self, cx: &gpui::App) -> Option<&'static str> {
+        if !self.settings.popups || self.settings.popups_for != PopupsFor::Alerts {
+            return None;
+        }
+        let alerts = &self.shared.config(cx).alerts;
+        let intel = |r: &Rule| matches!(r.when, When::Intel(_)) && r.when.problem().is_none();
+        if !alerts.active().any(intel) {
+            Some("No alert for intel is on, so no popup opens.")
+        } else if self.shared.status.read(cx).one_window {
+            Some("Alerts need Dopamisk running, so no popup opens.")
+        } else {
+            None
+        }
     }
 
     /// Don't open these by themselves again for the same intel.
@@ -612,6 +633,12 @@ impl Map {
     fn set_option(&mut self, set: fn(&mut MapSettings, bool), on: bool, cx: &mut Context<Self>) {
         set(&mut self.settings, on);
         self.shared.edit(cx, move |c| set(&mut c.map, on));
+        cx.notify();
+    }
+
+    fn set_popups_for(&mut self, which: PopupsFor, cx: &mut Context<Self>) {
+        self.settings.popups_for = which;
+        self.shared.edit(cx, move |c| c.map.popups_for = which);
         cx.notify();
     }
 
