@@ -10,16 +10,20 @@ use gpui_component::scroll::ScrollableElement as _;
 
 use super::{Content, Scan, Scanner, Status};
 use crate::panel::kit::{
-    column, fit_column, frame, icons, Button, ButtonRow, GroupHeader, InputEvent, InputState, Note,
-    Radios, Spinner, Table, TableCell, TableColumn, TableScroll, Tabs, Tip as _, Tone, Truncated,
+    column, fit_column, frame, icons, Badge, Button, ButtonRow, GroupHeader, InputEvent,
+    InputState, Note, Radios, Spinner, Table, TableCell, TableColumn, TableScroll, Tabs, Tip as _,
+    Tone, Truncated,
 };
 use crate::panel::screens::Shared;
-use crate::panel::theme::{color, size, text, tokens};
+use crate::panel::theme::{self, color, size, text, tokens};
 use crate::panel::tokens::Tokens;
 use crate::pilots;
+use crate::pilots::stats::Stats;
+use crate::pilots::tags::Mark;
 use crate::scanner::dscan::{distance, DScan, Filter, Line, Section};
 use crate::scanner::pilots::{Cell, Column, Roster, State};
 use crate::scanner::thousands;
+use std::collections::HashSet;
 
 /// The lines shown of a part of a d-scan that lists things one by one.
 const LINES: usize = 100;
@@ -196,7 +200,10 @@ impl ScannerView {
                 let cell = roster.row_cell(&roster.pilots[p], &columns, i, now);
                 SharedString::from(cell.text().to_string())
             });
-            let width = fit_column(column.title(), cells, window, cx);
+            let mut width = fit_column(column.title(), cells, window, cx);
+            if column == Column::Tags {
+                width = width.max(tags_column(roster, window, cx));
+            }
             let before = self.widths.iter().find(|(c, _)| *c == column);
             widths.push((column, before.map_or(width, |(_, w)| width.max(*w))));
         }
@@ -254,7 +261,10 @@ impl ScannerView {
             table_columns,
             roster.order.len(),
             &self.scroll,
-            move |row, col, _, cx| cell(draw.read(cx), row, &shown, col, now),
+            move |row, col, window, cx| {
+                let look = (&*window, &*cx);
+                cell(draw.read(cx), row, &shown, col, now, look)
+            },
         )
         .sorted(sorted)
         .on_sort(move |i, _, cx| {
@@ -649,16 +659,90 @@ fn roster(state: &Scanner) -> Option<&Roster> {
 }
 
 /// A cell of the pilots' table.
-fn cell(state: &Scanner, row: usize, columns: &[Column], i: usize, now: i64) -> TableCell {
+fn cell(
+    state: &Scanner,
+    row: usize,
+    columns: &[Column],
+    i: usize,
+    now: i64,
+    (window, cx): (&Window, &App),
+) -> TableCell {
     let said = roster(state).and_then(|roster| {
         let pilot = roster.pilots.get(*roster.order.get(row)?)?;
-        Some(roster.row_cell(pilot, columns, i, now))
+        let said = roster.row_cell(pilot, columns, i, now);
+        let tags = matches!(said, Cell::Text(_)) && columns[i] == Column::Tags;
+        Some((said, pilot.stats().filter(|_| tags)))
     });
     match said {
-        Some(Cell::Text(text)) => TableCell::Text(text.into()),
-        None | Some(Cell::Empty) => TableCell::Empty,
-        Some(other) => TableCell::Secondary(other.text().to_string().into()),
+        Some((_, Some(stats))) => badges(row, stats, window, cx),
+        Some((Cell::Text(text), _)) => TableCell::Text(text.into()),
+        None | Some((Cell::Empty, _)) => TableCell::Empty,
+        Some((other, _)) => TableCell::Secondary(other.text().to_string().into()),
     }
+}
+
+/// A pilot's tags, side by side: those there's room for, the greatest
+/// threat first, and how many more. What they mean is in a tooltip.
+fn badges(row: usize, stats: &Stats, window: &Window, cx: &App) -> TableCell {
+    let t = tokens(window, cx);
+    let marks = stats.marks();
+    let room = size::COLUMN_MAX - size::S8 * 2. - size::LINE;
+    let mut fits = marks.len();
+    while fits > 1 {
+        let more = match marks.len() - fits {
+            0 => Pixels::ZERO,
+            n => size::S4 + wide(format!("+{n}"), window, cx),
+        };
+        if badges_wide(&marks[..fits], window, cx) + more <= room {
+            break;
+        }
+        fits -= 1;
+    }
+    let more = marks.len() - fits;
+    let badges = marks.into_iter().take(fits);
+    let cell = div()
+        .id(("tags", row))
+        .flex()
+        .items_center()
+        .gap(size::S4)
+        .size_full()
+        .children(badges.map(|m| Badge::new(m, m.label())))
+        .when(more > 0, |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .text_color(color(t.text))
+                    .child(format!("+{more}")),
+            )
+        })
+        .tip(stats.explained().join("\n"));
+    TableCell::Element(cell.into_any_element())
+}
+
+fn wide(text: String, window: &Window, cx: &App) -> Pixels {
+    let mut style = window.text_style();
+    style.font_family = theme::font(cx);
+    let run = style.to_run(text.len());
+    let line = window
+        .text_system()
+        .shape_line(text.into(), text::DETAIL, &[run], None);
+    line.width
+}
+
+fn badges_wide(marks: &[Mark], window: &Window, cx: &App) -> Pixels {
+    let gaps = size::S4 * marks.len().saturating_sub(1) as f32;
+    marks.iter().fold(gaps, |sum, mark| {
+        sum + wide(mark.label(), window, cx) + (size::S4 + size::LINE) * 2.
+    })
+}
+
+/// How wide the tags' column is to be for the pilot with most of them.
+fn tags_column(roster: &Roster, window: &Window, cx: &App) -> Pixels {
+    let pilots = roster.order.iter().map(|&i| &roster.pilots[i]);
+    let tags: HashSet<Vec<Mark>> = pilots.filter_map(|p| Some(p.stats()?.marks())).collect();
+    let widest = tags.iter().map(|marks| badges_wide(marks, window, cx));
+    let widest = widest.fold(Pixels::ZERO, Pixels::max);
+    (widest.ceil() + size::LINE + size::S8 * 2.).min(size::COLUMN_MAX)
 }
 
 /// The totals one under the other: each kind's title, then its lines,

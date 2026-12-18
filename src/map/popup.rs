@@ -4,7 +4,8 @@
 use crate::eve_data::types::Types;
 use crate::intel::state::{Dated, Found};
 use crate::map::intel::NEW;
-use crate::pilots::stats::{Mark, Stats};
+use crate::pilots::stats::Stats;
+use crate::pilots::tags::Mark;
 
 /// What's said of a system, a row each.
 #[derive(Debug, Clone, PartialEq)]
@@ -189,10 +190,8 @@ pub fn worst<'a>(pilots: &[u64], stats: impl Fn(u64) -> Option<&'a Stats>) -> Op
     let first = |id: &u64| stats(*id)?.marks().first().copied();
     let marks: Vec<Mark> = pilots.iter().filter_map(first).collect();
     let worst = *marks.iter().max_by_key(|m| (m.tag.threat(), m.count))?;
-    // A lone rookie is no tag for a whole system.
-    let says = worst.tag.threat() > 0;
     let same = marks.iter().filter(|m| m.tag == worst.tag).count();
-    says.then_some((worst, same as u32))
+    worst.tag.is_news().then_some((worst, same as u32))
 }
 
 /// Rows for `count` of them, at most `most`: no row to say that there's
@@ -360,7 +359,7 @@ pub fn on_the_way(pointer: XY, at: XY, popup: Area, reach: f32) -> bool {
 mod tests {
     use super::*;
     use crate::eve_data::types;
-    use crate::pilots::stats::{Cynos, Tag};
+    use crate::pilots::tags::Tag;
     use std::collections::HashMap;
 
     const MOST: Most = Most {
@@ -394,10 +393,11 @@ mod tests {
     fn cyno(count: u32) -> Stats {
         Stats {
             danger: Some(5),
-            cynos: Cynos {
-                all: count,
-                ..Default::default()
-            },
+            tags: vec![Mark {
+                tag: Tag::Cyno,
+                count,
+                level: None,
+            }],
             ..Default::default()
         }
     }

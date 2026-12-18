@@ -17,12 +17,12 @@ use crate::config::MapSettings;
 use crate::eve_data::{self, universe::Universe};
 use crate::map::colors::{rounded_security, security_color};
 use crate::map::popup::{self, Popup, Row, What};
-use crate::panel::kit::{frame, icons, Tip as _};
+use crate::panel::kit::{frame, icons, Badge, Tip as _};
 use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::{Rgb, Tokens};
 use crate::pilots::groups::GroupId;
 use crate::pilots::pictures::Picture;
-use crate::pilots::stats::{Stats, Tag};
+use crate::pilots::stats::Stats;
 use crate::pilots::Page;
 use crate::scanner::thousands;
 
@@ -207,19 +207,14 @@ fn summary(head: &Head, popup: &Popup, look: &Look) -> Div {
         }))
 }
 
-/// The tag of a whole system: the worst of its pilots'.
-pub fn worst(pilots: &[u64], look: &Look) -> Option<Div> {
+/// The tag of a whole system: the worst of its pilots', with how many
+/// have it, which a pilot's own never says.
+pub fn worst(pilots: &[u64], look: &Look) -> Option<Badge> {
     let (mark, how_many) = popup::worst(pilots, |id| look.known.stats(id))?;
-    let label = match how_many {
-        1 => short(mark.tag).to_string(),
-        n => format!("{n} × {}", short(mark.tag)),
-    };
-    let t = look.t;
-    // The one that's filled, when it's grave.
-    let chip = chip(label, mark.tag, t).when(is_grave(mark.tag), |d| {
-        d.bg(color(t.negative)).text_color(color(t.map_background))
-    });
-    Some(chip)
+    Some(Badge::new(
+        mark,
+        format!("{how_many} × {}", mark.tag.short()),
+    ))
 }
 
 /// The rows, and the one that has the keyboard's focus.
@@ -463,7 +458,7 @@ fn pilot(id: u64, name: &str, look: &Look) -> Vec<AnyElement> {
         let marks = look.known.stats(id).map(Stats::marks).unwrap_or_default();
         parts.extend(
             (marks.into_iter().take(TAGS))
-                .map(|mark| chip(short(mark.tag), mark.tag, t).into_any_element()),
+                .map(|mark| Badge::new(mark, mark.tag.short()).into_any_element()),
         );
         parts.push(danger(look.known.record(id), t).into_any_element());
     }
@@ -502,46 +497,13 @@ fn flag_of(pilot: u64, look: &Look, window: &mut Window, cx: &mut App) -> (AnyEl
     (link.into_any_element(), focused)
 }
 
-/// As players say it: names need the room.
-fn short(tag: Tag) -> &'static str {
-    match tag {
-        Tag::BlackOps => "Blops",
-        Tag::Capital => "Cap",
-        tag => tag.name(),
-    }
-}
-
-/// Who can bring a fleet, or is one.
-fn is_grave(tag: Tag) -> bool {
-    tag.threat() >= Tag::Capital.threat()
-}
-
-/// A pilot's tag: an outline, red when it's grave.
-fn chip(said: impl Into<SharedString>, tag: Tag, t: &Tokens) -> Div {
-    let (edge, ink) = match is_grave(tag) {
-        true => (t.negative, t.text_strong),
-        false => (t.text_secondary, t.text),
-    };
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .h(size::POPUP_TAG)
-        .px(size::S4)
-        .border_1()
-        .border_color(color(edge))
-        .whitespace_nowrap()
-        .text_color(color(ink))
-        .child(said.into())
-}
-
 /// How dangerous, in percent: red from where zKillboard says so. Never
 /// green beside a grave tag, as if that one were harmless; "?" when it
 /// isn't known.
 fn danger(record: Record, t: &Tokens) -> Div {
     let (ratio, grave) = match record {
         Record::Known(stats) => {
-            let grave = stats.marks().first().is_some_and(|m| is_grave(m.tag));
+            let grave = stats.marks().first().is_some_and(|m| m.tag.is_grave());
             (stats.danger, grave)
         }
         _ => (None, false),
@@ -626,31 +588,5 @@ fn record(stats: &Stats) -> Vec<String> {
         Some(n) => format!("Snuggly, {n}% dangerous: {fought}"),
         None => "No fights on zKillboard".into(),
     };
-    let marks = stats.marks().into_iter().map(|mark| {
-        let name = mark.tag.name();
-        let times = |n: u32| match n {
-            1 => "once".to_string(),
-            n => format!("{n} times"),
-        };
-        match mark.tag {
-            Tag::Cyno => {
-                let c = stats.cynos;
-                let kinds = [(c.covert, "covert"), (c.industrial, "industrial")];
-                let kinds: Vec<String> = (kinds.iter().filter(|(n, _)| *n > 0))
-                    .map(|(n, kind)| format!("{n} {kind}"))
-                    .collect();
-                let lost = fights(c.all, "ship", "ships");
-                match kinds.is_empty() {
-                    true => format!("{name}: on {lost} lost in a year"),
-                    false => format!("{name}: on {lost} lost in a year, {}", kinds.join(", ")),
-                }
-            }
-            Tag::Bait => format!("{name}: {} in a year", times(mark.count)),
-            Tag::Ganker => format!("{name}: {} in a year, in high security", times(mark.count)),
-            Tag::FleetCommander => format!("{name}: flies what fleet commanders fly"),
-            Tag::Rookie => format!("{name}: new, and loses more than they kill"),
-            _ => format!("{name}: {} in 90 days", times(mark.count)),
-        }
-    });
-    std::iter::once(first).chain(marks).collect()
+    std::iter::once(first).chain(stats.explained()).collect()
 }

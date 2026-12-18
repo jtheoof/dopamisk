@@ -146,6 +146,8 @@ asks EVE's public API and zKillboard about the pilots copied.
 - [x] keep: pilots with age, corporation, alliance, security status
 - [x] keep: zKillboard's danger, gang, solo, kills and losses, ships flown
 - [x] keep: likely cynos and fleet commanders
+- [ ] change: tags by zKillboard's own rules, in its colours, instead of
+  Rift's
 - [x] keep: totals by alliance and corporation
 - [x] keep: d-scan by ship class and ship, structures, and the rest
 - [x] keep: several scans in tabs; sort; choose and order the columns
