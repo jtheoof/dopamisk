@@ -77,6 +77,10 @@ jobs:
       - name: Run clippy with the gpui config panel
         run: cargo clippy --locked --all-targets --features panel-gpui -- -D warnings
 
+      # Its screens' tests only build with the feature.
+      - name: Run the gpui config panel's tests
+        run: "cargo test --locked --features panel-gpui --bin dopamisk panel::"
+
   integration-linux:
     name: Integration tests (Linux X11)
     runs-on: ubuntu-latest
