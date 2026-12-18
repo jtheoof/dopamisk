@@ -21,6 +21,9 @@ use super::frame::{self, Cut};
 use super::icons;
 use crate::panel::theme::{color, kit_size, size, text, tokens};
 
+/// The group of a dropdown's frame, for its placeholder.
+const GROUP: &str = "dropdown";
+
 #[derive(IntoElement)]
 pub struct Dropdown<T: SelectItem + 'static> {
     state: Entity<SelectState<Vec<T>>>,
@@ -78,6 +81,7 @@ where
         let frame = div()
             // The hover fill needs an id (see `frame::backdrop`).
             .id(("dropdown", self.state.entity_id()))
+            .group(GROUP)
             .relative()
             .flex()
             .items_center()
@@ -121,17 +125,41 @@ where
                         .child(Icon::new(icons::caret_down()).size(size::ICON_SMALL)),
                 );
         }
+        // The placeholder drawn by us, for its colour: `text-secondary` is
+        // too faint on `hover` and `pressed`. GPUI Kit gets a blank one,
+        // and a screen reader ours with the name.
+        let empty = self.state.read(cx).selected_value().is_none();
+        let placeholder = self.placeholder.filter(|_| empty);
+        let name = match (self.accessibility_label, &placeholder) {
+            (Some(label), Some(p)) => Some(format!("{label}: {p}").into()),
+            (label, p) => label.or(p.clone()),
+        };
         frame
             .cursor_pointer()
             .hover(|s| s)
             .text_color(color(t.text))
+            .when_some(placeholder.clone(), |d, p| {
+                d.child(
+                    div()
+                        // For the hover colour, as the frame's fill.
+                        .id("placeholder")
+                        .absolute()
+                        .left_0()
+                        .right(size::CONTROL)
+                        .px(size::S8)
+                        .truncate()
+                        .text_color(color(t.text_secondary))
+                        .group_hover(GROUP, |s| s.text_color(color(t.text)))
+                        .child(p),
+                )
+            })
             .child(
                 Select::new(&self.state)
                     .appearance(false)
                     .with_size(kit_size())
                     .icon(icons::caret_down())
-                    .when_some(self.placeholder, |s, p| s.placeholder(p))
-                    .when_some(self.accessibility_label, |s, l| s.accessibility_label(l))
+                    .when(placeholder.is_some(), |s| s.placeholder(" "))
+                    .when_some(name, |s, l: SharedString| s.accessibility_label(l))
                     .w_full()
                     .h_full(),
             )
