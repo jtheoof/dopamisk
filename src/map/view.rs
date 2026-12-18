@@ -13,9 +13,9 @@
 //! top bar moves the window and has a close button.
 
 use super::colors::{BACKGROUND, BAR, BORDER, DIM, HERE, OUTLINE, PLATE, TEXT};
-use super::pilots::Positions;
 use super::region::{region_color, security_color, Camera, RegionMap};
 use crate::eve_data::universe::{Space, Universe};
+use crate::intel::positions::Positions;
 use gpui::{
     canvas, div, fill, point, prelude::*, px, rgb, rgba, size, App, Bounds, Context, FocusHandle,
     Font, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,

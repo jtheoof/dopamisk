@@ -1,0 +1,99 @@
+//! Intel for the screens: what the follower (`crate::intel::follow`)
+//! says, kept on the UI thread for as long as the app runs. Screens
+//! observe the entity; each change notifies once.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+
+use futures::StreamExt as _;
+use gpui::{prelude::*, App, Context, Entity};
+
+use super::store::Store;
+use crate::config::Config;
+use crate::eve_data;
+use crate::intel::follow::{self, Heard, Settings, Update};
+use crate::intel::state::Known;
+
+/// How many messages are kept.
+const HEARD: usize = 1000;
+
+#[derive(Default)]
+pub struct Intel {
+    /// The intel channels' messages, the oldest first.
+    pub heard: Rc<Vec<Rc<Heard>>>,
+    /// What's known of each system now.
+    pub known: Rc<Known>,
+    /// Where each character is.
+    pub positions: Rc<Vec<(String, usize)>>,
+    /// Jumps from the nearest character to each system it can reach.
+    pub jumps: Rc<HashMap<usize, u32>>,
+    /// The channels there are logs of, to choose from.
+    pub channels: Rc<Vec<String>>,
+    settings: Arc<Mutex<Settings>>,
+    _subs: Vec<gpui::Subscription>,
+}
+
+impl Intel {
+    /// Start following the channels set in the config.
+    pub fn start(store: &Entity<Store>, cx: &mut App) -> Entity<Intel> {
+        cx.new(|cx| {
+            let settings = Arc::new(Mutex::new(wanted(store.read(cx).config())));
+            let mut updates = follow::start(Arc::clone(&settings));
+            cx.spawn(async move |this, cx| {
+                while let Some(update) = updates.next().await {
+                    let taken = this.update(cx, |intel: &mut Intel, cx| intel.take(update, cx));
+                    if taken.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            let follow_config = cx.observe(store, |intel: &mut Intel, store, cx| {
+                let wanted = wanted(store.read(cx).config());
+                if let Ok(mut settings) = intel.settings.lock() {
+                    if *settings != wanted {
+                        *settings = wanted;
+                    }
+                }
+            });
+            Intel {
+                settings,
+                _subs: vec![follow_config],
+                ..Default::default()
+            }
+        })
+    }
+
+    fn take(&mut self, update: Update, cx: &mut Context<Self>) {
+        if update.restart {
+            self.heard = Rc::default();
+            self.known = Rc::default();
+        }
+        if !update.heard.is_empty() {
+            let heard = Rc::make_mut(&mut self.heard);
+            heard.extend(update.heard.into_iter().map(Rc::new));
+            let old = heard.len().saturating_sub(HEARD);
+            heard.drain(..old);
+        }
+        if let Some(known) = update.known {
+            self.known = Rc::new(known);
+        }
+        if let Some(positions) = update.positions {
+            let from = positions.iter().map(|&(_, system)| system);
+            self.jumps = Rc::new(eve_data::universe().jumps(from, u32::MAX));
+            self.positions = Rc::new(positions);
+        }
+        if let Some(channels) = update.channels {
+            self.channels = Rc::new(channels);
+        }
+        cx.notify();
+    }
+}
+
+fn wanted(config: &Config) -> Settings {
+    Settings {
+        intel: config.intel.clone(),
+        eve_settings_dir: config.eve_settings_dir.clone(),
+    }
+}

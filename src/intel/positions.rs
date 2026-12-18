@@ -1,6 +1,5 @@
-//! Where my characters are, for the map: the same Local chat logs the
-//! threat alerts read (`local_scan::systems`), polled by the map process
-//! itself, so it needs neither ESI nor the daemon.
+//! Where my characters are, from the same Local chat logs the threat
+//! alerts read (`local_scan::systems`): needs neither ESI nor the daemon.
 
 use crate::clock::LocalTime;
 use crate::eve_settings::layout::Layout;
@@ -23,7 +22,9 @@ struct Shared {
     positions: Positions,
 }
 
-/// The latest positions, updated by a background thread.
+/// The latest positions, updated by a background thread, for the map's
+/// own process.
+#[cfg_attr(not(feature = "map"), allow(dead_code))]
 #[derive(Clone, Default)]
 pub struct Pilots {
     shared: Arc<Mutex<Shared>>,
@@ -70,8 +71,7 @@ impl Pilots {
     }
 
     fn update(&self, tracker: &mut SystemTracker) {
-        tracker.poll();
-        let positions = tracker.sessions_since(&last_downtime(now()));
+        let positions = current(tracker);
         let mut shared = self.shared.lock().unwrap();
         if shared.positions != positions {
             shared.positions = positions;
@@ -87,7 +87,15 @@ impl Pilots {
     }
 }
 
-fn now() -> i64 {
+/// Read what the logs gained, and tell where the characters logged in
+/// since the last downtime are.
+pub fn current(tracker: &mut SystemTracker) -> Positions {
+    tracker.poll();
+    tracker.sessions_since(&last_downtime(now()))
+}
+
+/// Unix time.
+pub fn now() -> i64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)

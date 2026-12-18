@@ -4,7 +4,11 @@
 //! - `chat_log` follows the chat channels' logs, all characters together.
 //! - `read` tells what each word of a message is.
 //! - `state` keeps what's known of each system.
+//! - `positions` tells where my characters are.
+//! - `follow` does it all on a thread, for `panel::intel`.
 
 pub mod chat_log;
+pub mod follow;
+pub mod positions;
 pub mod read;
 pub mod state;

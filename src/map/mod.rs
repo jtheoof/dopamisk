@@ -3,12 +3,12 @@
 //! opened and closed without the panel.
 
 pub mod colors;
-mod pilots;
 pub mod region;
 mod view;
 
 use crate::config::Config;
 use crate::eve_data::universe::Space;
+use crate::intel::positions::Pilots;
 use crate::ui_font;
 use anyhow::{anyhow, Result};
 use gpui::{prelude::*, px, size, App, Bounds, TitlebarOptions, WindowBounds, WindowOptions};
@@ -31,7 +31,7 @@ pub fn run(config: &Config, region: Option<&str>) -> Result<()> {
             .find(|r| r.space() == Space::Known && r.name.eq_ignore_ascii_case(name))
             .map(|r| r.id)
     };
-    let pilots = pilots::Pilots::start(config.eve_settings_dir.clone());
+    let pilots = Pilots::start(config.eve_settings_dir.clone());
     let main = config.main_character.clone();
     let follow = region.is_none();
     let region = match region {

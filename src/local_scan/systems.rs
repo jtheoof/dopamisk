@@ -57,7 +57,6 @@ fn local_log_id(file_name: &str) -> Option<u64> {
 
 /// When the session of a `Local_<date>_<time>_<characterID>.txt` began,
 /// as `YYYYmmdd_HHMMSS` in EVE time (UTC), which sorts by time.
-#[cfg_attr(not(feature = "map"), allow(dead_code))]
 fn session_start(file_name: &str) -> Option<&str> {
     let stamp = file_name.strip_prefix("Local_")?.get(..15)?;
     let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
@@ -184,7 +183,6 @@ impl SystemTracker {
     /// Each character whose newest session began at or after `since`
     /// (`YYYYmmdd_HHMMSS`, EVE time), with its system. Sessions from
     /// before the last downtime belong to clients that have since closed.
-    #[cfg_attr(not(feature = "map"), allow(dead_code))]
     pub fn sessions_since(&self, since: &str) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = self
             .tails

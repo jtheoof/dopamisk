@@ -12,6 +12,7 @@
 //!   literals: a test in `literals` fails on one anywhere else.
 //! - `kit`: the widgets. `store`: config.toml and eve_accounts.toml.
 //! - `screens`: one file per screen.
+//! - `intel`: what the intel channels say, followed in the background.
 //! - `windows`: features in windows of their own, opened from the
 //!   sidebar. They're screens as well, listed in `screens::windows`: a
 //!   view fills its window, and scrolls what needs it itself.
@@ -69,6 +70,7 @@
 mod app;
 mod chrome;
 mod eve_theme;
+mod intel;
 mod kit;
 #[cfg(test)]
 mod literals;

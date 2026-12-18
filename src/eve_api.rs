@@ -370,6 +370,10 @@ impl Api {
             Ok(answer) => answer,
             Err(e) => {
                 eprintln!("Couldn't ask EVE's servers: {e}");
+                if e.is_connect() {
+                    // Offline: don't make everyone wait to hear the same.
+                    *self.quiet_until.lock().unwrap() = Some(Instant::now() + TIMEOUT);
+                }
                 return None;
             }
         };
