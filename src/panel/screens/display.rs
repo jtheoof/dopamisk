@@ -1,38 +1,868 @@
-//! The Display screen. Previews (size, opacity, frame rate, monitor), the client list, and keeping Dopamisk in the tray. To port from the iced panel
-//! (`crate::config_panel`), following the screen pattern (see
-//! docs/gpui-panel.md).
+//! The Display screen: how Dopamisk shows the running clients (preview
+//! windows or the client list, on which monitor), the previews' options
+//! and size, opacity and frame rate, and keeping Dopamisk in the tray.
+//! Ported from the iced panel's Display tab (`crate::config_panel`).
+//!
+//! Each change goes to the running previews at once, through the shared
+//! `LiveSettings`, and to config.toml through the store, as the iced
+//! panel does. [`Display`] (the state) holds what the preview manager
+//! publishes (the monitors, the most frames per second) and looks for
+//! changes to it while the screen is seen. [`DisplayView`] holds the
+//! sliders, their number inputs and the monitor dropdown.
 
-use gpui::{Context, Entity, IntoElement, Render, Window};
+use std::ops::RangeInclusive;
+use std::time::Duration;
+
+use gpui::{
+    div, prelude::*, AnyElement, App, Context, Entity, Focusable, IntoElement, Render,
+    SharedString, Subscription, Window,
+};
 use gpui_kit_assets::IconName;
 
-use super::{coming_soon, Screen, Shared};
-use crate::panel::kit::icons;
+use super::{Screen, Shared};
+use crate::config::{Config, DisplayMode, OutputChoice, MIN_PREVIEW_FPS};
+use crate::panel::kit::{
+    icons, row, set_text, Button, ButtonRow, Checkbox, Choices, Dropdown, FormRow, HelpIcon,
+    InputEvent, InputState, Note, Radios, Section, SelectItem, Slider, SliderEvent, SliderState,
+    StepAction, TextInput, Tone,
+};
+use crate::panel::theme::{color, size, text, tokens};
 
-pub struct Display;
+/// How often the screen looks at what the preview manager publishes,
+/// while it's seen: the monitors and the frame rate's maximum come once
+/// the previews are up.
+const POLL: Duration = Duration::from_secs(1);
+
+/// The display modes, in the order of their radio buttons.
+const MODES: [DisplayMode; 2] = [DisplayMode::Previews, DisplayMode::List];
+
+/// What the preview manager publishes in the live settings for the
+/// panel: empty or `None` where it doesn't apply (the panel then hides
+/// the monitor dropdown or the Rate row).
+#[derive(Clone, Default, PartialEq)]
+struct Published {
+    outputs: Vec<OutputChoice>,
+    fps_max: Option<u32>,
+    fps_override: Option<u32>,
+}
+
+pub struct Display {
+    shared: Shared,
+    /// Width over height, kept while "Constrain aspect ratio" is on: the
+    /// Size slider sets the width and the height follows.
+    aspect: f64,
+    published: Published,
+    visible: bool,
+    polling: bool,
+    /// Why the last Restack EVE Windows failed, if it did.
+    restack_error: Option<String>,
+}
+
+impl Display {
+    fn set_mode(&mut self, mode: DisplayMode, cx: &mut Context<Self>) {
+        self.shared.live(|l| l.display_mode = mode);
+        self.shared.edit(cx, move |c| c.display_mode = mode);
+    }
+
+    fn set_output(&mut self, output: Option<String>, cx: &mut Context<Self>) {
+        let live = output.clone();
+        self.shared.live(|l| l.preview_output = live);
+        self.shared
+            .edit(cx, move |c| c.preview_output = output.clone());
+    }
+
+    fn set_locked(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.shared.live(|l| l.positions_locked = on);
+        self.shared.edit(cx, move |c| c.positions_locked = on);
+    }
+
+    /// Ask the daemon to stack the EVE windows, off the UI thread, and
+    /// say why if it couldn't.
+    fn restack(&mut self, cx: &mut Context<Self>) {
+        let task = cx.background_spawn(async {
+            crate::daemon::send_command("stack").map_err(|e| e.to_string())
+        });
+        cx.spawn(async move |this, cx| {
+            let error = task.await.err();
+            let _ = this.update(cx, |s, cx| {
+                s.restack_error = error;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn set_show_previews(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.shared.live(|l| l.show_previews = on);
+        crate::tray::refresh();
+        self.shared.edit(cx, move |c| c.show_previews = on);
+    }
+
+    fn set_hide_active(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.shared.live(|l| l.hide_active_preview = on);
+        self.shared.edit(cx, move |c| c.hide_active_preview = on);
+    }
+
+    fn set_hide_unfocused(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.shared
+            .live(|l| l.hide_previews_unless_eve_focused = on);
+        self.shared
+            .edit(cx, move |c| c.hide_previews_unless_eve_focused = on);
+    }
+
+    fn set_constrain(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on {
+            // Lock onto the shape the previews have now.
+            let c = self.shared.config(cx);
+            self.aspect = aspect_ratio_of(c.preview_width, c.preview_height);
+        }
+        self.shared.edit(cx, move |c| c.constrain_aspect = on);
+    }
+
+    fn set_close_to_tray(&mut self, on: bool, cx: &mut Context<Self>) {
+        // The panel shows or removes the tray icon when the config changes.
+        self.shared.edit(cx, move |c| c.close_to_tray = on);
+    }
+
+    fn set_start_in_tray(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.shared.edit(cx, move |c| c.start_in_tray = on);
+    }
+
+    /// The values `field` can take now.
+    fn range(&self, field: Field, cx: &App) -> RangeInclusive<u32> {
+        let fps_max = self
+            .published
+            .fps_max
+            .unwrap_or(self.shared.config(cx).preview_fps);
+        field.range(fps_max)
+    }
+
+    /// Set `field` to `value` (clamped to its range), on the previews now
+    /// and in the config. With the aspect ratio constrained, the width is
+    /// the Size slider: the height follows.
+    fn set_field(&mut self, field: Field, value: u32, cx: &mut Context<Self>) {
+        let range = self.range(field, cx);
+        let v = value.clamp(*range.start(), *range.end());
+        match field {
+            Field::Width if self.shared.config(cx).constrain_aspect => {
+                let (w, h) = constrain_dimensions(v, self.aspect);
+                self.shared.live(|l| {
+                    l.preview_width = w;
+                    l.preview_height = h;
+                });
+                self.shared.edit(cx, move |c| {
+                    c.preview_width = w;
+                    c.preview_height = h;
+                });
+            }
+            Field::Width => {
+                self.shared.live(|l| l.preview_width = v);
+                self.shared.edit(cx, move |c| c.preview_width = v);
+            }
+            Field::Height => {
+                self.shared.live(|l| l.preview_height = v);
+                self.shared.edit(cx, move |c| c.preview_height = v);
+            }
+            Field::Opacity => {
+                self.shared.live(|l| l.preview_opacity = v);
+                self.shared.edit(cx, move |c| c.preview_opacity = v);
+            }
+            Field::Fps => {
+                self.shared.live(|l| l.preview_fps = v);
+                self.shared.edit(cx, move |c| c.preview_fps = v);
+            }
+        }
+    }
+
+    /// One step up or down, from a number input's spinner or arrow keys.
+    fn step(&mut self, field: Field, action: StepAction, cx: &mut Context<Self>) {
+        let current = field.value(self.shared.config(cx));
+        let next = match action {
+            StepAction::Increment => current.saturating_add(1),
+            StepAction::Decrement => current.saturating_sub(1),
+        };
+        self.set_field(field, next, cx);
+    }
+
+    /// Take in what the preview manager publishes, if it changed.
+    fn read_published(&mut self, cx: &mut Context<Self>) {
+        let Ok(now) = self.shared.live.lock().map(|l| Published {
+            outputs: l.outputs.clone(),
+            fps_max: l.preview_fps_max,
+            fps_override: l.preview_fps_override,
+        }) else {
+            return;
+        };
+        if now != self.published {
+            self.published = now;
+            cx.notify();
+        }
+    }
+
+    /// Look at the live settings every second while the screen is seen.
+    fn poll(&mut self, cx: &mut Context<Self>) {
+        if self.polling || !self.visible {
+            return;
+        }
+        self.polling = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(POLL).await;
+            let go_on = this.update(cx, |s, cx| {
+                if !s.visible {
+                    s.polling = false;
+                    return false;
+                }
+                s.read_published(cx);
+                true
+            });
+            if !matches!(go_on, Ok(true)) {
+                break;
+            }
+        })
+        .detach();
+    }
+}
 
 impl Screen for Display {
     const TITLE: &'static str = "Display";
     const ICON: IconName = icons::DISPLAY;
     type View = DisplayView;
 
-    fn new(_shared: &Shared, _cx: &mut Context<Self>) -> Self {
-        Display
+    fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
+        let c = shared.config(cx);
+        let mut display = Display {
+            shared: shared.clone(),
+            aspect: aspect_ratio_of(c.preview_width, c.preview_height),
+            published: Published::default(),
+            visible: false,
+            polling: false,
+            restack_error: None,
+        };
+        display.read_published(cx);
+        display
     }
 
     fn view(
-        _state: Entity<Self>,
-        _shared: &Shared,
-        _window: &mut Window,
-        _cx: &mut Context<DisplayView>,
+        state: Entity<Self>,
+        shared: &Shared,
+        window: &mut Window,
+        cx: &mut Context<DisplayView>,
     ) -> DisplayView {
-        DisplayView
+        DisplayView::new(state, shared, window, cx)
+    }
+
+    fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.visible = visible;
+        if visible {
+            self.read_published(cx);
+            self.poll(cx);
+        }
     }
 }
 
-pub struct DisplayView;
+/// What follows a field's unit.
+#[derive(Clone, Copy)]
+enum Help {
+    /// A `?` with this explanation.
+    Text(&'static str),
+    /// The room of one, so the inputs line up with a row that has it.
+    Room,
+}
+
+/// A value with a slider and a number input.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Field {
+    /// The Size slider too, while the aspect ratio is constrained.
+    Width,
+    Height,
+    Opacity,
+    /// Only where the preview manager publishes a maximum.
+    Fps,
+}
+
+const FIELDS: [Field; 4] = [Field::Width, Field::Height, Field::Opacity, Field::Fps];
+
+impl Field {
+    /// `fps_max` is the most the frame rate can be: the fastest
+    /// monitor's refresh rate, or the setting while that isn't known.
+    fn range(self, fps_max: u32) -> RangeInclusive<u32> {
+        match self {
+            Field::Width => 120..=800,
+            Field::Height => 80..=600,
+            Field::Opacity => 10..=100,
+            Field::Fps => MIN_PREVIEW_FPS..=fps_max.max(MIN_PREVIEW_FPS),
+        }
+    }
+
+    fn value(self, c: &Config) -> u32 {
+        match self {
+            Field::Width => c.preview_width,
+            Field::Height => c.preview_height,
+            Field::Opacity => c.preview_opacity,
+            Field::Fps => c.preview_fps,
+        }
+    }
+
+    fn unit(self) -> &'static str {
+        match self {
+            Field::Width | Field::Height => "px",
+            Field::Opacity => "%",
+            Field::Fps => "fps",
+        }
+    }
+}
+
+/// A number typed in a field: digits only, surrounding spaces aside.
+fn parse_number(text: &str) -> Option<u32> {
+    let t = text.trim();
+    if t.is_empty() || !t.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    t.parse().ok()
+}
+
+/// Width over height, the default preview's shape for a zero side
+/// (only a hand-edited config has one), never NaN or infinite.
+fn aspect_ratio_of(width: u32, height: u32) -> f64 {
+    if width == 0 || height == 0 {
+        return 320.0 / 180.0;
+    }
+    width as f64 / height as f64
+}
+
+/// The width and height for `target_width` at `ratio`, both within
+/// their ranges. When the height would fall outside its range, it sets
+/// the size and the width follows, so the shape holds at the ends.
+fn constrain_dimensions(target_width: u32, ratio: f64) -> (u32, u32) {
+    let (w_range, h_range) = (Field::Width.range(0), Field::Height.range(0));
+    let (w_min, w_max) = (*w_range.start(), *w_range.end());
+    let (h_min, h_max) = (*h_range.start(), *h_range.end());
+    let width = target_width.clamp(w_min, w_max);
+    let height = (width as f64 / ratio).round() as u32;
+    let from_height = |h: u32| (((h as f64) * ratio).round() as u32).clamp(w_min, w_max);
+    if height < h_min {
+        (from_height(h_min), h_min)
+    } else if height > h_max {
+        (from_height(h_max), h_max)
+    } else {
+        (width, height)
+    }
+}
+
+/// A choice in the Preview Monitor dropdown: Auto (`None`) or a monitor
+/// by its connector name.
+#[derive(Clone, PartialEq)]
+struct Monitor {
+    name: Option<String>,
+    label: String,
+}
+
+impl SelectItem for Monitor {
+    type Value = Option<String>;
+
+    fn title(&self) -> SharedString {
+        self.label.clone().into()
+    }
+
+    fn value(&self) -> &Option<String> {
+        &self.name
+    }
+}
+
+/// Auto, the monitors published, and the one in the config if it isn't
+/// connected now: kept as a choice so the setting isn't changed behind
+/// the user's back.
+fn monitors(outputs: &[OutputChoice], configured: Option<&str>) -> Vec<Monitor> {
+    let mut list = vec![Monitor {
+        name: None,
+        label: "Auto (EVE Client's Monitor)".into(),
+    }];
+    list.extend(outputs.iter().map(|o| Monitor {
+        name: Some(o.name.clone()),
+        label: o.label.clone(),
+    }));
+    if let Some(name) = configured {
+        if !outputs.iter().any(|o| o.name == name) {
+            list.push(Monitor {
+                name: Some(name.to_string()),
+                label: format!("{name} (Not Connected)"),
+            });
+        }
+    }
+    list
+}
+
+/// A field's slider and number input.
+struct FieldWidgets {
+    field: Field,
+    slider: Entity<SliderState>,
+    input: Entity<InputState>,
+}
+
+pub struct DisplayView {
+    state: Entity<Display>,
+    shared: Shared,
+    monitor: Choices<Monitor>,
+    fields: Vec<FieldWidgets>,
+    _subs: Vec<Subscription>,
+}
+
+impl DisplayView {
+    fn new(
+        state: Entity<Display>,
+        shared: &Shared,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (monitor, pick) = Choices::new(window, cx, |this: &mut Self, name, _, cx| {
+            this.state.update(cx, |s, cx| s.set_output(name, cx))
+        });
+        let mut subs = vec![
+            pick,
+            // Config → widgets: this screen's edits, another screen's,
+            // the daemon's, a hand edit of config.toml.
+            cx.observe_in(&shared.store, window, |this, _, window, cx| {
+                this.show(window, cx)
+            }),
+            // The monitors and the frame rate's maximum, once published.
+            cx.observe_in(&state, window, |this, _, window, cx| this.show(window, cx)),
+            // The tray icon's error.
+            cx.observe(&shared.status, |_, _, cx| cx.notify()),
+        ];
+        let mut fields = Vec::new();
+        for field in FIELDS {
+            let range = state.read(cx).range(field, cx);
+            let value = field.value(shared.config(cx));
+            let slider = cx.new(|_| {
+                SliderState::new()
+                    .min(*range.start() as f32)
+                    .max(*range.end() as f32)
+                    .step(1.)
+                    .default_value(value as f32)
+            });
+            let input = cx.new(|cx| InputState::new(window, cx));
+            // Widgets → state: a drag goes to the previews as it moves.
+            subs.push(
+                cx.subscribe_in(&slider, window, move |this, _, ev: &SliderEvent, _, cx| {
+                    if let SliderEvent::Change(v) = ev {
+                        let v = v.end().round().max(0.) as u32;
+                        this.state.update(cx, |s, cx| s.set_field(field, v, cx));
+                    }
+                }),
+            );
+            subs.push(cx.subscribe_in(
+                &input,
+                window,
+                move |this, input, ev: &InputEvent, window, cx| {
+                    if let InputEvent::Blur | InputEvent::PressEnter { .. } = ev {
+                        if let Some(v) = parse_number(&input.read(cx).value()) {
+                            this.state.update(cx, |s, cx| s.set_field(field, v, cx));
+                        }
+                        // The value kept (clamped), or the old one.
+                        this.show_number(field, input, window, cx);
+                    }
+                },
+            ));
+            fields.push(FieldWidgets {
+                field,
+                slider,
+                input,
+            });
+        }
+        let mut view = DisplayView {
+            state,
+            shared: shared.clone(),
+            monitor,
+            fields,
+            _subs: subs,
+        };
+        view.show(window, cx);
+        view
+    }
+
+    fn show_number(
+        &self,
+        field: Field,
+        input: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let v = field.value(self.shared.config(cx)).to_string();
+        set_text(input, &v, window, cx);
+    }
+
+    /// Bring the widgets in line with the config and with what the
+    /// preview manager published, touching each only where it differs.
+    fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.state.clone();
+        let config = self.shared.config(cx).clone();
+        for f in &self.fields {
+            let range = state.read(cx).range(f.field, cx);
+            let (lo, hi) = (*range.start() as f32, *range.end() as f32);
+            let value = f.field.value(&config);
+            f.slider.update(cx, |s, cx| {
+                if s.min_value() != lo {
+                    s.set_min(lo, window, cx);
+                }
+                if s.max_value() != hi {
+                    s.set_max(hi, window, cx);
+                }
+                if s.value().end().round() as u32 != value {
+                    s.set_value(value as f32, window, cx);
+                }
+            });
+            // Not while it's being typed in: it's read on Enter or blur.
+            if !f.input.read(cx).focus_handle(cx).is_focused(window) {
+                self.show_number(f.field, &f.input, window, cx);
+            }
+        }
+        let outputs = state.read(cx).published.outputs.clone();
+        let configured = config.preview_output.clone();
+        self.monitor.set(
+            monitors(&outputs, configured.as_deref()),
+            Some(&configured),
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn widgets(&self, field: Field) -> &FieldWidgets {
+        self.fields
+            .iter()
+            .find(|f| f.field == field)
+            .expect("a widget for every field")
+    }
+}
+
+/// Drawing: reads the state and the config, builds kit widgets. Nothing
+/// here changes state; widgets call `Display`'s methods.
+impl DisplayView {
+    /// A checkbox calling `set` on the state with its new value.
+    fn checkbox(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        on: bool,
+        set: fn(&mut Display, bool, &mut Context<Display>),
+    ) -> Checkbox {
+        let state = self.state.clone();
+        Checkbox::new(id)
+            .label(label)
+            .checked(on)
+            .on_change(move |v, _, cx| state.update(cx, |s, cx| set(s, v, cx)))
+    }
+
+    /// A checkbox with a `?` after it.
+    fn with_help(checkbox: Checkbox, id: &'static str, help: &'static str) -> AnyElement {
+        row()
+            .child(checkbox)
+            .child(HelpIcon::new(id, help))
+            .into_any_element()
+    }
+
+    /// A form row with a field's slider, its number input and its unit.
+    fn field_row(
+        &self,
+        label: &'static str,
+        field: Field,
+        help: Option<Help>,
+        window: &Window,
+        cx: &App,
+    ) -> FormRow {
+        let t = tokens(window, cx);
+        let w = self.widgets(field);
+        let state = self.state.clone();
+        let input = w.input.clone();
+        let number = TextInput::new(&w.input).number(move |action, window, cx| {
+            state.update(cx, |s, cx| s.step(field, action, cx));
+            let v = field.value(state.read(cx).shared.config(cx)).to_string();
+            set_text(&input, &v, window, cx);
+        });
+        FormRow::new(label)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(size::NUMBER_FIELD)
+                    .flex()
+                    .child(Slider::new(&w.slider, label)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(size::S8)
+                    .child(div().w(size::NUMBER_FIELD).child(number))
+                    // A column of its own, so the inputs line up.
+                    .child(
+                        div()
+                            .w(size::S24)
+                            .text_size(text::BODY)
+                            .text_color(color(t.text_secondary))
+                            .child(field.unit()),
+                    )
+                    // A `?`, or its room when another row has one, so the
+                    // inputs line up.
+                    .map(|d| match help {
+                        Some(Help::Text(h)) => {
+                            d.child(HelpIcon::new(("display-field-help", field as usize), h))
+                        }
+                        Some(Help::Room) => d.child(div().flex_none().w(size::ICON)),
+                        None => d,
+                    }),
+            )
+    }
+
+    fn mode_section(&self, config: &Config, cx: &App) -> Section {
+        let state = self.state.clone();
+        let mode = MODES.iter().position(|m| *m == config.display_mode);
+        let mut sec = Section::new("Display Mode")
+            .subtitle("How Dopamisk shows your running clients on screen.")
+            .help(
+                "Preview windows mirror each client live; the client list is a compact \
+                 always-on-top window of names.",
+            )
+            .child(
+                FormRow::new("Mode").child(
+                    Radios::new("display-mode", ["Preview Windows", "Client List"])
+                        .selected(mode)
+                        .on_select(move |i, _, cx| {
+                            state.update(cx, |s, cx| s.set_mode(MODES[i], cx))
+                        }),
+                ),
+            );
+        // Only where the preview manager publishes the monitors (the
+        // Wayland previews).
+        if !self.state.read(cx).published.outputs.is_empty() {
+            sec = sec.child(FormRow::new("Preview Monitor").child(Dropdown::new(&self.monitor)));
+        }
+        sec = sec.child(Self::with_help(
+            self.checkbox(
+                "lock-positions",
+                "Lock Positions",
+                config.positions_locked,
+                Display::set_locked,
+            ),
+            "lock-positions-help",
+            "Previews and the client list can't be dragged while this is on.",
+        ));
+        // Hidden on GNOME Wayland: the compositor doesn't let Dopamisk
+        // place windows, so restacking can't do anything.
+        if self.shared.status.read(cx).restack_supported {
+            let state = self.state.clone();
+            sec = sec.child(
+                ButtonRow::new()
+                    .button(
+                        Button::new("restack", "Restack EVE Windows")
+                            .on_click(move |_, _, cx| state.update(cx, |s, cx| s.restack(cx))),
+                    )
+                    .trailing(HelpIcon::new(
+                        "restack-help",
+                        "Stack every EVE client window on top of each other, centred.",
+                    )),
+            );
+            if let Some(e) = &self.state.read(cx).restack_error {
+                sec = sec.child(Note::new(
+                    format!("Couldn't restack the EVE windows: {e}"),
+                    Tone::Negative,
+                ));
+            }
+        }
+        sec
+    }
+
+    fn previews_section(&self, config: &Config, window: &Window, cx: &App) -> Section {
+        let published = &self.state.read(cx).published;
+        let mut sec = Section::new("Preview Windows")
+            .subtitle("A live thumbnail of each EVE client.")
+            .child(self.checkbox(
+                "show-previews",
+                "Show Preview Windows",
+                config.show_previews,
+                Display::set_show_previews,
+            ))
+            .child(self.checkbox(
+                "hide-active",
+                "Hide the Active Client's Preview",
+                config.hide_active_preview,
+                Display::set_hide_active,
+            ))
+            .child(self.checkbox(
+                "hide-unfocused",
+                "Hide Previews If No EVE Client Is Focused",
+                config.hide_previews_unless_eve_focused,
+                Display::set_hide_unfocused,
+            ))
+            .child(self.checkbox(
+                "constrain-aspect",
+                "Constrain Aspect Ratio",
+                config.constrain_aspect,
+                Display::set_constrain,
+            ));
+        // The Size and Frame Rate rows' `?`: the other rows keep its room.
+        let rate = published.fps_max.is_some();
+        let room = (rate || config.constrain_aspect).then_some(Help::Room);
+        // One Size slider while the shape is locked, else width and height.
+        if config.constrain_aspect {
+            sec = sec.child(self.field_row(
+                "Size",
+                Field::Width,
+                Some(Help::Text(
+                    "Sets the previews' width; their height follows, keeping their shape.",
+                )),
+                window,
+                cx,
+            ));
+        } else {
+            sec = sec
+                .child(self.field_row("Width", Field::Width, room, window, cx))
+                .child(self.field_row("Height", Field::Height, room, window, cx));
+        }
+        sec = sec.child(self.field_row("Opacity", Field::Opacity, room, window, cx));
+        // Wayland previews only: elsewhere no maximum is published.
+        if rate {
+            sec = sec.child(self.field_row(
+                "Frame Rate",
+                Field::Fps,
+                Some(Help::Text(
+                    "How often previews refresh, up to your fastest monitor's rate. Higher \
+                     is smoother, but costs GPU time and can make background clients draw \
+                     more.",
+                )),
+                window,
+                cx,
+            ));
+            if let Some(fps) = published.fps_override {
+                sec = sec.child(Note::new(
+                    format!(
+                        "\"DOPAMISK_PREVIEW_FPS={fps}\" is set and wins over this until \
+                         Dopamisk restarts without it."
+                    ),
+                    Tone::Negative,
+                ));
+            }
+        }
+        sec
+    }
+
+    fn tray_section(&self, config: &Config, cx: &App) -> Section {
+        let status = self.shared.status.read(cx);
+        let mut sec = Section::new("System Tray")
+            .subtitle("Keep Dopamisk running behind a tray icon when its window is closed.");
+        if cfg!(unix) {
+            sec = sec.help(
+                "Needs a desktop tray: KDE Plasma, the tray module of waybar (Hyprland, \
+                 Sway), or GNOME with the AppIndicator extension. Without one, closing the \
+                 window quits.",
+            );
+        }
+        sec = sec
+            .child(self.checkbox(
+                "close-to-tray",
+                "Keep Running in the Tray",
+                config.close_to_tray,
+                Display::set_close_to_tray,
+            ))
+            .child(
+                // Under the setting it depends on.
+                div().pl(size::NESTED_INDENT).child(
+                    self.checkbox(
+                        "start-in-tray",
+                        "Start Hidden in the Tray",
+                        config.start_in_tray,
+                        Display::set_start_in_tray,
+                    )
+                    .disabled(!config.close_to_tray),
+                ),
+            );
+        if let Some(err) = &status.tray_error {
+            sec = sec.child(Note::new(
+                format!(
+                    "Tray icon unavailable ({err}), so closing the window still quits Dopamisk."
+                ),
+                Tone::Negative,
+            ));
+        }
+        if !status.with_daemon {
+            sec = sec.child(Note::new(
+                "No tray while the panel runs alone: these apply with \"dopamisk start\".",
+                Tone::Secondary,
+            ));
+        }
+        sec
+    }
+}
 
 impl Render for DisplayView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        coming_soon("Previews (size, opacity, frame rate, monitor), the client list, and keeping Dopamisk in the tray.")
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let config = self.shared.config(cx).clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap(size::SECTION_GAP)
+            .child(self.mode_section(&config, cx))
+            .child(self.previews_section(&config, window, cx))
+            .child(self.tray_section(&config, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aspect_ratio_never_divides_by_zero() {
+        assert!((aspect_ratio_of(320, 180) - 16.0 / 9.0).abs() < 1e-9);
+        assert!(aspect_ratio_of(320, 0).is_finite());
+        assert!(aspect_ratio_of(0, 180) > 0.0);
+    }
+
+    #[test]
+    fn constrained_size_keeps_the_shape_inside_both_ranges() {
+        let ratio = 16.0 / 9.0;
+        assert_eq!(constrain_dimensions(320, ratio), (320, 180));
+        // The width's own range.
+        assert_eq!(constrain_dimensions(10_000, ratio), (800, 450));
+        // The height would be under 80: it binds and the width follows.
+        assert_eq!(constrain_dimensions(120, ratio), (142, 80));
+        // A tall shape: the height would pass 600.
+        assert_eq!(constrain_dimensions(800, 0.5), (300, 600));
+    }
+
+    #[test]
+    fn frame_rate_range_follows_the_fastest_monitor() {
+        assert_eq!(Field::Fps.range(144), MIN_PREVIEW_FPS..=144);
+        // Never below the minimum, even unknown.
+        assert_eq!(Field::Fps.range(0), MIN_PREVIEW_FPS..=MIN_PREVIEW_FPS);
+        assert_eq!(Field::Opacity.range(0), 10..=100);
+    }
+
+    #[test]
+    fn typed_numbers_are_digits_only() {
+        assert_eq!(parse_number(" 240 "), Some(240));
+        assert_eq!(parse_number(""), None);
+        assert_eq!(parse_number("-5"), None);
+        assert_eq!(parse_number("12px"), None);
+        assert_eq!(parse_number("99999999999"), None);
+    }
+
+    #[test]
+    fn a_monitor_not_connected_stays_a_choice() {
+        let outputs = vec![OutputChoice {
+            name: "DP-1".into(),
+            label: "DP-1 · LG".into(),
+        }];
+        let names = |list: Vec<Monitor>| list.into_iter().map(|m| m.name).collect::<Vec<_>>();
+        assert_eq!(
+            names(monitors(&outputs, None)),
+            vec![None, Some("DP-1".to_string())]
+        );
+        assert_eq!(
+            names(monitors(&outputs, Some("DP-1"))),
+            vec![None, Some("DP-1".to_string())]
+        );
+        let missing = monitors(&outputs, Some("HDMI-A-1"));
+        assert_eq!(missing.len(), 3);
+        assert_eq!(missing[2].label, "HDMI-A-1 (Not Connected)");
     }
 }
