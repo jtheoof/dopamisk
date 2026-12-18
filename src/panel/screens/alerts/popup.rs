@@ -277,6 +277,7 @@ impl Popups {
     fn open_on(&mut self, screen: Option<String>, settings: PopupSettings, cx: &mut Context<Self>) {
         let screens = layer::screens(cx);
         let screen = screens.read(cx).pick(screen.as_deref()).cloned();
+        let high = (screen.as_ref()).and_then(|s| screens.read(cx).height(&s.name));
         let Some(display) = screen.and_then(|s| layer::display(&s.name, cx)) else {
             self.failed("no monitor to show it on", cx);
             return;
@@ -288,7 +289,10 @@ impl Popups {
             left: side,
             right: side,
         };
-        let size = gpui::size(size::POPUP_W, size::POPUP_H);
+        // On a low screen, for what's at the end to be on it.
+        let room = high.map_or(size::POPUP_H, |high| high - edge * 2.);
+        let high = size::POPUP_H.min(room).max(size::POPUP_H_MIN);
+        let size = gpui::size(size::POPUP_W, high);
         let options = layer::options(
             "dopamisk-alerts",
             display,
