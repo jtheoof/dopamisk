@@ -83,7 +83,7 @@ impl Characters {
         self.shared.config(cx)
     }
 
-    fn edit(&mut self, cx: &mut Context<Self>, f: impl Fn(&mut Config) + 'static) {
+    fn edit(&mut self, cx: &mut Context<Self>, f: impl Fn(&mut Config) + Send + 'static) {
         self.problem = None;
         self.shared.edit(cx, f);
         cx.notify();
