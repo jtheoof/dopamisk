@@ -8,6 +8,7 @@
 
 use crate::clock::{ago, LocalTime};
 use crate::eve_data;
+use crate::intel::state::Found;
 
 /// The longest title, and the longest text on a card, in characters.
 const LONGEST: usize = 240;
@@ -45,6 +46,8 @@ pub struct Notification {
     pub system: Option<u32>,
     /// The kill it's about, by zKillboard's ID.
     pub kill: Option<u64>,
+    /// What's there, for intel and kills: their cards draw it.
+    pub found: Vec<Found>,
     /// What the player asked to be told, a sentence each.
     pub because: Vec<String>,
 }
@@ -61,6 +64,7 @@ impl Notification {
             channel: None,
             system: None,
             kill: None,
+            found: Vec::new(),
             because: Vec::new(),
         }
     }
@@ -73,6 +77,15 @@ impl Notification {
         }
         self.title = tidy(&self.title, LONGEST);
         self.text = tidy(&self.text, LONGEST_TEXT);
+        for found in &mut self.found {
+            match found {
+                Found::Pilot { name, .. } => *name = tidy(name, LONGEST),
+                Found::Kill { victim, .. } => {
+                    *victim = victim.as_ref().map(|v| tidy(v, LONGEST));
+                }
+                _ => {}
+            }
+        }
         self.because.truncate(REASONS);
         for reason in &mut self.because {
             *reason = self::reason(reason);

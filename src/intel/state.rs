@@ -38,7 +38,7 @@ impl Report {
 }
 
 /// Something in a system. Systems are indices in the universe.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Found {
     Pilot {
         id: u64,
