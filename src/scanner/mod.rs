@@ -17,6 +17,7 @@ pub mod dscan;
 pub mod focus;
 pub mod load;
 pub mod parse;
+pub mod picture;
 pub mod pilots;
 pub mod stats;
 
