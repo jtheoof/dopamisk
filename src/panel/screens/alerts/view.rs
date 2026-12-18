@@ -9,7 +9,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use super::draft::presets;
 use super::editor::{durations, filling, line, Editor};
 use super::{Alerts, Page};
-use crate::alerts::rules::{PopupSettings, Rule, Spot, When};
+use crate::alerts::rules::{unread_because, PopupSettings, Rule, Spot, When};
 use crate::panel::app::show_screen;
 use crate::panel::kit::{
     column, icons, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, Note, Section, Slider,
@@ -293,9 +293,19 @@ impl AlertsView {
             let grouped = grouped.map(|(i, rule)| self.rule(i, rule, !on, window, cx));
             list = list.child(div().pl(size::S24).children(grouped));
         }
+        let unread = alerts.unread.iter().map(|rule| {
+            let why = unread_because(rule);
+            Note::new(
+                format!("An alert in config.toml can't be read, so it's off: {why}"),
+                Tone::Negative,
+            )
+        });
         let mut page = column(size::SECTION_GAP)
             .px(size::S24)
             .py(size::S16)
+            .when(!alerts.unread.is_empty(), |d| {
+                d.child(column(size::S4).children(unread))
+            })
             .children(self.problem(cx));
         if alerts.rules.is_empty() {
             page = page.child(self.start_from(
