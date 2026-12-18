@@ -7,9 +7,9 @@ use gpui::{AppContext as _, Context, Window};
 use super::{Content, Scan, Scanner, Status};
 use crate::panel::theme::tokens;
 use crate::panel::tokens::{Rgb, Tokens};
+use crate::pilots;
 use crate::scanner::clipboard::Clipboard;
 use crate::scanner::dscan::{distance, Filter, Section};
-use crate::scanner::load;
 use crate::scanner::picture::{Colours, Look, Picture, Table};
 use crate::scanner::pilots::{Column, Roster};
 use crate::scanner::thousands;
@@ -98,7 +98,7 @@ fn title(scan: &Scan) -> String {
 }
 
 fn pilots(roster: &Roster, columns: &[Column]) -> Vec<Vec<Table>> {
-    let now = load::now();
+    let now = pilots::now();
     let table = Table {
         headers: columns.iter().map(|c| c.title().to_string()).collect(),
         columns: columns

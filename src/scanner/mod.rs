@@ -5,8 +5,8 @@
 //! - `parse`: whether a text is one of the two, and what's in it.
 //! - `dscan`: a d-scan by ship class, ship, structure and the rest.
 //! - `pilots`: who the pilots are, the table's columns, the totals.
-//! - `stats`: what zKillboard makes of a pilot.
-//! - `load`: asks EVE's public API and zKillboard, in steps.
+//! - `load`: asks EVE's public API and zKillboard, in steps (with
+//!   `crate::pilots`).
 //! - `clipboard`: tells when a list or a d-scan is copied in the game.
 //! - `picture`: a scan as an image, to share.
 //!
@@ -19,7 +19,6 @@ pub mod load;
 pub mod parse;
 pub mod picture;
 pub mod pilots;
-pub mod stats;
 
 /// `n` with a comma every three digits, as in the game.
 pub fn thousands(n: u64) -> String {

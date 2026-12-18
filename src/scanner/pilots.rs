@@ -3,9 +3,10 @@
 //! corporation.
 
 use super::load::Update;
-use super::stats::Stats;
 use super::thousands;
 use crate::eve_data::types;
+use crate::pilots::ask::Details;
+use crate::pilots::stats::{self, Stats};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -55,14 +56,6 @@ impl<T> Later<T> {
             _ => None,
         }
     }
-}
-
-/// From the pilot's public sheet.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Details {
-    /// Seconds since 1970.
-    pub born: i64,
-    pub security: f32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -683,11 +676,11 @@ fn list<'a>(words: impl Iterator<Item = &'a str>) -> String {
     words.collect::<Vec<_>>().join(", ")
 }
 
-fn uses(ships: &[super::stats::Ship]) -> u32 {
+fn uses(ships: &[stats::Ship]) -> u32 {
     ships.iter().map(|s| s.kills + s.losses).sum()
 }
 
-fn ships(ships: &[super::stats::Ship]) -> String {
+fn ships(ships: &[stats::Ship]) -> String {
     let data = types();
     list(
         ships
@@ -748,8 +741,8 @@ fn letters(mut n: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::stats::{Ship, Tag};
     use super::*;
+    use crate::pilots::stats::{Ship, Tag};
 
     const NOW: i64 = 1_797_600_000; // 2026-12-18
 

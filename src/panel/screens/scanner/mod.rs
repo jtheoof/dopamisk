@@ -24,6 +24,7 @@ use crate::clock::LocalTime;
 use crate::config::ScannerSettings;
 use crate::panel::kit::icons;
 use crate::panel_bridge::{self, UiRequest};
+use crate::pilots;
 use crate::scanner::clipboard::{Clipboard, Pasted, Watched};
 use crate::scanner::dscan::{DScan, Filter, Section};
 use crate::scanner::focus::Game;
@@ -303,7 +304,7 @@ impl Scanner {
                 }
             }
         };
-        let now = LocalTime::from_secs(load::now());
+        let now = LocalTime::from_secs(pilots::now());
         self.scans.push(Scan {
             id,
             at: format!("{:02}:{:02}", now.hour, now.minute),
@@ -326,7 +327,7 @@ impl Scanner {
             return;
         };
         let names = roster.take_unanswered();
-        roster.settle(None, load::now());
+        roster.settle(None, pilots::now());
         if names.is_empty() {
             return;
         }
@@ -361,7 +362,7 @@ impl Scanner {
                     roster.leave_out(&left_out);
                 }
             }
-            roster.settle(sort, load::now());
+            roster.settle(sort, pilots::now());
             cx.notify();
         }
         self.left_out = left_out;
@@ -380,7 +381,7 @@ impl Scanner {
         let sort = self.sort(cx);
         for scan in &mut self.scans {
             if let Content::Pilots { roster, .. } = &mut scan.content {
-                roster.sort(sort, load::now());
+                roster.sort(sort, pilots::now());
             }
         }
         cx.notify();
