@@ -99,6 +99,8 @@ impl Render for Chrome {
             .collect();
 
         let nav = div()
+            .id("sidebar")
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .flex_none()
