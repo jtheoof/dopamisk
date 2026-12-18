@@ -180,19 +180,6 @@ impl Types {
         }
         full(&name)
     }
-
-    /// The names of the ship classes, sorted.
-    pub fn ship_classes(&self) -> Vec<&str> {
-        let mut names: Vec<&str> = self
-            .groups
-            .values()
-            .filter(|g| g.category == SHIP)
-            .map(|g| g.name.as_str())
-            .collect();
-        names.sort_unstable();
-        names.dedup();
-        names
-    }
 }
 
 #[cfg(test)]
@@ -240,7 +227,6 @@ mod tests {
         assert_eq!(group.name, "Interdictor");
         assert_eq!(t.category_name(group.category), Some("Ship"));
         assert!(sabre.mass > 1e6);
-        assert!(t.ship_classes().contains(&"Titan"));
         assert!(t.is_type_name("Veldspar") && !t.is_type_name("veldspar"));
         // A wreck: not published, but known on a d-scan.
         assert_eq!(t.group_of(26468).unwrap().name, "Wreck");
