@@ -486,7 +486,12 @@ called a "desktop notification". A card in `surface-popup` with a 1 px
 `border-popup`, its bottom-right corner cut, and a 2 px `warning` bar
 at its left. The title in `text-strong`, where it is and what was said in
 `text`, three lines at most. A cross at its top right, 24 px wide,
-dismisses it, and so does a click; it stays while the pointer is on it. The intel report it's about has the same bar.
+dismisses it: `selected` under the pointer, for the card has `hover`
+already. It stays while the pointer is on it. A click shows its
+details in place: all that was said, then a line each for the rest, the
+label in `text-secondary`, and buttons for what can be done. It then
+stays until it's closed, while the other cards are cut down to a title
+and a line. The intel report it's about has the same bar.
 
 **Tree.** Chevron, folder icon, label. Children indented 16 px.
 
