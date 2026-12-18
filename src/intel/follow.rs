@@ -3,6 +3,7 @@
 //! message comes out up to a second or two after it's written.
 
 use super::chat_log::{ChatLogs, EVE_SYSTEM};
+use super::kills::{Kill, Watch};
 use super::positions::{self, now};
 use super::read;
 use super::state::{Known, Report, Sense, State};
@@ -21,6 +22,8 @@ const POLL: Duration = Duration::from_millis(500);
 const RETRY: Duration = Duration::from_secs(10);
 /// How far back to read the channels to begin with, in seconds.
 const HISTORY: i64 = 3600;
+/// How long intel counts at most, in seconds: kills keep coming.
+const MAX_EXPIRE: u32 = 24 * 3600;
 
 /// What to follow.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -92,7 +95,8 @@ fn run(settings: &Mutex<Settings>, updates: &UnboundedSender<Update>) {
         if let Some(follower) = &mut follower {
             follower.settings.intel.expire_secs = wanted.intel.expire_secs;
             let ask = |names: &[String]| Api::shared().pilots(names);
-            let mut update = follower.poll(now(), ask);
+            let kills = follower.kills(wanted.intel.kills);
+            let mut update = follower.poll(now(), &kills, ask);
             update.restart = restart;
             if update != Update::default() && updates.unbounded_send(update).is_err() {
                 return;
@@ -106,6 +110,8 @@ struct Follower {
     settings: Settings,
     logs: ChatLogs,
     tracker: SystemTracker,
+    /// The kills, if they count as intel.
+    watch: Option<Watch>,
     state: State,
     /// The last reports, for what comes after them.
     reports: Vec<Report>,
@@ -121,6 +127,7 @@ impl Follower {
             settings,
             logs: ChatLogs::new(logs.clone()),
             tracker: SystemTracker::new(logs),
+            watch: None,
             state: State::default(),
             reports: Vec::new(),
             known: Known::new(),
@@ -129,7 +136,23 @@ impl Follower {
         }
     }
 
-    fn poll(&mut self, now: i64, ask: impl Fn(&[String]) -> read::Names) -> Update {
+    /// The new kills, if they're wanted. Without intel channels nobody
+    /// asked for intel, so nothing is asked of zKillboard.
+    fn kills(&mut self, wanted: bool) -> Vec<Kill> {
+        if !wanted || self.settings.intel.channels.is_empty() {
+            self.watch = None;
+            return Vec::new();
+        }
+        let past = i64::from(self.expire_secs());
+        let watch = self.watch.get_or_insert_with(|| Watch::start(past));
+        watch.new_kills()
+    }
+
+    fn expire_secs(&self) -> u32 {
+        self.settings.intel.expire_secs.clamp(1, MAX_EXPIRE)
+    }
+
+    fn poll(&mut self, now: i64, kills: &[Kill], ask: impl Fn(&[String]) -> read::Names) -> Update {
         let mut update = Update::default();
         let intel = &self.settings.intel;
         let mut messages = self.logs.poll(now - HISTORY);
@@ -162,9 +185,10 @@ impl Follower {
             let old = self.reports.partition_point(|r| r.time < now - HISTORY);
             self.reports.drain(..old);
         }
-        if intel.expire_secs > 0 {
-            self.state.forget(now - i64::from(intel.expire_secs));
+        for kill in kills {
+            self.state.kill(kill);
         }
+        self.state.forget(now - i64::from(self.expire_secs()));
         if *self.state.known() != self.known {
             self.known = self.state.known().clone();
             update.known = Some(self.known.clone());
@@ -232,7 +256,7 @@ mod tests {
         // 2026-12-18 10:01:00 UTC
         let now = 1_797_588_060;
         let nobody = |_: &[String]| read::Names::new();
-        let update = follower.poll(now, nobody);
+        let update = follower.poll(now, &[], nobody);
         let system = eve_data::universe().find("3T7-M8").unwrap();
         assert_eq!(update.heard.len(), 1, "once, not the topic nor the corp");
         assert_eq!(update.heard[0].system, Some(system));
@@ -240,8 +264,8 @@ mod tests {
         assert_eq!(known.keys().copied().collect::<Vec<_>>(), [system]);
         assert_eq!(update.channels.unwrap(), ["Corp", "some intel"]);
 
-        assert_eq!(follower.poll(now + 1, nobody), Update::default());
-        let update = follower.poll(now + 600, nobody);
+        assert_eq!(follower.poll(now + 1, &[], nobody), Update::default());
+        let update = follower.poll(now + 600, &[], nobody);
         assert_eq!(update.known, Some(Known::new()), "expired");
         assert!(update.heard.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();

@@ -308,9 +308,11 @@ pub struct Config {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IntelSettings {
-    /// How long a piece of intel counts after it's reported, in seconds;
-    /// 0 for as long as Dopamisk runs.
+    /// How long a piece of intel counts after it's reported, in seconds,
+    /// at most a day.
     pub expire_secs: u32,
+    /// Whether the kills zKillboard gets are intel too.
+    pub kills: bool,
     /// The intel channels, `[[intel.channels]]`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub channels: Vec<IntelChannel>,
@@ -341,6 +343,7 @@ impl Default for IntelSettings {
     fn default() -> Self {
         IntelSettings {
             expire_secs: 300,
+            kills: true,
             channels: Vec::new(),
             reports: IntelReports::default(),
         }

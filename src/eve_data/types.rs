@@ -143,6 +143,11 @@ impl Types {
         self.categories.get(&id).map(String::as_str)
     }
 
+    pub fn is_ship(&self, id: u32) -> bool {
+        let category = self.group_of(id).map(|g| g.category);
+        category.and_then(|c| self.category_name(c)) == Some("Ship")
+    }
+
     /// Whether an item is called exactly that.
     pub fn is_type_name(&self, name: &str) -> bool {
         self.names.contains(name)

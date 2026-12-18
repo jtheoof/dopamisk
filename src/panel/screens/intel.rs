@@ -15,12 +15,12 @@ use super::{Screen, Shared};
 use crate::config::{Config, IntelChannel};
 use crate::eve_data::{self, universe::Space};
 use crate::panel::kit::{
-    icons, set_text, Button, Choice, Choices, Dropdown, FormRow, InputEvent, InputState, Note,
-    Section, TextInput, Tone, Truncated,
+    icons, set_text, Button, Checkbox, Choice, Choices, Dropdown, FormRow, InputEvent, InputState,
+    Note, Section, TextInput, Tone, Truncated,
 };
 use crate::panel::theme::size;
 
-/// How long intel counts, in seconds; 0 for always.
+/// How long intel counts, in seconds.
 const EXPIRES: [(u32, &str); 9] = [
     (60, "1 Minute"),
     (120, "2 Minutes"),
@@ -30,7 +30,7 @@ const EXPIRES: [(u32, &str); 9] = [
     (1800, "30 Minutes"),
     (3600, "1 Hour"),
     (7200, "2 Hours"),
-    (0, "Never"),
+    (86_400, "1 Day"),
 ];
 
 pub struct Intel {
@@ -56,6 +56,10 @@ impl Intel {
                 channel.region = region.clone();
             }
         });
+    }
+
+    fn set_kills(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.shared.edit(cx, move |c| c.intel.kills = on);
     }
 
     fn set_expiry(&mut self, secs: u32, cx: &mut Context<Self>) {
@@ -297,15 +301,24 @@ impl Render for IntelView {
                         )),
                 ),
             );
-        let expiry = Section::new("Expiry")
-            .subtitle("What's reported is forgotten once it's this old.")
-            .child(FormRow::new("Intel Expires After").child(Dropdown::new(&self.expires)));
+        let state = self.state.clone();
+        let more = Section::new("What Counts")
+            .subtitle(
+                "The kills of all of New Eden are a minute or two old when zKillboard has them.",
+            )
+            .child(
+                Checkbox::new("kills")
+                    .label("Kills from zKillboard")
+                    .checked(self.shared.config(cx).intel.kills)
+                    .on_change(move |on, _, cx| state.update(cx, |s, cx| s.set_kills(on, cx))),
+            )
+            .child(FormRow::new("Intel Counts For").child(Dropdown::new(&self.expires)));
         div()
             .flex()
             .flex_col()
             .gap(size::SECTION_GAP)
             .child(list)
-            .child(expiry)
+            .child(more)
     }
 }
 

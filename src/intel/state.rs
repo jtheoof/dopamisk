@@ -2,6 +2,7 @@
 //! report of a system replaces the last one, a pilot seen elsewhere has
 //! moved, one killed is gone, and an answer is read with its question.
 
+use super::kills::Kill;
 use super::read::{Keyword, Kind, Question, Token};
 use std::collections::BTreeMap;
 
@@ -62,6 +63,14 @@ pub enum Found {
     GateCamp,
     CombatProbes,
     Bubbles,
+    /// Something was lost there.
+    Kill {
+        /// zKillboard's, for its page.
+        id: u64,
+        /// Its type.
+        lost: u32,
+        victim: Option<String>,
+    },
 }
 
 impl Found {
@@ -92,6 +101,7 @@ impl Found {
         match (self, other) {
             (Found::Pilot { id: a, .. }, Found::Pilot { id: b, .. }) => a == b,
             (Found::Ship { ship: a, .. }, Found::Ship { ship: b, .. }) => a == b,
+            (Found::Kill { id: a, .. }, Found::Kill { id: b, .. }) => a == b,
             _ => std::mem::discriminant(self) == std::mem::discriminant(other),
         }
     }
@@ -288,6 +298,51 @@ impl State {
         }
         self.tidy();
         (sense, about)
+    }
+
+    /// Take in a kill: the attackers are there, and who was lost isn't
+    /// any more. It's a minute or two old when it's known, so what was
+    /// said since then counts more.
+    pub fn kill(&mut self, kill: &Kill) {
+        let Kill { time, system, .. } = *kill;
+        if let Some(victim) = &kill.victim {
+            let killed = |d: &Dated| {
+                d.time <= time && matches!(d.found, Found::Pilot { id, .. } if id == victim.id)
+            };
+            for known in self.known.values_mut() {
+                known.retain(|d| !killed(d));
+            }
+        }
+        let attackers = kill.attackers.iter().map(|p| Found::Pilot {
+            id: p.id,
+            name: p.name.clone(),
+        });
+        let seen_since = |f: &Found| {
+            let mut all = self.known.values().flatten();
+            all.any(|d| d.time > time && d.found.same(f))
+        };
+        let mut found: Vec<Found> = attackers.filter(|f| !seen_since(f)).collect();
+        let here = self.known.get(&system);
+        let mut here = here.into_iter().flatten();
+        let changed = here.any(|d| {
+            d.cleared.is_some_and(|cleared| cleared > time)
+                || (d.time > time && (d.found.is_pilot() || d.found.is_ship()))
+        });
+        if changed {
+            found.clear();
+        } else if !found.is_empty() {
+            let ships = (kill.ships.iter()).map(|&(ship, count)| Found::Ship { ship, count });
+            found.extend(ships);
+        }
+        let pilots = found.clone();
+        found.push(Found::Kill {
+            id: kill.id,
+            lost: kill.lost,
+            victim: kill.victim.as_ref().map(|p| p.name.clone()),
+        });
+        self.add(time, system, false, &found);
+        self.leave_others(system, &pilots);
+        self.tidy();
     }
 
     fn update(&mut self, time: i64, at: usize, named: bool, sense: &Sense) {
@@ -559,6 +614,52 @@ mod tests {
             universe().find("N2IS-B")
         );
         assert_eq!(chat.at("N2IS-B"), "1 Loki");
+    }
+
+    #[test]
+    fn kills_are_intel() {
+        let pilot = |id, name: &str| super::super::kills::Pilot {
+            id,
+            name: name.into(),
+        };
+        let at = |system| universe().find(system).unwrap();
+        let (sabre, loki) = (
+            types().ship("Sabre").unwrap().id,
+            types().ship("Loki").unwrap().id,
+        );
+        let kill = Kill {
+            id: 7,
+            time: 100,
+            system: at("N2IS-B"),
+            lost: loki,
+            victim: Some(pilot(2, "Cyd")),
+            attackers: vec![pilot(0, "Ana"), pilot(1, "Bob")],
+            ships: vec![(sabre, 2)],
+        };
+        let lost = format!("Kill {{ id: 7, lost: {loki}, victim: Some(\"Cyd\") }}");
+
+        let mut chat = Chat::default();
+        chat.say(50, "Scout", "3T7-M8  Ana  Cyd");
+        chat.state.kill(&kill);
+        assert_eq!(chat.at("3T7-M8"), "");
+        assert_eq!(chat.at("N2IS-B"), format!("Ana, Bob, 2 Sabre, {lost}"));
+        // Nothing new the second time.
+        chat.state.kill(&kill);
+        assert_eq!(chat.at("N2IS-B"), format!("Ana, Bob, 2 Sabre, {lost}"));
+
+        // It's heard of late: who was seen since is where they were seen.
+        let mut chat = Chat::default();
+        chat.say(120, "Scout", "3T7-M8  Ana  Cyd");
+        chat.state.kill(&kill);
+        assert_eq!(chat.at("3T7-M8"), "Ana, Cyd");
+        assert_eq!(chat.at("N2IS-B"), format!("Bob, 2 Sabre, {lost}"));
+
+        // And gone if it's clear since.
+        let mut chat = Chat::default();
+        chat.say(50, "Scout", "N2IS-B  Ana");
+        chat.say(120, "Scout", "N2IS-B  clr");
+        chat.state.kill(&kill);
+        assert_eq!(chat.at("N2IS-B"), format!("Ana (cleared), {lost}"));
     }
 
     #[test]
