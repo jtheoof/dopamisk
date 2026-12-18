@@ -171,7 +171,7 @@ pub mod size {
     /// The alerts' notifications over the game: the cards' width, and the
     /// room there is for them.
     pub const POPUP_W: Pixels = px(360.);
-    pub const POPUP_H: Pixels = px(680.);
+    pub const POPUP_H: Pixels = px(752.);
     pub const POPUP_H_MIN: Pixels = px(240.);
     /// The cross that dismisses one.
     pub const POPUP_CLOSE: Pixels = px(24.);

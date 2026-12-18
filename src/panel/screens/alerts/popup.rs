@@ -18,9 +18,9 @@ use std::time::{Duration, Instant};
 use futures::future::{select, Either};
 use gpui::layer_shell::Anchor;
 use gpui::{
-    canvas, div, prelude::*, px, AnyElement, AnyWindowHandle, App, Bounds, Context, Edges, Entity,
-    IntoElement, Pixels, Render, ScrollHandle, SharedString, Subscription, Task, WeakEntity,
-    Window,
+    canvas, div, prelude::*, px, AnyElement, AnyWindowHandle, App, Bounds, Context, Div, Edges,
+    Entity, IntoElement, Pixels, Render, ScrollHandle, SharedString, Subscription, Task,
+    WeakEntity, Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
@@ -29,13 +29,17 @@ use super::details;
 use crate::alerts::engine::Alert;
 use crate::alerts::rules::{PopupSettings, Spot};
 use crate::clock::ago;
+use crate::eve_data;
 use crate::eve_monitor;
+use crate::intel::popup::Popup;
 use crate::intel::positions;
-use crate::notifications::Notification;
+use crate::notifications::{card, Notification};
 use crate::notify::{self, Urgency};
 use crate::panel::kit::frame::{self, Cut};
-use crate::panel::kit::icons;
+use crate::panel::kit::{icons, Truncated};
 use crate::panel::layer;
+use crate::panel::pilots::Viewer;
+use crate::panel::screens::intel_card::{self, alert, hostiles, line, named, worst, Look, ROW};
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::Tokens;
@@ -47,12 +51,16 @@ const TICK: Duration = Duration::from_millis(250);
 /// How long to wait to be told which monitor EVE is on.
 const ANSWER: Duration = Duration::from_millis(500);
 
+#[derive(Clone)]
 struct Card {
     id: usize,
     alert: Alert,
     until: Instant,
     /// Only shows where they are: another one takes its place.
     sample: bool,
+    /// The system, by its index, and what's there, if it's about intel or
+    /// a kill: drawn as on the map.
+    intel: Option<(usize, Rc<card::Card>)>,
 }
 
 pub struct Popups {
@@ -70,6 +78,9 @@ pub struct Popups {
     opening: bool,
     /// They have to be placed anew once the window is open.
     moved: bool,
+    /// More was found out while the pointer was on them: the worst pilots
+    /// come first once it's gone.
+    unsorted: bool,
     /// How the window was opened.
     placed: PopupSettings,
     tick: Option<Task<()>>,
@@ -95,6 +106,17 @@ impl Popups {
                 if p.placed != p.shared.config(cx).alerts.popup {
                     p.place(cx);
                 }
+                // With or without tags and pictures.
+                if p.cards.iter().any(|c| c.intel.is_some()) {
+                    cx.notify();
+                }
+            }),
+            cx.observe(&shared.pilots, |p, _, cx| {
+                if p.cards.iter().any(|c| c.intel.is_some()) {
+                    p.unsorted = true;
+                    p.sort(cx);
+                    cx.notify();
+                }
             }),
         ];
         Popups {
@@ -107,6 +129,7 @@ impl Popups {
             window: None,
             opening: false,
             moved: false,
+            unsorted: false,
             placed: shared.config(cx).alerts.popup.clone(),
             tick: None,
             trouble: None,
@@ -132,7 +155,9 @@ impl Popups {
     fn add(&mut self, alert: &Alert, sample: bool, cx: &mut Context<Self>) {
         let until = self.until(cx);
         self.next_id += 1;
+        let intel = self.intel(&alert.note, false, cx);
         self.cards.push(Card {
+            intel,
             id: self.next_id,
             alert: alert.clone(),
             until,
@@ -142,6 +167,7 @@ impl Popups {
             let oldest = self.cards.iter().position(|c| self.open != Some(c.id));
             self.cards.remove(oldest.unwrap_or(0));
         }
+        self.look_up(cx);
         if self.window.is_none() {
             self.open(cx);
         }
@@ -154,6 +180,47 @@ impl Popups {
             }));
         }
         cx.notify();
+    }
+
+    /// What to draw for `note`, or all of it.
+    fn intel(&self, note: &Notification, all: bool, cx: &App) -> Option<(usize, Rc<card::Card>)> {
+        let known = self.shared.pilots.read(cx);
+        let drawn = card::card(note, all, |id| known.stats(id))?;
+        let systems = &eve_data::universe().systems;
+        let system = systems.iter().position(|s| Some(s.id) == note.system)?;
+        Some((system, Rc::new(drawn)))
+    }
+
+    /// Put the worst first, by what's known by now, unless that moved what
+    /// the pointer is on.
+    fn sort(&mut self, cx: &mut Context<Self>) {
+        if !self.unsorted || self.is_held(cx) {
+            return;
+        }
+        self.unsorted = false;
+        for i in 0..self.cards.len() {
+            let card = &self.cards[i];
+            let all = self.open == Some(card.id);
+            self.cards[i].intel = self.intel(&card.alert.note, all, cx);
+        }
+        cx.notify();
+    }
+
+    /// Only the cards take the pointer: whether it's on one.
+    fn is_held(&self, cx: &mut Context<Self>) -> bool {
+        self.window.is_some_and(|w| {
+            w.update(cx, |_, window, _| window.is_window_hovered())
+                .unwrap_or(false)
+        })
+    }
+
+    /// Pilots are looked up while a card shows any.
+    fn look_up(&self, cx: &mut Context<Self>) {
+        let any = self.cards.iter().any(|c| c.intel.is_some());
+        self.shared.pilots.update(cx, |known, cx| match any {
+            true => known.open(Viewer::Notifications, cx),
+            false => known.close(Viewer::Notifications),
+        });
     }
 
     /// When one that shows from now on goes by itself.
@@ -176,18 +243,23 @@ impl Popups {
         if let Some(card) = self.cards.iter_mut().find(|c| Some(c.id) == before) {
             card.until = until;
         }
+        // All of this one now, and less of the other.
+        self.unsorted = true;
+        for i in 0..self.cards.len() {
+            let card = &self.cards[i];
+            if card.id == id || Some(card.id) == before {
+                self.cards[i].intel = self.intel(&card.alert.note, card.id == id, cx);
+            }
+        }
         cx.notify();
     }
 
     /// Whether any is left.
     fn expire(&mut self, cx: &mut Context<Self>) -> bool {
         let before = self.cards.len();
-        // Only the cards take the pointer: they stay while it's on them.
-        let held = self.window.is_some_and(|w| {
-            w.update(cx, |_, window, _| window.is_window_hovered())
-                .unwrap_or(false)
-        });
-        if !held {
+        // They stay while the pointer is on them.
+        if !self.is_held(cx) {
+            self.sort(cx);
             let now = Instant::now();
             let open = self.open;
             self.cards.retain(|c| c.until > now || open == Some(c.id));
@@ -204,6 +276,7 @@ impl Popups {
             self.tick = None;
         }
         if self.cards.len() != before {
+            self.look_up(cx);
             cx.notify();
         }
         !self.cards.is_empty()
@@ -212,6 +285,7 @@ impl Popups {
     fn dismiss(&mut self, id: usize, cx: &mut Context<Self>) {
         self.cards.retain(|c| c.id != id);
         self.open.take_if(|open| *open == id);
+        self.look_up(cx);
         if self.cards.is_empty() {
             self.close(cx);
         }
@@ -342,6 +416,7 @@ impl Popups {
                 send_to_desktop(&card.alert);
             }
         }
+        self.look_up(cx);
         cx.notify();
     }
 }
@@ -421,7 +496,7 @@ fn note_place(places: &Places) -> impl IntoElement {
 }
 
 impl PopupView {
-    fn card(&self, card: &Card, places: &Places, window: &Window, cx: &App) -> AnyElement {
+    fn card(&self, card: &Card, places: &Places, window: &mut Window, cx: &mut App) -> AnyElement {
         let t = tokens(window, cx);
         let open = self.popups.read(cx).open;
         let shows_details = open == Some(card.id);
@@ -429,31 +504,38 @@ impl PopupView {
         let brief = open.is_some() && !shows_details;
         let (popups, id) = (self.popups.clone(), card.id);
         let title = SharedString::from(card.alert.note.title.clone());
-        let content = div()
-            .relative()
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .pl(size::S12)
-            .py(size::S8)
-            .child(
-                div()
-                    .flex_none()
-                    // Clear of the cross.
-                    .pr(size::S4 + size::POPUP_CLOSE + size::S4)
-                    .text_size(text::BODY)
-                    .text_color(color(t.text_strong))
-                    .line_clamp(if brief { 1 } else { 2 })
-                    .text_ellipsis()
-                    .child(title.clone()),
-            )
-            .map(|d| {
-                if shows_details {
-                    d.children(self.details(card, window, cx))
-                } else {
-                    d.children(lines(card, brief, &t))
-                }
-            });
+        let content = match &card.intel {
+            Some((system, drawn)) => self.intel(card, *system, drawn, open, window, cx),
+            None => div()
+                .relative()
+                .flex()
+                .flex_col()
+                .min_h_0()
+                // Level with what's on the others.
+                .pl(size::S2 + size::S8)
+                .pt(size::S4)
+                .pb(size::S8)
+                .child(
+                    div()
+                        .flex_none()
+                        // Level with the cross.
+                        .line_height(size::POPUP_ROW)
+                        // Clear of the cross.
+                        .pr(size::S4 + size::POPUP_CLOSE + size::S4)
+                        .text_size(text::BODY)
+                        .text_color(color(t.text_strong))
+                        .line_clamp(if brief { 1 } else { 2 })
+                        .text_ellipsis()
+                        .child(title.clone()),
+                )
+                .map(|d| {
+                    if shows_details {
+                        d.children(self.details(card, Vec::new(), window, cx))
+                    } else {
+                        d.children(lines(card, brief, &t))
+                    }
+                }),
+        };
         div()
             .id(("card", id))
             .relative()
@@ -469,6 +551,8 @@ impl PopupView {
                     return d.min_h_0().child(frame(None, None));
                 }
                 d.flex_none()
+                    // Its inks change with it.
+                    .group(ROW)
                     .cursor_pointer()
                     .hover(|s| s)
                     .child(frame(Some(color(t.hover)), Some(color(t.pressed))))
@@ -488,18 +572,123 @@ impl PopupView {
             .into_any_element()
     }
 
-    /// What a card has under its title once it's clicked.
-    fn details(&self, card: &Card, window: &Window, cx: &App) -> Vec<AnyElement> {
+    /// What's in a system, as on the map. How far it is comes first: it's
+    /// why it's here. As high as its rows are many, whatever is found out
+    /// about them later.
+    fn intel(
+        &self,
+        card: &Card,
+        system: usize,
+        drawn: &card::Card,
+        open: Option<usize>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Div {
+        let shows_details = open == Some(card.id);
+        let card::Card { alerts, popup } = drawn;
+        let shared = self.popups.read(cx).shared.clone();
+        let (t, map) = (tokens(window, cx), &shared.config(cx).map);
+        let (tags, pictures) = (map.tags, map.pictures);
+        let place = card.alert.note.place.clone();
+        shared.pilots.update(cx, |known, cx| {
+            let look = Look {
+                t: &t,
+                now: positions::now(),
+                data: eve_data::universe(),
+                known,
+                tags,
+                pictures,
+                // They were all said at once.
+                ages: false,
+                links: shows_details,
+                keys: false,
+            };
+            let title = line()
+                // Clear of the cross.
+                .pr(size::S4 + size::POPUP_CLOSE + size::S4)
+                .gap(size::S8)
+                .child(named(system, &look))
+                .children(place.map(|place| {
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_right()
+                        .text_color(color(t.text_strong))
+                        .child(Truncated::new(("place", card.id), place))
+                }));
+            let worst = tags.then(|| worst(&popup.pilots, &look)).flatten();
+            let count = (popup.count > 0).then(|| {
+                let count = div().flex_none().text_color(color(t.text_strong));
+                count.child(hostiles(popup.count))
+            });
+            let alerts = (!alerts.is_empty()).then(|| alert(alerts, &look));
+            let summary = (count.is_some() || alerts.is_some()).then(|| {
+                line()
+                    .gap(size::S8)
+                    .children(count)
+                    .children(alerts)
+                    // Last: it may come later, and nothing moves.
+                    .children(worst)
+            });
+            let head = 1 + usize::from(summary.is_some());
+            let rows = match open.is_none() || shows_details {
+                true => intel_card::rows(popup, system, &look, window, cx).0,
+                false => Vec::new(),
+            };
+            let high = size::S4 * 2.
+                + size::POPUP_ROW * (head + rows.len()) as f32
+                + if rows.is_empty() {
+                    Pixels::ZERO
+                } else {
+                    size::LINE + size::S4
+                };
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .pl(size::S2)
+                .py(size::S4)
+                .text_size(text::DETAIL)
+                .text_color(color(t.text))
+                .child(title)
+                .children(summary)
+                .when(!rows.is_empty(), |d| {
+                    let line = div().h(size::LINE).flex_none().bg(color(t.divider));
+                    d.child(line.mb(size::S4))
+                })
+                .map(|d| match shows_details {
+                    true => d.children(self.details(card, rows, window, cx)),
+                    false => d.h(high).children(rows),
+                })
+        })
+    }
+
+    /// What a card has under its title once it's clicked, below `rows`.
+    fn details(
+        &self,
+        card: &Card,
+        rows: Vec<AnyElement>,
+        window: &Window,
+        cx: &App,
+    ) -> Vec<AnyElement> {
         let note = &card.alert.note;
         let scroll = &self.popups.read(cx).scroll;
+        // Level with the words of the rows, where there are any.
+        let inset = size::S8;
         let known = div()
             .id("details")
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(scroll)
-            .pt(size::S4)
-            .pr(size::S12)
-            .child(details::details(note, window, cx));
+            .children(rows)
+            .child(
+                div()
+                    .pt(size::S4)
+                    .pr(size::S12)
+                    .when(card.intel.is_some(), |d| d.pl(inset))
+                    .child(details::details(note, window, cx)),
+            );
         let known = div()
             .relative()
             .flex()
@@ -509,12 +698,33 @@ impl PopupView {
             .vertical_scrollbar(scroll);
         let shared = &self.popups.read(cx).shared;
         let actions = details::actions(note, card.id, shared, cx);
-        let actions = actions.map(|a| div().flex_none().pt(size::S4).child(a));
+        let actions = actions.map(|a| {
+            let inset = if card.intel.is_some() {
+                inset
+            } else {
+                Pixels::ZERO
+            };
+            div().flex_none().pt(size::S4).pl(inset).child(a)
+        });
         let actions = actions.map(|a| a.into_any_element());
         [known.into_any_element()]
             .into_iter()
             .chain(actions)
             .collect()
+    }
+
+    /// Have what isn't known yet of the pilots shown looked up.
+    fn look_up(&self, cards: &[Card], window: &Window, cx: &mut App) {
+        let popups = self.popups.read(cx);
+        let shown: Vec<(&Popup, bool)> = (cards.iter())
+            .filter_map(|c| Some((&c.intel.as_ref()?.1.popup, popups.open == Some(c.id))))
+            .collect();
+        let side = (f32::from(size::POPUP_PICTURE) * window.scale_factor()).round() as u32;
+        let pilots = popups.shared.pilots.clone();
+        let (viewer, map) = (Viewer::Notifications, &popups.shared.config(cx).map);
+        if let Some(missing) = pilots.read(cx).missing(viewer, &shown, &[], map, side) {
+            cx.defer(move |cx| pilots.update(cx, |p, cx| p.want(viewer, missing, cx)));
+        }
     }
 
     /// What dismisses a card, at its top right.
@@ -543,8 +753,9 @@ impl PopupView {
 impl Render for PopupView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let places = Places::default();
-        let cards = self.popups.read(cx).cards.iter();
-        let mut cards: Vec<AnyElement> = cards
+        let cards = self.popups.read(cx).cards.clone();
+        self.look_up(&cards, window, cx);
+        let mut cards: Vec<AnyElement> = (cards.iter())
             .map(|card| self.card(card, &places, window, cx))
             .collect();
         // A new one comes at the far end: those there stay where they are,

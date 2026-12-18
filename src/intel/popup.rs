@@ -55,6 +55,16 @@ pub enum What {
         victim: Option<String>,
     },
     MoreLost(u32),
+    /// All there's no room for.
+    More(Left),
+}
+
+/// How many of each had no room.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Left {
+    pub pilots: u32,
+    pub ships: u32,
+    pub others: u32,
 }
 
 /// The most rows of each kind.
@@ -69,6 +79,18 @@ impl Popup {
     /// `stats`: what zKillboard makes of a pilot, when that's known.
     pub fn new<'a>(
         found: &[Dated],
+        most: Most,
+        types: &Types,
+        stats: impl Fn(u64) -> Option<&'a Stats>,
+    ) -> Popup {
+        Popup::with(found, &[], most, types, stats)
+    }
+
+    /// The same, with the pilots and ships in `first` before the others of
+    /// their kind.
+    pub fn with<'a>(
+        found: &[Dated],
+        first: &[Found],
         most: Most,
         types: &Types,
         stats: impl Fn(u64) -> Option<&'a Stats>,
@@ -109,9 +131,15 @@ impl Popup {
         let named = pilots.len() as u32;
         let flown: u32 = ships.iter().map(|s| s.2).sum();
         // The worst first; the last seen, of those alike.
-        pilots.sort_by_key(|&(time, id, _)| std::cmp::Reverse((threat(stats(id)), time)));
+        let is_first =
+            |id| (first.iter()).any(|f| matches!(f, Found::Pilot { id: i, .. } if *i == id));
+        pilots.sort_by_key(|&(time, id, _)| {
+            std::cmp::Reverse((is_first(id), threat(stats(id)), time))
+        });
         let mass = |ship| types.get(ship).map_or(0, |t| t.mass as u64);
-        ships.sort_by_key(|&(_, ship, _)| std::cmp::Reverse(mass(ship)));
+        let is_first =
+            |id| (first.iter()).any(|f| matches!(f, Found::Ship { ship, .. } if *ship == id));
+        ships.sort_by_key(|&(_, ship, _)| std::cmp::Reverse((is_first(ship), mass(ship))));
         lost.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
 
         let mut rows = Vec::new();

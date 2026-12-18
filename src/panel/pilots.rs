@@ -74,6 +74,7 @@ impl<K: Eq + Hash, T> Answers<K, T> {
 /// Who shows pilots. What's wanted by the first is asked first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Viewer {
+    Notifications,
     Map,
 }
 
@@ -356,6 +357,34 @@ mod tests {
         assert!(!answers.is_due(&1, now + RETRY * 2));
         answers.keep(1, None);
         assert_eq!(answers.get(1), Some(&5));
+    }
+
+    /// The map and a notification show the same pilots.
+    #[test]
+    fn a_pilot_is_asked_about_once() {
+        let mut known = Known::default();
+        let shows = |records: &[u64], unasked: &[u64], pictures: &[Picture]| Missing {
+            wanted: Wanted {
+                records: records.to_vec(),
+                unasked: unasked.to_vec(),
+                pictures: pictures.to_vec(),
+                ..Default::default()
+            },
+            shown: pictures.to_vec(),
+        };
+        let portrait = Picture::Pilot(1);
+        (known.viewers).insert(Viewer::Map, shows(&[2], &[1, 3], &[portrait]));
+        (known.viewers).insert(Viewer::Notifications, shows(&[], &[1, 2], &[portrait]));
+        let all = known.all_wanted();
+        // 2 was asked for: it doesn't count as unasked as well.
+        assert_eq!((all.records, all.unasked), (vec![2], vec![1, 3]));
+        assert_eq!(all.pictures, [portrait]);
+        // Told to one, known to both, before either draws again.
+        known.take(Learnt::Record(1, None));
+        assert_eq!(known.all_wanted().unasked, [3]);
+        known.close(Viewer::Map);
+        assert_eq!(known.all_wanted().records, [] as [u64; 0]);
+        assert_eq!(known.all_wanted().unasked, [2]);
     }
 
     #[test]

@@ -502,6 +502,24 @@ label in `text-secondary`, and buttons for what can be done. It then
 stays until it's closed, while the other cards are cut down to a title
 and a line. The intel report it's about has the same bar.
 
+About intel or a kill, it's drawn as the map's popup (see Map), with the
+same rows, and smaller: read in a second, in a fight.
+
+- How far it is from which character faces the system's name, in
+  `text-strong`: it's why it interrupts. Under it how many there are, then
+  camps and bubbles after a `warning` icon, and the worst tag last.
+- Five rows at most, so that four cards fit: what was lost, two pilots,
+  two ships or the gate they're at (three of a kind, when that's all
+  there are). Those the alert names come first and are never left out. The
+  last row says what is, by kind: "+12 pilots, +1 ship". No ages: all was
+  said at once.
+- Its height is settled when it comes. What's found out later fills
+  places that are there, and the worst pilots move up only while the
+  pointer is elsewhere. Unknown is `?`.
+- A click is for the whole card. In its details each pilot and ship is
+  there, and leads to its page on zKillboard.
+- The map's options for tags and for pictures count here too.
+
 **Tree.** Chevron, folder icon, label. Children indented 16 px.
 
 **Dialog.** Icon + question as title ("Join Fleet?"), body in `text`,
