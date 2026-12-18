@@ -14,6 +14,9 @@ use crate::panel::screens::intel_rows::ship_name;
 const PILOTS: usize = 3;
 const SHIPS: usize = 3;
 const KILLS: usize = 3;
+/// And of those who were there before, with others there since.
+const OLDER_PILOTS: usize = 1;
+const OLDER_SHIPS: usize = 1;
 /// What's known within this long, in seconds, goes together: what's
 /// older says how old it is.
 const TOGETHER: i64 = 60;
@@ -203,16 +206,20 @@ fn groups(known: &[&Dated]) -> Vec<Group> {
     let newest = there.iter().map(|(time, _)| *time).max().unwrap_or(0);
     let (new, old): (Vec<_>, Vec<_>) =
         (there.into_iter()).partition(|(time, _)| newest - time < TOGETHER);
-    let crowd = |of: Vec<(i64, &Dated)>, what: fn(Crowd) -> What| {
+    let crowd = |of: Vec<(i64, &Dated)>, what: fn(Crowd) -> What, short: bool| {
         let time = of.iter().map(|(time, _)| *time).max()?;
-        let what = what(Crowd::of(of.into_iter().map(|(_, d)| d).collect()));
+        let mut crowd = Crowd::of(of.into_iter().map(|(_, d)| d).collect());
+        if short {
+            crowd.shorten();
+        }
+        let what = what(crowd);
         Some(Group { time, what })
     };
     let mut groups: Vec<Group> = [
-        crowd(new, What::There),
-        crowd(gone, What::Clear),
+        crowd(new, What::There, false),
+        crowd(gone, What::Clear, true),
         lost(kills),
-        crowd(old, What::There),
+        crowd(old, What::There, true),
     ]
     .into_iter()
     .flatten()
@@ -256,9 +263,22 @@ impl Crowd {
         }
         crowd.ships = ships.into_iter().collect();
         crowd.ships.sort_by_key(|&(_, count)| Reverse(count));
-        let rest = crowd.ships.split_off(crowd.ships.len().min(SHIPS));
-        crowd.more_ships = rest.iter().map(|(_, count)| count).sum();
+        crowd.keep_ships(SHIPS);
         crowd
+    }
+
+    fn keep_ships(&mut self, most: usize) {
+        let rest = self.ships.split_off(self.ships.len().min(most));
+        self.more_ships += rest.iter().map(|(_, count)| count).sum::<u32>();
+    }
+
+    /// Count rather than name, but for someone alone.
+    fn shorten(&mut self) {
+        if self.pilots.len() > OLDER_PILOTS {
+            self.more_pilots += self.pilots.len() as u32;
+            self.pilots.clear();
+        }
+        self.keep_ships(OLDER_SHIPS);
     }
 }
 
@@ -419,6 +439,20 @@ mod tests {
         assert_eq!(crowd.more_ships, 4);
         let last: Vec<u64> = kills.last.iter().map(|k| k.id).collect();
         assert_eq!((last, kills.more), (vec![19, 18, 17], 17));
+    }
+
+    #[test]
+    fn who_was_there_before_is_shorter() {
+        let mut known: Vec<Dated> = (0..5).map(|i| at(100, pilot(i))).collect();
+        known.extend([at(100, ship("Sabre", 3)), at(100, ship("Loki", 2))]);
+        known.push(at(1000, pilot(9)));
+        let groups = groups(&known.iter().collect::<Vec<_>>());
+        let What::There(before) = &groups[1].what else {
+            panic!("{groups:?}");
+        };
+        assert!(before.pilots.is_empty());
+        assert_eq!((before.more_pilots, before.more_ships), (5, 2));
+        assert_eq!(before.ships.len(), 1);
     }
 
     #[test]

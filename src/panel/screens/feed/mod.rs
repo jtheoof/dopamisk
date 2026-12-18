@@ -8,7 +8,8 @@
 //!
 //! Rows come and go every few seconds. While the pointer moves over the
 //! list they wait, for a click to land on what was aimed at, and the one
-//! it rests on stays under it.
+//! it rests on stays under it. Not at the top of the list, where what's
+//! new has to be seen.
 
 mod model;
 
@@ -33,7 +34,7 @@ use crate::intel::state::{Found, Known};
 use crate::panel::kit::{
     icons, Button, Checkbox, Choice, Choices, Dropdown, InputEvent, InputState, Link, TextInput,
 };
-use crate::panel::theme::{color, size, tokens};
+use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::Tokens;
 
 /// How often the ages are looked at.
@@ -413,7 +414,12 @@ impl Render for FeedView {
                 div()
                     .flex()
                     .items_center()
-                    .child(title.flex_none().w(size::AGE))
+                    .child(
+                        title
+                            .flex_none()
+                            .w(size::OPTIONS_LABEL)
+                            .text_size(text::DETAIL),
+                    )
                     .child(div().flex().flex_wrap().gap_x(size::S16).children(boxes))
             });
             div()
@@ -515,6 +521,7 @@ fn line(row: &Rc<Row>, options: &IntelFeed, now: i64, t: &Tokens) -> AnyElement 
     let when = part(color(ink), ago(age))
         .flex_none()
         .w(size::AGE)
+        .whitespace_nowrap()
         .text_right();
     let mut words = vec![system(
         0,
@@ -525,18 +532,25 @@ fn line(row: &Rc<Row>, options: &IntelFeed, now: i64, t: &Tokens) -> AnyElement 
         t,
     )];
     for group in &row.groups {
-        if row.is_older(group) {
-            let ago = format!("{} ago:", ago(now - group.time));
-            words.push(part(aside, ago).into_any_element());
-        }
+        let begins = words.len();
         match &group.what {
             What::There(there) => crowd(there, true, t, &mut words),
             What::Clear(gone) => {
-                words.push(part(color(t.positive), "Clear").into_any_element());
-                words.push(part(aside, "of").into_any_element());
+                words.push(part(color(t.positive), "Clear of").into_any_element());
                 crowd(gone, false, t, &mut words);
             }
             What::Kills(lost) => kills(lost, row.system, t, &mut words),
+        }
+        if row.is_older(group) && begins < words.len() {
+            // How old it is, in one piece with the first of it, and
+            // farther from what's before, which is of another time.
+            let ago = part(aside, format!("{} ago:", ago(now - group.time)));
+            let first = words.remove(begins);
+            let piece = div().flex().flex_none().whitespace_nowrap().gap(size::S8);
+            words.insert(begins, piece.child(ago).child(first).into_any_element());
+            let before = words.remove(begins - 1);
+            let before = div().min_w_0().mr(size::S8).child(before);
+            words.insert(begins - 1, before.into_any_element());
         }
     }
     intel_rows::row(row.system, options.compact, when, words, t)
@@ -574,6 +588,11 @@ fn crowd(crowd: &Crowd, there: bool, t: &Tokens, words: &mut Vec<AnyElement>) {
         words.push(match (found, model::word(found)) {
             (&Found::Gate { to, ansiblex }, _) => {
                 let after = if ansiblex { " Ansiblex" } else { " gate" };
+                if !there {
+                    let name = &eve_data::universe().systems[to].name;
+                    words.push(part(ink, format!("{name}{after}")).into_any_element());
+                    continue;
+                }
                 system(words.len(), to, ("", after), false, None, t)
             }
             (Found::NoVisual, Some(word)) => part(color(t.text_secondary), word).into_any_element(),
@@ -592,8 +611,8 @@ fn kills(kills: &Kills, at: usize, t: &Tokens, words: &mut Vec<AnyElement>) {
     for (i, kill) in kills.last.iter().enumerate() {
         let lost = model::lost_name(kill.lost);
         let tip: SharedString = match &kill.victim {
-            Some(victim) => format!("{victim} lost this {lost}").into(),
-            None => format!("This {lost} was lost").into(),
+            Some(victim) => format!("{victim} lost this {lost}: see it on zKillboard").into(),
+            None => format!("This {lost} was lost: see it on zKillboard").into(),
         };
         let url = format!("https://zkillboard.com/kill/{}/", kill.id);
         let link = Link::new(("kill", kill.id), url).label(lost).tip(tip);

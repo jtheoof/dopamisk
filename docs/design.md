@@ -451,9 +451,12 @@ In a list of what's known now, how long ago comes first, right aligned:
 in `text-strong` for a minute, then in `text-secondary`. What's older than
 the rest of its row says so before it ("3m ago:"), and what's gone is in
 `text-secondary` after a `positive` "Clear of", with no `warning` icon.
+Kills are links after a `negative` "Kills:". A long list names a few and
+counts the rest ("+5 ships").
 
 **Link.** In `primary`, underlined under the pointer. A tab stop, the
-focus ring along its edge.
+focus ring along its edge. It leads to a web page or to something in
+Dopamisk, and has a tooltip where its words don't say which.
 
 **Tree.** Chevron, folder icon, label. Children indented 16 px.
 
