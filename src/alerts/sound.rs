@@ -1,0 +1,277 @@
+//! The sounds: a few of our own, made here from sines, or the user's
+//! file. EVE's are CCP's and Rift's come from others, so neither is used.
+//!
+//! PipeWire's `pw-play` plays them, or `paplay` where it isn't: with
+//! neither there's no sound, said once in the log.
+
+use super::rules::{BuiltIn, Sound};
+use std::f32::consts::TAU;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+const RATE: u32 = 44_100;
+/// A file is cut short after this: an alert isn't a song.
+const LONGEST: Duration = Duration::from_secs(15);
+/// Sounds playing at once, at most.
+const AT_ONCE: usize = 3;
+
+static PLAYING: AtomicUsize = AtomicUsize::new(0);
+
+/// Play `sound` at `volume`, 0 to 100, without waiting for it.
+pub fn play(sound: &Sound, volume: u8) {
+    // Not from a unit test: the developer would hear it.
+    if cfg!(test) || volume == 0 {
+        return;
+    }
+    if PLAYING.fetch_add(1, Ordering::Relaxed) >= AT_ONCE {
+        PLAYING.fetch_sub(1, Ordering::Relaxed);
+        return;
+    }
+    let sound = sound.clone();
+    let play = move || {
+        let played = match &sound {
+            Sound::BuiltIn(b) => file_of(*b).and_then(|path| play_file(&path, volume)),
+            Sound::File(path) => play_file(path, volume),
+        };
+        if let Err(e) = played {
+            eprintln!("Alerts: couldn't play {}: {e}", sound.name());
+        }
+        PLAYING.fetch_sub(1, Ordering::Relaxed);
+    };
+    let spawned = std::thread::Builder::new().name("sound".into()).spawn(play);
+    if let Err(e) = spawned {
+        PLAYING.fetch_sub(1, Ordering::Relaxed);
+        eprintln!("Alerts: couldn't play a sound: {e}");
+    }
+}
+
+/// How the players are asked: no shell, and nothing in `path` can be
+/// taken for an option.
+fn players(path: &Path, volume: u8) -> [Command; 2] {
+    // Half of it sounds half as loud.
+    let loud = f32::from(volume.min(100)) / 100.;
+    let linear = loud.powi(3);
+    let mut pipewire = Command::new("pw-play");
+    pipewire.args([
+        "--media-role=Notification",
+        &format!("--volume={linear:.4}"),
+    ]);
+    let mut pulse = Command::new("paplay");
+    pulse.args(["--client-name=Dopamisk", "--property=media.role=event"]);
+    // Its scale is in steps of loudness already.
+    pulse.arg(format!("--volume={}", (loud * 65_536.) as u32));
+    [pipewire, pulse].map(|mut player| {
+        player.arg("--").arg(path);
+        player.stdin(Stdio::null()).stdout(Stdio::null());
+        player.stderr(Stdio::null());
+        player
+    })
+}
+
+fn play_file(path: &Path, volume: u8) -> std::io::Result<()> {
+    if !path.is_absolute() {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidInput,
+            "its whole path is needed, from /",
+        ));
+    }
+    std::fs::metadata(path)?;
+    for mut player in players(path, volume) {
+        match player.spawn() {
+            Ok(child) => match wait(child) {
+                Ok(true) => return Ok(()),
+                // It may not reach the server, or not know the format.
+                Ok(false) => continue,
+                Err(e) => return Err(e),
+            },
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Ordering::Relaxed) {
+        eprintln!("Alerts: no sound: pw-play (PipeWire) and paplay are missing, or can't play it");
+    }
+    Ok(())
+}
+
+/// Whether it ended well, or was playing for long enough.
+fn wait(mut player: Child) -> std::io::Result<bool> {
+    let start = Instant::now();
+    loop {
+        if let Some(status) = player.try_wait()? {
+            return Ok(status.success());
+        }
+        if start.elapsed() >= LONGEST {
+            player.kill()?;
+            player.wait()?;
+            return Ok(true);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Where a sound of ours is, written there if it isn't yet.
+fn file_of(sound: BuiltIn) -> std::io::Result<PathBuf> {
+    let dir = dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("dopamisk/sounds");
+    let path = dir.join(format!("{}.wav", sound.label().to_lowercase()));
+    let wav = wav(&samples(sound));
+    if std::fs::read(&path).is_ok_and(|there| there == wav) {
+        return Ok(path);
+    }
+    std::fs::create_dir_all(&dir)?;
+    // Whole at once: another alert may be about to play it.
+    let half = path.with_extension(format!("{}.part", std::process::id()));
+    std::fs::write(&half, wav)?;
+    std::fs::rename(&half, &path)?;
+    Ok(path)
+}
+
+/// A tone that comes at once and fades.
+struct Tone {
+    /// In seconds.
+    at: f32,
+    lasts: f32,
+    /// In Hz; it slides from one to the other.
+    from: f32,
+    to: f32,
+    loud: f32,
+    /// How loud its multiples are: the more, the sharper it sounds.
+    overtones: &'static [(f32, f32)],
+    /// Whether it fades from the start, as a bell, or only at its end.
+    rings: bool,
+}
+
+const SOFT: &[(f32, f32)] = &[(2., 0.15)];
+const SHARP: &[(f32, f32)] = &[(2., 0.4), (3., 0.35), (5., 0.15)];
+const METAL: &[(f32, f32)] = &[(2.0, 0.5), (2.76, 0.35), (5.4, 0.15)];
+
+fn tones(sound: BuiltIn) -> Vec<Tone> {
+    let ring = |at, lasts, hz, loud, overtones| Tone {
+        at,
+        lasts,
+        from: hz,
+        to: hz,
+        loud,
+        overtones,
+        rings: true,
+    };
+    let beep = |at, lasts, from, to| Tone {
+        at,
+        lasts,
+        from,
+        to,
+        loud: 0.9,
+        overtones: SHARP,
+        rings: false,
+    };
+    match sound {
+        BuiltIn::Ping => vec![ring(0., 0.35, 1175., 0.8, SOFT)],
+        BuiltIn::Chime => vec![
+            ring(0., 0.5, 659., 0.7, SOFT),
+            ring(0.14, 0.7, 988., 0.7, SOFT),
+        ],
+        BuiltIn::Bell => vec![ring(0., 1.6, 523., 0.9, METAL)],
+        BuiltIn::Pulse => (0..3)
+            .map(|i| ring(i as f32 * 0.16, 0.15, 440., 0.9, SHARP))
+            .collect(),
+        BuiltIn::Warning => (0..4)
+            .map(|i| {
+                let hz = if i % 2 == 0 { 784. } else { 587. };
+                beep(i as f32 * 0.18, 0.16, hz, hz)
+            })
+            .collect(),
+        BuiltIn::Alarm => (0..5)
+            .map(|i| beep(i as f32 * 0.3, 0.27, 620., 1240.))
+            .collect(),
+    }
+}
+
+/// One channel, -1 to 1.
+fn samples(sound: BuiltIn) -> Vec<f32> {
+    let tones = tones(sound);
+    let end = tones.iter().map(|t| t.at + t.lasts).fold(0., f32::max);
+    let mut out = vec![0.; (end * RATE as f32) as usize + 1];
+    for tone in &tones {
+        let start = (tone.at * RATE as f32) as usize;
+        let count = (tone.lasts * RATE as f32) as usize;
+        let mut turned = 0.;
+        for (i, sample) in out[start..].iter_mut().take(count).enumerate() {
+            let (t, part) = (i as f32 / RATE as f32, i as f32 / count as f32);
+            turned += (tone.from + (tone.to - tone.from) * part) / RATE as f32;
+            let mut wave = (TAU * turned).sin();
+            for (times, loud) in tone.overtones {
+                wave += loud * (TAU * turned * times).sin();
+            }
+            let fades = if tone.rings { (-5. * part).exp() } else { 1. };
+            // Ends at nothing, and starts there: no click.
+            let edges = (t / 0.004).min((tone.lasts - t) / 0.02).clamp(0., 1.);
+            *sample += tone.loud * wave * fades * edges;
+        }
+    }
+    let peak = out.iter().fold(0f32, |peak, s| peak.max(s.abs()));
+    let scale = if peak > 0. { 0.8 / peak } else { 0. };
+    out.iter_mut().for_each(|s| *s *= scale);
+    out
+}
+
+/// A WAV file of one channel in 16 bits.
+fn wav(samples: &[f32]) -> Vec<u8> {
+    let data = samples.len() as u32 * 2;
+    let mut out = Vec::with_capacity(44 + data as usize);
+    out.extend(b"RIFF");
+    out.extend((36 + data).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    out.extend(1u16.to_le_bytes());
+    out.extend(1u16.to_le_bytes());
+    out.extend(RATE.to_le_bytes());
+    out.extend((RATE * 2).to_le_bytes());
+    out.extend(2u16.to_le_bytes());
+    out.extend(16u16.to_le_bytes());
+    out.extend(b"data");
+    out.extend(data.to_le_bytes());
+    for sample in samples {
+        let sample = (sample.clamp(-1., 1.) * f32::from(i16::MAX)) as i16;
+        out.extend(sample.to_le_bytes());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sounds_are_short_loud_and_end_in_silence() {
+        for sound in BuiltIn::ALL {
+            let all = samples(sound);
+            let secs = all.len() as f32 / RATE as f32;
+            assert!((0.2..2.).contains(&secs), "{sound:?}: {secs}");
+            let peak = all.iter().fold(0f32, |p, s| p.max(s.abs()));
+            assert!((0.79..0.81).contains(&peak), "{sound:?}: {peak}");
+            assert!(all[0].abs() < 0.01 && all.last().unwrap().abs() < 0.01);
+            let wav = wav(&all);
+            assert_eq!(wav.len(), 44 + all.len() * 2);
+            assert_eq!(&wav[..4], b"RIFF");
+        }
+    }
+
+    #[test]
+    fn a_path_is_never_an_option() {
+        for player in players(Path::new("/home/ana/--help.ogg"), 50) {
+            let args: Vec<_> = player.get_args().map(|a| a.to_str().unwrap()).collect();
+            assert_eq!(args[args.len() - 2..], ["--", "/home/ana/--help.ogg"]);
+        }
+        assert!(play_file(Path::new("-v"), 50).is_err());
+        let [pipewire, pulse] = players(Path::new("/a"), 50);
+        let has = |c: &Command, arg: &str| c.get_args().any(|a| a == arg);
+        assert!(has(&pipewire, "--volume=0.1250"));
+        assert!(has(&pulse, "--volume=32768"));
+    }
+}
