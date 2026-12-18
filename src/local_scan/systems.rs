@@ -14,8 +14,8 @@
 //! is where the character is. The member list itself is never logged,
 //! which is why the threat count comes from the screen.
 
+use crate::log_tail::LogTail;
 use std::collections::HashMap;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 const SYSTEM_CHANGE: &str = "EVE System > Channel changed to Local : ";
@@ -64,13 +64,10 @@ fn session_start(file_name: &str) -> Option<&str> {
     (stamp.as_bytes()[8] == b'_' && digits(&stamp[..8]) && digits(&stamp[9..])).then_some(stamp)
 }
 
-/// One log file read up to `offset`.
+/// A character's Local log, and what it said so far.
 #[derive(Debug)]
 struct Tail {
-    path: PathBuf,
-    offset: u64,
-    /// Bytes after the last complete line, kept for the next read.
-    pending: Vec<u8>,
+    log: LogTail,
     listener: Option<String>,
     system: Option<String>,
 }
@@ -78,46 +75,21 @@ struct Tail {
 impl Tail {
     fn new(path: PathBuf) -> Self {
         Self {
-            path,
-            offset: 0,
-            pending: Vec::new(),
+            log: LogTail::new(path),
             listener: None,
             system: None,
         }
     }
 
     fn read_new(&mut self) -> std::io::Result<()> {
-        let mut file = std::fs::File::open(&self.path)?;
-        file.seek(SeekFrom::Start(self.offset))?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
-        self.offset += bytes.len() as u64;
-        self.pending.extend_from_slice(&bytes);
-        self.feed();
-        Ok(())
-    }
-
-    /// Parse the complete lines in `pending`, keep the rest.
-    fn feed(&mut self) {
-        let units: Vec<u16> = self
-            .pending
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&b| u16::from_le_bytes(b))
-            .collect();
-        let Some(last_newline) = units.iter().rposition(|&u| u == u16::from(b'\n')) else {
-            return;
-        };
-        let text = String::from_utf16_lossy(&units[..last_newline]);
-        for line in text.lines() {
-            match parse_line(line) {
+        for line in self.log.read_new()? {
+            match parse_line(&line) {
                 Line::Listener(name) => self.listener = Some(name.to_string()),
                 Line::System(system) => self.system = Some(system.to_string()),
                 Line::Other => {}
             }
         }
-        self.pending.drain(..(last_newline + 1) * 2);
+        Ok(())
     }
 }
 
@@ -180,11 +152,14 @@ impl SystemTracker {
                 .tails
                 .entry(id)
                 .or_insert_with(|| Tail::new(path.clone()));
-            if tail.path != path {
+            if tail.log.path() != path {
                 *tail = Tail::new(path);
             }
             if let Err(e) = tail.read_new() {
-                eprintln!("Local scan: could not read {}: {e}", tail.path.display());
+                eprintln!(
+                    "Local scan: could not read {}: {e}",
+                    tail.log.path().display()
+                );
                 continue;
             }
             let (Some(character), Some(system)) = (&tail.listener, &tail.system) else {
@@ -215,7 +190,8 @@ impl SystemTracker {
             .tails
             .values()
             .filter(|tail| {
-                tail.path
+                tail.log
+                    .path()
                     .file_name()
                     .and_then(|n| n.to_str())
                     .and_then(session_start)

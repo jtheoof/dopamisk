@@ -17,6 +17,7 @@ mod ipc;
 mod keys;
 mod local_scan;
 mod lock;
+mod log_tail;
 #[cfg(feature = "map")]
 mod map;
 mod notify;
