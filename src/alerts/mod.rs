@@ -13,3 +13,4 @@
 #![allow(dead_code)]
 
 pub mod game_log;
+pub mod rules;
