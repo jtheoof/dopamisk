@@ -57,6 +57,8 @@ pub struct Head {
     pub count: u32,
     pub time: i64,
     pub clear: bool,
+    /// The alerts that ask for it, in their sentences.
+    pub alerts: Vec<String>,
 }
 
 /// Narrower when no pilot is named: there's nothing to put at the right.
@@ -196,6 +198,7 @@ fn summary(head: &Head, popup: &Popup, look: &Look) -> Div {
     line()
         .child(div().flex_none().text_color(color(ink)).child(said))
         .children(worst)
+        .children(bell(&head.alerts, t))
         .children(aside.map(|(said, ink): (SharedString, _)| {
             div()
                 .flex_1()
@@ -205,6 +208,24 @@ fn summary(head: &Head, popup: &Popup, look: &Look) -> Div {
                 .text_color(color(ink))
                 .child(said)
         }))
+}
+
+/// An alert asks for this: which, in a tooltip.
+pub fn bell(alerts: &[String], t: &Tokens) -> Option<Stateful<Div>> {
+    let said = match alerts {
+        [] => return None,
+        [one] => format!("Your alert: {one}"),
+        all => format!("Your alerts:\n{}", all.join("\n")),
+    };
+    let icon = Icon::new(icons::ALERTS).size(size::ICON_SMALL);
+    Some(
+        div()
+            .id("alerted")
+            .flex_none()
+            .text_color(color(t.text_strong))
+            .tip(said)
+            .child(icon),
+    )
 }
 
 /// The tag of a whole system: the worst of its pilots', with how many

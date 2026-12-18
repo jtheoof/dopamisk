@@ -36,11 +36,11 @@ use crate::intel::state::Known;
 use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{Inputs, Mode, Painted};
 use crate::map::history::History;
-use crate::map::intel::{self, Age, Layer};
+use crate::map::intel::{self, Layer, NEW};
 use crate::map::jump_range::{self, Ship};
 use crate::map::popup::contains;
 use crate::map::status::{Status, Timer};
-use crate::panel::intel::News;
+use crate::panel::intel::{AskedFor, News, Told};
 use crate::panel::kit::icons;
 use crate::panel::motion;
 use crate::panel::tokens::Tokens;
@@ -157,7 +157,10 @@ impl Screen for Map {
         let new_eden = Rc::new(Chart::new(data, Kind::NewEden));
         let subs = vec![
             cx.observe(&shared.intel, |map, _, cx| map.heard(cx)),
-            cx.subscribe(&shared.intel, |map, _, news, cx| map.came(news, cx)),
+            cx.subscribe(&shared.intel, |map, _, news: &News, cx| map.came(news, cx)),
+            cx.subscribe(&shared.intel, |map, _, asked: &AskedFor, cx| {
+                map.asked_for(asked, cx)
+            }),
             cx.observe(&shared.store, |map, _, cx| map.configured(cx)),
         ];
         let mut map = Map {
@@ -310,7 +313,7 @@ impl Map {
     /// Reports and kills came, for the history.
     fn came(&mut self, news: &News, cx: &mut Context<Self>) {
         if news.restart {
-            self.history = History::default();
+            self.history.restart();
         }
         let now = now();
         for heard in &news.heard {
@@ -325,9 +328,28 @@ impl Map {
                 continue;
             }
             let near = jumps.get(&kill.system).is_some_and(|&n| n <= NEAR);
-            let counts = near || self.sees(kill.system);
+            // They're often known a minute or two late, when no popup
+            // opens for them either.
+            let counts = now - kill.time < NEW && (near || self.sees(kill.system));
             self.history.kill(kill, counts, now);
         }
+        cx.notify();
+    }
+
+    /// Some of what came is what an alert asks for.
+    fn asked_for(&mut self, asked: &AskedFor, cx: &mut Context<Self>) {
+        let (system, time) = match &asked.what {
+            Told::Heard(heard) => (heard.sense.moved_to.or(heard.system), heard.report.time),
+            Told::Kill(kill) => (Some(kill.system), kill.time),
+        };
+        let Some(system) = system.filter(|&s| self.is_on_map(s)) else {
+            return;
+        };
+        if let Told::Kill(kill) = &asked.what {
+            // Listed however old or far: an alert told of it.
+            self.history.kill(kill, true, now());
+        }
+        (self.history).asked_for(system, time, asked.alerts.clone());
         cx.notify();
     }
 
@@ -490,14 +512,20 @@ impl Map {
         }
     }
 
-    /// Whether a system's intel opens a popup by itself, if it's in sight
-    /// and there's room: it's new, and wasn't closed.
+    /// Since when a system's intel opens a popup by itself, if it's in
+    /// sight and there's room: it's new, and wasn't closed.
+    fn popup_since(&self, system: usize, now: i64) -> Option<i64> {
+        let intel = self.intel.get(&system)?;
+        if !self.settings.popups || intel.clear {
+            return None;
+        }
+        let since = intel.time;
+        let closed = self.closed.get(&system).is_some_and(|&at| since <= at);
+        (now - since < NEW && !closed).then_some(since)
+    }
+
     fn opens_popup(&self, system: usize, now: i64) -> bool {
-        let Some(intel) = self.intel.get(&system) else {
-            return false;
-        };
-        let closed = self.closed.get(&system) == Some(&intel.time);
-        self.settings.popups && !intel.clear && intel.age(now) == Age::New && !closed
+        self.popup_since(system, now).is_some()
     }
 
     /// Don't open these by themselves again for the same intel.
@@ -552,6 +580,7 @@ impl Map {
             count: heard.map_or(0, |i| i.count),
             time: heard.map_or(0, |i| i.time),
             clear: heard.is_some_and(|i| i.clear),
+            alerts: self.alerts_of(system),
             holder: holder.map(|h| h.clone().into()),
             jumps: intel.jumps.get(&system).copied(),
             mine: (!mine.is_empty()).then(|| {
@@ -559,6 +588,12 @@ impl Map {
                 format!("{} {are}", mine.join(", ")).into()
             }),
         }
+    }
+
+    /// The alerts that ask for what's going on in a system.
+    fn alerts_of(&self, system: usize) -> Vec<String> {
+        let entry = self.history.alerted(system);
+        entry.map(|e| e.alerts.clone()).unwrap_or_default()
     }
 
     /// What the intel's rows are drawn from.

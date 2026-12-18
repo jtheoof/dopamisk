@@ -5,7 +5,7 @@
 //!
 //! It's kept in memory only, and goes when Dopamisk quits.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
 use crate::eve_data::{types::Types, universe::Universe};
@@ -29,6 +29,10 @@ pub struct Entry {
     pub began: i64,
     /// The system was said to be clear, of what the entry before has.
     pub clear: bool,
+    /// The alerts that ask for what was told here, in their sentences, and
+    /// when the last of it was: whether they said so or were resting.
+    pub alerts: Vec<String>,
+    pub alerted: Option<i64>,
     found: Vec<Dated>,
     /// Counts up with each piece of news; 0 for what was old when heard.
     news: u64,
@@ -49,6 +53,9 @@ pub struct History {
     entries: Rc<Vec<Entry>>,
     news: u64,
     seen: u64,
+    /// What alerts asked for: the system, when it was told, and their
+    /// sentences. For when the same is read again.
+    asked_for: VecDeque<(usize, i64, Vec<String>)>,
 }
 
 impl Entry {
@@ -87,6 +94,50 @@ impl History {
         systems.len()
     }
 
+    /// What's going on in `system`, if an alert asks for it.
+    pub fn alerted(&self, system: usize) -> Option<&Entry> {
+        let last = self.entries.iter().find(|e| e.system == system)?;
+        (!last.clear && last.alerted.is_some()).then_some(last)
+    }
+
+    /// Start over: what was reported is read again.
+    pub fn restart(&mut self) {
+        *self = History {
+            asked_for: std::mem::take(&mut self.asked_for),
+            ..History::default()
+        };
+    }
+
+    /// What was told of `system` at `time` is what the alerts with these
+    /// sentences ask for.
+    pub fn asked_for(&mut self, system: usize, time: i64, alerts: Vec<String>) {
+        self.asked_for.push_back((system, time, alerts));
+        if self.asked_for.len() > MOST {
+            self.asked_for.pop_front();
+        }
+        self.mark(system, time);
+    }
+
+    fn mark(&mut self, system: usize, time: i64) {
+        let asked = |(s, t, _): &&(usize, i64, Vec<String>)| (*s, *t) == (system, time);
+        let mut asked = self.asked_for.iter().filter(asked).peekable();
+        if asked.peek().is_none() {
+            return;
+        }
+        let during =
+            |e: &&mut Entry| e.system == system && !e.clear && (e.began..=e.time).contains(&time);
+        let entries = Rc::make_mut(&mut self.entries);
+        let Some(entry) = entries.iter_mut().find(during) else {
+            return;
+        };
+        entry.alerted = entry.alerted.max(Some(time));
+        for alert in asked.flat_map(|a| &a.2) {
+            if !entry.alerts.contains(alert) {
+                entry.alerts.push(alert.clone());
+            }
+        }
+    }
+
     /// All of it was looked at.
     pub fn see(&mut self) {
         self.seen = self.news;
@@ -122,12 +173,12 @@ impl History {
             }
             _ => {}
         }
+        self.mark(system, time);
         self.tidy();
     }
 
     /// A kill: part of what goes on there if something does, else
-    /// something new if it `counts`. They're often known a minute or two
-    /// late, when no popup opens for them either.
+    /// something new if it `counts`.
     pub fn kill(&mut self, kill: &Kill, counts: bool, now: i64) {
         let time = kill.time;
         let lost = Found::Kill {
@@ -155,11 +206,12 @@ impl History {
         if let Some(entry) = self.going_on(kill.system, time) {
             merge(&mut entry.found, time, false, &found);
             entry.tell(time, news);
-        } else if counts && now - time < NEW {
+        } else if counts {
             let mut known = Vec::new();
             merge(&mut known, time, false, &found);
             self.begin(kill.system, time, known, news);
         }
+        self.mark(kill.system, time);
         self.tidy();
     }
 
@@ -199,6 +251,8 @@ impl History {
             time,
             began: time,
             clear: false,
+            alerts: Vec::new(),
+            alerted: None,
             found,
             news,
         };
@@ -351,7 +405,6 @@ mod tests {
         history.report(100, HERE, &sense(&[]), 100);
         history.report(100, HERE, &sense(&[Found::NoVisual]), 100);
         history.kill(&kill(100), false, 100);
-        history.kill(&kill(100), true, 100 + NEW);
         assert!(history.entries().is_empty());
         history.report(90, HERE + 1, &sense(&[Found::Spike]), 90);
         assert_eq!(all(&history), [(90, "Spike".into())]);
@@ -388,6 +441,34 @@ mod tests {
             all(&history)[1],
             (100, "1 hostile; Loki lost; Pilot 2".into())
         );
+    }
+
+    #[test]
+    fn what_an_alert_asks_for_is_marked() {
+        let alert = || vec!["When a Loki is reported in N2IS-B".to_string()];
+        let mut history = History::default();
+        let tell = |history: &mut History| {
+            history.report(100, HERE, &sense(&[pilot(1)]), 100);
+            history.report(130, HERE, &sense(&[pilot(2)]), 130);
+        };
+        tell(&mut history);
+        assert!(history.alerted(HERE).is_none());
+        history.asked_for(HERE, 100, alert());
+        history.asked_for(HERE, 130, alert());
+        let entry = history.alerted(HERE).unwrap();
+        assert_eq!((entry.alerts.clone(), entry.alerted), (alert(), Some(130)));
+        // Read again, when the alerts don't judge it a second time.
+        history.restart();
+        assert!(history.entries().is_empty());
+        tell(&mut history);
+        assert_eq!(history.alerted(HERE).unwrap().alerts, alert());
+        // Nothing to mark once it's clear, though it's still there to read.
+        history.report(160, HERE, &clear(), 160);
+        assert!(history.alerted(HERE).is_none());
+        assert_eq!(history.entries()[1].alerts, alert());
+        // Nor is what comes next.
+        history.report(170, HERE, &sense(&[pilot(3)]), 170);
+        assert!(history.alerted(HERE).is_none());
     }
 
     #[test]

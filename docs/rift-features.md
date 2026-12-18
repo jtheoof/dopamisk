@@ -130,6 +130,7 @@ Dopamisk has a region map (`dopamisk map`) with your characters on it.
 - [ ] not from Rift: each part of the popup can be switched off
 - [ ] not from Rift: popups can be closed, and fade before they go; the
   legend can be switched off
+- [ ] not from Rift: what one of my alerts asks for has a bell
 - [ ] change: what was reported lately is a list over the map, with a count
   of what's new, instead of Rift's panel of notifications
 - [ ] later: markers; Ansiblexes as connections; Thera and Turnur;

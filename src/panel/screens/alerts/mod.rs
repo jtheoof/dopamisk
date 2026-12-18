@@ -35,7 +35,7 @@ use crate::eve_api::{Affiliation, Api};
 use crate::eve_login::Logins;
 use crate::intel::positions::now;
 use crate::notifications::{Notification, Origin};
-use crate::panel::intel::{Intel, News};
+use crate::panel::intel::{AskedFor, Intel, News, Told};
 use crate::panel::kit::icons;
 use crate::panel::theme::size;
 use crate::panel_bridge::UiRequest;
@@ -304,15 +304,29 @@ impl Alerts {
         let intel = self.shared.intel.clone();
         let now = now();
         for heard in &news.heard {
-            if let Some(alert) = self.engine.heard(heard, now) {
+            let alert = self.engine.heard(heard, now);
+            self.say_asked_for(|| Told::Heard(heard.clone()), cx);
+            if let Some(alert) = alert {
                 intel.update(cx, |intel, cx| intel.mark_alerted(heard, cx));
                 self.alert(&alert, cx);
             }
         }
         for kill in &news.kills {
-            if let Some(alert) = self.engine.killed(kill, now) {
+            let alert = self.engine.killed(kill, now);
+            self.say_asked_for(|| Told::Kill(kill.clone()), cx);
+            if let Some(alert) = alert {
                 self.alert(&alert, cx);
             }
+        }
+    }
+
+    /// Tell the map that what was just judged is what an alert asks for.
+    fn say_asked_for(&mut self, what: impl FnOnce() -> Told, cx: &mut Context<Self>) {
+        let alerts = self.engine.take_fits();
+        if !alerts.is_empty() {
+            let what = what();
+            let intel = self.shared.intel.clone();
+            intel.update(cx, |_, cx| cx.emit(AskedFor { what, alerts }));
         }
     }
 
