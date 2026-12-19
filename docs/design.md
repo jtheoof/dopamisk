@@ -705,13 +705,16 @@ The popup over a system with intel, ours as well:
   details and the list below. It's there as well when the alert was
   pausing and said nothing. The map shows all intel; alerts decide what
   interrupts.
-- **Which open by themselves** is chosen beside the option that switches
-  them on: "All Intel", or "Only My Alerts", where one opens when an
-  alert asks for it and fades by when that was. If none can open, the
-  option says why in `negative`, with a link to Alerts. A choice that
-  belongs to a checkbox stands right after it, with 16 px before the
-  next option. The map alone (`dopamisk map` without Dopamisk) has no
-  alerts: the option says that, and there's no Notify Me About This.
+- **Which open by themselves** is what the list below has: there's one
+  choice for both, and it's made there. Beside the option that switches
+  popups on is what's chosen, in `text-secondary`, or
+  `text-disabled-label` while popups are off, with a link that opens the
+  list and puts the keyboard on the choice, and 16 px before the next
+  option. One that opens because an alert
+  asked for it fades by when that was. If none can open, the option says
+  why in `negative`, with a link to Alerts. The map alone (`dopamisk map`
+  without Dopamisk) has no alerts: the option says that, and there's no
+  Notify Me About This.
 - **Notify Me About This**, on a line of its own below the details'
   other buttons, starts an alert for that system in Alerts. Nothing is
   saved until the player does, and an alert being edited isn't lost.
@@ -725,6 +728,17 @@ history of notifications:
   icon. How many systems have news is on its corner, 16 px high, in the
   map's dark colour on `primary`, where it moves nothing as it comes and
   goes. The tooltip says it too.
+- **What's listed** is chosen at its top, where too much of it is seen:
+  "Only My Alerts", "Same as Intel Feed" with the feed's range after it
+  ("Within 5 Jumps"), or "All Intel". The range is the feed's own, and
+  changes with it. What an alert asked for is listed with each of them,
+  and that a system is clear with what it clears. The count on the button
+  is of what's listed. The longest range doesn't fit, so the choice has a
+  tooltip, which also says that popups follow it. The map itself shows all intel, whatever is
+  chosen.
+- **With nothing to list** it says why, as the feed does, how many systems
+  there's other intel on, and offers "Show All Intel" if there is some.
+  If no alert is on, "Open Alerts" comes first.
 - **An entry is what goes on in a system**, not a message: told of again
   it moves up, and after a quarter of an hour without a word the next
   report is another entry. "Reported clear" is a line of its own, isn't

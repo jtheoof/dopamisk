@@ -3,8 +3,8 @@
 //! picked.
 //!
 //! Drag or the arrows move the map, the wheel or + and - zoom, Space or 0
-//! shows all of it, Enter where the main is, F follows them, Escape closes the popups, then lets go
-//! of the system picked, Ctrl+F searches.
+//! shows all of it, Enter where the main is, F follows them, Escape closes
+//! the popups, then lets go of the system picked, Ctrl+F searches.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -27,7 +27,7 @@ use super::ships::Ships;
 use super::symbols;
 use super::{Map, Shared, Tab, MOST_JUMPS};
 use crate::clock::ago;
-use crate::config::{MapSettings, PopupsFor};
+use crate::config::{MapIntel, MapSettings};
 use crate::intel::popup::{Most, Popup};
 use crate::intel::positions::now;
 use crate::map::chart::{Camera, Chart, Kind};
@@ -42,11 +42,13 @@ use crate::panel::app::show_screen;
 use crate::panel::kit::frame;
 use crate::panel::kit::{
     column, icons, row, set_text, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, HelpIcon,
-    InputEvent, InputState, Link, Note, Radios, Tabs, TextInput, Tip as _, Tone, Truncated,
+    InputEvent, InputState, Link, Note, Tabs, TextInput, Tip as _, Tone, Truncated,
 };
 use crate::panel::pilots::Viewer;
 use crate::panel::screens::intel_card;
-use crate::panel::screens::intel_rows::{no_intel, options_button, Pointer};
+use crate::panel::screens::intel_rows::{
+    elsewhere, no_intel, nothing_near, options_button, Pointer,
+};
 use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::{Rgb, Tokens};
 use crate::panel_bridge::{self, UiRequest};
@@ -264,6 +266,10 @@ pub struct MapView {
     row: Option<usize>,
     rows: ScrollHandle,
     card: Option<Card>,
+    /// Which intel is listed.
+    which: Choices<Choice<MapIntel>>,
+    /// The keyboard goes there with the next frame.
+    to_choice: bool,
     /// The list as it's shown, whether its rows wait for the pointer, the
     /// row the keyboard is on, and how far it's scrolled.
     listed: Rc<Vec<Entry>>,
@@ -303,6 +309,9 @@ impl MapView {
         });
         let (jumps, pick_jumps) = Choices::new(window, cx, |view: &mut Self, jumps, _, cx| {
             (view.state).update(cx, |map, cx| map.set_nearby_jumps(jumps, cx))
+        });
+        let (which, pick_which) = Choices::new(window, cx, |view: &mut Self, which, _, cx| {
+            view.choose_intel(which, cx)
         });
         let (from, type_from) = SystemField::new(window, cx, |v| &mut v.from, Map::set_from);
         let (around, type_around) =
@@ -363,6 +372,8 @@ impl MapView {
             row: None,
             rows: ScrollHandle::new(),
             card: None,
+            which,
+            to_choice: false,
             listed: Rc::default(),
             resting: Pointer::default(),
             listed_row: None,
@@ -379,6 +390,7 @@ impl MapView {
                 pick_ship,
                 pick_level,
                 pick_jumps,
+                pick_which,
                 type_from,
                 type_around,
                 typed,
@@ -402,6 +414,7 @@ impl MapView {
         let (data, mode, ship) = (map.data, map.mode, map.ship);
         let (level, jumps) = (map.settings.jump_calibration, map.settings.nearby_jumps);
         let (from, around) = (map.from, map.around);
+        let (listed, which) = (map.settings.intel, map.intel_choices());
         let name = |system: Option<usize>| system.map_or("", |s| data.systems[s].name.as_str());
         let modes = choices(Mode::ALL, |m| m.name().into());
         self.mode.set(modes, Some(&mode), window, cx);
@@ -414,6 +427,8 @@ impl MapView {
             n => format!("{n} jumps").into(),
         });
         self.jumps.set(counts, Some(&jumps), window, cx);
+        let which = which.map(|(which, label)| Choice::new(which, label));
+        self.which.set(which.into(), Some(&listed), window, cx);
         self.from.show(from, name(from), window, cx);
         self.around.show(around, name(around), window, cx);
     }
@@ -585,6 +600,14 @@ impl MapView {
         // What's new is at the top.
         self.listed_rows.set_offset(Point::default());
         self.state.update(cx, |map, cx| map.list(on, cx));
+    }
+
+    /// Choose which intel is listed and opens popups.
+    fn choose_intel(&mut self, which: MapIntel, cx: &mut Context<Self>) {
+        // Listed at once, whatever is pointed at.
+        (self.resting, self.listed, self.listed_row) = Default::default();
+        self.listed_rows.set_offset(Point::default());
+        self.state.update(cx, |map, cx| map.set_intel(which, cx));
     }
 
     /// An entry of the list was pressed: show its system. The list gets
@@ -934,15 +957,29 @@ impl MapView {
             .text_size(text::DETAIL)
             .text_color(color(t.text_secondary))
             .child("Intel");
-        let which = [PopupsFor::All, PopupsFor::Alerts];
-        let state = self.state.clone();
-        let popups_for = Radios::new("popups-for", ["All Intel", "Only My Alerts"])
-            .selected(which.iter().position(|w| *w == settings.popups_for))
-            .disabled(!settings.popups)
-            .on_select(move |i, _, cx| {
-                state.update(cx, |map, cx| map.set_popups_for(which[i], cx));
-            });
-        let none = self.state.read(cx).no_alerts(cx).map(|(why, can_help)| {
+        let map = self.state.read(cx);
+        let chosen = map.intel_chosen();
+        let view = cx.weak_entity();
+        let follows = div()
+            .flex()
+            .items_center()
+            .gap(size::S4)
+            .text_size(text::DETAIL)
+            .text_color(color(match settings.popups {
+                true => t.text_secondary,
+                false => t.text_disabled_label,
+            }))
+            .child(format!("{chosen}, as in"))
+            .child(Link::to("to-history", "Intel History", move |cx| {
+                let _ = view.update(cx, |view, cx| {
+                    view.to_choice = true;
+                    view.state.update(cx, |map, cx| map.list(true, cx));
+                    cx.notify();
+                });
+            }));
+        let none = map.no_alerts(cx).filter(|_| settings.popups);
+        let none = none.map(|(why, can_help)| {
+            let why = format!("{why}, so none opens by itself.");
             row()
                 .child(Note::new(why, Tone::Negative).dense())
                 .when(can_help, |d| {
@@ -960,7 +997,7 @@ impl MapView {
                 |s, on| s.popups = on,
             ))
             // Apart from the options that aren't about popups.
-            .child(div().mr(size::S8).child(popups_for))
+            .child(div().mr(size::S8).child(follows))
             .child(
                 self.option("tags", "Tags and Danger", settings.tags, |s, on| {
                     s.tags = on
@@ -1516,6 +1553,45 @@ impl MapView {
         div().relative().flex_none().child(button).children(count)
     }
 
+    /// Why the list is empty, and what to do about it.
+    fn nothing_listed(&self, cx: &mut Context<Self>) -> AnyElement {
+        let map = self.state.read(cx);
+        if let Some(why) = no_intel(&map.shared, cx) {
+            return why;
+        }
+        let left_out = map.history.left_out();
+        let near = map.history.range().near;
+        let off = map.no_alerts(cx);
+        let said = match (map.settings.intel, off) {
+            (_, Some((why, _))) => format!("{why}, so nothing is listed."),
+            (MapIntel::Alerts, None) => "Nothing from your alerts yet.".into(),
+            (MapIntel::Feed, _) if left_out > 0 => nothing_near(near, &map.shared, cx).into(),
+            _ => "Nothing was reported yet. What's reported on the map is listed here.".into(),
+        };
+        let said = match (left_out, map.settings.intel) {
+            (0, _) => said,
+            (1, MapIntel::Alerts) => format!("{said} There's other intel on 1 system."),
+            (n, MapIntel::Alerts) => format!("{said} There's other intel on {n} systems."),
+            (n, _) => format!("{said} {}", elsewhere(n)),
+        };
+        let alerts = off.filter(|(_, can_help)| *can_help).map(|_| {
+            Button::new("alerts", "Open Alerts").on_click(|_, _, cx| show_screen("Alerts", cx))
+        });
+        let all = (left_out > 0).then(|| {
+            Button::new("all-intel", "Show All Intel")
+                .on_click(cx.listener(|view, _, _, cx| view.choose_intel(MapIntel::All, cx)))
+        });
+        let buttons: Vec<Button> = alerts.into_iter().chain(all).collect();
+        column(size::S8)
+            .px(size::S12)
+            .pb(size::S8)
+            .child(Note::new(said, Tone::Secondary))
+            .when(!buttons.is_empty(), |d| {
+                d.child(ButtonRow::new().buttons(buttons))
+            })
+            .into_any_element()
+    }
+
     /// What was reported lately, the newest first.
     fn history(&mut self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         if !self.state.read(cx).listing {
@@ -1554,17 +1630,12 @@ impl MapView {
             self.listed_rows.scroll_to_item(row);
         }
         self.listed_row = row;
-        let nothing = entries.is_empty().then(|| {
-            let shared = &self.state.read(cx).shared;
-            no_intel(shared, cx).unwrap_or_else(|| {
-                let said = "Nothing was reported yet. What's reported on the map is listed here.";
-                div()
-                    .px(size::S12)
-                    .pb(size::S4)
-                    .child(Note::new(said, Tone::Secondary))
-                    .into_any_element()
-            })
-        });
+        let nothing = entries.is_empty().then(|| self.nothing_listed(cx));
+        let map = self.state.read(cx);
+        let chosen = match map.settings.popups {
+            true => format!("Listed here, and opens popups: {}", map.intel_chosen()),
+            false => format!("Listed here: {}", map.intel_chosen()),
+        };
         let rows = div()
             .id("history-rows")
             .flex()
@@ -1585,6 +1656,8 @@ impl MapView {
                     cx.notify();
                 }
             }))
+            // It scrolls too: there's little room above the details.
+            .children(nothing)
             .children(rows);
         let title = div()
             .flex()
@@ -1613,7 +1686,15 @@ impl MapView {
             .text_size(text::DETAIL)
             .text_color(color(t.text))
             .child(title)
-            .children(nothing)
+            .child(
+                div().flex_none().px(size::S12).child(
+                    div()
+                        .id("which")
+                        // The longest are cut off.
+                        .tip(chosen)
+                        .child(Dropdown::new(&self.which).accessibility_label("Intel Listed")),
+                ),
+            )
             .child(
                 div()
                     .relative()
@@ -1977,6 +2058,10 @@ impl Render for MapView {
         // What had the keyboard is gone, such as a row of old intel.
         if window.focused(cx).is_none() {
             let focus = self.focus.clone();
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
+        if std::mem::take(&mut self.to_choice) {
+            let focus = self.which.focus_handle(cx);
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
         let cursor = match (

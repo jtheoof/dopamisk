@@ -404,14 +404,17 @@ impl Default for IntelSettings {
     }
 }
 
-/// The intel that opens popups on the map by itself.
+/// The intel that the map lists in its history and opens popups for. What
+/// an alert that's on asks for always is.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum PopupsFor {
-    #[default]
-    All,
-    /// What one of the alerts that are on asks for.
+pub enum MapIntel {
+    /// Nothing else.
     Alerts,
+    /// What's in the Intel Feed's range.
+    #[default]
+    Feed,
+    All,
 }
 
 /// `[map]` table.
@@ -431,10 +434,10 @@ pub struct MapSettings {
     pub ship: String,
     /// The level of Jump Drive Calibration, 0 to 5.
     pub jump_calibration: u8,
-    /// New intel near my characters opens its popup by itself.
+    /// Which intel is listed in the history and opens popups.
+    pub intel: MapIntel,
+    /// New intel opens its popup by itself.
     pub popups: bool,
-    /// Which of it does.
-    pub popups_for: PopupsFor,
     /// Portraits and logos in the popups, from EVE's image server.
     pub pictures: bool,
     /// What zKillboard makes of the pilots: their tags, their danger.
@@ -452,8 +455,8 @@ impl Default for MapSettings {
             nearby_jumps: 5,
             ship: "capital".into(),
             jump_calibration: 5,
+            intel: MapIntel::Feed,
             popups: true,
-            popups_for: PopupsFor::All,
             pictures: true,
             tags: true,
             ships_around: true,
@@ -1114,14 +1117,14 @@ mod tests {
         assert_eq!(Config::parse(&text).unwrap().intel, c.intel);
         // A file from before: no channels, five minutes.
         let old = old.replace("[intel]\nexpire_secs = 300\n", "");
-        assert!(!old.contains("intel"));
+        assert!(!old.contains("[intel"));
         assert_eq!(Config::parse(&old).unwrap().intel, IntelSettings::default());
     }
 
     #[test]
     fn intel_feed_is_kept_once_changed() {
         let mut c = Config::build_default(1920, 1080);
-        assert!(!toml::to_string_pretty(&c).unwrap().contains("feed"));
+        assert!(!toml::to_string_pretty(&c).unwrap().contains("[intel.feed]"));
         c.intel.feed.near = Near::Everywhere;
         c.intel.feed.show_abyssal = true;
         let text = toml::to_string_pretty(&c).unwrap();
