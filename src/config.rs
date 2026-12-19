@@ -414,7 +414,7 @@ impl Default for IntelSettings {
 }
 
 /// `[feed]` table: what the Feed lists of what happened. What an alert that's
-/// on asks for always is.
+/// on asks for always is, but for threats, which are all from one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FeedSettings {
@@ -422,6 +422,8 @@ pub struct FeedSettings {
     pub intel: FeedIntel,
     pub show_intel: bool,
     pub show_kills: bool,
+    /// Who was seen in Local and on the overview.
+    pub show_threats: bool,
     /// What Dopamisk says of itself.
     pub show_dopamisk: bool,
 }
@@ -443,6 +445,7 @@ impl Default for FeedSettings {
             intel: FeedIntel::Near,
             show_intel: true,
             show_kills: true,
+            show_threats: true,
             show_dopamisk: true,
         }
     }
