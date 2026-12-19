@@ -6,6 +6,7 @@ use std::ops::Deref;
 use gpui::{prelude::*, App, Context, Entity, Subscription};
 
 use super::intel::{AskedFor, Intel, News, Told};
+use super::mining::{sources::Stopped, Mining};
 use super::store::Store;
 use crate::config::{MapIntel, Near};
 use crate::eve_data;
@@ -38,7 +39,12 @@ impl Deref for Happened {
 }
 
 impl Happened {
-    pub fn start(store: &Entity<Store>, intel: &Entity<Intel>, cx: &mut App) -> Entity<Happened> {
+    pub fn start(
+        store: &Entity<Store>,
+        intel: &Entity<Intel>,
+        mining: &Entity<Mining>,
+        cx: &mut App,
+    ) -> Entity<Happened> {
         cx.new(|cx| {
             let mut happened = Happened {
                 history: History::default(),
@@ -49,6 +55,7 @@ impl Happened {
                     cx.observe(intel, |h, _, cx| h.look_again(cx)),
                     cx.subscribe(intel, |h, _, news: &News, cx| h.came(news, cx)),
                     cx.subscribe(intel, |h, _, asked: &AskedFor, cx| h.asked_for(asked, cx)),
+                    cx.subscribe(mining, |h, _, stopped: &Stopped, cx| h.stopped(stopped, cx)),
                 ],
             };
             happened.choose(cx);
@@ -130,6 +137,12 @@ impl Happened {
             .find(|(name, _)| Some(name.as_str()) == own);
         let system = at.map(|&(_, system)| system);
         self.history.note(note, system, held_back);
+        self.settled(cx);
+    }
+
+    fn stopped(&mut self, Stopped { name, why }: &Stopped, cx: &mut Context<Self>) {
+        let text = format!("Nothing from \"{name}\" for an hour. {why}");
+        (self.history).say(now(), "Mining source stopped".into(), text);
         self.settled(cx);
     }
 

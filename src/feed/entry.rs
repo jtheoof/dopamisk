@@ -44,7 +44,6 @@ pub enum What {
     /// What an alert was for, if that isn't intel.
     Note(Box<Notification>),
     Threat(Threat),
-    #[allow(dead_code)]
     Dopamisk {
         title: String,
         text: String,

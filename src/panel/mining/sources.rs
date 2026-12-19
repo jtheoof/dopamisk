@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use futures::channel::mpsc;
 use futures::StreamExt as _;
-use gpui::{App, AppContext as _, ClipboardItem, Context, Entity};
+use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter};
 
 use super::Mining;
 use crate::config::Config;
@@ -55,6 +55,9 @@ pub struct Doing {
     pub heard: Option<i64>,
     /// What's wrong since, and when that was.
     pub trouble: Option<(Trouble, i64)>,
+    /// When that began, until it's told that it stopped.
+    failing: Option<i64>,
+    told: bool,
     /// What a page said last: the one table that was read.
     table: Option<(Table, i64)>,
     /// When to ask an address again.
@@ -63,6 +66,19 @@ pub struct Doing {
     /// What an address answered last, and its name for it.
     last: Option<(String, String)>,
 }
+
+/// A source that tells nothing for so long, in seconds, has stopped: one
+/// answer that doesn't come is nothing to tell.
+const STOPPED: i64 = 3600;
+
+/// A source stopped telling of its sites.
+pub struct Stopped {
+    /// What it's called.
+    pub name: String,
+    pub why: Trouble,
+}
+
+impl EventEmitter<Stopped> for Mining {}
 
 /// Waiting is said after so long: many answers come sooner.
 const BUSY_AFTER: Duration = Duration::from_millis(150);
@@ -74,6 +90,29 @@ pub enum Found {
     Table(Table, Reading),
     Feed(Told),
     Trouble(Trouble),
+}
+
+impl Doing {
+    /// It told something.
+    fn works(&mut self, now: i64) {
+        self.heard = Some(now);
+        (self.trouble, self.failing, self.told) = (None, None, false);
+    }
+
+    fn fails(&mut self, why: Trouble, now: i64) {
+        self.trouble = Some((why, now));
+        self.failing.get_or_insert(now);
+    }
+
+    /// Why it stopped, once.
+    fn stopped(&mut self, now: i64) -> Option<Trouble> {
+        let long = self.failing.is_some_and(|since| now - since >= STOPPED);
+        if !long || self.told {
+            return None;
+        }
+        self.told = true;
+        self.trouble.as_ref().map(|(why, _)| why.clone())
+    }
 }
 
 impl Found {
@@ -278,6 +317,22 @@ impl Mining {
             self.sync_sources(cx);
         }
         self.ask_due(cx);
+        self.tell_stopped(cx);
+    }
+
+    fn tell_stopped(&mut self, cx: &mut Context<Self>) {
+        let now = now();
+        let on: Vec<SourceSettings> = (self.sources.listed(cx).iter())
+            .filter(|s| !s.paused)
+            .cloned()
+            .collect();
+        for source in on {
+            let doing = self.sources.doing.get_mut(&source.id);
+            if let Some(why) = doing.and_then(|d| d.stopped(now)) {
+                let name = source.name;
+                cx.emit(Stopped { name, why });
+            }
+        }
     }
 
     /// The script of a page sent its tables.
@@ -337,15 +392,14 @@ impl Mining {
         match read {
             Some((table, reading)) if reading.missing.is_none() => {
                 doing.table = Some((table, heard));
-                doing.trouble = None;
-                doing.heard = Some(heard);
+                doing.works(heard);
                 self.book.replace(&Source::Set(id.into()), reading.reports);
                 self.changed(cx);
             }
             read => {
                 let why = read.and_then(|(_, r)| r.missing);
                 let why = why.map_or(Trouble::NoTable, Trouble::Table);
-                doing.trouble = Some((why, heard));
+                doing.fails(why, heard);
                 cx.notify();
             }
         }
@@ -403,14 +457,13 @@ impl Mining {
         match asked.said {
             Ok(told) => {
                 doing.last = asked.last;
-                doing.heard = Some(now);
-                doing.trouble = None;
+                doing.works(now);
                 self.book.replace(&Source::Set(id.into()), told.reports);
                 self.changed(cx);
             }
             Err((trouble, wait)) => {
                 doing.due = now + wait;
-                doing.trouble = Some((trouble, now));
+                doing.fails(trouble, now);
                 cx.notify();
             }
         }
@@ -829,5 +882,29 @@ fn ask(
             said: Err(e),
             last: None,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_once_that_a_source_stopped() {
+        let why = || Trouble::NoTable;
+        let mut doing = Doing::default();
+        doing.works(100);
+        doing.fails(why(), 200);
+        assert_eq!(doing.stopped(300), None);
+        // It may come back in between.
+        doing.works(400);
+        doing.fails(why(), 500);
+        doing.fails(why(), 4000);
+        assert_eq!(doing.stopped(500 + STOPPED - 1), None);
+        assert_eq!(doing.stopped(500 + STOPPED), Some(why()));
+        assert_eq!(doing.stopped(9000), None);
+        doing.works(9100);
+        doing.fails(why(), 9200);
+        assert_eq!(doing.stopped(9200 + STOPPED), Some(why()));
     }
 }

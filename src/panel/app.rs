@@ -142,12 +142,13 @@ impl Panel {
         });
         let last_live = live.lock().map(|l| l.show_previews).unwrap_or(true);
         let intel = Intel::start(&store, cx);
+        let mining = Mining::start(&store, &intel, matches!(mode, Mode::Window(_)), cx);
         let shared = Shared {
             store: store.clone(),
             live,
             status,
-            mining: Mining::start(&store, &intel, matches!(mode, Mode::Window(_)), cx),
-            happened: Happened::start(&store, &intel, cx),
+            happened: Happened::start(&store, &intel, &mining, cx),
+            mining,
             intel,
             logins: Logins::new(cx),
             waypoints: Waypoints::new(cx),
