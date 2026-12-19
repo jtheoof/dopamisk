@@ -116,7 +116,7 @@ pub struct Pilot {
 }
 
 impl Pilot {
-    fn found(&self) -> Option<&Found> {
+    pub fn found(&self) -> Option<&Found> {
         match &self.state {
             State::Found(found) => Some(found),
             _ => None,
@@ -499,7 +499,7 @@ impl Roster {
             pilot.standing = standing;
         }
         // For the totals, which are counted anew once it's settled.
-        self.groups.clear();
+        let groups = std::mem::take(&mut self.groups);
         for found in self.pilots.iter().filter_map(Pilot::found) {
             let Some(flies) = found.who() else { continue };
             let corporation = who.of_group(Some(flies.corporation), flies.alliance);
@@ -510,7 +510,7 @@ impl Roster {
                     .extend(who.of_group(None, Some(id)).map(|s| (id, s)));
             }
         }
-        news
+        news || groups != self.groups
     }
 
     fn shown(&self) -> impl Iterator<Item = &Pilot> {
