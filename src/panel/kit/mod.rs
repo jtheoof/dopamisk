@@ -12,6 +12,7 @@
 //!   [`Note`], [`ButtonRow`]:
 //!   layout and text.
 //! - [`Badge`]: what zKillboard tags a pilot with, in its colours.
+//! - [`Beta`]: marks a feature that doesn't work everywhere yet.
 //! - [`Link`]: a web address in text.
 //! - [`Tabs`]: a strip of tabs, closable or not; also the steps of a form.
 //! - [`WideChoice`]: one of a few to pick from, with a line on what it is.
@@ -29,6 +30,7 @@
 #![allow(dead_code, unused_imports)]
 
 mod badge;
+mod beta;
 mod button;
 mod checkbox;
 mod dropdown;
@@ -46,6 +48,7 @@ mod tabs;
 mod wide_choice;
 
 pub use badge::Badge;
+pub use beta::Beta;
 pub use button::{Button, ButtonRow};
 pub use checkbox::Checkbox;
 pub use dropdown::{Choice, Choices, Dropdown, Group};
