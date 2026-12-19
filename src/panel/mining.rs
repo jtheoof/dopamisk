@@ -181,7 +181,7 @@ impl Mining {
                         self.asking = Some(scan);
                         tell(
                             "Which system is this scan of?",
-                            "Choose it in Mining Sources.",
+                            "Say it in Dopamisk's settings, under Mining.",
                         );
                         cx.notify();
                     }
@@ -237,7 +237,10 @@ impl Mining {
     }
 
     fn took(&mut self, source: Source, what: String, undo: Undo, cx: &mut Context<Self>) {
-        tell(&what, "On the map, as copied. Undo it in Mining Sources.");
+        tell(
+            &what,
+            "On the map, as copied. Undo it in the settings, under Mining.",
+        );
         self.taken = Some(Taken {
             source,
             what,

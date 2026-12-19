@@ -12,6 +12,7 @@ mod intel_card;
 mod intel_rows;
 mod logins;
 mod map;
+mod mining;
 mod reports;
 mod scanner;
 mod sync;
@@ -42,6 +43,7 @@ pub fn all(shared: &Shared, cx: &mut App) -> Vec<Box<dyn AnyScreen>> {
         new::<threats::Threats>(shared, cx),
         new::<intel::Intel>(shared, cx),
         new::<alerts::Alerts>(shared, cx),
+        new::<mining::MiningSources>(shared, cx),
     ]
 }
 
