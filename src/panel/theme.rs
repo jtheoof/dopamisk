@@ -99,9 +99,10 @@ pub mod size {
     /// On its corner, for news nobody asked for.
     pub const NEWS_DOT: Pixels = px(6.);
     /// The dock, its items as high as it's wide but for the gap between
-    /// them, and the room beside it for an icon's name.
+    /// them, and the room beside it for an icon's name
+    /// and the Feed's list.
     pub const DOCK: Pixels = px(48.);
-    pub const DOCK_TIP: Pixels = px(240.);
+    pub const DOCK_BESIDE: Pixels = px(368.);
     pub const SECTION_GAP: Pixels = px(48.);
     /// Icons in buttons and fields.
     pub const ICON: Pixels = px(14.);

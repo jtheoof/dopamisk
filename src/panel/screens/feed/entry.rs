@@ -2,7 +2,9 @@
 //! line or two, and the rest once it's open. What it says is in
 //! `crate::feed::entry`.
 
-use gpui::{div, prelude::*, AnyElement, App, Div, ElementId, Pixels, Role, SharedString, Window};
+use gpui::{
+    div, prelude::*, relative, AnyElement, App, Div, ElementId, Pixels, Role, SharedString, Window,
+};
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
@@ -11,7 +13,8 @@ use crate::feed::entry::{Entry, Kind, Said, What};
 use crate::map::intel::NEW;
 use crate::notifications::card::{card, Card};
 use crate::notifications::Notification;
-use crate::panel::kit::{frame, icons, Truncated};
+use crate::panel::kit::frame::{self, KeyPress};
+use crate::panel::kit::{icons, Truncated};
 use crate::panel::screens::alerts::details::{actions, details};
 use crate::panel::screens::intel_card::{self, age, bell, inked, which_alerts, worst, Look, ROW};
 use crate::panel::screens::Shared;
@@ -38,6 +41,8 @@ pub struct State {
     pub jumps: Option<u32>,
     pub picked: bool,
     pub open: bool,
+    /// Whether a press opens it.
+    pub opens: bool,
 }
 
 /// Whether the details say all of the second line.
@@ -117,19 +122,18 @@ pub fn head(
         .child(
             div()
                 .min_w_0()
-                .truncate()
-                // A system's name is short, and says the most.
-                .when(entry.system.is_some(), |d| d.flex_none())
+                // It says the most, and a system's name is short.
+                .flex_none()
+                .when(entry.system.is_none(), |d| d.max_w(relative(0.4)))
                 .text_color(color(t.text_strong))
-                .child(place),
+                .child(Truncated::new("place", place)),
         )
         .children(warning)
         .child(
             div()
                 .min_w_0()
-                .truncate()
                 .map(|d| inked(d, ink(said_ink), t))
-                .child(said),
+                .child(Truncated::new("said", said)),
         )
         .children(bell(&entry.alerts, t))
         .child(div().flex_1())
@@ -142,14 +146,19 @@ pub fn head(
             .flex()
             .items_center()
             .gap(size::S8)
-            .h(size::LIST_ROW)
+            .min_h(size::LIST_ROW)
+            .line_height(size::LIST_ROW)
             .pl(WORDS)
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .map(|d| inked(d, ink(t.text_secondary), t))
-                    .child(Truncated::new("rest", rest)),
+                    .map(|d| match state.open {
+                        // All of it, over as many lines as it takes.
+                        true => d.child(rest),
+                        false => d.child(Truncated::new("rest", rest)),
+                    }),
             )
             .children(tag)
     });
@@ -158,6 +167,7 @@ pub fn head(
     // In the dock nothing takes the keyboard.
     let focus = focus.read(cx).clone().tab_stop(look.keys);
     let ring = frame::shows_ring(&focus, window);
+    let keys = KeyPress::new(&id, &focus, window, cx);
     let head = div()
         .id(id)
         .group(ROW)
@@ -171,14 +181,16 @@ pub fn head(
         .pb(size::S4)
         .text_size(text::DETAIL)
         .cursor_pointer()
-        .when(look.keys, |d| d.track_focus(&focus))
+        .when(look.keys, |d| keys.listen(d.track_focus(&focus)))
         .role(Role::Button)
         .aria_label(spoken)
+        .when(state.opens, |d| d.aria_expanded(state.open))
         // Also from the keyboard: gpui makes a click of its press.
         .on_click(move |_, window, cx| press(window, cx))
         .when(state.picked, |d| d.bg(color(t.selected_item)))
         .when(!state.picked, |d| d.hover(|s| s.bg(color(t.hover))))
         .active(|s| s.bg(color(t.pressed)))
+        .when(keys.down, |d| d.bg(color(t.pressed)))
         .child(first)
         .children(second)
         .when(ring, |d| d.child(frame::edge_ring(color(t.border_primary))));

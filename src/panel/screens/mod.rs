@@ -6,7 +6,7 @@ mod alerts;
 mod assets;
 mod characters;
 mod display;
-mod feed;
+pub mod feed;
 mod hotkeys;
 mod intel;
 mod intel_card;

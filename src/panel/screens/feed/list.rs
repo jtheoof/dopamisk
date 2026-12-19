@@ -152,6 +152,8 @@ const KINDS: [(&str, Kind, Get, Set); 3] = [
 enum Line {
     Group(&'static str),
     Entry(Rc<Entry>),
+    /// The blank below the last, for those above to stay in their places.
+    Blank(Pixels),
 }
 
 const UNSEEN: &str = "New";
@@ -162,6 +164,7 @@ impl intel_rows::Row for Line {
         match &**line {
             Line::Group(UNSEEN) => usize::MAX,
             Line::Group(_) => usize::MAX - 1,
+            Line::Blank(_) => usize::MAX - 2,
             Line::Entry(entry) => entry.id as usize,
         }
     }
@@ -173,6 +176,12 @@ pub struct FeedList {
     which: Choices<Choice<Pick>>,
     options_open: bool,
     rows: Rows<Line>,
+    /// How high they were when last drawn, where that counts.
+    high: Pixels,
+    /// The blank there was below them when the pointer came to hold them,
+    /// and whether they're to stay as high as they were.
+    blank: Option<Pixels>,
+    same_height: bool,
     /// Those in the list, to keep the ones that say the same.
     lines: HashMap<usize, Rc<Line>>,
     listed: Rc<Vec<Rc<Entry>>>,
@@ -198,8 +207,8 @@ impl FeedList {
         let (which, pick) = Choices::new(window, cx, |this: &mut Self, pick: Pick, _, cx| {
             this.shared.edit(cx, move |c| pick.set(c));
             // What's asked for shows at once, whatever is pointed at.
-            this.rows.to_top();
-            this.pointer.moved = None;
+            this.rows.go_to_top();
+            (this.pointer.moved, this.pointer.at, this.blank) = Default::default();
         });
         let viewer = viewer(place);
         let subs = vec![
@@ -235,7 +244,10 @@ impl FeedList {
             place,
             which,
             options_open: false,
-            rows: Rows::new(false, cx),
+            rows: Rows::new(false, cx).hold_at_top(),
+            high: Pixels::ZERO,
+            blank: None,
+            same_height: false,
             lines: HashMap::new(),
             listed: Rc::default(),
             unseen: HashSet::new(),
@@ -288,13 +300,13 @@ impl FeedList {
 
     /// How high the entries are with all of them in sight.
     fn height(&self, window: &Window) -> Pixels {
-        if self.open.is_some() {
-            // Who knows: as much as there is.
-            return window.viewport_size().height;
-        }
-        let groups = self.lines.len() - self.listed.len();
+        let is_group = |line: &&Rc<Line>| matches!(***line, Line::Group(_));
+        let groups = self.lines.values().filter(is_group).count();
         let groups = size::POPUP_ROW * groups as f32;
-        let entries = self.listed.iter().map(|e| entry::height(e));
+        let entries = self.listed.iter().map(|e| match self.open == Some(e.id) {
+            true => (self.rows.height_of(e.id as usize)).unwrap_or(window.viewport_size().height),
+            false => entry::height(e),
+        });
         entries.fold(groups, |sum, high| sum + high)
     }
 
@@ -335,8 +347,14 @@ impl FeedList {
             let entries = entries.into_iter().map(|e| Line::Entry(e.clone()));
             title.into_iter().chain(entries.collect::<Vec<_>>())
         };
+        // Pointed at, they stay where they are, whatever comes above them.
+        if self.pointer.at.is_some() && !self.rows.is_empty() && self.blank.is_none() {
+            (self.blank, self.same_height) = (Some(self.rows.blank()), true);
+        }
+        let blank = self.blank.filter(|blank| *blank > Pixels::ZERO);
         let lines: Vec<Rc<Line>> = group(UNSEEN, new)
             .chain(group(SEEN, seen))
+            .chain(blank.map(Line::Blank))
             .map(|line| {
                 let line = Rc::new(line);
                 let key = <Line as intel_rows::Row>::key(&line);
@@ -355,6 +373,15 @@ impl FeedList {
         cx.notify();
     }
 
+    /// The pointer left: nothing has to stay in its place any more.
+    fn let_go(&mut self, cx: &mut Context<Self>) {
+        (self.pointer.moved, self.pointer.at) = (None, None);
+        let blank = self.blank.take().is_some();
+        if self.rows.let_go() || blank || self.pointer.waiting.is_some() {
+            self.update(cx);
+        }
+    }
+
     fn see(&self, ids: Vec<u64>, cx: &mut Context<Self>) {
         let happened = self.shared.happened.clone();
         happened.update(cx, |happened, cx| happened.see(ids, cx));
@@ -366,7 +393,7 @@ impl FeedList {
         let ids: Vec<u64> = (self.rows.in_sight())
             .filter_map(|line| match line {
                 Line::Entry(entry) => Some(entry.id),
-                Line::Group(_) => None,
+                _ => None,
             })
             .filter(|&id| happened.is_new(id))
             .collect();
@@ -383,7 +410,7 @@ impl FeedList {
         let now = now();
         let ages = (self.rows.in_sight()).filter_map(|line| match line {
             Line::Entry(entry) => Some(age(now - entry.time)),
-            Line::Group(_) => None,
+            _ => None,
         });
         let ages = ages.collect();
         if self.ages != ages {
@@ -392,14 +419,21 @@ impl FeedList {
         }
     }
 
+    /// Whether an entry opens in place: over the map, only what the map
+    /// doesn't have.
+    fn opens(&self, entry: &Entry) -> bool {
+        let on_map = |s: usize| eve_data::universe().systems[s].map.is_some();
+        self.place != Place::Map || !entry.system.is_some_and(on_map)
+    }
+
     /// An entry was pressed: show its system on the map, or its details.
     fn press(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.see(vec![id], cx);
+        self.same_height = false;
         let Some(entry) = self.listed.iter().find(|e| e.id == id) else {
             return;
         };
-        let on_map = |s: &usize| eve_data::universe().systems[*s].map.is_some();
-        if let (Place::Map, Some(system)) = (self.place, entry.system.filter(on_map)) {
+        if let (false, Some(system)) = (self.opens(entry), entry.system) {
             (self.pressed, self.open) = (Some(id), None);
             cx.emit(Event::Pick(system));
         } else {
@@ -470,9 +504,11 @@ impl FeedList {
         }
         let dock = self.place == Place::Dock;
         let close = Button::icon_only("close", icons::REMOVE, "Close Feed")
+            .map(|b| if dock { b.bare() } else { b })
             .tip("Close Feed")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Close)));
         let open = Button::icon_only("window", icons::WINDOW, "Open in a Window")
+            .bare()
             .tip("Open in a Window")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Window)));
         let title = div()
@@ -481,10 +517,17 @@ impl FeedList {
             .items_center()
             .gap(size::S8)
             .px(size::S12)
-            .pt(size::S8)
-            .text_size(text::BODY)
             .text_color(color(t.text_strong))
-            .when(dock, |d| d.child(icons::history().size(size::ICON)))
+            .map(|d| match dock {
+                // As a window's own.
+                true => d
+                    .h(size::NAV_ROW)
+                    .border_b_1()
+                    .border_color(color(t.divider))
+                    .text_size(text::HEADER)
+                    .child(icons::history().size(size::LOGO)),
+                false => d.pt(size::S8).text_size(text::BODY),
+            })
             .child(div().flex_1().child("Feed"))
             .when(dock, |d| d.child(open))
             .child(close);
@@ -493,16 +536,17 @@ impl FeedList {
 
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
         let config = self.shared.config(cx);
-        let chosen = Pick::of(config).label();
-        // The map's popups follow it: that's said where they are.
-        let tip = match (self.place, config.map.popups) {
-            (Place::Map, true) => format!("Listed here, and opens popups: {chosen}"),
-            _ => format!("Listed: {chosen}"),
-        };
+        // Over the map the longest are cut off, and its popups follow it.
+        let tip = (self.place == Place::Map).then(|| {
+            let chosen = chosen(config);
+            match config.map.popups {
+                true => format!("Listed here, and opens popups: {chosen}"),
+                false => format!("Listed here: {chosen}"),
+            }
+        });
         let which = div()
             .id("which")
-            // The longest are cut off.
-            .tip(tip)
+            .when_some(tip, |d, tip| d.tip(tip))
             .child(Dropdown::new(&self.which).accessibility_label("Intel Listed"));
         intel_rows::toolbar().child(intel_rows::field(which)).child(
             options_button(self.options_open).on_click(cx.listener(|this, _, _, cx| {
@@ -522,11 +566,15 @@ impl FeedList {
                 .checked(get(feed))
                 .on_change(move |on, _, cx| shared.edit(cx, move |c| set(&mut c.feed, on)))
         });
-        let always = div()
-            .h(size::LIST_ROW)
-            .text_size(text::DETAIL)
-            .text_color(color(t.text_secondary))
-            .child("What your alerts ask for is always listed.");
+        // The map on its own has no alerts.
+        let has_alerts = !self.shared.status.read(cx).one_window;
+        let always = has_alerts.then(|| {
+            div()
+                .h(size::LIST_ROW)
+                .text_size(text::DETAIL)
+                .text_color(color(t.text_secondary))
+                .child("What your alerts ask for is always listed.")
+        });
         self.options_open.then(|| {
             div()
                 .flex()
@@ -535,7 +583,7 @@ impl FeedList {
                 .px(size::S12)
                 .pb(size::S8)
                 .child(div().flex().flex_wrap().gap_x(size::S16).children(boxes))
-                .child(always)
+                .children(always)
         })
     }
 
@@ -549,6 +597,7 @@ impl FeedList {
         };
         self.rows
             .element("feed", draw, window, cx)
+            .on_scroll(cx.listener(|this, _, _, _| this.rows.scrolled()))
             // Nothing to draw again for either.
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
                 this.pointer.moved = Some(Instant::now());
@@ -557,10 +606,7 @@ impl FeedList {
             }))
             .on_hover(cx.listener(|this, over: &bool, _, cx| {
                 if !over {
-                    (this.pointer.moved, this.pointer.at) = (None, None);
-                    if this.pointer.waiting.is_some() {
-                        this.update(cx);
-                    }
+                    this.let_go(cx);
                 }
             }))
             .into_any_element()
@@ -576,16 +622,28 @@ impl FeedList {
         }
         let config = self.shared.config(cx);
         let pick = Pick::of(config);
+        let hidden = match (config.feed.show_intel, config.feed.show_kills) {
+            _ if left_out == 0 || off.is_some() => None,
+            (true, true) => None,
+            (false, false) => Some(("Intel and kills are", "Show Intel and Kills")),
+            (false, true) => Some(("Intel is", "Show Intel")),
+            (true, false) => Some(("Kills are", "Show Kills")),
+        };
         let said = match (pick, off) {
+            _ if let Some((what, _)) = hidden => format!("{what} left out in the options."),
             (_, Some((why, _))) => format!("{why}, so no intel is listed."),
             (Pick::Alerts, None) => "Nothing from your alerts yet.".into(),
             (Pick::Near(..), _) if left_out > 0 => nothing_near(near, &self.shared, cx).into(),
+            _ if self.shared.status.read(cx).one_window => {
+                "Nothing happened yet. What's reported and killed is listed here.".into()
+            }
             _ => "Nothing happened yet. What's reported and killed is listed here, and what \
                   your alerts ask for."
                 .into(),
         };
         let said = match (left_out, pick) {
             (0, _) => said,
+            _ if hidden.is_some() => said,
             (1, Pick::Alerts) => format!("{said} There's other intel on 1 system."),
             (n, Pick::Alerts) => format!("{said} There's other intel on {n} systems."),
             (n, _) => format!("{said} {}", elsewhere(n)),
@@ -595,9 +653,15 @@ impl FeedList {
         });
         let shared = self.shared.clone();
         let all = (left_out > 0).then(|| {
-            Button::new("all-intel", "Show All Intel").on_click(move |_, _, cx| {
-                shared.edit(cx, |c| {
-                    c.feed.intel = FeedIntel::All;
+            let (label, all) = match hidden {
+                Some((_, show)) => (show, false),
+                None => ("Show All Intel", true),
+            };
+            Button::new("all-intel", label).on_click(move |_, _, cx| {
+                shared.edit(cx, move |c| {
+                    if all {
+                        c.feed.intel = FeedIntel::All;
+                    }
                     (c.feed.show_intel, c.feed.show_kills) = (true, true);
                 })
             })
@@ -664,6 +728,7 @@ fn draw_line(
         };
         let entry = match &**line {
             Line::Group(title) => return entry::group(title, &look).into_any_element(),
+            Line::Blank(high) => return div().h(*high).into_any_element(),
             Line::Entry(entry) => entry,
         };
         let id = entry.id;
@@ -671,6 +736,7 @@ fn draw_line(
             jumps: entry.system.and_then(|s| jumps.get(&s)).copied(),
             picked: picked == Some(id),
             open: open == Some(id),
+            opens: list.read(cx).opens(entry),
         };
         let press = move |window: &mut Window, cx: &mut App| {
             list.update(cx, |list, cx| list.press(id, window, cx));
@@ -695,10 +761,36 @@ impl Render for FeedList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(window, cx);
         self.look_up_pilots(window, cx);
+        // Once the pointer has left the dock, gpui still goes by where it
+        // last was.
+        if !window.is_window_hovered() {
+            self.let_go(cx);
+        }
         // Over the map it's no higher than it has to be, and gives way to
         // the details below it.
         let over_map = self.place == Place::Map;
-        let high = (over_map && !self.rows.is_empty()).then(|| self.height(window));
+        let high = (over_map && !self.rows.is_empty()).then(|| {
+            let same = self.blank.is_some() && self.same_height;
+            match same {
+                true => self.high,
+                false => self.height(window),
+            }
+        });
+        if let Some(high) = high {
+            self.high = high;
+            if self.open.is_some() {
+                // Once more if it was drawn higher, or lower.
+                let list = cx.weak_entity();
+                window.defer(cx, move |window, cx| {
+                    let _ = list.update(cx, |list, cx| {
+                        let same = list.blank.is_some() && list.same_height;
+                        if !same && list.height(window) != list.high {
+                            cx.notify();
+                        }
+                    });
+                });
+            }
+        }
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
