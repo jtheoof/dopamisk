@@ -195,7 +195,7 @@ sudo evtest /dev/input/eventX # Replace X with the correct event number i.e even
 
 ### Config Panel & Previews
 
-`dopamisk start` opens the config panel and spawns one preview window per running EVE client. The panel has seven screens: **Display** (display mode, preview windows, system tray), **Characters** (cycle order, per-character jump hotkeys, the main character, [EVE logins](#eve-logins)), **Hotkeys**, **Sync** (settings sync between characters, see below), **Threats** (where Local and the overview are in the EVE window, see below), **Intel** (the intel channels, see below) and **Alerts** ([what to be told about](#alerts)). Changes apply live and are saved on their own. The panel takes the EVE colour theme of the character ticked **Main** (Photon without one); the previews and the client list keep the `theme` of `config.toml`.
+`dopamisk start` opens the config panel and spawns one preview window per running EVE client. The panel has eight screens: **Display** (display mode, preview windows, system tray), **Characters** (cycle order, per-character jump hotkeys, the main character, [EVE logins](#eve-logins)), **Hotkeys**, **Sync** (settings sync between characters, see below), **Threats** (where Local and the overview are in the EVE window, see below), **Intel** (the intel channels, see below), **Alerts** ([what to be told about](#alerts)) and **Mining** ([sites to mine](docs/mining-sources.md), for the map). Changes apply live and are saved on their own. The panel takes the EVE colour theme of the character ticked **Main** (Photon without one); the previews and the client list keep the `theme` of `config.toml`.
 
 Previews and the list window:
 - **Left-click-drag** to reposition; edges snap to adjacent windows
