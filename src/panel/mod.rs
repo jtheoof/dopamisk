@@ -82,6 +82,8 @@
 mod app;
 mod chrome;
 mod dock;
+#[allow(dead_code)] // The alerts come next.
+mod eve_notifications;
 mod eve_theme;
 mod happened;
 mod history;

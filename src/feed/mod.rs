@@ -348,14 +348,12 @@ impl History {
     }
 
     /// EVE notified my characters of this, or another of them of the same.
-    #[allow(dead_code)] // Asked for next.
     pub fn eve(&mut self, message: &Rc<eve::Message>, is_new: bool) {
         self.eve_entry(message, is_new);
         self.tidy();
     }
 
     /// It's what the alerts with these sentences ask for.
-    #[allow(dead_code)] // Asked for next.
     pub fn asked_eve(&mut self, message: &Rc<eve::Message>, because: &[String], held_back: bool) {
         let because: Vec<String> = because.iter().map(|b| reason(b)).collect();
         let i = self.eve_entry(message, false);
@@ -384,7 +382,6 @@ impl History {
     }
 
     /// These characters logged out: what EVE notified only them of goes.
-    #[allow(dead_code)] // Asked for next.
     pub fn logged_out(&mut self, gone: &HashSet<u64>) {
         self.kept.retain_mut(|entry| {
             let What::Eve(message) = &entry.what else {

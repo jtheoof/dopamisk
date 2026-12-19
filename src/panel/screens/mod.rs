@@ -25,6 +25,7 @@ use gpui::{prelude::*, AnyView, App, Context, Entity, Render, Subscription, Wind
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
+use super::eve_notifications::EveNotifications;
 use super::happened::Happened;
 use super::history::{Arrival, Place};
 use super::intel::Intel;
@@ -158,6 +159,8 @@ pub struct Shared {
     pub logins: Entity<Logins>,
     /// Who's a friend, and who isn't.
     pub standings: Entity<Standings>,
+    /// What EVE notifies my characters of.
+    pub eve: Entity<EveNotifications>,
     /// Setting destinations in the game.
     pub waypoints: Entity<Waypoints>,
     /// What was found out about the pilots shown.

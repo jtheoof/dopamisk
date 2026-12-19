@@ -16,6 +16,7 @@ use gpui_component::Root;
 
 use super::chrome::Chrome;
 use super::dock::Dock;
+use super::eve_notifications::EveNotifications;
 use super::happened::Happened;
 use super::intel::Intel;
 use super::logins::Logins;
@@ -146,11 +147,14 @@ impl Panel {
         let mining = Mining::start(&store, &intel, matches!(mode, Mode::Window(_)), cx);
         let logins = Logins::new(cx);
         let standings = Standings::start(&store, &intel, &logins, cx);
+        let alone = matches!(mode, Mode::Window(_));
+        let eve = EveNotifications::start(&store, &logins, !alone, cx);
         let shared = Shared {
             store: store.clone(),
             live,
             status,
-            happened: Happened::start(&store, &intel, &mining, &standings, cx),
+            happened: Happened::start(&store, &intel, &mining, &standings, &eve, cx),
+            eve,
             standings,
             mining,
             intel,
