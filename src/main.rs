@@ -36,6 +36,9 @@ mod pilots;
 mod preview_common;
 mod preview_positions;
 mod scanner;
+// What shows them comes later.
+#[allow(dead_code)]
+mod standings;
 mod sync_model;
 #[cfg(test)]
 mod test_dir;
