@@ -2,6 +2,7 @@
 //! how it reads as a sentence.
 
 use super::installed;
+use crate::eve_notifications::kinds::Group;
 use crate::local_scan::Watch;
 use crate::notifications::reason;
 use crate::notify::Urgency;
@@ -295,6 +296,8 @@ pub enum When {
     Game(Game),
     /// Something is seen in the clients' windows.
     Threat(Threat),
+    /// EVE notifies one of my characters of something.
+    Eve(Eve),
 }
 
 /// Intel: any of `of`, `pilots` and `ship_classes`, near a place.
@@ -450,6 +453,21 @@ pub struct Threat {
     /// to EVE's public API, and the pilots' IDs to zKillboard.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub names: bool,
+}
+
+/// Any of `of` is what EVE notifies of.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Eve {
+    pub of: Vec<Group>,
+}
+
+impl Eve {
+    /// Some of it may cost a structure.
+    fn is_urgent(&self) -> bool {
+        let urgent = [Group::Attacked, Group::Sovereignty];
+        urgent.iter().any(|group| self.of.contains(group))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -616,16 +634,18 @@ impl When {
     pub fn usual_urgency(&self) -> Urgency {
         match self {
             When::Threat(_) => Urgency::Critical,
+            When::Eve(eve) if eve.is_urgent() => Urgency::Critical,
             _ => normal(),
         }
     }
 
     /// The pause until one is chosen, in seconds. A watcher is quiet by
     /// itself while nothing comes, and those who come after the first are
-    /// news.
+    /// news. EVE tells of the same attack again and again.
     pub fn usual_pause(&self) -> u32 {
         match self {
             When::Threat(_) => 0,
+            When::Eve(_) => 3600,
             _ => a_minute(),
         }
     }
@@ -657,6 +677,8 @@ impl When {
             When::Game(_) => None,
             When::Threat(t) if t.of.is_empty() => Some("Choose what's seen."),
             When::Threat(_) => None,
+            When::Eve(e) if e.of.is_empty() => Some("Choose what EVE notifies you of."),
+            When::Eve(_) => None,
         }
     }
 
@@ -718,6 +740,16 @@ impl When {
                 match &seen[..] {
                     [] => "When … is seen".to_string(),
                     seen => format!("When {}", any_of(seen)),
+                }
+            }
+            When::Eve(e) => {
+                let of: Vec<String> = e.of.iter().map(|g| g.words().to_string()).collect();
+                match &of[..] {
+                    [] => "When EVE notifies you of …".to_string(),
+                    _ if e.of == [Group::Other] => {
+                        "When EVE notifies you of news that's in no other group".to_string()
+                    }
+                    of => format!("When EVE notifies you of {}", any_of(of)),
                 }
             }
         }
@@ -782,7 +814,14 @@ impl Rule {
         };
         let mut sentence = match self.repeat_secs {
             0 => format!("{what}, each time"),
-            secs => format!("{what}, at most once in {}", duration(secs)),
+            secs => {
+                // Its pause is for more of the same, not for all of it.
+                let each = match self.when {
+                    When::Eve(_) => " for the same thing",
+                    _ => "",
+                };
+                format!("{what}, at most once in {}{each}", duration(secs))
+            }
         };
         if let Some(first) = sentence.get_mut(..1) {
             first.make_ascii_uppercase();
@@ -1074,5 +1113,33 @@ mod tests {
         let again = toml::to_string_pretty(&read).unwrap();
         assert!(again.contains("from-a-later-version") && again.contains("\"pilot\""));
         assert_eq!(toml::from_str::<AlertSettings>(&again).unwrap(), read);
+    }
+
+    #[test]
+    fn an_alert_for_what_eve_notifies_of() {
+        let toml = r#"
+            popup = true
+            repeat_secs = 3600
+            when = { what = "eve", of = ["attacked", "running-low"] }
+        "#;
+        let rule: Rule = toml::from_str(toml).unwrap();
+        let of = vec![Group::Attacked, Group::RunningLow];
+        assert_eq!(rule.when, When::Eve(Eve { of }));
+        assert_eq!(
+            rule.when.sentence(),
+            "When EVE notifies you of attacked structures or structures running low"
+        );
+        assert_eq!(
+            rule.then(),
+            "Show a notification, at most once in 1 hour for the same thing"
+        );
+        let wars = When::Eve(Eve {
+            of: vec![Group::Wars],
+        });
+        assert_eq!(rule.when.usual_urgency(), Urgency::Critical);
+        assert_eq!(wars.usual_urgency(), Urgency::Normal);
+        assert_eq!(wars.usual_pause(), 3600);
+        let none = When::Eve(Eve::default());
+        assert!(none.problem().is_some() && wars.problem().is_none());
     }
 }

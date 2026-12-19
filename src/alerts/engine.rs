@@ -6,6 +6,11 @@
 //! game, each character on its own.
 //!
 //! What happened before Dopamisk started, or too long ago, is no news.
+//! EVE's notifications are late by nature: see `eve`.
+
+// Told of them next.
+#[allow(dead_code)]
+pub mod eve;
 
 use super::game_log::{Event, Happened};
 use super::rules::{
@@ -60,6 +65,8 @@ struct Rest {
     rule: Rule,
     /// Of my characters, for what happens in the game.
     character: Option<String>,
+    /// For what EVE notifies of: the type, and what it's about.
+    event: Option<(String, u64)>,
     at: i64,
     system: Option<usize>,
 }
@@ -366,6 +373,7 @@ impl Engine {
             self.rest(Rest {
                 rule: hit.rule.clone(),
                 character: None,
+                event: None,
                 at: now,
                 system: Some(hit.system),
             });
@@ -454,6 +462,7 @@ impl Engine {
             self.rest(Rest {
                 rule: rule.clone(),
                 character: character.cloned(),
+                event: None,
                 at: now,
                 system: None,
             });
@@ -531,10 +540,14 @@ impl Engine {
         })
     }
 
-    /// Only the last of a rule counts, per character.
+    /// Only the last of a rule counts, per character and event.
     fn rest(&mut self, rest: Rest) {
-        self.rests
-            .retain(|r| r.rule != rest.rule || r.character != rest.character);
+        let same = |r: &Rest| {
+            (&r.character, &r.event) == (&rest.character, &rest.event) && r.rule == rest.rule
+        };
+        // Nor does that of an event once it's over: there are ever new ones.
+        let over = |r: &Rest| r.event.is_some() && rest.at - r.at >= i64::from(r.rule.repeat_secs);
+        self.rests.retain(|r| !same(r) && !over(r));
         self.rests.push(rest);
     }
 
@@ -736,11 +749,6 @@ impl Intel {
         docked: &HashSet<String>,
     ) -> Option<(u32, Option<String>)> {
         let universe = eve_data::universe();
-        let from = |name: &str, jumps: u32| match jumps {
-            0 => format!("In {name}'s system"),
-            1 => format!("1 jump from {name}"),
-            n => format!("{n} jumps from {name}"),
-        };
         match &self.near {
             Near::System(name) => {
                 let there = universe.find(name)?;
@@ -773,6 +781,15 @@ impl Intel {
             .filter(move |(name, _)| chosen(name))
             .filter_map(move |(name, at)| Some((*jumps.get(at)?, name)))
             .filter(|(jumps, _)| *jumps >= self.from)
+    }
+}
+
+/// How far it is from a character or system.
+fn from(name: &str, jumps: u32) -> String {
+    match jumps {
+        0 => format!("In {name}'s system"),
+        1 => format!("1 jump from {name}"),
+        n => format!("{n} jumps from {name}"),
     }
 }
 
