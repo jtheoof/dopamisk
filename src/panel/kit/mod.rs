@@ -117,6 +117,17 @@ pub mod icons {
         gpui_component::Icon::empty().path(super::assets::HISTORY)
     }
 
+    /// Where my character is: a dot in a ring with four ticks, as on the
+    /// client's map.
+    pub fn focus() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::FOCUS)
+    }
+
+    /// All of it in the window: four corners.
+    pub fn fit() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::FIT)
+    }
+
     /// The caret pointing up: a table's column sorted smallest first.
     pub fn caret_up() -> gpui_component::Icon {
         gpui_component::Icon::empty().path(super::assets::CARET_UP)
@@ -165,6 +176,11 @@ pub mod assets {
     pub const HISTORY: &str = "icons/dopamisk/history.svg";
     const HISTORY_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="3.500" cy="12.500" r="1.900" fill="currentColor"/><path d="M2 7.300a6.700 6.700 0 0 1 6.700 6.700M2 2.500a11.500 11.500 0 0 1 11.500 11.500" fill="none" stroke="currentColor" stroke-width="2"/></svg>"#;
 
+    pub const FOCUS: &str = "icons/dopamisk/focus.svg";
+    const FOCUS_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.500" fill="currentColor"/><path d="M10 4.500a5.500 5.500 0 1 1 0 11a5.500 5.500 0 1 1 0-11zM10 0v5M10 15v5M0 10h5M15 10h5" fill="none" stroke="currentColor" stroke-width="1.500"/></svg>"#;
+    pub const FIT: &str = "icons/dopamisk/fit.svg";
+    const FIT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M2 7V2h5M13 2h5v5M18 13v5h-5M7 18H2v-5" fill="none" stroke="currentColor" stroke-width="2"/></svg>"#;
+
     pub struct Assets;
 
     impl AssetSource for Assets {
@@ -174,6 +190,12 @@ pub mod assets {
             }
             if path == CARET_UP {
                 return Ok(Some(Cow::Borrowed(CARET_UP_SVG)));
+            }
+            if path == FOCUS {
+                return Ok(Some(Cow::Borrowed(FOCUS_SVG)));
+            }
+            if path == FIT {
+                return Ok(Some(Cow::Borrowed(FIT_SVG)));
             }
             if path == HISTORY {
                 return Ok(Some(Cow::Borrowed(HISTORY_SVG)));

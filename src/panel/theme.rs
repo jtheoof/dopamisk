@@ -96,6 +96,9 @@ pub mod size {
     pub const SECTION_GAP: Pixels = px(48.);
     /// Icons in buttons and fields.
     pub const ICON: Pixels = px(14.);
+    /// In a button that's only an icon, as big as the client's over the
+    /// map.
+    pub const ICON_BARE: Pixels = px(20.);
     /// The dropdown's arrow and the number input's spinner arrows.
     pub const ICON_SMALL: Pixels = px(10.);
     /// One arrow of a number input's spinner.
@@ -134,6 +137,8 @@ pub mod size {
     pub const MAP_SEARCH: Pixels = px(180.);
     pub const MAP_RESULTS: Pixels = px(260.);
     pub const MAP_CARD: Pixels = px(380.);
+    /// The two buttons over it.
+    pub const MAP_BUTTONS: Pixels = px(64.);
     /// The list of what was reported lately. With the map at its narrowest
     /// useful, 720, a popup still fits beside it.
     pub const MAP_HISTORY: Pixels = px(320.);
