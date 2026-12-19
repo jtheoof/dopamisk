@@ -382,7 +382,7 @@ remainder, the list's length has.
 | Context menu item | 22 |
 | Gap between sections | 48–64 |
 | Sidebar width | 200 (300 in EVE's settings, a far bigger window) |
-| Sidebar item | 44 high, 48 apart, inset 12 in the sidebar, 24 px icon |
+| Sidebar item | 40 high, 44 apart (44 and 48 in EVE), inset 12 in the sidebar, 24 px icon |
 | Form label column | 200 (300 in EVE), control fills the rest |
 | Stacked form row | label above, controls the whole width, when they can't fit beside it |
 | Window header | 44 |
@@ -417,8 +417,10 @@ screens and a divider: the same header, with the feature's icon, and no
 action bar. An item whose window is open has the 1 px `selected-bar`
 on its left, without the fill.
 
-**Sidebar navigation.** Icon (24 px) + label at header size, items 44
-px high and 48 apart, inset 12 px from the sidebar's edges (`145722`).
+**Sidebar navigation.** Icon (24 px) + label at header size, items 40
+px high and 44 apart, inset 12 px from the sidebar's edges (`145722`,
+where they're 44 and 48). All of them are in sight in a window of the
+default size, 720 × 680: it has no room for a thirteenth.
 Selected item: `selected` fill across the item and a 1 px
 `selected-bar` on its left edge, text `text-strong`. Hover: `hover`.
 Pressing an item, or Enter or Space on it, shows its screen without

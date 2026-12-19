@@ -438,7 +438,8 @@ enum Mark {
     Open,
 }
 
-/// A sidebar item, as the client's (EVE 145722): 44 px high, 48 apart,
+/// A sidebar item, as the client's (EVE 145722): but lower: 40 px high, 44
+/// apart,
 /// inset 12 px in the sidebar, a 24 px icon and the label at header
 /// size. Selected: the `selected` fill and a 1 px `selected-bar` on its
 /// left edge, text `text-strong`. A feature whose window is open has the

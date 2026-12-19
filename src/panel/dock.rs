@@ -283,7 +283,7 @@ impl Bar {
             .items_center()
             .justify_center()
             .w_full()
-            .h(size::NAV_ROW - size::S4)
+            .h(size::DOCK - size::S4)
             .cursor_pointer()
             .text_color(color(if front { t.text_strong } else { t.text }))
             .when(front, |b| b.bg(color(t.selected)))
