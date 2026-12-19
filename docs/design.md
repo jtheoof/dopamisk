@@ -81,6 +81,7 @@ And of 2026-12-19, named `swappy-screenshot-20261219-*.png`, with Photon:
 | `103014` | Its Search tab |
 | `103036`, `103051` | Context menus of a place and of an item |
 | `103116`, `103127` | Inventory with "My filters", then with one ticked: the filtered count |
+| `103540` | "Item filter", where one of them is edited |
 
 Not covered yet: a focused button, progress bars, notifications (ours
 are described under Components).
@@ -654,6 +655,13 @@ band of their own, at the end.
 **Filtered count.** Where a search or a filter leaves something out, what's
 left is counted in `positive`, at the bottom, with how many aren't shown:
 "3 (47 filtered) Items". The totals after it are in `text-secondary`.
+
+**Filter editor.** One row per condition: a `-` at its left that removes
+it, then dropdowns from the general to the particular: what's compared
+("Group"), how ("Is"), and with what ("Asteroid", then "Ice"). An empty
+row under them adds the next. Below, "Match" with All or Any as radio
+buttons, and "Filter name", a text input. Save is the primary button,
+Close beside it.
 
 **Messages.** Lines of 24 px, a compact row being one line, others with
 4 px above and below and a `divider` between them. What a message is
