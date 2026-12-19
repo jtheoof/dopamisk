@@ -17,8 +17,6 @@ mod eve_api;
 mod eve_data;
 mod eve_fonts;
 mod eve_login;
-// The screens for it come next.
-#[allow(dead_code)]
 mod eve_notifications;
 mod eve_settings;
 mod feed;

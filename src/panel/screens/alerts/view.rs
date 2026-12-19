@@ -11,6 +11,7 @@ use super::editor::{durations, filling, kinds, line, needs_channels, Editor, PIC
 use super::{room, Alerts, Page};
 use crate::alerts::rules::{unread_because, AlertSettings, PopupSettings, Rule, Spot, When};
 use crate::local_scan::{self, Watch};
+use crate::panel::eve_notifications::Lacks;
 use crate::panel::kit::{
     column, icons, set_text, unsaved_line, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown,
     FormRow, InputEvent, InputState, Note, Section, Slider, SliderEvent, SliderState, StepAction,
@@ -189,6 +190,7 @@ impl AlertsView {
             cx.observe_in(&state, window, |this, _, window, cx| this.sync(window, cx)),
             cx.observe(&state.read(cx).popups.clone(), |_, _, cx| cx.notify()),
             cx.observe(&shared.regions, |_, _, cx| cx.notify()),
+            cx.observe(&shared.logins, |_, _, cx| cx.notify()),
             cx.observe_in(&shared.store, window, |this, _, window, cx| {
                 this.sync(window, cx)
             }),
@@ -384,6 +386,16 @@ impl AlertsView {
         let lacking = match &rule.when {
             When::Threat(t) if !quiet => {
                 model::cant_go_off(self.shared.config(cx), &t.of, local_scan::blocked())
+            }
+            When::Eve(_) if !quiet => {
+                let lacks = Lacks::of(&self.shared.logins.read(cx).known);
+                // For some characters only, it goes off for the others.
+                lacks.filter(Lacks::is_all).map(|lacks| match lacks {
+                    Lacks::Leave => {
+                        "EVE's notifications can't be read: log in again on Characters.".into()
+                    }
+                    lacks => lacks.says(),
+                })
             }
             _ => None,
         };

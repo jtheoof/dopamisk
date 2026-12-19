@@ -192,7 +192,6 @@ impl Happened {
 
     /// This is what the alerts with these sentences ask for. `held_back`:
     /// they were resting.
-    #[allow(dead_code)] // The alerts come next.
     pub fn asked_eve(&mut self, asked: &Asked, cx: &mut Context<Self>) {
         self.history
             .asked_eve(&asked.message, &asked.because, asked.held_back);

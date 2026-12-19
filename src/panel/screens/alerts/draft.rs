@@ -20,8 +20,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// Not [`Kind::Eve`] yet: the form can't make one.
-    pub const ALL: [Kind; 4] = [Kind::Intel, Kind::Threat, Kind::Game, Kind::Chat];
+    pub const ALL: [Kind; 5] = [Kind::Intel, Kind::Threat, Kind::Game, Kind::Eve, Kind::Chat];
 
     pub fn label(self) -> &'static str {
         match self {

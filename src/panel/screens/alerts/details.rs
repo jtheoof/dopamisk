@@ -40,7 +40,8 @@ pub fn details(note: &Notification, has_rows: bool, window: &Window, cx: &App) -
             )
     });
     let repeats = has_rows && note.origin == Origin::Local;
-    let said = (!repeats && !note.text.is_empty()).then(|| SharedString::from(note.text.clone()));
+    let said = Some(note.said()).filter(|said| !repeats && !said.is_empty());
+    let said = said.map(SharedString::from);
     column(size::S8)
         .children(said.map(|said| {
             div()
@@ -68,6 +69,13 @@ pub fn actions(
             panel_bridge::request(UiRequest::ShowOnMap(Some(system)));
         });
         buttons.push(show);
+    }
+    if note.eve.len() > 1 {
+        // It only counts them.
+        let open = Button::new("feed", "Open Feed").on_click(|_, _, _| {
+            panel_bridge::request(UiRequest::ShowHistory);
+        });
+        buttons.push(open);
     }
     if let Some(kill) = note.kill {
         let open = Button::new("kill", "Open zKillboard").on_click(move |_, _, cx| {

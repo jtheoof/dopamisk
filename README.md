@@ -22,7 +22,7 @@ Your daily dose of ISK: a free EVE Online companion for Linux, Wayland first and
 - **Settings sync** — copy a main character's EVE settings to its alts (keeping each alt's own ship and drone setup), and graphics between launcher settings profiles
 - **Local threats** — watches every client's Local member list, even in the background, and [alerts](#alerts) you when a hostile pilot is in a character's system; the region is a box you drag over the member list (Wayland, notify-only)
 - **Overview threats** — watches every client's overview, even in the background, and [alerts](#alerts) you when a new entry, ship or rat, shows up on the tabs you choose (the first one, e.g. Combat, by default); the region is a box you drag over the overview's tabs and list (Wayland, notify-only)
-- **Alerts** — rules you write, such as "when any pilot is reported within 5 jumps of your characters, show a notification and play a sound": on intel, chat messages, being attacked, scrambled or decloaked, and more
+- **Alerts** — rules you write, such as "when any pilot is reported within 5 jumps of your characters, show a notification and play a sound": on intel, chat messages, being attacked, scrambled or decloaked, what EVE notifies you of, and more
 - **Assets** — what all your characters have, and where, in one searchable list, with its value, how far it is, and a click to set a destination there
 
 ## Roadmap
@@ -210,8 +210,8 @@ With **Keep Running in the Tray** on (Display screen → System Tray), closing t
 Some things only a character can see. To use them, log in with EVE on the **Characters** screen, under **EVE Logins**: your browser opens EVE's own login page, where you choose the character, once for each. Dopamisk never sees your password. It works without any login, too, apart from what needs one:
 
 - **Alerts** [only near undocked characters](#alerts): Dopamisk asks EVE whether a character is docked (the scope `esi-location.read_location.v1`).
-- [Assets](#assets): what the character has (`esi-assets.read_assets.v1`), the names of the structures it's in (`esi-universe.read_structures.v1`), and setting a destination there (`esi-ui.write_waypoint.v1`). The last is the only thing that Dopamisk changes in the game, and only when you click it.
-- The [Feed](#feed), on what EVE notifies you of, such as a structure under attack: the character's notifications (`esi-characters.read_notifications.v1`).
+- [Assets](#assets): what the character has (`esi-assets.read_assets.v1`), the names of the structures it's in (`esi-universe.read_structures.v1`, also for those in EVE's notifications), and setting a destination there (`esi-ui.write_waypoint.v1`). The last is the only thing that Dopamisk changes in the game, and only when you click it.
+- **Alerts** and the Feed on [what EVE notifies you of](#eves-notifications), such as a structure under attack: all of the character's notifications, those about applications, bills and insurance too (`esi-characters.read_notifications.v1`).
 - [Telling friends from hostiles](#friends-and-hostiles) by your contacts, too: those, with their standings, of the character (`esi-characters.read_contacts.v1`), its corporation (`esi-corporations.read_contacts.v1`) and its alliance (`esi-alliances.read_contacts.v1`).
 
 A login from before one of these was added goes on working for the rest: Dopamisk says where you need to log in again.
@@ -327,7 +327,7 @@ Kills come from all of New Eden, so to begin with only systems within 9 jumps of
 - An **In-Game Threat** alert has an entry each time it goes off, whether it shows a notification, sends one to your desktop or plays a sound: where, how many hostiles in Local or entries on the overview, which of your characters saw them, and who they are if that alert has [Look Up Who They Are](#who-they-are). When more come it's the same entry; somebody who comes after the others had left, or a quarter of an hour later, is another. It's apart from what your intel channels say of that system.
 - The number on the Feed's icon is how much from your alerts is new since you last looked. A dot means there's only other news.
 - Choose what's listed at the top: **Only My Alerts**; intel within some jumps or in some regions, the same range as in **Now**; or **All Intel**. The options leave out intel, kills, threats or Dopamisk's own news. Apart from threats, what your alerts ask for is always listed, however far. What was left out comes back when you choose more.
-- What EVE notifies you of is there as well, such as a structure under attack, for the characters with an [EVE login](#eve-logins) that allows it. EVE gives its notifications to programs up to ten minutes after they happened, and only those who may know are told, such as a structure's managers. They're kept in memory only. **EVE Notifications**, among the options, leaves them out.
+- [What EVE notifies you of](#eves-notifications) is there as well, from the last day, for the characters whose login allows it. With **Only My Alerts** an alert has to ask for it. **EVE Notifications**, among the options, leaves out the rest.
 - With the [dock](#config-panel--previews) on, its icon at the bottom opens the list beside it, over the game and without taking the keyboard. It stays until you press the icon or its ×. The button at the map's top right lists the same over the map.
 - It has the reports from an hour back when Dopamisk starts, and the kills less than a minute old within 9 jumps of your characters, in the range chosen or in sight on the map. It works with every window closed, shows the last 50 of each kind, and writes nothing to disk.
 
@@ -381,6 +381,7 @@ The **Alerts** screen has the rules. No alert goes off until there's one that's 
 - **Intel Is Reported**: any pilot or ship, pilots and ship classes you choose, a gate camp, bubbles, a wormhole, an ESS or a skyhook, from and to a number of jumps from a system, from one of your characters or from any of them. It needs your [intel channels](#intel-channels). **Also Look at Kills on zKillboard**, ticked to begin with, counts the killers and their ships as reported where the kill was. [Friends](#friends-and-hostiles) don't set it off unless you name them, nor do kills they had a part in. **Only Undocked Characters** leaves out the characters that are docked: it needs an [EVE login](#eve-logins) for each of them. Those that aren't logged in, and those EVE doesn't answer for within two seconds, count as undocked, so that no alert is missed.
 - **In-Game Threat**: a hostile shows up in Local, or something new on your overview, as your clients' windows show it: see [Local threats](#local-threats) and [Overview threats](#overview-threats). The first time, its details have you show Dopamisk where each is in the EVE window, for all your characters. From then on the **Threats** screen is where to change that, choose the overview's tabs and see what each client shows; the alert only says so if something has to be put right. It isn't held back for a minute as the others are, as those who come after the first are news too: with a pause you choose, those who come during it are only in the [Feed](#feed). Also, its desktop notification is critical unless you choose otherwise. It also works without a panel (`dopamisk daemon`), with desktop notifications only. If you used the watchers of 1.0.0, those that were on are alerts now, and do what they did.
 - **It Happens to You**: one of your characters is attacked, warp scrambled, decloaked, in combat or out of it, out of charges, done with an asteroid, or invited to a conversation. EVE writes these in its game logs, so "Log game info to file" must be on, and the game in English.
+- **EVE Notifies You**: what EVE tells one of your characters in its notifications, such as a structure under attack, fuel running low or a war: see [EVE's notifications](#eves-notifications).
 - **Somebody Writes**: a message in any chat channel your characters have open, by its channel, its sender or its words.
 
 An alert shows a notification, sends a desktop notification, plays a sound, or does several of these. Its desktop notification has an **Urgency**: low, normal or critical, which most desktops keep on screen until dismissed and let through Do Not Disturb. Most aren't repeated for a minute, or for as long as you choose. **Try It**, in its form and as ▷ in the list, does what it would do. Alerts given the same **Group** are switched on and off together. In Intel Reports, a message that set off an alert has a bar at its left.
@@ -414,7 +415,28 @@ popup = true
 repeat_secs = 0
 urgency = "critical"
 when = { what = "threat", of = ["local", "overview"] }
+
+[[alerts.rules]]
+popup = true
+sound = "warning"
+repeat_secs = 3600         # For the same structure and the same kind of news
+when = { what = "eve", of = ["attacked", "running-low"] }
 ```
+
+#### EVE's notifications
+
+An **EVE Notifies You** [alert](#alerts) goes off for what EVE tells your characters in its notifications, also while none of them is in the game. Choose from eight kinds: **Structures Attacked** (also shield or armor gone, and destroyed), **Structures Running Low** (fuel, Magmatic Gas, power), **Other Structure News**, **Sovereignty**, **Moon Mining**, **Wars**, **Corporation** (who applies, joins or leaves) and **Anything Else**. Each character needs an [EVE login](#eve-logins); one from before Dopamisk had this has to log in once more.
+
+- **It's late**: EVE gives its notifications to programs up to ten minutes after they happened. So each says first how long ago it was, and the details when. For seconds, nothing replaces the game.
+- What several of your characters are told is one notification, and its details say who was told.
+- Unless you choose otherwise, the desktop notification of an alert for attacked structures or sovereignty is critical.
+- During a long attack, the same kind of news about the same structure comes once an hour, unless you choose otherwise. "Shield gone" after "Attacked" still comes at once. If much comes together, two are shown, what's in danger first, and a third counts the rest, which the [Feed](#feed) has.
+- When Dopamisk starts, only what happened in the last 15 minutes sets off an alert. What you were told just before you restarted it may come once more.
+- **To see that it works** on a day without news, the alert's details list the latest that EVE gave Dopamisk, however old, and ▷ shows one again as the alert would.
+- EVE decides who is told what: about a corporation's structures, only those with the right roles there.
+- A new kind that Dopamisk doesn't know yet is in the group that its name suggests, or else under **Anything Else**, and named as EVE's developers call it.
+- EVE is only asked while such an alert is on, its form is open or the Feed lists them. They stay in memory: Dopamisk writes nothing of them to disk, and **Log Out** forgets them. A desktop notification is your desktop's from then on.
+- To name who and what they're about, the IDs of pilots, corporations, stations and planets in them go to ESI, without saying who asks.
 
 ## Configuration
 
