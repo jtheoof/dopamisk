@@ -517,7 +517,7 @@ fn main() -> Result<()> {
                 println!("the daemon log says where (usually ~/.local/state/dopamisk/scan).");
             }
             Ok(_) => println!(
-                "Nothing is captured: set `enabled = true` under [local_scan] or [grid_scan] in config.toml"
+                "Nothing is captured: make an In-Game Threat alert first, or resume the threat watch."
             ),
             Err(e) => println!("Dopamisk isn't running ({e})"),
         },

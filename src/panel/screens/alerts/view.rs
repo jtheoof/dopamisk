@@ -1,5 +1,4 @@
-//! The list of rules, each a sentence, in their groups; the Threats
-//! screen's watchers beside them.
+//! The list of rules, each a sentence, in their groups.
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, Focusable as _, IntoElement,
@@ -11,13 +10,14 @@ use super::draft::{self, Draft, Step};
 use super::editor::{durations, filling, kinds, line, needs_channels, Editor, PICK};
 use super::{room, Alerts, Page};
 use crate::alerts::rules::{unread_because, AlertSettings, PopupSettings, Rule, Spot, When};
-use crate::panel::app::show_screen;
+use crate::local_scan::{self, Watch};
 use crate::panel::kit::{
     column, icons, set_text, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, FormRow,
     InputEvent, InputState, Note, Section, Slider, SliderEvent, SliderState, StepAction, TextInput,
     Tone,
 };
 use crate::panel::layer;
+use crate::panel::screens::threats::{self, model};
 use crate::panel::screens::{intel_rows, Shared};
 use crate::panel::theme::{color, size, text, tokens};
 
@@ -184,6 +184,7 @@ impl AlertsView {
             }),
             cx.observe_in(&state, window, |this, _, window, cx| this.sync(window, cx)),
             cx.observe(&state.read(cx).popups.clone(), |_, _, cx| cx.notify()),
+            cx.observe(&shared.regions, |_, _, cx| cx.notify()),
             cx.observe_in(&shared.store, window, |this, _, window, cx| {
                 this.sync(window, cx)
             }),
@@ -373,6 +374,12 @@ impl AlertsView {
             (t.text_strong, t.text_secondary)
         };
         let gone = self.state.read(cx).gone(rule.sound.as_ref());
+        let lacking = match &rule.when {
+            When::Threat(t) if !quiet => {
+                model::cant_go_off(self.shared.config(cx), &t.of, local_scan::blocked())
+            }
+            _ => None,
+        };
         let says = column(size::S2)
             .flex_1()
             .min_w_0()
@@ -388,6 +395,7 @@ impl AlertsView {
                     .text_color(color(detail))
                     .child(rule.then()),
             )
+            .children(lacking.map(|l| Note::new(l, Tone::Negative).dense()))
             .children(gone.map(|g| Note::new(g, Tone::Negative).dense()));
         let buttons = ButtonRow::new()
             .button(
@@ -462,6 +470,7 @@ impl AlertsView {
             .when(!alerts.unread.is_empty(), |d| {
                 d.child(column(size::S4).children(unread))
             })
+            .children(self.paused(cx))
             .children(self.problem(cx));
         if alerts.rules.is_empty() {
             let own = Section::new("Or Make Your Own").subtitle(PICK);
@@ -472,62 +481,19 @@ impl AlertsView {
         // A slider, its number and its unit are the widest.
         let widest = size::NUMBER_FIELD * 2. + size::S24 + size::S8 * 3.;
         let narrow = room(window) < size::S24 * 2. + size::LABEL_COLUMN + widest;
-        page.child(self.watchers(cx))
-            .child(self.notifications(narrow, window, cx))
+        page.child(self.notifications(narrow, window, cx))
             .child(Section::new("Sound").child(self.amount(Amount::Volume, narrow, window, cx)))
             .into_any_element()
     }
 
-    /// The Threats screen's, which have their own settings there.
-    fn watchers(&self, cx: &Context<Self>) -> impl IntoElement {
-        let config = self.shared.config(cx);
-        type Set = fn(&mut crate::config::Config, bool);
-        let watchers: [(_, _, _, Set); 2] = [
-            (
-                "Local Threats",
-                "A hostile standing shows up in Local",
-                &config.local_scan,
-                |c, on| c.local_scan.enabled = on,
-            ),
-            (
-                "Grid Scan",
-                "The overview lists more than before",
-                &config.grid_scan,
-                |c, on| c.grid_scan.enabled = on,
-            ),
-        ];
-        let rows = watchers.map(|(name, what, settings, set)| {
-            let state = self.state.clone();
-            let note = match settings.region {
-                Some(_) => what.to_string(),
-                None => format!("{what}. It has to be set up first."),
-            };
-            div()
-                .py(size::S4)
-                .child(
-                    Checkbox::new(name)
-                        .label(name)
-                        .checked(settings.enabled)
-                        .disabled(settings.region.is_none() && !settings.enabled)
-                        .on_change(move |on, _, cx| {
-                            state.update(cx, |s, cx| {
-                                s.shared.edit(cx, move |c| set(c, on));
-                            })
-                        }),
-                )
-                .child(
-                    div()
-                        .pl(size::S24)
-                        .child(Note::new(note, Tone::Secondary).dense()),
-                )
-        });
-        Section::new("Threats")
-            .subtitle("These watch the EVE clients' windows, with a desktop notification.")
-            .action(
-                Button::new("threats", "Open Threats")
-                    .on_click(|_, _, cx| show_screen("Threats", cx)),
-            )
-            .children(rows)
+    /// The hotkey paused the watch that alerts are on for.
+    fn paused(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let alerts = &self.shared.config(cx).alerts;
+        let on = Watch::ALL
+            .into_iter()
+            .any(|w| alerts.threats(w).next().is_some());
+        let paused = on && self.shared.regions.read(cx).seen.paused;
+        paused.then(|| threats::paused(&self.shared))
     }
 
     /// What keeps alerts from working.
@@ -535,8 +501,8 @@ impl AlertsView {
         let config = self.shared.config(cx);
         if config.alerts.rules.is_empty() {
             let state = self.state.clone();
-            let note =
-                "No alert is on: nothing will tell you about intel, chat or your characters.";
+            let note = "No alert is on: nothing will tell you about threats, intel, chat or your \
+                 characters.";
             let offer = "Most useful: hostiles reported within 5 jumps of your characters, with a \
                          notification and a sound.";
             let add = Button::new("useful", "Add This Alert").on_click(move |_, _, cx| {

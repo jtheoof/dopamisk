@@ -1,7 +1,7 @@
-//! The Threats screen: the Local and grid scan watchers' switches and
-//! alert urgency, their regions (set by dragging a box over an EVE
-//! client, see `local_scan::picker`), the overview's tabs, and what the
-//! watchers see in each client right now.
+//! The Threats screen: the regions of the Local and grid scan watchers
+//! (set by dragging a box over an EVE client, see `local_scan::picker`),
+//! the overview's tabs, and what the watchers see in each client right
+//! now. What to do about it is for the alerts to say.
 //!
 //! [`Regions`], which other screens share, holds what the scanner last
 //! showed, the open box and the last note. [`ThreatsView`] holds the tab
@@ -12,22 +12,22 @@ pub mod model;
 mod regions;
 
 use gpui::{
-    div, img, prelude::*, relative, AnyElement, App, Context, Entity, Hsla, IntoElement, Render,
-    SharedString, Subscription, Window,
+    div, img, prelude::*, relative, AnyElement, App, Context, Entity, FocusHandle, Hsla,
+    IntoElement, Render, SharedString, Subscription, Window,
 };
 use gpui_kit_assets::IconName;
 
 use super::{Screen, Shared};
 use crate::config::OverviewTab;
-use crate::local_scan::Watch;
-use crate::notify::Urgency;
+use crate::local_scan::{self, Watch};
+use crate::panel::app::show_screen;
 use crate::panel::kit::{
     column, icons, row, set_text, Beta, Button, ButtonRow, Checkbox, FormRow, GroupHeader,
-    HelpIcon, InputEvent, InputState, Note, Radios, Section, TextInput, Tone, Truncated,
+    HelpIcon, InputEvent, InputState, Note, Section, TextInput, Tone, Truncated,
 };
 use crate::panel::theme::{color, size, text, tokens};
-use crate::panel_bridge::UiRequest;
-use model::{ClientLine, URGENCIES};
+use crate::panel_bridge::{self, UiRequest};
+use model::ClientLine;
 use regions::picker_send;
 pub use regions::Regions;
 
@@ -37,7 +37,6 @@ struct Words {
     title: &'static str,
     subtitle: &'static str,
     help: &'static str,
-    toggle: &'static str,
     no_region: &'static str,
     picking: &'static str,
     picking_help: &'static str,
@@ -46,14 +45,13 @@ struct Words {
 const LOCAL: Words = Words {
     id: "local",
     title: "Local Threats",
-    subtitle: "Alerts when a hostile standing flag shows up in Local.",
+    subtitle: "Counts the hostiles in Local.",
     help: "Watches the Local member list of every EVE client, even in the background, \
-           and sends a \"Danger in local\" notification when a red, orange, yellow or teal \
-           flag shows up (war, bad or terrible standing, criminal, suspect, low security \
-           status, no standing, limited engagement): once per system, and again when more \
-           arrive. Neutral standing is white and isn't counted: give it a colour in the \
+           and counts the red, orange, yellow and teal \
+           flags (war, bad or terrible standing, criminal, suspect, low security \
+           status, no standing, limited engagement). An In-Game Threat alert goes off once per system, \
+           and again when more arrive. Neutral standing is white and isn't counted: give it a colour in the \
            overview settings to count neutrals too.",
-    toggle: "Watch Local for Threats",
     no_region: "No region yet: set one over an EVE client's Local member list.",
     picking: "Drag the box over Local's standing flags, then Apply.",
     picking_help: "Drag the box over the standing flags of the Local member list (its title \
@@ -65,13 +63,12 @@ const LOCAL: Words = Words {
 const GRID: Words = Words {
     id: "grid",
     title: "Grid Scan",
-    subtitle: "Alerts when the overview lists more entries than before.",
+    subtitle: "Counts what the overview lists.",
     help: "Watches the overview of every EVE client, even in the background, about once a \
-           second, and sends a \"New on grid\" notification when it lists more entries than \
-           before: ships or rats, whatever their colour. Clients on one grid alert once. \
-           Only while a tab ticked Alert below is selected (the first tab, e.g. Combat, \
+           second, and counts its entries: ships or rats, whatever their colour. An In-Game \
+           Threat alert goes off when it lists more than before, once for the clients on one \
+           grid. Only while a tab ticked Alert below is selected (the first tab, e.g. Combat, \
            when none is): on any other tab it waits.",
-    toggle: "Watch the Grid (Overview)",
     no_region: "No region yet: set one over an EVE client's overview.",
     picking: "Drag the box over the tabs and entries, then Apply.",
     picking_help: "Drag the box from just left of the first tab's label to past the last tab \
@@ -82,7 +79,7 @@ const GRID: Words = Words {
                    have the Name and Type columns in the box, whole.",
 };
 
-const NAMES_HELP: &str =
+pub const NAMES_HELP: &str =
     "Reads the names of those an alert is about from the client's picture, and the ships on the \
      overview, then shows who they are in a notification of Dopamisk's, as it does for intel. \
      The names and the pilots' IDs go to EVE's public servers, and the IDs to zKillboard. Your \
@@ -90,10 +87,6 @@ const NAMES_HELP: &str =
      list, or the overview's Name and Type columns.\n\n\
      Beta: it can't read names yet with EVE's UI Scaling at anything but 100%, on a screen \
      that's scaled, or in Local's list with portraits. The alerts themselves don't wait for names, nor need them.";
-
-const URGENCY_HELP: &str = "How the desktop shows the alerts. Critical usually stays until \
-                            dismissed and gets through Do Not Disturb; Low and Normal usually \
-                            close after a few seconds and are held back by Do Not Disturb.";
 
 const TABS_HELP: &str = "The overview's tabs, as the client under the box drew them when the \
                          region was applied. They stay as they are until it is applied again \
@@ -112,6 +105,7 @@ fn words(watch: Watch) -> &'static Words {
 
 pub struct Threats {
     shared: Shared,
+    visible: bool,
 }
 
 impl Screen for Threats {
@@ -122,6 +116,7 @@ impl Screen for Threats {
     fn new(shared: &Shared, _cx: &mut Context<Self>) -> Self {
         Threats {
             shared: shared.clone(),
+            visible: false,
         }
     }
 
@@ -135,7 +130,9 @@ impl Screen for Threats {
     }
 
     fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
-        (self.shared.regions).update(cx, |r, cx| r.shown(Self::TITLE, visible, cx));
+        self.visible = visible;
+        let watches = visible.then(|| Watch::ALL.to_vec());
+        (self.shared.regions).update(cx, |r, cx| r.shown(Self::TITLE, watches, cx));
     }
 
     fn request(&mut self, request: &UiRequest, cx: &mut Context<Self>) {
@@ -146,12 +143,6 @@ impl Screen for Threats {
 }
 
 impl Threats {
-    fn set_enabled(&mut self, watch: Watch, on: bool, cx: &mut Context<Self>) {
-        self.shared
-            .edit(cx, move |c| model::settings_mut(c, watch).enabled = on);
-        self.shared.regions.update(cx, |r, cx| r.refresh(cx));
-    }
-
     fn set_names(&mut self, watch: Watch, on: bool, cx: &mut Context<Self>) {
         self.shared
             .edit(cx, move |c| model::settings_mut(c, watch).names = on);
@@ -159,11 +150,6 @@ impl Threats {
             r.forget_unnamed(watch);
             r.refresh(cx);
         });
-    }
-
-    fn set_urgency(&mut self, watch: Watch, urgency: Urgency, cx: &mut Context<Self>) {
-        self.shared
-            .edit(cx, move |c| model::settings_mut(c, watch).urgency = urgency);
     }
 
     fn rename_tab(&mut self, index: usize, name: String, cx: &mut Context<Self>) {
@@ -183,11 +169,133 @@ impl Threats {
     }
 }
 
+/// The pause the threat toggle hotkey set, with a way out.
+pub fn paused(shared: &Shared) -> AnyElement {
+    let regions = shared.regions.clone();
+    // What's wrong first, then the way out.
+    row()
+        .child(Note::new(
+            "Threat watch is paused (hotkey): no captures, no alerts.",
+            Tone::Negative,
+        ))
+        .child(
+            ButtonRow::new().button(
+                Button::new("resume", "Resume")
+                    .on_click(move |_, _, cx| regions.update(cx, |r, cx| r.resume(cx))),
+            ),
+        )
+        .into_any_element()
+}
+
+/// Where the keyboard goes when a screen's box opens, and when it closes.
+pub struct Focuses {
+    apply: FocusHandle,
+    region: [FocusHandle; 2],
+    /// The box, when it was last looked at.
+    picking: Option<Watch>,
+}
+
+impl Focuses {
+    pub fn new(shared: &Shared, cx: &mut App) -> Self {
+        Focuses {
+            apply: cx.focus_handle(),
+            region: [cx.focus_handle(), cx.focus_handle()],
+            picking: shared.regions.read(cx).picking,
+        }
+    }
+
+    /// To be called as the regions change. `shows`: whether `screen` has
+    /// the watcher's buttons in sight.
+    pub fn follow(
+        &mut self,
+        shared: &Shared,
+        screen: &str,
+        shows: impl Fn(Watch) -> bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let regions = shared.regions.read(cx);
+        let (now, from) = (regions.picking, regions.from);
+        let before = std::mem::replace(&mut self.picking, now);
+        let changed = now.or(before).filter(|_| now != before);
+        // The other screen's box isn't a reason to take the keyboard.
+        let Some(watch) = changed.filter(|w| from == screen && shows(*w)) else {
+            return;
+        };
+        let to = match now {
+            Some(_) => &self.apply,
+            None => &self.region[usize::from(watch == Watch::Grid)],
+        };
+        let to = to.clone();
+        // Once it's there.
+        window.on_next_frame(move |window, cx| to.focus(window, cx));
+    }
+}
+
+/// What to do with the open box.
+pub fn picking(watch: Watch) -> &'static str {
+    words(watch).picking
+}
+
+/// To set where `watch` looks: a button for the box, or while it's open
+/// those that apply or close it. `screen`: the one they're on, by its
+/// title. There are none where the box can't be opened, but words.
+pub fn region_buttons(
+    shared: &Shared,
+    watch: Watch,
+    screen: &'static str,
+    focuses: &Focuses,
+    cx: &App,
+) -> ButtonRow {
+    let w = words(watch);
+    let (picking, paused) = {
+        let regions = shared.regions.read(cx);
+        (regions.picking, regions.seen.paused)
+    };
+    if picking == Some(watch) {
+        // In a form, what goes on is the primary one.
+        let apply =
+            Button::new((w.id, 2usize), "Apply Region").on_click(|_, _, _| picker_send(true));
+        let apply = match screen == Threats::TITLE {
+            true => apply.primary(),
+            false => apply,
+        };
+        let apply = apply.focus(&focuses.apply);
+        let close =
+            Button::new((w.id, 3usize), "Close the Box").on_click(|_, _, _| picker_send(false));
+        return ButtonRow::new()
+            .button(apply)
+            .button(close)
+            .trailing(HelpIcon::new((w.id, 6usize), w.picking_help));
+    }
+    if !local_scan::can_pick() {
+        let why = "Setting a region only works on Hyprland for now.";
+        // Without one, it's what's in the way.
+        let tone = match model::settings(shared.config(cx), watch).has_region() {
+            true => Tone::Secondary,
+            false => Tone::Negative,
+        };
+        return ButtonRow::new().trailing(Note::new(why, tone));
+    }
+    let set = match model::settings(shared.config(cx), watch).has_region() {
+        true => "Change Region…",
+        false => "Set Region…",
+    };
+    let regions = shared.regions.clone();
+    let set = Button::new((w.id, 4usize), set)
+        // One box at a time, and none that can't see anything.
+        .disabled(picking.is_some() || paused)
+        .focus(&focuses.region[usize::from(watch == Watch::Grid)])
+        .on_click(move |_, _, cx| regions.update(cx, |r, cx| r.pick(watch, screen, cx)));
+    ButtonRow::new().button(set)
+}
+
 pub struct ThreatsView {
     state: Entity<Threats>,
     shared: Shared,
     /// A name input per overview tab, left to right.
     names: Vec<(Entity<InputState>, Subscription)>,
+    focuses: Focuses,
     _subs: Vec<Subscription>,
 }
 
@@ -202,12 +310,18 @@ impl ThreatsView {
             cx.observe_in(&shared.store, window, |this, _, window, cx| {
                 this.sync_widgets(window, cx)
             }),
-            cx.observe(&shared.regions, |_, _, cx| cx.notify()),
+            cx.observe_in(&shared.regions, window, |this, _, window, cx| {
+                let visible = this.state.read(cx).visible;
+                let (shared, title) = (&this.shared, Threats::TITLE);
+                this.focuses.follow(shared, title, |_| visible, window, cx);
+                cx.notify();
+            }),
         ];
         let mut view = ThreatsView {
             state,
             shared: shared.clone(),
             names: Vec::new(),
+            focuses: Focuses::new(shared, cx),
             _subs: subs,
         };
         view.sync_widgets(window, cx);
@@ -259,31 +373,25 @@ impl ThreatsView {
         move |_, _, cx| regions.update(cx, |s, cx| f(s, cx))
     }
 
-    /// The pause the threat toggle hotkey set, with a way out.
-    fn paused(&self) -> AnyElement {
-        // What's wrong first, then the way out.
-        row()
-            .child(Note::new(
-                "Threat watch is paused (hotkey): no captures, no alerts.",
-                Tone::Negative,
-            ))
-            .child(
-                ButtonRow::new().button(
-                    Button::new("resume", "Resume").on_click(self.on(|s, cx| s.resume(cx))),
-                ),
-            )
-            .into_any_element()
-    }
-
-    /// A watcher's switch, urgency, region, picker buttons and note.
+    /// Whether one is told of what a watcher sees, its names, its region
+    /// with the buttons to set it, and the last note.
     fn controls(&self, s: &Regions, watch: Watch, cx: &App) -> Vec<AnyElement> {
         let w = words(watch);
         let config = model::settings(self.shared.config(cx), watch);
-        let state = self.state.clone();
-        let mut out = vec![Checkbox::new((w.id, 0usize))
-            .label(w.toggle)
-            .checked(config.enabled)
-            .on_change(move |on, _, cx| state.update(cx, |s, cx| s.set_enabled(watch, on, cx)))
+        let blocked = local_scan::blocked().is_some();
+        let told = model::told(self.shared.config(cx), watch, blocked);
+        let act = match told.is_none {
+            true => Button::new((w.id, 0usize), "New Alert…").on_click(move |_, _, _| {
+                panel_bridge::request(UiRequest::NewThreatAlert(watch));
+            }),
+            false => Button::new((w.id, 0usize), "Open Alerts")
+                .on_click(|_, _, cx| show_screen("Alerts", cx)),
+        };
+        let mut out = vec![column(size::S8)
+            .items_start()
+            .pb(size::S8)
+            .child(Note::new(told.says, told.tone))
+            .child(act)
             .into_any_element()];
 
         let state = self.state.clone();
@@ -299,65 +407,36 @@ impl ThreatsView {
                 .into_any_element(),
         );
         let unnamed = s.seen.unnamed[usize::from(watch == Watch::Grid)];
-        if let Some(why) = unnamed.filter(|_| config.enabled && config.names) {
+        if let Some(why) = unnamed.filter(|_| config.names) {
+            out.push(Note::new(why, Tone::Negative).into_any_element());
+        }
+        if model::names_unseen(self.shared.config(cx), watch) {
+            let why = "Who they are only shows in Dopamisk's notification: tick Show a \
+                       Notification in your alert.";
             out.push(Note::new(why, Tone::Negative).into_any_element());
         }
 
-        let state = self.state.clone();
-        out.push(
-            FormRow::new("Alert Urgency")
-                .child(
-                    Radios::new(
-                        SharedString::from(format!("{}-urgency", w.id)),
-                        URGENCIES.map(|u| u.to_string()),
-                    )
-                    .selected(model::urgency_index(config.urgency))
-                    .on_select(move |i, _, cx| {
-                        state.update(cx, |s, cx| s.set_urgency(watch, URGENCIES[i], cx))
-                    }),
-                )
-                .child(HelpIcon::new((w.id, 1usize), URGENCY_HELP))
-                .into_any_element(),
-        );
-
+        let is_on = (self.shared.config(cx).alerts.threats(watch))
+            .next()
+            .is_some();
         out.push(
             FormRow::new("Region")
                 .child(match &config.region {
                     Some(r) => Note::new(model::describe(r), Tone::Normal),
+                    // Who doesn't want it isn't to see red for ever.
+                    None if !is_on => Note::new(w.no_region, Tone::Secondary),
                     None => Note::new(w.no_region, Tone::Negative),
                 })
                 .into_any_element(),
         );
 
-        let buttons = if s.picking == Some(watch) {
-            ButtonRow::new()
-                .button(
-                    Button::new((w.id, 2usize), "Apply")
-                        .primary()
-                        .on_click(|_, _, _| picker_send(true)),
-                )
-                .button(
-                    Button::new((w.id, 3usize), "Cancel").on_click(|_, _, _| picker_send(false)),
-                )
-                .trailing(HelpIcon::new((w.id, 6usize), w.picking_help))
-        } else {
-            let set = if config.region.is_some() {
-                "Change Region…"
-            } else {
-                "Set Region…"
-            };
-            ButtonRow::new()
-                .button(
-                    // One picker at a time.
-                    Button::new((w.id, 4usize), set)
-                        .disabled(s.picking.is_some())
-                        .on_click(self.on(move |s, cx| s.pick(watch, cx))),
-                )
-                .button(
-                    Button::new((w.id, 5usize), "Save Snapshot")
-                        .on_click(self.on(move |s, cx| s.snapshot(watch, cx))),
-                )
-        };
+        let mut buttons = region_buttons(&self.shared, watch, Threats::TITLE, &self.focuses, cx);
+        if s.picking != Some(watch) {
+            buttons = buttons.button(
+                Button::new((w.id, 5usize), "Save Snapshot")
+                    .on_click(self.on(move |s, cx| s.snapshot(watch, cx))),
+            );
+        }
         out.push(buttons.into_any_element());
         if s.picking == Some(watch) {
             out.push(Note::new(w.picking, Tone::Secondary).into_any_element());
@@ -375,24 +454,21 @@ impl ThreatsView {
     }
 
     /// A watcher's clients: character, system and what it sees, in
-    /// words and colour. Off, what they last showed is stale: nothing.
+    /// words and colour.
     fn clients(&self, s: &Regions, watch: Watch, window: &Window, cx: &App) -> Vec<AnyElement> {
-        let on = model::settings(self.shared.config(cx), watch).enabled || s.picking == Some(watch);
         let lines = match watch {
             Watch::Local => &s.seen.local,
             Watch::Grid => &s.seen.grid,
         };
         let mut out = vec![GroupHeader::new("Clients").into_any_element()];
-        if !on {
-            out.push(
-                Note::new(
-                    "Turn the watch on to see what it finds in each client.",
-                    Tone::Secondary,
-                )
-                .into_any_element(),
-            );
+        if !model::settings(self.shared.config(cx), watch).has_region() && s.picking != Some(watch)
+        {
+            let note = "What's seen in each client shows here once the region is set.";
+            out.push(Note::new(note, Tone::Secondary).into_any_element());
         } else if lines.is_empty() {
-            out.push(Note::new("No EVE client frames yet.", Tone::Secondary).into_any_element());
+            out.push(
+                Note::new("No EVE client is in sight yet.", Tone::Secondary).into_any_element(),
+            );
         } else {
             let t = tokens(window, cx);
             out.push(
@@ -412,9 +488,19 @@ impl ThreatsView {
         out
     }
 
+    fn subtitle(&self, watch: Watch, cx: &App) -> String {
+        let alerts = &self.shared.config(cx).alerts;
+        let says = words(watch).subtitle;
+        match alerts.threats(watch).next() {
+            Some(_) => says.into(),
+            // Only to see whether it works.
+            None => format!("{says} Watched while this screen is open."),
+        }
+    }
+
     fn local_section(&self, s: &Regions, window: &Window, cx: &App) -> Section {
         Section::new(LOCAL.title)
-            .subtitle(LOCAL.subtitle)
+            .subtitle(self.subtitle(Watch::Local, cx))
             .help(LOCAL.help)
             .children(self.controls(s, Watch::Local, cx))
             .children(self.clients(s, Watch::Local, window, cx))
@@ -422,7 +508,7 @@ impl ThreatsView {
 
     fn grid_section(&self, s: &Regions, window: &Window, cx: &App) -> Section {
         Section::new(GRID.title)
-            .subtitle(GRID.subtitle)
+            .subtitle(self.subtitle(Watch::Grid, cx))
             .help(GRID.help)
             .children(self.controls(s, Watch::Grid, cx))
             .children(self.tabs(s, window, cx))
@@ -446,7 +532,7 @@ impl ThreatsView {
             .child("Tabs")
             .child(HelpIcon::new("tabs-help", TABS_HELP))
             .into_any_element()];
-        if !model::tabs_set_up(config) {
+        if config.has_region() && !model::tabs_set_up(config) {
             out.push(
                 Note::new(
                     "The tabs aren't set up: Change Region…, with the overview's tabs in the \
@@ -598,7 +684,8 @@ impl Render for ThreatsView {
         let regions = self.shared.regions.clone();
         let s = regions.read(cx);
         column(size::SECTION_GAP)
-            .when(s.seen.paused, |d| d.child(self.paused()))
+            .children(local_scan::blocked().map(|why| Note::new(why, Tone::Negative)))
+            .when(s.seen.paused, |d| d.child(paused(&self.shared)))
             .child(self.local_section(s, window, cx))
             .child(self.grid_section(s, window, cx))
     }

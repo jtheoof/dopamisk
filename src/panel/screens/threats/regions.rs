@@ -25,6 +25,8 @@ pub struct Regions {
     store: Entity<Store>,
     /// The box is open, for this watcher.
     pub picking: Option<Watch>,
+    /// The screen it's opened from, by its title: it goes with it.
+    pub from: &'static str,
     /// The last thing to report, and under which watcher: Ok(info) or
     /// Err(problem).
     pub note: Option<(Watch, Result<String, String>)>,
@@ -34,8 +36,8 @@ pub struct Regions {
     /// `local_scan::tab_picture`); `None` when there is none. Loaded
     /// once: a new image every render would upload it again each time.
     pub pictures: HashMap<String, Option<Arc<RenderImage>>>,
-    /// The screens that show it now, by their titles.
-    viewers: Vec<&'static str>,
+    /// The screens that show it now, by their titles, and which watchers.
+    viewers: Vec<(&'static str, Vec<Watch>)>,
     polling: bool,
 }
 
@@ -44,6 +46,7 @@ impl Regions {
         Regions {
             store: store.clone(),
             picking: None,
+            from: "",
             note: None,
             seen: Seen::default(),
             pictures: HashMap::new(),
@@ -52,18 +55,31 @@ impl Regions {
         }
     }
 
-    /// The screen `viewer` shows it from now on, or doesn't any more.
-    pub fn shown(&mut self, viewer: &'static str, visible: bool, cx: &mut Context<Self>) {
-        self.viewers.retain(|v| *v != viewer);
-        if visible {
-            self.viewers.push(viewer);
-            self.refresh(cx);
+    /// The screen `viewer` shows what these see from now on, or nothing of
+    /// it any more. They watch as long, also without an alert.
+    pub fn shown(
+        &mut self,
+        viewer: &'static str,
+        watches: Option<Vec<Watch>>,
+        cx: &mut Context<Self>,
+    ) {
+        let shows = |w: &Watch| watches.as_ref().is_some_and(|s| s.contains(w));
+        if self.from == viewer && self.picking.is_some_and(|w| !shows(&w)) {
+            // It's told of once it's closed.
+            picker_send(false);
         }
+        self.viewers.retain(|(v, _)| *v != viewer);
+        self.viewers.extend(watches.map(|w| (viewer, w)));
+        if let Some(shared) = local_scan::shared() {
+            let seen = |w: &Watch| self.viewers.iter().any(|(_, shown)| shown.contains(w));
+            shared.look(Watch::ALL.into_iter().filter(seen).collect());
+        }
+        self.refresh(cx);
         self.poll(cx);
     }
 
-    /// Open the box for `watch` over an EVE client.
-    pub fn pick(&mut self, watch: Watch, cx: &mut Context<Self>) {
+    /// Open the box for `watch` over an EVE client, from that screen.
+    pub fn pick(&mut self, watch: Watch, from: &'static str, cx: &mut Context<Self>) {
         if self.picking.is_some() {
             return;
         }
@@ -71,6 +87,7 @@ impl Regions {
         match open_picker(watch, saved) {
             Ok(()) => {
                 self.picking = Some(watch);
+                self.from = from;
                 self.note = None;
             }
             Err(e) => self.note = Some((watch, Err(e))),
@@ -134,7 +151,10 @@ impl Regions {
                 local_scan::scan_dir().display()
             ))
         } else {
-            Err("Nothing is captured: turn a watch on (or set a region) first.".into())
+            Err(
+                "Nothing is captured: make an alert or set a region first, or resume the watch."
+                    .into(),
+            )
         };
         self.note = Some((watch, note));
         cx.notify();

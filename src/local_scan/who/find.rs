@@ -488,6 +488,10 @@ mod tests {
             seen_by: "Mia".into(),
             time: 100,
             count,
+            what: format!("{count} hostiles"),
+            because: Vec::new(),
+            desktop: false,
+            urgency: crate::notify::Urgency::Critical,
         })
     }
 

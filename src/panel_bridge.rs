@@ -27,6 +27,8 @@ pub enum UiRequest {
     NewAlertFor(u32),
     /// Flip preview-window visibility.
     TogglePreviews,
+    /// Make an alert for what a watcher sees.
+    NewThreatAlert(crate::local_scan::Watch),
     /// Quit Dopamisk.
     Quit,
     /// "Stop EVE clients" was sent from the tray: the Sync tab may sync

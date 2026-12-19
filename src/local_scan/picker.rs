@@ -445,7 +445,7 @@ pub fn open(
     let (monitors, wins) = layout().map_err(|e| format!("{e:#}"))?;
     let win = window_at(&wins, None)
         .cloned()
-        .ok_or("Put an EVE client on screen first.")?;
+        .ok_or("No EVE client is on screen. Log a character in and have its window in sight.")?;
     let monitor = monitors
         .iter()
         .find(|m| m.name == win.monitor)
@@ -816,7 +816,7 @@ impl Picker {
         let (ax, ay, _, _) = local(&apply);
         text(canvas, &self.font, "Apply", ax + 10, ay, BUTTON_W - 12);
         let (cx, cy, _, _) = local(&cancel);
-        text(canvas, &self.font, "Cancel", cx + 6, cy, BUTTON_W - 8);
+        text(canvas, &self.font, "Close", cx + 10, cy, BUTTON_W - 8);
 
         // The box: a faint tint inside a 2 px border.
         let bw = self.rect.w;

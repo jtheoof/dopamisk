@@ -13,8 +13,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, ClickEvent, ElementId, IntoElement, RenderOnce, SharedString,
-    Window,
+    div, prelude::*, AnyElement, App, ClickEvent, ElementId, FocusHandle, IntoElement, RenderOnce,
+    SharedString, Window,
 };
 use gpui_component::Icon;
 
@@ -44,6 +44,7 @@ pub struct Button {
     bare: bool,
     cut: Cut,
     accessibility_label: Option<SharedString>,
+    focus: Option<FocusHandle>,
     on_click: Option<OnClick>,
 }
 
@@ -63,6 +64,7 @@ impl Button {
             bare: false,
             cut: Cut::BottomRight,
             accessibility_label: None,
+            focus: None,
             on_click: None,
         }
     }
@@ -135,6 +137,12 @@ impl Button {
         self
     }
 
+    /// With a focus of the screen's own, to put the keyboard on it.
+    pub fn focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
     pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(f));
         self
@@ -144,10 +152,12 @@ impl Button {
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(window, cx);
-        let focus = window
-            .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
+        let focus = self.focus.unwrap_or_else(|| {
+            window
+                .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
+                .read(cx)
+                .clone()
+        });
         let keys = KeyPress::new(&self.id, &focus, window, cx);
         let ring = !self.disabled && frame::shows_ring(&focus, window);
         let (inside, hover, border, label) = match (self.disabled, self.kind) {

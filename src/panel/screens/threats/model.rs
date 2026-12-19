@@ -7,9 +7,9 @@ use std::collections::HashMap;
 
 use image::RgbImage;
 
-use crate::config::{OverviewTab, ScanRegion, ScanSettings};
+use crate::alerts::rules::{Rule, When};
+use crate::config::{Config, OverviewTab, ScanRegion, ScanSettings};
 use crate::local_scan::{self, overview, ClientStatus, GridStatus, GridView, SeenTab, Watch};
-use crate::notify::Urgency;
 use crate::panel::kit::Tone;
 
 /// One client in a watcher's list: its character, its system, and what
@@ -159,22 +159,139 @@ pub fn tabs_set_up(s: &ScanSettings) -> bool {
         && s.tabs.iter().all(|t| t.span.is_some())
 }
 
-/// The urgencies, in the order of the radio buttons.
-pub const URGENCIES: [Urgency; 3] = Urgency::ALL;
+/// What of `watch` still has to be set for it to see anything: "its …".
+pub fn lacks(config: &Config, watch: Watch) -> Option<&'static str> {
+    let s = settings(config, watch);
+    match watch {
+        _ if !s.has_region() => Some("region isn't set"),
+        Watch::Grid if !tabs_set_up(s) => Some("tabs aren't set up"),
+        _ => None,
+    }
+}
 
-pub fn urgency_index(u: Urgency) -> Option<usize> {
-    URGENCIES.iter().position(|x| *x == u)
+/// What to say of an alert about these, if one of them can't see anything
+/// yet. `blocked`: see [`local_scan::blocked`].
+pub fn cant_go_off(config: &Config, of: &[Watch], blocked: Option<&'static str>) -> Option<String> {
+    if let Some(why) = blocked.filter(|_| !of.is_empty()) {
+        return Some(format!("This can't go off. {why}"));
+    }
+    let lacking = |w: &Watch| Some(format!("{}'s {}", name(*w), lacks(config, *w)?));
+    let lacking: Vec<String> = of.iter().filter_map(lacking).collect();
+    if lacking.is_empty() {
+        return None;
+    }
+    if lacking.len() == of.len() {
+        return Some(format!(
+            "This can't go off yet: {}.",
+            lacking.join(", and ")
+        ));
+    }
+    let works = of.iter().find(|w| lacks(config, **w).is_none());
+    let says = format!("{}, so only {} sets it off.", lacking[0], name(*works?));
+    Some(capitalized(&says))
+}
+
+/// In the middle of a sentence.
+fn name(watch: Watch) -> &'static str {
+    match watch {
+        Watch::Local => "Local",
+        Watch::Grid => "the overview",
+    }
+}
+
+/// All of `of`, in the middle of a sentence.
+pub fn names(of: &[Watch]) -> String {
+    let names: Vec<&str> = of.iter().map(|w| name(*w)).collect();
+    names.join(" and ")
+}
+
+fn capitalized(text: &str) -> String {
+    let (first, rest) = text.split_at(text.len().min(1));
+    first.to_uppercase() + rest
+}
+
+/// Whether the user is told of what `watch` sees.
+pub struct Told {
+    pub says: String,
+    pub tone: Tone,
+    /// There's no alert for it, not even one that's off.
+    pub is_none: bool,
+}
+
+pub fn told(config: &Config, watch: Watch, blocked: bool) -> Told {
+    let (alerts, name) = (&config.alerts, name(watch));
+    let its = |r: &&Rule| matches!(&r.when, When::Threat(t) if t.of.contains(&watch));
+    let on = alerts.threats(watch).count();
+    let all: Vec<&Rule> = alerts.rules.iter().filter(its).collect();
+    let is = |says: String, tone| Told {
+        says,
+        tone,
+        is_none: all.is_empty(),
+    };
+    if on > 0 {
+        let on = match on {
+            1 => format!("1 alert is on for {name}"),
+            n => format!("{n} alerts are on for {name}"),
+        };
+        if blocked {
+            // Why is said at the top.
+            return is(format!("{on}, but can't go off."), Tone::Negative);
+        }
+        return match lacks(config, watch) {
+            None => is(format!("{on}."), Tone::Positive),
+            Some(lacks) => is(format!("{on}, but its {lacks}."), Tone::Negative),
+        };
+    }
+    match &all[..] {
+        [] => {
+            let says = format!("No alert for {name}: you won't be told.");
+            // Who only wants the other one isn't to see red for ever.
+            match settings(config, watch).has_region() {
+                true => is(says, Tone::Negative),
+                false => is(says, Tone::Secondary),
+            }
+        }
+        [one] => {
+            let group = one.group.as_ref().filter(|_| one.enabled);
+            let with = group.map(|g| format!(", with its group “{g}”"));
+            let says = format!("Your alert for {name} is off{}.", with.unwrap_or_default());
+            is(says, Tone::Negative)
+        }
+        _ => is(format!("Your alerts for {name} are off."), Tone::Negative),
+    }
+}
+
+/// Names are to be looked up, and no alert that's on would show them.
+pub fn names_unseen(config: &Config, watch: Watch) -> bool {
+    let mut on = config.alerts.threats(watch).peekable();
+    settings(config, watch).names && on.peek().is_some() && !on.any(|r| r.popup)
+}
+
+/// While which of the overview's tabs something new alerts.
+pub fn tabs_that_alert(s: &ScanSettings) -> String {
+    let ticked = (0..s.tabs.len()).filter(|&i| s.tabs[i].alert);
+    let mut names: Vec<String> = ticked.map(|i| local_scan::tab_name(&s.tabs, i)).collect();
+    if names.is_empty() {
+        names.push(local_scan::tab_name(&s.tabs, 0));
+    }
+    match &names[..] {
+        [one] => format!("Alerts while the tab “{one}” is selected."),
+        all => format!(
+            "Alerts while one of these tabs is selected: {}.",
+            all.join(", ")
+        ),
+    }
 }
 
 /// A watcher's settings in the config.
-pub fn settings(config: &crate::config::Config, watch: Watch) -> &ScanSettings {
+pub fn settings(config: &Config, watch: Watch) -> &ScanSettings {
     match watch {
         Watch::Local => &config.local_scan,
         Watch::Grid => &config.grid_scan,
     }
 }
 
-pub fn settings_mut(config: &mut crate::config::Config, watch: Watch) -> &mut ScanSettings {
+pub fn settings_mut(config: &mut Config, watch: Watch) -> &mut ScanSettings {
     match watch {
         Watch::Local => &mut config.local_scan,
         Watch::Grid => &mut config.grid_scan,
@@ -230,6 +347,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
+    use crate::alerts::rules::{BuiltIn, Threat};
 
     fn region(tab_line: Option<u32>) -> ScanRegion {
         ScanRegion {
@@ -293,7 +411,7 @@ mod tests {
         assert_eq!(said(&clear), ("clear", "positive"));
         assert_eq!(clear.system, "Jita");
         let red = local_line("A", &local(Some(3), now));
-        assert_eq!(said(&red), ("3 threats", "negative"));
+        assert_eq!(said(&red), ("3 hostiles", "negative"));
         let out = local_line("A", &local(None, now));
         assert_eq!(said(&out), ("region outside the frame", "negative"));
         let stale = local_line("A", &local(Some(0), Duration::from_secs(10)));
@@ -368,11 +486,9 @@ mod tests {
 
     #[test]
     fn tabs_are_set_up_with_a_tab_line_and_spans() {
-        let mut s = ScanSettings {
-            region: Some(region(Some(4))),
-            tabs: vec![tab(Some([0, 20])), tab(Some([30, 50]))],
-            ..ScanSettings::default()
-        };
+        let mut s = ScanSettings::default();
+        s.region = Some(region(Some(4)));
+        s.tabs = vec![tab(Some([0, 20])), tab(Some([30, 50]))];
         assert!(tabs_set_up(&s));
         s.tabs[1].span = None;
         assert!(!tabs_set_up(&s));
@@ -416,11 +532,91 @@ mod tests {
         assert!(note.is_err());
     }
 
+    fn rule(of: &[Watch]) -> Rule {
+        let when = When::Threat(Threat { of: of.to_vec() });
+        Rule::new(when, BuiltIn::Warning)
+    }
+
     #[test]
-    fn urgencies_follow_the_radio_buttons() {
-        for (i, u) in URGENCIES.iter().enumerate() {
-            assert_eq!(urgency_index(*u), Some(i));
-        }
+    fn says_whether_one_is_told() {
+        use Watch::*;
+        let mut c = Config::build_default(1920, 1080);
+        let says = |c: &Config, watch| {
+            let told = told(c, watch, false);
+            (told.says, tone(told.tone), told.is_none)
+        };
+        let is = |says: &str, tone, is_none| (says.to_string(), tone, is_none);
+        let none = "No alert for Local: you won't be told.";
+        assert_eq!(says(&c, Local), is(none, "secondary", true));
+        c.local_scan.region = Some(region(None));
+        assert_eq!(says(&c, Local), is(none, "negative", true));
+        c.alerts.rules = vec![rule(&[Local, Grid])];
+        let on = "1 alert is on for Local.";
+        assert_eq!(says(&c, Local), is(on, "positive", false));
+        let lacks = "1 alert is on for the overview, but its region isn't set.";
+        assert_eq!(says(&c, Grid), is(lacks, "negative", false));
+        c.alerts.rules[0].group = Some("Home".into());
+        c.alerts.groups_off = vec!["Home".into()];
+        let off = "Your alert for Local is off, with its group “Home”.";
+        assert_eq!(says(&c, Local), is(off, "negative", false));
+        c.alerts.rules[0].enabled = false;
+        assert_eq!(says(&c, Local).0, "Your alert for Local is off.");
+        c.alerts.rules.push(Rule {
+            enabled: false,
+            ..rule(&[Local])
+        });
+        assert_eq!(says(&c, Local).0, "Your alerts for Local are off.");
+        c.alerts.rules[1].enabled = true;
+        let blocked = told(&c, Local, true);
+        assert_eq!(blocked.says, "1 alert is on for Local, but can't go off.");
+        // From 1.0.0, with the names ticked since.
+        assert!(!names_unseen(&c, Local));
+        c.local_scan.names = true;
+        assert!(!names_unseen(&c, Local));
+        c.alerts.rules[1].popup = false;
+        assert!(names_unseen(&c, Local));
+    }
+
+    #[test]
+    fn says_what_keeps_an_alert_from_going_off() {
+        use Watch::*;
+        let mut c = Config::build_default(1920, 1080);
+        let says = |c: &Config, of: &[Watch]| cant_go_off(c, of, None).unwrap_or_default();
+        assert_eq!(
+            says(&c, &[Local]),
+            "This can't go off yet: Local's region isn't set."
+        );
+        assert_eq!(
+            says(&c, &[Local, Grid]),
+            "This can't go off yet: Local's region isn't set, and the overview's region isn't \
+             set."
+        );
+        c.local_scan.region = Some(region(None));
+        c.grid_scan.region = Some(region(None));
+        assert_eq!(says(&c, &[Local]), "");
+        let blocked = cant_go_off(&c, &[Local], Some("Not here."));
+        assert_eq!(blocked.as_deref(), Some("This can't go off. Not here."));
+        assert_eq!(cant_go_off(&c, &[], Some("Not here.")), None);
+        assert_eq!(
+            says(&c, &[Local, Grid]),
+            "The overview's tabs aren't set up, so only Local sets it off."
+        );
+    }
+
+    #[test]
+    fn says_which_tabs_alert() {
+        let mut s = ScanSettings::default();
+        s.tabs = vec![tab(None), tab(None)];
+        s.tabs[1].name = "Combat".into();
+        assert_eq!(
+            tabs_that_alert(&s),
+            "Alerts while the tab “Tab 1” is selected."
+        );
+        s.tabs[1].alert = true;
+        assert_eq!(
+            tabs_that_alert(&s),
+            "Alerts while the tab “Combat” is selected."
+        );
     }
 
     #[test]
