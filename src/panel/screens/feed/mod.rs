@@ -13,7 +13,7 @@
 
 mod model;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -28,8 +28,9 @@ use super::intel_rows::{self, alert, part, pilot, ship_name, ships, system, Poin
 use super::{Screen, Shared};
 use crate::clock::ago;
 use crate::config::{IntelFeed, Near};
-use crate::eve_data::{self, universe::Region};
+use crate::eve_data;
 use crate::intel::positions::now;
+use crate::intel::range::{label, Range};
 use crate::intel::state::{Found, Known};
 use crate::panel::kit::{
     icons, Button, Checkbox, Choice, Choices, Dropdown, InputEvent, InputState, Link, TextInput,
@@ -140,22 +141,17 @@ const JUMPS: [u32; 4] = [9, 7, 5, 3];
 
 /// How near, with a jumps of 0 where it doesn't count.
 fn near_choices(options: &IntelFeed) -> Vec<Choice<(Near, u32)>> {
-    let mut choices = vec![
-        Choice::new((Near::Everywhere, 0), "All of New Eden"),
-        Choice::new((Near::Regions, 0), "My Characters' Regions"),
-        Choice::new((Near::Map, 0), "Regions Open on the Map"),
-    ];
+    let mut choices = vec![(Near::Everywhere, 0), (Near::Regions, 0), (Near::Map, 0)];
     let mut jumps = JUMPS.to_vec();
     // Set to another by hand, in the file.
     if options.near == Near::Jumps && !jumps.contains(&options.jumps) {
         jumps.push(options.jumps);
         jumps.sort_by(|a, b| b.cmp(a));
     }
-    choices.extend(jumps.into_iter().map(|n| {
-        let s = if n == 1 { "" } else { "s" };
-        Choice::new((Near::Jumps, n), format!("Within {n} Jump{s}"))
-    }));
-    choices
+    choices.extend(jumps.into_iter().map(|n| (Near::Jumps, n)));
+    (choices.into_iter())
+        .map(|(near, jumps)| Choice::new((near, jumps), label(near, jumps)))
+        .collect()
 }
 
 fn near_choice(options: &IntelFeed) -> (Near, u32) {
@@ -175,7 +171,7 @@ pub struct FeedView {
     /// What the rows were made from.
     known: Rc<Known>,
     jumps: Rc<HashMap<usize, u32>>,
-    regions: HashSet<u32>,
+    range: Range,
     rows: Rows<Row>,
     /// Those in the list, by system.
     by_system: HashMap<usize, Rc<Row>>,
@@ -231,7 +227,7 @@ impl FeedView {
             options: shared.config(cx).intel.feed.clone(),
             known: Rc::default(),
             jumps: Rc::default(),
-            regions: HashSet::new(),
+            range: Range::default(),
             rows: Rows::new(false, cx),
             by_system: HashMap::new(),
             farther: 0,
@@ -262,7 +258,7 @@ impl FeedView {
             self.show_near(window, cx);
             self.update(cx);
             cx.notify();
-        } else if self.regions != self.regions(cx) {
+        } else if self.range != self.range(cx) {
             // Opened or closed on the map.
             self.update(cx);
         } else if self.rows.is_empty() {
@@ -286,31 +282,17 @@ impl FeedView {
         }
     }
 
-    /// The regions intel counts in, by ID, if it's by region.
-    fn regions(&self, cx: &App) -> HashSet<u32> {
-        let universe = eve_data::universe();
-        let positions = &self.shared.intel.read(cx).positions;
-        let region = |&(_, system): &(String, usize)| universe.systems[system].region;
-        match self.options.near {
-            Near::Jumps | Near::Everywhere => HashSet::new(),
-            Near::Regions => positions.iter().map(region).collect(),
-            Near::Map => {
-                let config = self.shared.config(cx);
-                // The map follows the main, or the first who's there.
-                let main = config.main_character.as_ref();
-                let main = positions.iter().find(|(name, _)| Some(name) == main);
-                let open = |r: &&Region| config.map.regions.contains(&r.name);
-                (universe.regions.iter().filter(open).map(|r| r.id))
-                    .chain(main.or_else(|| positions.first()).map(region))
-                    .collect()
-            }
-        }
+    fn range(&self, cx: &App) -> Range {
+        Range::new(
+            self.shared.config(cx),
+            &self.shared.intel.read(cx).positions,
+        )
     }
 
     /// Show what's known now.
     fn update(&mut self, cx: &mut Context<Self>) {
         self.pointer.waiting = None;
-        self.regions = self.regions(cx);
+        self.range = self.range(cx);
         let intel = self.shared.intel.read(cx);
         (self.known, self.jumps) = (intel.known.clone(), intel.jumps.clone());
         let term = self.search.read(cx).value().trim().to_lowercase();
@@ -318,7 +300,7 @@ impl FeedView {
             options: &self.options,
             term: &term,
             jumps: &self.jumps,
-            regions: &self.regions,
+            range: &self.range,
         };
         let rows: Vec<Rc<Row>> = (model::rows(&self.known, &asked).into_iter())
             .map(|row| match self.by_system.get(&row.system) {
@@ -328,11 +310,8 @@ impl FeedView {
             .collect();
         self.farther = 0;
         if rows.is_empty() && self.options.near != Near::Everywhere {
-            let options = &IntelFeed {
-                near: Near::Everywhere,
-                ..self.options.clone()
-            };
-            self.farther = model::rows(&self.known, &Asked { options, ..asked }).len();
+            let range = &Range::everywhere();
+            self.farther = model::rows(&self.known, &Asked { range, ..asked }).len();
         }
         self.by_system = rows.iter().map(|r| (r.system, r.clone())).collect();
         let height = intel_rows::row_height(self.options.compact);
@@ -457,17 +436,8 @@ impl FeedView {
         if self.farther == 0 {
             return intel_rows::instead("No system matches.", None);
         }
-        let why = if self.options.near == Near::Map {
-            "Nothing in the regions open on the map."
-        } else if self.shared.intel.read(cx).positions.is_empty() {
-            "None of your characters is in the game, so nothing is near them."
-        } else {
-            "Nothing near your characters."
-        };
-        let more = match self.farther {
-            1 => "There's intel on 1 system elsewhere.".to_string(),
-            n => format!("There's intel on {n} systems elsewhere."),
-        };
+        let why = intel_rows::nothing_near(self.options.near, &self.shared, cx);
+        let more = intel_rows::elsewhere(self.farther);
         let state = self.state.clone();
         let all = Button::new("everywhere", "Show All of New Eden").on_click(move |_, _, cx| {
             state.update(cx, |s, cx| s.set_near((Near::Everywhere, 0), cx))

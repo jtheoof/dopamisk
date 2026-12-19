@@ -16,6 +16,7 @@ use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
 use super::Shared;
+use crate::config::Near;
 use crate::eve_data;
 use crate::panel::intel::Reading;
 use crate::panel::kit::{frame, icons, Button, Link, Note, Tone};
@@ -436,6 +437,25 @@ pub fn instead(note: impl Into<SharedString>, button: Option<Button>) -> AnyElem
         .child(Note::new(note, Tone::Secondary))
         .children(button)
         .into_any_element()
+}
+
+/// Why there's nothing in the Intel Feed's range.
+pub fn nothing_near(near: Near, shared: &Shared, cx: &App) -> &'static str {
+    if near == Near::Map {
+        "Nothing in the regions open on the map."
+    } else if shared.intel.read(cx).positions.is_empty() {
+        "None of your characters is in the game, so nothing is near them."
+    } else {
+        "Nothing near your characters."
+    }
+}
+
+/// How many systems out of it there's intel on.
+pub fn elsewhere(systems: usize) -> String {
+    match systems {
+        1 => "There's intel on 1 system elsewhere.".into(),
+        n => format!("There's intel on {n} systems elsewhere."),
+    }
 }
 
 /// Why there can't be any intel, if that's so.
