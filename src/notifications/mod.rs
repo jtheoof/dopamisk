@@ -167,7 +167,7 @@ pub fn reason(sentence: &str) -> String {
 
 /// On one line, at most `longest` characters, without those that don't
 /// show.
-fn tidy(text: &str, longest: usize) -> String {
+pub fn tidy(text: &str, longest: usize) -> String {
     let shows = |c: char| {
         // Those that turn the text around, or take no room.
         let hidden = matches!(
