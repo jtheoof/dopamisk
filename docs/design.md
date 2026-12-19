@@ -486,7 +486,9 @@ neutral when only the active window is tinted.
 
 **Tabs.** Text only. Selected: `text-strong` with a 1 px
 `tab-underline`. Others: `text-secondary`. No boxes around tabs. One that
-can be closed has a `×` at its right end, and Delete closes it.
+can be closed has a `×` at its right end, and Delete closes it. One that
+can't be gone to yet is in `text-disabled`, with no hover (see Step by
+step).
 
 **Section.** Header at header size, then an optional one-line subtitle
 in `text-secondary`, then rows. No underline rule under the header. A
@@ -662,6 +664,27 @@ own (intel channels and their regions): a box as the preview box's, with
 column headers in `text-secondary` and the names in `text-strong`. What
 adds one is a section of its own under it ("Add a Channel"), never a row
 of the list.
+
+**Wide choice.** One of a few, alone on its page, each needing a line of
+explanation; elsewhere use radio buttons. Buttons across the whole width,
+8 px apart, 12 px inside, each with its bottom-right corner cut: a 24 px
+icon, the name at body size in `text-strong`, a line at detail size in
+`text`. Fill, hover, pressed and focus as a button's. Picking one goes on.
+The one picked before is filled with `selected`, its border
+`border-primary`.
+
+**Step by step.** Making something that takes several choices, such as an
+alert (for what to do elsewhere, see Steps). The steps are in a strip at
+the top, as tabs with a number: one can go to any whose earlier ones are
+complete. What's made so far is a sentence on `surface-header` just above
+the buttons, where it moves nothing as it grows; in a window under 560 px
+high it scrolls with the step. The buttons are Cancel, Back and Continue,
+with what this step still needs in words at their left; the last one says
+what it does ("Add Alert"). Ctrl+Enter presses it from anywhere, and its
+tooltip says so. A step starts with the focus on its first control. Going
+back loses nothing. What's known from where it was opened is filled in, and
+its steps are passed over. Changing the thing later is a single page with
+the same parts.
 
 **Steps.** What the user has to do elsewhere (a userscript in the browser):
 numbered lines under a group header, each with its button at its right,

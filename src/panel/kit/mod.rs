@@ -13,7 +13,8 @@
 //!   layout and text.
 //! - [`Badge`]: what zKillboard tags a pilot with, in its colours.
 //! - [`Link`]: a web address in text.
-//! - [`Tabs`]: a strip of tabs, closable or not.
+//! - [`Tabs`]: a strip of tabs, closable or not; also the steps of a form.
+//! - [`WideChoice`]: one of a few to pick from, with a line on what it is.
 //! - [`Table`] (with [`TableColumn`], and [`TableScroll`] kept by the
 //!   view): sortable columns over rows drawn only where they're seen.
 //! - [`KeyRecorder`] (with [`modifier_items`] for its modifier
@@ -40,6 +41,7 @@ mod slider;
 mod spinner;
 mod table;
 mod tabs;
+mod wide_choice;
 
 pub use badge::Badge;
 pub use button::{Button, ButtonRow};
@@ -57,6 +59,7 @@ pub use slider::Slider;
 pub use spinner::Spinner;
 pub use table::{fit_column, Table, TableCell, TableColumn, TableScroll};
 pub use tabs::Tabs;
+pub use wide_choice::WideChoice;
 
 pub use gpui_base::slider::{SliderEvent, SliderState, SliderValue};
 pub use gpui_component::input::{InputEvent, InputState};
