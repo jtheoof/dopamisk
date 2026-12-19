@@ -806,6 +806,10 @@ impl Scanner {
         let state = self.clients.entry(shot.character.clone()).or_default();
         let now = Instant::now();
         state.last_shot = Some(now);
+        if shot.local.is_none() && !self.shared.watching(Watch::Local) {
+            // Old by the time it's watched again.
+            state.samples.clear();
+        }
         let system = tracker.system_of(&shot.character).map(str::to_string);
         let flags = shot
             .local
