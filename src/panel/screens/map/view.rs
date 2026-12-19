@@ -287,7 +287,7 @@ pub struct MapView {
     to_choice: bool,
     /// The list as it's shown, whether its rows wait for the pointer, the
     /// row the keyboard is on, and how far it's scrolled.
-    listed: Rc<Vec<Entry>>,
+    listed: Rc<Vec<Rc<Entry>>>,
     resting: Pointer,
     listed_row: Option<usize>,
     listed_rows: ScrollHandle,
@@ -295,8 +295,8 @@ pub struct MapView {
     sites_scroll: ScrollHandle,
     sites_focus: FocusHandle,
     sites_of: Option<usize>,
-    /// The entry pressed last, by its system and when it began.
-    pressed: Option<(usize, i64)>,
+    /// The entry pressed last.
+    pressed: Option<u64>,
     /// Where the list was drawn, from the map's corner.
     list_at: Rc<Cell<Option<Area>>>,
     /// What the keyboard is on inside the list, and inside the details.
@@ -646,8 +646,8 @@ impl MapView {
         let Some(entry) = self.listed.get(i) else {
             return;
         };
-        let system = entry.system;
-        self.pressed = Some((system, entry.began));
+        let Some(system) = entry.system else { return };
+        self.pressed = Some(entry.id);
         self.listed_rows.scroll_to_item(i);
         self.state.update(cx, |map, cx| map.look_at(system, cx));
         cx.notify();
@@ -1683,7 +1683,8 @@ impl MapView {
         self.resting.waiting = None;
         let at_top = f32::from(self.listed_rows.offset().y) > -1.0;
         if at_top {
-            (map.shared.happened.clone()).update(cx, |happened, cx| happened.see(cx));
+            let ids: Vec<u64> = entries.iter().map(|e| e.id).collect();
+            (map.shared.happened.clone()).update(cx, |happened, cx| happened.see(ids, cx));
         }
     }
 
@@ -1691,12 +1692,13 @@ impl MapView {
     /// new in it.
     fn list_button(&self, t: &Tokens, cx: &mut Context<Self>) -> Div {
         let map = self.state.read(cx);
-        let (listing, news) = (map.listing, map.shared.happened.read(cx).unseen());
+        let (listing, news) = (map.listing, map.shared.happened.read(cx).news());
         let label = if listing {
             "Hide Intel History"
         } else {
             "Show Intel History"
         };
+        let news = news.asked + news.others;
         let said = match news {
             0 => label.to_string(),
             n => format!("{label}, {n} new"),
@@ -1771,8 +1773,8 @@ impl MapView {
         let view = cx.weak_entity();
         // One entry is picked, not all those of the system.
         let picked = self.state.read(cx).picked.and_then(|picked| {
-            let pressed = |e: &Entry| Some((e.system, e.began)) == self.pressed;
-            let here = |e: &Entry| e.system == picked;
+            let pressed = |e: &Rc<Entry>| Some(e.id) == self.pressed;
+            let here = |e: &Rc<Entry>| e.system == Some(picked);
             (entries.iter().position(|e| here(e) && pressed(e)))
                 .or_else(|| entries.iter().position(here))
         });
@@ -1786,7 +1788,8 @@ impl MapView {
                         let press = move |_: &mut Window, cx: &mut gpui::App| {
                             let _ = view.update(cx, |view, cx| view.press_entry(i, cx));
                         };
-                        let (jumps, picked) = (jumps.get(&entry.system), picked == Some(i));
+                        let jumps = entry.system.and_then(|s| jumps.get(&s));
+                        let picked = picked == Some(i);
                         let (row, has_focus) =
                             history::row(entry, jumps.copied(), picked, look, press, window, cx);
                         focused = focused.or(has_focus.then_some(i));
@@ -2076,7 +2079,7 @@ impl MapView {
         let open = self.popups.iter().map(|p| (&*p.popup, p.pointed));
         let shown: Vec<(&Popup, bool)> = card.map(|c| (c, true)).into_iter().chain(open).collect();
         let listed = self.listed.iter().filter(|_| map.listing);
-        let tagged: Vec<u64> = listed.flat_map(Entry::pilots).take(TAGGED).collect();
+        let tagged: Vec<u64> = listed.flat_map(|e| e.pilots()).take(TAGGED).collect();
         let pilots = &map.shared.pilots;
         let missing = (pilots.read(cx)).missing(Viewer::Map, &shown, &tagged, &map.settings, side);
         if let Some(missing) = missing {

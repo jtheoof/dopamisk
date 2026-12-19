@@ -297,8 +297,18 @@ impl Popups {
         card.map(|c| &c.alert.note)
     }
 
+    /// The player saw what a card says: it isn't new in the feed.
+    fn seen(&self, id: usize, cx: &mut Context<Self>) {
+        let card = self.cards.iter().find(|c| c.id == id && !c.sample);
+        if let Some(card) = card {
+            let happened = self.shared.happened.clone();
+            happened.update(cx, |h, cx| h.see_note(&card.alert.note, cx));
+        }
+    }
+
     /// Show a card's details, in place of another's.
     fn show_details(&mut self, id: usize, cx: &mut Context<Self>) {
+        self.seen(id, cx);
         let until = self.until(cx);
         let before = self.open.replace(id);
         self.scroll = ScrollHandle::new();
@@ -350,6 +360,7 @@ impl Popups {
         if let Some(said) = about.and_then(|a| self.told.get_mut(a)) {
             said.dismissed = true;
         }
+        self.seen(id, cx);
         self.cards.retain(|c| c.id != id);
         self.open.take_if(|open| *open == id);
         self.look_up(cx);

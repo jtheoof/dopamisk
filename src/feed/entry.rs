@@ -1,0 +1,470 @@
+//! An entry of the feed: one thing that happened, and how it's put into
+//! words.
+
+use crate::eve_data::{self, types::Types, universe::Universe};
+use crate::intel::state::{Dated, Found};
+use crate::map::intel;
+use crate::notifications::{Notification, Origin};
+
+/// What it's about, for its icon, and to choose which are listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Intel,
+    /// Nobody said a word of it: it's from zKillboard.
+    Kill,
+    Chat,
+    /// It happened to one of my characters.
+    Own,
+    /// Dopamisk saw somebody in my own client.
+    Threat,
+    /// Dopamisk says it of itself.
+    Dopamisk,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    /// Tells it from the others, as long as Dopamisk runs.
+    pub id: u64,
+    /// When it was last told of, Unix time.
+    pub time: i64,
+    /// When it was first.
+    pub began: i64,
+    /// Where, by its index in the universe.
+    pub system: Option<usize>,
+    /// The alerts that ask for what was told here, in their sentences, and
+    /// when the last of it was: whether they said so or were resting.
+    pub alerts: Vec<String>,
+    pub alerted: Option<i64>,
+    pub what: What,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum What {
+    Intel(Intel),
+    /// What an alert was for, if that isn't intel.
+    Note(Box<Notification>),
+    Threat(Threat),
+    #[allow(dead_code)]
+    Dopamisk {
+        title: String,
+        text: String,
+    },
+}
+
+/// What goes on in a system, however many tell of it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Intel {
+    /// The system was said to be clear, of what the entry before has.
+    pub clear: bool,
+    /// The last message about it. None while it's only known from kills.
+    pub message: Option<Message>,
+    pub(super) found: Vec<Dated>,
+}
+
+/// Said by a stranger.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub time: i64,
+    pub author: String,
+    pub channel: String,
+    pub text: String,
+}
+
+/// Who was seen in my own client. Nothing tells of these yet: it's room
+/// for what the Threats watchers see.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Threat {
+    pub seen_in: SeenIn,
+    /// My character, whose client it is.
+    pub character: String,
+    /// How many, also those whose name can't be read.
+    pub count: u32,
+    pub who: Vec<Seen>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeenIn {
+    Local,
+    Grid,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Seen {
+    pub name: String,
+    /// By its type, if it was seen too.
+    pub ship: Option<u32>,
+    /// The name was read without doubt.
+    pub sure: bool,
+}
+
+/// What an entry says.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Said {
+    /// How many, or what there is when nobody said.
+    pub first: String,
+    /// The rest, what matters the most first.
+    pub rest: Vec<String>,
+}
+
+impl Said {
+    fn new(first: impl Into<String>, rest: Vec<String>) -> Said {
+        Said {
+            first: first.into(),
+            rest,
+        }
+    }
+}
+
+impl Entry {
+    pub fn kind(&self) -> Kind {
+        match &self.what {
+            What::Intel(i) if i.message.is_none() && !i.clear => Kind::Kill,
+            What::Intel(_) => Kind::Intel,
+            What::Note(note) => match note.origin {
+                Origin::Intel => Kind::Intel,
+                Origin::Kill => Kind::Kill,
+                Origin::Chat => Kind::Chat,
+                Origin::Game => Kind::Own,
+                Origin::Local | Origin::Grid => Kind::Threat,
+            },
+            What::Threat(_) => Kind::Threat,
+            What::Dopamisk { .. } => Kind::Dopamisk,
+        }
+    }
+
+    /// A system was said to be clear.
+    pub fn is_clear(&self) -> bool {
+        matches!(&self.what, What::Intel(i) if i.clear)
+    }
+
+    /// It puts one of my characters in danger.
+    #[allow(dead_code)]
+    pub fn is_danger(&self) -> bool {
+        match &self.what {
+            What::Note(note) => note.own.as_ref().is_some_and(|own| own.danger),
+            What::Threat(_) => true,
+            _ => false,
+        }
+    }
+
+    fn found(&self) -> &[Dated] {
+        match &self.what {
+            What::Intel(i) => &i.found,
+            _ => &[],
+        }
+    }
+
+    pub fn pilots(&self) -> impl Iterator<Item = u64> + '_ {
+        self.found().iter().filter_map(|d| match d.found {
+            Found::Pilot { id, .. } => Some(id),
+            _ => None,
+        })
+    }
+
+    /// Where it is: the system, or what stands for one.
+    pub fn place(&self, data: &Universe) -> String {
+        match (&self.what, self.system) {
+            (_, Some(system)) => data.systems[system].name.clone(),
+            (What::Note(note), None) => {
+                let own = note.own.as_ref().map(|own| own.character.clone());
+                own.or_else(|| note.channel.clone()).unwrap_or_default()
+            }
+            (What::Threat(threat), None) => threat.character.clone(),
+            (What::Dopamisk { .. }, None) => "Dopamisk".into(),
+            (What::Intel(_), None) => String::new(),
+        }
+    }
+
+    pub fn said(&self, data: &Universe, types: &Types) -> Said {
+        match &self.what {
+            What::Intel(i) if self.kind() == Kind::Kill => killed(&i.found, data, types),
+            What::Intel(i) => {
+                let (count, mut rest) = intel::Intel::summary(&i.found, data, types);
+                let first = match (i.clear, count) {
+                    (true, _) => "Reported clear".into(),
+                    (_, 0) if !rest.is_empty() => rest.remove(0),
+                    (_, 0) => "Intel".into(),
+                    (_, n) => hostiles(n),
+                };
+                Said::new(first, rest)
+            }
+            What::Note(note) => noted(note, self.system.is_some()),
+            What::Threat(threat) => threat.said(types),
+            What::Dopamisk { title, text } => Said::new(title, vec![text.clone()]),
+        }
+    }
+
+    /// All that's known of it, as a notification has it.
+    #[allow(dead_code)]
+    pub fn details(&self) -> Notification {
+        let mut note = match &self.what {
+            What::Intel(i) => {
+                let there = i.found.iter().filter(|d| d.cleared.is_none());
+                let found: Vec<Found> = there.map(|d| d.found.clone()).collect();
+                let last = found.iter().rev().find_map(|f| match f {
+                    Found::Kill { id, lost, victim } => Some((*id, *lost, victim)),
+                    _ => None,
+                });
+                match &i.message {
+                    Some(said) => Notification {
+                        author: Some(said.author.clone()),
+                        channel: Some(said.channel.clone()),
+                        found,
+                        ..Notification::new(self.time, Origin::Intel, said.text.clone())
+                    },
+                    None => {
+                        let kill = last.map(|(id, ..)| id);
+                        let text = last.map_or(String::new(), |(_, lost, victim)| {
+                            let ship = eve_data::types().get(lost);
+                            lost_by(ship.map(|t| t.name.as_str()), victim.as_deref())
+                        });
+                        Notification {
+                            kill,
+                            found,
+                            ..Notification::new(self.time, Origin::Kill, text)
+                        }
+                    }
+                }
+            }
+            What::Note(note) => (**note).clone(),
+            What::Threat(threat) => Notification::new(self.time, Origin::Game, threat.seen_by()),
+            What::Dopamisk { text, .. } => Notification::new(self.time, Origin::Game, text.clone()),
+        };
+        let systems = &eve_data::universe().systems;
+        note.system = self.system.map(|s| systems[s].id);
+        note.place = None;
+        note.because.clone_from(&self.alerts);
+        note.tidied()
+    }
+}
+
+impl Threat {
+    fn said(&self, types: &Types) -> Said {
+        let n = self.count.max(self.who.len() as u32);
+        let first = match self.seen_in {
+            SeenIn::Local => format!("{} in Local", hostiles(n)),
+            SeenIn::Grid => format!("{} on grid", hostiles(n)),
+        };
+        let who = self.who.iter().map(|seen| {
+            let ship = seen.ship.and_then(|id| types.get(id));
+            let name = match seen.sure {
+                true => seen.name.clone(),
+                false => format!("{}?", seen.name),
+            };
+            ship.map_or(name.clone(), |ship| format!("{name} ({})", ship.name))
+        });
+        Said::new(first, who.chain([self.seen_by()]).collect())
+    }
+
+    fn seen_by(&self) -> String {
+        format!("Seen by {}'s client", self.character)
+    }
+}
+
+fn hostiles(count: u32) -> String {
+    match count {
+        1 => "1 hostile".to_string(),
+        n => format!("{n} hostiles"),
+    }
+}
+
+/// "Loki of Ana Prime destroyed".
+pub fn lost_by(ship: Option<&str>, victim: Option<&str>) -> String {
+    let ship = ship.unwrap_or("Ship");
+    match victim {
+        Some(victim) => format!("{ship} of {victim} destroyed"),
+        None => format!("{ship} destroyed"),
+    }
+}
+
+/// What was lost, then those who did it.
+fn killed(found: &[Dated], data: &Universe, types: &Types) -> Said {
+    let is_kill = |d: &&Dated| matches!(d.found, Found::Kill { .. });
+    let lost = found.iter().filter(is_kill).filter_map(|d| match d.found {
+        Found::Kill { lost, .. } => Some(types.get(lost).map_or("Ship", |t| t.name.as_str())),
+        _ => None,
+    });
+    let lost: Vec<&str> = lost.collect();
+    let others: Vec<Dated> = found.iter().filter(|d| !is_kill(d)).cloned().collect();
+    let (_, rest) = intel::Intel::summary(&others, data, types);
+    let first = match lost.len() {
+        1 => format!("Kill: {}", lost[0]),
+        n => format!("{n} kills: {}", lost.join(", ")),
+    };
+    Said::new(first, rest)
+}
+
+/// A chat message, or what happened to my character, who's named below if
+/// it's known where they are.
+fn noted(note: &Notification, in_system: bool) -> Said {
+    let Some(own) = &note.own else {
+        return match &note.author {
+            Some(author) => {
+                let said = format!("\"{}\"", note.text);
+                Said::new(format!("{author} said"), vec![said])
+            }
+            None => Said::new(note.title.clone(), vec![note.text.clone()]),
+        };
+    };
+    // "Ana Prime is attacked" is said of whom it happened to already.
+    let title = note.title.strip_prefix(own.character.as_str());
+    let title = title.map_or(note.title.as_str(), |t| t.trim_start());
+    let title = capital(title.strip_prefix("is ").unwrap_or(title));
+    let rest = match in_system {
+        false => vec![note.text.clone()],
+        true => vec![own.character.clone(), small(&note.text)],
+    };
+    Said::new(title, rest)
+}
+
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    let first = chars.next().map(|c| c.to_uppercase().to_string());
+    first.unwrap_or_default() + chars.as_str()
+}
+
+/// Within a sentence, if it starts with a word that isn't a name.
+fn small(text: &str) -> String {
+    const WORDS: [&str; 4] = ["By ", "With ", "Too ", "Last "];
+    match WORDS.iter().any(|word| text.starts_with(word)) {
+        true => text[..1].to_lowercase() + &text[1..],
+        false => text.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::eve_data::{types, universe};
+    use crate::notifications::Own;
+
+    fn entry(what: What, system: Option<usize>) -> Entry {
+        Entry {
+            id: 1,
+            time: 100,
+            began: 100,
+            system,
+            alerts: Vec::new(),
+            alerted: None,
+            what,
+        }
+    }
+
+    /// Where, what and the rest, on two lines.
+    fn lines(entry: &Entry) -> [String; 2] {
+        let Said { first, rest } = entry.said(universe(), types());
+        let place = entry.place(universe());
+        [format!("{place} {first}"), rest.join(", ")]
+    }
+
+    fn own(title: &str, text: &str) -> What {
+        What::Note(Box::new(Notification {
+            title: title.into(),
+            own: Some(Own {
+                character: "Mira Testpilot".into(),
+                danger: true,
+            }),
+            ..Notification::new(100, Origin::Game, text)
+        }))
+    }
+
+    #[test]
+    fn says_what_happened_to_my_character() {
+        let jita = universe().find("Jita");
+        let hit = own("Mira Testpilot is warp scrambled", "By Jorin Vask");
+        let there = entry(hit.clone(), jita);
+        assert_eq!(
+            lines(&there),
+            ["Jita Warp scrambled", "Mira Testpilot, by Jorin Vask"]
+        );
+        assert!(there.is_danger() && there.kind() == Kind::Own);
+        // Nobody knows where they are.
+        let lost = entry(hit, None);
+        assert_eq!(
+            lines(&lost),
+            ["Mira Testpilot Warp scrambled", "By Jorin Vask"]
+        );
+        // A name stays as it is.
+        let mined = own(
+            "Mira Testpilot depleted an asteroid",
+            "Strip Miner I stopped",
+        );
+        assert_eq!(
+            lines(&entry(mined, jita)),
+            [
+                "Jita Depleted an asteroid",
+                "Mira Testpilot, Strip Miner I stopped"
+            ]
+        );
+    }
+
+    #[test]
+    fn says_who_wrote_where() {
+        let said = What::Note(Box::new(Notification {
+            title: "Dallan Roe in Example Fleet".into(),
+            author: Some("Dallan Roe".into()),
+            channel: Some("Example Fleet".into()),
+            ..Notification::new(100, Origin::Chat, "need two logi")
+        }));
+        let said = entry(said, None);
+        assert_eq!(
+            lines(&said),
+            ["Example Fleet Dallan Roe said", "\"need two logi\""]
+        );
+        assert_eq!(said.kind(), Kind::Chat);
+    }
+
+    #[test]
+    fn says_who_was_seen() {
+        let seen = |name: &str, ship: Option<&str>, sure| Seen {
+            name: name.into(),
+            ship: ship.map(|s| types().ship(s).unwrap().id),
+            sure,
+        };
+        let threat = |seen_in, count, who| {
+            let character = "Mira Testpilot".into();
+            let what = What::Threat(Threat {
+                seen_in,
+                character,
+                count,
+                who,
+            });
+            lines(&entry(what, universe().find("Jita")))
+        };
+        let local = threat(SeenIn::Local, 3, vec![]);
+        let by = "Seen by Mira Testpilot's client";
+        assert_eq!(local, ["Jita 3 hostiles in Local", by]);
+        let who = vec![
+            seen("Jorin Vask", Some("Sabre"), true),
+            seen("Tess Arkin", None, false),
+        ];
+        let grid = threat(SeenIn::Grid, 0, who);
+        assert_eq!(grid[0], "Jita 2 hostiles on grid");
+        assert_eq!(grid[1], format!("Jorin Vask (Sabre), Tess Arkin?, {by}"));
+    }
+
+    #[test]
+    fn the_details_say_who_asked() {
+        let mut clear = entry(
+            What::Intel(Intel {
+                clear: true,
+                message: Some(Message {
+                    time: 100,
+                    author: "Scout\u{202e}".into(),
+                    channel: "test.intel".into(),
+                    text: "Jita  clr".into(),
+                }),
+                found: Vec::new(),
+            }),
+            universe().find("Jita"),
+        );
+        clear.alerts = vec!["When somebody's there".into()];
+        let note = clear.details();
+        assert_eq!(note.text, "Jita clr");
+        assert_eq!(note.author.as_deref(), Some("Scout"));
+        assert_eq!(note.system, Some(30_000_142));
+        assert_eq!(note.because, clear.alerts);
+        assert!(clear.is_clear() && clear.kind() == Kind::Intel);
+    }
+}

@@ -62,6 +62,15 @@ pub struct Notification {
     pub asked: Vec<Found>,
     /// What the player asked to be told, a sentence each.
     pub because: Vec<String>,
+    /// Which of my characters it happened to, if it did.
+    pub own: Option<Own>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Own {
+    pub character: String,
+    /// They may lose their ship.
+    pub danger: bool,
 }
 
 impl Notification {
@@ -79,6 +88,7 @@ impl Notification {
             found: Vec::new(),
             asked: Vec::new(),
             because: Vec::new(),
+            own: None,
         }
     }
 

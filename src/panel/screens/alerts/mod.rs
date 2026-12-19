@@ -427,6 +427,9 @@ impl Alerts {
                 watch::News::Happened(happened) => self.engine.happened(&happened, now),
                 watch::News::Said(message) => self.engine.said(&message, now),
             };
+            if let Some(note) = self.engine.take_asked() {
+                self.keep(note, alert.is_none(), cx);
+            }
             if let Some(alert) = alert {
                 self.alert(&alert, cx);
             }
@@ -436,6 +439,7 @@ impl Alerts {
                 cx.background_executor().timer(TICK).await;
                 let waiting = this.update(cx, |s, cx| {
                     for alert in s.engine.tick(crate::intel::positions::now()) {
+                        s.keep(alert.note.clone(), false, cx);
                         s.alert(&alert, cx);
                     }
                     if !s.engine.is_waiting() {
@@ -448,6 +452,12 @@ impl Alerts {
                 }
             }));
         }
+    }
+
+    /// Keep what an alert asks for with what happened lately.
+    fn keep(&self, note: Notification, held_back: bool, cx: &mut Context<Self>) {
+        let happened = self.shared.happened.clone();
+        happened.update(cx, |h, cx| h.note(note, held_back, cx));
     }
 
     fn alert(&mut self, alert: &Alert, cx: &mut Context<Self>) {

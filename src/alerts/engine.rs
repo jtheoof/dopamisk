@@ -12,11 +12,12 @@ use super::rules::{
     AlertSettings, Chat, Game, Happening, Intel, Near, Reported, Rule, Sound, When,
 };
 use crate::eve_data;
+use crate::feed::entry::lost_by;
 use crate::intel::chat_log::{Message, EVE_SYSTEM};
 use crate::intel::follow::Heard;
 use crate::intel::kills::Kill;
 use crate::intel::state::Found;
-use crate::notifications::{Notification, Origin};
+use crate::notifications::{Notification, Origin, Own};
 use crate::notify::Urgency;
 use std::collections::{HashSet, VecDeque};
 
@@ -105,6 +106,8 @@ pub struct Engine {
     /// The sentences of the rules that the last report or kill fits, also
     /// when they rest or there's no room for another alert.
     fits: Vec<String>,
+    /// What was last said or happened, if a rule asks for it, also then.
+    asked: Option<Notification>,
 }
 
 impl Engine {
@@ -124,6 +127,7 @@ impl Engine {
             refilled: now,
             sounded: None,
             fits: Vec::new(),
+            asked: None,
         }
     }
 
@@ -132,6 +136,12 @@ impl Engine {
     /// it back. None for what isn't judged: what's old, or repeated.
     pub fn take_fits(&mut self) -> Vec<String> {
         std::mem::take(&mut self.fits)
+    }
+
+    /// What was just [`Engine::said`] or [`Engine::happened`], if a rule
+    /// asks for it, whether it alerted or was held back.
+    pub fn take_asked(&mut self) -> Option<Notification> {
+        self.asked.take()
     }
 
     /// The rules that count from now on. One that was changed starts
@@ -278,11 +288,7 @@ impl Engine {
         }
         let found = seen(kill);
         let lost = eve_data::types().get(kill.lost).map(|t| t.name.as_str());
-        let lost = lost.unwrap_or("Ship");
-        let said = match &kill.victim {
-            Some(victim) => format!("{lost} of {} destroyed", victim.name),
-            None => format!("{lost} destroyed"),
-        };
+        let said = lost_by(lost, kill.victim.as_ref().map(|v| v.name.as_str()));
         let note = Notification {
             kill: Some(kill.id),
             found: vec![Found::Kill {
@@ -372,37 +378,29 @@ impl Engine {
 
     /// Something was said in any channel.
     pub fn said(&mut self, message: &Message, now: i64) -> Option<Alert> {
-        if !self.is_news(message.time, now, FRESH) || !self.has_room(now) {
+        self.asked = None;
+        if !self.is_news(message.time, now, FRESH) {
             return None;
         }
         let mine = self.mine.names.contains(&message.author);
         let rules: Vec<Rule> = (self.rules.iter())
             .filter(|r| matches!(&r.when, When::Chat(chat) if chat.matches(message, mine)))
-            .filter(|r| !self.rests(r, None, now))
             .cloned()
             .collect();
-        for rule in &rules {
-            self.rest(Rest {
-                rule: rule.clone(),
-                character: None,
-                at: now,
-                system: None,
-            });
-        }
         let note = Notification {
             title: format!("{} in {}", message.author, message.channel),
             author: Some(message.author.clone()),
             channel: Some(message.channel.clone()),
             ..Notification::new(message.time, Origin::Chat, message.text.clone())
         };
-        let rules: Vec<&Rule> = rules.iter().collect();
-        let alert = self.alert(&rules, note, now)?;
+        let alert = self.unless_resting(rules, None, note, now)?;
         let said = format!("{}: {}", message.author, message.text);
         self.once(message.time, &said, alert)
     }
 
     /// Something happened to one of my characters.
     pub fn happened(&mut self, happened: &Happened, now: i64) -> Option<Alert> {
+        self.asked = None;
         if !self.is_news(happened.time, now, FRESH) {
             return None;
         }
@@ -410,29 +408,51 @@ impl Engine {
         if let Some(opponent) = happened.event.opponent() {
             self.fight(character, opponent, now);
         }
+        let rules: Vec<Rule> = (self.rules.iter())
+            .filter(|r| matches!(&r.when, When::Game(game) if game.matches(&happened.event)))
+            .cloned()
+            .collect();
+        let (title, line) = happened.event.words(character);
+        let note = Notification {
+            title,
+            own: Some(Own {
+                character: character.clone(),
+                danger: happened.event.is_danger(),
+            }),
+            ..Notification::new(happened.time, Origin::Game, line)
+        };
+        self.unless_resting(rules, Some(character), note, now)
+    }
+
+    /// The alert of those of `rules`, which all ask for this, that don't
+    /// rest, unless it's too much at once.
+    fn unless_resting(
+        &mut self,
+        mut rules: Vec<Rule>,
+        character: Option<&String>,
+        note: Notification,
+        now: i64,
+    ) -> Option<Alert> {
+        if rules.is_empty() {
+            return None;
+        }
+        let mut asked = note.clone();
+        asked.because = rules.iter().map(|r| r.when.sentence()).collect();
+        asked.because.dedup();
+        self.asked = Some(asked.tidied());
         if !self.has_room(now) {
             return None;
         }
-        let rules: Vec<Rule> = (self.rules.iter())
-            .filter(|r| matches!(&r.when, When::Game(game) if game.matches(&happened.event)))
-            .filter(|r| !self.rests(r, Some(character), now))
-            .cloned()
-            .collect();
+        rules.retain(|r| !self.rests(r, character, now));
         for rule in &rules {
             self.rest(Rest {
                 rule: rule.clone(),
-                character: Some(character.clone()),
+                character: character.cloned(),
                 at: now,
                 system: None,
             });
         }
-        let (title, line) = happened.event.words(character);
-        let note = Notification {
-            title,
-            ..Notification::new(happened.time, Origin::Game, line)
-        };
-        let rules: Vec<&Rule> = rules.iter().collect();
-        self.alert(&rules, note, now)
+        self.alert(&rules.iter().collect::<Vec<_>>(), note, now)
     }
 
     /// A character fights: the rules that wait for the end of it.
@@ -486,6 +506,10 @@ impl Engine {
             let last = format!("Last with {}", fight.opponent);
             let note = Notification {
                 title: format!("{} is out of combat", fight.character),
+                own: Some(Own {
+                    character: fight.character.clone(),
+                    danger: false,
+                }),
                 ..Notification::new(now, Origin::Game, last)
             };
             alerts.extend(self.alert(&rules, note, now));
@@ -810,6 +834,12 @@ impl Event {
             Event::AttackedBy(who) | Event::Attacking(who) | Event::ScrambledBy(who) => Some(who),
             _ => None,
         }
+    }
+
+    /// They may lose their ship.
+    fn is_danger(&self) -> bool {
+        use Event::*;
+        matches!(self, AttackedBy(_) | ScrambledBy(_) | DecloakedBy(_))
     }
 
     /// The title and the line under it.
@@ -1479,6 +1509,22 @@ mod tests {
         assert!(!hit("Mia", 1010));
         assert!(hit("Max", 1010));
         assert!(hit("Mia", 1061));
+    }
+
+    #[test]
+    fn what_is_held_back_was_asked_for() {
+        let mut game = game(vec![rule(When::Chat(Chat {
+            text: vec!["logi".into()],
+            ..Default::default()
+        }))]);
+        let mut say = |time: i64, text: &str| {
+            let said = message(time, "Fleet", "Ana", text);
+            let alerts = game.engine.said(&said, time).is_some();
+            (alerts, game.engine.take_asked().map(|note| note.text))
+        };
+        assert_eq!(say(1001, "Need logi"), (true, Some("Need logi".into())));
+        assert_eq!(say(1005, "More logi"), (false, Some("More logi".into())));
+        assert_eq!(say(1006, "Hello"), (false, None));
     }
 
     #[test]
