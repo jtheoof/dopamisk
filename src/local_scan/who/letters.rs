@@ -203,10 +203,6 @@ impl Strip {
 }
 
 impl Strip {
-    pub fn width(&self) -> usize {
-        self.width
-    }
-
     /// Columns `from..to` of it.
     pub fn cut(&self, from: usize, to: usize) -> Strip {
         Strip {
@@ -254,6 +250,7 @@ impl Strip {
 
 #[derive(Debug, Clone)]
 pub struct Line {
+    #[cfg(test)]
     pub text: String,
     /// How far off a pixel of the text is on average (root mean square, at
     /// most `WORST`).
@@ -462,6 +459,7 @@ impl Letters {
             return None;
         }
         let mut line = Line {
+            #[cfg(test)]
             text: text.iter().map(|&(_, i)| self.glyphs[i].letter).collect(),
             off: 0.0,
             cells: Vec::new(),

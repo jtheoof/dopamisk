@@ -111,6 +111,14 @@ pub fn hostiles(count: u32) -> String {
     }
 }
 
+/// The same, where they may be friends.
+pub fn pilots(count: u32) -> String {
+    match count {
+        1 => "1 pilot".to_string(),
+        n => format!("{n} pilots"),
+    }
+}
+
 /// Camps, bubbles and the like, after a sign that asks for attention.
 pub fn alert(said: &[&str], look: &Look) -> Div {
     let t = look.t;

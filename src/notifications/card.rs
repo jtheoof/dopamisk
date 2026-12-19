@@ -16,7 +16,7 @@ const ON_CARD: Most = Most {
 };
 /// The same once it's clicked: it scrolls.
 const IN_DETAILS: Most = Most {
-    pilots: 20,
+    pilots: 60,
     ships: 20,
     lost: 1,
 };
@@ -29,13 +29,14 @@ pub struct Card {
 }
 
 /// `note`'s card, or its details with `all`. None for what is only words:
-/// a chat message, or what happened to a character.
+/// a chat message, what happened to a character, or who was seen where the
+/// system isn't known.
 pub fn card<'a>(
     note: &Notification,
     all: bool,
     stats: impl Fn(u64) -> Option<&'a Stats>,
 ) -> Option<Card> {
-    let drawn = matches!(note.origin, Origin::Intel | Origin::Kill);
+    let drawn = !matches!(note.origin, Origin::Chat | Origin::Game);
     if !drawn || note.system.is_none() || note.found.is_empty() {
         return None;
     }

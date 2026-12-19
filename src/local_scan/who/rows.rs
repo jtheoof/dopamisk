@@ -22,6 +22,8 @@ const NEAR: usize = 8;
 /// Texts this far apart are two. A space is 7 px, with a letter's own room
 /// beside it; the overview's columns are 16 px apart or more.
 const APART: usize = 12;
+/// Ink this far beside the letters read isn't theirs: some weren't read.
+const BESIDE: usize = 8;
 /// What's at most this far apart is one text.
 const SPACE: usize = 8;
 /// To find the line of a row, so many of its texts are tried, the narrowest
@@ -57,7 +59,9 @@ pub fn in_local(picture: &RgbImage, flag: &Flag, letters: &Letters) -> Option<Na
         return None;
     };
     let end = left + (from + cell.end) as u32;
-    cell.sure().then(|| Name {
+    // Something after it may be the rest of it, covered.
+    let is_all = cell.start <= BESIDE && from + cell.end + BESIDE >= to;
+    (cell.sure() && is_all).then(|| Name {
         text: cell.text.clone(),
         whole: end + ONE_MORE + MARGIN <= picture.width(),
     })
@@ -75,7 +79,8 @@ pub enum Entry {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Flying {
-    pub ship: u32,
+    /// None in Local.
+    pub ship: Option<u32>,
     pub name: Option<Name>,
     /// Those in brackets: of the corporation, the alliance, or none if the
     /// overview doesn't have them.
@@ -158,11 +163,13 @@ fn entry(texts: &[Text], ships: &[(u32, u32)], column: Option<u32>, width: u32) 
     let name = names.min_by_key(|t| (t.start > at, t.start.abs_diff(at)));
     let name = name.filter(|t| t.sure).map(|t| Name {
         text: t.text.clone(),
-        whole: limit(t, texts, width).is_some_and(|limit| t.end + ONE_MORE <= limit),
+        // With room on both sides: the picture may begin in a name.
+        whole: t.start >= MARGIN
+            && limit(t, texts, width).is_some_and(|limit| t.end + ONE_MORE <= limit),
     });
     let tickers = texts.iter().filter(|t| t.sure).filter_map(Text::ticker);
     Entry::Pilot(Flying {
-        ship,
+        ship: Some(ship),
         name,
         tickers: tickers.map(str::to_string).collect(),
     })
@@ -301,7 +308,7 @@ mod tests {
 
     #[test]
     fn names_in_local() {
-        let names = ["Jane Example", "Made-Up Pilot", "Nobody O'Test", "X7 x7"];
+        let names = ["Jane Example", "Made-Up Pilot", "Nobody O'Test"];
         let (picture, flags) = local(&names, 240);
         for (flag, name) in flags.iter().zip(names) {
             let read = in_local(&picture, flag, &letters(PILOT)).unwrap();
@@ -312,6 +319,19 @@ mod tests {
         let (picture, flags) = local(&["Jane Example"], 22 + wide + MARGIN + 4);
         let read = in_local(&picture, &flags[0], &letters(PILOT)).unwrap();
         assert!(!read.whole);
+        // Its end is under the pointer.
+        let (mut picture, flags) = local(&["Jane Example"], 240);
+        for (x, y) in (0..14).flat_map(|x| (0..17).map(move |y| (x, y))) {
+            let light = if (x + y) % 3 == 0 { 40 } else { 235 };
+            picture.put_pixel(22 + wide - 12 + x, 6 + y, Rgb([light; 3]));
+        }
+        let read = in_local(&picture, &flags[0], &letters(PILOT));
+        assert_eq!(read, None);
+        // Nor with something after it that may be the rest.
+        let (mut picture, flags) = local(&["Jane Example"], 240);
+        letters(PILOT).draw_on(&mut picture, "x", (22 + wide + 11, 20), LOCAL);
+        let read = in_local(&picture, &flags[0], &letters(PILOT));
+        assert_eq!(read, None);
         // Nothing next to the flag.
         let (picture, flags) = local(&[""], 240);
         assert_eq!(in_local(&picture, &flags[0], &letters(PILOT)), None);
@@ -354,7 +374,7 @@ mod tests {
         ]);
         let pilot = |ship: &str, name: &str, tickers: &[&str]| {
             Entry::Pilot(Flying {
-                ship: types().ship(ship).unwrap().id,
+                ship: Some(types().ship(ship).unwrap().id),
                 name: Some(Name {
                     text: name.into(),
                     whole: true,

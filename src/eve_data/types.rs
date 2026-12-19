@@ -168,6 +168,7 @@ impl Types {
     }
 
     /// The ships whose name, as EVE writes it in English, begins with this.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub fn ships_from(&self, start: &str) -> Vec<&Type> {
         let ships = self.types.values().filter(|t| self.is_ship(t.id));
         ships.filter(|t| t.name.starts_with(start)).collect()

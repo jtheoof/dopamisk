@@ -34,6 +34,10 @@ use crate::alerts::watch::{self, Wanted};
 use crate::eve_api::{Affiliation, Api};
 use crate::eve_login::Logins;
 use crate::intel::positions::now;
+#[cfg(unix)]
+use crate::local_scan::who;
+#[cfg(unix)]
+use crate::notifications::sighted;
 use crate::notifications::{Notification, Origin};
 use crate::panel::intel::{AskedFor, Intel, News, Told};
 use crate::panel::kit::icons;
@@ -210,6 +214,42 @@ impl Alerts {
             }
         })
         .detach();
+        #[cfg(unix)]
+        self.watch_sightings(cx);
+    }
+
+    /// Say who those are that the threat watch alerts about, as it finds
+    /// out. The alert itself is the desktop's, and went out before.
+    #[cfg(unix)]
+    fn watch_sightings(&mut self, cx: &mut Context<Self>) {
+        let mut reports = who::listen();
+        cx.spawn(async move |this, cx| {
+            while let Some(report) = reports.next().await {
+                if this.update(cx, |s, cx| s.sighted(&report, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    #[cfg(unix)]
+    fn sighted(&mut self, report: &who::Report, cx: &mut Context<Self>) {
+        let alert = Alert {
+            note: sighted::note(report),
+            repeats: false,
+            popup: true,
+            desktop: false,
+            sound: None,
+        };
+        if Popups::supported(cx) {
+            let told = &report.told;
+            self.popups
+                .update(cx, |p, cx| p.tell(&alert, told.about(), told.alert, cx));
+        } else if report.is_last {
+            // The desktop's can't be changed: once, with all there is.
+            popup::send_to_desktop(&alert);
+        }
     }
 
     fn config_changed(&mut self, cx: &mut Context<Self>) {
@@ -246,6 +286,8 @@ impl Alerts {
         let ask = known.sides;
         self.known = Some(known);
         self.engine.mine.names.clone_from(&names);
+        #[cfg(unix)]
+        who::set_mine(&names);
         if !ask || names.is_empty() || names == self.asked {
             return;
         }

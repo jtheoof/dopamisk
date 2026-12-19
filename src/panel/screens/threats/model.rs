@@ -34,6 +34,8 @@ pub struct Seen {
     /// For each overview tab (by its place from the left), the clients
     /// where it is selected now, by name.
     pub selected_in: HashMap<usize, Vec<String>>,
+    /// Why the names in Local, and those on grid, can't be read.
+    pub unnamed: [Option<&'static str>; 2],
 }
 
 impl Seen {
@@ -49,6 +51,10 @@ impl Seen {
             local: sorted(&local, local_line),
             grid: sorted(&grid, grid_line),
             selected_in: selected_in(&grid),
+            #[cfg(unix)]
+            unnamed: [Watch::Local, Watch::Grid].map(|w| Some(shared.unnamed.get(w)?.describe(w))),
+            #[cfg(not(unix))]
+            unnamed: [None; 2],
         }
     }
 }

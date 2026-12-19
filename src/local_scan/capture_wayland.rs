@@ -208,6 +208,7 @@ impl Grabber {
                 windows.push((handle.clone(), name.to_string()));
             }
         }
+        *super::lock(&self.shared.windows) = windows.iter().map(|w| w.1.clone()).collect();
         self.sessions.retain(|_, s| {
             !s.stopped
                 && windows

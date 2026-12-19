@@ -175,6 +175,12 @@ impl SystemTracker {
         changes
     }
 
+    /// Everyone who has a Local log: they were played on this computer.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn characters(&self) -> impl Iterator<Item = &String> {
+        self.tails.values().filter_map(|t| t.listener.as_ref())
+    }
+
     /// The system `character` was last seen entering.
     pub fn system_of(&self, character: &str) -> Option<&str> {
         self.systems.get(character).map(String::as_str)

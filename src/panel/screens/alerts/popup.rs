@@ -11,6 +11,7 @@
 //! still isn't enough room.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::pin::pin;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -33,13 +34,16 @@ use crate::eve_data;
 use crate::eve_monitor;
 use crate::intel::popup::Popup;
 use crate::intel::positions;
-use crate::notifications::{card, Notification};
+use crate::local_scan::Watch;
+use crate::notifications::{card, Notification, Origin};
 use crate::notify::{self, Urgency};
 use crate::panel::kit::frame::{self, Cut};
 use crate::panel::kit::{icons, Truncated};
 use crate::panel::layer;
 use crate::panel::pilots::Viewer;
-use crate::panel::screens::intel_card::{self, alert, hostiles, line, named, worst, Look, ROW};
+use crate::panel::screens::intel_card::{
+    self, alert, hostiles, line, named, pilots, worst, Look, ROW,
+};
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::Tokens;
@@ -51,6 +55,19 @@ const TICK: Duration = Duration::from_millis(250);
 /// How long to wait to be told which monitor EVE is on.
 const ANSWER: Duration = Duration::from_millis(500);
 
+/// What a card that may be told more is about: see [`Told::about`].
+///
+/// [`Told::about`]: crate::local_scan::who::Told::about
+pub type About = (Watch, String, Option<String>);
+
+/// What was last said of something there was a card about.
+struct Said {
+    news: u64,
+    note: Notification,
+    /// Its card was: more of the same doesn't bring it back.
+    dismissed: bool,
+}
+
 #[derive(Clone)]
 struct Card {
     id: usize,
@@ -58,6 +75,11 @@ struct Card {
     until: Instant,
     /// Only shows where they are: another one takes its place.
     sample: bool,
+    /// What it's about, if more may be found out...
+    #[cfg_attr(not(unix), allow(dead_code))]
+    about: Option<About>,
+    /// ...and what was, while the pointer was on the cards.
+    more: Option<Alert>,
     /// The system, by its index, and what's there, if it's about intel or
     /// a kill: drawn as on the map.
     intel: Option<(usize, Rc<card::Card>)>,
@@ -68,6 +90,7 @@ pub struct Popups {
     /// The oldest first.
     cards: Vec<Card>,
     next_id: usize,
+    told: HashMap<About, Said>,
     /// The card showing its details: it stays until it's closed.
     open: Option<usize>,
     /// How far down its details are.
@@ -123,6 +146,7 @@ impl Popups {
             shared: shared.clone(),
             cards: Vec::new(),
             next_id: 0,
+            told: HashMap::new(),
             open: None,
             scroll: ScrollHandle::new(),
             age: String::new(),
@@ -145,14 +169,47 @@ impl Popups {
     pub fn show_sample(&mut self, alert: &Alert, cx: &mut Context<Self>) {
         self.cards.retain(|c| !c.sample);
         self.trouble = None;
-        self.add(alert, true, cx);
+        self.add(alert, true, None, cx);
     }
 
     pub fn show(&mut self, alert: &Alert, cx: &mut Context<Self>) {
-        self.add(alert, false, cx);
+        self.add(alert, false, None, cx);
     }
 
-    fn add(&mut self, alert: &Alert, sample: bool, cx: &mut Context<Self>) {
+    /// Show it on the card about the same, if there's one. `news` counts
+    /// up: the same number again only adds to what was said.
+    #[cfg(unix)]
+    pub fn tell(&mut self, alert: &Alert, about: About, news: u64, cx: &mut Context<Self>) {
+        let before = self.told.get(&about).filter(|s| s.news == news);
+        let dismissed = before.is_some_and(|s| s.dismissed);
+        if dismissed || before.is_some_and(|s| s.note == alert.note) {
+            return;
+        }
+        let note = alert.note.clone();
+        let said = Said {
+            news,
+            note,
+            dismissed,
+        };
+        self.told.insert(about.clone(), said);
+        let until = self.until(cx);
+        let card = self
+            .cards
+            .iter_mut()
+            .find(|c| c.about.as_ref() == Some(&about));
+        let Some(card) = card else {
+            self.add(alert, false, Some(about), cx);
+            return;
+        };
+        card.more = Some(alert.clone());
+        card.until = until;
+        // Now, unless the pointer is on one: then once it's gone.
+        self.unsorted = true;
+        self.sort(cx);
+        self.look_up(cx);
+    }
+
+    fn add(&mut self, alert: &Alert, sample: bool, about: Option<About>, cx: &mut Context<Self>) {
         let until = self.until(cx);
         self.next_id += 1;
         let intel = self.intel(&alert.note, false, cx);
@@ -162,6 +219,8 @@ impl Popups {
             alert: alert.clone(),
             until,
             sample,
+            about,
+            more: None,
         });
         if self.cards.len() > CARDS {
             let oldest = self.cards.iter().position(|c| self.open != Some(c.id));
@@ -199,6 +258,9 @@ impl Popups {
         }
         self.unsorted = false;
         for i in 0..self.cards.len() {
+            if let Some(more) = self.cards[i].more.take() {
+                self.cards[i].alert = more;
+            }
             let card = &self.cards[i];
             let all = self.open == Some(card.id);
             self.cards[i].intel = self.intel(&card.alert.note, all, cx);
@@ -283,6 +345,11 @@ impl Popups {
     }
 
     fn dismiss(&mut self, id: usize, cx: &mut Context<Self>) {
+        let card = self.cards.iter().find(|c| c.id == id);
+        let about = card.and_then(|c| c.about.as_ref());
+        if let Some(said) = about.and_then(|a| self.told.get_mut(a)) {
+            said.dismissed = true;
+        }
         self.cards.retain(|c| c.id != id);
         self.open.take_if(|open| *open == id);
         self.look_up(cx);
@@ -619,7 +686,10 @@ impl PopupView {
             let worst = tags.then(|| worst(&popup.pilots, &look)).flatten();
             let count = (popup.count > 0).then(|| {
                 let count = div().flex_none().text_color(color(t.text_strong));
-                count.child(hostiles(popup.count))
+                count.child(match card.alert.note.origin {
+                    Origin::Grid => pilots(popup.count),
+                    _ => hostiles(popup.count),
+                })
             });
             let alerts = (!alerts.is_empty()).then(|| alert(alerts, &look));
             let summary = (count.is_some() || alerts.is_some()).then(|| {
@@ -676,6 +746,7 @@ impl PopupView {
         let scroll = &self.popups.read(cx).scroll;
         // Level with the words of the rows, where there are any.
         let inset = size::S8;
+        let has_rows = !rows.is_empty();
         let known = div()
             .id("details")
             .min_h_0()
@@ -687,7 +758,7 @@ impl PopupView {
                     .pt(size::S4)
                     .pr(size::S12)
                     .when(card.intel.is_some(), |d| d.pl(inset))
-                    .child(details::details(note, window, cx)),
+                    .child(details::details(note, has_rows, window, cx)),
             );
         let known = div()
             .relative()
