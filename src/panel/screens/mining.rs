@@ -368,7 +368,8 @@ impl MiningSourcesView {
         let heard = doing.and_then(|d| d.heard).or(mining.heard(&of));
         let trouble = doing.and_then(|d| d.trouble.as_ref());
         let trouble = trouble.map(|(why, at)| (why.to_string(), *at));
-        how_it_does(source, mining.count(&of), heard, trouble, now())
+        let waits = mining.sources.left_for(&source.id).is_some();
+        how_it_does(source, mining.count(&of), heard, trouble, waits, now())
     }
 
     fn setting_up(&self, draft: &Draft, window: &Window, cx: &App) -> gpui::Div {
@@ -951,12 +952,13 @@ fn line_of(report: &Report, now: i64) -> String {
 }
 
 /// The lines under a source's name. `trouble`: why it told nothing since, and
-/// when.
+/// when. `waits`: its page is only heard by a form that isn't saved.
 fn how_it_does(
     source: &SourceSettings,
     told: (usize, usize),
     heard: Option<i64>,
     trouble: Option<(String, i64)>,
+    waits: bool,
     now: i64,
 ) -> Vec<(String, Tone)> {
     let has = match heard {
@@ -966,6 +968,9 @@ fn how_it_does(
     let join = |a: &str, b: &str| format!("{a} {b}").trim().to_string();
     if source.paused {
         return vec![(join("Paused.", &has), Tone::Secondary)];
+    }
+    if waits {
+        return vec![(join(&has, "Its new script isn't saved."), Tone::Normal)];
     }
     if let Some((why, at)) = trouble {
         let stopped = format!("Stopped {}. {why}", since(now - at));
@@ -998,7 +1003,7 @@ mod tests {
         let mut page = SourceSettings::default();
         let says = |s: &SourceSettings, heard, trouble: Option<&str>| {
             let trouble = trouble.map(|t| (t.to_string(), 9_940));
-            let lines = how_it_does(s, (17, 9), heard, trouble, 10_000).into_iter();
+            let lines = how_it_does(s, (17, 9), heard, trouble, false, 10_000).into_iter();
             lines.map(|l| l.0).collect::<Vec<_>>().join("|")
         };
         assert_eq!(
@@ -1009,6 +1014,8 @@ mod tests {
         assert!(says(&page, Some(-90_000), None).contains("set it up again"));
         let stopped = "Stopped 1m ago. No table.|On the map: 17 sites in 9 systems, 3m ago.";
         assert_eq!(says(&page, Some(9_820), Some("No table.")), stopped);
+        let lines = how_it_does(&page, (17, 9), Some(9_820), None, true, 10_000);
+        assert!(lines[0].0.ends_with("3m ago. Its new script isn't saved."));
         page.paused = true;
         let paused = "Paused. 17 sites in 9 systems, 3m ago.";
         assert_eq!(says(&page, Some(9_820), Some("No table.")), paused);
