@@ -16,7 +16,7 @@ use crate::eve_data::{self, universe::Universe};
 use crate::intel::popup::{self, Popup, Row, What};
 use crate::map::colors::{rounded_security, security_color};
 use crate::panel::kit::{frame, icons, Badge, Tip as _};
-use crate::panel::pilots::{logo, Known, Record};
+use crate::panel::pilots::{logo, Known, Record, Viewer};
 use crate::panel::theme::{color, size};
 use crate::panel::tokens::{Rgb, Tokens};
 use crate::pilots::groups::GroupId;
@@ -39,6 +39,7 @@ pub struct Look<'a> {
     pub now: i64,
     pub data: &'static Universe,
     pub known: &'a Known,
+    pub viewer: Viewer,
     /// What zKillboard makes of the pilots, and portraits and logos.
     pub tags: bool,
     pub pictures: bool,
@@ -193,7 +194,7 @@ fn row(
     let mut in_flag = false;
     let words = |said: String| div().flex_1().min_w_0().truncate().child(said);
     let icon = |icon, ink| square().child(Icon::new(icon).size(size::ICON).text_color(color(ink)));
-    let ship = |id| picture(Some(Picture::Ship(id)), icons::SHIP, look);
+    let ship = |id| picture(Some(Picture::Item(id)), icons::SHIP, look);
     let name = |ship| {
         let ship = eve_data::types().get(ship);
         ship.map_or("Unknown ship", |s| s.name.as_str())
@@ -476,7 +477,7 @@ fn square() -> Div {
 /// A picture, or an icon where it goes: nothing moves when it comes.
 fn picture(what: Option<Picture>, instead: IconName, look: &Look) -> AnyElement {
     let there = what.filter(|_| look.pictures);
-    let there = there.and_then(|p| look.known.picture(p));
+    let there = there.and_then(|p| look.known.picture(look.viewer, p));
     let ink = color(look.t.text_secondary);
     match there {
         Some(picture) => square().child(img(picture).size(size::POPUP_PICTURE)),
