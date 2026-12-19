@@ -24,29 +24,37 @@ use crate::scanner::dscan::{distance, DScan, Filter, Line, Section};
 use crate::scanner::pilots::{Cell, Column, Roster, State, Total};
 use crate::scanner::thousands;
 use crate::standings::sides;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// The lines shown of a part of a d-scan that lists things one by one.
 const LINES: usize = 100;
 /// The group of a line: what's faint isn't on the lit up one.
 const LINE: &str = "line";
 
+/// How far one looked into a scan.
+#[derive(Default)]
+struct Looked {
+    scroll: TableScroll,
+    /// The pilot selected, as an index in the roster.
+    selected: Option<usize>,
+    totals: UniformListScrollHandle,
+    parts: ScrollHandle,
+}
+
 pub struct ScannerView {
     pub(super) state: Entity<Scanner>,
     /// The name to leave out, being typed.
     pub(super) name: Entity<InputState>,
-    /// The scan drawn last, by ID: another starts at its top.
+    /// The scan drawn last, by ID.
     shown: Option<u64>,
-    scroll: TableScroll,
+    /// How the others were left. A new one starts at its top.
+    left: HashMap<u64, Looked>,
+    looked: Looked,
     /// The table's columns and their widths, and whether the answers that
     /// came since may need them wider.
     widths: Vec<(Column, Pixels)>,
     stale: bool,
-    /// The pilot selected, as an index in the roster.
-    selected: Option<usize>,
-    totals: UniformListScrollHandle,
     totals_focus: FocusHandle,
-    parts: ScrollHandle,
     parts_focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -83,28 +91,28 @@ impl ScannerView {
             state,
             name,
             shown: None,
-            scroll: TableScroll::default(),
+            left: HashMap::new(),
+            looked: Looked::default(),
             widths: Vec::new(),
             stale: true,
-            selected: None,
-            totals: UniformListScrollHandle::new(),
             totals_focus: cx.focus_handle().tab_stop(true),
-            parts: ScrollHandle::new(),
             parts_focus: cx.focus_handle().tab_stop(true),
             _subs: subs,
         }
     }
 
-    /// Start again at the top if it isn't the scan that was shown.
-    fn show(&mut self, id: u64) {
+    /// A scan is as it was left, if it isn't the one that was shown.
+    fn show(&mut self, id: u64, cx: &App) {
         if self.shown != Some(id) {
-            self.shown = Some(id);
-            self.scroll = TableScroll::default();
+            let looked = self.left.remove(&id).unwrap_or_default();
+            let before = std::mem::replace(&mut self.looked, looked);
+            if let Some(before_id) = self.shown.replace(id) {
+                self.left.insert(before_id, before);
+            }
+            let scans = &self.state.read(cx).scans;
+            self.left.retain(|id, _| scans.iter().any(|s| s.id == *id));
             self.widths.clear();
             self.stale = true;
-            self.selected = None;
-            self.totals = UniformListScrollHandle::new();
-            self.parts = ScrollHandle::new();
         }
     }
 
@@ -247,6 +255,7 @@ impl ScannerView {
             })
             .collect();
         let selected = self
+            .looked
             .selected
             .and_then(|pilot| roster.order.iter().position(|&i| i == pilot));
         let now = pilots::now();
@@ -262,7 +271,7 @@ impl ScannerView {
             "pilots",
             table_columns,
             roster.order.len(),
-            &self.scroll,
+            &self.looked.scroll,
             move |row, col, window, cx| {
                 let look = (&*window, &*cx);
                 cell(draw.read(cx), row, &shown, col, now, look)
@@ -277,7 +286,7 @@ impl ScannerView {
         .on_select(move |row, _, cx| {
             let _ = view.update(cx, |this, cx| {
                 let order = self::roster(this.state.read(cx)).map(|r| &r.order);
-                this.selected = order.and_then(|o| o.get(row).copied());
+                this.looked.selected = order.and_then(|o| o.get(row).copied());
                 cx.notify();
             });
         })
@@ -356,7 +365,7 @@ impl ScannerView {
                 .map(|i| total_row(roster, i, t))
                 .collect::<Vec<AnyElement>>()
         })
-        .track_scroll(&self.totals)
+        .track_scroll(&self.looked.totals)
         .size_full();
         let failed = roster.unanswered;
         let retry = self.on(|s, cx| {
@@ -392,11 +401,11 @@ impl ScannerView {
             .child(
                 self.area("totals-area", &self.totals_focus, window, cx)
                     .on_key_down({
-                        let handle = self.totals.0.borrow().base_handle.clone();
+                        let handle = self.looked.totals.0.borrow().base_handle.clone();
                         move |ev, window, cx| scroll(&handle, ev, window, cx)
                     })
                     .child(list)
-                    .vertical_scrollbar(&self.totals),
+                    .vertical_scrollbar(&self.looked.totals),
             )
             .into_any_element()
     }
@@ -492,7 +501,7 @@ impl ScannerView {
                 .child(Note::new(text, Tone::Secondary))
                 .into_any_element()
         } else {
-            let handle = self.parts.clone();
+            let handle = self.looked.parts.clone();
             self.area("parts-area", &self.parts_focus, window, cx)
                 .on_key_down(move |ev, window, cx| scroll(&handle, ev, window, cx))
                 .child(
@@ -500,7 +509,7 @@ impl ScannerView {
                         .id("parts")
                         .size_full()
                         .overflow_y_scroll()
-                        .track_scroll(&self.parts)
+                        .track_scroll(&self.looked.parts)
                         .child(
                             div()
                                 .flex()
@@ -512,7 +521,7 @@ impl ScannerView {
                                 .children(stacks),
                         ),
                 )
-                .vertical_scrollbar(&self.parts)
+                .vertical_scrollbar(&self.looked.parts)
                 .into_any_element()
         };
         div()
@@ -889,7 +898,7 @@ impl Render for ScannerView {
         let pilots = matches!(scan, Some((_, Content::Pilots { .. })));
         let id = scan.map(|(id, _)| id);
         if let Some(id) = id {
-            self.show(id);
+            self.show(id, cx);
         }
         let body = if options {
             self.options(narrow, cx).into_any_element()
