@@ -322,7 +322,7 @@ impl Sources {
 
     /// The form that was left with a script for the source `id`, which may
     /// send by now.
-    fn left_for(&self, id: &str) -> Option<Form<Draft>> {
+    pub fn left_for(&self, id: &str) -> Option<Form<Draft>> {
         let form = self.forms.unsaved()?;
         let has = form.left(|d| d.copied && d.source.id == id);
         (has == Some(true)).then(|| form.clone())
