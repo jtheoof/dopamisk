@@ -15,16 +15,18 @@ use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
 use super::draft::{split, typed, Draft, Kind, Step};
+use super::popup::Popups;
 use super::{is_narrow, room, Alerts, Page};
 use crate::alerts::installed::{self, Theme};
 use crate::alerts::rules::{duration, BuiltIn, Happening, Near, Reported, Sound};
 use crate::alerts::sound;
 use crate::eve_data;
 use crate::eve_login::{Known, Use};
+use crate::notify::Urgency;
 use crate::panel::app::show_screen;
 use crate::panel::kit::{
     column, icons, row, set_text, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, FormRow,
-    Group, HelpIcon, InputEvent, InputState, Link, Note, Section, SideButtons as _, Tabs,
+    Group, HelpIcon, InputEvent, InputState, Link, Note, Radios, Section, SideButtons as _, Tabs,
     TextInput, Tone, WideChoice,
 };
 use crate::panel::screens::{logins::without, Shared};
@@ -37,6 +39,10 @@ const JUMPS: [u32; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 30, 50];
 const PAUSES: [u32; 9] = [0, 10, 30, 60, 120, 300, 600, 1800, 3600];
 /// How long without combat until it's over, in seconds.
 const OVER: [u32; 6] = [10, 20, 30, 60, 120, 300];
+
+const URGENCY_HELP: &str = "How the desktop shows it. Critical usually stays until dismissed and \
+                            gets through Do Not Disturb; Low and Normal usually close after a \
+                            few seconds and are held back by Do Not Disturb.";
 
 /// Over the kinds there are.
 pub const PICK: &str = "Pick what should set off the new alert.";
@@ -743,6 +749,16 @@ impl Editor {
                 }))
         });
         let (state, trying) = (self.state.clone(), d.rule());
+        // Where ours can't be shown, the desktop's is sent in its place.
+        let on_desktop = trying.desktop || (trying.popup && Popups::supported(cx) == Some(false));
+        let state_of = self.state.clone();
+        let urgency = Radios::new("urgency", Urgency::ALL.map(|u| u.to_string()))
+            .selected(Urgency::ALL.iter().position(|u| *u == trying.urgency))
+            .on_select(move |i, _, cx| {
+                state_of.update(cx, |s, cx| {
+                    s.change(|d| d.does_mut().urgency = Urgency::ALL[i], cx)
+                })
+            });
         let nothing = !(trying.popup || trying.desktop || trying.sound.is_some());
         let try_it = Button::new("try", "Try It")
             .disabled(nothing)
@@ -758,6 +774,13 @@ impl Editor {
                     d.does_mut().desktop = on
                 }),
             )
+            .when(on_desktop, |s| {
+                s.child(
+                    line("Its Urgency", narrow)
+                        .child(urgency)
+                        .child(HelpIcon::new("urgency-help", URGENCY_HELP)),
+                )
+            })
             .child(
                 line("Sound", narrow)
                     .child(filling(Dropdown::new(&self.sound)))

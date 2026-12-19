@@ -12,7 +12,18 @@
 /// usually keep critical ones on screen until they are dismissed, close
 /// the others after a few seconds, and let only critical ones through Do
 /// Not Disturb.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Urgency {
     Low,
