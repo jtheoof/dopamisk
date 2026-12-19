@@ -22,6 +22,7 @@ use super::logins::Logins;
 use super::mining::Mining;
 use super::pilots::Known;
 use super::screens::{self, AnyScreen, Regions, Shared, Status};
+use super::standings::Standings;
 use super::store::Store;
 use super::waypoints::Waypoints;
 use super::windows::{raise, Feature};
@@ -143,14 +144,16 @@ impl Panel {
         let last_live = live.lock().map(|l| l.show_previews).unwrap_or(true);
         let intel = Intel::start(&store, cx);
         let mining = Mining::start(&store, &intel, matches!(mode, Mode::Window(_)), cx);
+        let logins = Logins::new(cx);
         let shared = Shared {
+            standings: Standings::start(&store, &intel, &logins, cx),
             store: store.clone(),
             live,
             status,
             happened: Happened::start(&store, &intel, &mining, cx),
             mining,
             intel,
-            logins: Logins::new(cx),
+            logins,
             waypoints: Waypoints::new(cx),
             pilots: cx.new(|_| Known::default()),
             regions: cx.new(|_| Regions::new(&store)),

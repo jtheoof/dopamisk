@@ -61,7 +61,6 @@ impl Pilot {
         self.alliance.or(self.corporation)
     }
 
-    #[allow(dead_code)] // Until something asks.
     pub fn who(&self) -> Option<Affiliation> {
         Some(Affiliation {
             pilot: self.id,

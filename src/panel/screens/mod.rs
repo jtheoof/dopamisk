@@ -30,6 +30,7 @@ use super::intel::Intel;
 use super::logins::Logins;
 use super::mining::Mining;
 use super::pilots::Known;
+use super::standings::Standings;
 use super::store::Store;
 use super::waypoints::Waypoints;
 use crate::config::{Config, LiveSettings};
@@ -136,6 +137,9 @@ pub struct Shared {
     pub happened: Entity<Happened>,
     /// Who is logged in with EVE.
     pub logins: Entity<Logins>,
+    /// Who's a friend, and who isn't.
+    #[allow(dead_code)] // Until something shows it.
+    pub standings: Entity<Standings>,
     /// Setting destinations in the game.
     pub waypoints: Entity<Waypoints>,
     /// What was found out about the pilots shown.

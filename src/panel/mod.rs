@@ -87,6 +87,7 @@ mod mining;
 mod motion;
 mod pilots;
 mod screens;
+mod standings;
 mod store;
 mod theme;
 mod tokens;

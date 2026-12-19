@@ -6,6 +6,10 @@
 //! [`Standings::of`].
 //!
 //! All of this is the player's: it's in memory only, and not for a log.
+//!
+//! [`load`] asks EVE, for `crate::panel::standings`, which keeps it.
+
+pub mod load;
 
 use crate::eve_api::Affiliation;
 use std::collections::HashMap;
@@ -108,6 +112,8 @@ pub struct Standings {
 struct Seen {
     /// When somebody last spoke of them, in Unix time.
     at: i64,
+    /// Not only on a kill: who they fly for has to be up to date.
+    asked: bool,
     /// Who they fly for, and when that was so.
     who: Option<(Affiliation, i64)>,
 }
@@ -205,7 +211,8 @@ impl Standings {
     /// Somebody spoke of these pilots.
     pub fn speak_of(&mut self, pilots: impl IntoIterator<Item = u64>, now: i64) {
         for pilot in pilots {
-            self.pilots.entry(pilot).or_default().at = now;
+            let seen = self.pilots.entry(pilot).or_default();
+            (seen.at, seen.asked) = (now, true);
         }
     }
 
@@ -224,11 +231,19 @@ impl Standings {
         news
     }
 
-    /// Those to ask about: not known, or not lately.
-    pub fn unknown(&self, now: i64) -> Vec<u64> {
-        let old = |s: &Seen| s.who.is_none_or(|(_, at)| now - at >= COUNTS);
-        let pilots = self.pilots.iter().filter(|(_, s)| old(s));
+    /// Those to ask about: not known, or, if `also_old`, not lately.
+    pub fn unknown(&self, now: i64, also_old: bool) -> Vec<u64> {
+        let due = |s: &Seen| match s.who {
+            None => true,
+            Some((_, at)) => also_old && now - at >= COUNTS,
+        };
+        let pilots = self.pilots.iter().filter(|(_, s)| s.asked && due(s));
         pilots.map(|(&id, _)| id).collect()
+    }
+
+    /// Whether anybody was spoken of.
+    pub fn is_used(&self) -> bool {
+        self.pilots.values().any(|s| s.asked)
     }
 
     /// Forget those nobody spoke of for a day.
@@ -382,14 +397,18 @@ mod tests {
     fn knows_whom_to_ask_about() {
         let mut all = Standings::default();
         all.speak_of([TESS, TESS + 1], 100);
-        assert_eq!(all.unknown(100).len(), 2);
+        assert_eq!(all.unknown(100, true).len(), 2);
         assert!(all.learn([flies(TESS, OURS.0, None)], 100));
         assert!(!all.learn([flies(TESS, OURS.0, None)], 200), "the same");
-        assert_eq!(all.unknown(200), [TESS + 1]);
-        assert_eq!(all.unknown(200 + COUNTS).len(), 2);
+        assert_eq!(all.unknown(200, true), [TESS + 1]);
+        assert_eq!(all.unknown(200 + COUNTS, true).len(), 2);
+        assert_eq!(all.unknown(200 + COUNTS, false), [TESS + 1]);
         // A kill from before says nothing new.
         assert!(!all.learn([flies(TESS, THEIRS.0, None)], 150));
         all.forget_old(150 + KEPT);
-        assert_eq!(all.unknown(150 + KEPT), [TESS]);
+        assert_eq!(all.unknown(150 + KEPT, true), [TESS]);
+        // One who was only on a kill isn't asked about.
+        all.learn([flies(TESS + 2, OURS.0, None)], 200);
+        assert_eq!(all.unknown(200 + COUNTS, true), [TESS]);
     }
 }
