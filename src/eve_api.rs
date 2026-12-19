@@ -36,6 +36,8 @@ const DAY: u64 = 24 * 3600;
 /// Answers to a character are kept so long after they stopped counting, as
 /// ESI may say that nothing changed since.
 const KEPT: Duration = Duration::from_secs(3600);
+/// How long who a pilot flies for counts: ESI has nothing newer before.
+const FLYING: Duration = Duration::from_secs(3600);
 
 /// How likely it is that somebody talks about this pilot. Many English
 /// words and item names are also the name of a long gone pilot.
@@ -176,6 +178,8 @@ pub struct Api {
     cache: PathBuf,
     /// By lowercase name.
     answers: Mutex<HashMap<String, Answer>>,
+    /// Who pilots fly for, and when that was asked.
+    flying: Mutex<HashMap<u64, (Affiliation, Instant)>>,
     /// Who was on a killmail lately, and when that was asked.
     active: Mutex<Option<(Instant, Option<HashSet<u64>>)>>,
     /// The ETag of the portrait a pilot without one has.
@@ -224,6 +228,7 @@ impl Api {
             told: Mutex::default(),
             cache: cache.to_path_buf(),
             answers: Mutex::new(read_answers(cache)),
+            flying: Mutex::default(),
             active: Mutex::default(),
             blank: OnceLock::new(),
             quiet_until: Mutex::default(),
@@ -284,7 +289,11 @@ impl Api {
             asked.extend(names);
         }
         let ids: Vec<u64> = found.iter().map(|f| f.id).collect();
-        let activity = self.activity(&ids);
+        // Who they fly for is wanted next, so it's asked for meanwhile.
+        let activity = std::thread::scope(|scope| {
+            scope.spawn(|| self.affiliations(&ids));
+            self.activity(&ids)
+        });
         let mut answers: HashMap<String, Answer> = asked
             .into_iter()
             .map(|name| {
@@ -398,15 +407,29 @@ impl Api {
         Some(answer.headers().get("etag")?.to_str().ok()?.to_string())
     }
 
-    /// Who these pilots fly for now. Those that couldn't be asked about
-    /// aren't in the answer.
+    /// Who these pilots fly for, as ESI says once an hour. Those that
+    /// couldn't be asked about aren't in the answer.
     pub fn affiliations(&self, pilots: &[u64]) -> HashMap<u64, Affiliation> {
-        pilots
-            .chunks(IDS)
-            .filter_map(|ids| self.post::<Vec<Affiliation>>("characters/affiliation", &ids))
-            .flatten()
-            .map(|a| (a.pilot, a))
-            .collect()
+        let mut known: HashMap<u64, Affiliation> = {
+            let mut all = self.flying.lock().unwrap();
+            all.retain(|_, (_, asked)| asked.elapsed() < FLYING);
+            let of = |id: &u64| Some((*id, all.get(id)?.0));
+            pilots.iter().filter_map(of).collect()
+        };
+        let mut unknown = pilots.to_vec();
+        unknown.retain(|id| !known.contains_key(id));
+        // ESI refuses a list that has an ID twice.
+        unknown.sort_unstable();
+        unknown.dedup();
+        let asked = Instant::now();
+        for ids in unknown.chunks(IDS) {
+            let answer: Option<Vec<Affiliation>> = self.post("characters/affiliation", &ids);
+            for who in answer.into_iter().flatten() {
+                known.insert(who.pilot, who);
+                (self.flying.lock().unwrap()).insert(who.pilot, (who, asked));
+            }
+        }
+        known
     }
 
     /// The names of pilots, corporations, alliances...
@@ -889,6 +912,23 @@ mod tests {
         }
         assert!(!is_pilot_name(&"a".repeat(26)));
         assert!(!is_pilot_name(&format!("Ana {}", "a".repeat(36))));
+    }
+
+    #[test]
+    fn who_pilots_fly_for_is_asked_once_an_hour() {
+        // Nobody answers there.
+        let api = Api::of("http://127.0.0.1:1");
+        let who = Affiliation {
+            pilot: 1,
+            corporation: 98_000_001,
+            alliance: None,
+            faction: None,
+        };
+        api.flying.lock().unwrap().insert(1, (who, Instant::now()));
+        assert_eq!(api.affiliations(&[1, 2, 2]), [(1, who)].into());
+        let old = Instant::now().checked_sub(FLYING).unwrap();
+        api.flying.lock().unwrap().insert(1, (who, old));
+        assert!(api.affiliations(&[1]).is_empty());
     }
 
     #[test]
