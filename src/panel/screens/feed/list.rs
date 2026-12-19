@@ -14,7 +14,6 @@ use gpui::{
     div, prelude::*, AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, IntoElement,
     KeyDownEvent, MouseMoveEvent, Pixels, Render, Subscription, Task, Window,
 };
-use gpui_component::Icon;
 
 use super::entry::{self, State};
 use super::near_choices;
@@ -517,17 +516,11 @@ impl FeedList {
         let feed = &self.shared.config(cx).feed;
         let boxes = KINDS.map(|(label, kind, get, set)| {
             let shared = self.shared.clone();
-            let icon = Icon::new(entry::icon(kind)).size(size::ICON);
-            let check = Checkbox::new(label)
+            Checkbox::new(label)
+                .icon(entry::icon(kind))
                 .label(label)
                 .checked(get(feed))
-                .on_change(move |on, _, cx| shared.edit(cx, move |c| set(&mut c.feed, on)));
-            div()
-                .flex()
-                .items_center()
-                .gap(size::S4)
-                .child(icon.text_color(color(t.text_secondary)))
-                .child(check)
+                .on_change(move |on, _, cx| shared.edit(cx, move |c| set(&mut c.feed, on)))
         });
         let always = div()
             .h(size::LIST_ROW)
