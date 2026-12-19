@@ -382,10 +382,10 @@ impl Shared {
         *lock(&self.looking) = watches;
     }
 
-    /// Whether the names `watch` sees are to be looked up.
+    /// Whether an alert that's on has the names `watch` sees looked up.
     #[cfg(unix)]
     fn names(&self, watch: Watch) -> bool {
-        self.settings_of(watch).names && self.alerting(watch)
+        lock(&self.alerts).threats(watch).any(|r| r.looks_up())
     }
 
     /// Whether frames are wanted at all.
@@ -971,7 +971,7 @@ impl Scanner {
             urgency: does.urgency,
         };
         who::tell(who::News::Counted(card.clone()));
-        let Some((_, seen)) = best.filter(|_| self.names(watch)) else {
+        let Some((_, seen)) = best.filter(|_| does.names) else {
             return;
         };
         // All of a system see the same Local, but each its own grid.

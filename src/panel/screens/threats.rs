@@ -12,7 +12,7 @@ pub mod model;
 mod regions;
 
 use gpui::{
-    div, img, prelude::*, relative, AnyElement, App, Context, Div, Entity, FocusHandle, Hsla,
+    div, img, prelude::*, relative, AnyElement, App, Context, Entity, FocusHandle, Hsla,
     IntoElement, Render, SharedString, Subscription, Window,
 };
 use gpui_kit_assets::IconName;
@@ -22,10 +22,9 @@ use crate::config::OverviewTab;
 use crate::local_scan::{self, Watch};
 use crate::panel::app::show_screen;
 use crate::panel::kit::{
-    column, icons, row, set_text, Beta, Button, ButtonRow, Checkbox, FormRow, GroupHeader,
-    HelpIcon, InputEvent, InputState, Link, Note, Section, TextInput, Tone, Truncated,
+    column, icons, row, set_text, Button, ButtonRow, Checkbox, FormRow, GroupHeader, HelpIcon,
+    InputEvent, InputState, Note, Section, TextInput, Tone, Truncated,
 };
-use crate::panel::layer;
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel_bridge::{self, UiRequest};
 use model::ClientLine;
@@ -38,8 +37,6 @@ struct Words {
     title: &'static str,
     subtitle: &'static str,
     help: &'static str,
-    /// What looking them up adds.
-    names: &'static str,
     no_region: &'static str,
     picking: &'static str,
     picking_help: &'static str,
@@ -55,7 +52,6 @@ const LOCAL: Words = Words {
            status, no standing, limited engagement). An In-Game Threat alert goes off once per system, \
            and again when more arrive. Neutral standing is white and isn't counted: give it a colour in the \
            overview settings to count neutrals too.",
-    names: "Shows their names, corporations and how dangerous they are.",
     no_region: "No region yet: set one over an EVE client's Local member list.",
     picking: "Drag the box over Local's standing flags, then Apply.",
     picking_help: "Drag the box over the standing flags of the Local member list (its title \
@@ -73,7 +69,6 @@ const GRID: Words = Words {
            Threat alert goes off when it lists more than before, once for the clients on one \
            grid. Only while a tab ticked Alert below is selected (the first tab, e.g. Combat, \
            when none is): on any other tab it waits.",
-    names: "Shows their names, ships and how dangerous they are.",
     no_region: "No region yet: set one over an EVE client's overview.",
     picking: "Drag the box over the tabs and entries, then Apply.",
     picking_help: "Drag the box from just left of the first tab's label to past the last tab \
@@ -83,15 +78,6 @@ const GRID: Words = Words {
                    scan then looks for them at that height only. To look up who they are, \
                    have the Name and Type columns in the box, whole.",
 };
-
-const NAMES_HELP: &str =
-    "Reads the names of those an alert is about from the client's picture, and the ships on the \
-     overview, then adds who they are to the alert's notification as it's found out. \
-     The names and the pilots' IDs go to EVE's public servers, and the IDs to zKillboard. Your \
-     own characters are never looked up. The region has to hold the names: in Local's compact \
-     list, or the overview's Name and Type columns.\n\n\
-     Beta: it can't read names yet with EVE's UI Scaling at anything but 100%, on a screen \
-     that's scaled, or in Local's list with portraits. The alerts themselves don't wait for names, nor need them.";
 
 const TABS_HELP: &str = "The overview's tabs, as the client under the box drew them when the \
                          region was applied. They stay as they are until it is applied again \
@@ -148,15 +134,6 @@ impl Screen for Threats {
 }
 
 impl Threats {
-    fn set_names(&mut self, watch: Watch, on: bool, cx: &mut Context<Self>) {
-        self.shared
-            .edit(cx, move |c| model::settings_mut(c, watch).names = on);
-        self.shared.regions.update(cx, |r, cx| {
-            r.forget_unnamed(watch);
-            r.refresh(cx);
-        });
-    }
-
     fn rename_tab(&mut self, index: usize, name: String, cx: &mut Context<Self>) {
         self.shared.edit(cx, move |c| {
             if let Some(t) = c.grid_scan.tabs.get_mut(index) {
@@ -235,46 +212,6 @@ impl Focuses {
         // Once it's there.
         window.on_next_frame(move |window, cx| to.focus(window, cx));
     }
-}
-
-/// Whether who they are is looked up, with what it does and what's in the
-/// way.
-pub fn names_row(
-    shared: &Shared,
-    watch: Watch,
-    on: bool,
-    set: impl Fn(bool, &mut App) + 'static,
-    below: Vec<AnyElement>,
-    cx: &App,
-) -> Div {
-    let w = words(watch);
-    let shows = layer::screens(cx).read(cx).supported() != Some(false);
-    let names = Checkbox::new((w.id, 7usize))
-        .label("Look Up Who They Are")
-        .checked(on && shows)
-        .disabled(!shows)
-        .on_change(move |on, _, cx| set(on, cx));
-    let cant = "Alerts can't show names on this desktop.";
-    let cant = (!shows).then(|| Note::new(cant, Tone::Secondary).dense());
-    let looked_up = on && shows && model::settings(shared.config(cx), watch).names;
-    let unnamed = shared.regions.read(cx).seen.unnamed[usize::from(watch == Watch::Grid)];
-    let unnamed = unnamed.filter(|_| looked_up);
-    column(size::S4)
-        .child(
-            row()
-                .child(names)
-                .child(Beta)
-                .child(HelpIcon::new((w.id, 8usize), NAMES_HELP)),
-        )
-        .child(
-            // Under the label.
-            column(size::S2)
-                .pl(size::S24)
-                .child(Note::new(w.names, Tone::Secondary).dense())
-                .children(cant)
-                .children(unnamed.map(|why| Note::new(why, Tone::Negative).dense()))
-                .children(below),
-        )
 }
 
 /// What to do with the open box.
@@ -418,8 +355,8 @@ impl ThreatsView {
         move |_, _, cx| regions.update(cx, |s, cx| f(s, cx))
     }
 
-    /// Whether one is told of what a watcher sees, its names, its region
-    /// with the buttons to set it, and the last note.
+    /// Whether one is told of what a watcher sees, its region with the
+    /// buttons to set it, and the last note.
     fn controls(&self, s: &Regions, watch: Watch, cx: &App) -> Vec<AnyElement> {
         let w = words(watch);
         let config = model::settings(self.shared.config(cx), watch);
@@ -439,34 +376,9 @@ impl ThreatsView {
             .child(act)
             .into_any_element()];
 
-        let state = self.state.clone();
-        let set = move |on, cx: &mut App| state.update(cx, |s, cx| s.set_names(watch, on, cx));
-        let shows = layer::screens(cx).read(cx).supported() != Some(false);
-        let without = model::without_names(self.shared.config(cx), watch);
-        let without = without.filter(|_| shows).map(|says| {
-            let edit = Link::to((w.id, 9usize), "Edit Alert", move |_| {
-                panel_bridge::request(UiRequest::EditThreatAlert(watch));
-            });
-            let edit = match self.shared.config(cx).alerts.threats(watch).count() {
-                1 => edit,
-                _ => edit.tip("Opens the first of them"),
-            };
-            [
-                Note::new(says, Tone::Normal).dense().into_any_element(),
-                div()
-                    .flex()
-                    .text_size(text::BODY)
-                    .child(edit)
-                    .into_any_element(),
-            ]
-        });
-        let below = without.into_iter().flatten().collect();
-        out.push(
-            names_row(&self.shared, watch, config.names, set, below, cx)
-                .pb(size::S8)
-                .into_any_element(),
-        );
-
+        // It may be the region, or how EVE is set up.
+        let names = (self.shared.config(cx).alerts.threats(watch)).any(|r| r.looks_up());
+        let unnamed = s.seen.unnamed[usize::from(watch == Watch::Grid)].filter(|_| names);
         let is_on = (self.shared.config(cx).alerts.threats(watch))
             .next()
             .is_some();
@@ -480,7 +392,7 @@ impl ThreatsView {
                 })
                 .into_any_element(),
         );
-
+        out.extend(unnamed.map(|why| Note::new(why, Tone::Negative).into_any_element()));
         let mut buttons = region_buttons(&self.shared, watch, Threats::TITLE, &self.focuses, cx);
         if s.picking != Some(watch) {
             buttons = buttons.button(

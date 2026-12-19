@@ -16,6 +16,8 @@ const SOUND_GAP: Duration = Duration::from_secs(2);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Does {
     pub popup: bool,
+    /// Look up who they are, for that one.
+    pub names: bool,
     pub desktop: bool,
     pub urgency: Urgency,
     pub sound: Option<Sound>,
@@ -68,6 +70,7 @@ impl Judge {
         }
         let does = Does {
             popup: rules.iter().any(|r| r.popup),
+            names: rules.iter().any(|r| r.looks_up()),
             desktop: rules.iter().any(|r| r.desktop),
             urgency: engine::urgency(&rules),
             sound,
@@ -90,7 +93,8 @@ mod tests {
     use crate::alerts::rules::{BuiltIn, Threat, When};
 
     fn rule(of: &[Watch], sound: BuiltIn) -> Rule {
-        Rule::new(When::Threat(Threat { of: of.to_vec() }), sound)
+        let of = of.to_vec();
+        Rule::new(When::Threat(Threat { of, names: false }), sound)
     }
 
     fn settings(rules: Vec<Rule>) -> AlertSettings {
@@ -127,6 +131,36 @@ mod tests {
             Judge::default().judge(&none, Local, &["Jita".into()], now),
             None
         );
+    }
+
+    #[test]
+    fn names_are_looked_up_only_for_the_alert_that_asks() {
+        let local = |names| {
+            When::Threat(Threat {
+                of: vec![Watch::Local],
+                names,
+            })
+        };
+        let mut settings = settings(vec![
+            Rule::new(local(true), BuiltIn::Bell),
+            Rule::new(local(false), BuiltIn::Bell),
+        ]);
+        let (now, jita) = (Instant::now(), ["Jita".to_string()]);
+        let names = |settings: &AlertSettings, watch| {
+            let does = Judge::default().judge(settings, watch, &jita, now);
+            does.map(|d| d.names)
+        };
+        assert_eq!(names(&settings, Watch::Local), Some(true));
+        assert_eq!(names(&settings, Watch::Grid), None);
+        // While it's off, the other one goes off without.
+        settings.rules[0].enabled = false;
+        assert_eq!(names(&settings, Watch::Local), Some(false));
+        // The same while it rests.
+        settings.rules[0].enabled = true;
+        settings.rules[0].repeat_secs = 60;
+        let mut judge = Judge::default();
+        let mut names = || Some(judge.judge(&settings, Watch::Local, &jita, now)?.names);
+        assert_eq!((names(), names()), (Some(true), Some(false)));
     }
 
     #[test]

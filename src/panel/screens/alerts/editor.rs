@@ -24,7 +24,7 @@ use crate::alerts::rules::{duration, BuiltIn, Happening, Near, Reported, Sound};
 use crate::alerts::sound;
 use crate::eve_data;
 use crate::eve_login::{Known, Use};
-use crate::local_scan::{self, Watch};
+use crate::local_scan;
 use crate::notify::Urgency;
 use crate::panel::app::show_screen;
 use crate::panel::kit::{
@@ -783,10 +783,6 @@ impl Editor {
         let (state, trying) = (self.state.clone(), d.rule());
         // Where ours can't be shown, the desktop's is sent in its place.
         let on_desktop = trying.desktop || (trying.popup && Popups::supported(cx) == Some(false));
-        let looked_up = |w: &Watch| d.names[threat::index(*w)];
-        let unnamed = !trying.popup
-            && Popups::supported(cx) != Some(false)
-            && d.watches().iter().any(looked_up);
         // The others are about what's said, not who is still there.
         let silences = !d.watches().is_empty() && trying.repeat_secs > 0;
         let state_of = self.state.clone();
@@ -806,13 +802,7 @@ impl Editor {
             .child(self.flag("Show a Notification", d.does().popup, |d, on| {
                 d.does_mut().popup = on
             }))
-            .when(unnamed, |s| {
-                s.child(
-                    div().pl(size::S24).child(
-                        Note::new("Turn this on to see who they are.", Tone::Secondary).dense(),
-                    ),
-                )
-            })
+            .children(self.names(d, cx))
             .child(
                 self.flag("Send a Desktop Notification", d.does().desktop, |d, on| {
                     d.does_mut().desktop = on

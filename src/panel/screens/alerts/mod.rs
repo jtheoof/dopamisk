@@ -25,7 +25,6 @@ use gpui_kit_assets::IconName;
 
 use self::draft::{Draft, Kind, Step};
 use self::popup::Popups;
-use super::threats::model;
 use super::{Screen, Shared};
 use crate::alerts::docked::docked;
 use crate::alerts::engine::{Alert, Engine};
@@ -174,18 +173,6 @@ impl Screen for Alerts {
                 let draft = Draft::filled(0, draft::threat(*watch), Step::Details);
                 self.lead_to(draft, cx);
             }
-            UiRequest::EditThreatAlert(watch) => {
-                let rule = self
-                    .shared
-                    .config(cx)
-                    .alerts
-                    .threats(*watch)
-                    .next()
-                    .cloned();
-                if let Some(rule) = rule {
-                    self.lead_to(Draft::change(0, rule), cx);
-                }
-            }
             UiRequest::NewAlertFor(id) => {
                 let systems = &crate::eve_data::universe().systems;
                 let Some(system) = systems.iter().find(|s| s.id == *id) else {
@@ -207,10 +194,7 @@ impl Screen for Alerts {
     fn opens_for(request: &UiRequest) -> bool {
         matches!(
             request,
-            UiRequest::EditAlert(_)
-                | UiRequest::NewAlertFor(_)
-                | UiRequest::NewThreatAlert(_)
-                | UiRequest::EditThreatAlert(_)
+            UiRequest::EditAlert(_) | UiRequest::NewAlertFor(_) | UiRequest::NewThreatAlert(_)
         )
     }
 
@@ -299,9 +283,6 @@ impl Alerts {
     fn config_changed(&mut self, cx: &mut Context<Self>) {
         let config = self.shared.config(cx);
         self.engine.set_rules(&config.alerts);
-        if let Page::Form(draft) = &mut self.page {
-            draft.names_are([config.local_scan.names, config.grid_scan.names]);
-        }
         let wanted = Wanted::by(&config.alerts, config.eve_settings_dir.clone());
         if let Ok(mut now) = self.wanted.lock() {
             if *now != wanted {
@@ -602,8 +583,6 @@ impl Alerts {
     fn open(&mut self, mut draft: Draft, cx: &mut Context<Self>) {
         self.drafts += 1;
         draft.id = self.drafts;
-        let config = self.shared.config(cx);
-        draft.start_with([config.local_scan.names, config.grid_scan.names]);
         draft.boxed = self.shared.regions.read(cx).picking.is_some();
         self.show(Page::Form(Box::new(draft)), cx);
     }
@@ -705,13 +684,16 @@ impl Alerts {
             return;
         }
         let (original, rule) = (draft.original.clone(), draft.rule());
-        let names = draft.names_picked();
+        if rule.looks_up() && !original.as_ref().is_some_and(Rule::looks_up) {
+            // What went wrong the last time it was on is old.
+            let regions = self.shared.regions.read(cx);
+            draft
+                .watches()
+                .iter()
+                .for_each(|w| regions.forget_unnamed(*w));
+        }
         self.shared.edit(cx, move |c| {
-            draft::keep(&mut c.alerts, original.as_ref(), &rule);
-            // With the alert, for Local and for the overview.
-            for &(watch, on) in &names {
-                model::settings_mut(c, watch).names = on;
-            }
+            draft::keep(&mut c.alerts, original.as_ref(), &rule)
         });
         self.removed = None;
         self.show(Page::Rules, cx);

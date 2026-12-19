@@ -74,11 +74,6 @@ pub struct Draft {
     pub game: Game,
     pub chat: Chat,
     pub threat: Threat,
-    /// Whether who they are is looked up, for Local and for the overview:
-    /// a setting of theirs, which is saved with the alert.
-    pub names: [bool; 2],
-    /// What those settings are now, which the Threats screen changes too.
-    names_now: [bool; 2],
     /// The box that sets where they look is open over a client.
     pub boxed: bool,
     /// What it does; what sets it off is above.
@@ -92,7 +87,7 @@ pub struct Draft {
     start: Option<Chosen>,
 }
 
-type Chosen = (Intel, Game, Chat, Threat, [bool; 2], Rule);
+type Chosen = (Intel, Game, Chat, Threat, Rule);
 
 impl Draft {
     /// To change `rule`.
@@ -125,9 +120,8 @@ impl Draft {
             chat: Chat::default(),
             threat: Threat {
                 of: vec![Watch::Local],
+                names: false,
             },
-            names: [false; 2],
-            names_now: [false; 2],
             boxed: false,
             start: None,
             own_sound: false,
@@ -174,43 +168,15 @@ impl Draft {
             self.game.clone(),
             self.chat.clone(),
             self.threat.clone(),
-            self.names,
             does,
         )
-    }
-
-    /// Start from these settings: see [`Draft::names`].
-    pub fn start_with(&mut self, names: [bool; 2]) {
-        (self.names, self.names_now) = (names, names);
-        self.start = Some(self.chosen());
-    }
-
-    /// The settings are these now: those not picked here follow.
-    pub fn names_are(&mut self, now: [bool; 2]) {
-        for (i, now) in now.into_iter().enumerate() {
-            if self.names[i] == self.names_now[i] {
-                self.names[i] = now;
-            }
-            self.names_now[i] = now;
-        }
-        if let Some((_, _, _, _, names, _)) = &mut self.start {
-            *names = now;
-        }
-    }
-
-    /// Those picked here for what it watches, to be saved with it.
-    pub fn names_picked(&self) -> Vec<(Watch, bool)> {
-        let all = Watch::ALL.into_iter().enumerate();
-        let picked = all.filter(|(i, _)| self.names[*i] != self.names_now[*i]);
-        let picked = picked.filter(|(_, w)| self.watches().contains(w));
-        picked.map(|(i, w)| (w, self.names[i])).collect()
     }
 
     /// A new one of which nothing was chosen but what's seen.
     pub fn only_ticks(&self) -> bool {
         let mut chosen = self.chosen();
-        if let Some((_, _, _, threat, _, _)) = &self.start {
-            chosen.3.clone_from(threat);
+        if let Some((_, _, _, threat, _)) = &self.start {
+            chosen.3.of.clone_from(&threat.of);
         }
         self.is_new() && Some(chosen) == self.start
     }
@@ -350,7 +316,9 @@ impl Draft {
             Kind::Threat => {
                 let of = Watch::ALL.into_iter();
                 let of = of.filter(|w| self.threat.of.contains(w)).collect();
-                When::Threat(Threat { of })
+                // Without a notification they'd have nowhere to show.
+                let names = self.threat.names && self.rule.popup;
+                When::Threat(Threat { of, names })
             }
         };
         Rule {
@@ -429,7 +397,10 @@ pub fn hostiles_in(system: &str) -> Rule {
 
 /// What to start from for what `watch` sees.
 pub fn threat(watch: Watch) -> Rule {
-    suited(When::Threat(Threat { of: vec![watch] }))
+    suited(When::Threat(Threat {
+        of: vec![watch],
+        names: false,
+    }))
 }
 
 /// An alert that's on and covers some of what `draft` would be for: which.
@@ -564,22 +535,19 @@ mod tests {
         assert_eq!(made.of, Watch::ALL);
         draft.threat.of.clear();
         assert!(!draft.reaches(Step::Does));
-        // Names are sent to others: not without saving.
+        // Names are sent to others: it's a change, to be saved.
         let mut draft = Draft::filled(0, threat(Watch::Local), Step::Details);
-        draft.start_with([false, true]);
-        assert!(!draft.is_changed());
-        draft.names[0] = true;
-        assert!(draft.is_changed() && !draft.only_ticks());
-        assert_eq!(draft.names_picked(), [(Watch::Local, true)]);
-        // Switched elsewhere meanwhile: what wasn't picked here follows,
-        // and isn't written over.
-        draft.names_are([false, false]);
-        assert_eq!(draft.names, [true, false]);
-        assert_eq!(draft.names_picked(), [(Watch::Local, true)]);
-        draft.names[0] = false;
-        assert!(!draft.is_changed() && draft.names_picked().is_empty());
         draft.threat.of.push(Watch::Grid);
         assert!(draft.is_changed() && draft.only_ticks());
+        draft.threat.names = true;
+        assert!(draft.is_changed() && !draft.only_ticks());
+        assert!(draft.rule().looks_up());
+        // Kept in the form, to go back and forth, but not in the alert.
+        draft.does_mut().popup = false;
+        let with_names = |d: &Draft| matches!(d.rule().when, When::Threat(t) if t.names);
+        assert!(!with_names(&draft));
+        draft.does_mut().popup = true;
+        assert!(with_names(&draft));
     }
 
     #[test]

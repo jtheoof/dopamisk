@@ -29,8 +29,6 @@ pub enum UiRequest {
     TogglePreviews,
     /// Make an alert for what a watcher sees.
     NewThreatAlert(crate::local_scan::Watch),
-    /// Edit the first alert that's on for what a watcher sees.
-    EditThreatAlert(crate::local_scan::Watch),
     /// Quit Dopamisk.
     Quit,
     /// "Stop EVE clients" was sent from the tray: the Sync tab may sync

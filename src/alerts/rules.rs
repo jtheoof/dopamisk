@@ -255,6 +255,11 @@ fn a_minute() -> u32 {
 }
 
 impl Rule {
+    /// Whether who they are is looked up: only where it can be shown.
+    pub fn looks_up(&self) -> bool {
+        self.popup && matches!(&self.when, When::Threat(t) if t.names)
+    }
+
     /// With a notification, a sound, and what's usual for its kind.
     pub fn new(when: When, sound: BuiltIn) -> Self {
         Rule {
@@ -441,6 +446,10 @@ impl Default for Game {
 #[serde(default)]
 pub struct Threat {
     pub of: Vec<Watch>,
+    /// Look up who they are, for our notification: the names read are sent
+    /// to EVE's public API, and the pilots' IDs to zKillboard.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub names: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -749,7 +758,10 @@ impl Rule {
     pub fn then(&self) -> String {
         let mut what = Vec::new();
         if self.popup {
-            what.push("show a notification".to_string());
+            what.push(match self.looks_up() {
+                true => "show a notification with who they are".to_string(),
+                false => "show a notification".to_string(),
+            });
         }
         if self.desktop {
             what.push(match self.urgency {
@@ -914,7 +926,12 @@ mod tests {
 
     #[test]
     fn threats() {
-        let when = |of: &[Watch]| When::Threat(Threat { of: of.to_vec() });
+        let when = |of: &[Watch]| {
+            When::Threat(Threat {
+                of: of.to_vec(),
+                ..Default::default()
+            })
+        };
         assert_eq!(
             when(&[Watch::Local]).sentence(),
             "When a hostile shows up in Local"
@@ -923,8 +940,17 @@ mod tests {
             when(&[Watch::Grid, Watch::Local]).sentence(),
             "When a hostile shows up in Local or something new is on the overview"
         );
-        let rule = Rule::new(when(&[Watch::Grid]), BuiltIn::Warning);
+        let mut rule = Rule::new(when(&[Watch::Grid]), BuiltIn::Warning);
         assert_eq!((rule.urgency, rule.repeat_secs), (Urgency::Critical, 0));
+        assert!(!rule.looks_up());
+        rule.when = When::Threat(Threat {
+            of: vec![Watch::Grid],
+            names: true,
+        });
+        assert!(rule.looks_up() && rule.then().contains("with who they are"));
+        rule.popup = false;
+        assert!(!rule.looks_up(), "nowhere to show it");
+        rule.popup = true;
         let text = toml::to_string(&rule).unwrap();
         assert!(text.contains("of = [\"overview\"]"), "{text}");
         assert_eq!(toml::from_str::<Rule>(&text).unwrap(), rule);

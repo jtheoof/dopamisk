@@ -261,20 +261,6 @@ pub fn told(config: &Config, watch: Watch, blocked: bool) -> Told {
     }
 }
 
-/// What to say when names are looked up and none of the alerts that are on
-/// shows them.
-pub fn without_names(config: &Config, watch: Watch) -> Option<&'static str> {
-    let shows: Vec<bool> = config.alerts.threats(watch).map(|r| r.popup).collect();
-    if !settings(config, watch).names || shows.contains(&true) {
-        return None;
-    }
-    match shows.len() {
-        0 => None,
-        1 => Some("To see them, turn on Show a Notification in your alert."),
-        _ => Some("To see them, turn on Show a Notification in one of your alerts."),
-    }
-}
-
 /// While which of the overview's tabs something new alerts.
 pub fn tabs_that_alert(s: &ScanSettings) -> String {
     let ticked = (0..s.tabs.len()).filter(|&i| s.tabs[i].alert);
@@ -541,7 +527,10 @@ mod tests {
     }
 
     fn rule(of: &[Watch]) -> Rule {
-        let when = When::Threat(Threat { of: of.to_vec() });
+        let when = When::Threat(Threat {
+            of: of.to_vec(),
+            names: false,
+        });
         Rule::new(when, BuiltIn::Warning)
     }
 
@@ -577,18 +566,6 @@ mod tests {
         c.alerts.rules[1].enabled = true;
         let blocked = told(&c, Local, true);
         assert_eq!(blocked.says, "1 alert is on for Local, but can't go off.");
-        // From 1.0.0, with the names ticked since.
-        assert_eq!(without_names(&c, Local), None);
-        c.local_scan.names = true;
-        assert_eq!(without_names(&c, Local), None);
-        c.alerts.rules[1].popup = false;
-        let says = without_names(&c, Local).unwrap();
-        assert!(says.ends_with("in your alert."));
-        c.alerts.rules[0] = c.alerts.rules[1].clone();
-        let says = without_names(&c, Local).unwrap();
-        assert!(says.ends_with("in one of your alerts."));
-        c.alerts.rules[0].popup = true;
-        assert_eq!(without_names(&c, Local), None);
     }
 
     #[test]
