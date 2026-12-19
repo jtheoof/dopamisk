@@ -76,12 +76,14 @@ pub fn head(
     let place = entry.place(look.data);
     let Said {
         first: said,
+        friendly,
         rest,
         mood,
     } = entry.said(look.data, eve_data::types(), look.who);
     let said_ink = match mood {
         _ if entry.is_clear() => t.positive,
         Mood::Plain => t.text,
+        Mood::Hostiles => t.negative,
         Mood::Friends => t.friend,
         Mood::Loss => t.negative,
     };
@@ -98,11 +100,18 @@ pub fn head(
         false => t.text_secondary,
     };
     let rest = rest.join(", ");
-    let spoken: Vec<String> = [place.clone(), said.clone(), rest.clone(), far.clone()]
-        .into_iter()
-        .filter(|said| !said.is_empty())
-        .chain([format!("{when} ago")])
-        .collect();
+    let count = friendly.clone().unwrap_or_default();
+    let spoken: Vec<String> = [
+        place.clone(),
+        said.clone(),
+        count,
+        rest.clone(),
+        far.clone(),
+    ]
+    .into_iter()
+    .filter(|said| !said.is_empty())
+    .chain([format!("{when} ago")])
+    .collect();
     let mut spoken = spoken.join(", ");
     if let Some(which) = which_alerts(&entry.alerts) {
         spoken = format!("{spoken}. {which}");
@@ -144,8 +153,20 @@ pub fn head(
         .child(
             div()
                 .min_w_0()
-                .map(|d| inked(d, ink(said_ink), t))
-                .child(Truncated::new("said", said)),
+                .flex()
+                .child(
+                    div()
+                        .min_w_0()
+                        .map(|d| inked(d, ink(said_ink), t))
+                        .child(Truncated::new("said", said)),
+                )
+                .children(friendly.map(|friendly| {
+                    let comma = inked(div().flex_none(), ink(t.text_secondary), t);
+                    let count = inked(div().flex_none(), ink(t.friend), t);
+                    (div().flex().flex_none())
+                        .child(comma.mr(size::S4).child(","))
+                        .child(count.child(friendly))
+                })),
         )
         .children(bell(&entry.alerts, t))
         .child(div().flex_1())

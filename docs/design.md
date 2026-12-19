@@ -858,10 +858,9 @@ good standing with me, my corporation or my alliance.
   instead. Where there's no flag, the words say it: "Tess Arkin
   (friendly)".
 - **Where it would be too much,** colour is left out: in the Scanner the
-  flag alone tells, and in the Feed's History "3 hostiles, 2 friendly" is
-  plain, with only "Only friends" and "Loss" in colour. What's gone is
-  grey, friends too. Reports show a message as it was written: its pilots
-  have their flags, and its ships none.
+  flag alone tells. What's gone is grey, friends too. Reports show a
+  message as it was written: its pilots have their flags, and its ships
+  none.
 - **Hostiles come first**, and tags and danger are theirs: a friend's are
   only in the details.
 - **Nothing moves when it's found out.** The flag has its place from the
