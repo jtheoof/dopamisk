@@ -70,7 +70,11 @@ const BLOCKS: [&str; 26] = [
 
 /// All of them, or none if it's too much to be about sites.
 pub fn tables(html: &str) -> Option<Vec<Table>> {
-    let end = Instant::now() + PATIENCE;
+    tables_within(html, PATIENCE)
+}
+
+fn tables_within(html: &str, patience: Duration) -> Option<Vec<Table>> {
+    let end = Instant::now() + patience;
     let mut input = BufferQueue::default();
     let mut tokens = Tokenizer::new(Reader::default(), TokenizerOpts::default());
     let mut rest = html;
@@ -412,9 +416,32 @@ mod tests {
         assert_eq!(rows(html), [[["in"]], [["ab"]], [["last"]]]);
     }
 
-    /// None of these may take long or much room.
+    /// How long this thread ran, without what others on a busy computer
+    /// made it wait.
+    fn worked() -> Duration {
+        let stat = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap();
+        let ran = stat.split(' ').next().unwrap().parse();
+        Duration::from_nanos(ran.unwrap())
+    }
+
+    /// None of these may take long or much room. They have all the time
+    /// there is, so that it's never the clock that gives them up.
     #[test]
     fn hostile_pieces() {
+        let tables = |html: &str| {
+            let before = worked();
+            let tables = tables_within(html, Duration::from_secs(3600));
+            let took = worked() - before;
+            assert!(
+                took < PATIENCE,
+                "{took:?}: {}…",
+                &html[..40.min(html.len())]
+            );
+            tables
+        };
+        let rows = |html: &str| -> Vec<Vec<Vec<String>>> {
+            tables(html).unwrap().into_iter().map(|t| t.rows).collect()
+        };
         let many = |what: &str| what.repeat(200_000);
         assert_eq!(
             tables(&format!(
