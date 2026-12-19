@@ -16,9 +16,9 @@ pub type Sites = HashMap<usize, Vec<Site>>;
 /// What a system is like, by the best of its sites.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Has {
+    Mined,
     /// Nobody said whether it's there now.
     Maybe,
-    Mined,
     Available,
 }
 
@@ -66,8 +66,11 @@ pub fn paint(sites: &Sites, filter: Filter, systems: usize, shown: &[usize]) -> 
     }
     let n = count(Has::Maybe);
     if n > 0 {
-        let upgrades = hollow.iter().flat_map(|s| &sites[s]);
-        let label = match upgrades.filter(|s| filter.takes(s.kind)).all(is_upgrade) {
+        let maybe = shown.iter().filter(|s| hollow.contains(s));
+        let maybe = maybe
+            .flat_map(|s| &sites[s])
+            .filter(|s| s.now == Now::There);
+        let label = match maybe.filter(|s| filter.takes(s.kind)).all(is_upgrade) {
             true => "Upgrade installed",
             false => "Could be there",
         };
@@ -160,6 +163,28 @@ mod tests {
         // Only what's asked for.
         let ice = paint(&sites(), Filter::Ice, 6, &[1]);
         assert_eq!(ice.systems, [None, dim, None, None, None, None]);
+    }
+
+    /// What isn't known may be there: not all is mined out.
+    #[test]
+    fn unknown_ranks_above_mined_out() {
+        let hub = site("Veldspar Array", Kind::Ore, Now::There, Source::Hub);
+        let told = site("Omber Deposit", Kind::Ore, Now::There, Source::Copied);
+        let ice = Now::Mined(Back::Unknown);
+        let ice = site("Blue Ice Belt", Kind::Ice, ice, Source::Copied);
+        let sites: Sites = [(0, vec![ice, hub]), (1, vec![told])].into();
+        let legend = |shown: &[usize]| {
+            let painted = paint(&sites, Filter::All, 2, shown);
+            assert_eq!(painted.systems, [Some(AVAILABLE); 2]);
+            assert_eq!(painted.hollow.systems, [0, 1].into());
+            assert_eq!(painted.legend, []);
+            painted.hollow.legend.map(|l| l.1).unwrap()
+        };
+        // Of the systems shown, and of the sites that nothing is known of.
+        assert_eq!(legend(&[0]), "Upgrade installed (1)");
+        assert_eq!(legend(&[0, 1]), "Could be there (2)");
+        let ice = paint(&sites, Filter::Ice, 2, &[0, 1]);
+        assert_eq!(ice.systems, [Some(MINED), None]);
     }
 
     #[test]
