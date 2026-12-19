@@ -191,7 +191,20 @@ impl Sense {
         if others > 0 {
             sense.found.push(Found::Others(others));
         }
-        pair(&mut sense.found);
+        // "Ana (Sabre)": with words between, it may be what she ran into.
+        let says = |t: &&Token| t.kind.is_some() || t.text.contains(char::is_alphanumeric);
+        let said: Vec<&Token> = tokens.iter().filter(says).collect();
+        let side_by_side = said.windows(2).any(|two| {
+            let kinds = (&two[0].kind, &two[1].kind);
+            matches!(
+                kinds,
+                (Some(Kind::Pilot(_)), Some(Kind::Ship { .. }))
+                    | (Some(Kind::Ship { .. }), Some(Kind::Pilot(_)))
+            )
+        });
+        if side_by_side {
+            pair(&mut sense.found);
+        }
         sense
     }
 
@@ -245,7 +258,9 @@ impl Sense {
                 merged.kills.push(victim.clone());
             }
         }
-        pair(&mut merged.found);
+        if before.questions.contains(&Question::Ships) {
+            pair(&mut merged.found);
+        }
         merged.questions = self.questions.clone();
         merged.moved_to = self.moved_to.or(before.moved_to);
         merged.clear = self.clear;
@@ -699,7 +714,12 @@ mod tests {
         assert_eq!(chat.at("HED-GP"), "Bubbles, Ana, 1 Loki");
 
         // It could be anybody's.
-        for said in ["Ana  Bob  Sabre", "Ana  Sabre  +1", "Ana  Sabre  Loki"] {
+        for said in [
+            "Ana  Bob  Sabre",
+            "Ana  Sabre  +1",
+            "Ana  Sabre  Loki",
+            "Ana tackled by a Sabre",
+        ] {
             let mut chat = Chat::default();
             chat.say(0, "Scout", &format!("HED-GP  {said}"));
             assert!(flown(&chat, "HED-GP").is_empty(), "{said}");
