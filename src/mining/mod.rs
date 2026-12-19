@@ -9,7 +9,8 @@
 //! - `feed`: sites from a website that tells them as JSON; `keys` has the
 //!   keys of those.
 //! - `settings`: what the user set up.
-//! - `table`: rows and columns out of a copied text.
+//! - `table`: rows and columns out of a copied text; `html` out of a copied
+//!   piece of a page.
 //! - `columns`: which column says what, and the sites in a table.
 //! - `time`: durations and dates as websites write them.
 
@@ -17,6 +18,7 @@ pub mod book;
 pub mod columns;
 pub mod copied;
 pub mod feed;
+pub mod html;
 pub mod keys;
 pub mod listen;
 pub mod script;

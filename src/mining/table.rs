@@ -19,6 +19,8 @@ const LONGEST: usize = 400;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Table {
     pub rows: Vec<Vec<String>>,
+    /// Some cells were longer than what's kept of them.
+    pub is_cut: bool,
 }
 
 impl Table {
@@ -29,6 +31,7 @@ impl Table {
         if width == 0 || width > MOST_COLUMNS || rows.len() > MOST_ROWS {
             return None;
         }
+        let is_cut = rows.iter().flatten().any(|c| lines_of(c).len() > LONGEST);
         let row = |cells: Vec<String>| {
             let mut cells: Vec<String> = cells.iter().map(|c| tidy(c)).collect();
             cells.resize(width, String::new());
@@ -36,7 +39,7 @@ impl Table {
         };
         let mut rows: Vec<Vec<String>> = rows.into_iter().map(row).collect();
         rows.retain(|r| r.iter().any(|c| !c.is_empty()));
-        Some(Table { rows })
+        Some(Table { rows, is_cut })
     }
 
     /// The table `text` is, if its cells are apart by tabs.
@@ -49,8 +52,7 @@ impl Table {
             .take(MOST_ROWS + 1)
             .map(|l| l.split('\t').map(String::from).collect())
             .collect();
-        let width = lines[0].len();
-        if width > 1 && lines.iter().all(|l| l.len() == width) {
+        if Table::is_plain(text) {
             return Table::of(lines);
         }
         let mut best: Option<(usize, Table)> = None;
@@ -70,6 +72,14 @@ impl Table {
         }
         // Lines of other lengths than the first, such as a title above.
         best.map(|(_, table)| table).or_else(|| Table::of(lines))
+    }
+
+    /// Whether `text` says for sure where its rows end: each is a line.
+    pub fn is_plain(text: &str) -> bool {
+        let lines = text.lines().filter(|l| !l.trim().is_empty());
+        let mut tabs = lines.map(|l| l.matches('\t').count());
+        let first = tabs.next().unwrap_or(0);
+        first > 0 && tabs.all(|n| n == first)
     }
 
     /// How many systems the column with the most of them has.
@@ -115,9 +125,13 @@ fn joined(text: &str, width: usize) -> Option<Table> {
     Table::of(rows)
 }
 
-fn tidy(cell: &str) -> String {
+fn lines_of(cell: &str) -> String {
     let lines = cell.lines().map(str::trim).filter(|l| !l.is_empty());
-    let mut cell = lines.collect::<Vec<_>>().join("\n");
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+fn tidy(cell: &str) -> String {
+    let mut cell = lines_of(cell);
     if cell.len() > LONGEST {
         let end = (0..=LONGEST).rev().find(|&i| cell.is_char_boundary(i));
         cell.truncate(end.unwrap_or(0));
@@ -153,6 +167,7 @@ mod tests {
         let row = |r: &&[&str]| r.iter().map(|c| c.to_string()).collect();
         Table {
             rows: rows.iter().map(row).collect(),
+            is_cut: false,
         }
     }
 
@@ -202,6 +217,7 @@ mod tests {
         assert_eq!(Table::of(vec![vec!["x".into()]; 5001]), None);
         let long = Table::of(vec![vec!["é".repeat(LONGEST)]]).unwrap();
         assert_eq!(long.rows[0][0].len(), LONGEST);
+        assert!(long.is_cut);
     }
 
     #[test]

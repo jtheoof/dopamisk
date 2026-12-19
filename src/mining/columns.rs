@@ -111,6 +111,8 @@ pub struct Reading {
     pub reports: Vec<Report>,
     /// Rows with a system or a site, but not both.
     pub unread: usize,
+    /// How many `reports` each row of the table gave; None for its titles.
+    pub given: Vec<Option<usize>>,
     pub missing: Option<Missing>,
 }
 
@@ -194,6 +196,7 @@ pub fn read(table: &Table, picks: &Picks, heard: i64) -> Reading {
         statuses: status.map_or(Vec::new(), |c| cells.meanings(c, left, picks)),
         reports: Vec::new(),
         unread: 0,
+        given: if titled { vec![None] } else { Vec::new() },
         missing: None,
     };
     let mut before: Option<usize> = None;
@@ -207,7 +210,10 @@ pub fn read(table: &Table, picks: &Picks, heard: i64) -> Reading {
         }
         before = at;
         let Some(at) = at.filter(|_| !named.is_empty()) else {
-            reading.unread += usize::from(at.is_some() || !named.is_empty());
+            // One that says there's nothing there isn't lost.
+            let names = at.is_some() && !cell(site).is_empty();
+            reading.unread += usize::from(names || !named.is_empty());
+            reading.given.push(Some(0));
             continue;
         };
         let respawn = respawn.and_then(|c| cells.duration(c, &row[c]));
@@ -232,6 +238,7 @@ pub fn read(table: &Table, picks: &Picks, heard: i64) -> Reading {
             }
             _ => State::There,
         };
+        reading.given.push(Some(named.len()));
         for site in named {
             reading.reports.push(Report {
                 system: universe().systems[at].id,

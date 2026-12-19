@@ -31,9 +31,12 @@ Nothing to set up. Copy, and it's on the map:
   make mining sites. An upgrade doesn't say whether its site is mined out, so
   these systems have a hollow dot, "Upgrade installed". They count until you
   copy that hub again.
-- **A table from a web page**: select it with the mouse, or all of the page,
-  and copy. That's enough if you only look at it now and then. It counts for
-  a week.
+- **A table from a web page**: select it with the mouse, or all of the page
+  with `Ctrl+A`, and copy. That's enough if you only look at it now and then.
+  It counts for a week. A table is taken as a whole or not at all, so that a
+  few of its sites never look like all there are. If Dopamisk can't read all
+  of it, or it has rows that aren't about ore, ice or gas, a notification
+  says so: set the page up with **Add Website** instead, as below.
 
 The settings, under **Mining**, list what was copied. **Undo** takes back the
 last one, and **Take Sites from What I Copy** switches it off.

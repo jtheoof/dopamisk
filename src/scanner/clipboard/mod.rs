@@ -29,6 +29,8 @@ use std::time::{Duration, Instant};
 
 /// The longest text read: a d-scan of thousands of things fits.
 const LONGEST: usize = 1 << 20;
+/// A page takes more: a browser writes how each cell looks.
+const LONGEST_HTML: usize = 4 << 20;
 /// How long the program that has the text may take to hand it over.
 const PATIENCE: Duration = Duration::from_secs(2);
 /// How long until it tries again after losing the clipboard, or not
@@ -44,6 +46,7 @@ const TEXT: [&str; 4] = [
     "STRING",
 ];
 const PNG: &str = "image/png";
+const HTML: &str = "text/html";
 
 /// What was copied, if it's something to look for.
 #[derive(Debug, Clone, PartialEq)]
@@ -91,6 +94,8 @@ trait Backend {
     fn dispatch(&mut self) -> Result<bool>;
     /// The text on the clipboard, if it's text and no secret.
     fn read(&mut self) -> Option<String>;
+    /// The same as a piece of a web page, if it was copied from one.
+    fn read_html(&mut self) -> Option<String>;
     fn copy_png(&mut self, png: Arc<[u8]>) -> Result<()>;
 }
 
@@ -295,7 +300,7 @@ impl Watcher {
                 (self.found)(Found::Scan(copied), client);
             }
         } else if watched.mining {
-            if let Some(copied) = mining::read(&text, now()) {
+            if let Some(copied) = mining::read(&text, || backend.read_html(), now()) {
                 (self.found)(Found::Mining(copied), (self.in_game)());
             }
         }
@@ -345,7 +350,7 @@ fn readable(fd: BorrowedFd, end: Instant) -> bool {
 }
 
 /// All that comes through a pipe, unless it's too long or too slow.
-fn read_pipe(mut pipe: impl Read + AsFd) -> Option<Vec<u8>> {
+fn read_pipe(mut pipe: impl Read + AsFd, longest: usize) -> Option<Vec<u8>> {
     let end = Instant::now() + PATIENCE;
     let mut text = Vec::new();
     let mut part = [0; 16 * 1024];
@@ -359,7 +364,7 @@ fn read_pipe(mut pipe: impl Read + AsFd) -> Option<Vec<u8>> {
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => return None,
         }
-        if text.len() > LONGEST {
+        if text.len() > longest {
             return None;
         }
     }
@@ -373,6 +378,12 @@ fn text_kind(offered: &[String]) -> Option<&str> {
         return None;
     }
     TEXT.into_iter().find_map(find).map(String::as_str)
+}
+
+fn html_kind(offered: &[String]) -> Option<&str> {
+    text_kind(offered)?;
+    let html = offered.iter().find(|o| o.eq_ignore_ascii_case(HTML));
+    html.map(String::as_str)
 }
 
 #[cfg(test)]
@@ -393,6 +404,13 @@ mod tests {
         assert_eq!(kind(&["UTF8_STRING", loud]), is(loud));
         assert_eq!(kind(&["image/png"]), None);
         assert_eq!(kind(&["text/plain", SECRET]), None);
+        let html = |offered: &[&str]| {
+            let offered: Vec<String> = offered.iter().map(|o| o.to_string()).collect();
+            html_kind(&offered).map(str::to_string)
+        };
+        assert_eq!(html(&["text/plain", HTML]), is(HTML));
+        assert_eq!(html(&["text/plain"]), None);
+        assert_eq!(html(&["text/plain", HTML, SECRET]), None);
     }
 
     #[test]
@@ -427,6 +445,9 @@ mod tests {
         }
         fn read(&mut self) -> Option<String> {
             self.texts.pop().map(str::to_string)
+        }
+        fn read_html(&mut self) -> Option<String> {
+            None
         }
         fn copy_png(&mut self, _: Arc<[u8]>) -> Result<()> {
             Err(anyhow!("no"))
@@ -501,13 +522,13 @@ mod tests {
         let (read, mut write) = std::io::pipe().unwrap();
         write.write_all(b"one\ntwo").unwrap();
         drop(write);
-        assert_eq!(read_pipe(read).as_deref(), Some(&b"one\ntwo"[..]));
+        assert_eq!(read_pipe(read, LONGEST).as_deref(), Some(&b"one\ntwo"[..]));
 
         let (read, mut write) = std::io::pipe().unwrap();
         let writer = std::thread::spawn(move || {
             let _ = write.write_all(&vec![b'a'; LONGEST + 1]);
         });
-        assert_eq!(read_pipe(read), None, "too long");
+        assert_eq!(read_pipe(read, LONGEST), None, "too long");
         writer.join().unwrap();
     }
 }

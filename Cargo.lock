@@ -1248,6 +1248,7 @@ dependencies = [
  "gpui-component",
  "gpui-kit-assets",
  "gpui_platform",
+ "html5ever",
  "httpdate",
  "ico",
  "image",
