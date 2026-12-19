@@ -96,7 +96,10 @@ pub mod icons {
     pub const MOVE_DOWN: IconName = IconName::ChevronDown;
     pub const INTEL: IconName = IconName::Radio;
     pub const REPORTS: IconName = IconName::MessageSquareText;
-    pub const FEED: IconName = IconName::SatelliteDish;
+    /// Somebody was killed.
+    pub const KILL: IconName = IconName::Skull;
+    /// Show it in a window of its own.
+    pub const WINDOW: IconName = IconName::AppWindow;
     /// A window's options.
     pub const SETTINGS: IconName = IconName::SlidersHorizontal;
     /// Dopamisk's own settings.
@@ -137,7 +140,7 @@ pub mod icons {
         gpui_component::Icon::empty().path(super::assets::CARET_DOWN)
     }
 
-    /// What was reported lately: waves from a dot, as on EVE's button for
+    /// What happened lately: waves from a dot, as on EVE's button for
     /// its notifications.
     pub fn history() -> gpui_component::Icon {
         gpui_component::Icon::empty().path(super::assets::HISTORY)
@@ -183,7 +186,8 @@ pub mod assets {
             GripVertical,
             Radio,
             MessageSquareText,
-            SatelliteDish,
+            Skull,
+            AppWindow,
             SlidersHorizontal,
             Settings,
             Orbit,

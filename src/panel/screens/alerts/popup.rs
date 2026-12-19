@@ -47,6 +47,7 @@ use crate::panel::screens::intel_card::{
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::Tokens;
+use crate::panel_bridge::UiRequest;
 
 /// Cards at once; the oldest goes when another comes.
 const CARDS: usize = 4;
@@ -802,7 +803,7 @@ impl PopupView {
             .child(known)
             .vertical_scrollbar(scroll);
         let shared = &self.popups.read(cx).shared;
-        let actions = details::actions(note, card.id, shared, cx);
+        let actions = details::actions(note, UiRequest::EditAlert(card.id), shared, cx);
         let actions = actions.map(|a| {
             let inset = if card.intel.is_some() {
                 inset

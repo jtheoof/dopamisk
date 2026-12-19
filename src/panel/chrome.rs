@@ -14,12 +14,13 @@ use gpui::{
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
-use gpui_kit_assets::IconName;
 
 use super::app::Panel;
 use super::kit::frame::KeyPress;
 use super::kit::{frame, icons, Button, Cut, Note, Tone};
 use super::theme::{color, font, size, text, tokens};
+use super::tokens::Tokens;
+use crate::feed::News;
 use crate::version_check::UpdateStatus;
 
 const REPO: &str = "https://github.com/jtheoof/dopamisk";
@@ -63,6 +64,7 @@ impl Chrome {
             }),
             cx.observe(&panel, |_, _, cx| cx.notify()),
             cx.observe(&shared.status, |_, _, cx| cx.notify()),
+            cx.observe(&shared.happened, |_, _, cx| cx.notify()),
             // Keep the window's size for next time.
             cx.observe_window_bounds(window, move |_, window, cx| {
                 let Some((w, h)) = floating_size(window) else {
@@ -90,58 +92,58 @@ impl Render for Chrome {
         let t = tokens(window, cx);
         let panel = self.panel.read(cx);
         let active = panel.active;
-        let items: Vec<(&'static str, IconName)> = panel
+        let items: Vec<(&'static str, Icon)> = panel
             .screens
             .iter()
             .map(|s| (s.title(), s.icon()))
             .collect();
         let fills = panel.screens[active].fills();
         let update = panel.shared.status.read(cx).update.clone();
-        let features: Vec<(&'static str, IconName, bool)> = panel
+        let features: Vec<_> = panel
             .features
             .iter()
-            .map(|f| (f.screen.title(), f.screen.icon(), f.is_open()))
+            .map(|f| (&f.screen, f.is_open()))
+            .map(|(s, open)| (s.title(), s.icon(), s.news(cx), open))
             .collect();
 
-        let nav = div()
-            .id("sidebar")
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap(size::S4)
-            .w(size::SIDEBAR)
-            .h_full()
-            .p(size::NAV_INSET)
-            .bg(color(t.surface_raised))
-            .border_r_1()
-            .border_color(color(t.divider))
-            .children(items.into_iter().enumerate().map(|(i, (title, icon))| {
-                let mark = if i == active {
-                    Mark::Selected
-                } else {
-                    Mark::None
-                };
-                let select = |p: &mut Panel, i, cx: &mut Context<Panel>| p.select(i, cx);
-                nav_item(
-                    ("nav", i),
-                    title,
-                    icon,
-                    mark,
-                    &self.panel,
-                    select,
-                    window,
-                    cx,
-                )
-            }))
-            .when(!features.is_empty(), |nav| {
-                nav.child(div().flex_none().h(size::LINE).bg(color(t.divider)))
-            })
-            .children(
-                features
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, (title, icon, open))| {
+        let nav =
+            div()
+                .id("sidebar")
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap(size::S4)
+                .w(size::SIDEBAR)
+                .h_full()
+                .p(size::NAV_INSET)
+                .bg(color(t.surface_raised))
+                .border_r_1()
+                .border_color(color(t.divider))
+                .children(items.into_iter().enumerate().map(|(i, (title, icon))| {
+                    let mark = if i == active {
+                        Mark::Selected
+                    } else {
+                        Mark::None
+                    };
+                    let select = |p: &mut Panel, i, cx: &mut Context<Panel>| p.select(i, cx);
+                    nav_item(
+                        ("nav", i),
+                        title,
+                        icon,
+                        News::default(),
+                        mark,
+                        &self.panel,
+                        select,
+                        window,
+                        cx,
+                    )
+                }))
+                .when(!features.is_empty(), |nav| {
+                    nav.child(div().flex_none().h(size::LINE).bg(color(t.divider)))
+                })
+                .children(features.into_iter().enumerate().map(
+                    |(i, (title, icon, news, open))| {
                         let mark = if open { Mark::Open } else { Mark::None };
                         let open =
                             |p: &mut Panel, i, cx: &mut Context<Panel>| p.open_feature(i, cx);
@@ -149,14 +151,15 @@ impl Render for Chrome {
                             ("feature", i),
                             title,
                             icon,
+                            news,
                             mark,
                             &self.panel,
                             open,
                             window,
                             cx,
                         )
-                    }),
-            );
+                    },
+                ));
 
         let view = self.views[active].clone();
         let body = div().id("screen").flex_1().h_full().min_w_0();
@@ -273,7 +276,7 @@ pub fn resize_handles(window: &Window) -> Vec<gpui::AnyElement> {
 pub enum TitleIcon {
     /// Dopamisk's own.
     Logo,
-    Glyph(IconName),
+    Glyph(Box<Icon>),
 }
 
 /// The title bar: an icon and the window's title at title size. Dragging it
@@ -305,7 +308,7 @@ pub fn title_bar(
         })
         .child(match icon {
             TitleIcon::Logo => img(ICON.clone()).size(size::LOGO).into_any_element(),
-            TitleIcon::Glyph(icon) => Icon::new(icon).size(size::LOGO).into_any_element(),
+            TitleIcon::Glyph(icon) => icon.size(size::LOGO).into_any_element(),
         })
         .child(
             div()
@@ -317,7 +320,7 @@ pub fn title_bar(
         .child(title_button(
             "minimize",
             "Minimize",
-            icons::MINIMIZE,
+            Icon::new(icons::MINIMIZE),
             window,
             cx,
             |window, _| window.minimize_window(),
@@ -325,7 +328,7 @@ pub fn title_bar(
         .child(title_button(
             "close",
             "Close",
-            icons::CLOSE,
+            Icon::new(icons::CLOSE),
             window,
             cx,
             close,
@@ -335,7 +338,7 @@ pub fn title_bar(
 fn title_button(
     id: &'static str,
     label: &'static str,
-    icon: IconName,
+    icon: Icon,
     window: &mut Window,
     cx: &mut App,
     action: impl Fn(&mut Window, &mut App) + 'static,
@@ -428,6 +431,56 @@ fn resize_edges(tiling: Tiling) -> Vec<gpui::AnyElement> {
     .collect()
 }
 
+/// An icon of the sidebar or the dock, with what's new in its window: how
+/// much the player asked for, or a dot for other news. Both are over its
+/// corner, and move nothing as they come and go.
+pub fn with_news(icon: Icon, news: News, t: &Tokens) -> Div {
+    let icon = div()
+        .relative()
+        .flex_none()
+        .child(icon.size(size::NAV_ICON));
+    if let Some(count) = news_count(news, t) {
+        return icon.child(count.top(-size::S4).right(-size::S8));
+    }
+    let dot = || {
+        let dot = div().absolute().top_0().right_0().size(size::NEWS_DOT);
+        dot.rounded_full().bg(color(t.primary))
+    };
+    icon.when(news.others > 0, |d| d.child(dot()))
+}
+
+/// How much of what the player asked for is new, to put on a corner.
+pub fn news_count(news: News, t: &Tokens) -> Option<Div> {
+    let said = match news.asked {
+        0 => return None,
+        n @ 1..=99 => n.to_string(),
+        _ => "99+".to_string(),
+    };
+    let count = div()
+        .absolute()
+        .px(size::S4)
+        .h(size::CHECKBOX)
+        .flex()
+        .items_center()
+        .whitespace_nowrap()
+        .bg(color(t.primary))
+        .text_size(text::DETAIL)
+        // Dark on the accent, in every theme.
+        .text_color(color(t.map_background))
+        .child(said);
+    Some(count)
+}
+
+/// What a tooltip and a screen reader say of it: "Feed, 3 from your
+/// alerts".
+pub fn say_news(title: &str, news: News) -> SharedString {
+    match (news.asked, news.others) {
+        (0, 0) => title.to_string().into(),
+        (0, _) => format!("{title}, other news").into(),
+        (n, _) => format!("{title}, {n} from your alerts").into(),
+    }
+}
+
 /// How a sidebar item stands out.
 #[derive(Clone, Copy, PartialEq)]
 enum Mark {
@@ -448,7 +501,8 @@ enum Mark {
 fn nav_item(
     id: (&'static str, usize),
     title: &'static str,
-    icon: IconName,
+    icon: Icon,
+    news: News,
     mark: Mark,
     panel: &Entity<Panel>,
     press: fn(&mut Panel, usize, &mut Context<Panel>),
@@ -466,7 +520,7 @@ fn nav_item(
     gpui_base::Button::new(id)
         .track_focus(&focus)
         .selected(selected)
-        .accessibility_label(title)
+        .accessibility_label(say_news(title, news))
         .relative()
         .flex()
         .flex_none()
@@ -498,7 +552,7 @@ fn nav_item(
         .when(ring, |b| {
             b.child(frame::focus_ring(Cut::None, color(t.border_primary)))
         })
-        .child(Icon::new(icon).size(size::NAV_ICON))
+        .child(with_news(icon, news, &t))
         .child(title)
         // On press, not release: the screen shows sooner, and there's
         // nothing to take back. The click, on release, is for a screen

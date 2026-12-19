@@ -1,4 +1,4 @@
-//! How near intel is to count: the range chosen in the Intel Feed. The
+//! How near intel is to count: the range chosen in the Feed. The
 //! map's history and its popups can follow it too, so this decides for all
 //! of them.
 

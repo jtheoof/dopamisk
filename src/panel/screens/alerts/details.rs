@@ -1,4 +1,5 @@
-//! What a notification's card shows once it's clicked: all that was said,
+//! What a notification's card shows once it's clicked, and an entry of the
+//! Feed: all that was said,
 //! what's known of it, and what can be done about it.
 //!
 //! What was said is a stranger's: it's drawn as plain text, never as links.
@@ -50,8 +51,13 @@ pub fn details(note: &Notification, has_rows: bool, window: &Window, cx: &App) -
         .child(column(size::S2).children(rows))
 }
 
-/// What can be done about it, if anything. `card`: the ID of its card.
-pub fn actions(note: &Notification, card: usize, shared: &Shared, cx: &App) -> Option<ButtonRow> {
+/// What can be done about it, if anything. `edit`: what leads to its alert.
+pub fn actions(
+    note: &Notification,
+    edit: UiRequest,
+    shared: &Shared,
+    cx: &App,
+) -> Option<ButtonRow> {
     let mut buttons = Vec::new();
     let on_map = |id: &u32| {
         let systems = &eve_data::universe().systems;
@@ -71,7 +77,7 @@ pub fn actions(note: &Notification, card: usize, shared: &Shared, cx: &App) -> O
     }
     if shared.config(cx).alerts.rule_for(&note.because).is_some() {
         let edit = Button::new("edit", "Edit Alert").on_click(move |_, _, _| {
-            panel_bridge::request(UiRequest::EditAlert(card));
+            panel_bridge::request(edit);
         });
         buttons.push(edit);
     }

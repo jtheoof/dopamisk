@@ -129,6 +129,13 @@ impl<T: Row> Rows<T> {
         })
     }
 
+    /// Bring the row with this key in sight.
+    pub fn reveal(&self, key: usize) {
+        if let Some(i) = self.rows.iter().position(|row| T::key(row) == key) {
+            self.list.scroll_to_reveal_item(i);
+        }
+    }
+
     pub fn to_top(&self) {
         self.list.scroll_to(ListOffset::default());
     }
@@ -439,7 +446,7 @@ pub fn instead(note: impl Into<SharedString>, button: Option<Button>) -> AnyElem
         .into_any_element()
 }
 
-/// Why there's nothing in the Intel Feed's range.
+/// Why there's nothing near enough.
 pub fn nothing_near(near: Near, shared: &Shared, cx: &App) -> &'static str {
     if near == Near::Map {
         "Nothing in the regions open on the map."

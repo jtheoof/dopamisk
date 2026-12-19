@@ -23,6 +23,8 @@ pub enum UiRequest {
     OpenFeature(&'static str),
     /// Edit the alert that a notification is from, by its card's ID.
     EditAlert(usize),
+    /// Edit the alert that an entry of the Feed is from, by its ID.
+    EditAlertOf(u64),
     /// Start an alert for intel in a system, by its EVE ID.
     NewAlertFor(u32),
     /// Flip preview-window visibility.

@@ -202,7 +202,7 @@ impl Frame {
 impl Render for Frame {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let screen = &self.panel.read(cx).features[self.index].screen;
-        let (title, icon) = (screen.title(), TitleIcon::Glyph(screen.icon()));
+        let (title, icon) = (screen.title(), TitleIcon::Glyph(Box::new(screen.icon())));
         let (panel, index) = (self.panel.downgrade(), self.index);
         let close = move |window: &mut Window, cx: &mut gpui::App| {
             let closed = panel.update(cx, |p, cx| p.close_feature(index, window, cx));

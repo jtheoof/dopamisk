@@ -1,4 +1,4 @@
-//! What the Intel Feed says: a row per system with something known of it,
+//! What the Feed's first tab says: a row per system with something known of it,
 //! short enough for a line or two however many were on a kill.
 
 use std::cmp::Reverse;

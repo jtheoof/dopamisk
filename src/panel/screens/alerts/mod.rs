@@ -6,7 +6,7 @@
 //! `view` lists the rules, `editor` is the form for one, step by step if
 //! it's new, and `draft` what the form holds, without widgets.
 
-mod details;
+pub mod details;
 mod draft;
 mod editor;
 mod popup;
@@ -168,7 +168,15 @@ impl Screen for Alerts {
 
     fn request(&mut self, request: &UiRequest, cx: &mut Context<Self>) {
         match request {
-            UiRequest::EditAlert(id) => self.edit_for(*id, cx),
+            UiRequest::EditAlert(id) => {
+                let note = self.popups.read(cx).note(*id);
+                self.edit_for(note.map(|n| n.because.clone()), cx);
+            }
+            UiRequest::EditAlertOf(id) => {
+                let entries = self.shared.happened.read(cx).entries().clone();
+                let entry = entries.iter().find(|e| e.id == *id);
+                self.edit_for(entry.map(|e| e.alerts.clone()), cx);
+            }
             UiRequest::NewThreatAlert(watch) => {
                 let draft = Draft::filled(0, draft::threat(*watch), Step::Details);
                 self.lead_to(draft, cx);
@@ -192,9 +200,10 @@ impl Screen for Alerts {
     }
 
     fn opens_for(request: &UiRequest) -> bool {
+        use UiRequest::*;
         matches!(
             request,
-            UiRequest::EditAlert(_) | UiRequest::NewAlertFor(_) | UiRequest::NewThreatAlert(_)
+            EditAlert(_) | EditAlertOf(_) | NewAlertFor(_) | NewThreatAlert(_)
         )
     }
 
@@ -608,11 +617,10 @@ impl Alerts {
         }
     }
 
-    /// Open the form for the rule that the card `id` is from.
-    fn edit_for(&mut self, id: usize, cx: &mut Context<Self>) {
+    /// Open the form for the rule with one of these reasons.
+    fn edit_for(&mut self, because: Option<Vec<String>>, cx: &mut Context<Self>) {
         let alerts = &self.shared.config(cx).alerts;
-        let note = self.popups.read(cx).note(id);
-        let Some(rule) = note.and_then(|n| alerts.rule_for(&n.because)) else {
+        let Some(rule) = because.and_then(|because| alerts.rule_for(&because)) else {
             return;
         };
         self.lead_to(Draft::change(0, rule.clone()), cx);
