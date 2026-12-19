@@ -81,7 +81,7 @@ const GRID: Words = Words {
 
 const TABS_HELP: &str = "The overview's tabs, as the client under the box drew them when the \
                          region was applied. They stay as they are until it is applied again \
-                         (Change Region…), e.g. after adding or moving tabs in the game. \
+                         (Change Region), e.g. after adding or moving tabs in the game. \
                          Tick Alert on the tabs to watch; with none ticked, the first tab \
                          alerts. The box next to each is the name its notifications use \
                          (\"3 entries on Friendly\"): Dopamisk can't read the label, so \
@@ -266,8 +266,8 @@ pub fn region_buttons(
         return ButtonRow::new().trailing(Note::new(why, tone));
     }
     let set = match model::settings(shared.config(cx), watch).has_region() {
-        true => "Change Region…",
-        false => "Set Region…",
+        true => "Change Region",
+        false => "Set Region",
     };
     let regions = shared.regions.clone();
     let set = Button::new((w.id, 4usize), set)
@@ -369,7 +369,7 @@ impl ThreatsView {
         let blocked = local_scan::blocked().is_some();
         let told = model::told(self.shared.config(cx), watch, blocked);
         let act = match told.is_none {
-            true => Button::new((w.id, 0usize), "New Alert…").on_click(move |_, _, _| {
+            true => Button::new((w.id, 0usize), "New Alert").on_click(move |_, _, _| {
                 panel_bridge::request(UiRequest::NewThreatAlert(watch));
             }),
             false => Button::new((w.id, 0usize), "Open Alerts")
@@ -504,7 +504,7 @@ impl ThreatsView {
         if config.has_region() && !model::tabs_set_up(config) {
             out.push(
                 Note::new(
-                    "The tabs aren't set up: Change Region…, with the overview's tabs in the \
+                    "The tabs aren't set up: press Change Region, with the overview's tabs in the \
                      box and one of them selected, then Apply.",
                     Tone::Negative,
                 )
