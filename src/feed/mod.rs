@@ -657,11 +657,7 @@ mod tests {
             system: HERE,
             lost: types().ship("Loki").unwrap().id,
             victim: None,
-            attackers: vec![Pilot {
-                id: 1,
-                name: "Pilot 1".into(),
-                side: None,
-            }],
+            attackers: vec![Pilot::made_up(1, "Pilot 1")],
             ships: vec![(types().ship("Sabre").unwrap().id, 1)],
         }
     }

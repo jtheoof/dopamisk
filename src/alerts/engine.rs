@@ -281,7 +281,7 @@ impl Engine {
         // Not by us.
         let ours = |p: &crate::intel::kills::Pilot| {
             self.mine.names.contains(&p.name)
-                || p.side.is_some_and(|s| self.mine.sides.contains(&s))
+                || p.side().is_some_and(|s| self.mine.sides.contains(&s))
         };
         if kill.attackers.iter().any(ours) {
             return None;
@@ -1287,9 +1287,8 @@ mod tests {
 
     fn kill(id: u64, time: i64, attackers: &[(&str, u64)]) -> Kill {
         let pilot = |&(name, side): &(&str, u64)| kills::Pilot {
-            id: 0,
-            name: name.into(),
-            side: Some(side),
+            alliance: Some(side),
+            ..kills::Pilot::made_up(0, name)
         };
         Kill {
             id,

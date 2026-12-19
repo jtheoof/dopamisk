@@ -4,7 +4,7 @@
 
 use super::chat_log::parse_time;
 use super::positions::now;
-use crate::eve_api::Api;
+use crate::eve_api::{Affiliation, Api};
 use crate::eve_data;
 use serde::{de::DeserializeOwned, Deserialize};
 use std::collections::{BTreeMap, HashMap};
@@ -49,8 +49,39 @@ pub struct Kill {
 pub struct Pilot {
     pub id: u64,
     pub name: String,
+    pub corporation: Option<u64>,
+    pub alliance: Option<u64>,
+    /// What they flew, if it's a ship: for the victim, it's what was lost.
+    pub ship: Option<u32>,
+}
+
+impl Pilot {
     /// Their alliance, or their corporation out of one.
-    pub side: Option<u64>,
+    pub fn side(&self) -> Option<u64> {
+        self.alliance.or(self.corporation)
+    }
+
+    #[allow(dead_code)] // Until something asks.
+    pub fn who(&self) -> Option<Affiliation> {
+        Some(Affiliation {
+            pilot: self.id,
+            corporation: self.corporation?,
+            alliance: self.alliance,
+            faction: None,
+        })
+    }
+
+    /// Nobody in particular, for tests.
+    #[cfg(test)]
+    pub fn made_up(id: u64, name: &str) -> Pilot {
+        Pilot {
+            id,
+            name: name.into(),
+            corporation: None,
+            alliance: None,
+            ship: None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -86,13 +117,17 @@ impl Posted {
 
     /// None for a system there's no telling about.
     fn read(self, systems: &HashMap<u32, usize>, names: &HashMap<u64, String>) -> Option<Kill> {
+        let types = eve_data::types();
         let pilot = |p: &Party| {
             let id = p.character_id?;
-            let name = names.get(&id)?.clone();
-            let side = p.alliance_id.or(p.corporation_id);
-            Some(Pilot { id, name, side })
+            Some(Pilot {
+                id,
+                name: names.get(&id)?.clone(),
+                corporation: p.corporation_id,
+                alliance: p.alliance_id,
+                ship: p.ship_type_id.filter(|&s| types.is_ship(s)),
+            })
         };
-        let types = eve_data::types();
         let mut ships: BTreeMap<u32, u32> = BTreeMap::new();
         for attacker in &self.esi.attackers {
             let ship = (attacker.ship_type_id).filter(|_| attacker.character_id.is_some());
@@ -290,9 +325,12 @@ mod tests {
         );
         let attackers: Vec<&str> = kill.attackers.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(attackers, ["Bob", "Cyd"]);
-        let sides: Vec<_> = kill.attackers.iter().map(|p| p.side).collect();
+        let sides: Vec<_> = kill.attackers.iter().map(Pilot::side).collect();
         assert_eq!(sides, [Some(9), Some(8)]);
         assert_eq!(kill.ships, [(587, 2)]);
+        assert_eq!(kill.attackers[0].ship, Some(587));
+        let who = kill.attackers[0].who().unwrap();
+        assert_eq!((who.corporation, who.alliance), (8, Some(9)));
     }
 
     /// `DOPAMISK_TEST_PAST=300 cargo test real_kills -- --ignored --nocapture`

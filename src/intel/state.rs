@@ -621,11 +621,7 @@ mod tests {
 
     #[test]
     fn kills_are_intel() {
-        let pilot = |id, name: &str| super::super::kills::Pilot {
-            id,
-            name: name.into(),
-            side: None,
-        };
+        let pilot = super::super::kills::Pilot::made_up;
         let at = |system| universe().find(system).unwrap();
         let (sabre, loki) = (
             types().ship("Sabre").unwrap().id,
