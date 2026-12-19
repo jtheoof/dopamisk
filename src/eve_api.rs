@@ -25,6 +25,20 @@ const ESI_DATE: &str = "2026-12-01";
 const IMAGES: &str = "https://images.evetech.net";
 const ZKILLBOARD: &str = "https://zkillboard.com/api";
 const TIMEOUT: Duration = Duration::from_secs(10);
+/// `url` for the log: the IDs in it may say what the player has, and where.
+fn without_ids(url: &reqwest::Url) -> String {
+    let path = url.path().split('/').map(|part| {
+        let is_id = !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        if is_id {
+            "…"
+        } else {
+            part
+        }
+    });
+    let path: Vec<&str> = path.collect();
+    format!("{}{}", url.host_str().unwrap_or_default(), path.join("/"))
+}
+
 /// Names per request: ESI takes 500, but about 40 ms for each, and more
 /// than 10 s is too long.
 const NAMES: usize = 25;
@@ -737,7 +751,7 @@ impl Api {
         let answer = self.answer(request)?;
         let status = answer.status();
         if !status.is_success() {
-            eprintln!("{} answered {status}", answer.url());
+            eprintln!("{} answered {status}", without_ids(answer.url()));
             return None;
         }
         Some(answer)
@@ -899,6 +913,19 @@ fn write_answers(path: &Path, answers: &HashMap<String, Answer>) -> std::io::Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_ids_in_the_log() {
+        let said = |url: &str| without_ids(&url.parse().unwrap());
+        assert_eq!(
+            said("https://esi.evetech.net/universe/planets/40000002?a=1"),
+            "esi.evetech.net/universe/planets/…"
+        );
+        assert_eq!(
+            said("https://esi.evetech.net/universe/ids/"),
+            "esi.evetech.net/universe/ids/"
+        );
+    }
 
     #[test]
     fn pilot_names() {
