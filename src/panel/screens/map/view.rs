@@ -2,8 +2,8 @@
 //! by, the chart, and over it the popups, the legend and the system
 //! picked.
 //!
-//! Drag or the arrows move the map, the wheel or + and - zoom, 0 shows
-//! all of it, F follows the main, Escape closes the popups, then lets go
+//! Drag or the arrows move the map, the wheel or + and - zoom, Space or 0
+//! shows all of it, Enter where the main is, F follows them, Escape closes the popups, then lets go
 //! of the system picked, Ctrl+F searches.
 
 use std::cell::{Cell, RefCell};
@@ -59,7 +59,7 @@ const ZOOM: f32 = 1.25;
 /// How far the wheel turns, in pixels, for the map to be e times bigger.
 const WHEEL: f32 = 250.0;
 const KEYS: &str = "Drag or the arrow keys move the map, the wheel or + and - zoom, \
-    0 shows all of it. F follows your main, Ctrl+F searches, Esc closes the popups, then a \
+    Space or 0 shows all of it. Enter shows where your main is, F follows them, Ctrl+F searches, Esc closes the popups, then a \
     system's details, then the history. \
     Click a system for its details, or a region's name to open it.";
 /// The most the search lists.
@@ -110,6 +110,15 @@ struct Card {
 /// A colour of the legend.
 fn swatch(ink: gpui::Hsla) -> Div {
     div().flex_none().size(size::SWATCH).rounded_full().bg(ink)
+}
+
+/// How far from the middle the middle of what's left is, beside something
+/// so wide.
+fn to_the_left(wide: f32, at_left: bool) -> f32 {
+    match at_left {
+        true => -wide / 2.0,
+        false => wide / 2.0,
+    }
 }
 
 fn choices<V>(
@@ -260,6 +269,8 @@ pub struct MapView {
     card_focus: FocusHandle,
     /// Where the legend was drawn, from the map's corner.
     legend_at: Rc<Cell<Option<Area>>>,
+    /// And the buttons at the bottom right.
+    buttons_at: Rc<Cell<Option<Area>>>,
     drag: Option<Drag>,
     _subs: Vec<gpui::Subscription>,
 }
@@ -351,6 +362,7 @@ impl MapView {
             list_focus: cx.focus_handle(),
             card_focus: cx.focus_handle(),
             legend_at: Rc::default(),
+            buttons_at: Rc::default(),
             drag: None,
             _subs: vec![
                 pick_mode,
@@ -457,7 +469,8 @@ impl MapView {
         self.look(
             |camera, chart, (w, h)| {
                 let at = at.unwrap_or((w / 2.0, h / 2.0));
-                let fitted = Camera::fit(chart, w, h).scale;
+                // Smaller beside the list.
+                let fitted = Camera::fit(chart, w, h).scale.min(camera.scale);
                 Some(camera.zoom_at(factor, at, (w, h), fitted, chart))
             },
             cx,
@@ -492,7 +505,7 @@ impl MapView {
         }
     }
 
-    fn key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = ev.keystroke.key.as_str();
         let modifiers = &ev.keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform {
@@ -506,7 +519,10 @@ impl MapView {
             "down" => pan(0.0, -STEP),
             "+" | "=" => self.zoom(ZOOM, None, cx),
             "-" => self.zoom(1.0 / ZOOM, None, cx),
-            "0" => self.look(|_, _, _| None, cx),
+            "0" => self.fit(cx),
+            // A button or a row over the map takes these for itself.
+            "enter" if self.focus.is_focused(window) => self.focus_main(cx),
+            "space" if self.focus.is_focused(window) => self.fit(cx),
             "f" => {
                 let follow = !self.state.read(cx).follow;
                 self.state.update(cx, |map, cx| map.set_follow(follow, cx));
@@ -514,6 +530,31 @@ impl MapView {
             _ => return,
         }
         cx.stop_propagation();
+    }
+
+    /// Show all of the chart, beside the details and the list.
+    fn fit(&mut self, cx: &mut Context<Self>) {
+        let beside = self.beside(cx);
+        let fit = |_, chart: &Chart, (w, h): (f32, f32)| {
+            let (wide, at_left) = beside?;
+            let fit = Camera::fit(chart, w - wide, h);
+            Some(fit.aside((to_the_left(wide, at_left), 0.0)))
+        };
+        self.look(fit, cx);
+    }
+
+    /// Show where the main is, in the middle of what nothing covers.
+    fn focus_main(&mut self, cx: &mut Context<Self>) {
+        let beside = self.beside(cx);
+        let left = beside.map_or(0.0, |(wide, at_left)| to_the_left(wide, at_left));
+        let (w, h) = self.state.read(cx).lens.borrow().size;
+        // Above the legend if it's there.
+        let legend = self.legend_at.get().filter(|((_, top), (right, _))| {
+            let room = f32::from(size::S24);
+            w / 2.0 - left < right + room && h / 2.0 > top - room
+        });
+        let up = legend.map_or(0.0, |((_, top), _)| (h - top) / 2.0);
+        (self.state).update(cx, |map, cx| map.focus_main((left, up), cx));
     }
 
     /// Close the details. The keyboard goes back to the map if it was on
@@ -1019,11 +1060,13 @@ impl MapView {
             div().text_color(ink).child(format!("+{left} more"))
         });
         let (beside, at_right) = self.beside(cx).unwrap_or_default();
-        let room = map.lens.borrow().size.0 - beside - f32::from(size::S8 * 2.);
+        let buttons = size::MAP_BUTTONS + size::S8;
+        let room = map.lens.borrow().size.0 - beside - f32::from(size::S8 * 2. + buttons);
         let list = div()
             .absolute()
             .map(|d| match at_right {
-                true => d.right(size::S8),
+                // The buttons are in the corner.
+                true => d.right(size::S8 + buttons),
                 false => d.left(size::S8),
             })
             .bottom(size::S8)
@@ -1043,6 +1086,53 @@ impl MapView {
             })
             .child(self.measured(&self.legend_at, cx));
         Some(list)
+    }
+
+    /// Where the main is, and all of the chart: at the bottom right, left
+    /// of the details or the list.
+    fn buttons(&self, t: &Tokens, cx: &mut Context<Self>) -> Div {
+        let lost = self.state.read(cx).lost(cx);
+        let label = "Focus Current Location";
+        let said = match &lost {
+            Some(why) => format!("{label}: {why}"),
+            None => format!("{label} (Enter)"),
+        };
+        let press = |f: fn(&mut Self, &mut Context<Self>)| {
+            cx.listener(move |view: &mut Self, ev: &gpui::ClickEvent, window, cx| {
+                // The map's keys go on working after a click.
+                if !matches!(ev, gpui::ClickEvent::Keyboard(_)) {
+                    window.focus(&view.focus, cx);
+                }
+                f(view, cx)
+            })
+        };
+        let focus = Button::icon_only("focus", icons::focus(), label)
+            .bare()
+            .disabled(lost.is_some())
+            .tip(said)
+            .on_click(press(Self::focus_main));
+        let fit = Button::icon_only("fit", icons::fit(), "Fit to Window")
+            .bare()
+            .tip("Fit to Window (Space or 0)")
+            .on_click(press(Self::fit));
+        let right = match self.beside(cx) {
+            Some((wide, false)) => px(wide),
+            _ => size::S8,
+        };
+        div()
+            .absolute()
+            .right(right)
+            .bottom(size::S8)
+            .w(size::MAP_BUTTONS)
+            .flex()
+            .gap(size::S8)
+            .occlude()
+            .on_scroll(cx.listener(Self::wheel))
+            // What's behind would make them hard to tell.
+            .bg(color(t.map_background).opacity(0.8))
+            .child(focus)
+            .child(fit)
+            .child(self.measured(&self.buttons_at, cx))
     }
 
     /// All the intel of the system picked.
@@ -1626,6 +1716,7 @@ impl MapView {
                 taken.extend(others.map(|&(_, area)| area));
                 taken.extend(self.legend_at.get());
             }
+            taken.extend(self.buttons_at.get());
             if let (false, false, Some((x, y))) =
                 (is_pointed, before.contains_key(&system), self.pointer)
             {
@@ -1641,7 +1732,7 @@ impl MapView {
             if is_pointed && !done {
                 // What's asked for goes over what isn't.
                 let mut alone = Vec::new();
-                let beside: Vec<Area> = card.into_iter().collect();
+                let beside: Vec<Area> = card.into_iter().chain(self.buttons_at.get()).collect();
                 if add(system, &room(&beside), &mut alone) || add(system, &room(&[]), &mut alone) {
                     let over = alone[0].area;
                     open.retain(|p| !crate::map::popup::overlaps(p.area, over));
@@ -1748,7 +1839,9 @@ impl MapView {
             intel: map.intel.clone(),
             now: now(),
             popups: self.popups.iter().map(|p| (p.system, p.area)).collect(),
-            beside: self.covered(map.lens.borrow().size, cx),
+            beside: (self.covered(map.lens.borrow().size, cx).into_iter())
+                .chain(self.buttons_at.get())
+                .collect(),
             origin: map.lens.borrow().origin,
             ships_around: map.settings.ships_around,
             positions: map.shared.intel.read(cx).positions.clone(),
@@ -1806,6 +1899,7 @@ impl MapView {
         let details = self.details.as_ref().map(|(_, details)| details.clone());
         let list = self.history(&t, window, cx);
         let legend = self.legend(&t, cx);
+        let buttons = self.buttons(&t, cx);
         let popups = self.popups(&t, window, cx);
         let card = self.card(details.as_deref(), &t, window, cx);
         let at_left = self.card.is_some_and(|card| card.at_left);
@@ -1841,6 +1935,7 @@ impl MapView {
                 d.child(frame::edge_ring(color(t.border_primary)))
             })
             .children(legend)
+            .child(buttons)
             .children(popups)
             .children(beside)
             .when(lost, |d| {
