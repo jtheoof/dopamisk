@@ -32,17 +32,20 @@ impl Scanner {
         // that tells.
         let mut columns = self.columns(cx);
         columns.retain(|c| *c != Column::Standing);
-        let by_side = self.sort(cx).0 == Column::Standing;
+        // Sorted here: the rows shown may be in an order from before.
+        let order = match self.sort(cx) {
+            (Column::Standing, _) => (Column::Danger, true),
+            order => order,
+        };
         let Some(scan) = self.scan() else { return };
         let picture = Picture {
             title: title(scan),
             stacks: match &scan.content {
-                Content::Pilots { roster, .. } if by_side => {
+                Content::Pilots { roster, .. } => {
                     let mut roster = roster.clone();
-                    roster.sort((Column::Danger, true), pilots::now());
+                    roster.sort(order, pilots::now());
                     self::pilots(&roster, &columns)
                 }
-                Content::Pilots { roster, .. } => self::pilots(roster, &columns),
                 Content::DScan { sections, .. } => d_scan(sections),
             },
             colours: colours(&tokens(window, cx)),

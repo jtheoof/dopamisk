@@ -56,6 +56,8 @@ pub struct Scanner {
     left_out: LeftOut,
     /// The pointer is over the pilots: they stay in their places.
     held: bool,
+    /// Friends are to be left out once it isn't.
+    waits: bool,
     /// A picture is being made.
     copying: bool,
     status: Option<Status>,
@@ -139,6 +141,7 @@ impl Screen for Scanner {
             game,
             left_out: LeftOut::default(),
             held: false,
+            waits: false,
             copying: false,
             status: None,
             status_task: None,
@@ -390,8 +393,12 @@ impl Scanner {
     /// order again when it isn't about to pick one.
     fn hold(&mut self, over: bool, cx: &mut Context<Self>) {
         self.held = over;
-        if !over {
-            self.sort_again(cx);
+        if over {
+            return;
+        }
+        match std::mem::take(&mut self.waits) {
+            true => self.leave_out_again(cx),
+            false => self.sort_again(cx),
         }
     }
 
@@ -407,6 +414,10 @@ impl Scanner {
 
     /// Who's a friend may be another by now.
     fn tell_apart(&mut self, cx: &mut Context<Self>) {
+        // First of all: it has my contacts, and they go when I log out.
+        if self.left_out.friends.is_some() {
+            self.refresh_left_out(cx);
+        }
         if self.scans.is_empty() {
             return;
         }
@@ -423,9 +434,12 @@ impl Scanner {
         if !news {
             return;
         }
-        if self.settings(cx).leave_out_friends {
+        let leaves_out = self.settings(cx).leave_out_friends;
+        if self.held {
+            self.waits = leaves_out;
+        } else if leaves_out {
             self.leave_out_again(cx);
-        } else if !self.held {
+        } else {
             self.sort_again(cx);
         }
         cx.notify();
@@ -482,8 +496,13 @@ impl Scanner {
 
     fn sort(&self, cx: &App) -> (Column, bool) {
         let settings = self.settings(cx);
-        let column = Column::from_key(&settings.sort).unwrap_or(Column::Standing);
-        (column, settings.largest_first)
+        match Column::from_key(&settings.sort).unwrap_or(Column::Standing) {
+            // Nothing would say why they're in that order.
+            Column::Standing if !self.columns(cx).contains(&Column::Standing) => {
+                (Column::Danger, true)
+            }
+            column => (column, settings.largest_first),
+        }
     }
 
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {

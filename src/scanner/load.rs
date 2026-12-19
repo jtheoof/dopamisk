@@ -55,7 +55,7 @@ pub fn start(
             ask: Asker::new(&stopped),
             send: &send,
         }
-        .run(names, &left_out);
+        .run(names, left_out);
         Memory::shared().save();
     };
     if let Err(e) = std::thread::Builder::new().name("scan".into()).spawn(job) {
@@ -70,7 +70,7 @@ struct Loader<'a> {
 }
 
 impl Loader<'_> {
-    fn run(&self, mut names: Vec<String>, left_out: &LeftOut) {
+    fn run(&self, mut names: Vec<String>, left_out: LeftOut) {
         names.retain(|n| !left_out.has_name(n));
         let mut ids: Vec<u64> = Vec::new();
         let mut group_names: HashMap<u64, String> = HashMap::new();
@@ -85,6 +85,8 @@ impl Loader<'_> {
             }));
             (self.send)(Update::Who(who));
         }
+        // It may have my contacts, and the rest takes a while.
+        drop(left_out);
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 self.each(&ids, SHEETS, |id| {

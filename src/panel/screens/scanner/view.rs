@@ -678,7 +678,11 @@ fn cell(
     };
     let said = roster.row_cell(pilot, columns, i, now);
     match (columns[i], said) {
-        (Column::Standing, Cell::Text(words)) => {
+        (Column::Standing, said) if pilot.found().is_some() => {
+            let words = match said {
+                Cell::Text(words) => words,
+                _ => (state.shared.standings.read(cx).known().no_standing()).into(),
+            };
             let flag = flag(pilot.standing.map(|s| s.flag));
             TableCell::Element(flag.id(("standing", row)).tip(words).into_any_element())
         }
@@ -795,11 +799,11 @@ fn total_row(roster: &Roster, mut i: usize, t: Tokens) -> AnyElement {
             return row
                 .id(id)
                 .hover(|s| s.bg(color(t.hover)))
-                // There's none for a militia.
-                .when(title != "Militias", |d| {
+                // A militia has none, and its place, to line up.
+                .child({
                     let place = flag(total.standing.map(|s| s.flag));
                     let place = place.id(SharedString::from(format!("{text}-flag")));
-                    d.child(place.when_some(total.standing, |d, s| d.tip(sides::words(s))))
+                    place.when_some(total.standing, |d, s| d.tip(sides::words(s)))
                 })
                 .child(
                     div()
