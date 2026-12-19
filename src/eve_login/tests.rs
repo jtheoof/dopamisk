@@ -305,7 +305,7 @@ fn log_in(world: &World, code: &str) -> Result<Login, Problem> {
     assert_eq!(of("code_challenge_method"), "S256");
     assert_eq!(
         (of("client_id"), of("scope")),
-        (CLIENT.into(), Use::ALL.map(Use::scope).join(" "))
+        (CLIENT.into(), Use::all_scopes().join(" "))
     );
     let (state, challenge) = (of("state"), of("code_challenge"));
     let code = code.to_string();
@@ -461,10 +461,18 @@ fn a_login_without_a_scope_says_so_and_one_for_another_is_refused() {
     assert_eq!(world.asked("/characters/7/location"), 0);
 }
 
+#[test]
+fn a_use_needs_all_of_its_scopes() {
+    let mut login = Login::made_up(ANA, "Ana Prime", &Use::ALL);
+    assert!(Use::ALL.iter().all(|u| login.allows(*u)));
+    login.scopes.retain(|s| !s.contains("alliances"));
+    assert!(!login.allows(Use::Contacts) && login.allows(Use::Docked));
+}
+
 /// Ana, who allowed everything.
 fn world_of_all() -> World {
     let world = world();
-    lock(&world.eve).claims["scp"] = json!(Use::ALL.map(Use::scope));
+    lock(&world.eve).claims["scp"] = json!(Use::all_scopes());
     world
 }
 

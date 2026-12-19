@@ -1,10 +1,10 @@
 //! Logins with EVE, one per character, for what only they can see, such as
-//! where they are docked and what they have, and for setting a destination
-//! in their game.
+//! where they are docked, what they have and who their contacts are, and for
+//! setting a destination in their game.
 //!
 //! - [`Logins`]: all of it, shared by the whole process. A feature asks ESI
 //!   with [`Logins::get`] (or `list`, `post` and `act`), for a [`Use`], and gets an answer or a
-//!   [`Problem`] to show. A feature with another scope adds a `Use`: logins
+//!   [`Problem`] to show. A feature with other scopes adds a `Use`: logins
 //!   from before then show that they lack it, and go on working for the rest.
 //! - `sso`: EVE's login server, and the checks of the tokens it gives.
 //! - `callback`: the server on this computer that the browser comes back to.
@@ -46,8 +46,8 @@ const RETRY: Duration = Duration::from_secs(30);
 /// An access token is replaced so long before it ends.
 const EARLY: Duration = Duration::from_secs(60);
 
-/// What a login is for. Each needs the user to allow one thing (a scope) on
-/// EVE's page; only those here are asked for.
+/// What a login is for. Each needs the user to allow something (its scopes)
+/// on EVE's page; only those here are asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Use {
     /// Whether the character is docked, for the alerts.
@@ -59,18 +59,44 @@ pub enum Use {
     /// Setting a destination in the game: the only one that changes
     /// anything.
     Waypoints,
+    /// The contacts of the character, its corporation and its alliance, for
+    /// who's a friend.
+    Contacts,
 }
 
 impl Use {
-    pub const ALL: [Use; 4] = [Use::Docked, Use::Assets, Use::Structures, Use::Waypoints];
+    pub const ALL: [Use; 5] = [
+        Use::Docked,
+        Use::Assets,
+        Use::Structures,
+        Use::Waypoints,
+        Use::Contacts,
+    ];
 
-    fn scope(self) -> &'static str {
+    fn scopes(self) -> &'static [&'static str] {
         match self {
-            Use::Docked => "esi-location.read_location.v1",
-            Use::Assets => "esi-assets.read_assets.v1",
-            Use::Structures => "esi-universe.read_structures.v1",
-            Use::Waypoints => "esi-ui.write_waypoint.v1",
+            Use::Docked => &["esi-location.read_location.v1"],
+            Use::Assets => &["esi-assets.read_assets.v1"],
+            Use::Structures => &["esi-universe.read_structures.v1"],
+            Use::Waypoints => &["esi-ui.write_waypoint.v1"],
+            Use::Contacts => &[
+                "esi-characters.read_contacts.v1",
+                "esi-corporations.read_contacts.v1",
+                "esi-alliances.read_contacts.v1",
+            ],
         }
+    }
+
+    /// Whether these scopes, which the user allowed, are enough for it.
+    fn is_in(self, allowed: &[String]) -> bool {
+        let has = |scope: &&str| allowed.iter().any(|a| a == scope);
+        self.scopes().iter().all(has)
+    }
+
+    /// The scopes of all of them.
+    fn all_scopes() -> Vec<&'static str> {
+        let all = Use::ALL.iter().flat_map(|u| u.scopes());
+        all.copied().collect()
     }
 
     /// After "Used for", among others.
@@ -80,6 +106,7 @@ impl Use {
             Use::Assets => "assets",
             Use::Structures => "names of structures",
             Use::Waypoints => "setting destinations",
+            Use::Contacts => "telling friends from hostiles",
         }
     }
 }
@@ -166,7 +193,7 @@ pub struct Login {
 impl Login {
     /// Whether it can be used for this.
     pub fn allows(&self, what: Use) -> bool {
-        !self.taken_back && self.scopes.iter().any(|s| s == what.scope())
+        !self.taken_back && what.is_in(&self.scopes)
     }
 
     #[cfg(test)]
@@ -174,7 +201,9 @@ impl Login {
         Login {
             id,
             name: name.into(),
-            scopes: uses.iter().map(|u| u.scope().into()).collect(),
+            scopes: (uses.iter().flat_map(|u| u.scopes()))
+                .map(|s| s.to_string())
+                .collect(),
             taken_back: false,
         }
     }
@@ -366,7 +395,7 @@ impl Logins {
 
     fn waiting(&self, client_id: String, callback: Callback) -> Result<Waiting, Problem> {
         let (state, proof) = (sso::random()?, Proof::new()?);
-        let scopes = Use::ALL.map(Use::scope);
+        let scopes = Use::all_scopes();
         Ok(Waiting {
             page: self.sso.page(&client_id, &scopes, &state, &proof),
             callback,
@@ -518,7 +547,7 @@ impl Logins {
             held.access = Some(fresh?);
         }
         let access = held.access.as_ref().ok_or(Problem::NoAnswer)?;
-        if !access.scopes.iter().any(|s| s == what.scope()) {
+        if !what.is_in(&access.scopes) {
             return Err(Problem::Lacks(what));
         }
         Ok(access.token.clone())
