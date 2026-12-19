@@ -27,14 +27,15 @@ use crate::intel::positions::now;
 use crate::intel::range::{label, Range};
 use crate::intel::state::{Found, Known};
 use crate::panel::kit::{
-    Button, Checkbox, Choice, Choices, Dropdown, InputEvent, InputState, Link, TextInput,
+    flag, Button, Checkbox, Choice, Choices, Dropdown, InputEvent, InputState, Link, TextInput,
 };
 use crate::panel::screens::intel_rows::{
-    self, alert, part, pilot, ship_name, ships, system, Pointer, Rows,
+    self, alert, known_pilot, part, pilot, ship_name, ships, system, Pointer, Rows,
 };
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::Tokens;
+use crate::standings::Standings;
 
 /// How often the ages are looked at.
 const TICK: Duration = Duration::from_secs(1);
@@ -162,6 +163,8 @@ impl NowView {
                 }
             }),
             cx.observe(&shared.intel, |this, _, cx| this.heard(cx)),
+            // Who turned out to be a friend goes last.
+            cx.observe(&shared.standings, |this, _, cx| this.sorted(cx)),
             cx.observe_in(&shared.store, window, |this, _, window, cx| {
                 this.configured(window, cx)
             }),
@@ -241,6 +244,17 @@ impl NowView {
         }
     }
 
+    fn sorted(&mut self, cx: &mut Context<Self>) {
+        match self.pointer.holds(Instant::now()) {
+            true => {
+                self.pointer.waiting.get_or_insert_with(Instant::now);
+            }
+            false => self.update(cx),
+        }
+        // Their flags show at once.
+        cx.notify();
+    }
+
     fn range(&self, cx: &App) -> Range {
         Range::new(
             self.shared.config(cx),
@@ -255,7 +269,9 @@ impl NowView {
         let intel = self.shared.intel.read(cx);
         (self.known, self.jumps) = (intel.known.clone(), intel.jumps.clone());
         let term = self.search.read(cx).value().trim().to_lowercase();
+        let who = self.shared.standings.read(cx).known();
         let asked = Asked {
+            who: &who,
             options: &self.options,
             term: &term,
             jumps: &self.jumps,
@@ -366,8 +382,9 @@ impl NowView {
             return nothing.unwrap_or_else(|| self.nothing(cx));
         }
         let options = self.options.clone();
+        let who = self.shared.standings.read(cx).known();
         let draw = move |row: &Rc<Row>, window: &mut Window, cx: &mut App| {
-            line(row, &options, now(), &tokens(window, cx))
+            line(row, &options, now(), &who, &tokens(window, cx))
         };
         self.rows
             .element("systems", draw, window, cx)
@@ -417,7 +434,7 @@ fn in_words(secs: i64) -> String {
 }
 
 /// A system: how long ago, where, and what's there.
-fn line(row: &Rc<Row>, options: &IntelFeed, now: i64, t: &Tokens) -> AnyElement {
+fn line(row: &Rc<Row>, options: &IntelFeed, now: i64, who: &Standings, t: &Tokens) -> AnyElement {
     let aside = color(t.text_secondary);
     let age = now - row.time();
     let ink = if age < FRESH {
@@ -441,12 +458,12 @@ fn line(row: &Rc<Row>, options: &IntelFeed, now: i64, t: &Tokens) -> AnyElement 
     for group in &row.groups {
         let begins = words.len();
         match &group.what {
-            What::There(there) => crowd(there, true, t, &mut words),
+            What::There(there) => crowd(there, true, who, t, &mut words),
             What::Clear(gone) => {
                 words.push(part(color(t.positive), "Clear of").into_any_element());
-                crowd(gone, false, t, &mut words);
+                crowd(gone, false, who, t, &mut words);
             }
-            What::Kills(lost) => kills(lost, row.system, t, &mut words),
+            What::Kills(lost) => kills(lost, row.system, who, t, &mut words),
         }
         if row.is_older(group) && begins < words.len() {
             // How old it is, in one piece with the first of it, and
@@ -464,14 +481,14 @@ fn line(row: &Rc<Row>, options: &IntelFeed, now: i64, t: &Tokens) -> AnyElement 
 }
 
 /// Add who and what is there, or was, to a row's words.
-fn crowd(crowd: &Crowd, there: bool, t: &Tokens, words: &mut Vec<AnyElement>) {
+fn crowd(crowd: &Crowd, there: bool, who: &Standings, t: &Tokens, words: &mut Vec<AnyElement>) {
     let ink = color(if there {
         t.text_strong
     } else {
         t.text_secondary
     });
     let names = crowd.pilots.iter().cloned();
-    words.extend(names.map(|name| pilot(name, ink, t)));
+    words.extend(names.map(|(id, name)| known_pilot(id, name, ink, who, t)));
     match (crowd.more_pilots, crowd.pilots.is_empty()) {
         (0, _) => {}
         (n, false) => words.push(part(ink, format!("+{n}")).into_any_element()),
@@ -511,9 +528,17 @@ fn crowd(crowd: &Crowd, there: bool, t: &Tokens, words: &mut Vec<AnyElement>) {
 }
 
 /// Add the kills, each leading to its page, to a row's words.
-fn kills(kills: &Kills, at: usize, t: &Tokens, words: &mut Vec<AnyElement>) {
+fn kills(kills: &Kills, at: usize, who: &Standings, t: &Tokens, words: &mut Vec<AnyElement>) {
     let one = kills.last.len() + kills.more == 1;
-    let mut title = Some(if one { "Kill:" } else { "Kills:" });
+    let flag_of = |kill: &model::Lost| who.of(kill.victim.as_ref()?.0).map(|s| s.flag);
+    let ours = |kill: &model::Lost| flag_of(kill).is_some_and(|f| f.is_friend());
+    let (title, ink) = match (kills.last.iter().all(ours), one) {
+        (true, true) => ("Loss:", t.negative),
+        (true, false) if kills.more == 0 => ("Losses:", t.negative),
+        (_, true) => ("Kill:", t.text),
+        (_, false) => ("Kills:", t.text),
+    };
+    let mut title = Some(title);
     let last = kills.last.len() - 1;
     for (i, kill) in kills.last.iter().enumerate() {
         let lost = model::lost_name(kill.lost);
@@ -524,9 +549,14 @@ fn kills(kills: &Kills, at: usize, t: &Tokens, words: &mut Vec<AnyElement>) {
         let url = format!("https://zkillboard.com/kill/{}/", kill.id);
         let link = Link::new(("kill", kill.id), url).label(lost).tip(tip);
         let comma = (i < last).then_some(",");
-        let link = div().flex().child(link).children(comma);
+        // Among others, whose it was.
+        let whose = flag_of(kill).filter(|f| f.is_friend());
+        let link = (div().flex().items_center())
+            .children(whose.map(|f| flag(Some(f)).mr(size::S4)))
+            .child(link)
+            .children(comma);
         // In one piece with the title, or that may end a line alone.
-        let title = title.take().map(|s| part(color(t.negative), s));
+        let title = title.take().map(|s| part(color(ink), s));
         let piece = div().flex().flex_none().whitespace_nowrap();
         let piece = piece.gap(size::S8).children(title).child(link);
         words.push(piece.into_any_element());

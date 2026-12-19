@@ -19,10 +19,11 @@ use super::Shared;
 use crate::config::Near;
 use crate::eve_data;
 use crate::panel::intel::Reading;
-use crate::panel::kit::{frame, icons, Button, Link, Note, Tone};
+use crate::panel::kit::{flag, frame, icons, Button, Link, Note, Tip as _, Tone};
 use crate::panel::theme::{color, size, tokens};
 use crate::panel::tokens::Tokens;
 use crate::panel_bridge::{self, UiRequest};
+use crate::standings::{sides, Standings};
 
 /// How long rows wait after the pointer moved over them, and at most if
 /// it keeps moving.
@@ -431,6 +432,38 @@ pub fn system(
 
 pub fn pilot(name: impl Into<SharedString>, ink: Hsla, t: &Tokens) -> AnyElement {
     marked(color(t.text_secondary), icons::PILOT, ink, text(name)).into_any_element()
+}
+
+/// A pilot by their ID, with a flag where the icon would be once it's known
+/// what they are to me.
+pub fn known_pilot(
+    id: u64,
+    name: impl Into<SharedString>,
+    ink: Hsla,
+    who: &Standings,
+    t: &Tokens,
+) -> AnyElement {
+    let Some(standing) = who.of(id) else {
+        return pilot(name, ink, t);
+    };
+    let ink = match standing.flag.is_friend() {
+        true => color(t.friend),
+        false => ink,
+    };
+    let name = div()
+        .id(("pilot", id))
+        .min_w_0()
+        .tip(sides::words(standing))
+        .child(name.into());
+    div()
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap(size::S4)
+        .text_color(ink)
+        .child(flag(Some(standing.flag)))
+        .child(name)
+        .into_any_element()
 }
 
 /// "3 × Sabre".
