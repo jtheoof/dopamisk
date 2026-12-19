@@ -18,6 +18,7 @@ use super::chrome::Chrome;
 use super::dock::Dock;
 use super::intel::Intel;
 use super::logins::Logins;
+use super::mining::Mining;
 use super::pilots::Known;
 use super::screens::{self, AnyScreen, Shared, Status};
 use super::store::Store;
@@ -138,11 +139,13 @@ impl Panel {
             update: None,
         });
         let last_live = live.lock().map(|l| l.show_previews).unwrap_or(true);
+        let intel = Intel::start(&store, cx);
         let shared = Shared {
             store: store.clone(),
             live,
             status,
-            intel: Intel::start(&store, cx),
+            mining: Mining::start(&intel, matches!(mode, Mode::Window(_)), cx),
+            intel,
             logins: Logins::new(cx),
             pilots: cx.new(|_| Known::default()),
         };

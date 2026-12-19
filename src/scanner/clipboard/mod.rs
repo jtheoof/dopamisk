@@ -1,9 +1,10 @@
-//! Watches the clipboard for scans copied in the game, and puts pictures
-//! on it, which gpui can't on Wayland.
+//! Watches the clipboard for scans copied in the game, and for sites to
+//! mine (`crate::mining::copied`), and puts pictures on it, which gpui
+//! can't on Wayland.
 //!
 //! What's copied may be anything, passwords included. The text is read on
-//! a thread of its own, taken for a scan or dropped right there, and never
-//! logged; what password managers mark as theirs isn't read at all.
+//! a thread of its own, taken for one of these or dropped right there, and
+//! never logged; what password managers mark as theirs isn't read at all.
 //!
 //! On Wayland this takes the data-control protocol, which lets a program
 //! without the focus see the clipboard: KWin, Hyprland, sway and others
@@ -14,6 +15,8 @@ mod wayland;
 mod x11;
 
 use super::parse::{self, Copied};
+use crate::intel::positions::now;
+use crate::mining::copied as mining;
 use anyhow::{anyhow, Result};
 use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
 use std::io::{Read, Write};
@@ -42,11 +45,20 @@ const TEXT: [&str; 4] = [
 ];
 const PNG: &str = "image/png";
 
-/// Which scans to look for. Nothing is read when it's none.
+/// What was copied, if it's something to look for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Found {
+    Scan(Copied),
+    Mining(mining::Copied),
+}
+
+/// What to look for. Nothing is read when it's none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Watched {
     pub pilots: bool,
     pub dscans: bool,
+    /// Sites to mine, wherever they're copied.
+    pub mining: bool,
 }
 
 impl Watched {
@@ -98,12 +110,12 @@ pub struct Clipboard {
 }
 
 impl Clipboard {
-    /// Call `found` with the scans copied from now on, and the client they
-    /// were copied in, which `in_game` tells.
+    /// Call `found` with what's copied from now on, and the client it was
+    /// copied in, which `in_game` tells.
     pub fn start(
         watched: Watched,
         in_game: impl Fn() -> Option<u32> + Send + 'static,
-        found: impl Fn(Copied, Option<u32>) + Send + 'static,
+        found: impl Fn(Found, Option<u32>) + Send + 'static,
     ) -> Result<Clipboard> {
         let (wake, woken) = UnixStream::pair()?;
         woken.set_nonblocking(true)?;
@@ -185,7 +197,7 @@ struct Watcher {
     woken: UnixStream,
     asked: mpsc::Receiver<Asked>,
     in_game: Box<dyn Fn() -> Option<u32> + Send>,
-    found: Box<dyn Fn(Copied, Option<u32>) + Send>,
+    found: Box<dyn Fn(Found, Option<u32>) + Send>,
 }
 
 /// The [`Clipboard`] is gone: nobody's left to ask.
@@ -274,11 +286,17 @@ impl Watcher {
             return;
         }
         // Anything else is dropped here.
-        let copied = backend.read().as_deref().and_then(parse::read);
-        if let Some(copied) = copied {
+        let Some(text) = backend.read() else {
+            return;
+        };
+        if let Some(copied) = parse::read(&text) {
             let client = (self.in_game)();
             if watched.wants(&copied, client.is_some()) {
-                (self.found)(copied, client);
+                (self.found)(Found::Scan(copied), client);
+            }
+        } else if watched.mining {
+            if let Some(copied) = mining::read(&text, now()) {
+                (self.found)(Found::Mining(copied), (self.in_game)());
             }
         }
     }
@@ -382,6 +400,7 @@ mod tests {
         let both = Watched {
             pilots: true,
             dscans: true,
+            mining: false,
         };
         let pilots = |n: usize| Copied::Pilots(vec!["Ana Prime".into(); n]);
         assert!(both.wants(&pilots(2), true));
@@ -442,6 +461,39 @@ mod tests {
         assert!(asking.copy_png(vec![]).is_err());
         drop(asking);
         thread.join().unwrap();
+    }
+
+    #[test]
+    fn sites_only_if_asked_for_and_secrets_dropped() {
+        const SITES: &str = "Jita\tVeldspar Deposit";
+        let look = |text, mining| {
+            let (_, woken) = UnixStream::pair().unwrap();
+            let found: Arc<Mutex<Vec<Found>>> = Arc::default();
+            let (tell, client) = (found.clone(), 7);
+            let watched = Watched {
+                pilots: true,
+                dscans: true,
+                mining,
+            };
+            let watcher = Watcher {
+                watched: Arc::new(Mutex::new(watched)),
+                works: Arc::default(),
+                woken,
+                asked: mpsc::channel().1,
+                in_game: Box::new(move || Some(client)),
+                found: Box::new(move |what, _| tell.lock().unwrap().push(what)),
+            };
+            let (wake, _other) = UnixStream::pair().unwrap();
+            let texts = vec![text];
+            watcher.look(&mut Fake { wake, texts });
+            let found = found.lock().unwrap();
+            found.first().cloned()
+        };
+        assert!(matches!(look(SITES, true), Some(Found::Mining(_))));
+        assert_eq!(look(SITES, false), None);
+        assert_eq!(look("correct horse\tbattery staple", true), None);
+        let dscan = look("587\tRifter\tRifter\t-", true);
+        assert!(matches!(dscan, Some(Found::Scan(Copied::DScan(_)))));
     }
 
     #[test]

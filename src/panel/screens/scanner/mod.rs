@@ -21,11 +21,11 @@ use gpui_kit_assets::IconName;
 
 use super::{Screen, Shared};
 use crate::clock::LocalTime;
-use crate::config::ScannerSettings;
+use crate::config::{Config, ScannerSettings};
 use crate::panel::kit::icons;
 use crate::panel_bridge::{self, UiRequest};
 use crate::pilots;
-use crate::scanner::clipboard::{Clipboard, Pasted, Watched};
+use crate::scanner::clipboard::{Clipboard, Found, Pasted, Watched};
 use crate::scanner::dscan::{DScan, Filter, Section};
 use crate::scanner::focus::Game;
 use crate::scanner::load::{self, Loading, Update};
@@ -122,7 +122,7 @@ impl Screen for Scanner {
         let clipboard = watch(shared, &game, cx);
         cx.observe(&shared.store, |this, _, cx| {
             if let Some(clipboard) = &this.clipboard {
-                clipboard.watch(watched(this.settings(cx)));
+                clipboard.watch(watched(this.shared.config(cx)));
             }
         })
         .detach();
@@ -158,25 +158,31 @@ impl Screen for Scanner {
     }
 }
 
-fn watched(settings: &ScannerSettings) -> Watched {
+fn watched(config: &Config) -> Watched {
     Watched {
-        pilots: settings.watch_pilots,
-        dscans: settings.watch_dscans,
+        pilots: config.scanner.watch_pilots,
+        dscans: config.scanner.watch_dscans,
+        mining: config.mining.watch_copies,
     }
 }
 
-/// Watch the clipboard: a scan copied in the game opens the window.
+/// Watch the clipboard: a scan copied in the game opens the window. Sites to
+/// mine go on to `shared.mining`: one thread has the clipboard.
 fn watch(shared: &Shared, game: &Game, cx: &mut Context<Scanner>) -> Option<Clipboard> {
     if shared.status.read(cx).one_window {
         return None;
     }
     let (send, mut found) = mpsc::unbounded();
-    let in_game = game.clone();
+    let (in_game, game) = (game.clone(), game.clone());
     let clipboard = Clipboard::start(
-        watched(&shared.config(cx).scanner),
+        watched(shared.config(cx)),
         move || in_game.focused(),
-        move |copied, client| {
-            let _ = send.unbounded_send((copied, client));
+        move |found, client| {
+            let character = match found {
+                Found::Mining(_) => client.and_then(|c| game.character(c)),
+                Found::Scan(_) => None,
+            };
+            let _ = send.unbounded_send((found, client, character));
         },
     );
     let clipboard = match clipboard {
@@ -187,11 +193,14 @@ fn watch(shared: &Shared, game: &Game, cx: &mut Context<Scanner>) -> Option<Clip
         }
     };
     cx.spawn(async move |this, cx| {
-        while let Some((copied, client)) = found.next().await {
-            if this
-                .update(cx, |s, cx| s.found(copied, client, cx))
-                .is_err()
-            {
+        while let Some((found, client, character)) = found.next().await {
+            let taken = this.update(cx, |s, cx| match found {
+                Found::Scan(copied) => s.found(copied, client, cx),
+                Found::Mining(copied) => s.shared.mining.update(cx, |mining, cx| {
+                    mining.copied(copied, character.as_deref(), cx);
+                }),
+            });
+            if taken.is_err() {
                 break;
             }
         }

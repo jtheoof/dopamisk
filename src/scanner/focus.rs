@@ -25,6 +25,14 @@ impl Game {
         focused(self.manager()?)
     }
 
+    /// The character in `client`. Not for the UI thread.
+    pub fn character(&self, client: u32) -> Option<String> {
+        let clients = self.manager()?.get_eve_windows().ok()?;
+        let client = clients.into_iter().find(|c| c.id == client)?;
+        let name = client.title.trim_start_matches("EVE - ").trim();
+        (!name.is_empty()).then(|| name.to_string())
+    }
+
     /// Give `client` the focus back if it loses it in the next second.
     /// Not for the UI thread.
     pub fn keep_focus(&self, client: u32) {

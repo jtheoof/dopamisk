@@ -1,4 +1,5 @@
 use crate::alerts::rules::AlertSettings;
+use crate::mining::settings::MiningSettings;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -313,6 +314,9 @@ pub struct Config {
     /// The Intel Scanner: when it opens, whom it leaves out, its table.
     #[serde(default)]
     pub scanner: ScannerSettings,
+    /// Sites to mine: where they're from.
+    #[serde(default)]
+    pub mining: MiningSettings,
     /// The size each feature's window was left at, by its title.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub windows: BTreeMap<String, (u32, u32)>,
@@ -1009,6 +1013,7 @@ impl Config {
             alerts: AlertSettings::default(),
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
+            mining: MiningSettings::default(),
             windows: BTreeMap::new(),
         }
     }
@@ -1177,6 +1182,7 @@ mod tests {
             alerts: AlertSettings::default(),
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
+            mining: MiningSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 1000,
             eve_height: 1080,
@@ -1242,6 +1248,7 @@ mod tests {
             alerts: AlertSettings::default(),
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
+            mining: MiningSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 1000,
             eve_height: 1080,
@@ -1306,6 +1313,7 @@ mod tests {
             alerts: AlertSettings::default(),
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
+            mining: MiningSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 4147,
             eve_height: 2160,
