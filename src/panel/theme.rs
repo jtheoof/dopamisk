@@ -141,6 +141,19 @@ pub mod size {
     pub const MENU_ICONS: Pixels = px(34.);
     pub const MENU_PAD: Pixels = px(7.);
     pub const MENU_LINE: Pixels = px(6.);
+    /// The Assets window: a row with a picture, and the picture.
+    pub const ASSET_ROW: Pixels = px(42.);
+    pub const ASSET_PICTURE: Pixels = px(32.);
+    /// Its columns, the name's at its narrowest, and the button for a row's
+    /// menu.
+    pub const ASSET_NAME: Pixels = px(240.);
+    pub const ASSET_QUANTITY: Pixels = px(100.);
+    pub const ASSET_GROUP: Pixels = px(150.);
+    pub const ASSET_SLOT: Pixels = px(120.);
+    pub const ASSET_OWNER: Pixels = px(130.);
+    pub const ASSET_VOLUME: Pixels = px(130.);
+    pub const ASSET_VALUE: Pixels = px(160.);
+    pub const ROW_MENU: Pixels = px(24.);
     /// How far Left and Right scroll a table sideways.
     pub const COLUMN_STEP: Pixels = px(80.);
     /// A scrollbar along a table's edge.

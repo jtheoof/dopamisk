@@ -8,6 +8,7 @@ use crate::eve_login::{Known, Login, Problem, Use};
 use crate::panel::kit::{column, row, Button, ButtonRow, Link, Note, Section, Spinner, Tone};
 use crate::panel::logins::{Doing, Logins, ALLOWED};
 use crate::panel::theme::{color, size, text, tokens};
+use crate::waypoint::listed;
 
 const HELP: &str = "Some things only a character can see, so EVE tells them to Dopamisk once \
      you log in as that character. You do it on EVE's own page, in your browser, and choose the \
@@ -97,7 +98,7 @@ fn says(login: &Login) -> (String, Tone) {
     }
     let words = |allowed: bool| {
         let uses = Use::ALL.iter().filter(|u| login.allows(**u) == allowed);
-        uses.map(|u| u.words()).collect::<Vec<_>>().join(", ")
+        listed(&uses.map(|u| u.words()).collect::<Vec<_>>())
     };
     match (words(true), words(false)) {
         (used, lacks) if lacks.is_empty() => (format!("Used for {used}."), Tone::Secondary),
@@ -146,7 +147,7 @@ fn one(
 }
 
 /// What's going on, or what came of it.
-fn doing(entity: &Entity<Logins>, cx: &App) -> Option<AnyElement> {
+pub fn doing(entity: &Entity<Logins>, cx: &App) -> Option<AnyElement> {
     let logins = entity.read(cx);
     let spinning = |says: &'static str| {
         row()
@@ -190,8 +191,8 @@ mod tests {
         let (used, tone) = says(&Login::made_up(7, "Ana Prime", &Use::ALL));
         assert_eq!(
             used,
-            "Used for alerts (whether it's docked), assets, names of structures, setting \
-             destinations."
+            "Used for alerts (whether it's docked), assets, names of structures and \
+             setting destinations."
         );
         assert!(tone == Tone::Secondary);
         // From before there was more to allow: it goes on working.
@@ -200,7 +201,7 @@ mod tests {
         assert_eq!(
             used,
             "Used for alerts (whether it's docked). Log in again for assets, names of \
-             structures, setting destinations."
+             structures and setting destinations."
         );
         assert!(tone == Tone::Normal);
         login.taken_back = true;

@@ -42,6 +42,7 @@ pub struct Button {
     tall: bool,
     icon_only: bool,
     bare: bool,
+    small: bool,
     cut: Cut,
     accessibility_label: Option<SharedString>,
     focus: Option<FocusHandle>,
@@ -62,6 +63,7 @@ impl Button {
             tall: false,
             icon_only: false,
             bare: false,
+            small: false,
             cut: Cut::BottomRight,
             accessibility_label: None,
             focus: None,
@@ -86,6 +88,12 @@ impl Button {
     /// at: the client's buttons over the map.
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    /// As high as a row, for an icon in a table's header.
+    pub fn small(mut self) -> Self {
+        self.small = true;
         self
     }
 
@@ -186,19 +194,24 @@ impl RenderOnce for Button {
         let disabled = self.disabled;
         let cut = self.cut;
         let (icon_only, bare) = (self.icon_only, self.bare);
-        let icon_size = if bare { size::ICON_BARE } else { size::ICON };
+        let icon_size = if bare && !self.small {
+            size::ICON_BARE
+        } else {
+            size::ICON
+        };
+        let height = match (self.tall, self.small) {
+            (true, _) => size::FOOTER_BUTTON,
+            (_, true) => size::TABLE_ROW,
+            _ => size::CONTROL,
+        };
         gpui_base::Button::new(self.id)
             .track_focus(&focus)
             .disabled(disabled)
             .accessibility_label(self.accessibility_label.unwrap_or(self.label.clone()))
             .relative()
             .flex_none()
-            .h(if self.tall {
-                size::FOOTER_BUTTON
-            } else {
-                size::CONTROL
-            })
-            .when(icon_only, |b| b.w(size::CONTROL).justify_center())
+            .h(height)
+            .when(icon_only, |b| b.w(height).justify_center())
             .when(!icon_only, |b| b.px(size::S12).gap(size::S8))
             .text_size(text::BODY)
             .text_color(color(label))

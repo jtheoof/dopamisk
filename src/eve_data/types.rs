@@ -15,10 +15,8 @@ pub struct Type {
     pub name: String,
     pub group: u32,
     /// In m3, assembled.
-    #[allow(dead_code)] // Until Assets shows it.
     pub volume: f64,
     /// In m3, as it's moved and sold: the same for most.
-    #[allow(dead_code)]
     pub packaged: f64,
     /// In kg, for ships.
     pub mass: f64,

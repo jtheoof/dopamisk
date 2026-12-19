@@ -2,9 +2,6 @@
 //! thread of its own, and this says how it went. Screens observe the
 //! entity. Only a click may call [`Waypoints::send`].
 
-// Until a window has a button for it.
-#![allow(dead_code)]
-
 use std::collections::VecDeque;
 use std::time::Duration;
 

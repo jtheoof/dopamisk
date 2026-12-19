@@ -896,7 +896,7 @@ fn default_window_width() -> u32 {
 }
 
 fn default_window_height() -> u32 {
-    680
+    724
 }
 
 fn default_preview_font_size() -> f32 {
@@ -1058,6 +1058,7 @@ impl Config {
         let mut config: Self = toml::from_str(contents).context("Failed to parse config.toml")?;
         config.migrate_modifier_key();
         config.migrate_watchers();
+        config.migrate_window_size();
         Ok(config)
     }
 
@@ -1090,6 +1091,14 @@ impl Config {
                 Some(there) => there.enabled = true,
                 None => rules.push(rule),
             }
+        }
+    }
+
+    /// The old size of the settings window, if it was never changed, is too
+    /// low for its sidebar now.
+    fn migrate_window_size(&mut self) {
+        if (self.window_width, self.window_height) == (720, 680) {
+            self.window_height = default_window_height();
         }
     }
 
@@ -1441,6 +1450,16 @@ mod tests {
             deserialized.window_height, 800,
             "window_height must survive a save/load round-trip"
         );
+    }
+
+    #[test]
+    fn only_the_old_default_window_size_is_replaced() {
+        let mut config = Config::build_default(1920, 1080);
+        for (size, after) in [((720, 680), 724), ((721, 680), 680), ((720, 600), 600)] {
+            (config.window_width, config.window_height) = size;
+            let text = toml::to_string_pretty(&config).unwrap();
+            assert_eq!(Config::parse(&text).unwrap().window_height, after);
+        }
     }
 
     #[test]

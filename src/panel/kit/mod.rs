@@ -61,7 +61,7 @@ pub use layout::{
     column, row, tooltip_box, FormRow, GroupHeader, HelpIcon, Note, Section, Tip, Tone, Truncated,
 };
 pub use link::Link;
-pub use menu::{ContextMenu, MenuItem};
+pub use menu::{content_size, ContextMenu, MenuItem};
 pub use radio::Radios;
 pub use side_buttons::SideButtons;
 pub use slider::Slider;
@@ -117,6 +117,15 @@ pub mod icons {
     pub const EDIT: IconName = IconName::Pencil;
     /// A row's drag handle.
     pub const GRIP: IconName = IconName::GripVertical;
+    pub const ASSETS: IconName = IconName::Boxes;
+    /// Instead of an item's picture.
+    pub const ITEM: IconName = IconName::Box;
+    pub const DESTINATION: IconName = IconName::MapPin;
+    pub const PIN: IconName = IconName::Pin;
+    pub const HIDE: IconName = IconName::EyeOff;
+    pub const RELOAD: IconName = IconName::RotateCw;
+    /// Close all that's open in a list.
+    pub const CLOSE_ALL: IconName = IconName::FoldVertical;
     /// Opens a row's menu.
     pub const MENU: IconName = IconName::EllipsisVertical;
     /// Of an item that opens a submenu.
@@ -143,6 +152,11 @@ pub mod icons {
     /// All of it in the window: four corners.
     pub fn fit() -> gpui_component::Icon {
         gpui_component::Icon::empty().path(super::assets::FIT)
+    }
+
+    /// The caret of what's closed in a list: `caret_down` when it's open.
+    pub fn caret_right() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::CARET_RIGHT)
     }
 
     /// The caret pointing up: a table's column sorted smallest first.
@@ -182,7 +196,14 @@ pub mod assets {
             Play,
             Pencil,
             EllipsisVertical,
-            ChevronRight
+            ChevronRight,
+            Boxes,
+            Box,
+            MapPin,
+            Pin,
+            EyeOff,
+            RotateCw,
+            FoldVertical
         ]
     );
 
@@ -192,6 +213,9 @@ pub mod assets {
 
     pub const CARET_UP: &str = "icons/dopamisk/caret-up.svg";
     const CARET_UP_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M1 7.5h8L5 3z" fill="currentColor"/></svg>"#;
+
+    pub const CARET_RIGHT: &str = "icons/dopamisk/caret-right.svg";
+    const CARET_RIGHT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M3 1v8L7.5 5z" fill="currentColor"/></svg>"#;
 
     pub const HISTORY: &str = "icons/dopamisk/history.svg";
     const HISTORY_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="3.500" cy="12.500" r="1.900" fill="currentColor"/><path d="M2 7.300a6.700 6.700 0 0 1 6.700 6.700M2 2.500a11.500 11.500 0 0 1 11.500 11.500" fill="none" stroke="currentColor" stroke-width="2"/></svg>"#;
@@ -210,6 +234,9 @@ pub mod assets {
             }
             if path == CARET_UP {
                 return Ok(Some(Cow::Borrowed(CARET_UP_SVG)));
+            }
+            if path == CARET_RIGHT {
+                return Ok(Some(Cow::Borrowed(CARET_RIGHT_SVG)));
             }
             if path == FOCUS {
                 return Ok(Some(Cow::Borrowed(FOCUS_SVG)));
