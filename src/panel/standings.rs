@@ -166,7 +166,6 @@ impl Standings {
     }
 
     /// Who flies for whom is known already, and shown.
-    #[allow(dead_code)] // Until something shows it.
     pub fn need(&mut self, cx: &mut Context<Self>) {
         self.needed = true;
         self.ask(cx);
