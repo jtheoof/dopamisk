@@ -2,26 +2,33 @@
 //!
 //! [`Assets`] (the state) asks for it while the window is open, and keeps
 //! what the user pinned and hid. `rows` puts it in the order it's shown in,
-//! `view` draws it. The rest, with all that waits, is in `crate::assets`.
+//! `view` draws it, `strip` the filters over it, and `form` the one being
+//! made (a `draft`). The rest, with all that waits, is in `crate::assets`.
 
+mod draft;
+mod form;
 mod rows;
+mod strip;
 mod view;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures::channel::mpsc;
 use futures::StreamExt as _;
-use gpui::{prelude::*, Context, Entity, Task, Window};
+use gpui::{prelude::*, App, Context, Entity, Task, Window};
 use gpui_kit_assets::IconName;
 
 use super::{Screen, Shared};
+use crate::assets::filter::{AssetSettings, Filter};
 use crate::assets::load::{self, Choices, Disk, Esi, Kept};
 use crate::assets::tree::Tree;
 use crate::eve_login::{Known, Problem};
 use crate::intel::positions::now;
 use crate::panel::kit::icons;
 use crate::panel::pilots::Viewer;
+use draft::Draft;
 pub use view::AssetsView;
 
 /// How often it's looked whether EVE has something new, and how old the
@@ -52,6 +59,15 @@ pub struct Assets {
     /// Nothing can be new before then, in Unix time.
     next: i64,
     ticking: Option<Task<()>>,
+    /// The filters that are on, by name, until the window is closed.
+    on: BTreeSet<String>,
+    /// The filter in the form. It's kept when the window is closed.
+    draft: Option<Draft>,
+    /// The last filter removed, to put it back, and whether it was on.
+    removed: Option<(Filter, bool)>,
+    /// Where the keyboard goes next, as what had it is gone: to this filter,
+    /// or to New Filter.
+    left: Option<Option<String>>,
 }
 
 impl Screen for Assets {
@@ -76,6 +92,10 @@ impl Screen for Assets {
             logins: Known::Unread,
             next: 0,
             ticking: None,
+            on: BTreeSet::new(),
+            draft: None,
+            removed: None,
+            left: None,
         }
     }
 
@@ -96,6 +116,8 @@ impl Screen for Assets {
         });
         if !visible {
             self.ticking = None;
+            self.on.clear();
+            self.removed = None;
             return;
         }
         self.shared.logins.update(cx, |l, cx| l.look(cx));
@@ -278,6 +300,134 @@ impl Assets {
         let choices = self.choices.clone();
         cx.background_spawn(async move { Disk::shared().keep_choices(&choices) })
             .detach();
+    }
+}
+
+/// The player's filters.
+impl Assets {
+    fn settings<'a>(&self, cx: &'a App) -> &'a AssetSettings {
+        &self.shared.config(cx).assets
+    }
+
+    /// The names of those that are on, as they're shown.
+    fn names_on(&self, cx: &App) -> Vec<String> {
+        let filters = self.settings(cx).in_order().into_iter();
+        let on = filters.filter(|f| self.on.contains(&f.name));
+        on.map(|f| f.name.clone()).collect()
+    }
+
+    /// Those the list goes by: the one in the form alone, while it's open.
+    fn active(&self, cx: &App) -> Vec<Filter> {
+        if let Some(draft) = &self.draft {
+            return vec![draft.filter()];
+        }
+        let filters = self.settings(cx).filters.iter();
+        filters
+            .filter(|f| self.on.contains(&f.name))
+            .cloned()
+            .collect()
+    }
+
+    fn switch(&mut self, name: String, on: bool, cx: &mut Context<Self>) {
+        match on {
+            true => self.on.insert(name),
+            false => self.on.remove(&name),
+        };
+        cx.notify();
+    }
+
+    fn switch_all_off(&mut self, cx: &mut Context<Self>) {
+        self.on.clear();
+        cx.notify();
+    }
+
+    /// Show the strip, or hide it. A form with changes stays.
+    fn toggle_filters(&mut self, cx: &mut Context<Self>) {
+        if let Some(draft) = &mut self.draft {
+            if draft.is_changed() {
+                draft.in_the_way = true;
+                return cx.notify();
+            }
+            self.cancel(cx);
+            // The funnel has the keyboard, and what's in the strip is hidden.
+            self.left = None;
+        }
+        let show = !self.settings(cx).show_filters;
+        self.shared.edit(cx, move |c| c.assets.show_filters = show);
+        cx.notify();
+    }
+
+    fn new_filter(&mut self, cx: &mut Context<Self>) {
+        self.draft = Some(Draft::default());
+        self.removed = None;
+        cx.notify();
+    }
+
+    fn edit_filter(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.draft = self.settings(cx).named(name).map(Draft::change);
+        self.removed = None;
+        cx.notify();
+    }
+
+    /// Change what's in the form.
+    fn change(&mut self, change: impl FnOnce(&mut Draft), cx: &mut Context<Self>) {
+        if let Some(draft) = &mut self.draft {
+            let before = draft.clone();
+            change(draft);
+            if *draft != before {
+                draft.in_the_way = false;
+                cx.notify();
+            }
+        }
+    }
+
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        if let Some(draft) = self.draft.take() {
+            self.left = Some(draft.original.map(|o| o.name));
+            cx.notify();
+        }
+    }
+
+    /// Keep what's in the form, if it's complete. A new one is on.
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let settings = self.settings(cx);
+        let done = |d: &mut Draft| d.problem(settings).is_none();
+        let Some(draft) = self.draft.take_if(done) else {
+            return;
+        };
+        let filter = draft.filter();
+        let before = draft.original.map(|o| o.name);
+        let was_on = before.as_ref().is_none_or(|name| self.on.remove(name));
+        if was_on {
+            self.on.insert(filter.name.clone());
+        }
+        self.left = Some(Some(filter.name.clone()));
+        self.shared.edit(cx, move |c| {
+            c.assets.keep(before.as_deref(), &filter);
+        });
+        cx.notify();
+    }
+
+    fn remove_filter(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(filter) = self.settings(cx).named(name).cloned() else {
+            return;
+        };
+        let name = filter.name.clone();
+        self.removed = Some((filter, self.on.remove(&name)));
+        self.left = Some(None);
+        self.shared.edit(cx, move |c| c.assets.remove(&name));
+        cx.notify();
+    }
+
+    fn undo_remove(&mut self, cx: &mut Context<Self>) {
+        if let Some((filter, was_on)) = self.removed.take() {
+            if was_on {
+                self.on.insert(filter.name.clone());
+            }
+            self.left = Some(Some(filter.name.clone()));
+            self.shared.edit(cx, move |c| c.assets.keep(None, &filter));
+            cx.notify();
+        }
     }
 }
 

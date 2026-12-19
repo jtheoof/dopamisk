@@ -8,10 +8,11 @@ use crate::scanner::thousands;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-/// With several filters on, whether a thing has to get through all of them.
+/// With several filters on, whether a thing has to get through all of them,
+/// as in EVE's inventory, where Drones and Ice ticked together find nothing.
 /// False: through any. The help beside New Filter says the same
 /// ([`SEVERAL`]), and tooltips join their names with [`JOINED`].
-const ALL_OF_THEM: bool = false;
+const ALL_OF_THEM: bool = true;
 pub const SEVERAL: &str = match ALL_OF_THEM {
     true => "With several filters on, only what all of them let through is shown.",
     false => "With several filters on, what any of them lets through is shown.",
@@ -741,7 +742,7 @@ mod tests {
     }
 
     #[test]
-    fn all_or_any_of_the_conditions_and_any_of_the_filters() {
+    fn all_or_any_of_the_conditions_and_all_of_the_filters() {
         let tree = tree();
         let mineral = (What::Group, How::Is, "Mineral");
         let ana = (What::Character, How::Is, "Ana Prime");
@@ -751,10 +752,12 @@ mod tests {
             through(&tree, &of(Match::Any)),
             [10, 11, 12, 13, 14, 20, 21]
         );
-        let ore = filter(Match::All, &[(What::Category, How::Is, "Asteroid")]);
-        let several = [ore, filter(Match::All, &[mineral])];
-        let expected: &[u64] = if ALL_OF_THEM { &[] } else { &[11, 12, 20, 21] };
-        assert_eq!(through(&tree, &several), expected);
+        // As in EVE: only what each of them lets through.
+        let ores = filter(Match::All, &[(What::Category, How::Is, "Asteroid")]);
+        let minerals = filter(Match::All, &[mineral]);
+        let anas = filter(Match::All, &[ana]);
+        assert!(through(&tree, &[ores, minerals.clone()]).is_empty());
+        assert_eq!(through(&tree, &[minerals, anas]), [11]);
     }
 
     #[test]

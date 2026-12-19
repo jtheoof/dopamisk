@@ -11,8 +11,6 @@
 //! Nothing here is for the UI thread: it waits for the network and the disk,
 //! or goes through thousands of things.
 
-// The screen uses it from the next commits on.
-#[allow(dead_code)]
 pub mod filter;
 pub mod load;
 pub mod tree;
