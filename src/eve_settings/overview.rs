@@ -144,6 +144,22 @@ impl State {
         }
     }
 
+    /// Whether one counts as a hostile: everybody but friends, and agents.
+    pub fn is_hostile(self) -> bool {
+        !matches!(
+            self,
+            State::Fleet
+                | State::Corporation
+                | State::Alliance
+                | State::ExcellentStanding
+                | State::GoodStanding
+                | State::Militia
+                | State::WarAlly
+                | State::Agent
+                | State::NonCapsuleerCorporation
+        )
+    }
+
     /// Whether its flag is switched on in an overview nobody has changed.
     fn is_on(self) -> bool {
         self != State::RetributionTimer
@@ -208,7 +224,6 @@ impl Colortags {
     }
 
     /// In EVE's order.
-    #[allow(dead_code)] // Local Threats is to look for them all.
     pub fn iter(&self) -> impl Iterator<Item = &Colortag> {
         self.0.iter()
     }

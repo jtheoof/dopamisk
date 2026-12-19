@@ -3,8 +3,9 @@
 //! EVE draws a small coloured flag next to each pilot whose standing it
 //! knows, coloured by the overview's colortag settings. With the defaults,
 //! hostile flags are red, orange, amber, yellow or teal and friendly ones
-//! green, blue or purple (see `hostile_hue`). Every hostile flag is one
-//! threat.
+//! green, blue or purple (see `hostile_hue`). In an overview with other
+//! colours, they're told by those (see `super::flag_colours`). Every
+//! hostile flag is one threat.
 //!
 //! The Local window is translucent, so the space scene shows through it:
 //! a nebula, a sun, a structure's lights, a glow behind a name. Coloured
@@ -15,6 +16,7 @@
 //! coloured pixels apart, so pixels up to `JOIN` apart are one blob. Rows
 //! are further apart than that.
 
+use super::flag_colours::Rule;
 use image::RgbImage;
 use std::collections::VecDeque;
 
@@ -68,7 +70,7 @@ fn hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
 /// together around 0), or `None` for names (white, grey) and the dark
 /// window background. Flags are drawn fairly dark (0.29-0.77 in value), so
 /// dim pixels count as long as they are saturated.
-fn coloured(r: u8, g: u8, b: u8) -> Option<f32> {
+pub(super) fn coloured(r: u8, g: u8, b: u8) -> Option<f32> {
     let (hue, saturation, value) = hsv(r, g, b);
     (saturation >= 0.55 && value >= 0.28).then_some(if hue >= 300.0 { hue - 360.0 } else { hue })
 }
@@ -81,7 +83,7 @@ fn coloured(r: u8, g: u8, b: u8) -> Option<f32> {
 /// friendly one is green (corporation, 120), blue (alliance, good and
 /// excellent standing, allies, agents: 215-225) or purple (fleet,
 /// militia: 275); neutral standing is white.
-fn hostile_hue(hue: f32) -> bool {
+pub(super) fn hostile_hue(hue: f32) -> bool {
     (-25.0..=55.0).contains(&hue) || (160.0..=195.0).contains(&hue)
 }
 
@@ -90,8 +92,8 @@ fn is_hostile(r: u8, g: u8, b: u8) -> bool {
     coloured(r, g, b).is_some_and(hostile_hue)
 }
 
-/// Every hostile flag in `crop`, top to bottom.
-pub fn hostile_flags(crop: &RgbImage) -> Vec<Flag> {
+/// Every flag in `crop` that's hostile by `rule`, top to bottom.
+pub fn hostile_flags(crop: &RgbImage, rule: &Rule) -> Vec<Flag> {
     let (w, h) = (crop.width() as i64, crop.height() as i64);
     let idx = |x: i64, y: i64| (y * w + x) as usize;
     let mut hues: Vec<Option<f32>> = crop.pixels().map(|p| coloured(p[0], p[1], p[2])).collect();
@@ -123,7 +125,8 @@ pub fn hostile_flags(crop: &RgbImage) -> Vec<Flag> {
                 width: (x1 - x0 + 1) as u32,
                 height: (y1 - y0 + 1) as u32,
             };
-            if flag_hue(crop, &flag, &mut blob).is_some_and(hostile_hue) {
+            let hue = flag_hue(crop, &flag, &mut blob);
+            if hue.is_some_and(|hue| rule.is_hostile(hue, || colour(crop, &blob))) {
                 flags.push(flag);
             }
         }
@@ -179,10 +182,28 @@ fn flag_hue(crop: &RgbImage, bounds: &Flag, blob: &mut [(u32, u32, f32)]) -> Opt
     (spread <= MAX_HUE_SPREAD).then_some(median)
 }
 
+/// The colour of most of a blob's pixels: each channel's median.
+fn colour(crop: &RgbImage, blob: &[(u32, u32, f32)]) -> [u8; 3] {
+    [0, 1, 2].map(|channel| {
+        let values = blob.iter().map(|&(x, y, _)| crop.get_pixel(x, y)[channel]);
+        let mut values: Vec<u8> = values.collect();
+        values.sort_unstable();
+        values[values.len() / 2]
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::flag_colours::tests::usual_by_its_colours;
     use super::*;
     use image::Rgb;
+
+    /// Told by hue, and by the usual colours: it has to be the same.
+    fn hostile_flags(crop: &RgbImage) -> Vec<Flag> {
+        let flags = super::hostile_flags(crop, &Rule::Usual);
+        assert_eq!(super::hostile_flags(crop, &usual_by_its_colours()), flags);
+        flags
+    }
 
     const BACKGROUND: Rgb<u8> = Rgb([18, 20, 22]);
     const ORANGE: Rgb<u8> = Rgb([255, 128, 0]);
@@ -277,6 +298,20 @@ mod tests {
         let teal = Rgb([3, 111, 101]);
         let alliance = Rgb([5, 34, 121]);
         assert_eq!(hostile_flags(&list(&[alliance, teal, alliance])).len(), 1);
+    }
+
+    /// One who has hostiles in green and friends in orange.
+    #[test]
+    fn counts_by_the_colours_of_the_overview() {
+        let rule = Rule::Own {
+            hostile: vec![[26, 153, 26]],
+            others: vec![[255, 89, 0], [0, 38, 153]],
+        };
+        let (steady, dim) = (Rgb([24, 120, 25]), Rgb([23, 85, 24]));
+        let (orange, alliance) = (Rgb([196, 72, 6]), Rgb([5, 34, 121]));
+        let flags = super::hostile_flags(&list(&[steady, orange, dim, alliance]), &rule);
+        let rows: Vec<u32> = flags.iter().map(|f| f.y / 18).collect();
+        assert_eq!(rows, [0, 2]);
     }
 
     /// An orange nebula seen through the translucent window, as measured

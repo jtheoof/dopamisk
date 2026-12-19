@@ -15,7 +15,8 @@
 //!   grid scan on, every client is also captured about once a
 //!   second, and the frame cropped to `[grid_scan]`'s region too: each
 //!   client may be on its own grid.
-//! - `detect` counts the hostile standing flags in the crop.
+//! - `detect` counts the hostile standing flags in the crop, and
+//!   `flag_colours` knows their colours in each client.
 //! - `overview` reads the overview's crop: where is the selected tab's
 //!   line, and how many entries does it list.
 //! - `alerts` turns the threat counts into one notification per system,
@@ -40,6 +41,7 @@ pub mod alerts;
 #[cfg(unix)]
 mod capture_wayland;
 pub mod detect;
+mod flag_colours;
 pub mod grid_alerts;
 mod judge;
 pub mod overview;
@@ -693,6 +695,8 @@ struct Scanner {
     alerts: Alerts,
     grid_alerts: grid_alerts::Alerts,
     judge: Judge,
+    /// Once EVE's settings are found.
+    overviews: Option<flag_colours::Overviews>,
     /// How many alerts there were.
     #[cfg(unix)]
     told: u64,
@@ -711,6 +715,7 @@ impl Scanner {
             alerts: Alerts::default(),
             grid_alerts: grid_alerts::Alerts::default(),
             judge: Judge::default(),
+            overviews: None,
             #[cfg(unix)]
             told: 0,
             turns: HashMap::new(),
@@ -724,6 +729,7 @@ impl Scanner {
             match Layout::discover(eve_settings_dir.as_deref()) {
                 Ok(layout) => {
                     let dir = SystemTracker::chatlogs_dir(&layout.logs);
+                    self.overviews = Some(flag_colours::Overviews::new(layout));
                     println!("Local scan: following Local chat logs in {}", dir.display());
                     break SystemTracker::new(dir);
                 }
@@ -749,6 +755,10 @@ impl Scanner {
                     *lock(&self.shared.settings) = config.local_scan;
                     *lock(&self.shared.grid) = config.grid_scan;
                     *lock(&self.shared.alerts) = config.alerts;
+                }
+                let local = self.shared.watching(Watch::Local);
+                if let Some(overviews) = self.overviews.as_mut().filter(|_| local) {
+                    overviews.refresh();
                 }
                 #[cfg(unix)]
                 if Watch::ALL.map(|w| self.names(w)).contains(&true) {
@@ -1045,8 +1055,9 @@ impl Scanner {
         system: Option<String>,
         now: Instant,
     ) -> Option<Vec<detect::Flag>> {
+        let rule = (self.overviews.as_ref()).map_or_else(Default::default, |o| o.rule(character));
         let state = self.clients.get_mut(character)?;
-        let flags = crop.image.as_ref().map(detect::hostile_flags);
+        let flags = (crop.image.as_ref()).map(|image| detect::hostile_flags(image, &rule));
         match &flags {
             // The picker's box doesn't feed the alerts.
             Some(_) if crop.trial => state.samples.clear(),
