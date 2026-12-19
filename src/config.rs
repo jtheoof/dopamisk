@@ -634,6 +634,10 @@ pub struct ScanSettings {
     /// Per-character regions, for clients whose layout differs.
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub regions: std::collections::HashMap<String, ScanRegion>,
+    /// Read the names of those it alerts about and look them up: they're
+    /// sent to EVE's public API, and to zKillboard.
+    #[serde(default)]
+    pub names: bool,
     /// How urgent its alerts are (`notify-send --urgency`): critical by
     /// default, which most notification daemons keep until dismissed.
     #[serde(default)]
