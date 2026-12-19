@@ -36,9 +36,9 @@ impl Mode {
         match self {
             Mode::Security => "Security Status",
             Mode::Hostiles => "Hostiles",
-            Mode::Jumps => "Jumps",
-            Mode::Kills => "Ship and Pod Kills",
-            Mode::NpcKills => "NPC Kills",
+            Mode::Jumps => "Jumps (Last Hour)",
+            Mode::Kills => "Ships Destroyed (Last Hour)",
+            Mode::NpcKills => "NPC Kills (Last Hour)",
             Mode::Sovereignty => "Sovereignty",
             Mode::JumpRange => "Jump Range",
         }
@@ -68,17 +68,20 @@ impl Mode {
 
     fn scale(self) -> Option<Scale> {
         match self {
-            Mode::Jumps => Some((|a| a.jumps, [1, 10, 50, 200, 1000], COOL)),
-            Mode::Kills => Some((|a| a.kills, [1, 3, 5, 10, 25], HOT)),
-            Mode::NpcKills => Some((|a| a.npc_kills, [1, 50, 200, 500, 1000], COOL)),
+            Mode::Jumps => Some((|a| a.jumps, [1, 10, 25, 50, 250], BUSY)),
+            Mode::Kills => Some((|a| a.ships, [1, 3, 5, 10, 25], BUSY)),
+            Mode::NpcKills => Some((|a| a.npc_kills, [1, 50, 200, 500, 1000], BUSY)),
             _ => None,
         }
     }
 }
 
-/// From few to many, each brighter than the last, so it reads without
-/// telling hues apart.
-const COOL: [u32; 5] = [0x3B528B, 0x2F7F9E, 0x35B779, 0x9BD93C, 0xFDE725];
+/// From few to many, as the client colours what it counts: yellow to
+/// orange, measured on its map for up to 64 jumps. The last is ours, for
+/// what's busier than that (docs/design.md).
+const BUSY: [u32; 5] = [0xEDBE31, 0xEFAF2D, 0xEC9C26, 0xEF831F, 0xE8691A];
+/// Hostiles, each brighter than the last, so it reads without telling hues
+/// apart.
 const HOT: [u32; 5] = [0x8A2A2A, 0xBF3B2B, 0xE8622C, 0xF79A3E, 0xFFE08A];
 
 /// From how many hostiles each of `HOT` is.
@@ -202,10 +205,11 @@ pub fn note(mode: Mode, inputs: &Inputs, system: usize) -> Option<String> {
         let what = match mode {
             Mode::Jumps => "jump",
             Mode::NpcKills => "NPC kill",
-            _ => "kill",
+            _ => "ship",
         };
         let s = if n == 1 { "" } else { "s" };
-        return (n > 0).then(|| format!("{n} {what}{s}"));
+        let lost = if mode == Mode::Kills { " destroyed" } else { "" };
+        return (n > 0).then(|| format!("{n} {what}{s}{lost}"));
     }
     match mode {
         Mode::Sovereignty => {
@@ -369,10 +373,10 @@ mod tests {
         let painted = paint(Mode::Jumps, &status, &[]);
         assert_eq!(
             painted.systems[..5],
-            [None, Some(COOL[0]), Some(COOL[1]), Some(COOL[4]), None]
+            [None, Some(BUSY[0]), Some(BUSY[1]), Some(BUSY[4]), None]
         );
         let legend: Vec<&str> = painted.legend.iter().map(|l| l.1.as_str()).collect();
-        assert_eq!(legend, ["1–9", "10–49", "50–199", "200–999", "1000+"]);
+        assert_eq!(legend, ["1–9", "10–24", "25–49", "50–249", "250+"]);
         let inputs = Inputs {
             data: crate::eve_data::universe(),
             status: &status,
@@ -384,6 +388,35 @@ mod tests {
         // Nothing to explain before EVE answered.
         let unknown = paint(Mode::Jumps, &Status::default(), &[]);
         assert!(unknown.legend.is_empty() && unknown.systems.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn what_is_counted_goes_from_yellow_to_orange() {
+        let [red, green, blue] = [16, 8, 0].map(|by| BUSY.map(|c| c >> by & 0xFF));
+        assert!(green.is_sorted_by(|few, many| few > many));
+        // Orange to the end: red is new intel.
+        assert!(red.iter().all(|&r| r > 0xE0) && green[4] > 0x60);
+        assert!(blue.iter().all(|&b| b < 0x40));
+        // Pods aren't ships.
+        let pods = Activity {
+            pods: 9,
+            ..Default::default()
+        };
+        let ship = Activity { ships: 1, ..pods };
+        let status = Status {
+            activity: Some([(0, pods), (1, ship)].into()),
+            ..Default::default()
+        };
+        let painted = paint(Mode::Kills, &status, &[]);
+        assert_eq!(painted.systems[..2], [None, Some(BUSY[0])]);
+        let inputs = Inputs {
+            data: crate::eve_data::universe(),
+            status: &status,
+            intel: &Layer::new(),
+            reach: None,
+        };
+        let said = |system| note(Mode::Kills, &inputs, system);
+        assert_eq!((said(0), said(1)), (None, Some("1 ship destroyed".into())));
     }
 
     #[test]
