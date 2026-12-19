@@ -85,12 +85,13 @@ pub mod size {
     pub const KEY_FIELD: Pixels = px(160.);
     /// A number input (a few digits and the spinner).
     pub const NUMBER_FIELD: Pixels = px(96.);
-    /// A sidebar item: its pitch, its inset from the sidebar's edges, its
-    /// icon.
-    pub const NAV_ROW: Pixels = px(48.);
+    /// A sidebar item: its pitch, so that all are in sight in a window of
+    /// the normal size, its inset from the sidebar's edges, its icon.
+    pub const NAV_ROW: Pixels = px(44.);
     pub const NAV_INSET: Pixels = px(12.);
     pub const NAV_ICON: Pixels = px(24.);
-    /// The dock, and the room beside it for an icon's name.
+    /// The dock, its items as high as it's wide but for the gap between
+    /// them, and the room beside it for an icon's name.
     pub const DOCK: Pixels = px(48.);
     pub const DOCK_TIP: Pixels = px(240.);
     pub const SECTION_GAP: Pixels = px(48.);
