@@ -17,11 +17,11 @@ use gpui::{
 use super::{ships, Lens};
 use crate::clock::ago;
 use crate::eve_data::universe::Universe;
-use crate::map::chart::{Camera, Chart, Crosses, Kind};
+use crate::map::chart::{Camera, Chart, Crosses, Kind, Stub};
 use crate::map::colors::{self, security_color, Painted};
 use crate::map::intel::{Age, Intel, Layer};
 pub use crate::map::popup::{Area, XY};
-use crate::panel::theme::{color, size, text};
+use crate::panel::theme::{color, text};
 use crate::panel::tokens::{Rgb, Tokens};
 
 /// How far apart neighbours have to be, in pixels, for the names that
@@ -36,10 +36,16 @@ const RADII: (f32, f32) = (1.5, 6.0);
 /// Gates stop this short of a system, where there's room.
 const GATE_GAP: f32 = 4.0;
 const GATE_WIDTH: f32 = 1.5;
-/// How strong gates are: in a region, and from one to another, which
-/// cross all of New Eden.
-const GATE: f32 = 0.8;
+/// How much of its systems' colour a gate has: in a constellation, out of
+/// it, out of the region, and from a region to another on New Eden, which
+/// those cross all of.
+const GATE: f32 = 0.86;
+const OUT_GATE: f32 = 0.6;
+const STUB_GATE: f32 = 0.45;
 const FAR_GATE: f32 = 0.35;
+/// A gate shorter than this, in pixels, has one colour, halfway between
+/// its systems': nobody sees it blend, and it's half the sprites.
+const BLENDS: f32 = 20.0;
 /// The dashes of a gate out of a constellation, and out of the region.
 const DASH: (f32, f32) = (5.0, 3.0);
 const STUB_DASH: (f32, f32) = (9.0, 4.0);
@@ -60,6 +66,21 @@ const INTEL_LINES: usize = 3;
 /// A line from edge to edge of its square.
 const LINE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 3.25h8v1.5H0z"/></svg>"#;
 const LINE_WIDTH: f32 = 1.5;
+/// The same, there at one end and gone at the other: over a line of one
+/// colour it blends it into another. Longer, as a picture's last half pixel
+/// is drawn faint, and that shows the colour under it.
+const FADE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 8"><linearGradient id="f"><stop offset="0" stop-opacity="0"/><stop offset="1"/></linearGradient><path d="M0 3.25h64v1.5H0z" fill="url(#f)"/></svg>"#;
+
+/// The picture a line is made of.
+#[derive(Clone, Copy)]
+enum Stroke {
+    Solid,
+    /// From nothing at its start to all of its colour at its end.
+    Fade,
+}
+
+/// A gate's colours, at its start and its end.
+type Inks = (Rgb, Rgb);
 
 /// What a frame shows.
 pub struct Scene {
@@ -348,56 +369,68 @@ fn ring(at: XY, r: f32, width: f32, ink: Hsla, window: &mut Window) {
 
 /// A straight line as one sprite: the picture of a line, stretched along
 /// and turned.
-fn line((ax, ay): XY, (bx, by): XY, width: f32, ink: Hsla, window: &mut Window, cx: &App) {
+fn line(stroke: Stroke, (ax, ay): XY, (bx, by): XY, ink: Rgb, window: &mut Window, cx: &App) {
     let (dx, dy) = (bx - ax, by - ay);
     let len = dx.hypot(dy);
     if len < 0.5 {
         return;
     }
     let scale = window.scale_factor();
-    let side = size::S8;
-    // In device pixels: the sprite is a square at the origin, and turns
-    // about its middle.
-    let square = (f32::from(side) * scale).round();
-    let half = square / 2.0;
+    let (name, svg, size) = match stroke {
+        Stroke::Solid => ("dopamisk/map-line", LINE_SVG, (8.0, 8.0)),
+        Stroke::Fade => ("dopamisk/map-fade", FADE_SVG, (64.0, 8.0)),
+    };
+    // In device pixels: the sprite is at the origin, and turns about its
+    // middle.
+    let (long, high) = ((size.0 * scale).round(), (size.1 * scale).round());
     let (ux, uy) = (dx / len, dy / len);
-    let along = len * scale / square;
-    let across = width / LINE_WIDTH;
+    let along = len * scale / long;
+    let across = GATE_WIDTH / LINE_WIDTH;
     let turn = [[ux * along, -uy * across], [uy * along, ux * across]];
     let middle = ((ax + dx / 2.0) * scale, (ay + dy / 2.0) * scale);
     let transformation = TransformationMatrix {
         rotation_scale: turn,
         translation: [
-            middle.0 - (turn[0][0] + turn[0][1]) * half,
-            middle.1 - (turn[1][0] + turn[1][1]) * half,
+            middle.0 - (turn[0][0] * long + turn[0][1] * high) / 2.0,
+            middle.1 - (turn[1][0] * long + turn[1][1] * high) / 2.0,
         ],
     };
-    let bounds = Bounds::new(Point::default(), gpui::size(side, side));
+    let bounds = Bounds::new(Point::default(), gpui::size(px(size.0), px(size.1)));
     let _ = window.paint_svg(
         bounds,
-        "dopamisk/map-line".into(),
-        Some(LINE_SVG),
+        name.into(),
+        Some(svg),
         transformation,
-        ink,
+        color(ink),
         cx,
     );
 }
 
-fn dashed(a: XY, b: XY, (on, off): (f32, f32), ink: Hsla, window: &mut Window, cx: &App) {
+fn length(a: XY, b: XY) -> f32 {
+    (b.0 - a.0).hypot(b.1 - a.1)
+}
+
+/// Each dash has the colour of where it is.
+fn dashed(a: XY, b: XY, (on, off): (f32, f32), inks: Inks, window: &mut Window, cx: &App) {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let len = dx.hypot(dy);
+    let len = length(a, b);
     let at = |d: f32| (a.0 + dx * d / len, a.1 + dy * d / len);
     let mut from = 0.0;
     while from < len {
-        line(
-            at(from),
-            at((from + on).min(len)),
-            GATE_WIDTH,
-            ink,
-            window,
-            cx,
-        );
+        let to = (from + on).min(len);
+        let ink = inks.0.mix(inks.1, (from + to) / 2.0 / len);
+        line(Stroke::Solid, at(from), at(to), ink, window, cx);
         from += on + off;
+    }
+}
+
+/// How a gate `len` pixels long is drawn: a line of one colour, and what
+/// goes over it to blend it into another, if there's anything to see.
+fn blend((a, b): Inks, len: f32) -> (Rgb, Option<Rgb>) {
+    match (a == b, len < BLENDS) {
+        (true, _) => (a, None),
+        (_, true) => (a.mix(b, 0.5), None),
+        _ => (a, Some(b)),
     }
 }
 
@@ -524,6 +557,19 @@ impl Scene {
         }
     }
 
+    /// The colours of a gate between two systems, `strength` of them: the
+    /// rest is the background, so that gates that cross don't add up.
+    fn gate_inks(&self, a: usize, b: usize, strength: f32) -> Inks {
+        let t = &self.tokens;
+        let end = |system: usize| {
+            let said = self.painted.systems.get(system).copied().flatten();
+            // Nothing to say there: as grey as it is.
+            let ink = said.map_or(t.map_gate, Rgb);
+            t.map_background.mix(ink, strength)
+        };
+        (end(a), end(b))
+    }
+
     /// Where the names that open a region went, and what goes on top.
     fn paint_chart(
         &self,
@@ -552,19 +598,17 @@ impl Scene {
         let seen: Vec<usize> = (0..places.len())
             .filter(|&n| near.contains(&pt(places[n])))
             .collect();
-        let stubs: Vec<(XY, XY, usize)> = (chart.stubs.iter())
-            .map(|s| {
-                (
-                    places[s.inside],
-                    stub_end(places[s.inside], s.dir),
-                    s.outside,
-                )
-            })
-            .filter(|(a, b, _)| touches(*a, *b, &near))
-            .collect();
+        let stub = |s: &Stub| {
+            let from = places[s.inside];
+            (from, stub_end(from, s.dir), s.outside)
+        };
+        let ends: Vec<(XY, XY, usize)> = chart.stubs.iter().map(stub).collect();
+        let in_sight = |(a, b, _): &&(XY, XY, usize)| touches(*a, *b, &near);
+        let stubs: Vec<(XY, XY, usize)> = ends.iter().filter(in_sight).copied().collect();
 
+        // What blends gates into the colour of their other end, over them.
+        let mut blends: Vec<(XY, XY, Rgb)> = Vec::new();
         window.paint_layer(|window| {
-            let gate = color(t.map_gate);
             // Where names are, gates leave the systems some air.
             let air = if gap >= CLOSE { r + GATE_GAP } else { 0.0 };
             for g in &chart.gates {
@@ -574,17 +618,35 @@ impl Scene {
                 }
                 let (a, b) = shorten(a, b, air);
                 let far = g.crosses == Crosses::Region && chart.kind == Kind::NewEden;
-                let ink = gate.opacity(if far { FAR_GATE } else { GATE });
+                let out = g.crosses != Crosses::Nothing;
+                let strength = match (far, out) {
+                    (true, _) => FAR_GATE,
+                    (_, true) => OUT_GATE,
+                    _ => GATE,
+                };
+                let system = |node: usize| chart.nodes[node].system;
+                let inks = self.gate_inks(system(g.a), system(g.b), strength);
                 // Dashes are many sprites: only where they can be told.
-                let dash = g.crosses != Crosses::Nothing && !far && gap >= CLOSE;
-                match dash {
-                    true => dashed(a, b, DASH, ink, window, cx),
-                    false => line(a, b, GATE_WIDTH, ink, window, cx),
+                if out && !far && gap >= CLOSE {
+                    dashed(a, b, DASH, inks, window, cx);
+                    continue;
                 }
+                let (ink, into) = blend(inks, length(a, b));
+                line(Stroke::Solid, a, b, ink, window, cx);
+                blends.extend(into.map(|ink| (a, b, ink)));
             }
-            for &(a, b, _) in &stubs {
+            for (stub, &(a, b, outside)) in chart.stubs.iter().zip(&ends) {
+                if !touches(a, b, &near) {
+                    continue;
+                }
                 let (a, b) = shorten(a, b, r + GATE_GAP);
-                dashed(a, b, STUB_DASH, gate.opacity(GATE), window, cx);
+                let inks = self.gate_inks(chart.nodes[stub.inside].system, outside, STUB_GATE);
+                dashed(a, b, STUB_DASH, inks, window, cx);
+            }
+        });
+        window.paint_layer(|window| {
+            for &(a, b, ink) in &blends {
+                line(Stroke::Fade, a, b, ink, window, cx);
             }
         });
 
@@ -917,6 +979,15 @@ mod tests {
             shorten((0.0, 0.0), (30.0, 0.0), 10.0),
             ((0.0, 0.0), (30.0, 0.0))
         );
+    }
+
+    #[test]
+    fn gates_blend_only_where_it_shows() {
+        let (green, orange) = (Rgb(0x00FF00), Rgb(0xFF8000));
+        assert_eq!(blend((green, green), 100.0), (green, None));
+        assert_eq!(blend((green, orange), 100.0), (green, Some(orange)));
+        // From afar: the one between them.
+        assert_eq!(blend((green, orange), 10.0), (Rgb(0x80C000), None));
     }
 
     #[test]
