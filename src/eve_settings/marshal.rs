@@ -116,6 +116,32 @@ impl Node {
         }
     }
 
+    /// A string of EVE's own table, by its number: the files don't say
+    /// which string it is.
+    pub fn table(&self) -> Option<u8> {
+        match self {
+            Node::Raw { bytes, .. } => match bytes[..] {
+                [0x11, n] => Some(n),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// A number, whole or not.
+    pub fn number(&self) -> Option<f64> {
+        match self {
+            Node::Raw { bytes, .. } if self.op() == Some(0x0A) => {
+                Some(f64::from_le_bytes(bytes[1..].try_into().ok()?))
+            }
+            _ if self.op() == Some(0x0B) => Some(0.0),
+            _ => match self.key()? {
+                Key::Int(n) => Some(*n as f64),
+                _ => None,
+            },
+        }
+    }
+
     /// The value of a dict entry by string key.
     pub fn get(&self, key: &str) -> Option<&Node> {
         let Node::Dict(items) = self else {
@@ -560,6 +586,12 @@ pub(crate) mod test_util {
         }
     }
 
+    pub fn f(n: f64) -> Node {
+        let mut bytes = vec![0x0A];
+        bytes.extend(n.to_le_bytes());
+        Node::Raw { bytes, key: None }
+    }
+
     pub fn dict(items: Vec<(Node, Node)>) -> Node {
         Node::Dict(items)
     }
@@ -652,6 +684,19 @@ mod tests {
         let mut wide = vec![5];
         wide.extend([0; 20]);
         assert_eq!(int_key(&wide), Key::Int(5));
+    }
+
+    #[test]
+    fn reads_numbers_and_strings_of_the_table() {
+        let raw = |bytes: &[u8]| Reader::raw(bytes[0], &bytes[1..], None);
+        assert_eq!(f(0.7).number(), Some(0.7));
+        assert_eq!(raw(&[0x0B]).number(), Some(0.0));
+        assert_eq!(i(-3).number(), Some(-3.0));
+        assert_eq!(s("3").number(), None);
+        assert_eq!(raw(&[0x11, 29]).table(), Some(29));
+        for other in [raw(&[0x0B]), raw(&[0x06, 29]), dict(vec![])] {
+            assert_eq!(other.table(), None);
+        }
     }
 
     #[test]

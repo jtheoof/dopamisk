@@ -15,6 +15,7 @@ pub mod graphics;
 pub mod layout;
 pub mod marshal;
 pub mod merge;
+pub mod overview;
 pub mod sync;
 
 #[cfg(test)]
