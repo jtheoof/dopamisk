@@ -529,12 +529,17 @@ impl Pointer {
     }
 }
 
+pub fn options_label(open: bool) -> &'static str {
+    if open {
+        "Hide Options"
+    } else {
+        "Show Options"
+    }
+}
+
 /// The button of the toolbar that shows or hides the options.
 pub fn options_button(open: bool) -> Button {
-    let label = if open { "Hide Options" } else { "Show Options" };
-    Button::icon_only("options", icons::SETTINGS, label)
-        .tip(label)
-        .selected(open)
+    Button::icon_only("options", icons::SETTINGS, options_label(open)).selected(open)
 }
 
 /// Said where the list would be.

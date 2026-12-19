@@ -338,7 +338,7 @@ Kills come from all of New Eden, so to begin with only systems within 9 jumps of
 - A list of pilots becomes a table: corporation, alliance, how dangerous they are, whether they fly in gangs, what they've flown lately, and what zKillboard tags them with (Cyno, Blops, FC, Ganker, Awox...), by its rules and in its colours: point at the tags for what they mean. [Hostiles](#friends-and-hostiles) come first. Click a column to sort by it, double-click a pilot to open zKillboard. Totals per alliance, corporation and militia are beside it.
 - A d-scan becomes ships by class and by type, structures and the rest, all of it or only what's on or off grid.
 - **Copy as Image** puts the scan on the clipboard as a picture, for a chat. It doesn't show who's your friend. But if you leave your friends out of the table, they aren't in the picture either: whoever has the same list can tell who's missing.
-- **Options** turns the opening off for either kind, leaves out your own characters, your friends if you like, and the pilots, corporations and alliances you name, and picks the columns.
+- The options (**Show Options**) turn the opening off for either kind, leave out your own characters, your friends if you like, and the pilots, corporations and alliances you name, and pick the columns.
 
 To notice scans, Dopamisk looks at text as it's copied, on your computer only. A list of pilots is taken only while an EVE client has the focus. Anything that isn't a scan, nor about [sites to mine](docs/mining-sources.md), is dropped at once, never kept, logged or sent, and what password managers mark as secret isn't read. The pilots' names go to ESI and their IDs to zKillboard; the answers are kept in `~/.cache/dopamisk/scanner.json`. A d-scan is sent nowhere.
 

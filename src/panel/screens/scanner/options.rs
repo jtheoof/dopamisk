@@ -42,7 +42,7 @@ impl ScannerView {
             let (state, gone) = (self.state.clone(), name.clone());
             Button::new(SharedString::from(format!("left-out-{name}")), name.clone())
                 .icon(icons::REMOVE)
-                .accessibility_label(format!("Stop Leaving Out {name}"))
+                .accessibility_label(format!("Remove {name}"))
                 .on_click(move |_, _, cx| {
                     state.update(cx, |s, cx| s.remove_left_out(gone.clone(), cx))
                 })
@@ -68,7 +68,7 @@ impl ScannerView {
                         TextInput::new(&self.name).placeholder("Pilot, corporation or alliance"),
                     ))
                     .child(
-                        Button::new("leave-out", "Leave Out")
+                        Button::new("leave-out", "Add Name")
                             .disabled(self.name.read(cx).value().trim().is_empty())
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.leave_out(window, cx)),
