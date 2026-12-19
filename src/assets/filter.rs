@@ -121,6 +121,16 @@ impl AssetSettings {
         }
     }
 
+    pub fn switch(&mut self, name: &str, on: bool) {
+        for filter in self.filters.iter_mut().filter(|f| same(&f.name, name)) {
+            filter.on = on;
+        }
+    }
+
+    pub fn switch_all_off(&mut self) {
+        self.filters.iter_mut().for_each(|f| f.on = false);
+    }
+
     pub fn remove(&mut self, name: &str) {
         self.filters.retain(|f| !same(&f.name, name));
     }
@@ -164,6 +174,9 @@ pub struct Filter {
     pub name: String,
     #[serde(default, rename = "match")]
     pub matches: Match,
+    /// The list goes by it. Kept, so that it's still so the next time.
+    #[serde(default)]
+    pub on: bool,
     pub conditions: Vec<Condition>,
 }
 
@@ -418,10 +431,12 @@ impl Filter {
         self.conditions.iter().find_map(Condition::problem)
     }
 
-    /// What it lets through says as much: without its name, and the
-    /// conditions that mean nothing yet.
+    /// For the list, where two that let the same through are the same:
+    /// without its name, whether it's on, and the conditions that mean
+    /// nothing yet.
     pub fn complete(mut self) -> Filter {
         self.name.clear();
+        self.on = true;
         self.conditions.retain(|c| c.problem().is_none());
         self
     }
@@ -480,6 +495,7 @@ fn to_begin_with() -> Vec<Filter> {
     let filter = |name: &str, matches, conditions: &[(What, How, &str)]| Filter {
         name: name.into(),
         matches,
+        on: false,
         conditions: (conditions.iter())
             .map(|(what, how, value)| Condition::new(*what, *how, value))
             .collect(),
@@ -676,6 +692,7 @@ mod tests {
         Filter {
             name: "Test".into(),
             matches,
+            on: false,
             conditions: conditions.iter().map(new).collect(),
         }
     }
@@ -902,6 +919,7 @@ mod tests {
         let settings: AssetSettings = toml::from_str(text).unwrap();
         assert_eq!(settings.filters.len(), 1);
         assert_eq!(settings.filters[0].conditions[0].value, "5");
+        assert!(!settings.filters[0].on, "it doesn't say");
         assert_eq!(settings.unread.len(), 3);
         let says = settings.troubles();
         assert!(
@@ -925,5 +943,33 @@ mod tests {
         assert_eq!(settings.in_order()[0].name, "Another Name");
         settings.remove("another name");
         assert!(settings.named("Another Name").is_none());
+    }
+
+    #[test]
+    fn those_on_are_still_on_the_next_time() {
+        let mut config = older();
+        let on = |config: &Config| -> Vec<String> {
+            let filters = config.assets.in_order().into_iter();
+            filters.filter(|f| f.on).map(|f| f.name.clone()).collect()
+        };
+        assert!(on(&config).is_empty(), "none to begin with");
+        let again = |config: &Config| toml::from_str::<Config>(&written(config)).unwrap();
+        config.assets.switch("ships", true);
+        config.assets.switch("Blueprint Originals", true);
+        config.assets.switch("Not One of Them", true);
+        config = again(&config);
+        assert_eq!(on(&config), ["Blueprint Originals", "Ships"]);
+        config.assets.switch("Ships", false);
+        config = again(&config);
+        assert_eq!(on(&config), ["Blueprint Originals"]);
+        // Removed and put back.
+        let removed = config.assets.named("Blueprint Originals").unwrap().clone();
+        config.assets.remove(&removed.name);
+        assert!(on(&again(&config)).is_empty());
+        config.assets.keep(None, &removed);
+        assert_eq!(on(&again(&config)), ["Blueprint Originals"]);
+        config.assets.switch_all_off();
+        assert!(on(&again(&config)).is_empty());
+        assert_eq!(config.assets.filters.len(), 4);
     }
 }

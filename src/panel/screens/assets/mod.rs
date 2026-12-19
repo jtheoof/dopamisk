@@ -11,7 +11,6 @@ mod rows;
 mod strip;
 mod view;
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -59,12 +58,10 @@ pub struct Assets {
     /// Nothing can be new before then, in Unix time.
     next: i64,
     ticking: Option<Task<()>>,
-    /// The filters that are on, by name, until the window is closed.
-    on: BTreeSet<String>,
     /// The filter in the form. It's kept when the window is closed.
     draft: Option<Draft>,
-    /// The last filter removed, to put it back, and whether it was on.
-    removed: Option<(Filter, bool)>,
+    /// The last filter removed, to put it back.
+    removed: Option<Filter>,
     /// Where the keyboard goes next, as what had it is gone: to this filter,
     /// or to New Filter.
     left: Option<Option<String>>,
@@ -92,7 +89,6 @@ impl Screen for Assets {
             logins: Known::Unread,
             next: 0,
             ticking: None,
-            on: BTreeSet::new(),
             draft: None,
             removed: None,
             left: None,
@@ -116,7 +112,6 @@ impl Screen for Assets {
         });
         if !visible {
             self.ticking = None;
-            self.on.clear();
             self.removed = None;
             return;
         }
@@ -312,8 +307,7 @@ impl Assets {
     /// The names of those that are on, as they're shown.
     fn names_on(&self, cx: &App) -> Vec<String> {
         let filters = self.settings(cx).in_order().into_iter();
-        let on = filters.filter(|f| self.on.contains(&f.name));
-        on.map(|f| f.name.clone()).collect()
+        filters.filter(|f| f.on).map(|f| f.name.clone()).collect()
     }
 
     /// Those the list goes by: the one in the form alone, while it's open.
@@ -322,22 +316,16 @@ impl Assets {
             return vec![draft.filter()];
         }
         let filters = self.settings(cx).filters.iter();
-        filters
-            .filter(|f| self.on.contains(&f.name))
-            .cloned()
-            .collect()
+        filters.filter(|f| f.on).cloned().collect()
     }
 
     fn switch(&mut self, name: String, on: bool, cx: &mut Context<Self>) {
-        match on {
-            true => self.on.insert(name),
-            false => self.on.remove(&name),
-        };
+        self.shared.edit(cx, move |c| c.assets.switch(&name, on));
         cx.notify();
     }
 
     fn switch_all_off(&mut self, cx: &mut Context<Self>) {
-        self.on.clear();
+        self.shared.edit(cx, |c| c.assets.switch_all_off());
         cx.notify();
     }
 
@@ -397,10 +385,6 @@ impl Assets {
         };
         let filter = draft.filter();
         let before = draft.original.map(|o| o.name);
-        let was_on = before.as_ref().is_none_or(|name| self.on.remove(name));
-        if was_on {
-            self.on.insert(filter.name.clone());
-        }
         self.left = Some(Some(filter.name.clone()));
         self.shared.edit(cx, move |c| {
             c.assets.keep(before.as_deref(), &filter);
@@ -413,17 +397,14 @@ impl Assets {
             return;
         };
         let name = filter.name.clone();
-        self.removed = Some((filter, self.on.remove(&name)));
+        self.removed = Some(filter);
         self.left = Some(None);
         self.shared.edit(cx, move |c| c.assets.remove(&name));
         cx.notify();
     }
 
     fn undo_remove(&mut self, cx: &mut Context<Self>) {
-        if let Some((filter, was_on)) = self.removed.take() {
-            if was_on {
-                self.on.insert(filter.name.clone());
-            }
+        if let Some(filter) = self.removed.take() {
             self.left = Some(Some(filter.name.clone()));
             self.shared.edit(cx, move |c| c.assets.keep(None, &filter));
             cx.notify();

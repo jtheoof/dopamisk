@@ -228,7 +228,7 @@ impl AssetsView {
         let checkbox = Checkbox::new(gpui::SharedString::from(format!("filter-{name}")))
             .label(name.clone())
             .truncate()
-            .checked(state.read(cx).on.contains(&name))
+            .checked(filter.on)
             .focus(&focus)
             .on_change(move |on, _, cx| {
                 let name = switched.clone();
