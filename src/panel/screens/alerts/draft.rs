@@ -125,7 +125,7 @@ impl Draft {
             }
         }
         let does = rule.popup || rule.desktop || rule.sound.is_some();
-        (!does).then_some("Choose what to do: a notification, a sound, or both.")
+        (!does).then_some("Choose a notification or a sound.")
     }
 }
 

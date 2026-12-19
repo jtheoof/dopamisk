@@ -1,5 +1,6 @@
 //! The form for one rule. What's chosen goes to the draft in the state at
-//! once, and the sentence at the top says what it means.
+//! once, and the sentence above the buttons says what it means: there it
+//! moves nothing when it takes another line.
 
 use std::path::PathBuf;
 
@@ -23,6 +24,7 @@ use crate::panel::kit::{
 };
 use crate::panel::screens::{logins::without, Shared};
 use crate::panel::theme::{color, size, text, tokens};
+use crate::panel::tokens::Tokens;
 
 /// Jumps to choose from.
 const JUMPS: [u32; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 30, 50];
@@ -493,7 +495,8 @@ impl Editor {
                     Tone::Secondary,
                 ))
             });
-        vec![what.into_any_element(), place.into_any_element()]
+        // First where, which a small window would have out of sight.
+        vec![place.into_any_element(), what.into_any_element()]
     }
 
     /// Which of the rule's characters EVE doesn't tell about, and what to do.
@@ -603,7 +606,13 @@ impl Editor {
                     this.change(cx, |d| d.does_mut().group = Some(name.clone()));
                 }))
         });
+        let (state, trying) = (self.state.clone(), d.rule());
+        let nothing = !(trying.popup || trying.desktop || trying.sound.is_some());
+        let try_it = Button::new("try", "Try It")
+            .disabled(nothing)
+            .on_click(move |_, _, cx| state.update(cx, |s, cx| s.try_rule(&trying, cx)));
         Section::new("What to Do")
+            .action(try_it)
             .child(self.flag("Show a Notification", d.does().popup, |d, on| {
                 d.does_mut().popup = on
             }))
@@ -647,6 +656,24 @@ impl Editor {
             ))
             .into_any_element()
     }
+}
+
+/// What the alert is, as it's written now.
+fn sentence(d: &Draft, t: &Tokens) -> Div {
+    let rule = d.rule();
+    column(size::S2)
+        .child(
+            div()
+                .text_size(text::BODY)
+                .text_color(color(t.text_strong))
+                .child(rule.when.sentence()),
+        )
+        .child(
+            div()
+                .text_size(text::DETAIL)
+                .text_color(color(t.text_secondary))
+                .child(rule.then()),
+        )
 }
 
 /// A row of the form, its label above where there's no room beside.
@@ -766,24 +793,8 @@ impl Render for Editor {
             return div();
         };
         let narrow = is_narrow(window);
-        let rule = d.rule();
-        let says = column(size::S2)
-            .flex_none()
-            .px(size::S24)
-            .py(size::S12)
-            .bg(color(t.surface_header))
-            .child(
-                div()
-                    .text_size(text::BODY)
-                    .text_color(color(t.text_strong))
-                    .child(rule.when.sentence()),
-            )
-            .child(
-                div()
-                    .text_size(text::DETAIL)
-                    .text_color(color(t.text_secondary))
-                    .child(rule.then()),
-            );
+        // Then the sentence goes with the rest, for some of it to be in sight.
+        let short = window.viewport_size().height < size::SHORT;
         let state = self.state.clone();
         let kinds = Tabs::new("kind", Kind::ALL.map(Kind::label))
             .selected(Kind::ALL.iter().position(|k| *k == d.kind).unwrap_or(0))
@@ -800,26 +811,18 @@ impl Render for Editor {
             .py(size::S16)
             .child(kinds)
             .children(when)
-            .child(self.does(&d, narrow, cx));
+            .child(self.does(&d, narrow, cx))
+            .when(short, |form| form.child(sentence(&d, &t)));
         let problem = d.problem();
         let act = |act: fn(&mut Alerts, &mut Context<Alerts>)| {
             let state = self.state.clone();
             move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| state.update(cx, act)
         };
-        let trying = rule.clone();
-        let state = self.state.clone();
-        let nothing = !(rule.popup || rule.desktop || rule.sound.is_some());
         let buttons = ButtonRow::new()
             .button(
                 Button::new("cancel", "Cancel")
                     .tall()
                     .on_click(act(|s, cx| s.show(Page::Rules, cx))),
-            )
-            .button(
-                Button::new("try", "Try It")
-                    .tall()
-                    .disabled(nothing)
-                    .on_click(move |_, _, cx| state.update(cx, |s, cx| s.try_rule(&trying, cx))),
             )
             .button(
                 Button::new("save", "Save")
@@ -839,8 +842,6 @@ impl Render for Editor {
             .flex()
             .flex_col()
             .size_full()
-            .child(says)
-            .child(rule_off())
             .child(
                 div()
                     .flex_1()
@@ -848,6 +849,10 @@ impl Render for Editor {
                     .child(div().size_full().child(form).overflow_y_scrollbar()),
             )
             .child(rule_off())
+            .when(!short, |form| {
+                let says = sentence(&d, &t).flex_none().px(size::S24).pt(size::S12);
+                form.child(says.bg(color(t.surface_header)))
+            })
             .child(
                 row()
                     .flex_none()
