@@ -147,13 +147,16 @@ impl Sites {
         } else if gas {
             Kind::Gas
         } else {
-            // Sorted, so only those that begin with one of its words.
+            // Sorted, and a space comes before any letter: those whose first
+            // word is one of its words are side by side.
             let mut kinds: Vec<Kind> = Vec::new();
             let words: BTreeSet<&str> = key.split(' ').filter(|w| !w.is_empty()).collect();
             for word in words {
                 let from = self.mined.partition_point(|(what, _)| what.as_str() < word);
-                let from = self.mined[from..].iter();
-                let here = from.take_while(|(what, _)| what.starts_with(word));
+                let first = |what: &str| what.split(' ').next() == Some(word);
+                let here = self.mined[from..]
+                    .iter()
+                    .take_while(|(what, _)| first(what));
                 let here = here.filter(|(what, _)| has_words(&key, what));
                 kinds.extend(here.map(|&(_, kind)| kind));
             }
@@ -184,6 +187,17 @@ mod tests {
 
     fn known(name: &str, kind: Kind) -> Option<(String, Kind, bool)> {
         Some((name.to_string(), kind, true))
+    }
+
+    /// The quick way finds what trying each of them would.
+    #[test]
+    fn all_that_is_mined_is_found() {
+        for (what, kind) in &sites().mined {
+            let found = sites().find(&format!("Some {what} here")).unwrap();
+            let all = sites().mined.iter().filter(|(w, _)| has_words(what, w));
+            let one = all.map(|(_, k)| *k).collect::<BTreeSet<_>>().len() == 1;
+            assert!(found.kind == *kind || !one, "{what}");
+        }
     }
 
     #[test]
