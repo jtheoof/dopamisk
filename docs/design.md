@@ -360,16 +360,25 @@ never a website's:
 | | Says | Colour |
 |---|---|---|
 | Some are available | only those, by name alone; "…, back by now" if nobody saw it | `text` |
-| None is | the next one back, "…, back in 2h 38m" | `text-secondary` |
-| Nothing is known of some, and none is available | the next one back, then those: "…, upgrade installed" or "…, could be there" | `text-secondary` |
+| None is | the next one back, "…, back in 2h 38m", with "at most" if only the longest it takes is known, or "…, mined out" if not even that | `text-secondary` |
+| Some may be there, and none is available | the next one back, then those: "…, upgrade installed" or "…, could be there" | `text-secondary` |
 
 Not in the dots' blues: one is nearly Nord's `primary`, which is the
-characters' line. Three lines, then "+2 more", which counts only what would
-be shown. Names are whole, but for those over 50 characters, longer than any
-of the game's: they end in "…", before the state. A system that's pointed at
-has all its sites with whole names, 12 lines at most, in the same two
-colours, and no line is dropped for want of room. The one picked keeps the
-short lines: its details have the rest, each with who told of it and when.
+characters' line. Three sites, then "+2 more", which counts only what would
+be said; a fourth has the line that "+1 more" would take. Names are whole,
+but for those over 50 characters, longer than any of the game's: they end in
+"…", before the state. Where there's no room the sites go all together, as a
+few of them would look like all.
+
+Pointing at a system, from afar too, says all its sites with whole names, 12
+and then "+5 more", in the same two colours, unless intel has a popup there.
+That's over the other names, which stay where they are, starts where the
+short one was, stays in the window and drops nothing. A system that's picked
+keeps the short one: its details have the rest, each with who told of it and
+when.
+
+In the legend the rings are "Upgrade installed" if that's so of all those
+shown, or else "Could be there".
 
 ## Typography
 

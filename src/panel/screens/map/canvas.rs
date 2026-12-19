@@ -190,6 +190,10 @@ fn shape(
 #[derive(Default)]
 pub struct OnTop {
     labels: Vec<Label>,
+    /// Of the system pointed at: over those too.
+    pointed: Option<Label>,
+    /// Those under the labels that a plate must not dim.
+    dots: Vec<Dot>,
     rings: Vec<(XY, f32, Hsla)>,
 }
 
@@ -206,11 +210,45 @@ impl OnTop {
                 label.paint_plate(background, window);
             }
         });
+        self.paint_dots(window);
         window.paint_layer(|window| {
             for label in &self.labels {
                 label.paint_text(window, cx);
             }
         });
+        if let Some(label) = &self.pointed {
+            window.paint_layer(|window| label.paint_plate(background, window));
+            self.paint_dots(window);
+            window.paint_layer(|window| label.paint_text(window, cx));
+        }
+    }
+
+    fn paint_dots(&self, window: &mut Window) {
+        window.paint_layer(|window| self.dots.iter().for_each(|dot| dot.paint(window)));
+    }
+}
+
+/// A system, `r` in radius.
+struct Dot {
+    at: XY,
+    r: f32,
+    ink: Hsla,
+    /// If it's a ring: what's in it, and its colour if it's too small.
+    hollow: Option<(Hsla, Hsla)>,
+}
+
+impl Dot {
+    fn paint(&self, window: &mut Window) {
+        let &Dot { at, r, ink, hollow } = self;
+        if let Some((background, quiet)) = hollow {
+            self::hollow(at, r, ink, quiet, background, window);
+        } else if r > 2.0 {
+            disc(at, r, ink, window);
+        } else {
+            // Too small to tell a square from a disc, at a fifth of the
+            // quads.
+            window.paint_quad(fill(around(at, r), ink));
+        }
     }
 }
 
@@ -227,6 +265,10 @@ struct Label {
     always: bool,
     /// The lines it can't do without: the rest go when there's no room.
     least: usize,
+    /// The last of them that only make sense together.
+    together: usize,
+    /// Which of the spots by its system it's at.
+    spot: usize,
     /// How much further from its system it starts.
     aside: f32,
 }
@@ -272,6 +314,8 @@ impl Label {
             at,
             size: Self::size(&lines),
             least: lines.len(),
+            together: 0,
+            spot: 0,
             lines,
             region: None,
             on_top,
@@ -295,37 +339,62 @@ impl Label {
         (self.at, (self.at.0 + self.size.0, self.at.1 + self.size.1))
     }
 
-    /// Put it by a system of radius `r`, right of it or else left, under
-    /// or over it, where nothing is yet, shorter if it has to be; false if
-    /// there's no room.
-    fn place(&mut self, (x, y): XY, r: f32, taken: &mut Taken) -> bool {
+    /// The spots by a system of radius `r`: right of it, left, under, over.
+    fn spots(&self, (x, y): XY, r: f32) -> [XY; 6] {
         let aside = r + RING + 3.0 + self.aside;
         let (w, h) = self.size;
-        let spots = [
+        [
             (x + aside, y + 2.0),
             (x + aside, y - h - 2.0),
             (x - aside - w, y + 2.0),
             (x - aside - w, y - h - 2.0),
             (x - w / 2.0, y + aside),
             (x - w / 2.0, y - aside - h),
-        ];
-        for at in spots {
-            self.at = at;
+        ]
+    }
+
+    /// Put it by a system of radius `r` where nothing is yet, shorter if it
+    /// has to be; false if there's no room.
+    fn place(&mut self, (x, y): XY, r: f32, taken: &mut Taken) -> bool {
+        let spots = self.spots((x, y), r);
+        for (spot, at) in spots.into_iter().enumerate() {
+            (self.at, self.spot) = (at, spot);
             if taken.is_free(self.area()) {
                 taken.add(self.area());
                 return true;
             }
         }
         if self.lines.len() > self.least {
-            self.lines.pop();
+            let less = self.lines.len() - self.together.max(1);
+            self.lines.truncate(less.max(self.least));
+            self.together = 0;
             self.size = Self::size(&self.lines);
             return self.place((x, y), r, taken);
         }
-        self.at = spots[0];
+        (self.at, self.spot) = (spots[0], 0);
         if self.always {
             taken.add(self.area());
         }
         self.always
+    }
+
+    /// Put it by a system of radius `r`, whatever it covers but `beside`: at
+    /// the same spot as `short`, so that it doesn't jump, if all of it is
+    /// in the map there.
+    fn put(&mut self, at: XY, r: f32, short: Option<usize>, map: Area, beside: &Taken) {
+        let spots = self.spots(at, r);
+        let ((left, top), (right, bottom)) = map;
+        let (w, h) = self.size;
+        let fits = |&&(x, y): &&XY| {
+            let inside = x >= left && y >= top && x + w <= right && y + h <= bottom;
+            inside && beside.is_free(((x, y), (x + w, y + h)))
+        };
+        let first = spots[short.unwrap_or(0)];
+        let spot = [first].iter().chain(&spots).find(fits).copied();
+        self.at = spot.unwrap_or_else(|| {
+            let (x, y) = first;
+            (x.min(right - w).max(left), y.min(bottom - h).max(top))
+        });
     }
 
     /// What's behind it is dimmed, not hidden: gates go on under names.
@@ -594,17 +663,13 @@ impl Scene {
     }
 
     /// The dot of a system, `r` in radius.
-    fn dot(&self, system: usize, at: XY, r: f32, window: &mut Window) {
-        let ink = self.system_color(system);
-        if self.painted.hollow.systems.contains(&system) {
-            let background = color(self.tokens.map_background);
-            hollow(at, r, ink, self.quiet(), background, window);
-        } else if r > 2.0 {
-            disc(at, r, ink, window);
-        } else {
-            // Too small to tell a square from a disc, at a fifth of the
-            // quads.
-            window.paint_quad(fill(around(at, r), ink));
+    fn dot(&self, system: usize, at: XY, r: f32) -> Dot {
+        let hollow = self.painted.hollow.systems.contains(&system);
+        Dot {
+            at,
+            r,
+            ink: self.system_color(system),
+            hollow: hollow.then(|| (color(self.tokens.map_background), self.quiet())),
         }
     }
 
@@ -711,7 +776,9 @@ impl Scene {
             .map(|&(region, middle)| (region, place(middle)))
             .filter(|(_, middle)| near.contains(&pt(*middle)))
             .collect();
-        let labels = self.labels(&places, &seen, &stubs, &regions, gap, shaped, window);
+        let map = (origin, (origin.0 + w, origin.1 + h));
+        let (labels, pointed) =
+            self.labels(&places, &seen, &stubs, &regions, gap, map, shaped, window);
         let background = color(t.map_background);
         let opens = |l: &Label| Some((l.region?, l.area()));
         let opens = labels.iter().filter_map(opens).collect();
@@ -738,10 +805,10 @@ impl Scene {
                 disc(*at, glow_radius(r), ink, window);
             }
             for &n in &seen {
-                self.dot(chart.nodes[n].system, places[n], r, window);
+                self.dot(chart.nodes[n].system, places[n], r).paint(window);
             }
             for &(_, end, system) in &stubs {
-                self.dot(system, end, r * 0.7, window);
+                self.dot(system, end, r * 0.7).paint(window);
             }
             for (intel, at) in &intel {
                 let width = if intel.is_fresh(self.now) { 2.0 } else { 1.0 };
@@ -765,7 +832,7 @@ impl Scene {
             for &n in &seen {
                 let system = chart.nodes[n].system;
                 if self.speaks(system) {
-                    self.dot(system, places[n], r, window);
+                    self.dot(system, places[n], r).paint(window);
                 }
             }
         });
@@ -778,10 +845,31 @@ impl Scene {
         (
             opens,
             OnTop {
+                dots: self.dots_under(over.iter().chain(&pointed), &places, &seen, r),
                 labels: over,
+                pointed,
                 rings,
             },
         )
+    }
+
+    /// The dots that `labels` cover and must not dim.
+    fn dots_under<'a>(
+        &self,
+        labels: impl Iterator<Item = &'a Label>,
+        places: &[XY],
+        seen: &[usize],
+        r: f32,
+    ) -> Vec<Dot> {
+        let mut covered = Taken::default();
+        labels.for_each(|label| covered.add(label.area()));
+        let dot = |&n: &usize| {
+            let (system, (x, y)) = (self.chart.nodes[n].system, places[n]);
+            let area = ((x - r, y - r), (x + r, y + r));
+            let dimmed = self.speaks(system) && !covered.is_free(area);
+            dimmed.then(|| self.dot(system, places[n], r))
+        };
+        seen.iter().filter_map(dot).collect()
     }
 
     /// How much further the ships around a system go than its glow.
@@ -857,6 +945,78 @@ impl Scene {
             .collect()
     }
 
+    /// The name of node `n` and what's said of it, or `all` there is to say
+    /// if it's pointed at.
+    #[allow(clippy::too_many_arguments)]
+    fn label(
+        &self,
+        n: usize,
+        all: bool,
+        at: XY,
+        gap: f32,
+        pilots: &HashMap<usize, SharedString>,
+        shaped: &mut Shaped,
+        window: &Window,
+    ) -> Label {
+        let t = &self.tokens;
+        let system = self.chart.nodes[n].system;
+        let picked = Some(n) == self.picked;
+        let intel = self.intel.get(&system);
+        let new = intel.is_some_and(|i| i.age(self.now) == Age::New);
+        let (name, security) = self.name(system, shaped, window);
+        let mut lines = vec![vec![name, security]];
+        let mut least = 1;
+        let mut say = |text: SharedString, ink: Rgb, shaped: &mut Shaped| {
+            lines.push(vec![shaped.shape(text, text::DETAIL, ink, window)]);
+        };
+        if let Some(names) = pilots.get(&system).filter(|_| gap >= NAMES) {
+            say(names.clone(), t.primary, shaped);
+            least += 1;
+        }
+        if let Some(intel) = intel {
+            least += 1;
+            let ago = ago(self.now - intel.time);
+            // What there is in a word: how many, or the first thing said
+            // when nobody counted.
+            let (what, rest) = match (intel.clear, intel.count, &intel.lines[..]) {
+                (true, ..) => ("Clear".to_string(), &[][..]),
+                (_, 0, [first, rest @ ..]) => (first.clone(), rest),
+                (_, 1, lines) => ("1 hostile".into(), lines),
+                (_, n, lines) => (format!("{n} hostiles"), lines),
+            };
+            let said = format!("{what}, {ago}");
+            say(said.into(), self.intel_ink(intel), shaped);
+            // The details have the rest of the system picked.
+            if (new || all) && !picked {
+                let more = rest.iter().filter(|line| **line != what);
+                for line in more.take(INTEL_LINES) {
+                    say(line.clone().into(), t.text, shaped);
+                }
+            }
+        }
+        let mut together = 0;
+        if gap >= NOTES || ((all || picked) && self.notes_afar) {
+            for note in (self.notes)(system, all && !picked) {
+                let ink = match note.stands_out {
+                    true => t.text,
+                    false => t.text_secondary,
+                };
+                say(note.text.into(), ink, shaped);
+                together += 1;
+            }
+        }
+        // Up close, what matters is never left out for a neighbour; from
+        // afar there may be fights everywhere.
+        let matters = intel.is_some() || pilots.contains_key(&system);
+        let always = picked || (matters && gap >= NAMES);
+        let mut label = Label::new(at, lines, new || always);
+        label.always = always;
+        label.aside = self.room_for_ships(system, gap);
+        label.least = least;
+        label.together = together;
+        label
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn labels(
         &self,
@@ -865,81 +1025,33 @@ impl Scene {
         stubs: &[(XY, XY, usize)],
         regions: &[(u32, XY)],
         gap: f32,
+        map: Area,
         shaped: &mut Shaped,
         window: &Window,
-    ) -> Vec<Label> {
+    ) -> (Vec<Label>, Option<Label>) {
         let t = &self.tokens;
         let pilots = self.pilots();
         let r = radius(gap);
         let mut labels: Vec<(XY, Label)> = Vec::new();
+        // Placed as if nothing was pointed at, so that names stay put under
+        // the pointer. Then the one pointed at says all there is to say.
+        let mut short = None;
+        let mut pointed = None;
         for &n in seen {
             let system = self.chart.nodes[n].system;
             if self.popups.iter().any(|p| p.0 == system) {
                 continue;
             }
-            let intel = self.intel.get(&system);
-            let new = intel.filter(|i| i.age(self.now) == Age::New);
-            let hovered = Some(n) == self.hovered;
-            let shown = hovered || Some(n) == self.picked;
-            if gap < NAMES && new.is_none() && !shown {
+            if Some(n) == self.hovered {
+                let label = self.label(n, true, places[n], gap, &pilots, shaped, window);
+                pointed = Some((places[n], label));
+            }
+            let is_new = |i: &&Intel| i.age(self.now) == Age::New;
+            let new = self.intel.get(&system).filter(is_new).is_some();
+            if gap < NAMES && !new && Some(n) != self.picked {
                 continue;
             }
-            let (name, security) = self.name(system, shaped, window);
-            let mut lines = vec![vec![name, security]];
-            let mut least = 1;
-            let mut say = |text: SharedString, ink: Rgb, shaped: &mut Shaped| {
-                lines.push(vec![shaped.shape(text, text::DETAIL, ink, window)]);
-            };
-            if let Some(names) = pilots.get(&system).filter(|_| gap >= NAMES) {
-                say(names.clone(), t.primary, shaped);
-                least += 1;
-            }
-            if let Some(intel) = intel {
-                least += 1;
-                let ago = ago(self.now - intel.time);
-                // What there is in a word: how many, or the first thing
-                // said when nobody counted.
-                let (what, rest) = match (intel.clear, intel.count, &intel.lines[..]) {
-                    (true, ..) => ("Clear".to_string(), &[][..]),
-                    (_, 0, [first, rest @ ..]) => (first.clone(), rest),
-                    (_, 1, lines) => ("1 hostile".into(), lines),
-                    (_, n, lines) => (format!("{n} hostiles"), lines),
-                };
-                say(
-                    format!("{what}, {ago}").into(),
-                    self.intel_ink(intel),
-                    shaped,
-                );
-                // The details have the rest of the system picked.
-                if (new.is_some() || shown) && Some(n) != self.picked {
-                    let more = rest.iter().filter(|line| **line != what);
-                    for line in more.take(INTEL_LINES) {
-                        say(line.clone().into(), t.text, shaped);
-                    }
-                }
-            }
-            if gap >= NOTES || (shown && self.notes_afar) {
-                // The details have the rest of the system picked.
-                let all = hovered && Some(n) != self.picked;
-                for note in (self.notes)(system, all) {
-                    let ink = match note.stands_out {
-                        true => t.text,
-                        false => t.text_secondary,
-                    };
-                    say(note.text.into(), ink, shaped);
-                }
-            }
-            if hovered {
-                least = lines.len();
-            }
-            // Up close, what matters is never left out for a neighbour;
-            // from afar there may be fights everywhere.
-            let matters = intel.is_some() || pilots.contains_key(&system);
-            let always = shown || (matters && gap >= NAMES);
-            let mut label = Label::new(places[n], lines, new.is_some() || always);
-            label.always = always;
-            label.aside = self.room_for_ships(system, gap);
-            label.least = least;
+            let label = self.label(n, false, places[n], gap, &pilots, shaped, window);
             labels.push((places[n], label));
         }
         for &(_, end, system) in stubs {
@@ -952,21 +1064,22 @@ impl Scene {
             label.region = Some(id);
             labels.push((end, label));
         }
-        // Those that must be there choose first, the longest last, and after
-        // all that can't be shortened. Then those that say the most: who and what is
+        // Those that must be there choose first, the longest last: it can
+        // be shortened. Then those that say the most: who and what is
         // there. The rest as they come, so that they stay put while the
         // map moves.
         labels.sort_by_key(|(_, l)| {
             let lines = l.lines.len() as i32;
-            let shortens = l.always && l.lines.len() > l.least;
-            let lines = if l.always { lines } else { -lines };
-            (!l.always, !l.on_top, shortens, lines)
+            (!l.always, !l.on_top, if l.always { lines } else { -lines })
         });
         let mut taken = Taken::default();
+        let mut beside = Taken::default();
         let popups = self.popups.iter().map(|p| p.1);
         for (a, b) in popups.chain(self.beside.iter().copied()) {
             let (x, y) = self.origin;
-            taken.add(((a.0 + x, a.1 + y), (b.0 + x, b.1 + y)));
+            let area = ((a.0 + x, a.1 + y), (b.0 + x, b.1 + y));
+            taken.add(area);
+            beside.add(area);
         }
         if gap >= NAMES {
             let disc = |(x, y): XY, r: f32| ((x - r, y - r), (x + r, y + r));
@@ -988,7 +1101,20 @@ impl Scene {
                 taken.add(((x - r, y - r), (x + r, y + r)));
             }
         }
-        labels.retain_mut(|(at, label)| label.place(*at, r, &mut taken));
+        labels.retain_mut(|(at, label)| {
+            let placed = label.place(*at, r, &mut taken);
+            // The longer one is there instead.
+            let is_pointed = pointed.as_ref().is_some_and(|(p, _)| p == at);
+            if placed && is_pointed && label.region.is_none() {
+                short = Some(label.spot);
+                return false;
+            }
+            placed
+        });
+        let pointed = pointed.map(|(at, mut label)| {
+            label.put(at, r, short, map, &beside);
+            label
+        });
         let mut labels: Vec<Label> = labels.into_iter().map(|(_, label)| label).collect();
         // From afar, the regions instead of the systems: off the intel if
         // there's room near, as its ring would be cut, and off what
@@ -1026,7 +1152,7 @@ impl Scene {
                 labels.push(label);
             }
         }
-        labels
+        (labels, pointed)
     }
 
     fn name(
@@ -1127,11 +1253,39 @@ mod tests {
         label.least = 1;
         assert!(label.place((100.0, 100.0), 5.0, &mut taken));
         assert_eq!(label.lines.len(), 1);
-        // Not that of the system pointed at.
-        let mut label = Label::new((100.0, 100.0), vec![vec![], vec![], vec![]], true);
-        label.always = true;
-        assert!(label.place((100.0, 100.0), 5.0, &mut taken));
-        assert_eq!(label.lines.len(), 3);
+        // What only makes sense together goes as one, with room for a third.
+        let mut label = Label::new((100.0, 600.0), vec![vec![]; 4], true);
+        (label.least, label.together) = (1, 2);
+        let mut taken = Taken::default();
+        taken.add(((0.0, 603.0 + 3.0 * line), (300.0, 900.0)));
+        taken.add(((0.0, 0.0), (300.0, 597.0 - 3.0 * line)));
+        assert!(label.place((100.0, 600.0), 5.0, &mut taken));
+        assert_eq!(label.lines.len(), 2);
+    }
+
+    #[test]
+    fn what_is_pointed_at_stays_in_the_map() {
+        let map = ((0.0, 0.0), (400.0, 300.0));
+        let mut beside = Taken::default();
+        let put = |at: XY, size: XY, short, beside: &Taken| {
+            let mut label = Label::new(at, vec![], true);
+            label.size = size;
+            label.put(at, 5.0, short, map, beside);
+            let ((x, y), (right, bottom)) = label.area();
+            assert!(x >= 0.0 && y >= 0.0 && right <= 400.0 && bottom <= 300.0);
+            label.at
+        };
+        // Where the short one is, if it can.
+        let (x, y) = put((200.0, 150.0), (100.0, 60.0), Some(3), &beside);
+        assert!(x < 100.0 && y < 100.0);
+        // Left of it at the right edge, and over it at the bottom.
+        assert!(put((380.0, 150.0), (100.0, 60.0), Some(0), &beside).0 < 280.0);
+        assert!(put((100.0, 280.0), (100.0, 60.0), Some(0), &beside).1 < 220.0);
+        // Only under it, then for no spot at all.
+        assert_eq!(put((200.0, 150.0), (390.0, 60.0), None, &beside).0, 5.0);
+        assert_eq!(put((150.0, 150.0), (390.0, 60.0), None, &beside).0, 10.0);
+        beside.add(((210.0, 0.0), (400.0, 300.0)));
+        assert!(put((200.0, 150.0), (100.0, 60.0), Some(0), &beside).0 <= 100.0);
     }
 
     #[test]
