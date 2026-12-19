@@ -1,0 +1,640 @@
+//! Context menu (docs/design.md, Context menu): items of 22 px in groups,
+//! with a column for icons, and submenus one level deep. It opens at the
+//! pointer, or at a row for the keyboard, and stays inside the window.
+//!
+//! The view keeps a [`ContextMenu`] entity, draws it as its last child, and
+//! calls [`ContextMenu::open`] from a right click and from the row's `⋮`
+//! button. A click beside it, Escape, or leaving the window closes it. The
+//! arrows move in it, Right opens a submenu, Left leaves it, Enter picks.
+
+use std::rc::Rc;
+
+use gpui::{
+    anchored, deferred, div, point, prelude::*, size as area, AnyElement, App, Bounds, Context,
+    FocusHandle, IntoElement, KeyDownEvent, MouseMoveEvent, Pixels, Point, Render, Role,
+    SharedString, Size, Subscription, Window,
+};
+use gpui_component::{window_paddings, Icon};
+
+use super::icons;
+use crate::panel::theme::{self, color, size, text, tokens};
+use crate::panel::tokens::Tokens;
+
+type Pick = Rc<dyn Fn(&mut Window, &mut App)>;
+
+#[derive(Clone)]
+pub struct MenuItem {
+    label: SharedString,
+    icon: Option<Icon>,
+    does: Does,
+}
+
+#[derive(Clone)]
+enum Does {
+    /// Nothing now: it's shown as disabled.
+    Nothing,
+    Pick(Pick),
+    Open(Vec<MenuItem>),
+}
+
+impl MenuItem {
+    /// `label` in Title Case.
+    pub fn new(
+        label: impl Into<SharedString>,
+        pick: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        MenuItem {
+            label: label.into(),
+            icon: None,
+            does: Does::Pick(Rc::new(pick)),
+        }
+    }
+
+    /// One that opens others beside it.
+    pub fn submenu(label: impl Into<SharedString>, items: Vec<MenuItem>) -> Self {
+        MenuItem {
+            label: label.into(),
+            icon: None,
+            does: Does::Open(items),
+        }
+    }
+
+    pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        if disabled {
+            self.does = Does::Nothing;
+        }
+        self
+    }
+
+    fn inside(&self) -> &[MenuItem] {
+        match &self.does {
+            Does::Open(items) => items,
+            _ => &[],
+        }
+    }
+}
+
+/// A menu's groups, with a line between them.
+type Groups = Vec<Vec<MenuItem>>;
+
+struct Open {
+    groups: Groups,
+    at: Point<Pixels>,
+    /// How much higher it ends when it goes up from there: not over the row
+    /// it's for.
+    row: Pixels,
+    /// The item pointed at, or chosen with the keys, counted over all groups.
+    lit: Option<usize>,
+    /// The submenu that's open, by its item, and what's lit in it.
+    sub: Option<(usize, Option<usize>)>,
+    /// Where the pointer was a few pixels ago: which way it goes.
+    came_from: Point<Pixels>,
+    /// What had the keyboard.
+    before: Option<FocusHandle>,
+}
+
+impl Open {
+    fn items(&self) -> Vec<&MenuItem> {
+        self.groups.iter().flatten().collect()
+    }
+
+    /// Where the menu is, and the submenu that's open.
+    fn places(&self, window: &Window, cx: &App) -> (Bounds<Pixels>, Option<Bounds<Pixels>>) {
+        // Not over the shadow around the window.
+        let around = window_paddings(window);
+        let corner = point(around.left, around.top);
+        let room = content_size(window);
+        let menu = fit(
+            self.at - corner,
+            self.row,
+            measure(&self.groups, window, cx),
+            room,
+        );
+        let sub = self.sub.and_then(|(of, _)| {
+            let inside = [self.items().get(of)?.inside().to_vec()];
+            let item = top_of(&self.groups, of, menu);
+            Some(beside(menu, item, measure(&inside, window, cx), room))
+        });
+        let place = |menu: Bounds<Pixels>| Bounds::new(menu.origin + corner, menu.size);
+        (place(menu), sub.map(place))
+    }
+}
+
+pub struct ContextMenu {
+    open: Option<Open>,
+    focus: FocusHandle,
+    _active: Subscription,
+}
+
+impl ContextMenu {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        ContextMenu {
+            open: None,
+            focus: cx.focus_handle(),
+            _active: cx.observe_window_activation(window, |menu, window, cx| {
+                if !window.is_window_active() {
+                    menu.close(window, cx);
+                }
+            }),
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    /// Open it at `at` in the window. `by_key`: with its first item lit,
+    /// under a row this high.
+    pub fn open(
+        &mut self,
+        groups: Groups,
+        at: Point<Pixels>,
+        by_key: Option<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let groups: Groups = groups.into_iter().filter(|g| !g.is_empty()).collect();
+        if groups.is_empty() {
+            return;
+        }
+        let before = match self.open.take() {
+            Some(open) => open.before,
+            None => window.focused(cx),
+        };
+        let mut open = Open {
+            groups,
+            at,
+            row: by_key.unwrap_or_default(),
+            lit: None,
+            sub: None,
+            came_from: at,
+            before,
+        };
+        if by_key.is_some() {
+            open.lit = step(&open.items(), None, true);
+        }
+        self.open = Some(open);
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(open) = self.open.take() {
+            // Unless what was picked took it.
+            if self.focus.is_focused(window) {
+                if let Some(before) = open.before {
+                    before.focus(window, cx);
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    /// `item` of the menu, or of the submenu that's open, was clicked.
+    fn pick(&mut self, item: usize, in_sub: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = &mut self.open else { return };
+        let does = {
+            let items = open.items();
+            let of = match open.sub.filter(|_| in_sub) {
+                Some((of, _)) => items.get(of).and_then(|i| i.inside().get(item)),
+                None => items.get(item).copied(),
+            };
+            of.map(|i| i.does.clone())
+        };
+        match does {
+            Some(Does::Pick(pick)) => {
+                self.close(window, cx);
+                // It may want to change the view this is being called from.
+                window.defer(cx, move |window, cx| pick(window, cx));
+            }
+            Some(Does::Open(_)) => {
+                open.sub = Some((item, None));
+                cx.notify();
+            }
+            Some(Does::Nothing) | None => {}
+        }
+    }
+
+    /// The pointer moved to `at`, over an item.
+    fn point(
+        &mut self,
+        item: usize,
+        in_sub: bool,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = &mut self.open else { return };
+        let was = (open.lit, open.sub);
+        let from = open.came_from;
+        let far = (at - from).magnitude() >= f64::from(size::S4);
+        if far {
+            open.came_from = at;
+        }
+        // On its way to the submenu it goes over the items between, which
+        // would put another in its place.
+        let on_its_way = || {
+            let (_, sub) = open.places(window, cx);
+            !far || sub.is_some_and(|sub| leads_to(from, at, sub))
+        };
+        match open.sub {
+            Some((of, _)) if in_sub => open.sub = Some((of, Some(item))),
+            Some((of, _)) if of == item => {
+                open.lit = Some(item);
+                open.sub = Some((of, None));
+            }
+            Some(_) if on_its_way() => {}
+            _ => {
+                let items = open.items();
+                let opens = items.get(item).is_some_and(|i| !i.inside().is_empty());
+                open.lit = Some(item);
+                open.sub = opens.then_some((item, None));
+            }
+        }
+        if was != (open.lit, open.sub) {
+            cx.notify();
+        }
+    }
+
+    fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = &mut self.open else { return };
+        // Nothing under the menu hears of any key.
+        cx.stop_propagation();
+        let items = open.items();
+        let inside = open.sub.and_then(|(of, _)| items.get(of));
+        let inside: Vec<&MenuItem> = inside.map_or(&[][..], |i| i.inside()).iter().collect();
+        match ev.keystroke.key.as_str() {
+            key @ ("down" | "up") => {
+                let down = key == "down";
+                // In the submenu once something is lit there.
+                match open.sub {
+                    Some((of, Some(lit))) => {
+                        let to = step(&inside, Some(lit), down);
+                        open.sub = Some((of, to));
+                    }
+                    _ => {
+                        open.lit = step(&items, open.lit, down);
+                        open.sub = None;
+                    }
+                }
+            }
+            "right" => {
+                let opens = open.lit.filter(|i| !items[*i].inside().is_empty());
+                if let Some(of) = opens {
+                    let inside: Vec<&MenuItem> = items[of].inside().iter().collect();
+                    open.sub = Some((of, step(&inside, None, true)));
+                }
+            }
+            "left" => open.sub = None,
+            "enter" | "space" => {
+                return match (open.sub, open.lit) {
+                    (Some((_, Some(lit))), _) => self.pick(lit, true, window, cx),
+                    (_, Some(lit)) if !items[lit].inside().is_empty() => {
+                        let inside: Vec<&MenuItem> = items[lit].inside().iter().collect();
+                        open.sub = Some((lit, step(&inside, None, true)));
+                        cx.notify();
+                    }
+                    (_, Some(lit)) => self.pick(lit, false, window, cx),
+                    _ => {}
+                }
+            }
+            "escape" if open.sub.is_some_and(|(_, lit)| lit.is_some()) => open.sub = None,
+            "escape" | "tab" => return self.close(window, cx),
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    /// A box of items, at `at`. `first`: the count of those before it is 0.
+    fn panel(
+        &self,
+        groups: &[Vec<MenuItem>],
+        bounds: Bounds<Pixels>,
+        in_sub: bool,
+        lit: Option<usize>,
+        t: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut children: Vec<AnyElement> = Vec::new();
+        let mut index = 0;
+        for (i, group) in groups.iter().enumerate() {
+            if i > 0 {
+                let line = div().h(size::LINE).bg(color(t.divider));
+                let line = div().px(size::MENU_PAD).py(size::MENU_LINE).child(line);
+                children.push(line.into_any_element());
+            }
+            for item in group {
+                children.push(self.item(item, index, in_sub, lit == Some(index), t, cx));
+                index += 1;
+            }
+        }
+        div()
+            .id(if in_sub { "submenu" } else { "menu" })
+            .role(Role::Menu)
+            .absolute()
+            .left(bounds.origin.x)
+            .top(bounds.origin.y)
+            .w(bounds.size.width)
+            .h(bounds.size.height)
+            .occlude()
+            .overflow_y_scroll()
+            .py(size::MENU_PAD)
+            .bg(color(t.surface_menu))
+            .border_1()
+            .border_color(color(t.border_popup))
+            .text_size(text::BODY)
+            .text_color(color(t.text))
+            // A press between two items isn't one beside the menu.
+            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+            .children(children)
+            .into_any_element()
+    }
+
+    fn item(
+        &self,
+        item: &MenuItem,
+        index: usize,
+        in_sub: bool,
+        lit: bool,
+        t: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let disabled = matches!(item.does, Does::Nothing);
+        let opens = !item.inside().is_empty();
+        let icon = item.icon.clone().map(|i| i.size(size::ICON));
+        let icon = div()
+            .flex()
+            .flex_none()
+            .justify_center()
+            .w(size::MENU_ICONS)
+            .children(icon);
+        div()
+            .id((if in_sub { "submenu-item" } else { "menu-item" }, index))
+            .role(Role::MenuItem)
+            .aria_label(item.label.clone())
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(size::MENU_ITEM)
+            .pr(size::S8)
+            .whitespace_nowrap()
+            .when(disabled, |d| d.text_color(color(t.text_disabled_label)))
+            .when(lit && !disabled, |d| {
+                d.bg(color(t.hover)).text_color(color(t.text_strong))
+            })
+            .on_mouse_move(cx.listener(move |menu, ev: &MouseMoveEvent, window, cx| {
+                menu.point(index, in_sub, ev.position, window, cx);
+            }))
+            .when(!disabled, |d| {
+                d.cursor_pointer()
+                    .active(|s| s.bg(color(t.pressed)))
+                    .on_click(
+                        cx.listener(move |menu, _, window, cx| {
+                            menu.pick(index, in_sub, window, cx)
+                        }),
+                    )
+            })
+            .child(icon)
+            .child(div().flex_1().child(item.label.clone()))
+            .when(opens, |d| {
+                d.child(Icon::new(icons::SUBMENU).size(size::ICON).flex_none())
+            })
+            .into_any_element()
+    }
+}
+
+/// The next item from `from` that does something, around the ends.
+fn step(items: &[&MenuItem], from: Option<usize>, down: bool) -> Option<usize> {
+    let n = items.len();
+    let start = match (from, down) {
+        (Some(i), _) => i,
+        (None, true) => n.checked_sub(1)?,
+        (None, false) => 0,
+    };
+    let by = if down { 1 } else { n.checked_sub(1)? };
+    (1..=n)
+        .map(|i| (start + i * by) % n)
+        .find(|i| !matches!(items[*i].does, Does::Nothing))
+}
+
+/// How big the window is, without the shadow around it.
+pub fn content_size(window: &Window) -> Size<Pixels> {
+    let (all, around) = (window.viewport_size(), window_paddings(window));
+    area(
+        all.width - around.left - around.right,
+        all.height - around.top - around.bottom,
+    )
+}
+
+/// How big a menu of these is, with its border.
+fn measure(groups: &[Vec<MenuItem>], window: &Window, cx: &App) -> Size<Pixels> {
+    let mut style = window.text_style();
+    style.font_family = theme::font(cx);
+    let widest = groups.iter().flatten().fold(Pixels::ZERO, |widest, item| {
+        let run = style.to_run(item.label.len());
+        let shape = window.text_system();
+        let line = shape.shape_line(item.label.clone(), text::BODY, &[run], None);
+        widest.max(line.width)
+    });
+    let items = groups.iter().flatten().count() as f32;
+    let lines = groups.len().saturating_sub(1) as f32;
+    let around = (size::MENU_PAD + size::LINE) * 2.;
+    area(
+        // The icons of both sides, and a little more for rounding.
+        (widest + size::MENU_ICONS * 2.).ceil(),
+        size::MENU_ITEM * items + (size::MENU_LINE * 2. + size::LINE) * lines + around,
+    )
+}
+
+/// Where a menu of `size` goes to be whole in `window`, from a point at its
+/// top left. If there's no room it's on the other side of it, and above the
+/// `row` that ends there.
+fn fit(at: Point<Pixels>, row: Pixels, menu: Size<Pixels>, window: Size<Pixels>) -> Bounds<Pixels> {
+    let height = menu.height.min(window.height);
+    let x = if at.x + menu.width <= window.width {
+        at.x
+    } else {
+        at.x - menu.width
+    };
+    let x = x.min(window.width - menu.width).max(Pixels::ZERO);
+    let above = at.y - row - height;
+    let y = if at.y + height > window.height && above >= Pixels::ZERO {
+        above
+    } else {
+        at.y.min(window.height - height).max(Pixels::ZERO)
+    };
+    Bounds::new(point(x, y), area(menu.width, height))
+}
+
+/// Where a submenu goes: right of its menu, or left of it, never over it
+/// unless there's no room on either side. Its first item is beside `item`,
+/// the top of the one it's of.
+fn beside(
+    menu: Bounds<Pixels>,
+    item: Pixels,
+    sub: Size<Pixels>,
+    window: Size<Pixels>,
+) -> Bounds<Pixels> {
+    let (left, right) = (menu.left() - sub.width, menu.right() - size::LINE);
+    let x = if right + sub.width <= window.width || left < Pixels::ZERO {
+        right
+    } else {
+        left + size::LINE
+    };
+    let height = sub.height.min(window.height);
+    let y = item - size::MENU_PAD - size::LINE;
+    let y = y.min(window.height - height).max(Pixels::ZERO);
+    let x = x.min(window.width - sub.width).max(Pixels::ZERO);
+    Bounds::new(point(x, y), area(sub.width, height))
+}
+
+/// Whether a pointer that went from `from` to `at` gets to `menu` that way.
+fn leads_to(from: Point<Pixels>, at: Point<Pixels>, menu: Bounds<Pixels>) -> bool {
+    let edge = if menu.left() >= from.x {
+        menu.left()
+    } else {
+        menu.right()
+    };
+    let (gone, way) = (at.x - from.x, edge - from.x);
+    if gone == Pixels::ZERO || (gone > Pixels::ZERO) != (way > Pixels::ZERO) {
+        return false;
+    }
+    let y = from.y + (at.y - from.y) * (way / gone);
+    (menu.top()..=menu.bottom()).contains(&y)
+}
+
+/// The top of an item in a menu at `menu`.
+fn top_of(groups: &[Vec<MenuItem>], item: usize, menu: Bounds<Pixels>) -> Pixels {
+    let mut before = item;
+    let mut lines = 0.;
+    for group in groups {
+        if before < group.len() {
+            break;
+        }
+        before -= group.len();
+        lines += 1.;
+    }
+    menu.top()
+        + size::LINE
+        + size::MENU_PAD
+        + size::MENU_ITEM * item as f32
+        + (size::MENU_LINE * 2. + size::LINE) * lines
+}
+
+impl Render for ContextMenu {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(open) = &self.open else {
+            return div();
+        };
+        let t = tokens(window, cx);
+        let room = window.viewport_size();
+        let (bounds, there) = open.places(window, cx);
+        let sub = open.sub.zip(there).and_then(|((of, lit), there)| {
+            let inside = [open.items().get(of)?.inside().to_vec()];
+            Some(self.panel(&inside, there, true, lit, &t, cx))
+        });
+        let menu = self.panel(&open.groups, bounds, false, open.lit, &t, cx);
+        // What's under it hears nothing of the pointer: a press beside the
+        // menu only closes it.
+        let all = div()
+            .id("menu-around")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
+            .relative()
+            .w(room.width)
+            .h(room.height)
+            .occlude()
+            .on_any_mouse_down(cx.listener(|menu, _, window, cx| {
+                cx.stop_propagation();
+                window.prevent_default();
+                menu.close(window, cx);
+            }))
+            .child(menu)
+            .children(sub);
+        let at = point(Pixels::ZERO, Pixels::ZERO);
+        div().child(deferred(anchored().position(at).child(all)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::px;
+
+    fn item(label: &str) -> MenuItem {
+        MenuItem::new(label.to_string(), |_, _| {})
+    }
+
+    #[test]
+    fn keys_go_around_and_skip_what_is_disabled() {
+        let items = [item("a").disabled(true), item("b"), item("c")];
+        let items: Vec<&MenuItem> = items.iter().collect();
+        assert_eq!(step(&items, None, true), Some(1));
+        assert_eq!(step(&items, None, false), Some(2));
+        assert_eq!(step(&items, Some(2), true), Some(1));
+        assert_eq!(step(&items, Some(1), false), Some(2));
+        assert_eq!(step(&[], None, true), None);
+        let none = item("a").disabled(true);
+        assert_eq!(step(&[&none], None, true), None);
+    }
+
+    #[test]
+    fn stays_in_the_window() {
+        let window = area(px(400.), px(300.));
+        let menu = area(px(100.), px(200.));
+        let row = |x, y, row| fit(point(px(x), px(y)), px(row), menu, window).origin;
+        let at = |x, y| row(x, y, 0.);
+        assert_eq!(at(10., 20.), point(px(10.), px(20.)));
+        // On the other side of the pointer, and above the row.
+        assert_eq!(at(350., 250.), point(px(250.), px(50.)));
+        assert_eq!(row(10., 250., 24.), point(px(10.), px(26.)));
+        // Up as far as it takes, with no room on either side.
+        assert_eq!(at(10., 150.), point(px(10.), px(100.)));
+        let tall = area(px(100.), px(900.));
+        let tall = fit(point(px(0.), px(50.)), px(0.), tall, window);
+        assert_eq!((tall.top(), tall.size.height), (px(0.), px(300.)));
+    }
+
+    #[test]
+    fn a_submenu_is_beside_its_menu() {
+        let window = area(px(400.), px(300.));
+        let sub = area(px(120.), px(60.));
+        let menu = |x| Bounds::new(point(px(x), px(0.)), area(px(100.), px(100.)));
+        let right = beside(menu(10.), px(50.), sub, window);
+        assert_eq!(right.left(), menu(10.).right() - size::LINE);
+        let left = beside(menu(290.), px(50.), sub, window);
+        assert_eq!(left.right(), menu(290.).left() + size::LINE);
+    }
+
+    #[test]
+    fn the_way_to_a_submenu_may_cross_other_items() {
+        let at = |x, y| point(px(x), px(y));
+        let right = Bounds::new(at(100., 0.), area(px(80.), px(70.)));
+        assert!(leads_to(at(50., 10.), at(55., 14.), right));
+        // Down the menu, past the submenu's end, or away from it.
+        assert!(!leads_to(at(50., 10.), at(50., 15.), right));
+        assert!(!leads_to(at(50., 10.), at(52., 15.), right));
+        assert!(!leads_to(at(50., 10.), at(45., 12.), right));
+        let left = Bounds::new(at(-80., 0.), area(px(80.), px(70.)));
+        assert!(leads_to(at(50., 10.), at(45., 14.), left));
+        assert!(!leads_to(at(50., 10.), at(55., 14.), left));
+    }
+
+    #[test]
+    fn items_are_where_they_are_drawn() {
+        let groups = vec![vec![item("a"), item("b")], vec![item("c")]];
+        let menu = Bounds::new(point(px(0.), px(0.)), area(px(100.), px(100.)));
+        let first = size::LINE + size::MENU_PAD;
+        assert_eq!(top_of(&groups, 1, menu), first + size::MENU_ITEM);
+        let line = size::MENU_LINE * 2. + size::LINE;
+        assert_eq!(
+            top_of(&groups, 2, menu),
+            first + size::MENU_ITEM * 2. + line
+        );
+    }
+}

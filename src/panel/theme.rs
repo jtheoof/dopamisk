@@ -135,6 +135,12 @@ pub mod size {
     /// The narrowest and widest a table's column gets to fit its text.
     pub const COLUMN_MIN: Pixels = px(40.);
     pub const COLUMN_MAX: Pixels = px(240.);
+    /// A context menu: an item, the column of the icons before them, the
+    /// room around them all, and above and below the line between groups.
+    pub const MENU_ITEM: Pixels = px(22.);
+    pub const MENU_ICONS: Pixels = px(34.);
+    pub const MENU_PAD: Pixels = px(7.);
+    pub const MENU_LINE: Pixels = px(6.);
     /// How far Left and Right scroll a table sideways.
     pub const COLUMN_STEP: Pixels = px(80.);
     /// A scrollbar along a table's edge.
