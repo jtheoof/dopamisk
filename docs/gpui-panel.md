@@ -166,6 +166,11 @@ The rest, in `src/panel/mod.rs`'s docs:
   won't quit meanwhile. `sync.rs` does it all.
 - **requests** from the tray meant for a screen arrive in
   `Screen::request`; `Screen::shown` says when the screen is seen.
+- **back and forward**: a screen with more than one place to be, such as
+  tabs or a form that takes its whole room, says which one is shown in
+  `Screen::place`, from its state, and goes to one in `Screen::go`. The
+  window sees by itself when that changed (`src/panel/history.rs`).
+  Forms that keep what was typed use `history::Forms`.
 - **looks**: colours only from `theme::tokens(window, cx)`, sizes only
   from `theme::text` and `theme::size`. `src/panel/literals.rs` fails
   the tests on `rgb(`, `rgba(`, `hsla(`, a `0x` or `#` hex colour, or

@@ -10,7 +10,9 @@ pub mod list;
 mod model;
 mod now;
 
-use gpui::{div, prelude::*, AnyView, Context, Entity, IntoElement, Render, Subscription, Window};
+use gpui::{
+    div, prelude::*, AnyView, App, Context, Entity, IntoElement, Render, Subscription, Window,
+};
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
@@ -18,6 +20,7 @@ use self::list::{FeedList, Place};
 use self::now::{near_choices, NowView};
 use super::{Screen, Shared};
 use crate::feed::News;
+use crate::panel::history::{self, Arrival};
 use crate::panel::kit::{icons, InputState, Tabs};
 use crate::panel::theme::size;
 
@@ -55,6 +58,17 @@ impl Screen for Feed {
             shared: shared.clone(),
             tab: Tab::History,
         }
+    }
+
+    fn place(&self, _: &App) -> history::Place {
+        history::Place::new(self.tab)
+    }
+
+    fn go(&mut self, to: &history::Place, cx: &mut Context<Self>) -> Arrival {
+        if let Some(&tab) = to.get() {
+            self.open(tab, cx);
+        }
+        Arrival::There
     }
 
     fn icon() -> Icon {

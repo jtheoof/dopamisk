@@ -121,6 +121,22 @@ from the screenshot and which from the code.
 
     Report each with both places, `file:line` each, and which one to
     follow: the document's, or else the one used most.
+11. **Back and forward** ("Back and Forward"). For each new screen, page,
+    tab or form, and each new way to one:
+    - Is it a place? What takes the room of something else is one, and
+      has to be in `Screen::place` and `Screen::go`
+      (`src/panel/history.rs`), from the screen's state, which notifies
+      when it changes. What's in the view only is missed.
+    - Does Back return to it as it was: scrolled as far, the same focus,
+      the same text in its fields?
+    - Is anything lost by leaving it with Back, the sidebar or a link, or
+      saved without being asked? A form with changes has to wait, with
+      the line over the list that says so. Back and the sidebar have to
+      leave it the same way, also while it waits for something. A field of
+      a setting is saved when it's left: that's right.
+    - Is anything a step that shouldn't be: a tick, a filter, a popup, or
+      what moves by itself?
+    - What if it's gone when one comes back: removed, closed, logged out?
 
 ## Out of scope
 
