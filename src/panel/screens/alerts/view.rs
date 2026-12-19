@@ -316,9 +316,14 @@ impl AlertsView {
         let (centered, on_eves) = (popup.spot.is_centered(), popup.screen.is_none());
         let state = self.state.clone();
         let trouble = self.state.read(cx).popups.read(cx).trouble.clone();
+        let try_it = Button::new("sample", "Try It")
+            .tip("Shows one where they'd be")
+            .on_click(move |_, _, cx| state.update(cx, |s, cx| s.show_sample(cx)));
         section
             .subtitle("Click one for its details, or its cross to dismiss it.")
             .help("They show over the game, and never take the keyboard from it.")
+            .action(try_it)
+            .children(trouble.map(|t| Note::new(t, Tone::Negative)))
             .child(line("Monitor", narrow).child(filling(Dropdown::new(&self.screen))))
             .when(on_eves, |s| {
                 s.child(Note::new(
@@ -332,14 +337,6 @@ impl AlertsView {
             })
             .child(self.amount(Amount::Edge, narrow, window, cx))
             .child(line("Stays For", narrow).child(filling(Dropdown::new(&self.stays))))
-            .child(
-                ButtonRow::new().button(Button::new("sample", "Show One").on_click(
-                    move |_, _, cx| {
-                        state.update(cx, |s, cx| s.show_sample(cx));
-                    },
-                )),
-            )
-            .children(trouble.map(|t| Note::new(t, Tone::Negative)))
     }
 
     /// A rule: whether it's on, what it says, and what can be done to it.
@@ -399,8 +396,8 @@ impl AlertsView {
             .children(gone.map(|g| Note::new(g, Tone::Negative).dense()));
         let buttons = ButtonRow::new()
             .button(
-                Button::icon_only(("try", index), icons::TRY, format!("Try: {sentence}"))
-                    .tip("Try its notification and sound")
+                Button::icon_only(("try", index), icons::TRY, format!("Try It: {sentence}"))
+                    .tip("Try It")
                     .on_click(act(|s, rule, cx| s.try_rule(&rule, cx))),
             )
             .button(
