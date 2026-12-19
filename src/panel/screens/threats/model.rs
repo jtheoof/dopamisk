@@ -36,6 +36,9 @@ pub struct Seen {
     pub selected_in: HashMap<usize, Vec<String>>,
     /// Why the names in Local, and those on grid, can't be read.
     pub unnamed: [Option<&'static str>; 2],
+    /// What has to be put right in some of the clients, in Local and in the
+    /// overview: see [`trouble`].
+    pub trouble: [Option<String>; 2],
 }
 
 impl Seen {
@@ -51,6 +54,7 @@ impl Seen {
             local: sorted(&local, local_line),
             grid: sorted(&grid, grid_line),
             selected_in: selected_in(&grid),
+            trouble: [local_trouble(&local), grid_trouble(&grid)],
             #[cfg(unix)]
             unnamed: [Watch::Local, Watch::Grid].map(|w| Some(shared.unnamed.get(w)?.describe(w))),
             #[cfg(not(unix))]
@@ -125,6 +129,42 @@ pub fn grid_line(name: &str, s: &GridStatus) -> ClientLine {
         },
         tone,
     }
+}
+
+const OUTSIDE: &str = "the region is outside the window";
+const CHANGED: &str = "the tabs changed since they were set up";
+const NOT_SET_UP: &str = "the tabs aren't set up";
+
+/// What's wrong in clients, for all of them in a line: only what one has to
+/// put right, the worst. A client that's minimized, or docked without an
+/// overview, is fine.
+fn trouble(clients: &[Option<&str>]) -> Option<String> {
+    let found = |what: &&str| clients.contains(&Some(what));
+    let what = [OUTSIDE, NOT_SET_UP, CHANGED].into_iter().find(found)?;
+    let n = clients.iter().filter(|c| **c == Some(what)).count();
+    Some(match clients.len() {
+        all if all == n => format!("{}.", capitalized(what)),
+        all => format!("In {n} of {all} clients, {what}."),
+    })
+}
+
+pub fn local_trouble(status: &HashMap<String, ClientStatus>) -> Option<String> {
+    let wrong = |s: &ClientStatus| {
+        let fresh = s.last_shot.elapsed() < s.fresh_for;
+        (fresh && s.threats.is_none()).then_some(OUTSIDE)
+    };
+    trouble(&status.values().map(wrong).collect::<Vec<_>>())
+}
+
+pub fn grid_trouble(status: &HashMap<String, GridStatus>) -> Option<String> {
+    let wrong = |s: &GridStatus| match s.view {
+        _ if !s.fresh() => None,
+        GridView::Outside => Some(OUTSIDE),
+        GridView::NotSetUp => Some(NOT_SET_UP),
+        GridView::UnknownTab | GridView::Changed { .. } => Some(CHANGED),
+        GridView::NoTab | GridView::Tab { .. } => None,
+    };
+    trouble(&status.values().map(wrong).collect::<Vec<_>>())
 }
 
 /// For each tab, the clients where it is selected right now, by name.
@@ -261,20 +301,19 @@ pub fn told(config: &Config, watch: Watch, blocked: bool) -> Told {
     }
 }
 
-/// While which of the overview's tabs something new alerts.
-pub fn tabs_that_alert(s: &ScanSettings) -> String {
-    let ticked = (0..s.tabs.len()).filter(|&i| s.tabs[i].alert);
-    let mut names: Vec<String> = ticked.map(|i| local_scan::tab_name(&s.tabs, i)).collect();
-    if names.is_empty() {
-        names.push(local_scan::tab_name(&s.tabs, 0));
+/// Where the overview alerts: on which of its tabs.
+pub fn on_tabs(s: &ScanSettings) -> String {
+    let mut on: Vec<usize> = (0..s.tabs.len()).filter(|&i| s.tabs[i].alert).collect();
+    if on.is_empty() {
+        on.push(0);
     }
-    match &names[..] {
-        [one] => format!("Alerts while the tab “{one}” is selected."),
-        all => format!(
-            "Alerts while one of these tabs is selected: {}.",
-            all.join(", ")
-        ),
-    }
+    let names = on.into_iter().map(|i| local_scan::tab_name(&s.tabs, i));
+    let names: Vec<String> = names.collect();
+    let names = match &names[..] {
+        [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+        all => all.concat(),
+    };
+    format!("All characters, on {names}.")
 }
 
 /// A watcher's settings in the config.
@@ -599,15 +638,60 @@ mod tests {
         let mut s = ScanSettings::default();
         s.tabs = vec![tab(None), tab(None)];
         s.tabs[1].name = "Combat".into();
-        assert_eq!(
-            tabs_that_alert(&s),
-            "Alerts while the tab “Tab 1” is selected."
-        );
+        // The first one, as none is ticked.
+        assert_eq!(on_tabs(&s), "All characters, on Tab 1.");
         s.tabs[1].alert = true;
+        let one = "All characters, on Combat.";
+        assert_eq!(on_tabs(&s), one);
+        s.tabs.push(tab(None));
+        s.tabs[2].alert = true;
+        let two = "All characters, on Combat and Tab 3.";
+        assert_eq!(on_tabs(&s), two);
+        s.tabs[0].alert = true;
+        s.tabs[1].name.clear();
+        let three = "All characters, on Tab 1, Tab 2 and Tab 3.";
+        assert_eq!(on_tabs(&s), three);
+    }
+
+    #[test]
+    fn only_what_has_to_be_put_right_is_trouble() {
+        let now = Duration::ZERO;
+        let of = |views: Vec<GridView>| {
+            let views = views.into_iter().enumerate();
+            let status = views.map(|(i, v)| (i.to_string(), grid(v, now)));
+            grid_trouble(&status.collect())
+        };
+        let changed = || GridView::Changed {
+            index: 0,
+            name: "Combat".into(),
+        };
+        let fine = || tab_view(0, true, 2);
+        // Docked, or on a tab that isn't watched.
+        assert_eq!(of(vec![GridView::NoTab, fine()]), None);
+        assert_eq!(of(vec![]), None);
         assert_eq!(
-            tabs_that_alert(&s),
-            "Alerts while the tab “Combat” is selected."
+            of(vec![changed(), GridView::UnknownTab]).unwrap(),
+            "The tabs changed since they were set up."
         );
+        assert_eq!(
+            of(vec![changed(), fine(), GridView::NoTab]).unwrap(),
+            "In 1 of 3 clients, the tabs changed since they were set up."
+        );
+        // One line, for the worst.
+        let both = of(vec![changed(), changed(), GridView::Outside]);
+        let says = "In 1 of 3 clients, the region is outside the window.";
+        assert_eq!(both.unwrap(), says);
+
+        let of = |threats, ago| {
+            let clients = [("A", Some(0), now), ("B", threats, ago)];
+            let clients = clients.map(|(n, t, ago)| (n.to_string(), local(t, ago)));
+            local_trouble(&clients.into())
+        };
+        assert_eq!(of(Some(3), now), None);
+        let says = "In 1 of 2 clients, the region is outside the window.";
+        assert_eq!(of(None, now).unwrap(), says);
+        // Minimized.
+        assert_eq!(of(None, Duration::from_secs(60)), None);
     }
 
     #[test]

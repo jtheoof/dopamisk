@@ -4,7 +4,9 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, App, ElementId, IntoElement, RenderOnce, SharedString, Window};
+use gpui::{
+    div, prelude::*, App, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString, Window,
+};
 
 use super::{frame, Tip};
 use crate::panel::theme::{color, tokens};
@@ -18,6 +20,7 @@ pub struct Link {
     label: Option<SharedString>,
     tip: Option<SharedString>,
     follow: Option<Follow>,
+    focus: Option<FocusHandle>,
 }
 
 impl Link {
@@ -28,6 +31,7 @@ impl Link {
             label: None,
             tip: None,
             follow: None,
+            focus: None,
         }
     }
 
@@ -53,17 +57,22 @@ impl Link {
         self.tip = Some(tip.into());
         self
     }
+
+    /// With a focus of the screen's own, to put the keyboard on it.
+    pub fn focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
 }
 
 impl RenderOnce for Link {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(window, cx);
-        let focus = window
-            .use_keyed_state(self.id.clone(), cx, |_, cx| {
-                cx.focus_handle().tab_stop(true)
-            })
-            .read(cx)
-            .clone();
+        let focus = self.focus.unwrap_or_else(|| {
+            let own = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle());
+            own.read(cx).clone()
+        });
+        let focus = focus.tab_stop(true);
         let ring = frame::shows_ring(&focus, window);
         let url = self.url.clone();
         let click = (self.follow).unwrap_or_else(|| Rc::new(move |cx| cx.open_url(&url)));

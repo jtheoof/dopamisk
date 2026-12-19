@@ -186,6 +186,12 @@ impl Focuses {
         }
     }
 
+    /// For what stands where the button that opens the box was, once
+    /// there's a region.
+    pub fn region(&self, watch: Watch) -> &FocusHandle {
+        &self.region[usize::from(watch == Watch::Grid)]
+    }
+
     /// To be called as the regions change. `shows`: whether `screen` has
     /// the watcher's buttons in sight.
     pub fn follow(
@@ -206,7 +212,7 @@ impl Focuses {
         };
         let to = match now {
             Some(_) => &self.apply,
-            None => &self.region[usize::from(watch == Watch::Grid)],
+            None => self.region(watch),
         };
         let to = to.clone();
         // Once it's there.
@@ -267,7 +273,7 @@ pub fn region_buttons(
     let set = Button::new((w.id, 4usize), set)
         // One box at a time, and none that can't see anything.
         .disabled(picking.is_some() || paused)
-        .focus(&focuses.region[usize::from(watch == Watch::Grid)])
+        .focus(focuses.region(watch))
         .on_click(move |_, _, cx| regions.update(cx, |r, cx| r.pick(watch, screen, cx)));
     ButtonRow::new().button(set)
 }

@@ -722,9 +722,15 @@ window (a region), a box opens over the client, with its own buttons.
 The window says meanwhile what to drag it over, and has the same buttons
 where the one that opened it was: Apply Region and Close the Box, not
 "Cancel", which a form has for itself. The focus goes to the first, and back
-after. A form waits for it, and leaving the screen closes it. What's
-seen there now is shown as soon as it's set: one sees that it works
-before relying on it.
+after. A form waits for it, and leaving the screen closes it. The box
+shows what it finds while it's open; what each client shows afterwards
+is on the screen that has the setup.
+
+**Setup that's on another screen.** Where it's used, a form says what's
+set up in one line of `text-secondary`, with a link to that screen
+("Change on Threats"). Only what has to be put right is in `negative`,
+in one line for all characters. What's missing altogether is set in
+place, so that the form can be finished.
 
 **Steps.** What the user has to do elsewhere (a userscript in the browser):
 numbered lines under a group header, each with its button at its right,
