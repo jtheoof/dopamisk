@@ -43,6 +43,7 @@ mod ui_font;
 mod window_manager;
 
 mod version_check;
+mod waypoint;
 
 mod eve_match;
 #[cfg(unix)]

@@ -535,6 +535,54 @@ fn things_are_sent_as_the_character_and_not_kept() {
 }
 
 #[test]
+fn a_destination_is_set_for_those_in_the_game() {
+    use crate::waypoint::{send, Ask, Trouble, Way, Who};
+    let world = world_of_all();
+    let ben = Record {
+        id: 8,
+        name: "Ben".into(),
+        ..world.drawer.read(ANA).unwrap().unwrap()
+    };
+    world.drawer.write(&ben).unwrap();
+    let ask = |way, who, positions| Ask {
+        way,
+        who,
+        positions,
+    };
+    let clients = ["ana prime".to_string(), "Cid".to_string()];
+    let name = |n: &str| n.to_string();
+    let all = ask(Way::Set(60003760), Who::All, Vec::new());
+    let went = send(&world.logins, &all, Some(&clients)).unwrap();
+    assert_eq!(
+        went,
+        [
+            (name("Ana Prime"), Ok(())),
+            (name("Ben"), Err(Trouble::NoClient)),
+            (name("Cid"), Err(Trouble::Login(Problem::NotLoggedIn))),
+        ]
+    );
+    let sent = || {
+        let eve = lock(&world.eve);
+        let sent = eve.asked.iter().map(|a| a.0.clone());
+        sent.filter(|p| p.contains("waypoint")).collect::<Vec<_>>()
+    };
+    assert_eq!(sent().len(), 1);
+    assert!(sent()[0].contains("destination_id=60003760&clear_other_waypoints=true"));
+    // Cleared by going where she is, once that's known.
+    let one = |positions| ask(Way::Clear, Who::One(name("Ana Prime")), positions);
+    let went = send(&world.logins, &one(Vec::new()), None).unwrap();
+    assert_eq!(went[0].1, Err(Trouble::NobodyKnowsWhere));
+    let jita = crate::eve_data::universe().find("Jita").unwrap();
+    let went = send(&world.logins, &one(vec![(name("Ana Prime"), jita)]), None);
+    assert_eq!(went.unwrap()[0].1, Ok(()));
+    assert!(sent()[1].contains("destination_id=30000142&clear_other_waypoints=true"));
+    *lock(&world.drawer.trouble) = Some(Problem::NoKeyring);
+    world.logins.look();
+    let went = send(&world.logins, &all, Some(&clients));
+    assert_eq!(went, Err(Problem::NoKeyring));
+}
+
+#[test]
 fn logging_out_revokes_and_forgets() {
     let world = world();
     world.ask().unwrap();
