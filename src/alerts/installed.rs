@@ -215,8 +215,7 @@ mod tests {
 
     #[test]
     fn themes_leave_out_what_is_no_alert_sound() {
-        let dir = std::env::temp_dir().join(format!("dopamisk-installed-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_dir::TestDir::new();
         let put = |path: &str, what: &[u8]| {
             let path = dir.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -240,7 +239,6 @@ mod tests {
 
         let roots = [dir.join("mine"), dir.join("all"), dir.join("none")];
         let themes = themes_in(&roots);
-        std::fs::remove_dir_all(&dir).unwrap();
         let names: Vec<_> = themes.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["Your Sounds", "Ocean"]);
         assert_eq!(themes[0].sounds[0].1, "Horn");

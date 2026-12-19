@@ -93,8 +93,7 @@ mod tests {
 
     #[test]
     fn finds_the_saved_account() {
-        let tmp = std::env::temp_dir().join(format!("dopamisk-detect-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
+        let tmp = crate::test_dir::TestDir::new();
         let root = tmp.join("srv");
         let def = root.join("settings_Default");
         std::fs::create_dir_all(&def).unwrap();
@@ -114,6 +113,5 @@ mod tests {
         assert_eq!(d.characters, vec![(6, None)]);
         std::fs::write(potato.join("core_user_3.dat"), b"b").unwrap();
         assert!(changed(&layout, &before).is_err());
-        std::fs::remove_dir_all(&tmp).unwrap();
     }
 }

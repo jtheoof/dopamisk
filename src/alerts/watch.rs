@@ -149,8 +149,7 @@ mod tests {
 
     #[test]
     fn says_what_comes_after_the_rule() {
-        let root = std::env::temp_dir().join(format!("dopamisk-alerts-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = crate::test_dir::TestDir::new();
         let (game, chat) = (root.join("Gamelogs"), root.join("Chatlogs"));
         std::fs::create_dir_all(&game).unwrap();
         std::fs::create_dir_all(&chat).unwrap();
@@ -191,6 +190,5 @@ mod tests {
         assert!(matches!(&news[1], News::Said(m) if m.author == "Ana"));
         assert_eq!(news.len(), 2);
         assert!(follower.poll(&wanted, &game, now).is_empty());
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

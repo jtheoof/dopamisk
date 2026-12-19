@@ -1327,8 +1327,7 @@ mod tests {
 
     #[test]
     fn prunes_only_old_scans() {
-        let dir = std::env::temp_dir().join(format!("dopamisk-prune-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new();
         for f in [
             "scan-grid-A-x-alert.png",
             "scan-frame-A-x.png",
@@ -1349,7 +1348,6 @@ mod tests {
             .collect();
         left.sort();
         assert_eq!(left, ["notes.txt", "other.png"]);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

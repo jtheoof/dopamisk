@@ -207,13 +207,6 @@ mod tests {
     use super::*;
     use std::io::Write;
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("dopamisk-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     fn utf16(text: &str) -> Vec<u8> {
         text.encode_utf16().flat_map(u16::to_le_bytes).collect()
     }
@@ -255,11 +248,11 @@ mod tests {
 
     #[test]
     fn tracks_systems_and_appends() {
-        let dir = scratch("local-tail");
+        let dir = crate::test_dir::TestDir::new();
         let path = dir.join("Local_20261128_011207_42.txt");
         std::fs::write(&path, utf16(&(HEADER.to_string() + &change("HED-GP")))).unwrap();
 
-        let mut tracker = SystemTracker::new(dir.clone());
+        let mut tracker = SystemTracker::new(dir.to_path_buf());
         let first = tracker.poll();
         assert_eq!(
             first,
@@ -286,10 +279,10 @@ mod tests {
 
     #[test]
     fn follows_the_newest_session() {
-        let dir = scratch("local-newest");
+        let dir = crate::test_dir::TestDir::new();
         let old = dir.join("Local_20261127_200000_42.txt");
         std::fs::write(&old, utf16(&(HEADER.to_string() + &change("Jita")))).unwrap();
-        let mut tracker = SystemTracker::new(dir.clone());
+        let mut tracker = SystemTracker::new(dir.to_path_buf());
         tracker.poll();
         assert_eq!(tracker.system_of("Mira Testpilot"), Some("Jita"));
 
@@ -311,13 +304,13 @@ mod tests {
 
     #[test]
     fn lists_only_sessions_since_a_time() {
-        let dir = scratch("local-since");
+        let dir = crate::test_dir::TestDir::new();
         let header = |name: &str| HEADER.replace("Mira Testpilot", name);
         let old = dir.join("Local_20261127_200000_1.txt");
         std::fs::write(&old, utf16(&(header("Old Alt") + &change("Jita")))).unwrap();
         let new = dir.join("Local_20261128_113000_2.txt");
         std::fs::write(&new, utf16(&(header("Main") + &change("HED-GP")))).unwrap();
-        let mut tracker = SystemTracker::new(dir);
+        let mut tracker = SystemTracker::new(dir.to_path_buf());
         tracker.poll();
         assert_eq!(
             tracker.sessions_since("20261128_110000"),

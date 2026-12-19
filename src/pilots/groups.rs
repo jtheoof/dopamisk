@@ -116,8 +116,8 @@ mod tests {
 
     #[test]
     fn remembers_for_a_month() {
-        let dir = std::env::temp_dir().join(format!("dopamisk-groups-{}", std::process::id()));
-        let groups = Groups::open(&dir.join("groups.json"));
+        let dir = crate::test_dir::TestDir::new();
+        let groups = Groups::open(&dir.join("cache/groups.json"));
         let group = Group {
             name: "Some Corporation".into(),
             ticker: "SOME".into(),
@@ -127,7 +127,6 @@ mod tests {
         groups.keep(gone, &group, now() - 2 * AGE);
         groups.save();
         let groups = Groups::open(&groups.path);
-        std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(groups.known(here, now()), Some(group));
         assert_eq!(groups.known(gone, now()), None);
         assert_eq!(groups.known.lock().unwrap().len(), 1);

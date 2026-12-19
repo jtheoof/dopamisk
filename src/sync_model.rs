@@ -1281,8 +1281,7 @@ mod tests {
     /// The last step of Detect is one job, and a cancel during it holds.
     #[test]
     fn detect_reads_what_was_saved_once() {
-        let tmp = std::env::temp_dir().join(format!("dopamisk-step-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
+        let tmp = crate::test_dir::TestDir::new();
         let def = tmp.join("srv/settings_Default");
         std::fs::create_dir_all(&def).unwrap();
         std::fs::write(def.join("core_user_1.dat"), b"a").unwrap();
@@ -1309,7 +1308,6 @@ mod tests {
                 _ => panic!("neither found nor cancelled"),
             }
         }
-        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[test]

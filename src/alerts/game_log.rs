@@ -402,9 +402,7 @@ mod tests {
 
     #[test]
     fn follows_the_newest_log_from_now_on() {
-        let dir = std::env::temp_dir().join(format!("dopamisk-gamelogs-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new();
         let header = |name: &str| format!("-----\r\n  Gamelog\r\n  Listener: {name}\r\n-----\r\n");
         let hit = "[ 2026.11.28 01:12:08 ] (combat) 84 from Guristas Arrogator - Hits\r\n";
         let file = |name: &str, text: &str| {
@@ -418,7 +416,7 @@ mod tests {
         file("20261127_200000_7.txt", &(header("Ana") + hit));
         file("20261128_011200_7.txt", &(header("Ana") + hit));
         file("20261128_011200.txt", "  Gamelog\r\n");
-        let mut logs = GameLogs::new(dir.clone());
+        let mut logs = GameLogs::new(dir.to_path_buf());
         assert!(logs.poll().is_empty(), "it was there before");
         file("20261127_200000_7.txt", hit);
         assert!(logs.poll().is_empty(), "an old session's");
@@ -434,7 +432,6 @@ mod tests {
         std::fs::remove_file(dir.join("20261128_020000_8.txt")).unwrap();
         assert!(logs.poll().is_empty());
         assert_eq!(logs.logs.len(), 1, "Ben's is gone");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The real logs, if there are any: prints counts, not names.

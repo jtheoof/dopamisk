@@ -320,13 +320,7 @@ pub fn plan_restore(backup: &Backup, only: Option<&[PathBuf]>) -> Result<Restore
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn temp(name: &str) -> PathBuf {
-        let tmp =
-            std::env::temp_dir().join(format!("dopamisk-backup-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        tmp
-    }
+    use crate::test_dir::TestDir;
 
     fn settings(tmp: &Path) -> PathBuf {
         let s = tmp.join("c_ccp_eve_tq_tranquility");
@@ -347,7 +341,7 @@ mod tests {
 
     #[test]
     fn backs_up_every_profile() {
-        let tmp = temp("take");
+        let tmp = TestDir::new();
         let s = settings(&tmp);
         let store = Store {
             main: Some("Main".into()),
@@ -375,13 +369,12 @@ mod tests {
             b"main"
         );
         assert_eq!(list(&store.dir), vec![b]);
-        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[cfg(unix)]
     #[test]
     fn backs_up_linked_files() {
-        let tmp = temp("link");
+        let tmp = TestDir::new();
         let s = settings(&tmp);
         let shared = tmp.join("shared.dat");
         std::fs::write(&shared, "shared").unwrap();
@@ -392,12 +385,11 @@ mod tests {
         let rel = PathBuf::from("settings_Potato/core_char_5.dat");
         assert!(b.files.contains(&rel));
         assert_eq!(std::fs::read(b.dir.join(&rel)).unwrap(), b"shared");
-        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[test]
     fn keeps_the_newest() {
-        let tmp = temp("prune");
+        let tmp = TestDir::new();
         let s = settings(&tmp);
         let store = Store::at(tmp.join("backups"), 3);
         // A backup from an older version: no manifest, never removed.
@@ -411,12 +403,11 @@ mod tests {
         assert_eq!(kept, ["number 4", "number 3", "number 2"]);
         assert!(old.is_dir());
         assert!(!made[0].dir.exists() && !made[1].dir.exists());
-        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[test]
     fn notes_the_main() {
-        let tmp = temp("main");
+        let tmp = TestDir::new();
         let s = settings(&tmp);
         let dir = tmp.join("backups");
         // An older version's backup: not listed.
@@ -435,7 +426,6 @@ mod tests {
         let all = list(&dir);
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].main.as_deref(), Some("Main"));
-        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[test]
@@ -450,7 +440,7 @@ mod tests {
 
     #[test]
     fn plans_only_what_differs() {
-        let tmp = temp("plan");
+        let tmp = TestDir::new();
         let s = settings(&tmp);
         let store = Store::at(tmp.join("backups"), 10);
         let b = store
@@ -473,7 +463,6 @@ mod tests {
         assert_eq!(plan.staged.writes[0].1, b"main");
         let only = [PathBuf::from("settings_Potato/core_char_2.dat")];
         assert!(plan_restore(&b, Some(&only)).unwrap().is_empty());
-        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[test]

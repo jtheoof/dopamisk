@@ -334,12 +334,7 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn temp_dir() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("dopamisk-store-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::test_dir::TestDir;
 
     fn config() -> Config {
         Config::build_default(1920, 1080)
@@ -362,9 +357,9 @@ mod tests {
 
     #[test]
     fn an_edit_shows_at_once_and_is_written_on_flush() {
-        let dir = temp_dir();
+        let dir = TestDir::new();
         write(&dir, &config());
-        let mut store = Store::at(dir.clone(), config());
+        let mut store = Store::at(dir.to_path_buf(), config());
         store.edit(|c| c.close_to_tray = true);
         assert!(store.config().close_to_tray);
         assert!(!on_disk(&dir).close_to_tray);
@@ -375,9 +370,9 @@ mod tests {
 
     #[test]
     fn a_write_keeps_what_someone_else_changed_meanwhile() {
-        let dir = temp_dir();
+        let dir = TestDir::new();
         write(&dir, &config());
-        let mut store = Store::at(dir.clone(), config());
+        let mut store = Store::at(dir.to_path_buf(), config());
         store.edit(|c| c.preview_width = 333);
         // The daemon (or a hand edit) changes another setting.
         let mut theirs = config();
@@ -395,9 +390,9 @@ mod tests {
 
     #[test]
     fn only_the_change_is_applied_not_the_whole_copy() {
-        let dir = temp_dir();
+        let dir = TestDir::new();
         write(&dir, &config());
-        let mut store = Store::at(dir.clone(), config());
+        let mut store = Store::at(dir.to_path_buf(), config());
         store.edit(|c| c.preview_width = 333);
         let mut theirs = config();
         theirs.preview_height = 444;
@@ -410,9 +405,9 @@ mod tests {
 
     #[test]
     fn a_change_on_disk_is_picked_up_with_pending_edits_on_top() {
-        let dir = temp_dir();
+        let dir = TestDir::new();
         write(&dir, &config());
-        let mut store = Store::at(dir.clone(), config());
+        let mut store = Store::at(dir.to_path_buf(), config());
         assert!(!store.reload_if_changed());
         store.edit(|c| c.preview_width = 333);
         let mut theirs = config();
@@ -427,9 +422,9 @@ mod tests {
 
     #[test]
     fn its_own_write_is_not_a_change_from_someone_else() {
-        let dir = temp_dir();
+        let dir = TestDir::new();
         write(&dir, &config());
-        let mut store = Store::at(dir.clone(), config());
+        let mut store = Store::at(dir.to_path_buf(), config());
         store.edit(|c| c.preview_width = 333);
         store.flush().unwrap();
         assert!(!store.reload_if_changed());
@@ -437,9 +432,9 @@ mod tests {
 
     #[test]
     fn a_broken_file_is_not_overwritten() {
-        let dir = temp_dir();
+        let dir = TestDir::new();
         std::fs::write(dir.join("config.toml"), "preview_width = ").unwrap();
-        let mut store = Store::at(dir.clone(), config());
+        let mut store = Store::at(dir.to_path_buf(), config());
         store.edit(|c| c.preview_width = 333);
         assert!(store.flush().is_err());
         assert!(store.error().is_some());
@@ -452,8 +447,8 @@ mod tests {
 
     #[test]
     fn a_missing_file_is_written_from_the_copy() {
-        let dir = temp_dir();
-        let mut store = Store::at(dir.clone(), config());
+        let dir = TestDir::new();
+        let mut store = Store::at(dir.to_path_buf(), config());
         store.edit(|c| c.start_in_tray = true);
         store.flush().unwrap();
         assert!(on_disk(&dir).start_in_tray);
@@ -463,12 +458,12 @@ mod tests {
     #[test]
     fn a_linked_config_stays_linked() {
         use std::os::unix::fs::{symlink, PermissionsExt};
-        let (dir, dotfiles) = (temp_dir(), temp_dir());
+        let (dir, dotfiles) = (TestDir::new(), TestDir::new());
         write(&dotfiles, &config());
         let real = dotfiles.join("config.toml");
         std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
         symlink(&real, dir.join("config.toml")).unwrap();
-        let mut store = Store::at(dir.clone(), config());
+        let mut store = Store::at(dir.to_path_buf(), config());
         store.edit(|c| c.preview_width = 444);
         store.flush().unwrap();
         assert!(dir.join("config.toml").is_symlink());
@@ -479,9 +474,9 @@ mod tests {
 
     #[test]
     fn writes_leave_no_temporary_file() {
-        let dir = temp_dir();
+        let dir = TestDir::new();
         write(&dir, &config());
-        let mut store = Store::at(dir.clone(), config());
+        let mut store = Store::at(dir.to_path_buf(), config());
         store.edit(|c| c.preview_width = 333);
         store.flush().unwrap();
         let names: Vec<String> = std::fs::read_dir(&dir)
@@ -502,9 +497,9 @@ mod tests {
 
     #[test]
     fn a_save_waits_until_edits_stop() {
-        let dir = temp_dir();
+        let dir = TestDir::new();
         write(&dir, &config());
-        let mut store = Store::at(dir.clone(), config());
+        let mut store = Store::at(dir.to_path_buf(), config());
         store.edit(|c| c.preview_width = 333);
         let start = Instant::now();
         assert!(store.save_if_due(start).is_none());
@@ -527,7 +522,7 @@ mod tests {
 
     #[test]
     fn an_edit_made_during_a_save_survives_it() {
-        let dir = temp_dir();
+        let dir = TestDir::new();
         let (mut store, save) = saving(&dir);
         store.edit(|c| c.preview_width = 444);
         save.run();
@@ -541,7 +536,7 @@ mod tests {
 
     #[test]
     fn a_flush_writes_the_edits_of_a_save_that_has_not_run() {
-        let dir = temp_dir();
+        let dir = TestDir::new();
         let (mut store, save) = saving(&dir);
         store.edit(|c| c.preview_height = 222);
         store.flush().unwrap();
@@ -558,7 +553,7 @@ mod tests {
 
     #[test]
     fn a_failed_save_keeps_its_edits_before_newer_ones() {
-        let dir = temp_dir();
+        let dir = TestDir::new();
         let (mut store, save) = saving(&dir);
         std::fs::write(dir.join("config.toml"), "preview_width = ").unwrap();
         store.edit(|c| c.preview_width = 444);
@@ -573,8 +568,8 @@ mod tests {
 
     #[test]
     fn accounts_are_edited_on_what_is_on_disk() {
-        let dir = temp_dir();
-        let mut store = Store::at(dir.clone(), config());
+        let dir = TestDir::new();
+        let mut store = Store::at(dir.to_path_buf(), config());
         let mut theirs = Accounts::default();
         theirs.add(1);
         theirs.save_to(&store.accounts_path()).unwrap();
