@@ -18,7 +18,7 @@ use super::{ships, Lens};
 use crate::clock::ago;
 use crate::eve_data::universe::Universe;
 use crate::map::chart::{Camera, Chart, Crosses, Kind, Stub};
-use crate::map::colors::{self, security_color, Painted};
+use crate::map::colors::{self, security_color, Note, Painted};
 use crate::map::intel::{Age, Intel, Layer};
 pub use crate::map::popup::{Area, XY};
 use crate::panel::theme::{color, size, text};
@@ -90,8 +90,9 @@ pub struct Scene {
     pub data: &'static Universe,
     pub chart: Rc<Chart>,
     pub painted: Rc<Painted>,
-    /// What's said of a system by its name, a line each.
-    pub notes: Box<dyn Fn(usize) -> Vec<String>>,
+    /// What's said of a system by its name, a line each; all there is to
+    /// say with `true`.
+    pub notes: Box<dyn Fn(usize, bool) -> Vec<Note>>,
     /// They're said from afar too, of the system pointed at.
     pub notes_afar: bool,
     pub intel: Rc<Layer>,
@@ -878,7 +879,8 @@ impl Scene {
             }
             let intel = self.intel.get(&system);
             let new = intel.filter(|i| i.age(self.now) == Age::New);
-            let shown = Some(n) == self.picked || Some(n) == self.hovered;
+            let hovered = Some(n) == self.hovered;
+            let shown = hovered || Some(n) == self.picked;
             if gap < NAMES && new.is_none() && !shown {
                 continue;
             }
@@ -917,9 +919,18 @@ impl Scene {
                 }
             }
             if gap >= NOTES || (shown && self.notes_afar) {
-                for note in (self.notes)(system) {
-                    say(note.into(), t.text_secondary, shaped);
+                // The details have the rest of the system picked.
+                let all = hovered && Some(n) != self.picked;
+                for note in (self.notes)(system, all) {
+                    let ink = match note.stands_out {
+                        true => t.text,
+                        false => t.text_secondary,
+                    };
+                    say(note.text.into(), ink, shaped);
                 }
+            }
+            if hovered {
+                least = lines.len();
             }
             // Up close, what matters is never left out for a neighbour;
             // from afar there may be fights everywhere.
@@ -941,13 +952,15 @@ impl Scene {
             label.region = Some(id);
             labels.push((end, label));
         }
-        // Those that must be there choose first, the longest last: it can
-        // be shortened. Then those that say the most: who and what is
+        // Those that must be there choose first, the longest last, and after
+        // all that can't be shortened. Then those that say the most: who and what is
         // there. The rest as they come, so that they stay put while the
         // map moves.
         labels.sort_by_key(|(_, l)| {
             let lines = l.lines.len() as i32;
-            (!l.always, !l.on_top, if l.always { lines } else { -lines })
+            let shortens = l.always && l.lines.len() > l.least;
+            let lines = if l.always { lines } else { -lines };
+            (!l.always, !l.on_top, shortens, lines)
         });
         let mut taken = Taken::default();
         let popups = self.popups.iter().map(|p| p.1);
@@ -1114,6 +1127,11 @@ mod tests {
         label.least = 1;
         assert!(label.place((100.0, 100.0), 5.0, &mut taken));
         assert_eq!(label.lines.len(), 1);
+        // Not that of the system pointed at.
+        let mut label = Label::new((100.0, 100.0), vec![vec![], vec![], vec![]], true);
+        label.always = true;
+        assert!(label.place((100.0, 100.0), 5.0, &mut taken));
+        assert_eq!(label.lines.len(), 3);
     }
 
     #[test]

@@ -2091,7 +2091,7 @@ impl MapView {
         let (status, intel, reach) = (map.status.clone(), map.intel.clone(), map.reach.clone());
         let (sites, filter) = (map.sites.clone(), map.settings.sites);
         let now = now();
-        let notes = move |system: usize| {
+        let notes = move |system: usize, all: bool| {
             let inputs = Inputs {
                 data,
                 status: &status,
@@ -2100,7 +2100,7 @@ impl MapView {
                 sites: &sites,
                 filter,
             };
-            notes(mode, &inputs, system, now)
+            notes(mode, &inputs, system, all, now)
         };
         Scene {
             data,
