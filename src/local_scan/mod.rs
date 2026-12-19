@@ -1329,7 +1329,7 @@ impl Scanner {
                 grows: alert.grows,
                 of: &alert.characters,
             };
-            self.alert(&told, "Danger in local", &body, tracker);
+            self.alert(&told, "Danger in Local", &body, tracker);
             let stamp = LocalTime::now().file_stamp();
             for character in &alert.characters {
                 if let Some((_, crop, flags)) = self
