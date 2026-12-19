@@ -156,17 +156,17 @@ pub fn character_choice(data: &[u8]) -> Result<CharacterChoice, String> {
 /// told apart by their values.
 pub fn custom_theme(data: &[u8], uuid: &str) -> Option<(String, Seeds)> {
     let root = marshal::load(data).ok()?;
-    let themes = get(setting(&root, "custom_color_themes")?, "themes")?;
+    let themes = setting(&root, "custom_color_themes")?.get("themes")?;
     let theme = match themes {
         Node::Seq { items, .. } => items
             .iter()
-            .find(|t| get(t, "id").and_then(Node::key_str) == Some(uuid))?,
-        dict => get(dict, uuid)?,
+            .find(|t| t.get("id").and_then(Node::key_str) == Some(uuid))?,
+        dict => dict.get(uuid)?,
     };
     let Node::Dict(items) = theme else {
         return None;
     };
-    let colour = |key: &str| get(theme, key).and_then(Node::key_str).and_then(parse_argb);
+    let colour = |key: &str| theme.get(key).and_then(Node::key_str).and_then(parse_argb);
     let known = ["tint", "accent", "focus", "name", "id"];
     let unnamed: Vec<&str> = items
         .iter()
@@ -177,7 +177,8 @@ pub fn custom_theme(data: &[u8], uuid: &str) -> Option<(String, Seeds)> {
         .iter()
         .find_map(|v| parse_argb(v))
         .unwrap_or(PHOTON.seeds.warning);
-    let name = get(theme, "name")
+    let name = theme
+        .get("name")
         .and_then(Node::key_str)
         .or_else(|| unnamed.iter().copied().find(|v| parse_argb(v).is_none()))
         .unwrap_or("Custom")
@@ -204,17 +205,6 @@ pub fn parse_argb(s: &str) -> Option<Rgb> {
         .map(|v| Rgb(v & 0xff_ffff))
 }
 
-/// The value of a dict entry by string key.
-fn get<'a>(node: &'a Node, key: &str) -> Option<&'a Node> {
-    let Node::Dict(items) = node else {
-        return None;
-    };
-    items
-        .iter()
-        .find(|(k, _)| k.key_str() == Some(key))
-        .map(|(_, v)| v)
-}
-
 /// A setting's value, in whichever group holds it (`ui` first). A
 /// setting is stored as (last access time, value).
 fn setting<'a>(root: &'a Node, key: &str) -> Option<&'a Node> {
@@ -225,13 +215,9 @@ fn setting<'a>(root: &'a Node, key: &str) -> Option<&'a Node> {
         .iter()
         .filter(|(k, _)| k.key_str() == Some("ui"))
         .chain(groups.iter().filter(|(k, _)| k.key_str() != Some("ui")));
-    ui_first.into_iter().find_map(|(_, group)| {
-        let value = get(group, key)?;
-        Some(match value {
-            Node::Seq { op: 0x2C, items } if items.len() == 2 => &items[1],
-            other => other,
-        })
-    })
+    ui_first
+        .into_iter()
+        .find_map(|(_, group)| Some(group.get(key)?.value()))
 }
 
 /// A boolean: marshal's True and False, or an integer.
