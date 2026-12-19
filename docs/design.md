@@ -1237,6 +1237,10 @@ text).
     each surface it's used on, in every preset and Nord, focused and
     unfocused.
 - **Judgement, by the `ui-reviewer` agent:** given a diff and a
+  - `src/panel/wording.rs` fails on a button, link or menu item that isn't
+    in Title Case, or that has another word for an action named in "One
+    action, one name". It only sees labels written where the control is
+    made.
   screenshot of the changed window, it compares against this document
   and the reference screenshots, and reports drift: density, hierarchy,
   alignment, component style, missing states, wording. It also searches
