@@ -18,7 +18,7 @@ use self::list::{FeedList, Place};
 use self::now::{near_choices, NowView};
 use super::{Screen, Shared};
 use crate::feed::News;
-use crate::panel::kit::{icons, Tabs};
+use crate::panel::kit::{icons, InputState, Tabs};
 use crate::panel::theme::size;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,8 +31,17 @@ const TABS: [Tab; 2] = [Tab::Now, Tab::History];
 
 pub struct Feed {
     shared: Shared,
-    /// The one open last, for the next window.
+    /// The one that's open, or was last.
     tab: Tab,
+}
+
+impl Feed {
+    fn open(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if tab != self.tab {
+            self.tab = tab;
+            cx.notify();
+        }
+    }
 }
 
 impl Screen for Feed {
@@ -67,12 +76,21 @@ impl Screen for Feed {
             0 => state.read(cx).tab,
             _ => Tab::History,
         };
+        state.update(cx, |feed, cx| feed.open(tab, cx));
+        let search = cx.new(|cx| InputState::new(window, cx));
+        let subs = [
+            cx.observe(&shared.happened, |_, _, cx| cx.notify()),
+            cx.observe_in(&state, window, |view, state, window, cx| {
+                view.show(state.read(cx).tab, window, cx)
+            }),
+        ];
         FeedView {
-            body: body(tab, shared, window, cx),
+            body: body(tab, shared, &search, window, cx),
             tab,
             state,
             shared: shared.clone(),
-            _sub: cx.observe(&shared.happened, |_, _, cx| cx.notify()),
+            search,
+            _subs: subs,
         }
     }
 }
@@ -83,12 +101,20 @@ pub struct FeedView {
     tab: Tab,
     /// The tab open: only one is there, and works.
     body: AnyView,
-    _sub: Subscription,
+    /// What's searched for in Now, also while the other tab is open.
+    search: Entity<InputState>,
+    _subs: [Subscription; 2],
 }
 
-fn body(tab: Tab, shared: &Shared, window: &mut Window, cx: &mut Context<FeedView>) -> AnyView {
+fn body(
+    tab: Tab,
+    shared: &Shared,
+    search: &Entity<InputState>,
+    window: &mut Window,
+    cx: &mut Context<FeedView>,
+) -> AnyView {
     match tab {
-        Tab::Now => cx.new(|cx| NowView::new(shared, window, cx)).into(),
+        Tab::Now => cx.new(|cx| NowView::new(shared, search, window, cx)).into(),
         Tab::History => {
             let list = cx.new(|cx| FeedList::new(shared, Place::Window, window, cx));
             list.into()
@@ -97,13 +123,12 @@ fn body(tab: Tab, shared: &Shared, window: &mut Window, cx: &mut Context<FeedVie
 }
 
 impl FeedView {
-    fn select(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+    fn show(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         if tab == self.tab {
             return;
         }
         self.tab = tab;
-        self.state.update(cx, |feed, _| feed.tab = tab);
-        self.body = body(tab, &self.shared, window, cx);
+        self.body = body(tab, &self.shared, &self.search, window, cx);
         cx.notify();
     }
 }
@@ -116,11 +141,11 @@ impl Render for FeedView {
             (Tab::Now, 1..) => format!("History ({asked})"),
             _ => "History".to_string(),
         };
-        let view = cx.entity();
+        let state = self.state.clone();
         let tabs = Tabs::new("feed", ["Now".to_string(), history])
             .selected(TABS.iter().position(|t| *t == self.tab).unwrap_or(0))
-            .on_select(move |i, window, cx| {
-                view.update(cx, |view, cx| view.select(TABS[i], window, cx));
+            .on_select(move |i, _, cx| {
+                state.update(cx, |feed, cx| feed.open(TABS[i], cx));
             });
         div()
             .flex()

@@ -150,14 +150,18 @@ pub struct NowView {
 }
 
 impl NowView {
-    pub fn new(shared: &Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx));
+    pub fn new(
+        shared: &Shared,
+        search: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let (near, pick) = Choices::new(window, cx, |this: &mut Self, near, _, cx| {
             set_near(&this.shared, near, cx);
         });
         let subs = vec![
             pick,
-            cx.subscribe(&search, |this, _, ev: &InputEvent, cx| {
+            cx.subscribe(search, |this, _, ev: &InputEvent, cx| {
                 if let InputEvent::Change = ev {
                     this.rows.go_to_top();
                     this.update(cx);
@@ -182,7 +186,7 @@ impl NowView {
         });
         let mut view = NowView {
             shared: shared.clone(),
-            search,
+            search: search.clone(),
             near,
             options_open: false,
             options: shared.config(cx).intel.feed.clone(),
