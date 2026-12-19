@@ -680,7 +680,7 @@ impl Editor {
                 (says, Tone::Secondary)
             }
         };
-        let link = Link::to("eve-logins", "EVE Logins on the Characters screen", |cx| {
+        let link = Link::to("eve-logins", "Log In on Characters", |cx| {
             show_screen("Characters", cx)
         });
         Some(
