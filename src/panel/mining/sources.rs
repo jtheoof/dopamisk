@@ -180,6 +180,20 @@ impl Draft {
         self.source != self.was || self.key.is_some()
     }
 
+    /// Whether saving it undoes nothing: its source is as it was when the
+    /// form was opened, but for being paused.
+    fn fits(&self, sources: &[SourceSettings]) -> bool {
+        let listed = sources.iter().find(|s| s.id == self.source.id);
+        let as_it_was = |s: &SourceSettings| {
+            let paused = s.paused;
+            *s == SourceSettings {
+                paused,
+                ..self.was.clone()
+            }
+        };
+        self.is_new || listed.is_some_and(as_it_was)
+    }
+
     /// The key that was typed, for its field, which shows dots.
     pub fn typed_key(&self) -> &str {
         self.key.as_ref().map_or("", Token::reveal)
@@ -263,8 +277,8 @@ impl Sources {
         let is_drafts = |id: &str| draft.is_some_and(|d| d.source.id == id);
         // The browser may have the script of a form that was left.
         let left = self.forms.unsaved().and_then(|form| {
-            let there = |d: &Draft| d.is_new || self.find(&d.source.id, cx).is_some();
-            form.left(|d| (d.copied && there(d)).then(|| d.source.clone()))?
+            let fits = |d: &Draft| d.fits(self.listed(cx));
+            form.left(|d| (d.copied && fits(d)).then(|| d.source.clone()))?
         });
         let left = left.filter(|s| !is_drafts(&s.id));
         let is_left = |id: &str| left.as_ref().is_some_and(|s| s.id == id);
@@ -624,8 +638,7 @@ impl Mining {
 
     /// Whether the website of a form that was left can still be saved.
     fn is_good(&self, form: &Form<Draft>, cx: &App) -> bool {
-        let good = |d: &Draft| d.is_new || self.sources.find(&d.source.id, cx).is_some();
-        form.left(good) == Some(true)
+        form.left(|d| d.fits(self.sources.listed(cx))) == Some(true)
     }
 
     /// Open a form again as it was left. Whether it's there.
@@ -1043,6 +1056,35 @@ mod tests {
         doing.works(9100);
         doing.fails(why(), 9200);
         assert_eq!(doing.stopped(9200 + STOPPED), Some(why()));
+    }
+
+    #[test]
+    fn a_form_from_before_its_source_was_saved_anew_is_gone() {
+        let source = |script: &str, paused| SourceSettings {
+            id: "abc".into(),
+            script: script.into(),
+            paused,
+            ..SourceSettings::default()
+        };
+        let mut draft = Draft {
+            source: source("mine", false),
+            was: source("old", false),
+            is_new: false,
+            kept: None,
+            key: None,
+            found: Found::Nothing,
+            heard: 0,
+            copied: true,
+            busy: None,
+            busy_shown: false,
+            turn: 0,
+        };
+        assert!(draft.fits(&[source("old", false)]));
+        assert!(!draft.fits(&[source("newer", false)]) && !draft.fits(&[]));
+        // Paused in the list meanwhile: that's no change of the form's.
+        assert!(draft.fits(&[source("old", true)]));
+        draft.is_new = true;
+        assert!(draft.fits(&[]));
     }
 
     #[test]
