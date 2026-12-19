@@ -735,9 +735,13 @@ impl PopupView {
                 // By the game's own flags, which may not agree.
                 Origin::Grid if crowd.hostiles > 0 => {
                     let count = div().flex_none().text_color(color(t.text_strong));
-                    Some(count.child(pilots(crowd.hostiles + crowd.friends)))
+                    Some(
+                        count
+                            .child(pilots(crowd.hostiles + crowd.friends))
+                            .into_any_element(),
+                    )
                 }
-                _ => intel_card::count(crowd, &t),
+                _ => intel_card::count(crowd, &t).map(|c| c.into_any_element()),
             };
             // The details say it below.
             let says = says.clone().filter(|_| !shows_details);
@@ -749,7 +753,7 @@ impl PopupView {
                     .text_color(color(t.text_strong))
                     .child(s)
             });
-            let count = count.or(says);
+            let count = count.or(says.map(|s| s.into_any_element()));
             let alerts = (!alerts.is_empty()).then(|| alert(alerts, &look));
             let summary = (count.is_some() || alerts.is_some()).then(|| {
                 line()
