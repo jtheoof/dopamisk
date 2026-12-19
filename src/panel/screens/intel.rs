@@ -11,12 +11,15 @@ use gpui::{
 };
 use gpui_kit_assets::IconName;
 
+use super::reports::clock;
 use super::{Screen, Shared};
 use crate::config::{Config, IntelChannel};
 use crate::eve_data::{self, universe::Space};
+use crate::eve_login::{Known, Use};
+use crate::panel::app::show_screen;
 use crate::panel::kit::{
     icons, set_text, Button, Checkbox, Choice, Choices, Dropdown, FormRow, InputEvent, InputState,
-    Note, Section, TextInput, Tone, Truncated,
+    Link, Note, Section, TextInput, Tone, Truncated,
 };
 use crate::panel::theme::{color, size, text, tokens};
 
@@ -139,6 +142,8 @@ impl IntelView {
             cx.observe_in(&shared.store, window, |this, _, window, cx| {
                 this.sync_widgets(window, cx)
             }),
+            cx.observe(&shared.standings, |_, _, cx| cx.notify()),
+            cx.observe(&shared.logins, |_, _, cx| cx.notify()),
             cx.observe_in(&shared.intel, window, |this, _, window, cx| {
                 this.sync_widgets(window, cx)
             }),
@@ -154,6 +159,29 @@ impl IntelView {
         };
         view.sync_widgets(window, cx);
         view
+    }
+
+    /// Who's a friend, and where that's known from.
+    fn friends(&self, cx: &Context<Self>) -> Section {
+        let shared = &self.shared;
+        let has_channels = !shared.config(cx).intel.channels.is_empty();
+        let standings = shared.standings.read(cx);
+        let read = (standings.read(), standings.is_incomplete());
+        let (says, tone) = contacts(&shared.logins.read(cx).known, read, has_channels);
+        let link = Link::to("eve-logins", "EVE Logins on the Characters screen", |cx| {
+            show_screen("Characters", cx)
+        });
+        Section::new("Friends and Hostiles")
+            .subtitle("Your corporation, alliance and good contacts are friends.")
+            .help(
+                "Pilots have the flag EVE shows for them. A green star is your corporation, \
+                 and a blue one your alliance. A blue plus is good standing, an orange or red \
+                 minus bad standing, and an amber equals sign none at all. Whoever has no flag \
+                 isn't known, and counts as hostile. With several characters, your main one \
+                 goes first.",
+            )
+            .child(Note::new(says, tone))
+            .child(div().flex().text_size(text::BODY).child(link))
     }
 
     fn add_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -194,6 +222,44 @@ impl IntelView {
         );
         cx.notify();
     }
+}
+
+/// What there is to say of my contacts: who they were read of and when, or
+/// why they aren't. `read`: when they were all read, and whether EVE left
+/// some out since.
+fn contacts(
+    known: &Known,
+    (read, incomplete): (Option<i64>, bool),
+    has_channels: bool,
+) -> (String, Tone) {
+    let says = match known {
+        Known::Unread if has_channels => "Your contacts aren't read yet.".into(),
+        Known::Unread => "Your contacts are read once you have an intel channel.".into(),
+        Known::Trouble(problem) => {
+            let says = format!("{problem} Your contacts don't count meanwhile.");
+            return (says, Tone::Negative);
+        }
+        Known::Read(logins) if logins.is_empty() => {
+            "To have your contacts count too, log in with EVE.".into()
+        }
+        Known::Read(logins) => {
+            let able = logins.iter().filter(|l| l.allows(Use::Contacts));
+            let able: Vec<&str> = able.map(|l| l.name.as_str()).collect();
+            match (able.is_empty(), read) {
+                (true, _) => "To have your contacts count too, log in again with EVE.".into(),
+                (_, None) if incomplete => {
+                    "EVE didn't answer for all your contacts. It's asked again every minute.".into()
+                }
+                (_, None) => "Your contacts aren't read yet.".into(),
+                (_, Some(at)) => format!(
+                    "Contacts of {}, read at {} EVE time.",
+                    able.join(", "),
+                    clock(at)
+                ),
+            }
+        }
+    };
+    (says, Tone::Secondary)
 }
 
 /// Not one that's the same for everybody, nor a private conversation.
@@ -347,6 +413,7 @@ impl Render for IntelView {
             .child(list.child(rows))
             .child(add)
             .child(more)
+            .child(self.friends(cx))
     }
 }
 
@@ -362,6 +429,29 @@ mod tests {
         add_channel(&mut c, "some intel");
         assert_eq!(c.intel.channels.len(), 1);
         assert!(c.intel.channels[0].region.is_some());
+    }
+
+    #[test]
+    fn says_whose_contacts_count() {
+        use crate::eve_login::{Login, Problem};
+        let ana = |uses: &[Use]| Known::Read(vec![Login::made_up(7, "Ana Prime", uses)]);
+        let at = Some(1_797_600_000);
+        let able = ana(&[Use::Contacts]);
+        let says = |known: &Known, at| contacts(known, (at, false), true).0;
+        assert_eq!(
+            says(&able, at),
+            "Contacts of Ana Prime, read at 13:20 EVE time."
+        );
+        assert_eq!(says(&able, None), "Your contacts aren't read yet.");
+        let some = contacts(&able, (None, true), true).0;
+        assert!(some.starts_with("EVE didn't answer"));
+        assert!(says(&ana(&[Use::Docked]), at).contains("log in again"));
+        assert!(says(&Known::Read(vec![]), at).ends_with("log in with EVE."));
+        assert!(contacts(&Known::Unread, (None, false), false)
+            .0
+            .contains("intel channel"));
+        let locked = contacts(&Known::Trouble(Problem::Locked), (at, false), true);
+        assert!(locked.1 == Tone::Negative);
     }
 
     #[test]

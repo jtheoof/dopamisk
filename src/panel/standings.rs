@@ -156,13 +156,11 @@ impl Standings {
     }
 
     /// When my contacts were last read, in Unix time.
-    #[allow(dead_code)] // Until something shows it.
     pub fn read(&self) -> Option<i64> {
         self.read
     }
 
     /// Whether EVE didn't answer for all my contacts, the last time.
-    #[allow(dead_code)] // Until something shows it.
     pub fn is_incomplete(&self) -> bool {
         self.incomplete
     }

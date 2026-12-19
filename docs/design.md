@@ -195,7 +195,8 @@ Measured across the eight presets (`152726`–`152841`) and Nord:
 Measured on the Nord theme. "Mix" means the seed blended over the
 surface at that opacity, which is how the client derives them. Every
 token lives in one theme module. No colour literal anywhere else, but
-for zKillboard's colours in `src/pilots/tags.rs` (see Pilots' Tags) and
+for zKillboard's colours in `src/pilots/tags.rs` (see Pilots' Tags), EVE's
+flags in `src/panel/tokens.rs` (see Friends and Hostiles) and
 the map's in `src/map/colors.rs`.
 
 ### Surfaces
@@ -262,7 +263,8 @@ the shadow optional anyway.
 | Token | Value | Use |
 |---|---|---|
 | `positive` | `#8dc169` | gains, "clear", success |
-| `negative` | `#ff5056` | losses, errors, blocking conditions (measured `#ff454b`, 4.4 on Nord's surface: a step lighter) |
+| `negative` | `#ff5056` | hostiles, losses, errors, blocking conditions (measured `#ff454b`, 4.4 on Nord's surface: a step lighter) |
+| `friend` | `#6ea8ff` | who's with the player, and how many: ours, as EVE's blues are too dark to read. Near `primary` in some themes, so a name in it always has its flag |
 | `warning` | theme `warning` seed | caution, destructive menu items (the orange `!` on Close) |
 | standing colours | from the overview rows: blue `#141b2b`, green `#0b130c` row tints | threat lists |
 
@@ -688,7 +690,8 @@ In a list of what's known now, how long ago comes first, right aligned:
 in `text-strong` for a minute, then in `text-secondary`. What's older than
 the rest of its row says so before it ("3m ago:"), and what's gone is in
 `text-secondary` after a `positive` "Clear of", with no `warning` icon.
-Kills are links after a `negative` "Kills:". A long list names a few and
+Kills are links after "Kill:", or a `negative` "Loss:" if it was a
+friend's. A long list names a few and
 counts the rest ("+5 ships").
 
 **Link.** In `primary`, underlined under the pointer. A tab stop, the
@@ -720,6 +723,8 @@ same rows, and smaller: read in a second, in a fight.
   there are). Those the alert names come first and are never left out. The
   last row says what is, by kind: "+12 pilots, +1 ship". No ages: all was
   said at once.
+- With friends there, how many is at the right of how many hostiles there
+  are. If only friends turn out to be, it says so where the hostiles were.
 - Its height is settled when it comes. What's found out later fills
   places that are there, and the worst pilots move up only while the
   pointer is elsewhere. Unknown is `?`.
@@ -833,6 +838,37 @@ A job that waits for the player somewhere else, such as a login in the
 browser, says what to do there under the header of the section it was
 started from, with a button to cancel it.
 
+## Friends and Hostiles
+
+Who's with the player and who isn't, the same wherever pilots and ships
+are shown. A friend is who EVE flags as one: my corporation, my alliance, or
+good standing with me, my corporation or my alliance.
+
+- **The flag is EVE's**, in its colours and with its sign, before the
+  name: a star, a plus, an equals sign or a minus. 12 px, in a place of
+  14 px, with a lighter edge as the dark ones are lost on our surfaces.
+  The sign tells it without the colour.
+- **Nobody is a friend for lack of knowing.** Somebody we know nothing of
+  has no flag, and counts as hostile. So do "+5", and a ship nobody said
+  whose it is: with friends there it has a grey `?`, and its tooltip says
+  why.
+- **A friend's name is in `friend`**, and so is "2 friendly"; how many
+  hostiles there are is in `negative`. With friends alone it's "Only
+  friends", but not with a camp, bubbles or a friend's loss: that's said
+  instead. Where there's no flag, the words say it: "Tess Arkin
+  (friendly)".
+- **Where it would be too much,** colour is left out: in the Scanner the
+  flag alone tells, and in the Feed's History "3 hostiles, 2 friendly" is
+  plain, with only "Only friends" and "Loss" in colour. What's gone is
+  grey, friends too. Reports show a message as it was written: its pilots
+  have their flags, and its ships none.
+- **Hostiles come first**, and tags and danger are theirs: a friend's are
+  only in the details.
+- **Nothing moves when it's found out.** The flag has its place from the
+  start, and a card its height.
+- **Copy as Image shows none of it**, nor an order that would tell: who's
+  a friend is the player's own business.
+
 ## Pilots' Tags
 
 What zKillboard tags a pilot with, in the Scanner, the map's popup, its
@@ -876,7 +912,7 @@ theme accent, and those with intel a glow in red, orange or brown by its
 age, green once reported clear. Busy systems are yellow and orange too,
 so intel is told by its shape: the glow is in a ring, 2 px wide until
 it's five minutes old and 1 px after, with 2 px of nothing around it that
-cuts gates off. From afar, where systems touch, the rings go over all of
+cuts gates off. Friends alone have none: a ring asks to look out. From afar, where systems touch, the rings go over all of
 them, the last reported on top, and the names of regions move off them if
 there's room near. In the legend and the details intel is such a ring, and
 what systems are coloured by a disc.
@@ -900,7 +936,7 @@ The popup over a system with intel, ours as well:
   once for the rows that share it.
 - **Tags are zKillboard's**, in its colours: see Pilots' Tags. Two to a
   pilot at most. The system's own says how many have it, "2 × Cyno", also
-  when it's one: a pilot's never does.
+  when it's one: a pilot's never does. It's of hostiles only.
 - **Danger is a number**, red from 50% and green below, but plain beside
   a tag of what can bring a fleet: a cyno is never shown as harmless.
   Unknown is a grey `?`.
@@ -960,8 +996,10 @@ there.
 - **Pressing an entry** picks its system. One without a system, or whose
   system isn't on the map, opens in place.
 
-Ships reported are small symbols around their system, told apart by
-shape and not by colour. They're drawn by us, with the outlines EVE's
+Ships reported are small symbols around their system, their classes told
+apart by shape and not by colour. Friends' are in `friend`, with a small
+plus at the top right, and come after the others; the rest are white,
+also those nobody knows whose they are. They're drawn by us, with the outlines EVE's
 overview has, so that players know them at once. Somebody whose ship
 nobody named gets an outline EVE doesn't have, and a fainter one: it
 mustn't pass for a frigate. The legend names the classes on the chart,
@@ -1001,7 +1039,8 @@ icon has a number; with Now open, the other tab has that number:
   if the alert was pausing. Other news only has a dot, 6 px in `primary`:
   a number that's always there says nothing. Neither moves anything as it
   comes and goes, and tooltip and screen reader say it: "Feed, 3 from your
-  alerts", "Feed, other news". "Reported clear" is never new.
+  alerts", "Feed, other news". "Reported clear" is never new, nor are friends
+  alone, unless an alert asked for them.
 - **New, then Seen Before**, each under a group header, with neither if
   nothing is new. What's in the list when it opens counts as seen from
   then on, but stays under New until it's opened again. What comes
