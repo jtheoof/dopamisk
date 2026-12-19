@@ -96,7 +96,14 @@ pub fn age_color(age: Age) -> u32 {
     }
 }
 
-/// Alliances, easy to tell apart on black.
+/// Alliances' colours in the client, measured on its map, by their ID. EVE
+/// doesn't publish them, and they aren't in the logos: add one as it's
+/// seen (docs/design.md says how).
+const MEASURED: [(u64, u32); 2] = [
+    (498125261, 0xDF6D3C),  // Test Alliance Please Ignore
+    (1042504553, 0x6DC367), // Solyaris Chtonium
+];
+/// The others', easy to tell apart on black.
 const ALLIANCES: [u32; 12] = [
     0x5B9BD5, 0xE8883A, 0x63B95B, 0xD9534F, 0xA07CD0, 0xB58463, 0xE57FBF, 0xC9C04A, 0x4FC4CF,
     0xA4D65E, 0xF2C879, 0x3F9E86,
@@ -208,7 +215,11 @@ pub fn note(mode: Mode, inputs: &Inputs, system: usize) -> Option<String> {
             _ => "ship",
         };
         let s = if n == 1 { "" } else { "s" };
-        let lost = if mode == Mode::Kills { " destroyed" } else { "" };
+        let lost = if mode == Mode::Kills {
+            " destroyed"
+        } else {
+            ""
+        };
         return (n > 0).then(|| format!("{n} {what}{s}{lost}"));
     }
     match mode {
@@ -262,9 +273,10 @@ fn sovereignty(status: &Status, systems: usize, shown: &[usize]) -> Painted {
     }
 }
 
-/// The alliances with the most systems get a colour each. It starts from
+/// An alliance has the colour the client gives it, where we know it. Of the
+/// others, those with the most systems get one of ours each. It starts from
 /// their ID, so that it stays the same as they grow and shrink, unless a
-/// bigger one has it.
+/// bigger one has it, or it could be taken for a measured one.
 fn holder_colors(holders: &HashMap<usize, Holder>) -> HashMap<Holder, u32> {
     let mut held: HashMap<Holder, usize> = HashMap::new();
     for holder in holders.values() {
@@ -272,10 +284,15 @@ fn holder_colors(holders: &HashMap<usize, Holder>) -> HashMap<Holder, u32> {
     }
     let mut biggest: Vec<(Holder, usize)> = held.into_iter().collect();
     biggest.sort_by_key(|&(holder, n)| (std::cmp::Reverse(n), holder));
-    let mut free: Vec<Option<u32>> = ALLIANCES.iter().copied().map(Some).collect();
+    let free = |color: u32| (!MEASURED.iter().any(|m| are_alike(m.1, color))).then_some(color);
+    let mut free: Vec<Option<u32>> = ALLIANCES.iter().copied().map(free).collect();
+    let measured = |id: u64| MEASURED.iter().find(|m| m.0 == id).map(|m| m.1);
     let mut color = |holder: Holder| match holder {
         Holder::Faction(id) => faction_color(id),
         Holder::Alliance(id) => {
+            if let Some(color) = measured(id) {
+                return color;
+            }
             let first = (id % free.len() as u64) as usize;
             let slots = free.len();
             let mut tried = (0..slots).map(|n| (first + n) % slots);
@@ -283,6 +300,12 @@ fn holder_colors(holders: &HashMap<usize, Holder>) -> HashMap<Holder, u32> {
         }
     };
     biggest.into_iter().map(|(h, _)| (h, color(h))).collect()
+}
+
+/// Too much so to tell two alliances apart.
+fn are_alike(a: u32, b: u32) -> bool {
+    let apart = |by: u32| ((a >> by & 0xFF) as f32 - (b >> by & 0xFF) as f32).powi(2);
+    [16, 8, 0].map(apart).iter().sum::<f32>() < 50.0_f32.powi(2)
 }
 
 /// Rift's colours of the empires; the others are one grey.
@@ -429,8 +452,12 @@ mod tests {
             }
         }
         let colors = holder_colors(&holders);
-        let biggest: HashSet<u32> = (0..12).map(|a| colors[&Holder::Alliance(a * 12)]).collect();
-        assert_eq!(biggest.len(), 12);
+        let ours: HashSet<u32> = (0..20).map(|a| colors[&Holder::Alliance(a * 12)]).collect();
+        // Nine and the grey: green and orange are like measured ones, and
+        // so is red.
+        assert_eq!(ours.len(), 10);
+        let like_measured = |c: &u32| MEASURED.iter().any(|m| are_alike(m.1, *c));
+        assert!(!ours.iter().any(like_measured));
         assert_eq!(colors[&Holder::Alliance(0)], ALLIANCES[0]);
         assert_eq!(colors[&Holder::Alliance(19 * 12)], SMALL_ALLIANCE);
         let names = [(Holder::Alliance(12), "Second".to_string())].into();
@@ -443,6 +470,21 @@ mod tests {
         let painted = paint(Mode::Sovereignty, &status, &[40, 41, 0]);
         let legend: Vec<&str> = painted.legend.iter().map(|l| l.1.as_str()).collect();
         assert_eq!(legend, ["Second (2)", "Unknown (1)"]);
+    }
+
+    #[test]
+    fn alliances_have_the_clients_colour_where_it_is_known() {
+        // With fewer systems than any other.
+        let holders: HashMap<usize, Holder> = (0..40)
+            .map(|i| (i, Holder::Alliance(i as u64 / 2)))
+            .chain([(40, Holder::Alliance(1042504553))])
+            .chain([(41, Holder::Alliance(498125261))])
+            .collect();
+        let colors = holder_colors(&holders);
+        assert_eq!(colors[&Holder::Alliance(1042504553)], 0x6DC367);
+        assert_eq!(colors[&Holder::Alliance(498125261)], 0xDF6D3C);
+        let ids: HashSet<u64> = MEASURED.iter().map(|m| m.0).collect();
+        assert_eq!(ids.len(), MEASURED.len());
     }
 
     #[test]
