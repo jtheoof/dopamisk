@@ -16,6 +16,7 @@ use gpui_component::Root;
 
 use super::chrome::Chrome;
 use super::dock::Dock;
+use super::happened::Happened;
 use super::intel::Intel;
 use super::logins::Logins;
 use super::mining::Mining;
@@ -146,6 +147,7 @@ impl Panel {
             live,
             status,
             mining: Mining::start(&store, &intel, matches!(mode, Mode::Window(_)), cx),
+            happened: Happened::start(&store, &intel, cx),
             intel,
             logins: Logins::new(cx),
             waypoints: Waypoints::new(cx),

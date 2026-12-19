@@ -18,6 +18,7 @@ mod eve_data;
 mod eve_fonts;
 mod eve_login;
 mod eve_settings;
+mod feed;
 mod intel;
 mod ipc;
 mod keys;

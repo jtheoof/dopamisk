@@ -1,6 +1,7 @@
-//! What happened lately in the systems on the map, also while nobody
-//! looks. One entry for what goes on in a system, however many messages
-//! tell of it. How it's drawn is in `panel::screens::map::history`.
+//! What happened lately, also while nobody looks. One entry for what goes
+//! on in a system, however many messages tell of it. There's one for all
+//! who show it, in `panel::happened`. How it's drawn is in
+//! `panel::screens::map::history`.
 //!
 //! What's listed is chosen ([`MapIntel`]), and so is what opens a popup by
 //! itself. More is kept than that: the last [`MOST`] that each choice
