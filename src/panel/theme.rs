@@ -150,7 +150,7 @@ pub mod size {
     pub const POPUP_FLAG: Pixels = px(80.);
     pub const DANGER: Pixels = px(36.);
     /// What it's coloured by; a ship; a number of jumps or a level.
-    pub const MAP_COLORS: Pixels = px(190.);
+    pub const MAP_COLORS: Pixels = px(230.);
     pub const MAP_SHIP: Pixels = px(250.);
     pub const MAP_NUMBER: Pixels = px(110.);
     /// A colour in a legend.

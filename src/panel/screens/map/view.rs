@@ -1232,7 +1232,8 @@ impl MapView {
         if let Some(activity) = &map.status.activity {
             let a = activity.get(&picked).copied().unwrap_or_default();
             facts.push(fact("Jumps, Last Hour", a.jumps.to_string()));
-            facts.push(fact("Ship and Pod Kills", a.kills.to_string()));
+            facts.push(fact("Ships Destroyed", a.ships.to_string()));
+            facts.push(fact("Pods Destroyed", a.pods.to_string()));
             facts.push(fact("NPC Kills", a.npc_kills.to_string()));
         }
         if let Some(holder) = map.status.holders.as_ref().and_then(|h| h.get(&picked)) {

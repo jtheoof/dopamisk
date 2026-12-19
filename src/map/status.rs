@@ -15,8 +15,9 @@ const RETRY: Duration = Duration::from_secs(300);
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Activity {
     pub jumps: u32,
-    /// Ships and pods.
-    pub kills: u32,
+    /// Ships destroyed, and pods.
+    pub ships: u32,
+    pub pods: u32,
     pub npc_kills: u32,
 }
 
@@ -102,7 +103,7 @@ fn activity(
     for k in kills {
         if let Some(&i) = by_id.get(&k.system_id) {
             let a = all.entry(i).or_default();
-            (a.kills, a.npc_kills) = (k.ship_kills + k.pod_kills, k.npc_kills);
+            (a.ships, a.pods, a.npc_kills) = (k.ship_kills, k.pod_kills, k.npc_kills);
         }
     }
     all
@@ -215,7 +216,8 @@ mod tests {
         let all = activity(&by_id, &jumps, &kills);
         let jita = Activity {
             jumps: 8,
-            kills: 5,
+            ships: 3,
+            pods: 2,
             npc_kills: 100,
         };
         assert_eq!((all.len(), all[&5], all[&6].jumps), (2, jita, 0));
