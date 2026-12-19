@@ -11,8 +11,9 @@ use crate::panel::theme::{color, size, text, tokens};
 
 const HELP: &str = "Some things only a character can see, so EVE tells them to Dopamisk once \
      you log in as that character. You do it on EVE's own page, in your browser, and choose the \
-     character there: Dopamisk never sees your password, and can only read what that page \
-     lists. The login is kept in your system's keyring, and nowhere else. Log Out removes it, \
+     character there: Dopamisk never sees your password, and can only do what that page lists. \
+     It changes one thing in the game, the route of your autopilot, and only when you click to \
+     set a destination. The login is kept in your system's keyring, and nowhere else. Log Out removes it, \
      and tells EVE that it doesn't count any more. You can also take it back on EVE's site, \
      under Authorized Apps.";
 
@@ -30,7 +31,7 @@ pub fn section(shared: &Shared, window: &Window, cx: &App) -> impl IntoElement {
     let logins = entity.read(cx);
     let busy = logins.busy_shown;
     let section = Section::new("EVE Logins")
-        .subtitle("For what only the character can see, such as whether it's docked.")
+        .subtitle("For what only the character can see or do, such as its assets.")
         .help(HELP)
         .action(
             Button::new("log-in", "Log In with EVE")
@@ -186,10 +187,22 @@ mod tests {
 
     #[test]
     fn says_what_a_login_is_for() {
-        let mut login = Login::made_up(7, "Ana Prime");
-        let (used, tone) = says(&login);
-        assert_eq!(used, "Used for alerts, to tell whether it's docked.");
+        let (used, tone) = says(&Login::made_up(7, "Ana Prime", &Use::ALL));
+        assert_eq!(
+            used,
+            "Used for alerts (whether it's docked), assets, names of structures, setting \
+             destinations."
+        );
         assert!(tone == Tone::Secondary);
+        // From before there was more to allow: it goes on working.
+        let mut login = Login::made_up(7, "Ana Prime", &[Use::Docked]);
+        let (used, tone) = says(&login);
+        assert_eq!(
+            used,
+            "Used for alerts (whether it's docked). Log in again for assets, names of \
+             structures, setting destinations."
+        );
+        assert!(tone == Tone::Normal);
         login.taken_back = true;
         assert!(says(&login).0.contains("log in again"));
         let characters = ["ana prime".to_string(), "Ben".to_string()];
