@@ -1,7 +1,7 @@
 # EVE's game data
 
 Dopamisk has New Eden's systems and EVE's item types built in, for the
-map and for reading intel and d-scans. They're generated from CCP's
+map and for reading intel and d-scans, and the places to mine. They're generated from CCP's
 Static Data Export (SDE) by `scripts/eve-data.py` and committed in
 `assets/eve/`, so a build needs no network. This page says where the data
 comes from and how to update it after an EVE patch.
@@ -19,6 +19,8 @@ These tables are used, as JSON Lines:
 - `mapStargates`: `solarSystemID`, `destination.solarSystemID`
 - `types`: `typeID`, `name.en`, `groupID`, `published`, `mass`
 - `groups`, `categories`: their IDs and `name.en`
+- `dungeons`: `dungeonID`, `archetypeID` and `name` in every language, of
+  the archetypes to mine in (ore anomalies, hidden belts, ice belts)
 
 `position2D` is CCP's schematic 2D layout of the map, the one the game
 shows, not a projection of the 3D `position`. Only known space has one.
@@ -29,7 +31,7 @@ developer terms before relying on more of it.
 
 ## Format
 
-JSON objects with one row per line, so that updates diff well. Both start
+JSON objects with one row per line, so that updates diff well. Each starts
 with `source`: the SDE URL, `release` and `buildNumber`.
 
 `universe.json`, read by `src/eve_data/universe.rs`:
@@ -55,6 +57,14 @@ with `source`: the SDE URL, `release` and `buildNumber`.
 - `unnamed`: `[typeID, groupID]` of what isn't published but shows on a
   d-scan (wrecks, beacons, NPCs)
 
+`sites.json`, read by `src/eve_data/sites.rs`:
+
+- `sites`: `[kind, name, names]`, the kind `ore` or `ice` and the names in
+  the game's other languages; the prospecting arrays of sovereignty hubs
+  are among them, from `types`. Gas sites aren't in the SDE. CCP's own
+  leftovers are left out by name (`UNUSED` in the script): look at what
+  the report says was added for new ones
+
 `words.txt` isn't CCP's: common English words, from the English Speller
 Database, with its notice at the top, which must stay. It doesn't follow
 EVE's patches.
@@ -67,10 +77,10 @@ root:
 1. `python3 scripts/eve-data.py`
 
    It needs Python 3 and nothing else. It downloads the tables
-   (about 160 MB), rewrites both files, and prints the release and what
+   (about 160 MB), rewrites the three files, and prints the release and what
    changed against the previous file: systems added, removed, renamed,
    moved to another region or constellation, or moved on the map, and
-   gates added or removed, and the same for ships. With `--from DIR` it reads
+   gates added or removed, and the same for ships and places to mine. With `--from DIR` it reads
    `<table>.jsonl` files from `DIR` instead, but then can't record the
    release, which the tests require: use it only to try things out.
 
@@ -90,7 +100,7 @@ root:
    renamed or moved a landmark, update the test and say so in the
    commit.
 
-4. Commit only the two files in `assets/eve/` (and the script or tests, if they
+4. Commit only the three files in `assets/eve/` (and the script or tests, if they
    had to change, in their own commits), as
    `fix: update EVE's game data to SDE <release>`, with the script's
    report in the body. `fix` makes the next release carry it in its

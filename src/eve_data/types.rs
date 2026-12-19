@@ -131,6 +131,10 @@ impl Types {
         self.types.get(&id)
     }
 
+    pub(super) fn all(&self) -> impl Iterator<Item = &Type> {
+        self.types.values()
+    }
+
     /// The classes there are ships of, such as Interdictor, by name.
     pub fn ship_classes(&self) -> Vec<&str> {
         let ships = self.types.values().map(|t| &self.groups[&t.group]);
