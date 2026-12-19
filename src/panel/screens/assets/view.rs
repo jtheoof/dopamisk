@@ -18,6 +18,7 @@ use gpui_kit_assets::IconName;
 
 use super::rows::{count, distance, isk, volume, Key, Opened, Row, Rows};
 use super::Assets;
+use crate::assets::filter::Sieve;
 use crate::assets::load::Sort;
 use crate::assets::tree::{troubles, Blueprint, Found, Tree};
 use crate::clock::ago;
@@ -401,7 +402,7 @@ impl AssetsView {
         let owner = self.owner.as_ref();
         let owner = owner.and_then(|o| tree.owners.iter().position(|name| name == o));
         let found = cx.background_spawn(async move {
-            let found = tree.find(&term, owner);
+            let found = tree.find(&term, owner, &Sieve::default());
             (tree, found)
         });
         // Another search drops this one.
