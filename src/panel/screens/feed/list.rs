@@ -525,9 +525,8 @@ impl FeedList {
             return None;
         }
         let dock = self.place == Place::Dock;
-        let close = Button::icon_only("close", icons::REMOVE, "Close Feed")
+        let close = Button::icon_only("close", icons::REMOVE, "Hide Feed")
             .map(|b| if dock { b.bare() } else { b })
-            .tip("Close Feed")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Close)));
         let open = Button::icon_only("window", icons::WINDOW, "Open in a Window")
             .bare()
