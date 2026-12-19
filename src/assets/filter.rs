@@ -38,7 +38,14 @@ pub struct AssetSettings {
 #[serde(default)]
 struct Written {
     show_filters: bool,
-    filters: Vec<toml::Value>,
+    filters: Vec<WrittenFilter>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum WrittenFilter {
+    Read(Filter),
+    Unread(toml::Value),
 }
 
 impl Default for Written {
@@ -54,12 +61,17 @@ impl From<Written> for AssetSettings {
             filters: Vec::new(),
             unread: Vec::new(),
         };
-        for value in written.filters {
-            match read(&value) {
-                Ok(filter) if settings.named(&filter.name).is_none() => {
+        for filter in written.filters {
+            match filter {
+                WrittenFilter::Read(filter)
+                    if filter.trouble().is_none() && settings.named(&filter.name).is_none() =>
+                {
                     settings.filters.push(filter)
                 }
-                _ => settings.unread.push(value),
+                WrittenFilter::Read(filter) => {
+                    settings.unread.extend(toml::Value::try_from(filter))
+                }
+                WrittenFilter::Unread(value) => settings.unread.push(value),
             }
         }
         settings
@@ -68,11 +80,11 @@ impl From<Written> for AssetSettings {
 
 impl From<AssetSettings> for Written {
     fn from(settings: AssetSettings) -> Self {
-        let filters = settings.filters.into_iter();
-        let filters = filters.filter_map(|f| toml::Value::try_from(f).ok());
+        let filters = settings.filters.into_iter().map(WrittenFilter::Read);
+        let unread = settings.unread.into_iter().map(WrittenFilter::Unread);
         Written {
             show_filters: settings.show_filters,
-            filters: filters.chain(settings.unread).collect(),
+            filters: filters.chain(unread).collect(),
         }
     }
 }
@@ -133,15 +145,16 @@ pub fn same(a: &str, b: &str) -> bool {
 }
 
 fn read(value: &toml::Value) -> Result<Filter, String> {
-    let filter: Filter = (value.clone().try_into())
-        .map_err(|e: toml::de::Error| e.message().lines().next().unwrap_or_default().to_string())?;
-    let problem = filter.conditions.iter().find_map(Condition::problem);
-    match problem {
-        _ if filter.name.trim().is_empty() => Err("it has no name".into()),
-        _ if filter.conditions.is_empty() => Err("it has no conditions".into()),
-        Some(problem) => Err(problem),
-        None => Ok(filter),
-    }
+    let filter: Filter = (value.clone().try_into()).map_err(|e: toml::de::Error| {
+        // Without all that could have been there instead.
+        let says = e.message().lines().next().unwrap_or_default();
+        let says = says.split(", expected").next().unwrap_or(says);
+        match says.strip_prefix("unknown variant ") {
+            Some(what) => format!("Dopamisk doesn't know {what}"),
+            None => says.to_string(),
+        }
+    })?;
+    filter.trouble().map_or(Ok(filter), Err)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -263,6 +276,15 @@ impl What {
         }
     }
 
+    /// What to do for its value, where that's picked.
+    pub fn asks(self) -> String {
+        match self {
+            What::Blueprint => "Pick original or copy".into(),
+            What::Packaged => "Pick yes or no".into(),
+            _ => format!("Pick a {}", self.label().to_lowercase()),
+        }
+    }
+
     /// After a number.
     pub fn unit(self) -> &'static str {
         match self {
@@ -342,7 +364,7 @@ impl Condition {
             return Some(match what {
                 _ if what.is_number() => format!("Type a number for {label}"),
                 What::Name => "Type a name to look for".into(),
-                _ => format!("Pick a {}", label.to_lowercase()),
+                _ => what.asks(),
             });
         }
         if what.is_number() && self.number().is_none() {
@@ -360,27 +382,49 @@ impl Condition {
     }
 
     /// "Group is Ice", "Within 5 jumps".
+    /// Its number as it was understood, with its unit: "1,500,000 ISK".
+    pub fn amount(&self) -> String {
+        let of = self.number().map(said).unwrap_or_default();
+        let unit = match self.what {
+            What::Jumps if of == "1" => " jump",
+            what => what.unit(),
+        };
+        format!("{of}{unit}")
+    }
+
     pub fn says(&self) -> String {
         let (label, value) = (self.what.label(), self.value.trim());
         let how = self.how.label().to_lowercase();
         match self.what {
             What::Packaged if value == YES => "Packaged".into(),
             What::Packaged => "Not packaged".into(),
-            What::Jumps => {
-                let of = self.number().map(said).unwrap_or_default();
-                let jumps = if of == "1" { "jump" } else { "jumps" };
-                format!("{} {of} {jumps}", self.how.label())
-            }
-            what if what.is_number() => {
-                let of = self.number().map(said).unwrap_or_default();
-                format!("{label} {how} {of}{}", what.unit())
-            }
+            What::Jumps => format!("{} {}", self.how.label(), self.amount()),
+            what if what.is_number() => format!("{label} {how} {}", self.amount()),
             _ => format!("{label} {how} {value}"),
         }
     }
 }
 
 impl Filter {
+    /// Why it can't be one of those in the config.
+    fn trouble(&self) -> Option<String> {
+        if self.name.trim().is_empty() {
+            return Some("it has no name".into());
+        }
+        if self.conditions.is_empty() {
+            return Some("it has no conditions".into());
+        }
+        self.conditions.iter().find_map(Condition::problem)
+    }
+
+    /// What it lets through says as much: without its name, and the
+    /// conditions that mean nothing yet.
+    pub fn complete(mut self) -> Filter {
+        self.name.clear();
+        self.conditions.retain(|c| c.problem().is_none());
+        self
+    }
+
     /// "Category is Asteroid or Group is Mineral".
     pub fn says(&self) -> String {
         let says: Vec<String> = self.conditions.iter().map(Condition::says).collect();
