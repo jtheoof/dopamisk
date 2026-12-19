@@ -16,7 +16,7 @@
 //! - [`Link`]: a web address in text.
 //! - [`Tabs`]: a strip of tabs, closable or not; also the steps of a form.
 //! - [`WideChoice`]: one of a few to pick from, with a line on what it is.
-//! - [`SideButtons`]: back and forward with the mouse's side buttons.
+//! - [`side_buttons`]: hears the mouse's side buttons, for `history`.
 //! - [`Table`] (with [`TableColumn`], and [`TableScroll`] kept by the
 //!   view): sortable columns over rows drawn only where they're seen.
 //! - [`ContextMenu`] of [`MenuItem`]s: what a right click on a row opens.
@@ -60,12 +60,13 @@ pub use frame::Cut;
 pub use input::{commit_typing, set_text, StepAction, TextInput};
 pub use key_recorder::{keystroke_code, modifier_items, KeyRecorder};
 pub use layout::{
-    column, row, tooltip_box, FormRow, GroupHeader, HelpIcon, Note, Section, Tip, Tone, Truncated,
+    column, row, tooltip_box, unsaved_line, FormRow, GroupHeader, HelpIcon, Note, Section, Tip,
+    Tone, Truncated,
 };
 pub use link::Link;
 pub use menu::{content_size, ContextMenu, MenuItem};
 pub use radio::Radios;
-pub use side_buttons::SideButtons;
+pub use side_buttons::{side_buttons, takes_input};
 pub use slider::Slider;
 pub use spinner::Spinner;
 pub use table::{fit_column, Table, TableCell, TableColumn, TableScroll};

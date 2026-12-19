@@ -30,6 +30,9 @@ use crate::panel::theme::{color, size, text, tokens};
 type OnRecord = Rc<dyn Fn(u16, &mut Window, &mut App)>;
 type OnClear = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// The key context of an armed recorder.
+pub const RECORDS: &str = "KeyRecorder";
+
 /// What an armed recorder shows: short, to fit beside a modifier
 /// dropdown in a 720 px window. Esc is in what it says to a screen
 /// reader, and in the screen's help.
@@ -349,7 +352,8 @@ impl RenderOnce for KeyRecorder {
             // focus (blank space keeps it here, and the next key would
             // be recorded).
             .when(armed, |d| {
-                d.on_mouse_down_out(move |_, window, cx| disarm(&outside, window, cx))
+                d.key_context(RECORDS)
+                    .on_mouse_down_out(move |_, window, cx| disarm(&outside, window, cx))
             })
             .child(
                 frame::backdrop(

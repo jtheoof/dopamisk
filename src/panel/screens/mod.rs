@@ -21,11 +21,12 @@ mod threats;
 
 use std::sync::{Arc, Mutex};
 
-use gpui::{prelude::*, AnyView, App, Context, Entity, Render, Window};
+use gpui::{prelude::*, AnyView, App, Context, Entity, Render, Subscription, Window};
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
 use super::happened::Happened;
+use super::history::{Arrival, Place};
 use super::intel::Intel;
 use super::logins::Logins;
 use super::mining::Mining;
@@ -115,6 +116,24 @@ pub trait Screen: Sized + 'static {
     /// draws it again when `shared.happened` changes.
     fn news(&self, _cx: &App) -> News {
         News::default()
+    }
+
+    /// Where one is in it, to go back to, if it has more than one place. A
+    /// change of it has to notify.
+    fn place(&self, _cx: &App) -> Place {
+        Place::default()
+    }
+
+    /// Go to one of its places again, as it was left: nothing is saved by
+    /// it, and nothing lost.
+    fn go(&mut self, _to: &Place, _cx: &mut Context<Self>) -> Arrival {
+        Arrival::There
+    }
+
+    /// The place `last` was just left: the same, with what changed since the
+    /// screen notified, if it keeps some.
+    fn left(&self, last: &Place, _cx: &App) -> Place {
+        last.clone()
     }
 
     /// What the screen is writing, while it is: the window won't close
@@ -208,6 +227,11 @@ pub trait AnyScreen {
     fn request(&self, request: &UiRequest, cx: &mut App);
     fn opens_for(&self, request: &UiRequest) -> bool;
     fn busy(&self, cx: &App) -> Option<&'static str>;
+    fn place(&self, cx: &App) -> Place;
+    fn go(&self, to: &Place, cx: &mut App) -> Arrival;
+    fn left(&self, last: &Place, cx: &App) -> Place;
+    /// Call `changed` when the screen's state notifies.
+    fn observe(&self, changed: Box<dyn Fn(&mut App)>, cx: &mut App) -> Subscription;
 }
 
 fn new<S: Screen>(shared: &Shared, cx: &mut App) -> Box<dyn AnyScreen> {
@@ -255,5 +279,21 @@ impl<S: Screen> AnyScreen for Entity<S> {
 
     fn busy(&self, cx: &App) -> Option<&'static str> {
         self.read(cx).busy()
+    }
+
+    fn place(&self, cx: &App) -> Place {
+        self.read(cx).place(cx)
+    }
+
+    fn go(&self, to: &Place, cx: &mut App) -> Arrival {
+        self.update(cx, |s, cx| s.go(to, cx))
+    }
+
+    fn left(&self, last: &Place, cx: &App) -> Place {
+        self.read(cx).left(last, cx)
+    }
+
+    fn observe(&self, changed: Box<dyn Fn(&mut App)>, cx: &mut App) -> Subscription {
+        cx.observe(self, move |_, cx| changed(cx))
     }
 }

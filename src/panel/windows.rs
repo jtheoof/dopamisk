@@ -11,6 +11,7 @@ use gpui_component::Root;
 
 use super::app::Panel;
 use super::chrome::{self, TitleIcon};
+use super::history::{Of, Walk};
 use super::kit;
 use super::screens::AnyScreen;
 use super::theme;
@@ -152,6 +153,7 @@ struct Frame {
     panel: Entity<Panel>,
     index: usize,
     view: AnyView,
+    walk: Entity<Walk>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -163,6 +165,7 @@ impl Frame {
         cx: &mut Context<Self>,
     ) -> Self {
         let shared = panel.read(cx).shared.clone();
+        let walk = Walk::new(&panel, Of::Feature(index), window, cx);
         let view = panel.update(cx, |p, cx| {
             p.features[index].screen.view(&shared, window, cx)
         });
@@ -194,6 +197,7 @@ impl Frame {
             panel,
             index,
             view,
+            walk,
             _subs: subs,
         }
     }
@@ -213,6 +217,7 @@ impl Render for Frame {
         let bar = chrome::title_bar(title, icon, close, window, cx);
         chrome::window_frame(window, cx)
             .child(bar)
+            .child(self.walk.clone())
             .child(gpui::div().flex_1().min_h_0().child(self.view.clone()))
             .children(chrome::resize_handles(window))
     }

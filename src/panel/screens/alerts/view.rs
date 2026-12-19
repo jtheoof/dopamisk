@@ -2,7 +2,7 @@
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, Focusable as _, IntoElement,
-    Render, Subscription, Window,
+    Render, ScrollHandle, Subscription, Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
 
@@ -12,9 +12,9 @@ use super::{room, Alerts, Page};
 use crate::alerts::rules::{unread_because, AlertSettings, PopupSettings, Rule, Spot, When};
 use crate::local_scan::{self, Watch};
 use crate::panel::kit::{
-    column, icons, set_text, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, FormRow,
-    InputEvent, InputState, Note, Section, Slider, SliderEvent, SliderState, StepAction, TextInput,
-    Tone,
+    column, icons, set_text, unsaved_line, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown,
+    FormRow, InputEvent, InputState, Note, Section, Slider, SliderEvent, SliderState, StepAction,
+    TextInput, Tone,
 };
 use crate::panel::layer;
 use crate::panel::screens::threats::{self, model};
@@ -151,6 +151,10 @@ pub struct AlertsView {
     page: (Option<usize>, usize),
     /// The form, while it's open.
     editor: Option<Entity<Editor>>,
+    /// The one left last, if one may come back to it: it's scrolled as it was.
+    left: Option<Entity<Editor>>,
+    /// How far the list is.
+    scroll: ScrollHandle,
     amounts: Vec<AmountWidgets>,
     screen: Choices<Choice<Option<String>>>,
     spot: Choices<Choice<Spot>>,
@@ -198,6 +202,8 @@ impl AlertsView {
             state,
             shared: shared.clone(),
             editor: None,
+            left: None,
+            scroll: ScrollHandle::new(),
             amounts,
             screen,
             spot,
@@ -228,7 +234,11 @@ impl AlertsView {
         let shown = self.editor.as_ref().map(|e| e.read(cx).id);
         if draft != shown {
             let (state, shared) = (self.state.clone(), self.shared.clone());
-            self.editor = draft.map(|id| cx.new(|cx| Editor::new(id, state, &shared, window, cx)));
+            let of = |e: &mut Entity<Editor>| draft == Some(e.read(cx).id);
+            let again = self.left.take_if(of);
+            let new = |id| cx.new(|cx| Editor::new(id, state, &shared, window, cx));
+            let editor = again.or_else(|| draft.map(new));
+            self.left = std::mem::replace(&mut self.editor, editor);
         }
         let alerts = self.shared.config(cx).alerts.clone();
         for w in &self.amounts {
@@ -564,6 +574,7 @@ impl Render for AlertsView {
             ))
         });
         let toolbar = toolbar.children(trouble.map(|t| Note::new(t, Tone::Negative)));
+        let unsaved = self.state.read(cx).unsaved(cx);
         let body = self.rules(window, cx);
         div()
             .track_focus(&self.start)
@@ -574,11 +585,27 @@ impl Render for AlertsView {
                 d.child(toolbar)
                     .child(div().flex_none().h(size::LINE).bg(color(t.divider)))
             })
+            .when_some(unsaved, |d, is_new| {
+                let state = self.state.clone();
+                let line = unsaved_line("an alert", is_new, move |cx| {
+                    state.update(cx, |s, cx| s.go_on_with_unsaved(cx));
+                });
+                d.child(line)
+            })
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(div().size_full().child(body).overflow_y_scrollbar()),
+                    .child(
+                        div()
+                            .id("rules")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(body),
+                    )
+                    .vertical_scrollbar(&self.scroll),
             )
     }
 }

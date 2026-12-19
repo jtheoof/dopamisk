@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use futures::channel::oneshot;
 use futures::StreamExt as _;
-use gpui::{AppContext as _, Context, Entity, Pixels, Task, Window};
+use gpui::{App, AppContext as _, Context, Entity, Pixels, Task, Window};
 use gpui_kit_assets::IconName;
 
 use self::draft::{Draft, Kind, Step};
@@ -44,6 +44,7 @@ use crate::local_scan::Watch;
 use crate::notifications::sighted;
 use crate::notifications::{Notification, Origin};
 use crate::notify::Urgency;
+use crate::panel::history::{Arrival, Form, Forms, Place};
 use crate::panel::intel::{AskedFor, Intel, News, Told};
 use crate::panel::kit::icons;
 use crate::panel::layer;
@@ -63,6 +64,9 @@ pub struct Alerts {
     /// What was last looked at to know my characters: see `Known`.
     known: Option<Known>,
     page: Page,
+    forms: Forms<Box<Draft>>,
+    /// How often the form went to an earlier step.
+    backs: usize,
     /// The last rule removed, and its place, to put it back.
     removed: Option<(usize, Rule)>,
     /// Why the last sound tried couldn't be played.
@@ -98,6 +102,13 @@ pub enum Page {
     Form(Box<Draft>),
 }
 
+/// Where one is in the screen: the list, or a step of a form.
+#[derive(Debug, Clone, PartialEq)]
+enum At {
+    Rules,
+    Form(Form<Box<Draft>>, Step),
+}
+
 /// How wide the screen is, beside the sidebar.
 fn room(window: &Window) -> Pixels {
     window.viewport_size().width - size::SIDEBAR
@@ -122,6 +133,8 @@ impl Screen for Alerts {
             wanted: Arc::default(),
             known: None,
             page: Page::Rules,
+            forms: Forms::default(),
+            backs: 0,
             removed: None,
             trouble: None,
             gone: HashSet::new(),
@@ -189,6 +202,26 @@ impl Screen for Alerts {
         self.look(cx);
         if visible {
             self.find_gone(cx);
+        }
+    }
+
+    fn place(&self, _: &App) -> Place {
+        let at = match &self.page {
+            Page::Rules => At::Rules,
+            Page::Form(draft) => At::Form(self.forms.open().clone(), draft.step()),
+        };
+        Place::new(at).back(self.backs)
+    }
+
+    fn go(&mut self, to: &Place, cx: &mut Context<Self>) -> Arrival {
+        match to.get() {
+            Some(At::Form(form, step)) => self.go_to(form, *step, cx),
+            _ => {
+                if self.page != Page::Rules {
+                    self.show(Page::Rules, cx);
+                }
+                Arrival::There
+            }
         }
     }
 
@@ -542,8 +575,13 @@ impl Alerts {
         }
     }
 
+    /// Show `page`. A form that was open is kept as it is for who comes back
+    /// to it: nothing of it is saved.
     fn show(&mut self, page: Page, cx: &mut Context<Self>) {
-        self.page = page;
+        if let Page::Form(draft) = std::mem::replace(&mut self.page, page) {
+            let has_changes = draft.is_changed();
+            self.forms.leave(draft, has_changes);
+        }
         self.trouble = None;
         sound::hush();
         self.look(cx);
@@ -575,12 +613,81 @@ impl Alerts {
         }
     }
 
-    /// Open the form for `draft`.
+    /// Open the form for `draft`, or the one with changes to the same alert
+    /// that waits.
     fn open(&mut self, mut draft: Draft, cx: &mut Context<Self>) {
+        let same = |waits: &Draft| match (&waits.original, &draft.original) {
+            (Some(one), Some(other)) => one.same(other),
+            _ => false,
+        };
+        let waits = self.forms.unsaved();
+        let waits = waits
+            .filter(|form| form.left(|d| same(d)) == Some(true))
+            .cloned();
+        if waits.is_some_and(|form| self.reopen(&form, cx)) {
+            return;
+        }
         self.drafts += 1;
         draft.id = self.drafts;
         draft.boxed = self.shared.regions.read(cx).picking.is_some();
         self.show(Page::Form(Box::new(draft)), cx);
+        self.forms.begin();
+    }
+
+    /// Close the form, which is done with: there's no way back to it.
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.page = Page::Rules;
+        self.show(Page::Rules, cx);
+    }
+
+    /// Whether `draft` can still be saved: its rule may be gone.
+    fn is_good(&self, draft: &Draft, cx: &App) -> bool {
+        let rules = &self.shared.config(cx).alerts.rules;
+        let there = |o: &Rule| rules.iter().any(|r| r.same(o));
+        draft.original.as_ref().is_none_or(there)
+    }
+
+    /// Open a form again as it was left. Whether it's still there.
+    fn reopen(&mut self, form: &Form<Box<Draft>>, cx: &mut Context<Self>) -> bool {
+        if form.left(|draft| self.is_good(draft, cx)) != Some(true) {
+            return false;
+        }
+        if let Page::Form(open) = std::mem::replace(&mut self.page, Page::Rules) {
+            let has_changes = open.is_changed();
+            self.forms.leave(open, has_changes);
+        }
+        let Some(mut draft) = self.forms.reopen(form) else {
+            return false;
+        };
+        draft.boxed = self.shared.regions.read(cx).picking.is_some();
+        self.show(Page::Form(draft), cx);
+        true
+    }
+
+    /// Whether changes wait to be gone on with, and then whether the alert is
+    /// a new one.
+    fn unsaved(&self, cx: &App) -> Option<bool> {
+        let form = self.forms.unsaved().filter(|_| self.page == Page::Rules)?;
+        form.left(|draft| self.is_good(draft, cx).then_some(draft.is_new()))?
+    }
+
+    fn go_on_with_unsaved(&mut self, cx: &mut Context<Self>) {
+        if let Some(form) = self.forms.unsaved().cloned() {
+            self.reopen(&form, cx);
+        }
+    }
+
+    /// Back or forward to a step of a form, if it can be reached now.
+    fn go_to(&mut self, form: &Form<Box<Draft>>, step: Step, cx: &mut Context<Self>) -> Arrival {
+        let open = matches!(self.page, Page::Form(_)) && self.forms.open() == form;
+        if !open && !self.reopen(form, cx) {
+            return Arrival::Gone;
+        }
+        self.change(|d| d.go_to(step), cx);
+        match &self.page {
+            Page::Form(draft) if open && draft.step() != step => Arrival::NotNow,
+            _ => Arrival::There,
+        }
     }
 
     /// Make a new one of that kind, or go on with the one being made.
@@ -633,8 +740,14 @@ impl Alerts {
     fn edit_instead(&mut self, rule: &Rule, cx: &mut Context<Self>) {
         let draft = Draft::change(0, rule.clone());
         match &self.page {
-            // What was ticked is how one got here.
-            Page::Form(open) if open.only_ticks() => self.open(draft, cx),
+            // What was ticked is how one got here: that's not to go on with.
+            Page::Form(open) if open.only_ticks() => {
+                let ticks = std::mem::replace(&mut self.page, Page::Rules);
+                if let Page::Form(ticks) = ticks {
+                    self.forms.leave(ticks, false);
+                }
+                self.open(draft, cx);
+            }
             _ => self.lead_to(draft, cx),
         }
     }
@@ -647,6 +760,12 @@ impl Alerts {
             draft.suit();
             if *draft == before {
                 return;
+            }
+            if draft.is_changed() {
+                self.forms.changed();
+            }
+            if (draft.step() as u8) < before.step() as u8 {
+                self.backs += 1;
             }
             if draft.step() != before.step() {
                 // It was about the step left.
@@ -691,7 +810,7 @@ impl Alerts {
             draft::keep(&mut c.alerts, original.as_ref(), &rule)
         });
         self.removed = None;
-        self.show(Page::Rules, cx);
+        self.close(cx);
     }
 
     /// For who has none. It may be the one just removed.
