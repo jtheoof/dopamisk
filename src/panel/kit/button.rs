@@ -41,6 +41,7 @@ pub struct Button {
     tip: Option<SharedString>,
     tall: bool,
     icon_only: bool,
+    bare: bool,
     cut: Cut,
     accessibility_label: Option<SharedString>,
     on_click: Option<OnClick>,
@@ -59,6 +60,7 @@ impl Button {
             tip: None,
             tall: false,
             icon_only: false,
+            bare: false,
             cut: Cut::BottomRight,
             accessibility_label: None,
             on_click: None,
@@ -76,6 +78,13 @@ impl Button {
         let mut b = Button::new(id, label).icon(icon);
         b.icon_only = true;
         b
+    }
+
+    /// An icon alone, bigger and with no outline or fill until it's pointed
+    /// at: the client's buttons over the map.
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self
     }
 
     /// The primary action (one per dialog at most).
@@ -142,29 +151,32 @@ impl RenderOnce for Button {
         let keys = KeyPress::new(&self.id, &focus, window, cx);
         let ring = !self.disabled && frame::shows_ring(&focus, window);
         let (inside, hover, border, label) = match (self.disabled, self.kind) {
-            (true, _) => (None, None, t.text_disabled, t.text_disabled),
+            (true, _) if self.bare => (None, None, None, t.text_disabled),
+            (false, _) if self.bare => (None, Some(t.hover), None, t.text_secondary),
+            (true, _) => (None, None, Some(t.text_disabled), t.text_disabled),
             (false, Kind::Primary) => (
                 Some(t.primary_fill),
                 Some(t.primary_hover),
-                t.border_primary,
+                Some(t.border_primary),
                 t.text_strong,
             ),
             (false, Kind::Secondary) if self.selected => (
                 Some(t.selected),
                 Some(t.hover),
-                t.border_primary,
+                Some(t.border_primary),
                 t.text_strong,
             ),
             (false, Kind::Secondary) => (
                 Some(t.control_fill),
                 Some(t.hover),
-                t.border_control,
+                Some(t.border_control),
                 t.text,
             ),
         };
         let disabled = self.disabled;
         let cut = self.cut;
-        let icon_only = self.icon_only;
+        let (icon_only, bare) = (self.icon_only, self.bare);
+        let icon_size = if bare { size::ICON_BARE } else { size::ICON };
         gpui_base::Button::new(self.id)
             .track_focus(&focus)
             .disabled(disabled)
@@ -181,23 +193,27 @@ impl RenderOnce for Button {
             .text_size(text::BODY)
             .text_color(color(label))
             .whitespace_nowrap()
-            .when(!disabled, |b| keys.listen(b.cursor_pointer().hover(|s| s)))
+            .when(!disabled, |b| {
+                let pointed = move |s: gpui::StyleRefinement| match bare {
+                    true => s.text_color(color(t.text_strong)),
+                    false => s,
+                };
+                keys.listen(b.cursor_pointer().hover(pointed))
+            })
             .child(
                 frame::backdrop(
                     cut,
                     inside.map(color),
                     hover.map(color),
                     (!disabled).then(|| color(t.pressed)),
-                    color(border),
+                    border.map_or(gpui::transparent_black(), color),
                 )
                 .held(keys.down),
             )
             .when(ring, |b| {
                 b.child(frame::focus_ring(cut, color(t.border_primary)))
             })
-            .when_some(self.icon, |b, icon| {
-                b.child(icon.size(size::ICON).text_color(color(label)))
-            })
+            .when_some(self.icon, |b, icon| b.child(icon.size(icon_size)))
             .when(!icon_only, |b| {
                 b.child(div().relative().child(self.label.clone()))
             })
