@@ -4,8 +4,8 @@
 //! Plasma, waybar's tray module and GNOME's AppIndicator extension
 //! display. Windows uses the notification area (`win`).
 //!
-//! The menu offers Open, Open map (builds with the `map` feature), Toggle
-//! previews, Restack (where supported), Stop EVE clients (Linux) and
+//! The menu offers Open, Open Map (builds with the `map` feature), Hide
+//! or Show Previews, Restack (where supported), Stop EVE Clients (Linux) and
 //! Quit; a left click opens the panel. Actions that change panel state go
 //! to the panel through `panel_bridge` so they persist like panel edits.
 
@@ -73,8 +73,8 @@ impl std::fmt::Debug for Tray {
     }
 }
 
-/// Push the current preview visibility to the tray menu's "Hide previews" /
-/// "Show previews" entry. Call after anything flips `LiveSettings.show_previews`; the
+/// Push the current preview visibility to the tray menu's "Hide Previews" /
+/// "Show Previews" entry. Call after anything flips `LiveSettings.show_previews`; the
 /// menu otherwise only re-reads it when the user clicks an item, which is
 /// before the panel has applied a tray toggle. No-op without a tray.
 pub fn refresh() {
