@@ -66,7 +66,7 @@ The messages of the intel channels, with what was recognised marked.
 
 ## 3. Intel Feed
 
-What's known now, one row per system.
+What's known now, one row per system: the tab Now of Dopamisk's Feed.
 
 - [x] keep: what's there, how long ago, and cleared systems
 - [x] keep: sort by time or by distance

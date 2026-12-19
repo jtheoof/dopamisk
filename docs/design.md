@@ -493,7 +493,9 @@ them, a 24 px icon each, the features first, then a `divider` and
 "Settings". An open window has a 1 px `selected-bar` at the screen's
 edge; the one with the focus has the `selected` fill as well, and its
 icon in `text-strong`. Hover: `hover`. The name is in a tooltip beside
-the bar. Pressing an item opens its window, brings it to the front, or
+the bar. The Feed is apart, at the bottom, where EVE has what isn't a
+window: it opens a list beside the bar (see Feed), and has the
+`selected-bar` while that's open. Pressing an item opens its window, brings it to the front, or
 closes it if it has the focus. Tiled windows make room for the dock,
 unless that's turned off; it lies over the others, the full screen game
 included. It never takes the keyboard: the sidebar in the window keeps
@@ -834,7 +836,7 @@ started from, with a button to cancel it.
 ## Pilots' Tags
 
 What zKillboard tags a pilot with, in the Scanner, the map's popup, its
-details and the Intel History, by its own rules and never ours: who
+details and the Feed, by its own rules and never ours: who
 clicks on a pilot finds the same there. One table in the code has them,
 with where they're from (`src/pilots/tags.rs`).
 
@@ -943,42 +945,20 @@ The popup over a system with intel, ours as well:
 - On a row pointed at, dim and coloured text turns to `text`: the
   coloured ones don't have enough contrast on `hover`.
 
-The list of what was reported lately, **Intel History**, after EVE's own
-history of notifications:
+The **Feed** (see below) is listed over the map by the button at the
+window's top right. The map itself shows all intel, whatever is chosen
+there.
 
-- **Its button** is at the window's top right, with our drawing of EVE's
-  icon. How many systems have news is on its corner, 16 px high, in the
-  map's dark colour on `primary`, where it moves nothing as it comes and
-  goes. The tooltip says it too.
-- **What's listed** is chosen at its top, where too much of it is seen:
-  "Only My Alerts", "Same as Intel Feed" with the feed's range after it
-  ("Within 5 Jumps"), or "All Intel". The range is the feed's own, and
-  changes with it. What an alert asked for is listed with each of them,
-  and that a system is clear with what it clears. The count on the button
-  is of what's listed. The longest range doesn't fit, so the choice has a
-  tooltip, which also says that popups follow it. The map itself shows all intel, whatever is
-  chosen.
-- **With nothing to list** it says why, as the feed does, how many systems
-  there's other intel on, and offers "Show All Intel" if there is some.
-  If no alert is on, "Open Alerts" comes first.
-- **An entry is what goes on in a system**, not a message: told of again
-  it moves up, and after a quarter of an hour without a word the next
-  report is another entry. "Reported clear" is a line of its own, isn't
-  counted, and leaves what was there before it to be read.
-- **One line or two**: how long ago, the system, how many and how far;
-  below, the camp, losses, ships and pilots, and the worst tag. What's
-  cut off is in a tooltip, and there's none when nothing is.
-- Rows wait for the pointer to rest, as in the Intel Feed, and stay
-  where they are under it or when the list is scrolled. What's new is
-  seen, and the count goes, once the list is at its top.
-- **Where things go**: the list is at the right, 320 px wide, and what's
-  known of the system picked is below it, with the list at two fifths of
-  the height at most. Popups and the legend keep to what's left. In a
-  window of 720 px that's 384 px, enough for a popup, or 324 px beside
-  the details. The map stays as it is when the list opens, and names keep
-  off it; if a system picked would be under its details, the map moves as
-  far as it takes to show it. Without the list the details are at the
-  right, or at the left if the system is there.
+- **Where things go**: the list is at the right, 320 px wide and as high
+  as its entries, and what's known of the system picked is below it, with
+  the list at two fifths of the height at most. Popups and the legend keep
+  to what's left. In a window of 720 px that's 384 px, enough for a popup,
+  or 324 px beside the details. The map stays as it is when the list
+  opens, and names keep off it; if a system picked would be under its
+  details, the map moves as far as it takes to show it. Without the list
+  the details are at the right, or at the left if the system is there.
+- **Pressing an entry** picks its system. One without a system, or whose
+  system isn't on the map, opens in place.
 
 Ships reported are small symbols around their system, told apart by
 shape and not by colour. They're drawn by us, with the outlines EVE's
@@ -1001,6 +981,67 @@ what moves may still be there. So that it stays worth it:
 - It takes ten steps a second, which draw the ships again and nothing
   else of the map, and none while nothing fresh is seen or the window
   isn't.
+
+## Feed
+
+What happened lately that concerns the player, the newest first: intel
+and kills, whatever an alert asked for (but In-Game Threats, so far),
+and what Dopamisk says of itself. A notification interrupts and goes;
+the Feed keeps what it said. It's one list in three places, the tab
+History of its window (beside Now, what's known of each system at this
+moment), beside the dock and over the map, with the same entries, choice
+and words. The window opens at the tab open last, or at History when its
+icon has a number; with Now open, the other tab has that number:
+"History (2)".
+
+- **Its icon** is our drawing of the one EVE has for its notifications, in
+  the dock, the sidebar, its window and on the map's button.
+- **A number, or a dot.** On the icon's corner, 16 px high, in the map's
+  dark colour on `primary`: how much of what alerts asked for is new, also
+  if the alert was pausing. Other news only has a dot, 6 px in `primary`:
+  a number that's always there says nothing. Neither moves anything as it
+  comes and goes, and tooltip and screen reader say it: "Feed, 3 from your
+  alerts", "Feed, other news". "Reported clear" is never new.
+- **New, then Seen Before**, each under a group header, with neither if
+  nothing is new. What's in the list when it opens counts as seen from
+  then on, but stays under New until it's opened again. What comes
+  meanwhile goes on top of New, and has been seen once the pointer moves
+  over the list, a key is pressed in it, or its notification was clicked
+  or closed: the list may be open where nobody looks.
+- **An entry** is a line or two, with a `divider` between them: how long
+  ago, right aligned, a 14 px icon for its kind, where, in `text-strong`,
+  a `warning` icon if it's a danger to the player's own character, what, a
+  bell if an alert asked for it, and how far at the right, "Here" in
+  `primary`. Below, in `text-secondary`, who and what, and the worst tag.
+  Its words say the kind too ("Kill: Sabre", "Dallan Roe said"), never the
+  icon alone. What's cut off is in a tooltip, and there's none when
+  nothing is.
+- **An entry is what goes on**, not a message: a system told of again
+  moves up, and after a quarter of an hour without a word the next report
+  is another entry. A chat alert about intel is the same entry as the
+  intel.
+- **Pressed, it opens in place**, one at a time: what its notification
+  shows, with the same rows, details and buttons. Another press closes it,
+  or Escape, and the keyboard is back on it; over the map too, before the
+  popups, while the keyboard is in the list. Rows wait for the pointer to
+  rest, as in the tab Now, and stay where they are under it or when the
+  list is scrolled, also when it's at its top: it goes back there once
+  the pointer leaves.
+- **What's listed** is one choice: "Only My Alerts", intel as near as
+  chosen ("Intel Within 5 Jumps"), or "All Intel". The range is that of
+  the tab Now, and the map's popups follow the choice. Behind the options
+  button kinds can be left out, each with its icon. What an alert asked
+  for is always listed, and the options say so; that a system is clear is
+  listed with what it clears.
+- **With nothing to list** it says why, how many systems there's other
+  intel on, and offers "Show All Intel" if there is some. If no alert is
+  on, "Open Alerts" comes first.
+- **Beside the dock** it's 360 px wide and 560 high, or as high as there's
+  room, from its icon up, in `surface-popup` with a `border-popup`, and
+  keeps its height: its rows don't move as it fills. Its header is as high
+  as a window's, with a smaller title, "Open in a Window" and `×`. It stays until one of these
+  or its icon is pressed, never takes the keyboard, and notifications lie
+  over it.
 
 ## Responsiveness
 
