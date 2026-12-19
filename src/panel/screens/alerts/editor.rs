@@ -614,7 +614,7 @@ impl Editor {
             .child(
                 line("Ship Classes", narrow)
                     .child(filling(
-                        Dropdown::new(&self.class).placeholder("Add a class"),
+                        Dropdown::new(&self.class).placeholder("Pick a class"),
                     ))
                     .children(classes),
             )
