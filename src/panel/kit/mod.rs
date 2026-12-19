@@ -15,6 +15,7 @@
 //! - [`Link`]: a web address in text.
 //! - [`Tabs`]: a strip of tabs, closable or not; also the steps of a form.
 //! - [`WideChoice`]: one of a few to pick from, with a line on what it is.
+//! - [`SideButtons`]: back and forward with the mouse's side buttons.
 //! - [`Table`] (with [`TableColumn`], and [`TableScroll`] kept by the
 //!   view): sortable columns over rows drawn only where they're seen.
 //! - [`KeyRecorder`] (with [`modifier_items`] for its modifier
@@ -37,6 +38,7 @@ mod key_recorder;
 mod layout;
 mod link;
 mod radio;
+mod side_buttons;
 mod slider;
 mod spinner;
 mod table;
@@ -55,6 +57,7 @@ pub use layout::{
 };
 pub use link::Link;
 pub use radio::Radios;
+pub use side_buttons::SideButtons;
 pub use slider::Slider;
 pub use spinner::Spinner;
 pub use table::{fit_column, Table, TableCell, TableColumn, TableScroll};

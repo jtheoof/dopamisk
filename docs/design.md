@@ -674,19 +674,23 @@ icon, the name at body size in `text-strong`, a line at detail size in
 The one picked before is filled with `selected`, its border
 `border-primary`.
 
-**Step by step.** Making something that takes several choices, such as an
-alert (for what to do elsewhere, see Steps). The steps are in a strip at
-the top, as tabs with a number: one can go to any whose earlier ones are
-complete. What's made so far is a sentence on `surface-header` just above
-the buttons, where it moves nothing as it grows; in a window under 560 px
-high it scrolls with the step. The buttons are Cancel, Back and Continue,
-with what this step still needs in words at their left, or on a line of
-its own over them in a narrow window; the last one says what it does
-("Add Alert"). A step where picking goes on has only Cancel. Ctrl+Enter
-presses the main one from anywhere, and its tooltip says so. A step starts
-at its top, with the focus on the first control under its header, or on
-what was picked before. Going back loses nothing. What's known from where it was opened is filled in, and
-its steps are passed over. Changing the thing later is a single page with
+**Step by step.** Making something that takes several choices, such as
+an alert (for what to do elsewhere, see Steps). The steps are in a strip
+at the top, as tabs with a number: one can go to any whose earlier ones
+are complete. What's made so far is a sentence on `surface-header` just
+above the buttons, where it moves nothing as it grows; in a window under
+560 px high it scrolls with the step. The buttons are Cancel, Back and
+Continue, with what this step still needs in words at their left, or on
+a line of its own over them in a narrow window; the last one says what
+it does ("Add Alert"). A step where picking goes on has only Cancel.
+Ctrl+Enter presses the main one from anywhere, and its tooltip says so.
+A step starts at its top, with the focus on the first control under its
+header, or on what was picked before. Going back loses nothing. The
+mouse's side buttons, pressed over the form, go to the step before and
+to the next one, if it can be reached, and never do more: not from the
+last step, nor out of the first. One that switches EVE clients is left
+to that. What's known from where it was opened is filled in, and its
+steps are passed over. Changing the thing later is a single page with
 the same parts, under a heading that says what it is.
 
 **Steps.** What the user has to do elsewhere (a userscript in the browser):
