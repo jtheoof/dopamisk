@@ -1,6 +1,7 @@
 //! `[mining]` in config.toml.
 
 use super::columns::Picks;
+use crate::eve_data::sites::Kind;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +21,36 @@ impl Default for MiningSettings {
         MiningSettings {
             watch_copies: true,
             sources: Vec::new(),
+        }
+    }
+}
+
+/// Which sites the map shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Filter {
+    #[default]
+    All,
+    /// But Mercoxit, which takes other modules.
+    Ore,
+    Ice,
+    Mercoxit,
+}
+
+impl Filter {
+    pub const ALL: [(Filter, &str); 4] = [
+        (Filter::All, "All Sites"),
+        (Filter::Ore, "Ore"),
+        (Filter::Ice, "Ice"),
+        (Filter::Mercoxit, "Mercoxit"),
+    ];
+
+    pub fn takes(self, kind: Kind) -> bool {
+        match self {
+            Filter::All => true,
+            Filter::Ore => kind == Kind::Ore,
+            Filter::Ice => kind == Kind::Ice,
+            Filter::Mercoxit => kind == Kind::Mercoxit,
         }
     }
 }
