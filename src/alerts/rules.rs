@@ -592,7 +592,7 @@ impl When {
                 }
             }
             When::Chat(c) if c.channel.is_none() && c.sender.is_none() && c.text.is_empty() => {
-                Some("Choose a channel, a sender or words: this is every message there is.")
+                Some("Choose a channel, a sender or words.")
             }
             When::Chat(_) => None,
             When::Game(g) if g.of.is_empty() => Some("Choose what happens."),
@@ -608,7 +608,7 @@ impl When {
                 what.extend(i.pilots.iter().cloned());
                 what.extend(i.ship_classes.iter().map(|c| format!("any {c}")));
                 if what.is_empty() {
-                    what.push("nothing yet".into());
+                    what.push("…".into());
                 }
                 let are = match (&i.of[..], what.len()) {
                     ([.., Reported::Bubbles], n) if n == i.of.len() => "are",
@@ -637,7 +637,7 @@ impl When {
                         })
                         .collect();
                 let what = if what.is_empty() {
-                    "does nothing yet".to_string()
+                    "…".to_string()
                 } else {
                     any_of(&what)
                 };
