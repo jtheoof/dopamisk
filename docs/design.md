@@ -842,8 +842,8 @@ started from, with a button to cancel it.
 Every window remembers where one has been in it, as EVE does for what
 one looks up in its information window. The mouse's side buttons go back
 and forward, anywhere in the window, and so do Alt+Left and Alt+Right.
-There are no arrows for it: they'd be clutter. One of the side buttons
-that switches EVE clients does only that.
+There are no arrows for it: they'd be clutter. A side button that switches
+EVE clients does only that, and so do the keys if they're a hotkey.
 
 - A **step** is going somewhere, whatever led there: another screen in
   the sidebar, a form that takes the whole room, a step of it, a tab, a

@@ -438,6 +438,14 @@ fn left_modifier(code: u16) -> u16 {
     }
 }
 
+/// Whether pressing `code` with the `held` modifiers (the left ones) does
+/// something, also while one of Dopamisk's own windows has the focus.
+pub fn is_bound(config: &Config, code: u16, held: &[u16]) -> bool {
+    let held = held.iter().copied().collect();
+    !config.hotkeys_eve_focus_only
+        && resolve_binding(&KeyboardConfig::from_config(config), code, &held).is_some()
+}
+
 /// Pick the binding a key press fires, if any.
 ///
 /// Every binding is a key plus an optional modifier. A binding *with* a
@@ -731,6 +739,20 @@ mod tests {
             toggle_threats_modifier: None,
             eve_focus_only: false,
         }
+    }
+
+    #[test]
+    fn a_key_is_bound_in_our_own_windows_too() {
+        let mut config = Config::build_default(1920, 1080);
+        config.enable_keyboard_buttons = true;
+        (config.backward_key, config.backward_modifier) = (105, Some(56));
+        assert!(is_bound(&config, 105, &[56]));
+        assert!(!is_bound(&config, 105, &[]) && !is_bound(&config, 106, &[56]));
+        // Without a modifier it counts whatever is held.
+        config.backward_modifier = None;
+        assert!(is_bound(&config, 105, &[56]));
+        config.hotkeys_eve_focus_only = true;
+        assert!(!is_bound(&config, 105, &[56]));
     }
 
     #[test]
