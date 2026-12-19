@@ -115,6 +115,23 @@ impl Node {
             _ => None,
         }
     }
+
+    /// The value of a dict entry by string key.
+    pub fn get(&self, key: &str) -> Option<&Node> {
+        let Node::Dict(items) = self else {
+            return None;
+        };
+        let (_, value) = items.iter().find(|(k, _)| k.key_str() == Some(key))?;
+        Some(value)
+    }
+
+    /// The value of a setting, which is stored as (last access time, value).
+    pub fn value(&self) -> &Node {
+        match self {
+            Node::Seq { op: 0x2C, items } if items.len() == 2 => &items[1],
+            other => other,
+        }
+    }
 }
 
 fn int_key(b: &[u8]) -> Key {
