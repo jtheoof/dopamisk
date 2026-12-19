@@ -597,10 +597,10 @@ fn main() -> Result<()> {
                 println!("Open an issue at https://github.com/jtheoof/dopamisk/issues");
                 println!();
                 println!("Usage:");
-                println!("  dopamisk start         - Start everything (daemon + previews + control panel)");
+                println!("  dopamisk start         - Start everything (daemon + previews + config panel)");
                 println!("  dopamisk stop          - Stop all Dopamisk processes");
                 println!("  dopamisk restart       - Stop, then start everything again");
-                println!("  dopamisk stack         - Stack all EVE windows");
+                println!("  dopamisk stack         - Restack EVE windows");
                 println!("  dopamisk forward       - Cycle forward");
                 println!("  dopamisk backward      - Cycle backward");
                 println!("  dopamisk switch N      - Switch to client N (targeted cycling)");
