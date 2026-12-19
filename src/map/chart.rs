@@ -362,16 +362,16 @@ mod tests {
     }
 
     #[test]
-    fn deklein_has_its_systems_gates_and_stubs() {
+    fn catch_has_its_systems_gates_and_stubs() {
         let data = data();
-        let chart = region("Deklein");
+        let chart = region("Catch");
         let has = |name: &str| chart.node(data.find(name).unwrap()).is_some();
-        assert!(has("N2IS-B"));
-        assert!(!has("Y-1918"), "Y-1918 is in Branch");
+        assert!(has("HED-GP"));
+        assert!(!has("Keberz"), "Keberz is in Khanid");
         assert!(chart
             .stubs
             .iter()
-            .any(|s| data.systems[s.outside].name == "Y-1918"));
+            .any(|s| data.systems[s.outside].name == "Keberz"));
         for s in &chart.stubs {
             assert!(chart.node(s.outside).is_none());
             assert!((s.dir.0.hypot(s.dir.1) - 1.0).abs() < 1e-4);
@@ -419,7 +419,7 @@ mod tests {
 
     #[test]
     fn nearest_system() {
-        let chart = region("Deklein");
+        let chart = region("Catch");
         let (x, y) = chart.nodes[3].at;
         assert_eq!(chart.nearest((x + 5.0, y - 5.0), 100.0), Some(3));
         assert_eq!(chart.nearest((x + 1e6, y), 100.0), None);
@@ -427,7 +427,7 @@ mod tests {
 
     #[test]
     fn fit_shows_the_whole_chart() {
-        let chart = region("Deklein");
+        let chart = region("Catch");
         for (w, h) in [(1200.0, 800.0), (320.0, 200.0)] {
             let cam = Camera::fit(&chart, w, h);
             for node in &chart.nodes {
@@ -444,7 +444,7 @@ mod tests {
 
     #[test]
     fn aside_leaves_room() {
-        let chart = region("Deklein");
+        let chart = region("Catch");
         let (w, h) = (1200.0, 800.0);
         // For something 300 px wide at the right.
         let cam = Camera::fit(&chart, w - 300.0, h).aside((150.0, 0.0));
@@ -460,7 +460,7 @@ mod tests {
 
     #[test]
     fn zoom_keeps_what_is_under_the_pointer() {
-        let chart = region("Deklein");
+        let chart = region("Catch");
         let (w, h) = (1200.0, 800.0);
         let cam = Camera::fit(&chart, w, h);
         let pointer = (900.0, 200.0);
@@ -474,7 +474,7 @@ mod tests {
 
     #[test]
     fn pan_follows_the_drag_and_stays_on_the_chart() {
-        let chart = region("Deklein");
+        let chart = region("Catch");
         let cam = Camera::fit(&chart, 1200.0, 800.0);
         let at = cam.centre;
         let (x, y) = cam.pan(20.0, -8.0, &chart).to_screen(at, 1200.0, 800.0);

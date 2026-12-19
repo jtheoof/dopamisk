@@ -30,7 +30,7 @@ mod tests {
         for word in ["jumping", "The", "camp", "I", "lol"] {
             assert!(is_word(word), "{word}");
         }
-        for word in ["Jita", "Nardieu", "#", "xqz", ""] {
+        for word in ["Jita", "Testpilot", "#", "xqz", ""] {
             assert!(!is_word(word), "{word}");
         }
     }

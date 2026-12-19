@@ -155,20 +155,20 @@ mod tests {
         let mut alerts = Alerts::default();
         let sent = alerts.update(
             &[
-                client("A", Some("N2IS-B"), Some(1)),
-                client("B", Some("N2IS-B"), Some(1)),
+                client("A", Some("HED-GP"), Some(1)),
+                client("B", Some("HED-GP"), Some(1)),
                 client("C", Some("Jita"), Some(0)),
             ],
             at(0),
         );
-        assert_eq!(places(&sent), [("N2IS-B", 1)]);
+        assert_eq!(places(&sent), [("HED-GP", 1)]);
         assert_eq!(sent[0].characters, ["A", "B"]);
         // Same state: nothing new.
         assert!(alerts
             .update(
                 &[
-                    client("A", Some("N2IS-B"), Some(1)),
-                    client("B", Some("N2IS-B"), Some(1)),
+                    client("A", Some("HED-GP"), Some(1)),
+                    client("B", Some("HED-GP"), Some(1)),
                 ],
                 at(1)
             )

@@ -8,7 +8,7 @@
 //! ```text
 //!           Channel Name:    Some Intel
 //!           Listener:        Mira Testpilot
-//! [ 2026.11.28 01:12:08 ] Some Pilot > N2IS-B clr
+//! [ 2026.11.28 01:12:08 ] Some Pilot > HED-GP clr
 //! ```
 //!
 //! Clients in the same channel each log the same message: it's given

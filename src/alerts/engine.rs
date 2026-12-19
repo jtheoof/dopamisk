@@ -936,16 +936,16 @@ mod tests {
 
     #[test]
     fn near_a_system() {
-        let mut game = intel(near(system("N2IS-B"), 0, 2));
-        let alert = game.say(1001, "Scout", "N2IS-B  Ana").unwrap();
-        assert_eq!(alert.note.title, "Hostile in N2IS-B");
-        assert_eq!(alert.note.lines(), ["Scout: N2IS-B Ana"]);
+        let mut game = intel(near(system("HED-GP"), 0, 2));
+        let alert = game.say(1001, "Scout", "HED-GP  Ana").unwrap();
+        assert_eq!(alert.note.title, "Hostile in HED-GP");
+        assert_eq!(alert.note.lines(), ["Scout: HED-GP Ana"]);
         assert_eq!(alert.note.channel.as_deref(), Some("intel"));
         assert_eq!(
             alert.note.because,
-            ["When any pilot is reported within 2 jumps of N2IS-B"]
+            ["When any pilot is reported within 2 jumps of HED-GP"]
         );
-        let there = &universe().systems[at("N2IS-B")];
+        let there = &universe().systems[at("HED-GP")];
         assert_eq!((alert.note.system, alert.note.time), (Some(there.id), 1001));
         assert!(alert.popup && !alert.desktop);
         assert_eq!(alert.sound, Some(Sound::BuiltIn(BuiltIn::Chime)));
@@ -959,8 +959,8 @@ mod tests {
             (2, 3, 3, true),
             (2, 3, 4, false),
         ] {
-            let mut game = intel(near(system("N2IS-B"), from, to));
-            let said = format!("{}  Ana", away("N2IS-B", jumps));
+            let mut game = intel(near(system("HED-GP"), from, to));
+            let said = format!("{}  Ana", away("HED-GP", jumps));
             let alert = game.say(1001, "Scout", &said);
             assert_eq!(alert.is_some(), alerts, "{from} to {to}, {jumps} away");
         }
@@ -968,39 +968,39 @@ mod tests {
 
     #[test]
     fn near_my_characters() {
-        let far = away("N2IS-B", 4);
+        let far = away("HED-GP", 4);
         let place = |game: &mut Game| {
-            game.engine.positions = vec![("Mia".into(), at(&far)), ("Max".into(), at("N2IS-B"))];
+            game.engine.positions = vec![("Mia".into(), at(&far)), ("Max".into(), at("HED-GP"))];
         };
         let mut any = intel(near(Near::AnyCharacter, 0, 5));
-        assert_eq!(any.say(1001, "Scout", "N2IS-B  Ana"), None, "nobody's in");
+        assert_eq!(any.say(1001, "Scout", "HED-GP  Ana"), None, "nobody's in");
         place(&mut any);
-        let alert = any.say(1002, "Scout", "N2IS-B  Bob").unwrap();
+        let alert = any.say(1002, "Scout", "HED-GP  Bob").unwrap();
         assert_eq!(alert.note.lines()[0], "In Max's system", "the nearest");
         // At least 1 jump: of the other one, then.
         let mut any = intel(near(Near::AnyCharacter, 1, 5));
         place(&mut any);
-        let alert = any.say(1001, "Scout", "N2IS-B  Ana").unwrap();
+        let alert = any.say(1001, "Scout", "HED-GP  Ana").unwrap();
         assert_eq!(alert.note.lines()[0], "4 jumps from Mia");
 
         let mut mia = intel(near(Near::Character("mia".into()), 0, 3));
         place(&mut mia);
-        assert_eq!(mia.say(1001, "Scout", "N2IS-B  Ana"), None);
+        assert_eq!(mia.say(1001, "Scout", "HED-GP  Ana"), None);
         assert!(mia.say(1002, "Scout", &format!("{far}  Ana")).is_some());
         let mut gone = intel(near(Near::Character("Ben".into()), 0, 3));
         place(&mut gone);
-        assert_eq!(gone.say(1001, "Scout", "N2IS-B  Ana"), None);
+        assert_eq!(gone.say(1001, "Scout", "HED-GP  Ana"), None);
     }
 
     #[test]
     fn only_undocked_characters() {
-        let far = away("N2IS-B", 4);
+        let far = away("HED-GP", 4);
         let undocked = |near: Near, to: u32| {
             let mut game = intel(Intel {
                 undocked: true,
                 ..self::near(near, 0, to)
             });
-            game.engine.positions = vec![("Mia".into(), at(&far)), ("Max".into(), at("N2IS-B"))];
+            game.engine.positions = vec![("Mia".into(), at(&far)), ("Max".into(), at("HED-GP"))];
             game
         };
         let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
@@ -1012,17 +1012,17 @@ mod tests {
             game.engine.unsure(news, [].into_iter(), 1001)
         };
         let mut any = undocked(Near::AnyCharacter, 5);
-        assert_eq!(unsure(&mut any, "N2IS-B  Ana"), names(&["Mia", "Max"]));
-        assert_eq!(unsure(&mut any, "N2IS-B  clear"), names(&[]));
+        assert_eq!(unsure(&mut any, "HED-GP  Ana"), names(&["Mia", "Max"]));
+        assert_eq!(unsure(&mut any, "HED-GP  clear"), names(&[]));
         assert_eq!(unsure(&mut any, "Jita  Ana"), names(&[]));
         let mut near_by = undocked(Near::AnyCharacter, 3);
-        assert_eq!(unsure(&mut near_by, "N2IS-B  Ana"), names(&["Max"]));
+        assert_eq!(unsure(&mut near_by, "HED-GP  Ana"), names(&["Max"]));
         assert_eq!(
-            unsure(&mut undocked(max(), 5), "N2IS-B  Ana"),
+            unsure(&mut undocked(max(), 5), "HED-GP  Ana"),
             names(&["Max"])
         );
-        let mut place = undocked(system("N2IS-B"), 5);
-        assert_eq!(unsure(&mut place, "N2IS-B  Ana"), names(&[]));
+        let mut place = undocked(system("HED-GP"), 5);
+        assert_eq!(unsure(&mut place, "HED-GP  Ana"), names(&[]));
         let dead = kill(7, 1001, &[("Ana", 5)]);
         let by_kill =
             |game: &Game, now| game.engine.unsure([].into_iter(), [&dead].into_iter(), now);
@@ -1030,15 +1030,15 @@ mod tests {
         assert_eq!(by_kill(&near_by, 2000), names(&[]), "no news");
         let mut plain = intel(self::near(Near::AnyCharacter, 0, 5));
         plain.engine.positions.clone_from(&any.engine.positions);
-        assert_eq!(unsure(&mut plain, "N2IS-B  Ana"), names(&[]));
+        assert_eq!(unsure(&mut plain, "HED-GP  Ana"), names(&[]));
 
         // Nothing known: as any rule.
-        let alert = any.say(1002, "Scout", "N2IS-B  Bob").unwrap();
+        let alert = any.say(1002, "Scout", "HED-GP  Bob").unwrap();
         assert_eq!(alert.note.lines()[0], "In Max's system");
         let line = |docked: &[&str], near: Near| {
             let mut game = undocked(near, 5);
             game.engine.docked = names(docked);
-            let alert = game.say(1001, "Scout", "N2IS-B  Ana");
+            let alert = game.say(1001, "Scout", "HED-GP  Ana");
             alert.map(|a| a.note.lines()[0].clone())
         };
         let from_mia = Some("4 jumps from Mia".to_string());
@@ -1046,19 +1046,19 @@ mod tests {
         assert_eq!(line(&["Max", "Mia"], Near::AnyCharacter), None);
         assert_eq!(line(&["Max"], max()), None);
         assert!(line(&["Mia"], max()).is_some());
-        assert!(line(&["Max", "Mia"], system("N2IS-B")).is_some());
+        assert!(line(&["Max", "Mia"], system("HED-GP")).is_some());
         // Docked is nothing to a rule that doesn't ask.
         plain.engine.docked = names(&["Max", "Mia"]);
-        assert!(plain.say(1002, "Scout", "N2IS-B  Bob").is_some());
+        assert!(plain.say(1002, "Scout", "HED-GP  Bob").is_some());
     }
 
     #[test]
     fn the_nearest_of_several_systems() {
-        let next = away("N2IS-B", 1);
-        let mut game = intel(near(system("N2IS-B"), 0, 2));
-        let title = game.title(1001, "Scout", &format!("{next}  N2IS-B  Ana"));
-        assert_eq!(title.unwrap(), "Hostile in N2IS-B");
-        let mut game = intel(near(system("N2IS-B"), 0, 0));
+        let next = away("HED-GP", 1);
+        let mut game = intel(near(system("HED-GP"), 0, 2));
+        let title = game.title(1001, "Scout", &format!("{next}  HED-GP  Ana"));
+        assert_eq!(title.unwrap(), "Hostile in HED-GP");
+        let mut game = intel(near(system("HED-GP"), 0, 0));
         assert_eq!(game.title(1001, "Scout", "Jita  Ana"), None);
     }
 
@@ -1066,7 +1066,7 @@ mod tests {
     fn what_is_reported() {
         let of = |of: &[Reported]| Intel {
             of: of.to_vec(),
-            ..near(system("N2IS-B"), 0, 0)
+            ..near(system("HED-GP"), 0, 0)
         };
         let named = Intel {
             pilots: vec!["bob".into()],
@@ -1080,32 +1080,32 @@ mod tests {
         for (intel_rule, said, title) in [
             (
                 of(&[Pilots]),
-                "N2IS-B  Ana  Bob",
-                Some("2 hostiles in N2IS-B"),
+                "HED-GP  Ana  Bob",
+                Some("2 hostiles in HED-GP"),
             ),
             (
                 of(&[Pilots]),
-                "N2IS-B  Ana +3",
-                Some("4 hostiles in N2IS-B"),
+                "HED-GP  Ana +3",
+                Some("4 hostiles in HED-GP"),
             ),
-            (of(&[Pilots]), "N2IS-B  Mia", None),
-            (of(&[Pilots]), "N2IS-B  sabre", None),
-            (of(&[Ships]), "N2IS-B  sabre", Some("Sabre in N2IS-B")),
-            (of(&[Ships]), "N2IS-B  Ana", None),
+            (of(&[Pilots]), "HED-GP  Mia", None),
+            (of(&[Pilots]), "HED-GP  sabre", None),
+            (of(&[Ships]), "HED-GP  sabre", Some("Sabre in HED-GP")),
+            (of(&[Ships]), "HED-GP  Ana", None),
             (
                 of(&[GateCamp]),
-                "N2IS-B  gate camp",
-                Some("Gate camp in N2IS-B"),
+                "HED-GP  gate camp",
+                Some("Gate camp in HED-GP"),
             ),
-            (of(&[Bubbles]), "N2IS-B  bubble", Some("Bubbles in N2IS-B")),
-            (of(&[Ess]), "N2IS-B  ess", Some("ESS in N2IS-B")),
-            (of(&[Skyhook]), "N2IS-B  skyhook", Some("Skyhook in N2IS-B")),
-            (of(&[Wormhole]), "N2IS-B  wh", Some("Wormhole in N2IS-B")),
-            (of(&[Wormhole]), "N2IS-B  Ana", None),
-            (named.clone(), "N2IS-B  Ana  Bob", Some("Bob in N2IS-B")),
-            (named, "N2IS-B  Ana", None),
-            (class.clone(), "N2IS-B  sabre", Some("Sabre in N2IS-B")),
-            (class, "N2IS-B  loki", None),
+            (of(&[Bubbles]), "HED-GP  bubble", Some("Bubbles in HED-GP")),
+            (of(&[Ess]), "HED-GP  ess", Some("ESS in HED-GP")),
+            (of(&[Skyhook]), "HED-GP  skyhook", Some("Skyhook in HED-GP")),
+            (of(&[Wormhole]), "HED-GP  wh", Some("Wormhole in HED-GP")),
+            (of(&[Wormhole]), "HED-GP  Ana", None),
+            (named.clone(), "HED-GP  Ana  Bob", Some("Bob in HED-GP")),
+            (named, "HED-GP  Ana", None),
+            (class.clone(), "HED-GP  sabre", Some("Sabre in HED-GP")),
+            (class, "HED-GP  loki", None),
         ] {
             let title_is = intel(intel_rule).title(1001, "Scout", said);
             assert_eq!(title_is.as_deref(), title, "{said}");
@@ -1114,62 +1114,62 @@ mod tests {
 
     #[test]
     fn clear_and_questions_are_no_alarm() {
-        for said in ["N2IS-B  clear", "N2IS-B  clr", "N2IS-B  status?", "N2IS-B"] {
-            let mut game = intel(near(system("N2IS-B"), 0, 0));
+        for said in ["HED-GP  clear", "HED-GP  clr", "HED-GP  status?", "HED-GP"] {
+            let mut game = intel(near(system("HED-GP"), 0, 0));
             assert_eq!(game.title(1001, "Scout", said), None, "{said}");
         }
     }
 
     #[test]
     fn an_answer_has_its_system() {
-        let mut game = intel(near(system("N2IS-B"), 0, 0));
-        assert_eq!(game.title(1001, "Asker", "N2IS-B  status?"), None);
+        let mut game = intel(near(system("HED-GP"), 0, 0));
+        assert_eq!(game.title(1001, "Asker", "HED-GP  status?"), None);
         assert!(game.title(1005, "Scout", "Ana").is_some());
     }
 
     #[test]
     fn a_repeated_report_alerts_once() {
-        let mut game = intel(near(system("N2IS-B"), 0, 0));
-        assert!(game.say(1001, "Scout", "N2IS-B  Ana").is_some());
-        assert_eq!(game.say(1030, "Other", "N2IS-B  Bob"), None, "its pause");
-        assert!(game.say(1061, "Other", "N2IS-B  Ana  Bob").is_some());
+        let mut game = intel(near(system("HED-GP"), 0, 0));
+        assert!(game.say(1001, "Scout", "HED-GP  Ana").is_some());
+        assert_eq!(game.say(1030, "Other", "HED-GP  Bob"), None, "its pause");
+        assert!(game.say(1061, "Other", "HED-GP  Ana  Bob").is_some());
 
         // Without a pause, only the very same message is left out.
-        let mut each = rule(When::Intel(near(system("N2IS-B"), 0, 0)));
+        let mut each = rule(When::Intel(near(system("HED-GP"), 0, 0)));
         each.repeat_secs = 0;
         let mut game = self::game(vec![each]);
-        assert!(game.say(1001, "Scout", "N2IS-B  Ana").is_some());
-        assert_eq!(game.say(1002, "Scout", "N2IS-B  Ana"), None);
-        assert!(game.say(1005, "Scout", "N2IS-B  Bob").is_some());
-        assert!(game.say(1040, "Scout", "N2IS-B  Ana").is_some());
+        assert!(game.say(1001, "Scout", "HED-GP  Ana").is_some());
+        assert_eq!(game.say(1002, "Scout", "HED-GP  Ana"), None);
+        assert!(game.say(1005, "Scout", "HED-GP  Bob").is_some());
+        assert!(game.say(1040, "Scout", "HED-GP  Ana").is_some());
     }
 
     #[test]
     fn a_resting_rule_still_fits() {
-        let mut game = intel(near(system("N2IS-B"), 0, 2));
-        let sentence = ["When any pilot is reported within 2 jumps of N2IS-B"];
-        assert!(game.say(1001, "Scout", "N2IS-B  Ana").is_some());
+        let mut game = intel(near(system("HED-GP"), 0, 2));
+        let sentence = ["When any pilot is reported within 2 jumps of HED-GP"];
+        assert!(game.say(1001, "Scout", "HED-GP  Ana").is_some());
         assert_eq!(game.engine.take_fits(), sentence);
         assert!(game.engine.take_fits().is_empty());
         // Too soon for another alert, but it's what it asks for.
-        assert!(game.say(1005, "Scout", "N2IS-B  Bob").is_none());
+        assert!(game.say(1005, "Scout", "HED-GP  Bob").is_none());
         assert_eq!(game.engine.take_fits(), sentence);
         // Neither a question nor something far away.
-        assert!(game.say(1006, "Scout", "N2IS-B status?").is_none());
+        assert!(game.say(1006, "Scout", "HED-GP status?").is_none());
         assert!(game.engine.take_fits().is_empty());
-        let far = format!("{}  Cyd", away("N2IS-B", 4));
+        let far = format!("{}  Cyd", away("HED-GP", 4));
         assert!(game.say(1007, "Scout", &far).is_none());
         assert!(game.engine.take_fits().is_empty());
     }
 
     #[test]
     fn what_is_read_again_is_no_news() {
-        let mut each = rule(When::Intel(near(system("N2IS-B"), 0, 0)));
+        let mut each = rule(When::Intel(near(system("HED-GP"), 0, 0)));
         each.repeat_secs = 0;
         let mut game = game(vec![each]);
-        let heard = game.hear(1001, "Scout", "N2IS-B  Ana");
+        let heard = game.hear(1001, "Scout", "HED-GP  Ana");
         assert!(game.engine.heard(&heard, 1002).is_some());
-        let later = game.hear(1060, "Scout", "N2IS-B  Bob");
+        let later = game.hear(1060, "Scout", "HED-GP  Bob");
         assert!(game.engine.heard(&later, 1061).is_some());
         assert_eq!(game.engine.heard(&heard, 1070), None);
         assert_eq!(game.engine.heard(&later, 1070), None);
@@ -1177,9 +1177,9 @@ mod tests {
 
     #[test]
     fn nothing_from_before() {
-        let mut game = intel(near(system("N2IS-B"), 0, 0));
-        assert_eq!(game.say(START - 1, "Scout", "N2IS-B  Ana"), None);
-        let late = game.hear(1001, "Scout", "N2IS-B  Bob");
+        let mut game = intel(near(system("HED-GP"), 0, 0));
+        assert_eq!(game.say(START - 1, "Scout", "HED-GP  Ana"), None);
+        let late = game.hear(1001, "Scout", "HED-GP  Bob");
         assert_eq!(game.engine.heard(&late, 1001 + FRESH + 1), None);
         let chat = When::Chat(Chat {
             channel: Some("Corp".into()),
@@ -1192,34 +1192,34 @@ mod tests {
 
     #[test]
     fn several_rules_make_one_alert() {
-        let wide = rule(When::Intel(near(system("N2IS-B"), 0, 5)));
-        let mut close = rule(When::Intel(near(system("N2IS-B"), 0, 1)));
+        let wide = rule(When::Intel(near(system("HED-GP"), 0, 5)));
+        let mut close = rule(When::Intel(near(system("HED-GP"), 0, 1)));
         close.popup = false;
         close.desktop = true;
         close.sound = Some(Sound::BuiltIn(BuiltIn::Alarm));
         let mut game = game(vec![wide, close]);
-        let alert = game.say(1001, "Scout", "N2IS-B  Ana").unwrap();
+        let alert = game.say(1001, "Scout", "HED-GP  Ana").unwrap();
         assert!(alert.popup && alert.desktop);
         // Both rest.
-        assert_eq!(game.say(1002, "Scout", "N2IS-B  Bob"), None);
+        assert_eq!(game.say(1002, "Scout", "HED-GP  Bob"), None);
     }
 
     #[test]
     fn a_changed_rule_starts_over_and_one_off_is_quiet() {
         let mut settings = AlertSettings::default();
-        let one = rule(When::Intel(near(system("N2IS-B"), 0, 0)));
+        let one = rule(When::Intel(near(system("HED-GP"), 0, 0)));
         settings.rules = vec![one.clone()];
         let mut game = game(settings.rules.clone());
-        assert!(game.say(1001, "Scout", "N2IS-B  Ana").is_some());
+        assert!(game.say(1001, "Scout", "HED-GP  Ana").is_some());
         settings.volume = 10;
         game.engine.set_rules(&settings);
-        assert_eq!(game.say(1005, "Scout", "N2IS-B  Bob"), None);
+        assert_eq!(game.say(1005, "Scout", "HED-GP  Bob"), None);
         settings.rules[0].repeat_secs = 30;
         game.engine.set_rules(&settings);
-        assert!(game.say(1006, "Scout", "N2IS-B  Cyd").is_some());
+        assert!(game.say(1006, "Scout", "HED-GP  Cyd").is_some());
         settings.rules[0].enabled = false;
         game.engine.set_rules(&settings);
-        assert_eq!(game.say(1100, "Scout", "N2IS-B  Ana"), None);
+        assert_eq!(game.say(1100, "Scout", "HED-GP  Ana"), None);
     }
 
     fn kill(id: u64, time: i64, attackers: &[(&str, u64)]) -> Kill {
@@ -1231,7 +1231,7 @@ mod tests {
         Kill {
             id,
             time,
-            system: at("N2IS-B"),
+            system: at("HED-GP"),
             lost: types().ship("Loki").unwrap().id,
             victim: Some(pilot(&("Cyd", 1))),
             attackers: attackers.iter().map(pilot).collect(),
@@ -1241,10 +1241,10 @@ mod tests {
 
     #[test]
     fn a_notification_has_what_was_found() {
-        let mut game = intel(near(system("N2IS-B"), 0, 0));
+        let mut game = intel(near(system("HED-GP"), 0, 0));
         // Mia is mine.
         let alert = game
-            .say(START + 5, "Scout", "N2IS-B Ana Mia drake")
+            .say(START + 5, "Scout", "HED-GP Ana Mia drake")
             .unwrap();
         let found = &alert.note.found;
         assert!(matches!(&found[0], Found::Pilot { name, .. } if name == "Ana"));
@@ -1262,10 +1262,10 @@ mod tests {
         let mut game = intel(Intel {
             pilots: vec!["ana".into()],
             ship_classes: vec!["Interdictor".into()],
-            ..near(system("N2IS-B"), 0, 0)
+            ..near(system("HED-GP"), 0, 0)
         });
         let alert = game
-            .say(START + 5, "Scout", "N2IS-B  Ana  drake  sabre")
+            .say(START + 5, "Scout", "HED-GP  Ana  drake  sabre")
             .unwrap();
         let sabre = types().ship("Sabre").unwrap().id;
         let asked = &alert.note.asked;
@@ -1278,11 +1278,11 @@ mod tests {
 
     #[test]
     fn a_kill_is_intel() {
-        let new = || intel(near(system("N2IS-B"), 0, 0));
+        let new = || intel(near(system("HED-GP"), 0, 0));
         let mut game = new();
         let dead = kill(7, 1001, &[("Ana", 5), ("Bob", 5)]);
         let alert = game.engine.killed(&dead, 1100).unwrap();
-        assert_eq!(alert.note.title, "2 hostiles in N2IS-B");
+        assert_eq!(alert.note.title, "2 hostiles in HED-GP");
         assert_eq!(alert.note.lines(), ["Loki of Cyd destroyed"]);
         assert_eq!((alert.note.kill, alert.note.time), (Some(7), 1001));
         // Read again, or too late.
@@ -1294,7 +1294,7 @@ mod tests {
         );
         // Reported before it's known: what that alert was about.
         let mut game = new();
-        assert!(game.say(1010, "Scout", "N2IS-B  Ana").is_some());
+        assert!(game.say(1010, "Scout", "HED-GP  Ana").is_some());
         assert_eq!(game.engine.killed(&dead, 1100), None);
         // Ours.
         let mut game = new();
@@ -1303,7 +1303,7 @@ mod tests {
         let mine = kill(8, 1001, &[("Mia", 9)]);
         assert_eq!(new().engine.killed(&mine, 1100), None);
         // Not wanted.
-        let mut off = near(system("N2IS-B"), 0, 0);
+        let mut off = near(system("HED-GP"), 0, 0);
         off.kills = false;
         assert_eq!(intel(off).engine.killed(&dead, 1100), None);
         // Rats only.
@@ -1355,14 +1355,14 @@ mod tests {
             channel: Some("intel".into()),
             ..Default::default()
         };
-        let mut reported = rule(When::Intel(near(system("N2IS-B"), 0, 0)));
+        let mut reported = rule(When::Intel(near(system("HED-GP"), 0, 0)));
         reported.sound = Some(Sound::BuiltIn(BuiltIn::Alarm));
         let mut quiet = rule(When::Chat(chat));
         quiet.sound = None;
         let mut game = game(vec![reported, quiet]);
-        let said = message(1001, "intel", "Scout", "N2IS-B  Ana");
+        let said = message(1001, "intel", "Scout", "HED-GP  Ana");
         assert!(game.engine.said(&said, 1001).unwrap().popup);
-        let alert = game.say(1001, "Scout", "N2IS-B  Ana").unwrap();
+        let alert = game.say(1001, "Scout", "HED-GP  Ana").unwrap();
         assert!(!alert.popup, "it was shown");
         assert!(alert.sound.is_some(), "but not heard");
         assert!(alert.repeats);

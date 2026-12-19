@@ -96,7 +96,7 @@ mod tests {
 
     #[test]
     fn a_body_is_shown_as_it_is() {
-        assert_eq!(plain("3 threats in N2IS-B"), "3 threats in N2IS-B");
+        assert_eq!(plain("3 threats in HED-GP"), "3 threats in HED-GP");
         assert_eq!(
             plain("<a href=\"x\">R&D</a>"),
             "&lt;a href=\"x\"&gt;R&amp;D&lt;/a&gt;"

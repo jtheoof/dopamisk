@@ -391,7 +391,7 @@ mod tests {
     #[test]
     fn the_legend_has_the_security_that_is_there() {
         let data = crate::eve_data::universe();
-        let shown = ["Jita", "N2IS-B", "Amamake"].map(|name| data.find(name).unwrap());
+        let shown = ["Jita", "HED-GP", "Amamake"].map(|name| data.find(name).unwrap());
         let painted = paint(Mode::Security, &Status::default(), &shown);
         let legend: Vec<&str> = painted.legend.iter().map(|l| l.1.as_str()).collect();
         assert_eq!(legend, ["0.9", "0.4", "0.0"]);

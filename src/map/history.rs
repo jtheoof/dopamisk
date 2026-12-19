@@ -605,7 +605,7 @@ mod tests {
 
     #[test]
     fn what_an_alert_asks_for_is_marked() {
-        let alert = || vec!["When a Loki is reported in N2IS-B".to_string()];
+        let alert = || vec!["When a Loki is reported in HED-GP".to_string()];
         let mut history = all_intel();
         let tell = |history: &mut Told| {
             history.report(100, HERE, &sense(&[pilot(1)]), 100);

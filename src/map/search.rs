@@ -84,12 +84,12 @@ mod tests {
     fn finds_what_is_meant_first() {
         assert_eq!(names("jita")[0], "Jita");
         assert_eq!(names("the forge")[0], "The Forge region");
-        assert_eq!(names("dekl"), ["Deklein region"]);
-        assert_eq!(names("n2isb")[0], "N2IS-B");
+        assert_eq!(names("catc"), ["Catch region"]);
+        assert_eq!(names("hedgp")[0], "HED-GP");
         assert_eq!(names("1dq1a")[0], "1DQ1-A");
         // 0 and O mixed up.
         assert_eq!(names("O-3VW8")[0], "0-3VW8");
-        assert!(names("eklei").contains(&"Deklein region".to_string()));
+        assert!(names("atch").contains(&"Catch region".to_string()));
         assert!(names("").is_empty() && names(" - ").is_empty());
         assert!(names("J105934").is_empty(), "a wormhole isn't on the map");
         assert!(names("a").len() == 8);
@@ -100,7 +100,7 @@ mod tests {
         let data = crate::eve_data::universe();
         let name = |text| system(data, text).map(|i| data.systems[i].name.as_str());
         assert_eq!(name("jita"), Some("Jita"));
-        assert_eq!(name(" n2is "), Some("N2IS-B"));
+        assert_eq!(name(" hed "), Some("HED-GP"));
         assert_eq!(name("1dq1a"), Some("1DQ1-A"));
         assert_eq!(name("ji"), None, "could be several");
         assert_eq!(name("Thera"), None, "not on the map");

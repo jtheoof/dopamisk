@@ -1216,10 +1216,10 @@ mod tests {
              "scale": 2.0, "activeWorkspace": {"id": 5}, "specialWorkspace": {"id": 0}}
         ]);
         let clients = serde_json::json!([
-            {"title": "EVE - Moona Rockaya", "at": [4960, 0], "size": [2560, 1440],
+            {"title": "EVE - Mira Testpilot", "at": [4960, 0], "size": [2560, 1440],
              "workspace": {"id": 1}, "monitor": 0, "mapped": true, "hidden": false,
              "focusHistoryID": 3},
-            {"title": "EVE - Atul Sherpa", "at": [4960, 0], "size": [2560, 1440],
+            {"title": "EVE - Mia Testpilot", "at": [4960, 0], "size": [2560, 1440],
              "workspace": {"id": 2}, "monitor": 0, "mapped": true, "hidden": false,
              "focusHistoryID": 0},
             {"title": "Firefox", "at": [0, 0], "size": [100, 100],
@@ -1230,8 +1230,8 @@ mod tests {
         assert_eq!(wins.len(), 2);
         assert!(wins[0].visible && !wins[1].visible);
         assert_eq!(wins[0].monitor, "DP-1");
-        // Atul was focused last but is on a hidden workspace.
-        assert_eq!(window_at(&wins, None).unwrap().character, "Moona Rockaya");
+        // Mia was focused last but is on a hidden workspace.
+        assert_eq!(window_at(&wins, None).unwrap().character, "Mira Testpilot");
         assert!(window_at(&wins, Some((10, 10))).is_none());
     }
 }

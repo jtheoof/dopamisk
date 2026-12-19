@@ -552,13 +552,13 @@ mod tests {
     #[test]
     fn a_new_report_replaces_the_last() {
         let mut chat = Chat::default();
-        chat.say(0, "Scout", "N2IS-B  Ana  Sabre bubbles");
-        assert_eq!(chat.at("N2IS-B"), "Ana, 1 Sabre, Bubbles");
-        chat.say(60, "Scout", "N2IS-B  Bob  +2 nv");
-        assert_eq!(chat.at("N2IS-B"), "Bubbles, Bob, NoVisual, +2");
+        chat.say(0, "Scout", "HED-GP  Ana  Sabre bubbles");
+        assert_eq!(chat.at("HED-GP"), "Ana, 1 Sabre, Bubbles");
+        chat.say(60, "Scout", "HED-GP  Bob  +2 nv");
+        assert_eq!(chat.at("HED-GP"), "Bubbles, Bob, NoVisual, +2");
         // 4 in all, with Bob.
-        chat.say(120, "Scout", "N2IS-B  Bob  4 neuts");
-        assert_eq!(chat.at("N2IS-B"), "Bubbles, Bob, +3");
+        chat.say(120, "Scout", "HED-GP  Bob  4 neuts");
+        assert_eq!(chat.at("HED-GP"), "Bubbles, Bob, +3");
         let known = chat.state.known().values().next().unwrap();
         assert_eq!(danger(known), 4);
     }
@@ -566,57 +566,57 @@ mod tests {
     #[test]
     fn pilots_move_with_their_ships() {
         let mut chat = Chat::default();
-        chat.say(0, "Scout", "N2IS-B  Ana  Sabre");
-        chat.say(60, "Scout", "3T7-M8  Ana");
-        assert_eq!(chat.at("N2IS-B"), "");
-        assert_eq!(chat.at("3T7-M8"), "Ana, 1 Sabre");
+        chat.say(0, "Scout", "HED-GP  Ana  Sabre");
+        chat.say(60, "Scout", "SV5-8N  Ana");
+        assert_eq!(chat.at("HED-GP"), "");
+        assert_eq!(chat.at("SV5-8N"), "Ana, 1 Sabre");
         // With somebody left behind, the ship could be theirs.
-        chat.say(120, "Scout", "3T7-M8  Ana  Bob  Sabre");
-        chat.say(180, "Scout", "N2IS-B  Ana");
-        assert_eq!(chat.at("3T7-M8"), "Bob, 1 Sabre");
-        assert_eq!(chat.at("N2IS-B"), "Ana");
+        chat.say(120, "Scout", "SV5-8N  Ana  Bob  Sabre");
+        chat.say(180, "Scout", "HED-GP  Ana");
+        assert_eq!(chat.at("SV5-8N"), "Bob, 1 Sabre");
+        assert_eq!(chat.at("HED-GP"), "Ana");
         // No system named: the one they were in.
-        chat.say(200, "Scout", "Ana jumped 3T7-M8");
-        assert_eq!(chat.at("N2IS-B"), "");
-        assert_eq!(chat.at("3T7-M8"), "Ana");
+        chat.say(200, "Scout", "Ana jumped SV5-8N");
+        assert_eq!(chat.at("HED-GP"), "");
+        assert_eq!(chat.at("SV5-8N"), "Ana");
     }
 
     #[test]
     fn clear_and_killed() {
         let mut chat = Chat::default();
-        chat.say(0, "Scout", "N2IS-B  Ana  Sabre gate camp wh");
-        chat.say(60, "Scout", "N2IS-B clr");
+        chat.say(0, "Scout", "HED-GP  Ana  Sabre gate camp wh");
+        chat.say(60, "Scout", "HED-GP clr");
         assert_eq!(
-            chat.at("N2IS-B"),
+            chat.at("HED-GP"),
             "Ana (cleared), 1 Sabre (cleared), GateCamp (cleared), Wormhole"
         );
         assert_eq!(danger(chat.state.known().values().next().unwrap()), 0);
-        chat.say(120, "Scout", "N2IS-B  Ana  Bob");
+        chat.say(120, "Scout", "HED-GP  Ana  Bob");
         chat.say(130, "Scout", "Kill: Ana (Sabre)");
-        assert_eq!(chat.at("N2IS-B"), "GateCamp (cleared), Wormhole, Bob");
+        assert_eq!(chat.at("HED-GP"), "GateCamp (cleared), Wormhole, Bob");
     }
 
     #[test]
     fn answers_follow_questions() {
         let mut chat = Chat::default();
-        chat.say(0, "Asker", "N2IS-B  status?");
-        assert_eq!(chat.at("N2IS-B"), "", "a question isn't intel");
+        chat.say(0, "Asker", "HED-GP  status?");
+        assert_eq!(chat.at("HED-GP"), "", "a question isn't intel");
         chat.say(10, "Scout", "clr");
-        chat.say(20, "Scout", "3T7-M8  Ana");
+        chat.say(20, "Scout", "SV5-8N  Ana");
         chat.say(30, "Asker", "Ana  shiptype?");
         let (sense, system) = chat.say(40, "Scout", "sabre");
         assert!(sense.found.iter().any(Found::is_ship));
-        assert_eq!(system, universe().find("3T7-M8"));
-        assert_eq!(chat.at("3T7-M8"), "Ana, 1 Sabre");
+        assert_eq!(system, universe().find("SV5-8N"));
+        assert_eq!(chat.at("SV5-8N"), "Ana, 1 Sabre");
         // Too late to be an answer.
-        chat.say(50, "Asker", "N2IS-B  shiptype?");
+        chat.say(50, "Asker", "HED-GP  shiptype?");
         assert_eq!(chat.say(90, "Scout", "loki").1, None);
         // But not if it says whose question it is.
         assert_eq!(
             chat.say(100, "Scout", "Asker  loki").1,
-            universe().find("N2IS-B")
+            universe().find("HED-GP")
         );
-        assert_eq!(chat.at("N2IS-B"), "1 Loki");
+        assert_eq!(chat.at("HED-GP"), "1 Loki");
     }
 
     #[test]
@@ -634,7 +634,7 @@ mod tests {
         let kill = Kill {
             id: 7,
             time: 100,
-            system: at("N2IS-B"),
+            system: at("HED-GP"),
             lost: loki,
             victim: Some(pilot(2, "Cyd")),
             attackers: vec![pilot(0, "Ana"), pilot(1, "Bob")],
@@ -643,36 +643,36 @@ mod tests {
         let lost = format!("Kill {{ id: 7, lost: {loki}, victim: Some(\"Cyd\") }}");
 
         let mut chat = Chat::default();
-        chat.say(50, "Scout", "3T7-M8  Ana  Cyd");
+        chat.say(50, "Scout", "SV5-8N  Ana  Cyd");
         chat.state.kill(&kill);
-        assert_eq!(chat.at("3T7-M8"), "");
-        assert_eq!(chat.at("N2IS-B"), format!("Ana, Bob, 2 Sabre, {lost}"));
+        assert_eq!(chat.at("SV5-8N"), "");
+        assert_eq!(chat.at("HED-GP"), format!("Ana, Bob, 2 Sabre, {lost}"));
         // Nothing new the second time.
         chat.state.kill(&kill);
-        assert_eq!(chat.at("N2IS-B"), format!("Ana, Bob, 2 Sabre, {lost}"));
+        assert_eq!(chat.at("HED-GP"), format!("Ana, Bob, 2 Sabre, {lost}"));
 
         // It's heard of late: who was seen since is where they were seen.
         let mut chat = Chat::default();
-        chat.say(120, "Scout", "3T7-M8  Ana  Cyd");
+        chat.say(120, "Scout", "SV5-8N  Ana  Cyd");
         chat.state.kill(&kill);
-        assert_eq!(chat.at("3T7-M8"), "Ana, Cyd");
-        assert_eq!(chat.at("N2IS-B"), format!("Bob, 2 Sabre, {lost}"));
+        assert_eq!(chat.at("SV5-8N"), "Ana, Cyd");
+        assert_eq!(chat.at("HED-GP"), format!("Bob, 2 Sabre, {lost}"));
 
         // And gone if it's clear since.
         let mut chat = Chat::default();
-        chat.say(50, "Scout", "N2IS-B  Ana");
-        chat.say(120, "Scout", "N2IS-B  clr");
+        chat.say(50, "Scout", "HED-GP  Ana");
+        chat.say(120, "Scout", "HED-GP  clr");
         chat.state.kill(&kill);
-        assert_eq!(chat.at("N2IS-B"), format!("Ana (cleared), {lost}"));
+        assert_eq!(chat.at("HED-GP"), format!("Ana (cleared), {lost}"));
     }
 
     #[test]
     fn forgets() {
         let mut chat = Chat::default();
-        chat.say(0, "Scout", "N2IS-B  wh");
-        chat.say(60, "Scout", "N2IS-B  Ana");
+        chat.say(0, "Scout", "HED-GP  wh");
+        chat.say(60, "Scout", "HED-GP  Ana");
         chat.state.forget(30);
-        assert_eq!(chat.at("N2IS-B"), "Ana");
+        assert_eq!(chat.at("HED-GP"), "Ana");
         chat.state.forget(90);
         assert!(chat.state.known().is_empty());
     }

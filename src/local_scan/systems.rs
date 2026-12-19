@@ -6,8 +6,8 @@
 //! time the character enters a system, even if nobody talks:
 //!
 //! ```text
-//!           Listener:        Moona Rockaya
-//! [ 2026.11.28 01:12:08 ] EVE System > Channel changed to Local : N2IS-B
+//!           Listener:        Mira Testpilot
+//! [ 2026.11.28 01:12:08 ] EVE System > Channel changed to Local : HED-GP
 //! ```
 //!
 //! The newest file of each character is tailed; its last system change
@@ -218,7 +218,7 @@ mod tests {
         text.encode_utf16().flat_map(u16::to_le_bytes).collect()
     }
 
-    const HEADER: &str = "\u{feff}\r\n\r\n        ---------------------------------------------------------------\r\n\r\n          Channel ID:      local\r\n          Channel Name:    Local\r\n          Listener:        Moona Rockaya\r\n          Session started: 2026.11.28 01:12:07\r\n        ---------------------------------------------------------------\r\n\r\n";
+    const HEADER: &str = "\u{feff}\r\n\r\n        ---------------------------------------------------------------\r\n\r\n          Channel ID:      local\r\n          Channel Name:    Local\r\n          Listener:        Mira Testpilot\r\n          Session started: 2026.11.28 01:12:07\r\n        ---------------------------------------------------------------\r\n\r\n";
 
     fn change(system: &str) -> String {
         format!(
@@ -229,10 +229,10 @@ mod tests {
     #[test]
     fn parses_lines() {
         assert_eq!(
-            parse_line("          Listener:        Moona Rockaya"),
-            Line::Listener("Moona Rockaya")
+            parse_line("          Listener:        Mira Testpilot"),
+            Line::Listener("Mira Testpilot")
         );
-        assert_eq!(parse_line(&change("N2IS-B")), Line::System("N2IS-B"));
+        assert_eq!(parse_line(&change("HED-GP")), Line::System("HED-GP"));
         // A pilot can't fake a system change: the author must be EVE System.
         assert_eq!(
             parse_line(
@@ -257,21 +257,21 @@ mod tests {
     fn tracks_systems_and_appends() {
         let dir = scratch("local-tail");
         let path = dir.join("Local_20261128_011207_42.txt");
-        std::fs::write(&path, utf16(&(HEADER.to_string() + &change("N2IS-B")))).unwrap();
+        std::fs::write(&path, utf16(&(HEADER.to_string() + &change("HED-GP")))).unwrap();
 
         let mut tracker = SystemTracker::new(dir.clone());
         let first = tracker.poll();
         assert_eq!(
             first,
             vec![Change {
-                character: "Moona Rockaya".into(),
-                system: "N2IS-B".into()
+                character: "Mira Testpilot".into(),
+                system: "HED-GP".into()
             }]
         );
         assert!(tracker.poll().is_empty());
 
         // Half a line, then the rest: the change lands once it is complete.
-        let line = utf16(&change("3T7-M8"));
+        let line = utf16(&change("SV5-8N"));
         let (a, b) = line.split_at(line.len() / 2 + 1);
         let mut f = std::fs::OpenOptions::new()
             .append(true)
@@ -280,8 +280,8 @@ mod tests {
         f.write_all(a).unwrap();
         assert!(tracker.poll().is_empty());
         f.write_all(b).unwrap();
-        assert_eq!(tracker.poll()[0].system, "3T7-M8");
-        assert_eq!(tracker.system_of("Moona Rockaya"), Some("3T7-M8"));
+        assert_eq!(tracker.poll()[0].system, "SV5-8N");
+        assert_eq!(tracker.system_of("Mira Testpilot"), Some("SV5-8N"));
     }
 
     #[test]
@@ -291,12 +291,12 @@ mod tests {
         std::fs::write(&old, utf16(&(HEADER.to_string() + &change("Jita")))).unwrap();
         let mut tracker = SystemTracker::new(dir.clone());
         tracker.poll();
-        assert_eq!(tracker.system_of("Moona Rockaya"), Some("Jita"));
+        assert_eq!(tracker.system_of("Mira Testpilot"), Some("Jita"));
 
         let new = dir.join("Local_20261128_011207_42.txt");
-        std::fs::write(&new, utf16(&(HEADER.to_string() + &change("WUZ-WM")))).unwrap();
+        std::fs::write(&new, utf16(&(HEADER.to_string() + &change("WD-VTV")))).unwrap();
         tracker.poll();
-        assert_eq!(tracker.system_of("Moona Rockaya"), Some("WUZ-WM"));
+        assert_eq!(tracker.system_of("Mira Testpilot"), Some("WD-VTV"));
     }
 
     #[test]
@@ -312,16 +312,16 @@ mod tests {
     #[test]
     fn lists_only_sessions_since_a_time() {
         let dir = scratch("local-since");
-        let header = |name: &str| HEADER.replace("Moona Rockaya", name);
+        let header = |name: &str| HEADER.replace("Mira Testpilot", name);
         let old = dir.join("Local_20261127_200000_1.txt");
         std::fs::write(&old, utf16(&(header("Old Alt") + &change("Jita")))).unwrap();
         let new = dir.join("Local_20261128_113000_2.txt");
-        std::fs::write(&new, utf16(&(header("Main") + &change("N2IS-B")))).unwrap();
+        std::fs::write(&new, utf16(&(header("Main") + &change("HED-GP")))).unwrap();
         let mut tracker = SystemTracker::new(dir);
         tracker.poll();
         assert_eq!(
             tracker.sessions_since("20261128_110000"),
-            vec![("Main".to_string(), "N2IS-B".to_string())]
+            vec![("Main".to_string(), "HED-GP".to_string())]
         );
         assert_eq!(tracker.sessions_since("20261127_000000").len(), 2);
     }
