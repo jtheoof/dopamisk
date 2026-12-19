@@ -83,6 +83,11 @@ impl Intel {
             _ => Age::Old,
         }
     }
+
+    /// Somebody may still be there.
+    pub fn is_fresh(&self, now: i64) -> bool {
+        !self.clear && self.age(now) != Age::Old
+    }
 }
 
 /// The pilots and the ships are the same ones, told twice.

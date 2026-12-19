@@ -53,6 +53,9 @@ const STUB: f32 = 70.0;
 /// A ring goes this far around a system, and is at least this big.
 const RING: f32 = 4.0;
 const SMALLEST_RING: f32 = 6.0;
+/// Nothing of the map is so near to a glow: busy systems are yellow and
+/// orange as well, and intel is told from them by its shape.
+const INTEL_GAP: f32 = 2.0;
 /// The ships around a system: how far their middles are past its glow.
 /// Eight of them have room on a ring this big.
 const SHIPS_AT: f32 = 8.0;
@@ -225,6 +228,11 @@ struct Label {
 }
 
 const PIECE_GAP: f32 = 5.0;
+
+/// How far the glow of a system's intel goes, with its ring.
+fn glow_radius(r: f32) -> f32 {
+    r.max(SMALLEST_RING / 2.0) + RING + 2.0
+}
 
 /// What's taken on screen, in squares so that only what's near is
 /// compared.
@@ -667,10 +675,18 @@ impl Scene {
             }
         });
         window.paint_layer(|window| {
-            for &n in &seen {
-                if let Some(intel) = self.intel.get(&chart.nodes[n].system) {
-                    self.paint_intel(intel, places[n], r, window);
-                }
+            // Systems are close together from afar: the rings go over all of
+            // them, the last reported on top.
+            let intel = |&n: &usize| Some((self.intel.get(&chart.nodes[n].system)?, places[n]));
+            let mut intel: Vec<(&Intel, XY)> = seen.iter().filter_map(intel).collect();
+            intel.sort_by_key(|(intel, _)| (!intel.clear, intel.time));
+            for (_, at) in &intel {
+                let gap = glow_radius(r) + INTEL_GAP;
+                disc(*at, gap, background, window);
+            }
+            for (intel, at) in &intel {
+                let ink = self.intel_color(intel).opacity(0.35);
+                disc(*at, glow_radius(r), ink, window);
             }
             for &n in &seen {
                 let (at, ink) = (places[n], self.system_color(chart.nodes[n].system));
@@ -683,6 +699,10 @@ impl Scene {
             }
             for &(_, end, system) in &stubs {
                 disc(end, r * 0.7, self.system_color(system), window);
+            }
+            for (intel, at) in &intel {
+                let width = if intel.is_fresh(self.now) { 2.0 } else { 1.0 };
+                ring(*at, glow_radius(r), width, self.intel_color(intel), window);
             }
             self.paint_rings(&places, &stubs, r, window);
         });
@@ -711,14 +731,6 @@ impl Scene {
                 rings,
             },
         )
-    }
-
-    /// A glow the colour of its age, so it's seen from afar.
-    fn paint_intel(&self, intel: &Intel, at: XY, r: f32, window: &mut Window) {
-        let ink = self.intel_color(intel);
-        let around = r.max(SMALLEST_RING / 2.0) + RING + 2.0;
-        disc(at, around, ink.opacity(0.35), window);
-        ring(at, around, 1.0, ink, window);
     }
 
     /// How much further the ships around a system go than its glow.
@@ -907,17 +919,29 @@ impl Scene {
         }
         labels.retain_mut(|(at, label)| label.place(*at, r, &mut taken));
         let mut labels: Vec<Label> = labels.into_iter().map(|(_, label)| label).collect();
-        // From afar, the regions instead of the systems.
+        // From afar, the regions instead of the systems: off the intel if
+        // there's room near, as its ring would be cut.
+        let mut rings = Taken::default();
+        for &n in seen.iter().filter(|_| gap < NAMES) {
+            if self.intel.contains_key(&self.chart.nodes[n].system) {
+                let ((x, y), r) = (places[n], glow_radius(r) + INTEL_GAP);
+                rings.add(((x - r, y - r), (x + r, y + r)));
+            }
+        }
         for &(region, (x, y)) in regions.iter().filter(|_| gap < NAMES) {
             let name = self.data.region(region).map_or("", |r| r.name.as_str());
             let name = shaped.shape(name.to_string().into(), text::BODY, t.text_strong, window);
             let mut label = Label::new((x, y), vec![vec![name]], false);
             label.region = Some(region);
             let (w, h) = label.size;
-            let free = [0.0, -h, h].into_iter().any(|aside| {
-                label.at = (x - w / 2.0, y - h / 2.0 + aside);
-                taken.is_free(label.area())
-            });
+            let mut free = |asides: &[f32], off_rings: bool| {
+                asides.iter().any(|aside| {
+                    label.at = (x - w / 2.0, y - h / 2.0 + aside);
+                    let area = label.area();
+                    taken.is_free(area) && (!off_rings || rings.is_free(area))
+                })
+            };
+            let free = free(&[0.0, -h, h, -2.0 * h, 2.0 * h], true) || free(&[0.0, -h, h], false);
             if free {
                 taken.add(label.area());
                 labels.push(label);
