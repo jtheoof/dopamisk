@@ -431,44 +431,42 @@ fn resize_edges(tiling: Tiling) -> Vec<gpui::AnyElement> {
     .collect()
 }
 
-/// An icon of the sidebar or the dock, with what's new in its window: how
-/// much the player asked for, or a dot for other news. Both are over its
-/// corner, and move nothing as they come and go.
-pub fn with_news(icon: Icon, news: News, t: &Tokens) -> Div {
-    let icon = div()
-        .relative()
-        .flex_none()
-        .child(icon.size(size::NAV_ICON));
-    if let Some(count) = news_count(news, t) {
-        return icon.child(count.top(-size::S4).right(-size::S8));
-    }
-    let dot = || {
+/// Puts what's new in a window over the corner of its icon or button: how
+/// much the player asked for, or a dot for other news. Neither moves
+/// anything as it comes and goes.
+pub fn over_corner(under: impl IntoElement, news: News, t: &Tokens) -> Div {
+    let said = match news.asked {
+        0 => None,
+        n @ 1..=99 => Some(n.to_string()),
+        _ => Some("99+".to_string()),
+    };
+    let dot = said.is_none() && news.others > 0;
+    let count = said.map(|said| {
+        div()
+            .absolute()
+            .top(-size::S4)
+            .right(-size::S8)
+            .px(size::S4)
+            .h(size::CHECKBOX)
+            .flex()
+            .items_center()
+            .whitespace_nowrap()
+            .bg(color(t.primary))
+            .text_size(text::DETAIL)
+            // Dark on the accent, in every theme.
+            .text_color(color(t.map_background))
+            .child(said)
+    });
+    let dot = dot.then(|| {
         let dot = div().absolute().top_0().right_0().size(size::NEWS_DOT);
         dot.rounded_full().bg(color(t.primary))
-    };
-    icon.when(news.others > 0, |d| d.child(dot()))
-}
-
-/// How much of what the player asked for is new, to put on a corner.
-pub fn news_count(news: News, t: &Tokens) -> Option<Div> {
-    let said = match news.asked {
-        0 => return None,
-        n @ 1..=99 => n.to_string(),
-        _ => "99+".to_string(),
-    };
-    let count = div()
-        .absolute()
-        .px(size::S4)
-        .h(size::CHECKBOX)
-        .flex()
-        .items_center()
-        .whitespace_nowrap()
-        .bg(color(t.primary))
-        .text_size(text::DETAIL)
-        // Dark on the accent, in every theme.
-        .text_color(color(t.map_background))
-        .child(said);
-    Some(count)
+    });
+    div()
+        .relative()
+        .flex_none()
+        .child(under)
+        .children(count)
+        .children(dot)
 }
 
 /// What a tooltip and a screen reader say of it: "Feed, 3 from your
@@ -552,7 +550,7 @@ fn nav_item(
         .when(ring, |b| {
             b.child(frame::focus_ring(Cut::None, color(t.border_primary)))
         })
-        .child(with_news(icon, news, &t))
+        .child(over_corner(icon.size(size::NAV_ICON), news, &t))
         .child(title)
         // On press, not release: the screen shows sooner, and there's
         // nothing to take back. The click, on release, is for a screen

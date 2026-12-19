@@ -9,7 +9,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{
     deferred, div, prelude::*, px, relative, svg, AnyElement, Context, CursorStyle, Div, Entity,
@@ -21,14 +21,12 @@ use gpui::{
 use gpui_component::scroll::ScrollableElement as _;
 
 use super::canvas::{self, Hit, OnTop, Scene, Shaped, REACH};
-use super::history;
 use super::popup;
 use super::ships::Ships;
 use super::symbols;
 use super::{Map, Shared, Tab, MOST_JUMPS};
 use crate::clock::ago;
-use crate::config::{FeedIntel, MapSettings};
-use crate::feed::Entry;
+use crate::config::MapSettings;
 use crate::intel::popup::{Most, Popup};
 use crate::intel::positions::now;
 use crate::map::chart::{Camera, Chart, Kind};
@@ -43,16 +41,16 @@ use crate::mining::book::{Now, Site, Source};
 use crate::mining::settings::Filter;
 use crate::mining::time::span;
 use crate::panel::app::show_screen;
+use crate::panel::chrome::{over_corner, say_news};
 use crate::panel::kit::frame;
 use crate::panel::kit::{
     column, icons, row, set_text, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, HelpIcon,
     InputEvent, InputState, Link, Note, Tabs, TextInput, Tip as _, Tone, Truncated,
 };
 use crate::panel::pilots::Viewer;
+use crate::panel::screens::feed::list::{self, FeedList, Place};
 use crate::panel::screens::intel_card;
-use crate::panel::screens::intel_rows::{
-    elsewhere, no_intel, nothing_near, options_button, Pointer,
-};
+use crate::panel::screens::intel_rows::options_button;
 use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::{Rgb, Tokens};
 use crate::panel_bridge::{self, UiRequest};
@@ -66,13 +64,10 @@ const ZOOM: f32 = 1.25;
 const WHEEL: f32 = 250.0;
 const KEYS: &str = "Drag or the arrow keys move the map, the wheel or + and - zoom, \
     Space or 0 shows all of it. Enter shows where your main is, F follows them, Ctrl+F searches, Esc closes the popups, then a \
-    system's details, then the history. \
+    system's details, then the Feed. \
     Click a system for its details, or a region's name to open it.";
 /// The most the search lists.
 const RESULTS: usize = 10;
-/// The pilots of the first entries of the list looked up, for the worst
-/// tag: as many as there's an allowance for at once.
-const TAGGED: usize = 30;
 /// How far from the details a system picked is moved, if it was under
 /// them: its name has room.
 const CLEAR_OF: f32 = 120.0;
@@ -263,7 +258,7 @@ pub struct MapView {
     /// have opened as well with fewer of them, or more room.
     popups: Vec<Open>,
     left_out: Vec<usize>,
-    /// While one fades, or the list waits.
+    /// While one fades.
     soon: Option<Task<()>>,
     /// Whose popup the pointer is on, as it was then: its rows stay in
     /// their places, whatever comes in meanwhile.
@@ -281,26 +276,18 @@ pub struct MapView {
     row: Option<usize>,
     rows: ScrollHandle,
     card: Option<Card>,
-    /// Which intel is listed.
-    which: Choices<Choice<FeedIntel>>,
-    /// The keyboard goes there with the next frame.
+    /// What happened lately, while it's listed.
+    list: Option<(Entity<FeedList>, gpui::Subscription)>,
+    /// The keyboard goes to the choice of what's listed with the next
+    /// frame.
     to_choice: bool,
-    /// The list as it's shown, whether its rows wait for the pointer, the
-    /// row the keyboard is on, and how far it's scrolled.
-    listed: Rc<Vec<Rc<Entry>>>,
-    resting: Pointer,
-    listed_row: Option<usize>,
-    listed_rows: ScrollHandle,
     /// The sites to mine in the details, and the system they're of.
     sites_scroll: ScrollHandle,
     sites_focus: FocusHandle,
     sites_of: Option<usize>,
-    /// The entry pressed last.
-    pressed: Option<u64>,
     /// Where the list was drawn, from the map's corner.
     list_at: Rc<Cell<Option<Area>>>,
-    /// What the keyboard is on inside the list, and inside the details.
-    list_focus: FocusHandle,
+    /// What the keyboard is on inside the details.
     card_focus: FocusHandle,
     /// Where the legend was drawn, from the map's corner.
     legend_at: Rc<Cell<Option<Area>>>,
@@ -331,9 +318,6 @@ impl MapView {
         });
         let (jumps, pick_jumps) = Choices::new(window, cx, |view: &mut Self, jumps, _, cx| {
             (view.state).update(cx, |map, cx| map.set_nearby_jumps(jumps, cx))
-        });
-        let (which, pick_which) = Choices::new(window, cx, |view: &mut Self, which, _, cx| {
-            view.choose_intel(which, cx)
         });
         let (from, type_from) = SystemField::new(window, cx, |v| &mut v.from, Map::set_from);
         let (around, type_around) =
@@ -395,18 +379,12 @@ impl MapView {
             row: None,
             rows: ScrollHandle::new(),
             card: None,
-            which,
+            list: None,
             to_choice: false,
-            listed: Rc::default(),
-            resting: Pointer::default(),
-            listed_row: None,
-            listed_rows: ScrollHandle::new(),
             sites_scroll: ScrollHandle::new(),
             sites_focus: cx.focus_handle().tab_stop(true),
             sites_of: None,
-            pressed: None,
             list_at: Rc::default(),
-            list_focus: cx.focus_handle(),
             card_focus: cx.focus_handle(),
             legend_at: Rc::default(),
             buttons_at: Rc::default(),
@@ -417,7 +395,6 @@ impl MapView {
                 pick_filter,
                 pick_level,
                 pick_jumps,
-                pick_which,
                 type_from,
                 type_around,
                 typed,
@@ -441,7 +418,6 @@ impl MapView {
         let (data, mode, ship) = (map.data, map.mode, map.ship);
         let (level, jumps) = (map.settings.jump_calibration, map.settings.nearby_jumps);
         let (from, around) = (map.from, map.around);
-        let (listed, which) = (map.shared.config(cx).feed.intel, map.intel_choices(cx));
         let filter = map.settings.sites;
         let name = |system: Option<usize>| system.map_or("", |s| data.systems[s].name.as_str());
         let modes = choices(Mode::ALL, |m| m.name().into());
@@ -457,10 +433,44 @@ impl MapView {
             n => format!("{n} jumps").into(),
         });
         self.jumps.set(counts, Some(&jumps), window, cx);
-        let which = which.map(|(which, label)| Choice::new(which, label));
-        self.which.set(which.into(), Some(&listed), window, cx);
         self.from.show(from, name(from), window, cx);
         self.around.show(around, name(around), window, cx);
+        self.sync_list(window, cx);
+    }
+
+    /// The list is made when it's shown: what's in it then has been seen.
+    fn sync_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let map = self.state.read(cx);
+        let (listing, picked, shared) = (map.listing, map.picked, map.shared.clone());
+        if !listing {
+            self.list = None;
+            return;
+        }
+        let (list, _) = self.list.get_or_insert_with(|| {
+            let list = cx.new(|cx| FeedList::new(&shared, Place::Map, window, cx));
+            let sub = cx.subscribe_in(&list, window, Self::listed);
+            (list, sub)
+        });
+        list.update(cx, |list, cx| list.set_picked(picked, cx));
+    }
+
+    /// What the list asks for.
+    fn listed(
+        &mut self,
+        _: &Entity<FeedList>,
+        ev: &list::Event,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match ev {
+            list::Event::Pick(system) => {
+                let system = *system;
+                (self.state).update(cx, |map, cx| map.look_at(system, cx));
+            }
+            list::Event::Close => self.show_list(false, window, cx),
+            // The map's has no button for it.
+            list::Event::Window => {}
+        }
     }
 
     /// What's in the search field.
@@ -556,7 +566,7 @@ impl MapView {
         } else if picked {
             self.unpick(window, cx);
         } else if listing {
-            self.list(false, window, cx);
+            self.show_list(false, window, cx);
         }
     }
 
@@ -621,36 +631,13 @@ impl MapView {
         self.state.update(cx, |map, cx| map.pick(None, cx));
     }
 
-    /// List what was reported lately, or put the list away.
-    fn list(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !on && self.list_focus.contains_focused(window, cx) {
+    /// List what happened lately, or put the list away.
+    fn show_list(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let list = self.list.as_ref().filter(|_| !on);
+        if list.is_some_and(|(list, _)| list.read(cx).has_focus(window, cx)) {
             window.focus(&self.focus, cx);
         }
-        (self.resting, self.listed_row) = Default::default();
-        // What's new is at the top.
-        self.listed_rows.set_offset(Point::default());
         self.state.update(cx, |map, cx| map.list(on, cx));
-    }
-
-    /// Choose which intel is listed and opens popups.
-    fn choose_intel(&mut self, which: FeedIntel, cx: &mut Context<Self>) {
-        // Listed at once, whatever is pointed at.
-        (self.resting, self.listed, self.listed_row) = Default::default();
-        self.listed_rows.set_offset(Point::default());
-        self.state.update(cx, |map, cx| map.set_intel(which, cx));
-    }
-
-    /// An entry of the list was pressed: show its system. The list gets
-    /// shorter for the details, but keeps the entry in sight.
-    fn press_entry(&mut self, i: usize, cx: &mut Context<Self>) {
-        let Some(entry) = self.listed.get(i) else {
-            return;
-        };
-        let Some(system) = entry.system else { return };
-        self.pressed = Some(entry.id);
-        self.listed_rows.scroll_to_item(i);
-        self.state.update(cx, |map, cx| map.look_at(system, cx));
-        cx.notify();
     }
 
     /// Close these popups, and don't open others in their place.
@@ -993,8 +980,7 @@ impl MapView {
             .text_size(text::DETAIL)
             .text_color(color(t.text_secondary))
             .child("Intel");
-        let map = self.state.read(cx);
-        let chosen = map.intel_chosen(cx);
+        let chosen = list::chosen(self.state.read(cx).shared.config(cx));
         let view = cx.weak_entity();
         let follows = div()
             .flex()
@@ -1005,15 +991,16 @@ impl MapView {
                 true => t.text_secondary,
                 false => t.text_disabled_label,
             }))
-            .child(format!("{chosen}, as in"))
-            .child(Link::to("to-history", "Intel History", move |cx| {
+            .child(format!("{chosen}, as in the"))
+            .child(Link::to("to-feed", "Feed", move |cx| {
                 let _ = view.update(cx, |view, cx| {
                     view.to_choice = true;
                     view.state.update(cx, |map, cx| map.list(true, cx));
                     cx.notify();
                 });
             }));
-        let none = map.no_alerts(cx).filter(|_| settings.popups);
+        let shared = &self.state.read(cx).shared;
+        let none = list::no_alerts(shared, cx).filter(|_| settings.popups);
         let none = none.map(|(why, can_help)| {
             let why = format!("{why}, so none opens by itself.");
             row()
@@ -1654,229 +1641,34 @@ impl MapView {
             .when(ring, |d| d.child(frame::edge_ring(color(t.border_primary))))
     }
 
-    /// Show the list as it is now, unless its rows wait for the pointer;
-    /// once what's new at its top is shown, it's seen.
-    fn settle_list(&mut self, cx: &mut Context<Self>) {
-        let map = self.state.read(cx);
-        if !map.listing {
-            return;
-        }
-        let entries = map.shared.happened.read(cx).entries();
-        if !Rc::ptr_eq(entries, &self.listed) {
-            let now = Instant::now();
-            if !self.listed.is_empty() && self.resting.holds(now) {
-                self.resting.waiting.get_or_insert(now);
-                return;
-            }
-            // What's pointed at stays there, and what's read when it's
-            // scrolled down.
-            let (top, offset) = (self.listed_rows.bounds().top(), self.listed_rows.offset());
-            let pointed = self.resting.at.map(|y| y - top - offset.y);
-            let read = (offset.y < Pixels::ZERO).then_some(-offset.y);
-            if let Some(y) = pointed.or(read) {
-                let by = history::moved(&self.listed, entries, y.into(), map.data);
-                let offset = gpui::point(offset.x, offset.y - px(by));
-                self.listed_rows.set_offset(offset);
-            }
-            self.listed = entries.clone();
-        }
-        self.resting.waiting = None;
-        let at_top = f32::from(self.listed_rows.offset().y) > -1.0;
-        if at_top {
-            let ids: Vec<u64> = entries.iter().map(|e| e.id).collect();
-            (map.shared.happened.clone()).update(cx, |happened, cx| happened.see(ids, cx));
-        }
-    }
-
-    /// The button that lists what was reported lately, and how much is
-    /// new in it.
+    /// The button that lists what happened lately, with what's new in it.
     fn list_button(&self, t: &Tokens, cx: &mut Context<Self>) -> Div {
         let map = self.state.read(cx);
         let (listing, news) = (map.listing, map.shared.happened.read(cx).news());
-        let label = if listing {
-            "Hide Intel History"
-        } else {
-            "Show Intel History"
-        };
-        let news = news.asked + news.others;
-        let said = match news {
-            0 => label.to_string(),
-            n => format!("{label}, {n} new"),
-        };
-        let button = Button::icon_only("history", icons::history(), label)
+        let label = if listing { "Hide Feed" } else { "Show Feed" };
+        let said = say_news(label, news);
+        let button = Button::icon_only("feed", icons::history(), label)
             .accessibility_label(said.clone())
             .tip(said)
             .selected(listing)
-            .on_click(cx.listener(move |view, _, window, cx| view.list(!listing, window, cx)));
-        let count = (news > 0).then(|| {
-            div()
-                .absolute()
-                .top(-size::S4)
-                .right(-size::S4)
-                .px(size::S4)
-                .h(size::CHECKBOX)
-                .flex()
-                .items_center()
-                .bg(color(t.primary))
-                .text_size(text::DETAIL)
-                .text_color(color(t.map_background))
-                .child(news.to_string())
-        });
-        div().relative().flex_none().child(button).children(count)
+            .on_click(cx.listener(move |view, _, window, cx| view.show_list(!listing, window, cx)));
+        over_corner(button, news, t)
     }
 
-    /// Why the list is empty, and what to do about it.
-    fn nothing_listed(&self, cx: &mut Context<Self>) -> AnyElement {
-        let map = self.state.read(cx);
-        if let Some(why) = no_intel(&map.shared, cx) {
-            return why;
-        }
-        let left_out = map.shared.happened.read(cx).left_out();
-        let near = map.shared.happened.read(cx).range().near;
-        let off = map.no_alerts(cx);
-        let said = match (map.shared.config(cx).feed.intel, off) {
-            (_, Some((why, _))) => format!("{why}, so nothing is listed."),
-            (FeedIntel::Alerts, None) => "Nothing from your alerts yet.".into(),
-            (FeedIntel::Near, _) if left_out > 0 => nothing_near(near, &map.shared, cx).into(),
-            _ => "Nothing was reported yet. What's reported on the map is listed here.".into(),
-        };
-        let said = match (left_out, map.shared.config(cx).feed.intel) {
-            (0, _) => said,
-            (1, FeedIntel::Alerts) => format!("{said} There's other intel on 1 system."),
-            (n, FeedIntel::Alerts) => format!("{said} There's other intel on {n} systems."),
-            (n, _) => format!("{said} {}", elsewhere(n)),
-        };
-        let alerts = off.filter(|(_, can_help)| *can_help).map(|_| {
-            Button::new("alerts", "Open Alerts").on_click(|_, _, cx| show_screen("Alerts", cx))
-        });
-        let all = (left_out > 0).then(|| {
-            Button::new("all-intel", "Show All Intel")
-                .on_click(cx.listener(|view, _, _, cx| view.choose_intel(FeedIntel::All, cx)))
-        });
-        let buttons: Vec<Button> = alerts.into_iter().chain(all).collect();
-        column(size::S8)
-            .px(size::S12)
-            .pb(size::S8)
-            .child(Note::new(said, Tone::Secondary))
-            .when(!buttons.is_empty(), |d| {
-                d.child(ButtonRow::new().buttons(buttons))
-            })
-            .into_any_element()
-    }
-
-    /// What was reported lately, the newest first.
-    fn history(&mut self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
-        if !self.state.read(cx).listing {
-            return None;
-        }
-        let entries = self.listed.clone();
-        let view = cx.weak_entity();
-        // One entry is picked, not all those of the system.
-        let picked = self.state.read(cx).picked.and_then(|picked| {
-            let pressed = |e: &Rc<Entry>| Some(e.id) == self.pressed;
-            let here = |e: &Rc<Entry>| e.system == Some(picked);
-            (entries.iter().position(|e| here(e) && pressed(e)))
-                .or_else(|| entries.iter().position(here))
-        });
-        let (rows, row) = self.state.update(cx, |map, cx| {
-            map.with_look(t, true, cx, |look, cx| {
-                let jumps = map.shared.intel.read(cx).jumps.clone();
-                let mut focused = None;
-                let rows: Vec<_> = (entries.iter().enumerate())
-                    .map(|(i, entry)| {
-                        let view = view.clone();
-                        let press = move |_: &mut Window, cx: &mut gpui::App| {
-                            let _ = view.update(cx, |view, cx| view.press_entry(i, cx));
-                        };
-                        let jumps = entry.system.and_then(|s| jumps.get(&s));
-                        let picked = picked == Some(i);
-                        let (row, has_focus) =
-                            history::row(entry, jumps.copied(), picked, look, press, window, cx);
-                        focused = focused.or(has_focus.then_some(i));
-                        row.when(i > 0, |d| d.border_t_1().border_color(color(t.divider)))
-                    })
-                    .collect();
-                (rows, focused)
-            })
-        });
-        if let Some(row) = row.filter(|_| row != self.listed_row) {
-            self.listed_rows.scroll_to_item(row);
-        }
-        self.listed_row = row;
-        let nothing = entries.is_empty().then(|| self.nothing_listed(cx));
-        let map = self.state.read(cx);
-        let chosen = match map.settings.popups {
-            true => format!("Listed here, and opens popups: {}", map.intel_chosen(cx)),
-            false => format!("Listed here: {}", map.intel_chosen(cx)),
-        };
-        let rows = div()
-            .id("history-rows")
+    /// What happened lately, the newest first. It's as high as it is, as
+    /// long as there's room.
+    fn happened(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<Div> {
+        let (list, _) = self.list.as_ref()?;
+        let list = div()
             .flex()
             .flex_col()
             .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.listed_rows)
-            .on_mouse_move(cx.listener(|view, ev: &MouseMoveEvent, _, _| {
-                // Nothing to draw again for.
-                view.resting.moved = Some(Instant::now());
-                view.resting.at = Some(ev.position.y);
-            }))
-            // At its top, what's new is seen.
-            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
-            .on_hover(cx.listener(|view, over: &bool, _, cx| {
-                if !over {
-                    (view.resting.moved, view.resting.at) = (None, None);
-                    cx.notify();
-                }
-            }))
-            // It scrolls too: there's little room above the details.
-            .children(nothing)
-            .children(rows);
-        let title = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_between()
-            .pl(size::S12)
-            .pr(size::S12)
-            .text_size(text::BODY)
-            .text_color(color(t.text_strong))
-            .child("Intel History")
-            .child(
-                Button::icon_only("unlist", icons::REMOVE, "Close Intel History")
-                    .on_click(cx.listener(|view, _, window, cx| view.list(false, window, cx))),
-            );
-        let list = column(size::S8)
-            .min_h_0()
             .w(size::MAP_HISTORY)
-            .pt(size::S12)
-            .pb(size::S4)
-            .track_focus(&self.list_focus)
             .occlude()
             .bg(color(t.surface_popup))
             .border_1()
             .border_color(color(t.border_field))
-            .text_size(text::DETAIL)
-            .text_color(color(t.text))
-            .child(title)
-            .child(
-                div().flex_none().px(size::S12).child(
-                    div()
-                        .id("which")
-                        // The longest are cut off.
-                        .tip(chosen)
-                        .child(Dropdown::new(&self.which).accessibility_label("Intel Listed")),
-                ),
-            )
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .min_h_0()
-                    .child(rows)
-                    .vertical_scrollbar(&self.listed_rows),
-            )
+            .child(list.clone())
             .child(self.measured(&self.list_at, cx));
         Some(list)
     }
@@ -2014,8 +1806,8 @@ impl MapView {
         (open, could)
     }
 
-    /// Draw again soon while a popup fades or the list waits: the map's
-    /// own clock is too slow for it.
+    /// Draw again soon while a popup fades: the map's own clock is too slow
+    /// for it.
     fn draw_soon(&mut self, cx: &mut Context<Self>) {
         let map = self.state.read(cx);
         let now = now();
@@ -2023,8 +1815,7 @@ impl MapView {
             let since = map.popup_since(p.system, now, cx)?;
             Some(steps_in(now - since))
         };
-        let waits = self.resting.waiting.map(|_| 1);
-        let soon = self.popups.iter().filter_map(fade).chain(waits).min();
+        let soon = self.popups.iter().filter_map(fade).min();
         self.soon = soon.map(|secs| {
             cx.spawn(async move |view, cx| {
                 let soon = Duration::from_secs(secs.unsigned_abs());
@@ -2078,10 +1869,8 @@ impl MapView {
         let side = (f32::from(size::POPUP_PICTURE) * window.scale_factor()).round() as u32;
         let open = self.popups.iter().map(|p| (&*p.popup, p.pointed));
         let shown: Vec<(&Popup, bool)> = card.map(|c| (c, true)).into_iter().chain(open).collect();
-        let listed = self.listed.iter().filter(|_| map.listing);
-        let tagged: Vec<u64> = listed.flat_map(|e| e.pilots()).take(TAGGED).collect();
         let pilots = &map.shared.pilots;
-        let missing = (pilots.read(cx)).missing(Viewer::Map, &shown, &tagged, &map.settings, side);
+        let missing = (pilots.read(cx)).missing(Viewer::Map, &shown, &[], &map.settings, side);
         if let Some(missing) = missing {
             let pilots = pilots.clone();
             cx.defer(move |cx| pilots.update(cx, |p, cx| p.want(Viewer::Map, missing, cx)));
@@ -2172,7 +1961,7 @@ impl MapView {
     fn over(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(window, cx);
         let details = self.details.as_ref().map(|(_, details)| details.clone());
-        let list = self.history(&t, window, cx);
+        let list = self.happened(&t, cx);
         let legend = self.legend(&t, cx);
         let buttons = self.buttons(&t, cx);
         let popups = self.popups(&t, window, cx);
@@ -2232,15 +2021,17 @@ impl Render for MapView {
     /// parts.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(window, cx);
-        self.settle_list(cx);
         // What had the keyboard is gone, such as a row of old intel.
         if window.focused(cx).is_none() {
             let focus = self.focus.clone();
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
         if std::mem::take(&mut self.to_choice) {
-            let focus = self.which.focus_handle(cx);
-            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+            if let Some(list) = self.list.as_ref().map(|(list, _)| list.clone()) {
+                window.defer(cx, move |window, cx| {
+                    list.update(cx, |list, cx| list.focus_choice(window, cx));
+                });
+            }
         }
         let cursor = match (
             &self.drag,

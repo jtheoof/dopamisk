@@ -171,9 +171,7 @@ pub mod size {
     /// height, for its rows to stay where they are.
     pub const FEED_DOCK: Pixels = px(360.);
     pub const FEED_DOCK_H: Pixels = px(560.);
-    /// Its title and the choice under it; and where an entry's words
-    /// begin, after its age and icon.
-    pub const FEED_HEAD: Pixels = px(89.);
+    /// Where an entry's words begin, after its age and icon.
     pub const FEED_WORDS: Pixels = px(58.);
     /// The same over the map. With the map at its narrowest
     /// useful, 720, a popup still fits beside it.

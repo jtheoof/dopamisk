@@ -6,9 +6,6 @@
 //! What comes meanwhile is new until the pointer is over the list: it may
 //! be open where nobody looks.
 
-// Not all of it is shown everywhere yet.
-#![allow(dead_code)]
-
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -290,21 +287,12 @@ impl FeedList {
         }
     }
 
-    /// How high it is with all of it in sight.
-    pub fn height(&self, cx: &App) -> Pixels {
-        let options = match self.options_open {
-            true => size::CHECK_ROW + size::LIST_ROW + size::S8,
-            false => Pixels::ZERO,
-        };
-        let head = size::FEED_HEAD + options;
-        if self.listed.is_empty() || self.open.is_some() {
-            // The words, or the details, are as high as they are.
-            return head + size::PREVIEW_MAX.max(self.entries_height(cx) * 2.);
+    /// How high the entries are with all of them in sight.
+    fn height(&self, window: &Window) -> Pixels {
+        if self.open.is_some() {
+            // Who knows: as much as there is.
+            return window.viewport_size().height;
         }
-        head + self.entries_height(cx)
-    }
-
-    fn entries_height(&self, _: &App) -> Pixels {
         let groups = self.lines.len() - self.listed.len();
         let groups = size::POPUP_ROW * groups as f32;
         let entries = self.listed.iter().map(|e| entry::height(e));
@@ -419,12 +407,16 @@ impl FeedList {
             self.open = (self.open != Some(id)).then_some(id);
             self.back = window.focused(cx);
         }
-        // What's there for it may be another height, and the list too.
+        // Its details, or the map's, leave it less room: in sight again once
+        // that's drawn.
         let list = cx.entity();
-        window.on_next_frame(move |_, cx| {
-            list.update(cx, |list, cx| {
-                list.rows.reveal(id as usize);
-                cx.notify();
+        window.on_next_frame(move |window, cx| {
+            list.update(cx, |_, cx| cx.notify());
+            window.on_next_frame(move |_, cx| {
+                list.update(cx, |list, cx| {
+                    list.rows.reveal(id as usize);
+                    cx.notify();
+                });
             });
         });
         cx.notify();
@@ -710,19 +702,31 @@ impl Render for FeedList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(window, cx);
         self.look_up_pilots(window, cx);
+        // Over the map it's no higher than it has to be, and gives way to
+        // the details below it.
+        let over_map = self.place == Place::Map;
+        let high = (over_map && !self.rows.is_empty()).then(|| self.height(window));
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .flex()
             .flex_col()
-            .size_full()
+            .when(!over_map, |d| d.size_full())
             .min_h_0()
             .text_color(color(t.text))
             .children(self.title(&t, cx))
             .child(self.toolbar(cx))
             .children(self.options(&t, cx))
             .child(div().flex_none().h(size::LINE).bg(color(t.divider)))
-            .child(self.body(window, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .when(!over_map, |d| d.flex_1())
+                    .when_some(high, |d, high| d.h(high))
+                    .child(self.body(window, cx)),
+            )
     }
 }
 
