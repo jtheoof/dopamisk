@@ -9,8 +9,8 @@ use std::path::PathBuf;
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _,
-    IntoElement, KeystrokeEvent, MouseButton, NavigationDirection, PathPromptOptions, Point,
-    Render, ScrollHandle, SharedString, Subscription, Window,
+    IntoElement, KeystrokeEvent, MouseButton, PathPromptOptions, Point, Render, ScrollHandle,
+    SharedString, Subscription, Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
@@ -29,8 +29,8 @@ use crate::notify::Urgency;
 use crate::panel::app::show_screen;
 use crate::panel::kit::{
     column, icons, row, set_text, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, FormRow,
-    Group, HelpIcon, InputEvent, InputState, Link, Note, Radios, Section, SideButtons as _, Tabs,
-    TextInput, Tone, WideChoice,
+    Group, HelpIcon, InputEvent, InputState, Link, Note, Radios, Section, Tabs, TextInput, Tone,
+    WideChoice,
 };
 use crate::panel::screens::threats::{model, Focuses};
 use crate::panel::screens::{logins::without, Shared};
@@ -1076,7 +1076,6 @@ impl Render for Editor {
             .when(short && says, |form| {
                 form.child(sentence(&d, &t, None).flex_none())
             });
-        let state = self.state.clone();
         let rule_off = || div().flex_none().h(size::LINE).bg(color(t.divider));
         div()
             .track_focus(&self.root)
@@ -1090,17 +1089,6 @@ impl Render for Editor {
                     this.fresh = false;
                 }
             }))
-            // They only go from step to step: nothing is saved or lost by a
-            // thumb.
-            .when(new, |form| {
-                form.on_side_button(self.shared.config(cx), move |way, _, cx| {
-                    let go = match way {
-                        NavigationDirection::Back => Draft::back,
-                        NavigationDirection::Forward => Draft::forward,
-                    };
-                    state.update(cx, |s, cx| s.change(go, cx))
-                })
-            })
             .capture_key_up(cx.listener(|this, _, _, _| this.held = false))
             .child(self.head(&d, &t))
             .child(rule_off())
@@ -1176,7 +1164,7 @@ impl Editor {
         let mut buttons = ButtonRow::new().button(
             Button::new("cancel", "Cancel")
                 .tall()
-                .on_click(act(|s, cx| s.show(Page::Rules, cx))),
+                .on_click(act(Alerts::close)),
         );
         if new && step > Step::Kind {
             let back = Button::new("back", "Back").tall();

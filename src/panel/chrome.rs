@@ -16,6 +16,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
 
 use super::app::Panel;
+use super::history::{Of, Walk};
 use super::kit::frame::KeyPress;
 use super::kit::{frame, icons, Button, Cut, Note, Tone};
 use super::theme::{color, font, size, text, tokens};
@@ -38,6 +39,7 @@ pub struct Chrome {
     views: Vec<AnyView>,
     /// How far each is scrolled: it stays so while another is shown.
     scrolls: Vec<ScrollHandle>,
+    walk: Entity<Walk>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -47,6 +49,7 @@ impl Chrome {
             let p = panel.read(cx);
             (p.shared.clone(), p.screens.len())
         };
+        let walk = Walk::new(&panel, Of::Panel, window, cx);
         let views = (0..count)
             .map(|i| panel.update(cx, |p, cx| p.screens[i].view(&shared, window, cx)))
             .collect();
@@ -86,6 +89,7 @@ impl Chrome {
             views,
             // One each: copies of a handle scroll together.
             scrolls: (0..count).map(|_| ScrollHandle::new()).collect(),
+            walk,
             _subs: subs,
         }
     }
@@ -180,7 +184,13 @@ impl Render for Chrome {
             let page = div().relative().size_full().child(page);
             page.vertical_scrollbar(scroll).into_any_element()
         };
-        let body = div().relative().flex_1().h_full().min_w_0().child(view);
+        let body = div()
+            .relative()
+            .flex_1()
+            .h_full()
+            .min_w_0()
+            .child(self.walk.clone())
+            .child(view);
 
         let version = match update {
             // A status, not a label: sentence case.

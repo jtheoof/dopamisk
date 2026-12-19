@@ -11,6 +11,7 @@ use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
 use super::frame::{self, Cut};
+use super::link::Link;
 use crate::panel::theme::{color, size, text, tokens};
 
 /// A section: its header at header size in `text-strong`, regular weight, an
@@ -373,6 +374,22 @@ pub fn tooltip_box(text: SharedString, window: &Window, cx: &App) -> Div {
         .text_size(text::BODY)
         .text_color(color(t.text))
         .child(text)
+}
+
+/// Above a list, when a form with changes was left for it: `what` isn't
+/// saved yet, with the way back to it.
+pub fn unsaved_line(what: &str, is_new: bool, go_back: impl Fn(&mut App) + 'static) -> Div {
+    let says = match is_new {
+        true => format!("You have {what} that isn't saved."),
+        false => format!("You have changes to {what} that aren't saved."),
+    };
+    let on = Link::to("unsaved", "Go Back to It", go_back);
+    row()
+        .flex_none()
+        .px(size::S24)
+        .pt(size::S12)
+        .child(Note::new(says, Tone::Secondary))
+        .child(div().flex().text_size(text::BODY).child(on))
 }
 
 /// The colour of a line of text, by what it says.

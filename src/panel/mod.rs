@@ -18,6 +18,8 @@
 //! - `waypoints`: setting destinations in the game, and how it went.
 //! - `mining`: sites to mine, from all their sources.
 //! - `layer`: windows over the game, and the screens they can be on.
+//! - `history`: back and forward in each window, from where its screens
+//!   say they are.
 //! - `windows`: features in windows of their own, opened from the
 //!   sidebar. They're screens as well, listed in `screens::windows`: a
 //!   view fills its window, and scrolls what needs it itself.
@@ -69,6 +71,11 @@
 //! `RegionPicked`) arrive in `Screen::request`; `Screen::shown` says when
 //! the screen is seen, for work that only matters then.
 //!
+//! Back and forward: a screen with more than one place to be, such as tabs or
+//! a form that takes its whole room, says in `Screen::place` which one is
+//! shown, from its state, and goes to one in `Screen::go`. Nothing else: the
+//! window sees by itself when that changed. See `history`.
+//!
 //! See `screens/sync.rs` for a full example and docs/gpui-panel.md for a
 //! minimal one.
 
@@ -77,6 +84,7 @@ mod chrome;
 mod dock;
 mod eve_theme;
 mod happened;
+mod history;
 mod intel;
 mod kit;
 mod layer;
