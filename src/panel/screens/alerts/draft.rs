@@ -177,6 +177,23 @@ impl Draft {
         }
     }
 
+    /// The step after the one that's shown, if there's one.
+    pub fn next(&self) -> Option<Step> {
+        match self.step {
+            _ if !self.is_new() => None,
+            Step::Kind => Some(Step::Details),
+            Step::Details => Some(Step::Does),
+            Step::Does => None,
+        }
+    }
+
+    /// To the next step, if it can be reached. Never past the last.
+    pub fn forward(&mut self) {
+        if let Some(step) = self.next() {
+            self.go_to(step);
+        }
+    }
+
     pub fn back(&mut self) {
         self.step = match self.step {
             Step::Kind | Step::Details => Step::Kind,
@@ -423,6 +440,27 @@ mod tests {
         draft.back();
         draft.back();
         assert_eq!(draft.step(), Step::Kind);
+    }
+
+    #[test]
+    fn forward_goes_no_further_than_the_steps_do() {
+        let mut d = Draft::blank(1);
+        d.back();
+        d.forward();
+        assert_eq!(d.step(), Step::Kind, "nothing picked");
+        // Nothing to look for yet.
+        d.pick(Kind::Chat);
+        d.forward();
+        assert_eq!(d.step(), Step::Details);
+        d.pick(Kind::Intel);
+        for _ in 0..3 {
+            d.forward();
+        }
+        assert_eq!(d.step(), Step::Does);
+        for _ in 0..3 {
+            d.back();
+        }
+        assert_eq!(d.step(), Step::Kind);
     }
 
     #[test]

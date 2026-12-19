@@ -552,14 +552,8 @@ impl Alerts {
         let Page::Form(draft) = &self.page else {
             return;
         };
-        let next = match draft.step() {
-            _ if !draft.is_new() => None,
-            Step::Kind => Some(Step::Details),
-            Step::Details => Some(Step::Does),
-            Step::Does => None,
-        };
-        match next {
-            Some(step) => self.change(|d| d.go_to(step), cx),
+        match draft.next() {
+            Some(_) => self.change(Draft::forward, cx),
             None => self.save(cx),
         }
     }
