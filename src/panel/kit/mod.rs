@@ -259,13 +259,13 @@ pub mod assets {
     const FLAG_STAR_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M5 .8l1.300 2.800 3 .4-2.200 2.100.5 3L5 7.700 2.400 9.100l.5-3L.7 4l3-.4z" fill="currentColor"/></svg>"#;
 
     pub const FLAG_PLUS: &str = "icons/dopamisk/flag-plus.svg";
-    const FLAG_PLUS_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M4 1.500h2V4h2.500v2H6v2.500H4V6H1.500V4H4z" fill="currentColor"/></svg>"#;
+    const FLAG_PLUS_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M4 1h2v3h3v2H6v3H4V6H1V4h3z" fill="currentColor"/></svg>"#;
 
     pub const FLAG_EQUAL: &str = "icons/dopamisk/flag-equal.svg";
-    const FLAG_EQUAL_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M1.500 2.500h7v1.800h-7zM1.500 5.700h7v1.800h-7z" fill="currentColor"/></svg>"#;
+    const FLAG_EQUAL_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M1 2h8v2H1zM1 6h8v2H1z" fill="currentColor"/></svg>"#;
 
     pub const FLAG_MINUS: &str = "icons/dopamisk/flag-minus.svg";
-    const FLAG_MINUS_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M1.500 4h7v2h-7z" fill="currentColor"/></svg>"#;
+    const FLAG_MINUS_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M1 4h8v2H1z" fill="currentColor"/></svg>"#;
 
     pub struct Assets;
 
