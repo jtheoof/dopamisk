@@ -637,10 +637,6 @@ pub struct ScanSettings {
     /// Per-character regions, for clients whose layout differs.
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub regions: std::collections::HashMap<String, ScanRegion>,
-    /// Read the names of those it alerts about and look them up: they're
-    /// sent to EVE's public API, and to zKillboard.
-    #[serde(default)]
-    pub names: bool,
     /// How urgent they were.
     #[serde(default, skip_serializing, rename = "urgency")]
     was_urgent: crate::notify::Urgency,
@@ -1078,10 +1074,12 @@ impl Config {
             if !std::mem::take(&mut settings.was_on) {
                 continue;
             }
-            let when = When::Threat(Threat { of: vec![watch] });
+            let when = When::Threat(Threat {
+                of: vec![watch],
+                ..Default::default()
+            });
             let rule = Rule {
-                // Who they are only shows there.
-                popup: settings.names,
+                popup: false,
                 desktop: true,
                 urgency: settings.was_urgent,
                 sound: None,
@@ -1573,7 +1571,6 @@ mod tests {
         for (name, lines) in [("local_scan", local), ("grid_scan", grid)] {
             let lines: toml::Table = toml::from_str(lines).unwrap();
             let scan = table[name].as_table_mut().unwrap();
-            scan.remove("names");
             scan.extend(lines);
         }
         toml::to_string_pretty(&table).unwrap()
@@ -1630,9 +1627,6 @@ mod tests {
         let rules = &config.alerts.rules;
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].urgency, crate::notify::Urgency::Critical);
-        // Names were on: they only show in our notification.
-        let config = Config::parse(&of_1_0_0("enabled = true\nnames = true", "")).unwrap();
-        assert!(config.alerts.rules[0].popup && config.local_scan.names);
     }
 
     #[test]
