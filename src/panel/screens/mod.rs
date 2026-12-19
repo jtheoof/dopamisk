@@ -28,6 +28,7 @@ use super::logins::Logins;
 use super::mining::Mining;
 use super::pilots::Known;
 use super::store::Store;
+use super::waypoints::Waypoints;
 use crate::config::{Config, LiveSettings};
 use crate::eve_settings::accounts::Accounts;
 use crate::panel_bridge::UiRequest;
@@ -117,6 +118,9 @@ pub struct Shared {
     pub intel: Entity<Intel>,
     /// Who is logged in with EVE.
     pub logins: Entity<Logins>,
+    /// Setting destinations in the game.
+    #[allow(dead_code)]
+    pub waypoints: Entity<Waypoints>,
     /// What was found out about the pilots shown.
     pub pilots: Entity<Known>,
     /// Sites to mine, and when they're back.

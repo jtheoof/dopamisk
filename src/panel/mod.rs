@@ -15,6 +15,7 @@
 //! - `intel`: what the intel channels say, followed in the background.
 //! - `dock`: the sidebar as a bar along a screen's edge, as EVE's Neocom.
 //! - `logins`: who is logged in with EVE, and logging in and out.
+//! - `waypoints`: setting destinations in the game, and how it went.
 //! - `mining`: sites to mine, from all their sources.
 //! - `layer`: windows over the game, and the screens they can be on.
 //! - `windows`: features in windows of their own, opened from the
@@ -88,6 +89,7 @@ mod screens;
 mod store;
 mod theme;
 mod tokens;
+mod waypoints;
 mod windows;
 
 pub use app::{run, Mode};

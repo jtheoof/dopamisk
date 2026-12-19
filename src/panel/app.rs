@@ -22,6 +22,7 @@ use super::mining::Mining;
 use super::pilots::Known;
 use super::screens::{self, AnyScreen, Regions, Shared, Status};
 use super::store::Store;
+use super::waypoints::Waypoints;
 use super::windows::{raise, Feature};
 use super::{kit, layer, theme};
 use crate::config::{Config, LiveSettings};
@@ -147,6 +148,7 @@ impl Panel {
             mining: Mining::start(&store, &intel, matches!(mode, Mode::Window(_)), cx),
             intel,
             logins: Logins::new(cx),
+            waypoints: Waypoints::new(cx),
             pilots: cx.new(|_| Known::default()),
             regions: cx.new(|_| Regions::new(&store)),
         };
