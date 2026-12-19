@@ -3,7 +3,7 @@
 //! in their game.
 //!
 //! - [`Logins`]: all of it, shared by the whole process. A feature asks ESI
-//!   with [`Logins::get`], for a [`Use`], and gets an answer or a
+//!   with [`Logins::get`] (or `list`, `post` and `act`), for a [`Use`], and gets an answer or a
 //!   [`Problem`] to show. A feature with another scope adds a `Use`: logins
 //!   from before then show that they lack it, and go on working for the rest.
 //! - `sso`: EVE's login server, and the checks of the tokens it gives.
@@ -31,7 +31,7 @@ use self::callback::Callback;
 use self::keyring::{Keep, Keyring, Record};
 use self::sso::{Denied, Grant, Proof, Sso, Who};
 use crate::config::Config;
-use crate::eve_api::{Api, NoAnswer};
+use crate::eve_api::{self, Api, Listed, Silent};
 use crate::intel::positions::now;
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -100,6 +100,8 @@ pub enum Problem {
     Refused,
     /// EVE's login server, or ESI.
     NoAnswer,
+    /// The character may not see it, or do it.
+    Forbidden,
     BadToken(&'static str),
     NotLoggedIn,
     /// The user took the access back, at EVE.
@@ -132,6 +134,7 @@ impl std::fmt::Display for Problem {
             Problem::TookTooLong => "Nobody logged in within five minutes. Try again.",
             Problem::Refused => "EVE didn't log you in: it was refused on its page.",
             Problem::NoAnswer => "EVE's server didn't answer. Try again in a minute.",
+            Problem::Forbidden => "EVE doesn't allow this character to do that.",
             Problem::BadToken(why) => return write!(f, "EVE's answer can't be trusted: {why}."),
             Problem::NotLoggedIn => "This character isn't logged in.",
             Problem::TakenBack => "EVE doesn't accept this login any more. Log in again.",
@@ -141,9 +144,12 @@ impl std::fmt::Display for Problem {
     }
 }
 
-impl From<NoAnswer> for Problem {
-    fn from(_: NoAnswer) -> Self {
-        Problem::NoAnswer
+impl From<Silent> for Problem {
+    fn from(why: Silent) -> Self {
+        match why {
+            Silent::NoAnswer => Problem::NoAnswer,
+            Silent::Forbidden => Problem::Forbidden,
+        }
     }
 }
 
@@ -453,6 +459,44 @@ impl Logins {
     ) -> Result<T, Problem> {
         self.api
             .get_as(id, path, |again| self.access(id, what, again))
+    }
+
+    /// The same, of a list that comes in pages: all of it.
+    // Until Assets asks.
+    #[allow(dead_code)]
+    pub fn list<T: serde::de::DeserializeOwned + Send>(
+        &self,
+        id: u64,
+        what: Use,
+        path: &str,
+    ) -> Result<Listed<T>, Problem> {
+        self.api
+            .list_as(id, path, |again| self.access(id, what, again))
+    }
+
+    /// Send something to ESI as a character, such as IDs to ask about. What
+    /// it answers isn't kept.
+    // Until Assets asks.
+    #[allow(dead_code)]
+    pub fn post<T: serde::de::DeserializeOwned>(
+        &self,
+        id: u64,
+        what: Use,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<T, Problem> {
+        let token = |again| self.access(id, what, again);
+        let answer = self.api.post_as(path, Some(body), token)?;
+        Ok(eve_api::read(&answer)?)
+    }
+
+    /// Have ESI do something in the game, as a character. It only says that
+    /// it heard. Never do it but on a click: it's the user's game.
+    // Until waypoints are.
+    #[allow(dead_code)]
+    pub fn act(&self, id: u64, what: Use, path: &str) -> Result<(), Problem> {
+        let token = |again| self.access(id, what, again);
+        self.api.post_as(path, None, token).map(|_| ())
     }
 
     fn held(&self, id: u64) -> Arc<Mutex<Held>> {

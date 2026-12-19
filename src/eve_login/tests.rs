@@ -72,6 +72,11 @@ struct Eve {
     from: usize,
     max_age: u32,
     docked: bool,
+    /// Pages of two assets each, and how many times there were new ones.
+    pages: usize,
+    lists: usize,
+    /// There's a new list once so many pages were asked for.
+    new_list_after: Option<usize>,
     /// All that was asked: the path, the authorization, the body.
     asked: Vec<(String, String, String)>,
 }
@@ -128,7 +133,26 @@ impl Eve {
                 let max_age = format!("Cache-Control: max-age={}\r\n", self.max_age);
                 (200, max_age, place.to_string())
             }
-            _ => plain(404, "{}".into()),
+            way if way.starts_with("/ui/autopilot/waypoint?") => plain(204, String::new()),
+            "/characters/7/assets/names" => plain(200, r#"[{"item_id":1,"name":"Box"}]"#.into()),
+            "/universe/structures/1" => plain(403, r#"{"error":"Forbidden"}"#.into()),
+            _ => match path.strip_prefix("/characters/7/assets?page=") {
+                Some(page) => {
+                    let asked = self.asked.iter().filter(|a| a.0.contains("page=")).count();
+                    if self.new_list_after.is_some_and(|after| asked > after) {
+                        self.new_list_after = None;
+                        self.lists += 1;
+                    }
+                    let first = page.parse::<usize>().unwrap() * 2 + self.lists * 100;
+                    let headers = format!(
+                        "Cache-Control: max-age=60\r\nX-Pages: {}\r\n\
+                         Last-Modified: Fri, 18 Dec 2026 10:00:0{} GMT\r\n",
+                        self.pages, self.lists
+                    );
+                    (200, headers, json!([first, first + 1]).to_string())
+                }
+                None => plain(404, "{}".into()),
+            },
         }
     }
 }
@@ -213,6 +237,9 @@ fn world() -> World {
         from: 0,
         max_age: 60,
         docked: true,
+        pages: 3,
+        lists: 0,
+        new_list_after: None,
         asked: Vec::new(),
     }));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -432,6 +459,79 @@ fn a_login_without_a_scope_says_so_and_one_for_another_is_refused() {
     lock(&world.eve).claims["sub"] = json!("CHARACTER:EVE:8");
     assert!(matches!(world.ask(), Err(Problem::BadToken(_))));
     assert_eq!(world.asked("/characters/7/location"), 0);
+}
+
+/// Ana, who allowed everything.
+fn world_of_all() -> World {
+    let world = world();
+    lock(&world.eve).claims["scp"] = json!(Use::ALL.map(Use::scope));
+    world
+}
+
+#[test]
+fn a_list_has_all_its_pages_once() {
+    let world = world_of_all();
+    let list = || {
+        let path = "characters/7/assets";
+        world.logins.list::<u64>(ANA, Use::Assets, path)
+    };
+    let all = list().unwrap();
+    assert_eq!(all.items, [2, 3, 4, 5, 6, 7]);
+    assert_eq!(all.modified, Some(1_797_588_000));
+    assert!(all.until > Instant::now());
+    list().unwrap();
+    let pages = || {
+        lock(&world.eve)
+            .asked
+            .iter()
+            .filter(|a| a.0.contains("page="))
+            .count()
+    };
+    assert_eq!(pages(), 3, "what still counts isn't asked for again");
+    // One that changes between two pages is read again, whole.
+    world.logins.api.forget(ANA);
+    lock(&world.eve).new_list_after = Some(4);
+    assert_eq!(list().unwrap().items, [102, 103, 104, 105, 106, 107]);
+    // One page.
+    world.logins.api.forget(ANA);
+    lock(&world.eve).pages = 1;
+    assert_eq!(list().unwrap().items, [102, 103]);
+}
+
+#[test]
+fn what_a_character_may_not_see_is_told_from_no_answer() {
+    let world = world_of_all();
+    let ask = || -> Result<serde_json::Value, Problem> {
+        let path = "universe/structures/1";
+        world.logins.get(ANA, Use::Structures, path)
+    };
+    assert_eq!(ask(), Err(Problem::Forbidden));
+    assert_eq!(ask(), Err(Problem::Forbidden));
+    assert_eq!(world.asked("/universe/structures/1"), 1);
+}
+
+#[test]
+fn things_are_sent_as_the_character_and_not_kept() {
+    let world = world_of_all();
+    let way = "ui/autopilot/waypoint?destination_id=60003760";
+    for _ in 0..2 {
+        assert_eq!(world.logins.act(ANA, Use::Waypoints, way), Ok(()));
+    }
+    assert_eq!(world.asked(&format!("/{way}")), 2);
+    let names = "characters/7/assets/names";
+    let named: serde_json::Value =
+        (world.logins.post(ANA, Use::Assets, names, &json!([1]))).unwrap();
+    assert_eq!(named[0]["name"], "Box");
+    let eve = lock(&world.eve);
+    let (_, token, body) = eve.asked.last().unwrap();
+    assert_eq!(body, "[1]");
+    assert!(!token.is_empty());
+    drop(eve);
+    // What wasn't allowed isn't even sent.
+    let world = self::world();
+    let sent = world.logins.act(ANA, Use::Waypoints, way);
+    assert_eq!(sent, Err(Problem::Lacks(Use::Waypoints)));
+    assert_eq!(world.asked(&format!("/{way}")), 0);
 }
 
 #[test]
