@@ -96,6 +96,8 @@ pub mod size {
     pub const NAV_ROW: Pixels = px(44.);
     pub const NAV_INSET: Pixels = px(12.);
     pub const NAV_ICON: Pixels = px(24.);
+    /// On its corner, for news nobody asked for.
+    pub const NEWS_DOT: Pixels = px(6.);
     /// The dock, its items as high as it's wide but for the gap between
     /// them, and the room beside it for an icon's name.
     pub const DOCK: Pixels = px(48.);
@@ -165,7 +167,15 @@ pub mod size {
     pub const MAP_CARD: Pixels = px(380.);
     /// The two buttons over it.
     pub const MAP_BUTTONS: Pixels = px(72.);
-    /// The list of what was reported lately. With the map at its narrowest
+    /// Beside the dock, the list of what happened lately. It keeps its
+    /// height, for its rows to stay where they are.
+    pub const FEED_DOCK: Pixels = px(360.);
+    pub const FEED_DOCK_H: Pixels = px(560.);
+    /// Its title and the choice under it; and where an entry's words
+    /// begin, after its age and icon.
+    pub const FEED_HEAD: Pixels = px(89.);
+    pub const FEED_WORDS: Pixels = px(58.);
+    /// The same over the map. With the map at its narrowest
     /// useful, 720, a popup still fits beside it.
     pub const MAP_HISTORY: Pixels = px(320.);
     /// The popup over a system with intel: a row, the pictures, tags, how

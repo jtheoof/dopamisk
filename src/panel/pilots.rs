@@ -79,6 +79,10 @@ pub enum Viewer {
     Notifications,
     Map,
     Assets,
+    /// The Feed's list, wherever it's shown.
+    MapFeed,
+    DockFeed,
+    Feed,
 }
 
 /// Pictures came while [`Viewer::Assets`] shows any. Those who observe

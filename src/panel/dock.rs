@@ -19,7 +19,6 @@ use gpui::{
     MouseButton, MouseDownEvent, Pixels, SharedString, Window, WindowId, WindowKind,
 };
 use gpui_component::Icon;
-use gpui_kit_assets::IconName;
 
 use super::app::{Mode, Panel};
 use super::kit::{icons, tooltip_box};
@@ -261,7 +260,7 @@ impl Bar {
         &self,
         entry: Entry,
         title: &'static str,
-        icon: IconName,
+        icon: Icon,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -293,7 +292,7 @@ impl Bar {
                 let bar = if right { bar.right_0() } else { bar.left_0() };
                 b.child(bar.bg(color(t.selected_bar)))
             })
-            .child(Icon::new(icon).size(size::NAV_ICON))
+            .child(icon.size(size::NAV_ICON))
             .when(hovered && self.over == Some(entry), |b| {
                 let tip = div().absolute().top_0().bottom_0().flex().items_center();
                 let beside = size::DOCK + size::S4;
@@ -361,7 +360,13 @@ impl Render for Bar {
         for (i, (title, icon)) in features.into_iter().enumerate() {
             bar = bar.child(self.item(Entry::Feature(i), title, icon, window, cx));
         }
-        let settings = self.item(Entry::Settings, "Settings", icons::GEAR, window, cx);
+        let settings = self.item(
+            Entry::Settings,
+            "Settings",
+            Icon::new(icons::GEAR),
+            window,
+            cx,
+        );
         div()
             .size_full()
             .flex()

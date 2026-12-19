@@ -138,7 +138,6 @@ impl Entry {
     }
 
     /// It puts one of my characters in danger.
-    #[allow(dead_code)]
     pub fn is_danger(&self) -> bool {
         match &self.what {
             What::Note(note) => note.own.as_ref().is_some_and(|own| own.danger),
@@ -195,7 +194,6 @@ impl Entry {
     }
 
     /// All that's known of it, as a notification has it.
-    #[allow(dead_code)]
     pub fn details(&self) -> Notification {
         let mut note = match &self.what {
             What::Intel(i) => {
@@ -300,7 +298,7 @@ fn noted(note: &Notification, in_system: bool) -> Said {
     let Some(own) = &note.own else {
         return match &note.author {
             Some(author) => {
-                let said = format!("\"{}\"", note.text);
+                let said = format!("“{}”", note.text);
                 Said::new(format!("{author} said"), vec![said])
             }
             None => Said::new(note.title.clone(), vec![note.text.clone()]),
@@ -409,7 +407,7 @@ mod tests {
         let said = entry(said, None);
         assert_eq!(
             lines(&said),
-            ["Example Fleet Dallan Roe said", "\"need two logi\""]
+            ["Example Fleet Dallan Roe said", "“need two logi”"]
         );
         assert_eq!(said.kind(), Kind::Chat);
     }

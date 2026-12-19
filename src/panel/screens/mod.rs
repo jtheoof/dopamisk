@@ -22,6 +22,7 @@ mod threats;
 use std::sync::{Arc, Mutex};
 
 use gpui::{prelude::*, AnyView, App, Context, Entity, Render, Window};
+use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
 use super::happened::Happened;
@@ -33,6 +34,7 @@ use super::store::Store;
 use super::waypoints::Waypoints;
 use crate::config::{Config, LiveSettings};
 use crate::eve_settings::accounts::Accounts;
+use crate::feed::News;
 use crate::panel_bridge::UiRequest;
 use crate::version_check::UpdateStatus;
 pub use threats::Regions;
@@ -69,6 +71,11 @@ pub trait Screen: Sized + 'static {
     /// The sidebar label, in Title Case.
     const TITLE: &'static str;
     const ICON: IconName;
+    /// The icon, for a screen whose own isn't one of the set.
+    fn icon() -> Icon {
+        Icon::new(Self::ICON)
+    }
+
     /// The size of its window the first time, for a feature with one.
     const DEFAULT_SIZE: (u32, u32) = (480, 600);
     /// Whether a screen of the panel fills its window beside the sidebar,
@@ -101,6 +108,12 @@ pub trait Screen: Sized + 'static {
     /// this screen, or raises it.
     fn opens_for(_request: &UiRequest) -> bool {
         false
+    }
+
+    /// How much in it the player hasn't seen, shown on its icon. The panel
+    /// draws it again when `shared.happened` changes.
+    fn news(&self, _cx: &App) -> News {
+        News::default()
     }
 
     /// What the screen is writing, while it is: the window won't close
@@ -183,7 +196,8 @@ pub struct Status {
 /// A screen behind its type, for the panel to hold the five together.
 pub trait AnyScreen {
     fn title(&self) -> &'static str;
-    fn icon(&self) -> IconName;
+    fn icon(&self) -> Icon;
+    fn news(&self, cx: &App) -> News;
     fn default_size(&self) -> (u32, u32);
     fn fills(&self) -> bool;
     fn view(&self, shared: &Shared, window: &mut Window, cx: &mut App) -> AnyView;
@@ -203,8 +217,12 @@ impl<S: Screen> AnyScreen for Entity<S> {
         S::TITLE
     }
 
-    fn icon(&self) -> IconName {
-        S::ICON
+    fn icon(&self) -> Icon {
+        S::icon()
+    }
+
+    fn news(&self, cx: &App) -> News {
+        self.read(cx).news(cx)
     }
 
     fn default_size(&self) -> (u32, u32) {
