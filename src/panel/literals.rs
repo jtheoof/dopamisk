@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 /// The files allowed to hold literals.
 const SOURCES: [&str; 2] = ["tokens.rs", "theme.rs"];
 
-fn files(dir: &Path, out: &mut Vec<PathBuf>) {
+pub fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).expect("src/panel is readable") {
         let path = entry.expect("a directory entry").path();
         if path.is_dir() {

@@ -102,5 +102,7 @@ mod theme;
 mod tokens;
 mod waypoints;
 mod windows;
+#[cfg(test)]
+mod wording;
 
 pub use app::{run, Mode};

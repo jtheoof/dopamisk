@@ -1,0 +1,143 @@
+//! One action, one name (docs/design.md): this test reads the labels of the
+//! panel's buttons, links and menu items, and of the tray's menu, and fails
+//! on another word for an action that has a name, and on one that isn't in
+//! Title Case. Only labels written where the control is made are seen.
+
+use std::path::Path;
+
+use super::literals::files;
+
+/// What makes a control, and which argument is its label.
+const MAKERS: [(&str, usize); 7] = [
+    ("Button::new(", 1),
+    ("Button::icon_only(", 2),
+    ("self.button(", 1),
+    ("Link::to(", 1),
+    ("MenuItem::new(", 0),
+    ("MenuItem::submenu(", 0),
+    (" item(", 0),
+];
+
+/// How a label doesn't begin, and the name that the action has.
+const TAKEN: [(&str, &str); 9] = [
+    ("Close Feed", "Hide Feed"),
+    ("Configure", "Edit"),
+    ("Create", "New … or Add …"),
+    ("Delete", "Remove"),
+    ("Modify", "Edit"),
+    ("Notify Me", "New Alert"),
+    ("Revert", "Undo"),
+    ("Show One", "Try It"),
+    ("Test", "Try It"),
+];
+
+/// Not in capitals, unless first.
+const SMALL: [&str; 16] = [
+    "a", "an", "and", "as", "at", "by", "for", "from", "if", "in", "of", "on", "or", "the", "to",
+    "with",
+];
+
+/// The arguments of a call, from after its parenthesis on.
+fn arguments(code: &str) -> Vec<&str> {
+    let (mut all, mut from, mut depth) = (Vec::new(), 0, 0);
+    let (mut quoted, mut escaped) = (false, false);
+    for (i, c) in code.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            _ if quoted => {}
+            '(' | '[' | '{' => depth += 1,
+            ',' if depth == 0 => {
+                all.push(code[from..i].trim());
+                from = i + 1;
+            }
+            ')' | ']' | '}' if depth == 0 => {
+                all.push(code[from..i].trim());
+                return all;
+            }
+            ')' | ']' | '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    all
+}
+
+/// What's written in `"…"` or `format!("…")`.
+fn written(argument: &str) -> Option<&str> {
+    let argument = argument.strip_prefix("format!(").unwrap_or(argument);
+    argument.strip_prefix('"')?.split('"').next()
+}
+
+/// The labels in `code`.
+fn labels(code: &str) -> Vec<&str> {
+    let calls = MAKERS.iter().flat_map(|&(maker, label)| {
+        let calls = code.match_indices(maker);
+        calls.map(move |(at, _)| (&code[at + maker.len()..], label))
+    });
+    calls
+        .filter_map(|(call, label)| written(arguments(call).get(label)?))
+        .collect()
+}
+
+/// What's wrong with `label`, if anything.
+fn wrong(label: &str) -> Option<String> {
+    if let Some((_, name)) = TAKEN.iter().find(|(word, _)| label.starts_with(word)) {
+        return Some(format!("that's called {name}"));
+    }
+    if ["Add", "New"].contains(&label) {
+        return Some("it doesn't say what".into());
+    }
+    let small = |(i, word): (usize, &str)| {
+        // One with a capital further on is a name: zKillboard.
+        !word.contains(char::is_uppercase)
+            && word.starts_with(char::is_lowercase)
+            && (i == 0 || !SMALL.contains(&word))
+    };
+    let small = label.split_whitespace().enumerate().any(small);
+    small.then(|| "it isn't in Title Case".into())
+}
+
+#[test]
+fn an_action_has_one_name() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut all = vec![root.join("tray/sni.rs")];
+    files(&root.join("panel"), &mut all);
+    let (mut seen, mut found) = (0, Vec::new());
+    for path in all {
+        if path.ends_with("panel/wording.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("a readable source file");
+        let code = text.split("#[cfg(test)]").next().unwrap_or("");
+        for label in labels(code) {
+            seen += 1;
+            if let Some(why) = wrong(label) {
+                let shown = path.strip_prefix(&root).unwrap_or(&path).display();
+                found.push(format!("{shown}: “{label}”: {why}"));
+            }
+        }
+    }
+    assert!(seen > 60, "only {seen} labels found: is the check blind?");
+    assert!(
+        found.is_empty(),
+        "names for design.md's table (One action, one name):\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn the_check_catches_names() {
+    let code = r#"
+        Button::new(("a", 1), "Delete It").tip("no label");
+        Button::icon_only(id(x), icons::EDIT, format!("Edit {name}"));
+        Link::to("b", "Show on the map", |cx| go("elsewhere", cx));
+        MenuItem::new(label, act)"#;
+    let labels = labels(code);
+    assert_eq!(labels, ["Delete It", "Edit {name}", "Show on the map"]);
+    let wrong: Vec<bool> = labels.iter().map(|l| wrong(l).is_some()).collect();
+    assert_eq!(wrong, [true, false, true]);
+    assert!(super::wording::wrong("Add").is_some());
+    assert!(super::wording::wrong("Add Channel").is_none());
+    assert!(super::wording::wrong("Log In on Characters").is_none());
+}
