@@ -3,7 +3,6 @@
 //! from plain talk (`words`). From `assets/eve/`, made by
 //! `scripts/eve-data.py`; see `docs/eve-data.md`.
 
-#[allow(dead_code)] // Until the mining sites are read.
 pub mod sites;
 pub mod types;
 pub mod universe;
@@ -27,7 +26,6 @@ pub fn types() -> &'static Types {
 }
 
 /// Every place to mine. Read on first use.
-#[allow(dead_code)] // As above.
 pub fn sites() -> &'static Sites {
     static DATA: OnceLock<Sites> = OnceLock::new();
     DATA.get_or_init(|| Sites::load(types()).expect("assets/eve/sites.json"))
