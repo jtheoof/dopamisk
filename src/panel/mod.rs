@@ -81,7 +81,6 @@ mod layer;
 #[cfg(test)]
 mod literals;
 mod logins;
-#[allow(dead_code)] // Until its screen uses all of it.
 mod mining;
 mod motion;
 mod pilots;

@@ -31,13 +31,17 @@ use crate::config::{MapIntel, MapSettings};
 use crate::intel::popup::{Most, Popup};
 use crate::intel::positions::now;
 use crate::map::chart::{Camera, Chart, Kind};
-use crate::map::colors::{age_color, note, rounded_security, security_color, Inputs, Mode};
+use crate::map::colors::{age_color, notes, rounded_security, security_color, Inputs, Mode};
 use crate::map::history::Entry;
 use crate::map::intel::Age;
 use crate::map::jump_range::Ship;
+use crate::map::mining;
 use crate::map::popup::{contains, left, on_the_way, place, steps_in, Area, Room, Spot, XY};
 use crate::map::search::{self, Found};
 use crate::map::ships;
+use crate::mining::book::{Now, Site, Source};
+use crate::mining::settings::Filter;
+use crate::mining::time::span;
 use crate::panel::app::show_screen;
 use crate::panel::kit::frame;
 use crate::panel::kit::{
@@ -75,6 +79,8 @@ const CLEAR_OF: f32 = 120.0;
 /// The most popups that open by themselves, the nearest to my characters
 /// first, and the most rows in one; and in the details of a system.
 const POPUPS: usize = 2;
+/// The most sites to mine in the details: a website could list any number.
+const SITES: usize = 40;
 const IN_POPUP: Most = Most {
     pilots: 5,
     ships: 3,
@@ -122,6 +128,14 @@ fn glow(ink: gpui::Hsla, fresh: bool) -> Div {
         true => glow.border_2(),
         false => glow.border_1(),
     }
+}
+
+/// For what starts with a small letter after a site's name on the map, and
+/// is alone here.
+fn capital(said: &str) -> String {
+    let mut chars = said.chars();
+    let first = chars.next().map(|c| c.to_uppercase().to_string());
+    first.unwrap_or_default() + chars.as_str()
 }
 
 /// How far from the middle the middle of what's left is, beside something
@@ -235,6 +249,7 @@ pub struct MapView {
     /// The one Enter takes.
     result: usize,
     mode: Choices<Choice<Mode>>,
+    filter: Choices<Choice<Filter>>,
     ship: Choices<Choice<Ship>>,
     level: Choices<Choice<u8>>,
     jumps: Choices<Choice<u32>>,
@@ -276,6 +291,10 @@ pub struct MapView {
     resting: Pointer,
     listed_row: Option<usize>,
     listed_rows: ScrollHandle,
+    /// The sites to mine in the details, and the system they're of.
+    sites_scroll: ScrollHandle,
+    sites_focus: FocusHandle,
+    sites_of: Option<usize>,
     /// The entry pressed last, by its system and when it began.
     pressed: Option<(usize, i64)>,
     /// Where the list was drawn, from the map's corner.
@@ -303,6 +322,9 @@ impl MapView {
         });
         let (ship, pick_ship) = Choices::new(window, cx, |view: &mut Self, ship, _, cx| {
             view.state.update(cx, |map, cx| map.set_ship(ship, cx))
+        });
+        let (filter, pick_filter) = Choices::new(window, cx, |view: &mut Self, filter, _, cx| {
+            (view.state).update(cx, |map, cx| map.set_filter(filter, cx))
         });
         let (level, pick_level) = Choices::new(window, cx, |view: &mut Self, level, _, cx| {
             (view.state).update(cx, |map, cx| map.set_calibration(level, cx))
@@ -354,6 +376,7 @@ impl MapView {
             result: 0,
             mode,
             ship,
+            filter,
             level,
             jumps,
             from,
@@ -378,6 +401,9 @@ impl MapView {
             resting: Pointer::default(),
             listed_row: None,
             listed_rows: ScrollHandle::new(),
+            sites_scroll: ScrollHandle::new(),
+            sites_focus: cx.focus_handle().tab_stop(true),
+            sites_of: None,
             pressed: None,
             list_at: Rc::default(),
             list_focus: cx.focus_handle(),
@@ -388,6 +414,7 @@ impl MapView {
             _subs: vec![
                 pick_mode,
                 pick_ship,
+                pick_filter,
                 pick_level,
                 pick_jumps,
                 pick_which,
@@ -415,11 +442,14 @@ impl MapView {
         let (level, jumps) = (map.settings.jump_calibration, map.settings.nearby_jumps);
         let (from, around) = (map.from, map.around);
         let (listed, which) = (map.settings.intel, map.intel_choices());
+        let filter = map.settings.sites;
         let name = |system: Option<usize>| system.map_or("", |s| data.systems[s].name.as_str());
         let modes = choices(Mode::ALL, |m| m.name().into());
         self.mode.set(modes, Some(&mode), window, cx);
         let ships = choices(Ship::ALL, |s| s.name().into());
         self.ship.set(ships, Some(&ship), window, cx);
+        let filters = Filter::ALL.map(|(filter, label)| Choice::new(filter, label));
+        self.filter.set(filters.into(), Some(&filter), window, cx);
         let levels = choices((0..=5).rev(), |l| format!("Level {l}").into());
         self.level.set(levels, Some(&level), window, cx);
         let counts = choices(1..=MOST_JUMPS, |n| match n {
@@ -912,6 +942,12 @@ impl MapView {
                 )
                 .child(field(&self.from, "From"))
             })
+            .when(map.mode == Mode::Mining, |d| {
+                d.child(
+                    wide(size::MAP_NUMBER)
+                        .child(Dropdown::new(&self.filter).accessibility_label("Sites")),
+                )
+            })
             .when(map.tab == Tab::Nearby, |d| {
                 d.child(field(&self.around, "Around")).child(
                     wide(size::MAP_NUMBER)
@@ -1053,9 +1089,15 @@ impl MapView {
         let mut entries: Vec<(gpui::Hsla, String)> = said
             .map(|(ink, label)| (color(Rgb(*ink)), label.clone()))
             .collect();
-        let colors = !entries.is_empty();
+        let hollow = map.painted.hollow.legend.as_ref();
+        let colors = !entries.is_empty() || hollow.is_some();
         // Without it, what's missing is still said.
         entries.retain(|_| wanted);
+        let hollow = hollow.filter(|_| wanted);
+        let hollow = hollow.map(|(ink, label)| {
+            let ring = swatch(gpui::transparent_black()).border(size::MAP_RING);
+            entry(ring.border_color(color(Rgb(*ink))), label.clone())
+        });
         let mut intel = Vec::new();
         if wanted && !map.intel.is_empty() {
             let age = |age| color(Rgb(age_color(age)));
@@ -1075,12 +1117,23 @@ impl MapView {
         let missing = match (map.mode, colors) {
             (_, true) => None,
             (Mode::JumpRange, _) => Some("Type a system to jump from"),
+            (Mode::Mining, _) if map.sites.is_empty() => Some("No mining sites known yet"),
+            (Mode::Mining, _) => Some("No such sites known here"),
             (Mode::Sovereignty, _) if map.status.holders.is_some() => Some("Nobody holds these"),
             _ if map.is_waiting() && map.timer.is_asking() => Some("Asking EVE's servers…"),
             _ if map.is_waiting() => Some("EVE's servers don't answer. Trying again soon."),
             _ => None,
         };
-        if entries.is_empty() && intel.is_empty() && missing.is_none() {
+        // Alone in its process, the map has no settings.
+        let alone = map.shared.status.read(cx).one_window;
+        let to_sources = map.mode == Mode::Mining && map.sites.is_empty() && !alone;
+        let to_sources = to_sources.then(|| {
+            let link = Link::to("to-sources", "Set Up Mining Sources", |cx| {
+                show_screen("Mining", cx)
+            });
+            div().flex().occlude().child(link)
+        });
+        if entries.is_empty() && hollow.is_none() && intel.is_empty() && missing.is_none() {
             self.legend_at.set(None);
             return None;
         }
@@ -1091,7 +1144,9 @@ impl MapView {
                 let again = last.replace(ink) == Some(ink);
                 entry(swatch(ink).when(again, |d| d.invisible()), label)
             }))
+            .children(hollow)
             .children(missing.map(|said| div().text_color(color(t.text_secondary)).child(said)))
+            .children(to_sources)
             .when(colors && !intel.is_empty(), |d| d.child(div().h(size::S4)))
             .children(
                 intel
@@ -1349,6 +1404,9 @@ impl MapView {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let picked = self.state.read(cx).picked?;
+        if self.sites_of.replace(picked) != Some(picked) {
+            self.sites_scroll.set_offset(gpui::Point::default());
+        }
         let heard = details.map(|details| self.heard(picked, details, t, window, cx));
         let (heard, rows) = heard.unzip();
         let map = self.state.read(cx);
@@ -1388,6 +1446,9 @@ impl MapView {
                 facts.push(fact("Held By", name.clone()));
             }
         }
+        let sites = map.sites.get(&picked).filter(|_| map.mode == Mode::Mining);
+        let sited = sites.is_some();
+        let sites = sites.map(|sites| self.sites(sites, t, window, cx));
         let go = |f: fn(&mut Map, usize, &mut Context<Map>)| {
             let state = self.state.clone();
             move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
@@ -1474,7 +1535,14 @@ impl MapView {
             )
             .children(heard)
             .children(rows)
-            .child(column(size::S2).flex_none().px(size::S12).children(facts))
+            .children(sites)
+            .child(
+                column(size::S2)
+                    .flex_none()
+                    .px(size::S12)
+                    .when(sited, |d| d.pt(size::S8))
+                    .children(facts),
+            )
             .child(
                 column(size::S8)
                     .flex_none()
@@ -1483,6 +1551,107 @@ impl MapView {
                     .children(notify.map(|b| ButtonRow::new().button(b))),
             );
         Some(card)
+    }
+
+    /// All the sites of a system, with who told of each and when.
+    fn sites(
+        &self,
+        sites: &[Site],
+        t: &Tokens,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> impl IntoElement {
+        let map = self.state.read(cx);
+        let sources = &map.shared.config(cx).mining.sources;
+        let now = now();
+        let said = |site: &Site| {
+            let who = match &site.source {
+                Source::Scan => "Probe Scanner",
+                Source::Hub => "Sovereignty hub",
+                Source::Copied => "Copied table",
+                Source::Set(id) => (sources.iter().find(|s| s.id == *id))
+                    .map_or("A website", |source| source.name.as_str()),
+            };
+            let takes = site
+                .respawn
+                .map(|secs| format!(", returns after {}", span(secs)));
+            let when = ago(now - site.heard);
+            format!("{who}, {when} ago{}", takes.unwrap_or_default())
+        };
+        let more = sites.len().saturating_sub(SITES);
+        let more = (more > 0).then(|| {
+            let said = div().text_color(color(t.text_secondary));
+            said.child(format!("+{more} more"))
+        });
+        let rows = sites.iter().take(SITES).enumerate().map(|(i, site)| {
+            let ink = match site.now {
+                Now::Mined(_) => t.text_secondary,
+                _ => t.text,
+            };
+            let state = capital(&mining::state(site, now));
+            column(size::S2)
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .gap(size::S8)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_color(color(t.text_strong))
+                                .child(Truncated::new(("site", i), site.name.clone())),
+                        )
+                        .child(div().flex_none().text_color(color(ink)).child(state)),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_color(color(t.text_secondary))
+                        .child(Truncated::new(("site-source", i), said(site))),
+                )
+        });
+        let list = div()
+            .id("sites")
+            .track_focus(&self.sites_focus)
+            .on_key_down({
+                let scroll = self.sites_scroll.clone();
+                move |ev: &gpui::KeyDownEvent, window, cx| {
+                    let page = scroll.bounds().size.height;
+                    let mut at = scroll.offset();
+                    match ev.keystroke.key.as_str() {
+                        _ if ev.keystroke.modifiers.modified() => return,
+                        "down" => at.y -= size::FORM_ROW,
+                        "up" => at.y += size::FORM_ROW,
+                        "pagedown" => at.y -= page,
+                        "pageup" => at.y += page,
+                        _ => return,
+                    }
+                    let end = scroll.max_offset().y;
+                    at.y = at.y.clamp(-end, gpui::Pixels::ZERO);
+                    scroll.set_offset(at);
+                    cx.stop_propagation();
+                    window.refresh();
+                }
+            })
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .gap(size::S8)
+            .px(size::S12)
+            .overflow_y_scroll()
+            .track_scroll(&self.sites_scroll)
+            .children(rows)
+            .children(more);
+        let ring = frame::shows_ring(&self.sites_focus, window);
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .max_h(size::PREVIEW_MAX)
+            .child(list)
+            .vertical_scrollbar(&self.sites_scroll)
+            .when(ring, |d| d.child(frame::edge_ring(color(t.border_primary))))
     }
 
     /// Show the list as it is now, unless its rows wait for the pointer;
@@ -1920,22 +2089,27 @@ impl MapView {
         let map = self.state.read(cx);
         let (data, mode) = (map.data, map.mode);
         let (status, intel, reach) = (map.status.clone(), map.intel.clone(), map.reach.clone());
+        let (sites, filter) = (map.sites.clone(), map.settings.sites);
+        let now = now();
         let notes = move |system: usize| {
             let inputs = Inputs {
                 data,
                 status: &status,
                 intel: &intel,
                 reach: reach.as_ref().as_ref().map(|(from, reach)| (*from, reach)),
+                sites: &sites,
+                filter,
             };
-            note(mode, &inputs, system)
+            notes(mode, &inputs, system, now)
         };
         Scene {
             data,
             chart: map.chart.clone(),
             painted: map.painted.clone(),
             notes: Box::new(notes),
+            notes_afar: mode == Mode::Mining,
             intel: map.intel.clone(),
-            now: now(),
+            now,
             popups: self.popups.iter().map(|p| (p.system, p.area)).collect(),
             beside: (self.covered(map.lens.borrow().size, cx).into_iter())
                 .chain(self.buttons_at.get())

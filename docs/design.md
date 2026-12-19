@@ -337,6 +337,26 @@ look at others with the same remainder: when they're wrong too, that
 place in the list has changed; when colours no longer go with the
 remainder, the list's length has.
 
+**Mining**: the client's map of ore anomalies, which has two blues and the
+grey of a system without any (measured in December 2026). Ours mean what
+Dopamisk knows:
+
+| | Colour | Dot |
+|---|---|---|
+| A site is available | `#98c9d3` | full |
+| All are mined out | `#45676f` | full |
+| An upgrade makes sites there ("Upgrade installed"), or a source doesn't say whether they're mined out ("Could be there") | `#98c9d3` | hollow, 1.5 px, 1 px if it's small |
+| Nothing known | grey | full |
+
+The two blues are far apart in brightness, so they read without telling hues
+apart, and by the name, up close, each site says when it's back. So nothing
+may dim a dot: names keep off them, and where they can't, the dot is over the
+name's plate. From so far that a ring has no room, under 2 px in radius, a
+hollow dot is grey: dimmer, it would say "mined out". The client
+writes how many there are in the dot: ours are too small for it. Three sites
+by a name, then "+2 more"; the details have all of them, each with who told
+of it and when.
+
 ## Typography
 
 - **Font:** EVE Sans Neue, regular, loaded from the EVE shared cache at
@@ -619,6 +639,13 @@ own (intel channels and their regions): a box as the preview box's, with
 column headers in `text-secondary` and the names in `text-strong`. What
 adds one is a section of its own under it ("Add a Channel"), never a row
 of the list.
+
+**Steps.** What the user has to do elsewhere (a userscript in the browser):
+numbered lines under a group header, each with its button at its right,
+then a spinner with what Dopamisk waits for. Once it came, what it was takes
+the steps' place. The form has the screen for itself, with Cancel and Save
+under it, always in sight. What was found by itself is behind a button
+("Change Columns"), open only if something wasn't found.
 
 **Busy.** While a job runs, a spinner and what it does show over the
 top right of the screen, without moving anything, and the buttons that

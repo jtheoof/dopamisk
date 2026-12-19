@@ -2,8 +2,10 @@
 //! the same in every theme. The window's own come from its theme.
 
 use super::intel::{Age, Layer};
+use super::mining::{self, Sites};
 use super::status::{Activity, Holder, Status};
 use crate::eve_data::universe::Universe;
+use crate::mining::settings::Filter;
 use std::collections::{HashMap, HashSet};
 
 /// What systems are coloured by.
@@ -15,6 +17,7 @@ pub enum Mode {
     Kills,
     NpcKills,
     Sovereignty,
+    Mining,
     JumpRange,
 }
 
@@ -22,13 +25,14 @@ pub enum Mode {
 type Scale = (fn(&Activity) -> u32, [u32; 5], [u32; 5]);
 
 impl Mode {
-    pub const ALL: [Mode; 7] = [
+    pub const ALL: [Mode; 8] = [
         Mode::Security,
         Mode::Hostiles,
         Mode::Jumps,
         Mode::Kills,
         Mode::NpcKills,
         Mode::Sovereignty,
+        Mode::Mining,
         Mode::JumpRange,
     ];
 
@@ -40,6 +44,7 @@ impl Mode {
             Mode::Kills => "Ships Destroyed (Last Hour)",
             Mode::NpcKills => "NPC Kills (Last Hour)",
             Mode::Sovereignty => "Sovereignty",
+            Mode::Mining => "Mining",
             Mode::JumpRange => "Jump Range",
         }
     }
@@ -53,6 +58,7 @@ impl Mode {
             Mode::Kills => "kills",
             Mode::NpcKills => "npc-kills",
             Mode::Sovereignty => "sovereignty",
+            Mode::Mining => "mining",
             Mode::JumpRange => "jump-range",
         }
     }
@@ -63,7 +69,10 @@ impl Mode {
 
     /// Whether EVE has to be asked for it.
     pub fn needs_status(self) -> bool {
-        !matches!(self, Mode::Security | Mode::Hostiles | Mode::JumpRange)
+        !matches!(
+            self,
+            Mode::Security | Mode::Hostiles | Mode::Mining | Mode::JumpRange
+        )
     }
 
     fn scale(self) -> Option<Scale> {
@@ -114,6 +123,12 @@ const FACTIONS: [(u64, u32); 7] = [
     (500011, 0xE1CFAB), // Angel Cartel
 ];
 
+/// The client's, measured on its map of ore anomalies (docs/design.md).
+/// One is much brighter than the other: they read without telling hues
+/// apart.
+pub(super) const AVAILABLE: u32 = 0x98C9D3;
+pub(super) const MINED: u32 = 0x45676F;
+
 const START: u32 = 0x399AEB;
 const IN_RANGE: u32 = 0x71E754;
 
@@ -124,6 +139,8 @@ pub struct Inputs<'a> {
     pub intel: &'a Layer,
     /// Where a jump starts, and the light years to each system in range.
     pub reach: Option<(usize, &'a HashMap<usize, f32>)>,
+    pub sites: &'a Sites,
+    pub filter: Filter,
 }
 
 /// The colours of one mode, worked out once for all systems.
@@ -131,6 +148,14 @@ pub struct Painted {
     /// By the system's index; None when there's nothing to show.
     pub systems: Vec<Option<u32>>,
     pub legend: Vec<(u32, String)>,
+    pub hollow: Hollow,
+}
+
+/// What isn't known for sure: drawn as a ring instead of a disc.
+#[derive(Default)]
+pub struct Hollow {
+    pub systems: HashSet<usize>,
+    pub legend: Option<(u32, String)>,
 }
 
 impl Painted {
@@ -144,6 +169,7 @@ impl Painted {
             return Painted {
                 systems: all.map(color).collect(),
                 legend: activity.map_or(Vec::new(), |_| steps(&from, &colors)),
+                hollow: Hollow::default(),
             };
         }
         let tenths = |&i: &usize| {
@@ -157,8 +183,10 @@ impl Painted {
                     .map(|i| step(&HOSTILES, &HOT, inputs.intel.get(&i)?.danger))
                     .collect(),
                 legend: steps(&HOSTILES, &HOT),
+                hollow: Hollow::default(),
             },
             Mode::Sovereignty => sovereignty(inputs.status, all.len(), shown),
+            Mode::Mining => mining::paint(inputs.sites, inputs.filter, all.len(), shown),
             Mode::JumpRange => {
                 let color = |i: usize| match inputs.reach {
                     Some((from, _)) if from == i => Some(START),
@@ -175,6 +203,7 @@ impl Painted {
                 Painted {
                     systems: all.map(color).collect(),
                     legend,
+                    hollow: Hollow::default(),
                 }
             }
             _ => Painted {
@@ -188,6 +217,7 @@ impl Painted {
                     .map(|tenths| tenths as f32 / 10.0)
                     .map(|s| (security_color(s), format!("{s:.1}")))
                     .collect(),
+                hollow: Hollow::default(),
             },
         }
     }
@@ -204,7 +234,15 @@ fn steps(from: &[u32; 5], colors: &[u32; 5]) -> Vec<(u32, String)> {
 }
 
 /// What a system's colour stands for, in words, for under its name.
-pub fn note(mode: Mode, inputs: &Inputs, system: usize) -> Option<String> {
+pub fn notes(mode: Mode, inputs: &Inputs, system: usize, now: i64) -> Vec<String> {
+    if mode == Mode::Mining {
+        let sites = inputs.sites.get(&system);
+        return sites.map_or(Vec::new(), |s| mining::lines(s, inputs.filter, now));
+    }
+    note(mode, inputs, system).into_iter().collect()
+}
+
+fn note(mode: Mode, inputs: &Inputs, system: usize) -> Option<String> {
     if let Some((count, ..)) = mode.scale() {
         let n = inputs
             .status
@@ -254,6 +292,7 @@ fn sovereignty(status: &Status, systems: usize, shown: &[usize]) -> Painted {
         return Painted {
             systems: vec![None; systems],
             legend: Vec::new(),
+            hollow: Hollow::default(),
         };
     };
     let mut held: HashMap<Holder, usize> = HashMap::new();
@@ -275,6 +314,7 @@ fn sovereignty(status: &Status, systems: usize, shown: &[usize]) -> Painted {
         systems: (0..systems)
             .map(|i| holders.get(&i).map(|&h| holder_color(h)))
             .collect(),
+        hollow: Hollow::default(),
     }
 }
 
@@ -344,6 +384,8 @@ mod tests {
             status,
             intel: &Layer::new(),
             reach: None,
+            sites: &Sites::new(),
+            filter: Filter::All,
         };
         Painted::new(mode, &inputs, shown)
     }
@@ -370,6 +412,8 @@ mod tests {
             status: &status,
             intel: &Layer::new(),
             reach: None,
+            sites: &Sites::new(),
+            filter: Filter::All,
         };
         let said = |system| note(Mode::Jumps, &inputs, system);
         assert_eq!((said(0), said(1)), (None, Some("9 jumps".into())));
@@ -402,6 +446,8 @@ mod tests {
             status: &status,
             intel: &Layer::new(),
             reach: None,
+            sites: &Sites::new(),
+            filter: Filter::All,
         };
         let said = |system| note(Mode::Kills, &inputs, system);
         assert_eq!((said(0), said(1)), (None, Some("1 ship destroyed".into())));
@@ -466,6 +512,8 @@ mod tests {
             status: &Status::default(),
             intel: &[(0, intel(0)), (1, intel(1)), (2, intel(30))].into(),
             reach: None,
+            sites: &Sites::new(),
+            filter: Filter::All,
         };
         let painted = Painted::new(Mode::Hostiles, &inputs, &[]);
         assert_eq!(
@@ -486,6 +534,8 @@ mod tests {
             status: &Status::default(),
             intel: &Layer::new(),
             reach: Some((from, &reach)),
+            sites: &Sites::new(),
+            filter: Filter::All,
         };
         let painted = Painted::new(Mode::JumpRange, &inputs, &[]);
         assert_eq!(painted.systems[from], Some(START));
