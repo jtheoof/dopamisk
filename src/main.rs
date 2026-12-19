@@ -24,6 +24,8 @@ mod local_scan;
 mod lock;
 mod log_tail;
 mod map;
+#[allow(dead_code)] // Until its sources and the map use it.
+mod mining;
 mod notifications;
 mod notify;
 mod panel;
