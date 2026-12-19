@@ -207,7 +207,7 @@ Some things only a character can see. To use them, log in with EVE on the **Char
 
 - **Alerts** [only near undocked characters](#alerts): Dopamisk asks EVE whether a character is docked (the scope `esi-location.read_location.v1`).
 - [Assets](#assets): what the character has (`esi-assets.read_assets.v1`), the names of the structures it's in (`esi-universe.read_structures.v1`), and setting a destination there (`esi-ui.write_waypoint.v1`). The last is the only thing that Dopamisk changes in the game, and only when you click it.
-- Telling friends from hostiles: the contacts, with their standings, of the character (`esi-characters.read_contacts.v1`), its corporation (`esi-corporations.read_contacts.v1`) and its alliance (`esi-alliances.read_contacts.v1`).
+- [Telling friends from hostiles](#friends-and-hostiles) by your contacts, too: those, with their standings, of the character (`esi-characters.read_contacts.v1`), its corporation (`esi-corporations.read_contacts.v1`) and its alliance (`esi-alliances.read_contacts.v1`).
 
 A login from before one of these was added goes on working for the rest: Dopamisk says where you need to log in again.
 
@@ -219,7 +219,7 @@ What's kept, and where:
 
 To take it back, press **Log Out**: the entry is removed, and EVE is told that the token doesn't count any more. You can also do it on EVE's site, under [Authorized Apps](https://developers.eveonline.com/authorized-apps); Dopamisk then asks you to log in again.
 
-While a login waits, for five minutes at most, Dopamisk listens on port 17865 of your own computer (`localhost`) for the browser to come back. To use an EVE application of your own, [register one](https://developers.eveonline.com/applications) with the scopes above and the callback `http://localhost:17865/callback`, and put its client ID in `~/.config/dopamisk/client_id`. There's no client secret to give.
+While a login waits, for five minutes at most, Dopamisk listens on port 17865 of your own computer (`localhost`) for the browser to come back. To use an EVE application of your own, [register one](https://developers.eveonline.com/applications) with all the scopes above, which may be more after an update, and the callback `http://localhost:17865/callback`, and put its client ID in `~/.config/dopamisk/client_id`. There's no client secret to give.
 
 #### Dock
 
@@ -295,6 +295,18 @@ With **Kills from zKillboard** ticked, as it is to begin with, the kills zKillbo
 
 To tell pilots' names from other words, Dopamisk asks ESI, EVE's public API, about the words in these channels that could be one, and gets from zKillboard who was active lately. The answers are kept in `~/.cache/dopamisk/pilots.json`. Nothing is asked of either while no intel channel is set.
 
+#### Friends and hostiles
+
+Wherever Dopamisk shows pilots and ships, it tells those who are with you from the others. A friend has the flag EVE gives them before their name, which is in blue: a green star for your corporation, a blue star for your alliance, a blue plus for good standing. The others have an orange or red minus for bad standing, or an amber equals sign for none. Friends and hostiles are counted apart ("3 hostiles", "2 friendly"), and a friend's loss is a "Loss", in red, where a hostile's is a "Kill".
+
+- **Your corporation and alliance** are known without anything to set up. For your **contacts**, with their standings, log in with EVE: see [EVE logins](#eve-logins). The **Intel** screen says whose were read, and when.
+- Somebody Dopamisk knows nothing of has no flag, and counts as hostile. So does a ship nobody said whose it is: it has a `?` while friends are there.
+- With several characters, what your main says of somebody counts first, and the others only where it says nothing. Your own characters are always friends.
+- A system with only friends has no glow on the map, opens no popup by itself, and isn't new in the Feed. Friends' ships are blue on the map, with a small plus.
+- Friends don't set off an **Intel Is Reported** [alert](#alerts), unless you name them in it. An alert never waits to find out: if only friends turn out to be there, its notification says so. A desktop notification, the only kind there is on GNOME and X11, stays as it was sent. **In-Game Threat** goes by what your client shows.
+
+To know, Dopamisk asks ESI for the IDs of your characters by their names, then who they and the pilots reported or scanned fly for, by their IDs, and again now and then; with a login, also for your contacts, every 15 minutes. Your contacts are only kept in memory, and go when you log out, or when the keyring is locked and Dopamisk finds it so. A map opened on its own with `dopamisk map`, without Dopamisk running, can take half an hour to hear that you logged out elsewhere. Nothing is asked before there's an intel channel, an alert that looks at kills, an In-Game Threat with **Look Up Who They Are**, or a list of pilots scanned.
+
 #### Intel Reports
 
 **Intel Reports**, at the bottom of the sidebar, opens in a window of its own: the last hour of the intel channels, with the systems, pilots, ships, camps and kills standing out, and how many jumps each system is from your nearest character. Search finds what was meant as well as what was written ("sabre" also finds it in Chinese), and the options show the reporter, the channel or the region, put the newest last, or make the rows compact. The times are EVE's.
@@ -316,10 +328,10 @@ Kills come from all of New Eden, so to begin with only systems within 9 jumps of
 
 **Intel Scanner**, below the Feed, opens in a window of its own. In the game, click in Local's member list or the directional scanner's results and press Ctrl+A then Ctrl+C: the scan opens by itself, or press **Paste**.
 
-- A list of pilots becomes a table: corporation, alliance, how dangerous they are, whether they fly in gangs, what they've flown lately, and what zKillboard tags them with (Cyno, Blops, FC, Ganker, Awox...), by its rules and in its colours: point at the tags for what they mean. Click a column to sort by it, double-click a pilot to open zKillboard. Totals per alliance, corporation and militia are beside it.
+- A list of pilots becomes a table: corporation, alliance, how dangerous they are, whether they fly in gangs, what they've flown lately, and what zKillboard tags them with (Cyno, Blops, FC, Ganker, Awox...), by its rules and in its colours: point at the tags for what they mean. [Hostiles](#friends-and-hostiles) come first. Click a column to sort by it, double-click a pilot to open zKillboard. Totals per alliance, corporation and militia are beside it.
 - A d-scan becomes ships by class and by type, structures and the rest, all of it or only what's on or off grid.
-- **Copy as Image** puts the scan on the clipboard as a picture, for a chat.
-- **Options** turns the opening off for either kind, leaves out your own characters and the pilots, corporations and alliances you name, and picks the columns.
+- **Copy as Image** puts the scan on the clipboard as a picture, for a chat. It doesn't show who's your friend. But if you leave your friends out of the table, they aren't in the picture either: whoever has the same list can tell who's missing.
+- **Options** turns the opening off for either kind, leaves out your own characters, your friends if you like, and the pilots, corporations and alliances you name, and picks the columns.
 
 To notice scans, Dopamisk looks at text as it's copied, on your computer only. A list of pilots is taken only while an EVE client has the focus. Anything that isn't a scan, nor about [sites to mine](docs/mining-sources.md), is dropped at once, never kept, logged or sent, and what password managers mark as secret isn't read. The pilots' names go to ESI and their IDs to zKillboard; the answers are kept in `~/.cache/dopamisk/scanner.json`. A d-scan is sent nowhere.
 
@@ -359,7 +371,7 @@ EVE has a new list once an hour, and it's only asked for with the window open; h
 
 The **Alerts** screen has the rules. No alert goes off until there's one that's on: without any, the screen says so, and adds the most useful one in a click (hostiles reported within 5 jumps of your characters). Or press **New Alert** and go step by step: what sets it off, the details, then what to do. The sentence above the buttons says what you made. Go back as you like, also with the mouse's side buttons, unless they switch your clients, as they do to begin with (`enable_mouse_buttons`): nothing you chose is lost. The alerts work as long as Dopamisk runs (`dopamisk start`), with every window closed.
 
-- **Intel Is Reported**: any pilot or ship, pilots and ship classes you choose, a gate camp, bubbles, a wormhole, an ESS or a skyhook, from and to a number of jumps from a system, from one of your characters or from any of them. It needs your [intel channels](#intel-channels). **Also Look at Kills on zKillboard**, ticked to begin with, counts the killers and their ships as reported where the kill was. Kills that your own alliance or corporation made are left out: to know them, Dopamisk asks ESI who your characters fly for. **Only Undocked Characters** leaves out the characters that are docked: it needs an [EVE login](#eve-logins) for each of them. Those that aren't logged in, and those EVE doesn't answer for within two seconds, count as undocked, so that no alert is missed.
+- **Intel Is Reported**: any pilot or ship, pilots and ship classes you choose, a gate camp, bubbles, a wormhole, an ESS or a skyhook, from and to a number of jumps from a system, from one of your characters or from any of them. It needs your [intel channels](#intel-channels). **Also Look at Kills on zKillboard**, ticked to begin with, counts the killers and their ships as reported where the kill was. [Friends](#friends-and-hostiles) don't set it off unless you name them, nor do kills they had a part in. **Only Undocked Characters** leaves out the characters that are docked: it needs an [EVE login](#eve-logins) for each of them. Those that aren't logged in, and those EVE doesn't answer for within two seconds, count as undocked, so that no alert is missed.
 - **In-Game Threat**: a hostile shows up in Local, or something new on your overview, as your clients' windows show it: see [Local threats](#local-threats) and [Overview threats](#overview-threats). The first time, its details have you show Dopamisk where each is in the EVE window, for all your characters. From then on the **Threats** screen is where to change that, choose the overview's tabs and see what each client shows; the alert only says so if something has to be put right. It isn't held back for a minute as the others are, as those who come after the first are news too: with a pause you choose, those who come during it aren't told of. Also, its desktop notification is critical unless you choose otherwise. It also works without a panel (`dopamisk daemon`), with desktop notifications only. If you used the watchers of 1.0.0, those that were on are alerts now, and do what they did.
 - **It Happens to You**: one of your characters is attacked, warp scrambled, decloaked, in combat or out of it, out of charges, done with an asteroid, or invited to a conversation. EVE writes these in its game logs, so "Log game info to file" must be on, and the game in English.
 - **Somebody Writes**: a message in any chat channel your characters have open, by its channel, its sender or its words.
