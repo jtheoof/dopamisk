@@ -1,5 +1,5 @@
 use crate::alerts::rules::AlertSettings;
-use crate::mining::settings::MiningSettings;
+use crate::mining::settings::{Filter, MiningSettings};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -426,7 +426,7 @@ pub enum MapIntel {
 #[serde(default)]
 pub struct MapSettings {
     /// What systems are coloured by: `security`, `hostiles`, `jumps`,
-    /// `kills`, `npc-kills`, `sovereignty` or `jump-range`.
+    /// `kills`, `npc-kills`, `sovereignty`, `mining` or `jump-range`.
     pub colors: String,
     /// The regions open in tabs, by name.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -438,6 +438,9 @@ pub struct MapSettings {
     pub ship: String,
     /// The level of Jump Drive Calibration, 0 to 5.
     pub jump_calibration: u8,
+    /// Which sites are shown, with `mining`: `all`, `ore`, `ice` or
+    /// `mercoxit`.
+    pub sites: Filter,
     /// Which intel is listed in the history and opens popups.
     pub intel: MapIntel,
     /// New intel opens its popup by itself.
@@ -459,6 +462,7 @@ impl Default for MapSettings {
             nearby_jumps: 5,
             ship: "capital".into(),
             jump_calibration: 5,
+            sites: Filter::All,
             intel: MapIntel::Feed,
             popups: true,
             pictures: true,
