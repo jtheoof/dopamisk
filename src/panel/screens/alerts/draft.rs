@@ -338,7 +338,7 @@ impl Draft {
         match step {
             Step::Kind => self.kind.is_none().then_some("Pick what sets it off."),
             // Going on would close it, and lose what was set.
-            Step::Details if self.boxed => Some("Apply the region or close the box first."),
+            Step::Details if self.boxed => Some("Press Apply Region or Close the Box first."),
             Step::Details => rule.when.problem(),
             Step::Does => {
                 if let Some(Sound::File(path)) = &rule.sound {

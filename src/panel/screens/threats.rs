@@ -53,7 +53,7 @@ const LOCAL: Words = Words {
            and again when more arrive. Neutral standing is white and isn't counted: give it a colour in the \
            overview settings to count neutrals too.",
     no_region: "No region yet: set one over an EVE client's Local member list.",
-    picking: "Drag the box over Local's standing flags, then Apply.",
+    picking: "Drag the box over Local's standing flags, then press Apply Region.",
     picking_help: "Drag the box over the standing flags of the Local member list (its title \
                    strip or inside it moves it, its edges resize it). It outlines the flags \
                    it counts. Every client is watched at the same place in its window. To \
@@ -70,11 +70,11 @@ const GRID: Words = Words {
            grid. Only while a tab ticked Alert below is selected (the first tab, e.g. Combat, \
            when none is): on any other tab it waits.",
     no_region: "No region yet: set one over an EVE client's overview.",
-    picking: "Drag the box over the tabs and entries, then Apply.",
+    picking: "Drag the box over the tabs and entries, then press Apply Region.",
     picking_help: "Drag the box from just left of the first tab's label to past the last tab \
                    to watch, and down to the bottom of the overview, with a tab selected. It \
                    outlines the selected tab's line and each entry it counts, and names the \
-                   tab in its strip. Apply sets the tabs up as the box shows them: the grid \
+                   tab in its strip. Apply Region sets the tabs up as the box shows them: the grid \
                    scan then looks for them at that height only. To look up who they are, \
                    have the Name and Type columns in the box, whole.",
 };
@@ -505,7 +505,7 @@ impl ThreatsView {
             out.push(
                 Note::new(
                     "The tabs aren't set up: press Change Region, with the overview's tabs in the \
-                     box and one of them selected, then Apply.",
+                     box and one of them selected, then Apply Region.",
                     Tone::Negative,
                 )
                 .into_any_element(),
