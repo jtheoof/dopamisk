@@ -93,6 +93,12 @@ pub struct Told {
     pub what: String,
     /// What the player asked to be told, a sentence each.
     pub because: Vec<String>,
+    /// Others were there already: it's still the same threat.
+    pub grows: bool,
+    /// The alerts were resting: only the Feed is told.
+    pub held_back: bool,
+    /// It's to be shown on a card.
+    pub card: bool,
     /// The desktop was told as well.
     pub desktop: bool,
     /// For the desktop, if it has to be told in place of a card.
@@ -120,7 +126,7 @@ impl Told {
 /// What there is to show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum News {
-    /// An alert went out, with the count.
+    /// An alert went off, with the count.
     Counted(Told),
     /// Who it was about, as far as it's known by now.
     Found(Report),
@@ -537,6 +543,9 @@ mod tests {
             count: 2,
             what: "2 hostiles".into(),
             because: Vec::new(),
+            grows: false,
+            held_back: false,
+            card: true,
             desktop: false,
             urgency: Urgency::Critical,
         }

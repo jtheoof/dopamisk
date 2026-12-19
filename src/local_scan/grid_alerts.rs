@@ -49,6 +49,8 @@ pub struct Alert {
     pub tab: Option<String>,
     /// The most entries any of `characters` lists.
     pub entries: u32,
+    /// One of them listed others already.
+    pub grows: bool,
     /// The clients that see more than before, in input order.
     pub characters: Vec<String>,
 }
@@ -73,9 +75,8 @@ impl Alerts {
             .retain(|(character, _), _| clients.iter().any(|c| &c.character == character));
         self.last.retain(|_, (at, _)| *at + ECHO > now);
 
-        // (Place, tab) -> (known system, most entries, characters), in
-        // order.
-        let mut rising: Vec<(Key, bool, u32, Vec<String>)> = Vec::new();
+        // By place and tab, in order.
+        let mut rising: Vec<(Key, Alert)> = Vec::new();
         for c in clients {
             let Some(entries) = c.entries else {
                 continue;
@@ -96,30 +97,35 @@ impl Alerts {
                 Some(s) => (s.clone(), true),
                 None => (c.character.clone(), false),
             };
-            let place = (place, c.tab.clone());
-            match rising.iter_mut().find(|r| r.0 == place) {
-                Some(r) => {
-                    r.2 = r.2.max(entries);
-                    r.3.push(c.character.clone());
+            let key = (place, c.tab.clone());
+            match rising.iter_mut().find(|r| r.0 == key) {
+                Some((_, alert)) => {
+                    alert.entries = alert.entries.max(entries);
+                    alert.grows |= baseline > 0;
+                    alert.characters.push(c.character.clone());
                 }
-                None => rising.push((place, known, entries, vec![c.character.clone()])),
+                None => {
+                    let alert = Alert {
+                        place: key.0.clone(),
+                        known_system: known,
+                        tab: key.1.clone(),
+                        entries,
+                        grows: baseline > 0,
+                        characters: vec![c.character.clone()],
+                    };
+                    rising.push((key, alert));
+                }
             }
         }
 
         let mut alerts = Vec::new();
-        for (place, known_system, entries, characters) in rising {
-            if self.last.get(&place).is_some_and(|&(_, n)| entries <= n) {
+        for (key, alert) in rising {
+            let told = self.last.get(&key);
+            if told.is_some_and(|&(_, n)| alert.entries <= n) {
                 continue;
             }
-            self.last.insert(place.clone(), (now, entries));
-            let (place, tab) = place;
-            alerts.push(Alert {
-                place,
-                known_system,
-                tab,
-                entries,
-                characters,
-            });
+            self.last.insert(key, (now, alert.entries));
+            alerts.push(alert);
         }
         alerts
     }
@@ -168,16 +174,14 @@ mod tests {
         let grid = |a, b| [client("A", Some("X"), a), client("B", Some("X"), b)];
         assert!(alerts.update(&grid(Some(0), Some(0)), at(0)).is_empty());
         // A rat lands; A sees it first, B a capture later.
-        assert_eq!(
-            sent(&alerts.update(&grid(Some(1), Some(0)), at(1000))),
-            [("X", 1, vec!["A"])]
-        );
+        let first = alerts.update(&grid(Some(1), Some(0)), at(1000));
+        assert_eq!(sent(&first), [("X", 1, vec!["A"])]);
+        assert!(!first[0].grows);
         assert!(alerts.update(&grid(Some(1), Some(1)), at(2000)).is_empty());
         // Both see the next one at once: one alert naming both.
-        assert_eq!(
-            sent(&alerts.update(&grid(Some(2), Some(2)), at(10_000))),
-            [("X", 2, vec!["A", "B"])]
-        );
+        let next = alerts.update(&grid(Some(2), Some(2)), at(10_000));
+        assert_eq!(sent(&next), [("X", 2, vec!["A", "B"])]);
+        assert!(next[0].grows);
     }
 
     #[test]

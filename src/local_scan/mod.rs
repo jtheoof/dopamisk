@@ -64,7 +64,7 @@ use crate::config::{Config, OverviewTab, ScanRegion, ScanSettings};
 use crate::eve_settings::layout::Layout;
 use crate::notify::{self, Urgency};
 use alerts::{Alerts, Client, Samples, HOLD};
-use judge::{Does, Judge};
+use judge::Judge;
 use systems::SystemTracker;
 
 /// How often each system's Local is captured (one of its clients at a
@@ -625,8 +625,25 @@ struct Told<'a> {
     /// "3 hostiles", "2 entries on Combat".
     #[cfg_attr(not(unix), allow(dead_code))]
     what: String,
+    /// Others were there already.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    grows: bool,
     /// Who sees it.
     of: &'a [String],
+}
+
+/// What was done about it, for the panel.
+#[cfg(unix)]
+struct Done {
+    /// The alerts, a sentence each.
+    because: Vec<String>,
+    /// They were resting: nothing was.
+    held_back: bool,
+    card: bool,
+    /// Have the names read.
+    names: bool,
+    desktop: bool,
+    urgency: Urgency,
 }
 
 #[derive(Default)]
@@ -906,6 +923,8 @@ impl Scanner {
         };
         let does = (self.judge).judge(&settings, told.watch, &places, Instant::now());
         let Some(does) = does else {
+            #[cfg(unix)]
+            self.rested(told, judge::reasons(&settings, told.watch), tracker);
             return;
         };
         // Where there's no panel to show ours, the desktop's takes its place.
@@ -927,16 +946,45 @@ impl Scanner {
             }
         }
         #[cfg(unix)]
-        if popup {
-            self.show(told, does, tracker);
-        }
+        self.tell_panel(
+            told,
+            Done {
+                because: does.because,
+                held_back: false,
+                card: popup,
+                // Only where the notification they were chosen for shows.
+                names: does.names && popup,
+                desktop: does.desktop,
+                urgency: does.urgency,
+            },
+            tracker,
+        );
         #[cfg(not(unix))]
-        let _ = (popup, tracker);
+        let _ = tracker;
     }
 
-    /// Have the panel show a card, and the names read of those it's about.
+    /// A threat that nothing was done about, as the alerts for it rest: the
+    /// Feed has it all the same.
     #[cfg(unix)]
-    fn show(&mut self, told: &Told, does: Does, tracker: &SystemTracker) {
+    fn rested(&mut self, told: &Told, because: Vec<String>, tracker: &SystemTracker) {
+        if because.is_empty() {
+            return;
+        }
+        let done = Done {
+            because,
+            held_back: true,
+            card: false,
+            names: false,
+            desktop: false,
+            urgency: Urgency::Normal,
+        };
+        self.tell_panel(told, done, tracker);
+    }
+
+    /// Have the panel keep it in the Feed, and show a card if it's to, and
+    /// the names read of those it's about.
+    #[cfg(unix)]
+    fn tell_panel(&mut self, told: &Told, done: Done, tracker: &SystemTracker) {
         let watch = told.watch;
         let hit = |character: &str| {
             let client = self.clients.get(character)?;
@@ -959,7 +1007,7 @@ impl Scanner {
             return;
         };
         self.told += 1;
-        let card = who::Told {
+        let told_of = who::Told {
             alert: self.told,
             watch,
             place: told.place.to_string(),
@@ -968,12 +1016,15 @@ impl Scanner {
             time: crate::intel::positions::now(),
             count: told.count,
             what: told.what.clone(),
-            because: does.because,
-            desktop: does.desktop,
-            urgency: does.urgency,
+            because: done.because,
+            grows: told.grows,
+            held_back: done.held_back,
+            card: done.card,
+            desktop: done.desktop,
+            urgency: done.urgency,
         };
-        who::tell(who::News::Counted(card.clone()));
-        let Some((_, seen)) = best.filter(|_| does.names) else {
+        who::tell(who::News::Counted(told_of.clone()));
+        let Some((_, seen)) = best.filter(|_| done.names) else {
             return;
         };
         // All of a system see the same Local, but each its own grid.
@@ -982,7 +1033,7 @@ impl Scanner {
             Watch::Grid => vec![seen_by],
         };
         let clients = self.played(tracker);
-        self.who.alerted(card, of, Some(seen), clients);
+        self.who.alerted(told_of, of, Some(seen), clients);
     }
 
     /// Count the hostile flags in a client's Local crop; returns them.
@@ -1275,6 +1326,7 @@ impl Scanner {
                 known_system: alert.known_system,
                 count: alert.threats,
                 what: threats_label(alert.threats),
+                grows: alert.grows,
                 of: &alert.characters,
             };
             self.alert(&told, "Danger in local", &body, tracker);
@@ -1333,6 +1385,7 @@ impl Scanner {
                 known_system: alert.known_system,
                 count: alert.entries,
                 what,
+                grows: alert.grows,
                 of: &alert.characters,
             };
             self.alert(&told, "New on grid", &body, tracker);

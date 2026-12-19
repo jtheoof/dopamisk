@@ -62,7 +62,7 @@ pub struct Notification {
     pub asked: Vec<Found>,
     /// What the player asked to be told, a sentence each.
     pub because: Vec<String>,
-    /// Which of my characters it happened to, if it did.
+    /// Which of my characters it happened to, or whose client it was seen in.
     pub own: Option<Own>,
 }
 

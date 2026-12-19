@@ -1021,15 +1021,14 @@ what moves may still be there. So that it stays worth it:
 
 ## Feed
 
-What happened lately that concerns the player, the newest first: intel
-and kills, whatever an alert asked for (but In-Game Threats, so far),
-and what Dopamisk says of itself. A notification interrupts and goes;
-the Feed keeps what it said. It's one list in three places, the tab
-History of its window (beside Now, what's known of each system at this
-moment), beside the dock and over the map, with the same entries, choice
-and words. The window opens at the tab open last, or at History when its
-icon has a number; with Now open, the other tab has that number:
-"History (2)".
+What happened lately that concerns the player, the newest first: intel and
+kills, whatever an alert asked for, and what Dopamisk says of itself. A
+notification interrupts and goes; the Feed keeps what it said. It's one
+list in three places, the tab History of its window (beside Now, what's
+known of each system at this moment), beside the dock and over the map,
+with the same entries, choice and words. The window opens at the tab open
+last, or at History when its icon has a number; with Now open, the other
+tab has that number: "History (2)".
 
 - **Its icon** is our drawing of the one EVE has for its notifications, in
   the dock, the sidebar, its window and on the map's button.
@@ -1058,6 +1057,14 @@ icon has a number; with Now open, the other tab has that number:
   moves up, and after a quarter of an hour without a word the next report
   is another entry. A chat alert about intel is the same entry as the
   intel.
+- **Who was seen in Local or on the overview** is apart from what's said of
+  the system: it's what the player's own client showed. There's an entry
+  for each system's Local and each character's overview, only from alerts,
+  however they told of it. It starts with the count ("3 hostiles", "2
+  entries"), then says where ("In Local", "On Combat") on the second
+  line, as the first has no room for it over the map. Who they are comes
+  into it as it's read, which is nothing new to count. More of them are
+  the same entry; whoever comes once the others had left is another.
 - **Pressed, it opens in place**, one at a time: what its notification
   shows, with the same rows, details and buttons. Another press closes it,
   or Escape, and the keyboard is back on it; over the map too, before the
