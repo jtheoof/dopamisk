@@ -93,10 +93,6 @@ httpdate = "1"
 [dev-dependencies]
 # Unique socket and temp dir names for the integration tests.
 uuid = { version = "1", features = ["v4"] }
-# The try-out that reads names from pictures of the client
-# (examples/read_names): draws EVE's font with FreeType's auto-hinter, as
-# the client does. Already in the tree through swash.
-skrifa = "0.40"
 
 [target.'cfg(unix)'.dependencies]
 x11rb = { version = "0.13", features = ["all-extensions", "cursor"] }
@@ -124,6 +120,10 @@ gbm = { version = "0.18", default-features = false }
 # Hinted (TrueType + CFF) glyph rasterization, shaping and subpixel AA for
 # the Wayland preview titles. Already in the tree via gpui's text stack.
 swash = "0.2"
+# Draws EVE's font with FreeType's auto-hinter, as the client does, to read
+# names from pictures of it (see local_scan::who). Already in the tree
+# through swash.
+skrifa = "0.40"
 # System tray icon (StatusNotifierItem over D-Bus): what KDE Plasma,
 # waybar's tray module and GNOME's AppIndicator extension display. Pure
 # Rust over zbus, so no GTK / libappindicator. The blocking API runs the

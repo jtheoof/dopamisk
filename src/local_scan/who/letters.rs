@@ -32,6 +32,12 @@ const SPREAD: f32 = 6.0;
 const WORST: f32 = 48.0;
 /// A letter's side is this much brighter than what's beside it.
 const EDGE: f32 = 8.0;
+/// Text differs this much from what's beside it, on this many rows...
+const INK: f32 = 24.0;
+const INK_ROWS: usize = 2;
+/// ...and starts and ends at most this many columns beside that.
+const BEFORE: usize = 3;
+const AFTER: usize = 4;
 /// How many different last letters are followed at each pixel.
 const FOLLOWED: usize = 3;
 /// A start this much worse than one further on isn't followed.
@@ -197,6 +203,42 @@ impl Strip {
 }
 
 impl Strip {
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    /// Columns `from..to` of it.
+    pub fn cut(&self, from: usize, to: usize) -> Strip {
+        Strip {
+            width: to - from,
+            rows: self.rows,
+            pixels: self.pixels[from * self.rows..to * self.rows].to_vec(),
+            opacity: self.opacity,
+        }
+    }
+
+    /// Where there may be text, as columns `from..to`: what's further than
+    /// `gap` from the next is apart.
+    pub fn stretches(&self, gap: usize) -> Vec<(usize, usize)> {
+        let columns: Vec<_> = self.pixels.chunks(self.rows).collect();
+        let mut found: Vec<(usize, usize)> = Vec::new();
+        for x in 1..self.width {
+            let pairs = columns[x].iter().zip(columns[x - 1]);
+            let ink = pairs.filter(|(a, b)| (a[1] - b[1]).abs() > INK).count();
+            if ink < INK_ROWS {
+                continue;
+            }
+            match found.last_mut() {
+                Some((_, last)) if x - *last <= gap => *last = x,
+                _ => found.push((x, x)),
+            }
+        }
+        let around = |(from, to): (usize, usize)| {
+            (from.saturating_sub(BEFORE), (to + AFTER).min(self.width))
+        };
+        found.into_iter().map(around).collect()
+    }
+
     /// The columns that differ from the one before: a letter's side does.
     fn edges(&self) -> Vec<bool> {
         let columns: Vec<_> = self.pixels.chunks(self.rows).collect();
@@ -464,8 +506,33 @@ impl Letters {
     }
 }
 
-/// For the test with made-up names.
+/// For tests, whose pictures are drawn with the same letters.
+#[cfg(test)]
 impl Letters {
+    /// Draw `text` from column `x` of a picture on, standing on `baseline`.
+    pub fn draw_on(
+        &self,
+        picture: &mut image::RgbImage,
+        text: &str,
+        (x, baseline): (u32, i64),
+        opacity: f32,
+    ) {
+        let across = (x, picture.width());
+        let mut strip = Strip::new(picture, self, baseline, across, opacity).unwrap();
+        self.draw(&mut strip, text, 0);
+        let top = baseline as u32 - self.above as u32;
+        for (i, pixel) in strip.pixels.iter().enumerate() {
+            let (dx, dy) = ((i / strip.rows) as u32, (i % strip.rows) as u32);
+            picture.put_pixel(x + dx, top + dy, image::Rgb(pixel.map(|v| v as u8)));
+        }
+    }
+
+    /// How wide `text` is.
+    pub fn wide(&self, text: &str) -> u32 {
+        let advance = |c| self.glyphs.iter().find(|g| g.letter == c).unwrap().advance;
+        text.chars().map(advance).sum::<usize>() as u32
+    }
+
     pub fn draw(&self, strip: &mut Strip, text: &str, mut x: usize) {
         let before = strip.pixels.clone();
         let mut cover = vec![(0.0f32, 0.0f32); strip.pixels.len()];
@@ -493,24 +560,105 @@ impl Letters {
     }
 }
 
-impl Strip {
-    pub fn lift(&mut self, veil: f32) {
-        for p in &mut self.pixels {
-            *p = p.map(|v| (v + (255.0 - v) * veil).round());
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use image::{Rgb, RgbImage};
+
+    /// The font of the tests: EVE's can't come with Dopamisk.
+    pub const FONT: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
+
+    /// The same letters at random each time.
+    pub struct Random(pub u64);
+
+    impl Random {
+        pub fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 20) as usize % n
+        }
+
+        fn name(&mut self) -> String {
+            let set: Vec<char> = PILOT.chars().filter(|c| c.is_alphanumeric()).collect();
+            let mut word = |n| {
+                (0..n)
+                    .map(|_| set[self.below(set.len())])
+                    .collect::<String>()
+            };
+            format!("{} {}", word(6), word(8))
         }
     }
 
-    pub fn light(&self) -> f32 {
-        let sum: f32 = self.pixels.iter().flatten().sum();
-        sum / (self.pixels.len() * 3) as f32
+    /// Something behind the window: a glow, brighter to the right, and stars.
+    fn scene(light: u8, stars: usize, random: &mut Random) -> RgbImage {
+        let mut picture = RgbImage::from_fn(260, 30, |x, y| {
+            let glow = (u32::from(light) + x / 8 + y / 4).min(255) as u8;
+            Rgb([glow, glow.saturating_sub(4), glow / 2 + 10])
+        });
+        for _ in 0..stars {
+            let (x, y) = (random.below(260) as u32, random.below(30) as u32);
+            picture.put_pixel(x, y, Rgb([230, 230, 255]));
+        }
+        picture
     }
 
-    /// Whether it has text, or a lot of edges.
-    pub fn busy(&self) -> bool {
-        let edges = self.pixels.windows(self.rows + 1);
-        edges
-            .filter(|w| (w[0][0] - w[self.rows][0]).abs() > 60.0)
-            .count()
-            > 12
+    fn read(letters: &Letters, picture: &RgbImage, opacity: f32) -> Option<Line> {
+        let strip = Strip::new(picture, letters, 20, (0, picture.width()), opacity)?;
+        letters.read(&strip, false)
+    }
+
+    #[test]
+    fn reads_made_up_names_over_anything() {
+        let letters = Letters::new(FONT, 14.0, PILOT).unwrap();
+        let mut random = Random(7);
+        for light in [0, 20, 60, 120, 200] {
+            let mut unsure = 0;
+            for _ in 0..6 {
+                let name = random.name();
+                let mut picture = scene(light, 4, &mut random);
+                letters.draw_on(&mut picture, &name, (3, 20), 0.75);
+                let line = read(&letters, &picture, 0.75);
+                match line.filter(|l| l.cells.iter().all(Cell::sure)) {
+                    Some(line) => assert_eq!(line.text, name, "over {light}"),
+                    None => unsure += 1,
+                }
+            }
+            assert!(unsure <= 2, "{unsure} not read over {light}");
+        }
+    }
+
+    #[test]
+    fn says_so_when_it_is_not_sure() {
+        let letters = Letters::new(FONT, 14.0, PILOT).unwrap();
+        // Letters it doesn't know, or of another size.
+        let others = Letters::new(FONT, 14.0, "#&@%").unwrap();
+        let bigger = Letters::new(FONT, 17.0, PILOT).unwrap();
+        for (drawn, text) in [(&others, "#&@%"), (&bigger, "Jane Example")] {
+            let mut picture = scene(20, 0, &mut Random(1));
+            drawn.draw_on(&mut picture, text, (3, 20), 0.75);
+            let line = read(&letters, &picture, 0.75);
+            assert!(
+                line.is_none_or(|l| !l.cells.iter().all(Cell::sure)),
+                "{text}"
+            );
+        }
+        // Nothing there.
+        let empty = read(&letters, &scene(20, 0, &mut Random(1)), 0.75);
+        assert!(empty.is_none());
+    }
+
+    #[test]
+    fn stretches_are_apart() {
+        let letters = Letters::new(FONT, 14.0, PILOT).unwrap();
+        let mut picture = scene(20, 0, &mut Random(1));
+        letters.draw_on(&mut picture, "Jane Example", (10, 20), 0.75);
+        letters.draw_on(&mut picture, "Sabre", (150, 20), 0.75);
+        let strip = Strip::new(&picture, &letters, 20, (0, 260), 0.75).unwrap();
+        let found = strip.stretches(12);
+        assert_eq!(found.len(), 2);
+        let read = |(from, to)| letters.read(&strip.cut(from, to), false).unwrap().text;
+        assert_eq!(read(found[0]), "Jane Example");
+        assert_eq!(read(found[1]), "Sabre");
     }
 }
