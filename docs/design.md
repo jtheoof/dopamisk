@@ -558,7 +558,8 @@ with `selected`, its border `border-primary`, while that's shown.
 An icon-only button, for row actions where labels won't fit (Move
 Up, Move Down, Remove): a 32 px square with the icon centred, the same
 frame, and its action spoken by screen readers in Title Case. Its
-tooltip says it as well: an icon alone has to be guessed.
+tooltip says it as well: an icon alone has to be guessed. A tooltip that
+only names the action is in Title Case too.
 
 **One action, one name.** An action has the same name, icon and place in
 every Dopamisk window. A new control that does what another one does

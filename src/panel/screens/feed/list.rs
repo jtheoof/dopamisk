@@ -531,7 +531,6 @@ impl FeedList {
             .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Close)));
         let open = Button::icon_only("window", icons::WINDOW, "Open in a Window")
             .bare()
-            .tip("Open in a Window")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Window)));
         let title = div()
             .flex()

@@ -960,7 +960,6 @@ impl AssetsView {
         let close = Button::icon_only("close-all", icons::CLOSE_ALL, "Collapse All")
             .bare()
             .small()
-            .tip("Collapse all")
             .disabled(nothing)
             .on_click(cx.listener(|this, _, _, cx| this.close_all(cx)));
         let titles = columns.iter().map(|&column| {
