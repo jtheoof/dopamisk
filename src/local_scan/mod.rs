@@ -502,8 +502,8 @@ pub fn toggle_paused() {
     shared.set_paused(paused);
     let what = match (local, grid) {
         (true, false) => "Local",
-        (false, true) => "Grid scan",
-        _ => "Local and grid scan",
+        (false, true) => "Overview",
+        _ => "Local and overview",
     };
     if paused {
         println!("Threat watch paused via hotkey");

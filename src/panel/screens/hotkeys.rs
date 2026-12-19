@@ -304,8 +304,8 @@ impl Render for HotkeysView {
                     .subtitle("One key to hide the previews, or to pause the threat watch.")
                     .help(
                         "Toggle Previews shows or hides every preview. Pause Threat Watch \
-                         stops and restarts both threat watchers (Local and the grid scan), \
-                         with a notification each time; restarting Dopamisk resumes them. \
+                         stops and restarts both threat watchers (Local and the overview), \
+                         with a desktop notification each time; restarting Dopamisk resumes them. \
                          Both work with keyboard cycling off.",
                     )
                     .child(self.binding_row(Binding::TogglePreviews, &config))
