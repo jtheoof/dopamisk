@@ -27,7 +27,7 @@ use super::ships::Ships;
 use super::symbols;
 use super::{Map, Shared, Tab, MOST_JUMPS};
 use crate::clock::ago;
-use crate::config::{MapIntel, MapSettings};
+use crate::config::{FeedIntel, MapSettings};
 use crate::feed::Entry;
 use crate::intel::popup::{Most, Popup};
 use crate::intel::positions::now;
@@ -282,7 +282,7 @@ pub struct MapView {
     rows: ScrollHandle,
     card: Option<Card>,
     /// Which intel is listed.
-    which: Choices<Choice<MapIntel>>,
+    which: Choices<Choice<FeedIntel>>,
     /// The keyboard goes there with the next frame.
     to_choice: bool,
     /// The list as it's shown, whether its rows wait for the pointer, the
@@ -441,7 +441,7 @@ impl MapView {
         let (data, mode, ship) = (map.data, map.mode, map.ship);
         let (level, jumps) = (map.settings.jump_calibration, map.settings.nearby_jumps);
         let (from, around) = (map.from, map.around);
-        let (listed, which) = (map.settings.intel, map.intel_choices(cx));
+        let (listed, which) = (map.shared.config(cx).feed.intel, map.intel_choices(cx));
         let filter = map.settings.sites;
         let name = |system: Option<usize>| system.map_or("", |s| data.systems[s].name.as_str());
         let modes = choices(Mode::ALL, |m| m.name().into());
@@ -633,7 +633,7 @@ impl MapView {
     }
 
     /// Choose which intel is listed and opens popups.
-    fn choose_intel(&mut self, which: MapIntel, cx: &mut Context<Self>) {
+    fn choose_intel(&mut self, which: FeedIntel, cx: &mut Context<Self>) {
         // Listed at once, whatever is pointed at.
         (self.resting, self.listed, self.listed_row) = Default::default();
         self.listed_rows.set_offset(Point::default());
@@ -1734,16 +1734,16 @@ impl MapView {
         let left_out = map.shared.happened.read(cx).left_out();
         let near = map.shared.happened.read(cx).range().near;
         let off = map.no_alerts(cx);
-        let said = match (map.settings.intel, off) {
+        let said = match (map.shared.config(cx).feed.intel, off) {
             (_, Some((why, _))) => format!("{why}, so nothing is listed."),
-            (MapIntel::Alerts, None) => "Nothing from your alerts yet.".into(),
-            (MapIntel::Feed, _) if left_out > 0 => nothing_near(near, &map.shared, cx).into(),
+            (FeedIntel::Alerts, None) => "Nothing from your alerts yet.".into(),
+            (FeedIntel::Near, _) if left_out > 0 => nothing_near(near, &map.shared, cx).into(),
             _ => "Nothing was reported yet. What's reported on the map is listed here.".into(),
         };
-        let said = match (left_out, map.settings.intel) {
+        let said = match (left_out, map.shared.config(cx).feed.intel) {
             (0, _) => said,
-            (1, MapIntel::Alerts) => format!("{said} There's other intel on 1 system."),
-            (n, MapIntel::Alerts) => format!("{said} There's other intel on {n} systems."),
+            (1, FeedIntel::Alerts) => format!("{said} There's other intel on 1 system."),
+            (n, FeedIntel::Alerts) => format!("{said} There's other intel on {n} systems."),
             (n, _) => format!("{said} {}", elsewhere(n)),
         };
         let alerts = off.filter(|(_, can_help)| *can_help).map(|_| {
@@ -1751,7 +1751,7 @@ impl MapView {
         });
         let all = (left_out > 0).then(|| {
             Button::new("all-intel", "Show All Intel")
-                .on_click(cx.listener(|view, _, _, cx| view.choose_intel(MapIntel::All, cx)))
+                .on_click(cx.listener(|view, _, _, cx| view.choose_intel(FeedIntel::All, cx)))
         });
         let buttons: Vec<Button> = alerts.into_iter().chain(all).collect();
         column(size::S8)
