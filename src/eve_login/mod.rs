@@ -560,6 +560,8 @@ impl Logins {
             if let Some((client_id, token)) = held.unkept.take() {
                 self.sso.revoke(&client_id, &token);
             }
+            // For this one to know it, too.
+            self.look();
             return Err(Problem::NotLoggedIn);
         };
         let (mut client_id, mut refresh) = match held.unkept.clone() {
