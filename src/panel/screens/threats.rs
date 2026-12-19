@@ -49,9 +49,11 @@ const LOCAL: Words = Words {
     help: "Watches the Local member list of every EVE client, even in the background, \
            and counts the red, orange, yellow and teal \
            flags (war, bad or terrible standing, criminal, suspect, low security \
-           status, no standing, limited engagement). An In-Game Threat alert goes off once per system, \
-           and again when more arrive. Neutral standing is white and isn't counted: give it a colour in the \
-           overview settings to count neutrals too.",
+           status, limited engagement). An In-Game Threat alert goes off once per system, \
+           and again when more arrive. Neutral standing and no standing are grey in EVE at first, and a grey flag \
+           isn't counted: give them a colour in the overview settings to count neutrals too. \
+           Other colours are found by the overview of the client's account, if it's known \
+           which that is (Accounts, on the Sync screen).",
     no_region: "No region yet: set one over an EVE client's Local member list.",
     picking: "Drag the box over Local's standing flags, then press Apply Region.",
     picking_help: "Drag the box over the standing flags of the Local member list (its title \

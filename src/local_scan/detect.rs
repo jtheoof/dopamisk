@@ -79,10 +79,11 @@ pub(super) fn coloured(r: u8, g: u8, b: u8) -> Option<f32> {
 /// cleanly by hue: every hostile one is red (war, terrible standing,
 /// criminal, security below -5), orange (bad standing, kill right, war
 /// with your militia), amber or yellow (suspect, retribution, security
-/// below 0, no standing) or teal (limited engagement, 175), while every
+/// below 0) or teal (limited engagement, 175), while every
 /// friendly one is green (corporation, 120), blue (alliance, good and
 /// excellent standing, allies, agents: 215-225) or purple (fleet,
-/// militia: 275); neutral standing is white.
+/// militia: 275). Neutral and no standing are grey unless the player gave
+/// them a colour, as many have: yellow.
 pub(super) fn hostile_hue(hue: f32) -> bool {
     (-25.0..=55.0).contains(&hue) || (160.0..=195.0).contains(&hue)
 }
