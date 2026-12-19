@@ -17,6 +17,7 @@ use crate::intel::follow::Heard;
 use crate::intel::kills::Kill;
 use crate::intel::state::Found;
 use crate::notifications::{Notification, Origin};
+use crate::notify::Urgency;
 use std::collections::{HashSet, VecDeque};
 
 /// How old news may be, in seconds: the pilots of a message are looked up
@@ -45,6 +46,8 @@ pub struct Alert {
     pub repeats: bool,
     pub popup: bool,
     pub desktop: bool,
+    /// How urgent the desktop's is.
+    pub urgency: Urgency,
     pub sound: Option<Sound>,
 }
 
@@ -527,6 +530,7 @@ impl Engine {
             repeats: false,
             popup: rules.iter().any(|r| r.popup),
             desktop: rules.iter().any(|r| r.desktop),
+            urgency: urgency(rules),
             sound: rules.iter().find_map(|r| r.sound.clone()),
         };
         let played = |(at, sound): &(i64, Sound)| {
@@ -544,6 +548,18 @@ impl Engine {
         }
         Some(alert)
     }
+}
+
+/// The most urgent of the desktop notifications they ask for, or else of
+/// those it stands in for.
+pub fn urgency(rules: &[&Rule]) -> Urgency {
+    let most = |of: fn(&Rule) -> bool| {
+        let rules = rules.iter().filter(|r| of(r));
+        rules.map(|r| r.urgency).max()
+    };
+    most(|r| r.desktop)
+        .or_else(|| most(|r| r.popup))
+        .unwrap_or(Urgency::Normal)
 }
 
 impl Alert {
@@ -1202,6 +1218,23 @@ mod tests {
         assert!(alert.popup && alert.desktop);
         // Both rest.
         assert_eq!(game.say(1002, "Scout", "HED-GP  Bob"), None);
+    }
+
+    #[test]
+    fn the_most_urgent_desktop_notification_counts() {
+        let of = |popup, desktop, urgency| Rule {
+            popup,
+            desktop,
+            urgency,
+            ..rule(When::Game(crate::alerts::rules::Game::default()))
+        };
+        let shown = of(true, false, Urgency::Critical);
+        let low = of(false, true, Urgency::Low);
+        let sent = of(true, true, Urgency::Normal);
+        assert_eq!(urgency(&[&low, &shown]), Urgency::Low);
+        assert_eq!(urgency(&[&low, &sent, &shown]), Urgency::Normal);
+        // Where the desktop's stands in for ours.
+        assert_eq!(urgency(&[&shown]), Urgency::Critical);
     }
 
     #[test]

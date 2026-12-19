@@ -39,6 +39,7 @@ use crate::local_scan::who;
 #[cfg(unix)]
 use crate::notifications::sighted;
 use crate::notifications::{Notification, Origin};
+use crate::notify::Urgency;
 use crate::panel::intel::{AskedFor, Intel, News, Told};
 use crate::panel::kit::icons;
 use crate::panel::theme::size;
@@ -240,9 +241,10 @@ impl Alerts {
             repeats: false,
             popup: true,
             desktop: false,
+            urgency: Urgency::Normal,
             sound: None,
         };
-        if Popups::supported(cx) {
+        if Popups::supported(cx) == Some(true) {
             let told = &report.told;
             self.popups
                 .update(cx, |p, cx| p.tell(&alert, told.about(), told.alert, cx));
@@ -418,7 +420,7 @@ impl Alerts {
     }
 
     fn alert(&mut self, alert: &Alert, cx: &mut Context<Self>) {
-        let popup = alert.popup && Popups::supported(cx);
+        let popup = alert.popup && Popups::supported(cx) == Some(true);
         if popup {
             self.popups.update(cx, |p, cx| p.show(alert, cx));
         }
@@ -503,6 +505,7 @@ impl Alerts {
             repeats: false,
             popup: rule.popup,
             desktop: rule.desktop,
+            urgency: rule.urgency,
             sound: None,
         };
         self.alert(&alert, cx);
@@ -662,6 +665,7 @@ impl Alerts {
             repeats: false,
             popup: true,
             desktop: false,
+            urgency: Urgency::Normal,
             sound: None,
         };
         self.popups.update(cx, |p, cx| p.show_sample(&alert, cx));

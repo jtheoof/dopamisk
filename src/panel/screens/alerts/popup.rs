@@ -36,7 +36,7 @@ use crate::intel::popup::Popup;
 use crate::intel::positions;
 use crate::local_scan::Watch;
 use crate::notifications::{card, Notification, Origin};
-use crate::notify::{self, Urgency};
+use crate::notify;
 use crate::panel::kit::frame::{self, Cut};
 use crate::panel::kit::{icons, Truncated};
 use crate::panel::layer;
@@ -161,9 +161,9 @@ impl Popups {
         }
     }
 
-    /// Whether they can be shown on this desktop.
-    pub fn supported(cx: &App) -> bool {
-        layer::screens(cx).read(cx).supported() == Some(true)
+    /// Whether they can be shown on this desktop, once it's known.
+    pub fn supported(cx: &App) -> Option<bool> {
+        layer::screens(cx).read(cx).supported()
     }
 
     pub fn show_sample(&mut self, alert: &Alert, cx: &mut Context<Self>) {
@@ -490,7 +490,7 @@ impl Popups {
 
 pub fn send_to_desktop(alert: &Alert) {
     let note = &alert.note;
-    notify::send(&note.title, &note.lines().join("\n"), Urgency::Normal);
+    notify::send(&note.title, &note.lines().join("\n"), alert.urgency);
 }
 
 fn anchor(spot: Spot) -> Anchor {

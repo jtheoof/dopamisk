@@ -3,6 +3,7 @@
 
 use super::installed;
 use crate::notifications::reason;
+use crate::notify::Urgency;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -219,12 +220,23 @@ pub struct Rule {
     /// Send one to the desktop.
     #[serde(default)]
     pub desktop: bool,
+    /// How urgent that one is.
+    #[serde(default = "normal", skip_serializing_if = "is_normal")]
+    pub urgency: Urgency,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sound: Option<Sound>,
     /// For how long it isn't repeated, in seconds; 0 to alert each time.
     #[serde(default = "a_minute")]
     pub repeat_secs: u32,
     pub when: When,
+}
+
+fn normal() -> Urgency {
+    Urgency::Normal
+}
+
+fn is_normal(urgency: &Urgency) -> bool {
+    *urgency == Urgency::Normal
 }
 
 fn yes() -> bool {
@@ -243,6 +255,7 @@ impl Rule {
             group: None,
             popup: true,
             desktop: false,
+            urgency: normal(),
             sound: Some(Sound::BuiltIn(sound)),
             repeat_secs: a_minute(),
             when,
@@ -689,7 +702,11 @@ impl Rule {
             what.push("show a notification".to_string());
         }
         if self.desktop {
-            what.push("send a desktop notification".to_string());
+            what.push(match self.urgency {
+                Urgency::Low => "send a low-urgency desktop notification".to_string(),
+                Urgency::Normal => "send a desktop notification".to_string(),
+                Urgency::Critical => "send a critical desktop notification".to_string(),
+            });
         }
         if let Some(sound) = &self.sound {
             what.push(format!("play {}", sound.name()));
@@ -819,11 +836,12 @@ mod tests {
             "Show a notification and play Chime, at most once in 1 minute"
         );
         rule.desktop = true;
+        rule.urgency = Urgency::Critical;
         rule.repeat_secs = 0;
         rule.sound = Some(Sound::File("/home/ana/horn.ogg".into()));
         assert_eq!(
             rule.then(),
-            "Show a notification, send a desktop notification and play horn.ogg, each time"
+            "Show a notification, send a critical desktop notification and play horn.ogg, each time"
         );
         (rule.popup, rule.desktop, rule.sound) = (false, false, None);
         rule.repeat_secs = 7200;
@@ -910,8 +928,10 @@ mod tests {
         settings.popup.screen = Some("DP-1".into());
         settings.popup.spot = Spot::BottomLeft;
         settings.rules[3].sound = Some(Sound::File("/home/ana/horn.ogg".into()));
+        settings.rules[2].urgency = Urgency::Low;
         let text = toml::to_string_pretty(&settings).unwrap();
         assert_eq!(toml::from_str::<AlertSettings>(&text).unwrap(), settings);
+        assert_eq!(text.matches("urgency").count(), 1, "{text}");
         // By hand, with only what's needed.
         let short = r#"
             [[rules]]
