@@ -19,7 +19,9 @@ use crate::intel::kills::Kill;
 use crate::intel::state::Found;
 use crate::notifications::{Notification, Origin, Own};
 use crate::notify::Urgency;
+use crate::standings::Standings;
 use std::collections::{HashSet, VecDeque};
+use std::rc::Rc;
 
 /// How old news may be, in seconds: the pilots of a message are looked up
 /// first, and the computer's clock may not be EVE's.
@@ -71,20 +73,16 @@ struct Fight {
     opponent: String,
 }
 
-/// Who my characters are and who they fly for.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Mine {
-    pub names: HashSet<String>,
-    /// Their alliances, and corporations out of one.
-    pub sides: HashSet<u64>,
-}
-
 #[derive(Debug)]
 pub struct Engine {
     /// Nothing from before counts.
     started: i64,
     rules: Vec<Rule>,
-    pub mine: Mine,
+    /// The names of my characters.
+    pub mine: HashSet<String>,
+    /// Who's a friend: they set nothing off. Whoever isn't known does, at
+    /// once.
+    pub who: Rc<Standings>,
     /// Where my characters in the game are.
     pub positions: Vec<(String, usize)>,
     /// Those of them known to be docked: ask for the ones
@@ -115,7 +113,8 @@ impl Engine {
         Engine {
             started: now,
             rules: Vec::new(),
-            mine: Mine::default(),
+            mine: HashSet::new(),
+            who: Rc::default(),
             positions: Vec::new(),
             docked: HashSet::new(),
             rests: Vec::new(),
@@ -186,7 +185,7 @@ impl Engine {
             .map(|k| (seen(k), vec![k.system], true));
         for (found, systems, is_kill) in heard.chain(kills) {
             for intel in rules().filter(|i| i.kills || !is_kill) {
-                if intel.what(&found).is_none() {
+                if self.what(intel, &found).is_none() {
                     continue;
                 }
                 for &system in &systems {
@@ -196,6 +195,12 @@ impl Engine {
             }
         }
         unsure
+    }
+
+    /// What of `found` a rule is about, for a title. Friends don't count,
+    /// unless it names them.
+    fn what(&self, rule: &Intel, found: &[Found]) -> Option<String> {
+        rule.what(&self.who.without_friends(found, |f| rule.names(f)))
     }
 
     fn is_news(&self, time: i64, now: i64, fresh: i64) -> bool {
@@ -222,7 +227,7 @@ impl Engine {
         if heard.sense.clear {
             found.retain(|f| !f.clearable());
         }
-        found.retain(|f| !matches!(f, Found::Pilot { name, .. } if self.mine.names.contains(name)));
+        found.retain(|f| !matches!(f, Found::Pilot { name, .. } if self.mine.contains(name)));
         let systems = places(heard);
         let said = format!("{}: {text}", report.author);
         let note = Notification {
@@ -280,8 +285,9 @@ impl Engine {
         self.kills.push_back((kill.time, kill.id));
         // Not by us.
         let ours = |p: &crate::intel::kills::Pilot| {
-            self.mine.names.contains(&p.name)
-                || p.side().is_some_and(|s| self.mine.sides.contains(&s))
+            self.mine.contains(&p.name)
+                || (p.who())
+                    .is_some_and(|p| self.who.of_one(&p).is_some_and(|s| s.flag.is_friend()))
         };
         if kill.attackers.iter().any(ours) {
             return None;
@@ -322,7 +328,7 @@ impl Engine {
             if killed.is_some() && !intel.kills {
                 continue;
             }
-            let Some(title) = intel.what(found) else {
+            let Some(title) = self.what(intel, found) else {
                 continue;
             };
             let places = systems.iter().filter_map(|&system| {
@@ -382,7 +388,7 @@ impl Engine {
         if !self.is_news(message.time, now, FRESH) {
             return None;
         }
-        let mine = self.mine.names.contains(&message.author);
+        let mine = self.mine.contains(&message.author);
         let rules: Vec<Rule> = (self.rules.iter())
             .filter(|r| matches!(&r.when, When::Chat(chat) if chat.matches(message, mine)))
             .cloned()
@@ -876,14 +882,17 @@ impl Event {
 mod tests {
     use super::super::rules::BuiltIn;
     use super::*;
-    use crate::eve_api::{Activity, Pilot};
+    use crate::eve_api::{Activity, Affiliation, Pilot};
     use crate::eve_data::{types, universe};
     use crate::intel::kills;
     use crate::intel::read;
     use crate::intel::state::{Report, State};
+    use crate::standings::tests::ana_and;
 
     /// When Dopamisk started.
     const START: i64 = 1000;
+    /// Those known by name, their IDs as they come.
+    const PILOTS: [&str; 4] = ["Ana", "Bob", "Cyd", "Mia"];
 
     fn at(system: &str) -> usize {
         universe().find(system).unwrap()
@@ -927,7 +936,7 @@ mod tests {
             rules,
             ..Default::default()
         });
-        engine.mine.names = ["Mia".to_string(), "Max".to_string()].into();
+        engine.mine = ["Mia".to_string(), "Max".to_string()].into();
         Game {
             engine,
             state: State::default(),
@@ -941,8 +950,7 @@ mod tests {
 
     impl Game {
         fn hear(&mut self, time: i64, author: &str, text: &str) -> Heard {
-            let pilots = ["Ana", "Bob", "Cyd", "Mia"];
-            let names = pilots.iter().enumerate().map(|(i, name)| {
+            let names = PILOTS.iter().enumerate().map(|(i, name)| {
                 let pilot = Pilot {
                     id: i as u64,
                     name: name.to_string(),
@@ -1288,6 +1296,7 @@ mod tests {
 
     fn kill(id: u64, time: i64, attackers: &[(&str, u64)]) -> Kill {
         let pilot = |&(name, side): &(&str, u64)| kills::Pilot {
+            corporation: Some(side + 1000),
             alliance: Some(side),
             ..kills::Pilot::made_up(0, name)
         };
@@ -1339,6 +1348,51 @@ mod tests {
         );
     }
 
+    /// Ana and Bob are friends.
+    fn with_friends(mut game: Game) -> Game {
+        let mut who = ana_and();
+        let ours = who.mine()[0];
+        let friends = [0, 1].map(|pilot| Affiliation { pilot, ..ours });
+        who.learn(friends, 0);
+        game.engine.who = Rc::new(who);
+        game
+    }
+
+    #[test]
+    fn friends_set_nothing_off() {
+        let any = || with_friends(intel(near(system("HED-GP"), 0, 0)));
+        assert_eq!(any().say(1001, "Scout", "HED-GP  Ana  Bob"), None);
+        // Whoever isn't a friend does, alone.
+        let title = any().title(1001, "Scout", "HED-GP  Ana  Cyd");
+        assert_eq!(title.as_deref(), Some("Hostile in HED-GP"));
+        // So does whoever wasn't named.
+        assert!(any().say(1001, "Scout", "HED-GP  Ana +3").is_some());
+        // The card says who's there all the same.
+        let alert = any().say(1001, "Scout", "HED-GP  Ana  Cyd").unwrap();
+        assert_eq!(alert.note.found.len(), 2);
+        let named = Intel {
+            pilots: vec!["Ana".into()],
+            ..near(system("HED-GP"), 0, 0)
+        };
+        let title = with_friends(intel(named)).title(1001, "Scout", "HED-GP  Ana  Bob");
+        assert_eq!(title.as_deref(), Some("Ana in HED-GP"));
+    }
+
+    #[test]
+    fn a_friends_ship_sets_nothing_off() {
+        let sabres = || {
+            with_friends(intel(Intel {
+                of: Vec::new(),
+                ship_classes: vec!["Interdictor".into()],
+                ..near(system("HED-GP"), 0, 0)
+            }))
+        };
+        assert_eq!(sabres().say(1001, "Scout", "HED-GP  Ana  Sabre"), None);
+        // Nobody said whose the other one is.
+        let title = sabres().title(1001, "Scout", "HED-GP  Sabre");
+        assert_eq!(title.as_deref(), Some("Sabre in HED-GP"));
+    }
+
     #[test]
     fn a_kill_is_intel() {
         let new = || intel(near(system("HED-GP"), 0, 0));
@@ -1361,8 +1415,12 @@ mod tests {
         assert_eq!(game.engine.killed(&dead, 1100), None);
         // Ours.
         let mut game = new();
-        game.engine.mine.sides = [5].into();
-        assert_eq!(game.engine.killed(&dead, 1100), None);
+        let who = ana_and();
+        let ours = who.mine()[0].alliance.unwrap();
+        game.engine.who = Rc::new(who);
+        let by_ours = kill(6, 1001, &[("Bob", 5), ("Tess", ours)]);
+        assert_eq!(game.engine.killed(&by_ours, 1100), None);
+        assert!(game.engine.killed(&dead, 1100).is_some());
         let mine = kill(8, 1001, &[("Mia", 9)]);
         assert_eq!(new().engine.killed(&mine, 1100), None);
         // Not wanted.

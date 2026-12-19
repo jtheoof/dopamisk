@@ -148,7 +148,6 @@ impl Standings {
     }
 
     /// What's known now.
-    #[allow(dead_code)] // Until something shows it.
     pub fn known(&self) -> Rc<standings::Standings> {
         self.known.clone()
     }
@@ -160,7 +159,6 @@ impl Standings {
     }
 
     /// These pilots are shown, and weren't in a report.
-    #[allow(dead_code)] // Until something shows it.
     pub fn want(&mut self, pilots: impl IntoIterator<Item = u64>, cx: &mut Context<Self>) {
         Rc::make_mut(&mut self.known).speak_of(pilots, now());
         self.ask_pilots(false, cx);

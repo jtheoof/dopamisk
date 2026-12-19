@@ -31,9 +31,10 @@ use crate::alerts::engine::{Alert, Engine};
 use crate::alerts::rules::{AlertSettings, Rule, Sound, When};
 use crate::alerts::sound;
 use crate::alerts::watch::{self, Wanted};
-use crate::eve_api::{Affiliation, Api};
 use crate::eve_login::Logins;
 use crate::intel::positions::now;
+#[cfg(unix)]
+use crate::intel::state::Found;
 #[cfg(unix)]
 use crate::local_scan::who;
 use crate::local_scan::Watch;
@@ -50,10 +51,6 @@ pub use view::AlertsView;
 
 /// How often to see whether a fight is over, while one is waited for.
 const TICK: Duration = Duration::from_secs(1);
-/// How long until characters that couldn't be asked about are again.
-const RETRY: Duration = Duration::from_secs(60);
-/// The corporations of the game itself, where anybody can be: not a side.
-const NPC_CORPORATIONS: std::ops::Range<u64> = 1_000_000..2_000_000;
 
 pub struct Alerts {
     shared: Shared,
@@ -63,8 +60,6 @@ pub struct Alerts {
     wanted: Arc<Mutex<Wanted>>,
     /// What was last looked at to know my characters: see `Known`.
     known: Option<Known>,
-    /// The characters whose sides were asked for.
-    asked: HashSet<String>,
     page: Page,
     /// The last rule removed, and its place, to put it back.
     removed: Option<(usize, Rule)>,
@@ -91,8 +86,6 @@ struct Known {
     main: Option<String>,
     /// Those in the game.
     positions: Rc<Vec<(String, usize)>>,
-    /// Whether a rule needs to know who they fly for.
-    sides: bool,
 }
 
 /// What the screen shows.
@@ -101,23 +94,6 @@ pub enum Page {
     Rules,
     /// The form: for a new rule, or to change one.
     Form(Box<Draft>),
-}
-
-/// Who these characters fly for, and whether all could be asked about.
-/// Waits for the network.
-fn sides_of(names: HashSet<String>) -> (HashSet<u64>, bool) {
-    let names: Vec<String> = names.into_iter().collect();
-    let pilots = Api::shared().pilots(&names);
-    let found = names.iter().all(|n| pilots.contains_key(n));
-    let ids: Vec<u64> = pilots.into_values().flatten().map(|p| p.id).collect();
-    let sides = Api::shared().affiliations(&ids);
-    let all = found && ids.iter().all(|id| sides.contains_key(id));
-    let side = |a: Affiliation| a.alliance.unwrap_or(a.corporation);
-    let sides = sides.into_values().map(side);
-    (
-        sides.filter(|s| !NPC_CORPORATIONS.contains(s)).collect(),
-        all,
-    )
 }
 
 /// How wide the screen is, beside the sidebar.
@@ -143,7 +119,6 @@ impl Screen for Alerts {
             popups: cx.new(|cx| Popups::new(shared, cx)),
             wanted: Arc::default(),
             known: None,
-            asked: HashSet::new(),
             page: Page::Rules,
             removed: None,
             trouble: None,
@@ -231,6 +206,11 @@ impl Alerts {
         cx.observe(&self.shared.store, |this, _, cx| this.config_changed(cx))
             .detach();
         cx.subscribe(&self.shared.intel, Self::intel_came).detach();
+        self.engine.who = self.shared.standings.read(cx).known();
+        cx.observe(&self.shared.standings, |this, standings, cx| {
+            this.engine.who = standings.read(cx).known();
+        })
+        .detach();
         // A character logged in.
         cx.observe(&self.shared.intel, |this, _, cx| this.find_mine(cx))
             .detach();
@@ -285,6 +265,12 @@ impl Alerts {
             urgency: told.urgency,
             sound: None,
         };
+        let pilots = alert.note.found.iter().filter_map(|f| match f {
+            Found::Pilot { id, .. } => Some(*id),
+            _ => None,
+        });
+        let pilots: Vec<u64> = pilots.collect();
+        (self.shared.standings).update(cx, |s, cx| s.want(pilots, cx));
         self.popups
             .update(cx, |p, cx| p.tell(&alert, told.about(), told.alert, cx));
     }
@@ -306,16 +292,13 @@ impl Alerts {
         }
     }
 
-    /// Who my characters are, and who they fly for.
+    /// Who my characters are.
     fn find_mine(&mut self, cx: &mut Context<Self>) {
         let config = self.shared.config(cx);
-        // Their kills aren't news. Nobody's asked about without a rule.
-        let kills = |r: &Rule| matches!(&r.when, When::Intel(i) if i.kills);
         let known = Known {
             characters: config.characters.clone(),
             main: config.main_character.clone(),
             positions: self.shared.intel.read(cx).positions.clone(),
-            sides: config.intel.kills && config.alerts.active().any(kills),
         };
         if self.known.as_ref() == Some(&known) {
             return;
@@ -325,36 +308,10 @@ impl Alerts {
         let accounts = self.shared.accounts(cx).unwrap_or_default();
         names.extend(accounts.list.into_iter().flat_map(|a| a.characters));
         names.extend(known.positions.iter().map(|(name, _)| name.clone()));
-        let ask = known.sides;
         self.known = Some(known);
-        self.engine.mine.names.clone_from(&names);
+        self.engine.mine.clone_from(&names);
         #[cfg(unix)]
         who::set_mine(&names);
-        if !ask || names.is_empty() || names == self.asked {
-            return;
-        }
-        self.asked.clone_from(&names);
-        let sides = cx.background_spawn(async move { sides_of(names) });
-        cx.spawn(async move |this, cx| {
-            let (sides, all) = sides.await;
-            let retry = this.update(cx, |s, _| {
-                if all {
-                    s.engine.mine.sides = sides;
-                } else {
-                    s.engine.mine.sides.extend(sides);
-                }
-                !all
-            });
-            if matches!(retry, Ok(true)) {
-                cx.background_executor().timer(RETRY).await;
-                let _ = this.update(cx, |s, cx| {
-                    s.asked.clear();
-                    s.known = None;
-                    s.find_mine(cx);
-                });
-            }
-        })
-        .detach();
     }
 
     fn intel_came(&mut self, intel: Entity<Intel>, news: &News, cx: &mut Context<Self>) {

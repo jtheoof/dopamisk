@@ -56,11 +56,6 @@ pub struct Pilot {
 }
 
 impl Pilot {
-    /// Their alliance, or their corporation out of one.
-    pub fn side(&self) -> Option<u64> {
-        self.alliance.or(self.corporation)
-    }
-
     pub fn who(&self) -> Option<Affiliation> {
         Some(Affiliation {
             pilot: self.id,
@@ -324,8 +319,6 @@ mod tests {
         );
         let attackers: Vec<&str> = kill.attackers.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(attackers, ["Bob", "Cyd"]);
-        let sides: Vec<_> = kill.attackers.iter().map(Pilot::side).collect();
-        assert_eq!(sides, [Some(9), Some(8)]);
         assert_eq!(kill.ships, [(587, 2)]);
         assert_eq!(kill.attackers[0].ship, Some(587));
         let who = kill.attackers[0].who().unwrap();
