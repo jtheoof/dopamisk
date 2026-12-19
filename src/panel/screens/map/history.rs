@@ -162,13 +162,18 @@ pub fn row(
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
+
     use super::*;
+    use crate::config::MapIntel;
+    use crate::intel::range::Range;
     use crate::intel::state::{Found, Sense};
     use crate::map::history::History;
 
     #[test]
     fn what_is_read_stays_where_it_is() {
         let mut history = History::default();
+        history.choose(MapIntel::All, Range::default(), &Rc::default());
         let mut tell = |time, system, found| {
             let sense = Sense {
                 systems: vec![system],
@@ -176,6 +181,7 @@ mod tests {
                 ..Default::default()
             };
             history.report(time, system, &sense, time);
+            history.settle();
             history.entries().clone()
         };
         let data = eve_data::universe();

@@ -27,10 +27,11 @@ use gpui_kit_assets::IconName;
 
 use super::{Screen, Shared};
 use crate::alerts::rules::{Rule, When};
-use crate::config::{MapSettings, PopupsFor};
+use crate::config::{MapIntel, MapSettings, Near};
 use crate::eve_api::Api;
 use crate::eve_data::{self, universe::Universe};
 use crate::intel::positions::now;
+use crate::intel::range::{self, Range};
 use crate::intel::state::Known;
 use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{Inputs, Mode, Painted};
@@ -47,8 +48,8 @@ use crate::panel::screens::intel_card::Look;
 use crate::panel::tokens::Tokens;
 use crate::panel_bridge::UiRequest;
 
-/// Kills count as reported within so many jumps of my characters: they
-/// come from all of New Eden.
+/// Kills count as reported within so many jumps of my characters, if the
+/// Intel Feed doesn't say how near: they come from all of New Eden.
 const NEAR: u32 = 9;
 
 /// How often the ages of the intel move on, and EVE may be asked again.
@@ -200,6 +201,7 @@ impl Screen for Map {
             watching: None,
             _subs: subs,
         };
+        map.choose_intel(cx);
         map.work_out();
         map
     }
@@ -308,13 +310,23 @@ impl Map {
             let intel = &self.intel;
             (self.closed).retain(|system, _| intel.contains_key(system));
         }
+        self.choose_intel(cx);
         self.arrived(cx);
         self.work_out();
         cx.notify();
     }
 
+    /// List the intel that's asked for, and open popups for it. Whether
+    /// that's other intel than before.
+    fn choose_intel(&mut self, cx: &gpui::App) -> bool {
+        let intel = self.shared.intel.read(cx);
+        let range = Range::new(self.shared.config(cx), &intel.positions);
+        (self.history).choose(self.settings.intel, range, &intel.jumps)
+    }
+
     /// Reports and kills came, for the history.
     fn came(&mut self, news: &News, cx: &mut Context<Self>) {
+        self.choose_intel(cx);
         if news.restart {
             self.history.restart();
         }
@@ -330,12 +342,15 @@ impl Map {
             if !self.is_on_map(kill.system) {
                 continue;
             }
-            let near = jumps.get(&kill.system).is_some_and(|&n| n <= NEAR);
+            let near = jumps.get(&kill.system).is_some_and(|&n| n <= NEAR)
+                || (self.history.range().near != Near::Everywhere
+                    && self.history.is_near(kill.system));
             // They're often known a minute or two late, when no popup
             // opens for them either.
             let counts = now - kill.time < NEW && (near || self.sees(kill.system));
             self.history.kill(kill, counts, now);
         }
+        self.history.settle();
         cx.notify();
     }
 
@@ -353,6 +368,7 @@ impl Map {
             self.history.kill(kill, true, now());
         }
         (self.history).asked_for(system, time, asked.alerts.clone());
+        self.history.settle();
         cx.notify();
     }
 
@@ -546,17 +562,13 @@ impl Map {
     }
 
     /// Since when a system's intel opens a popup by itself, if it's in
-    /// sight and there's room: it's new, and wasn't closed. With "Only My
-    /// Alerts", since an alert asked for it.
+    /// sight and there's room: it's asked for, new, and wasn't closed.
     fn popup_since(&self, system: usize, now: i64) -> Option<i64> {
         let intel = self.intel.get(&system)?;
         if !self.settings.popups || intel.clear {
             return None;
         }
-        let since = match self.settings.popups_for {
-            PopupsFor::All => intel.time,
-            PopupsFor::Alerts => self.history.alerted(system)?.alerted?,
-        };
+        let since = self.history.opens(system, intel.time)?;
         let closed = self.closed.get(&system).is_some_and(|&at| since <= at);
         (now - since < NEW && !closed).then_some(since)
     }
@@ -565,20 +577,35 @@ impl Map {
         self.popup_since(system, now).is_some()
     }
 
-    /// Why no popup opens by itself, if none can with "Only My Alerts".
+    /// What each choice of intel is called.
+    fn intel_choices(&self) -> [(MapIntel, String); 3] {
+        let range = self.history.range();
+        let range = range::label(range.near, range.jumps);
+        [
+            (MapIntel::Alerts, "Only My Alerts".into()),
+            (MapIntel::Feed, format!("Same as Intel Feed ({range})")),
+            (MapIntel::All, "All Intel".into()),
+        ]
+    }
+
+    fn intel_chosen(&self) -> String {
+        let mut choices = self.intel_choices().into_iter();
+        let chosen = choices.find(|(which, _)| *which == self.settings.intel);
+        chosen.map_or(String::new(), |(_, label)| label)
+    }
+
+    /// Why there can't be any intel with "Only My Alerts", if that's so.
     /// And whether Alerts can help.
     fn no_alerts(&self, cx: &gpui::App) -> Option<(&'static str, bool)> {
-        if !self.settings.popups || self.settings.popups_for != PopupsFor::Alerts {
+        if self.settings.intel != MapIntel::Alerts {
             return None;
         }
         let alerts = &self.shared.config(cx).alerts;
         let intel = |r: &Rule| matches!(r.when, When::Intel(_)) && r.when.problem().is_none();
         if self.shared.status.read(cx).one_window {
-            let why = "Alerts need Dopamisk running, so none opens by itself.";
-            return Some((why, false));
+            return Some(("Alerts need Dopamisk running", false));
         }
-        let why = "No alert for intel is on, so none opens by itself.";
-        (!alerts.active().any(intel)).then_some((why, true))
+        (!alerts.active().any(intel)).then_some(("No alert for intel is on", true))
     }
 
     /// Don't open these by themselves again for the same intel.
@@ -680,9 +707,10 @@ impl Map {
         cx.notify();
     }
 
-    fn set_popups_for(&mut self, which: PopupsFor, cx: &mut Context<Self>) {
-        self.settings.popups_for = which;
-        self.shared.edit(cx, move |c| c.map.popups_for = which);
+    fn set_intel(&mut self, which: MapIntel, cx: &mut Context<Self>) {
+        self.settings.intel = which;
+        self.shared.edit(cx, move |c| c.map.intel = which);
+        self.choose_intel(cx);
         cx.notify();
     }
 
@@ -707,6 +735,10 @@ impl Map {
             // Open tabs stay as they are: they're this window's.
             self.settings = wanted;
             self.changed(cx);
+        }
+        // The Intel Feed's range may be another.
+        if self.choose_intel(cx) {
+            cx.notify();
         }
         let home = self.home;
         self.arrived(cx);
