@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Build assets/eve/universe.json and types.json from CCP's SDE.
+"""Build universe.json, types.json and sites.json in assets/eve/ from CCP's SDE.
 
 Downloads the tables it needs from the latest SDE release
 (https://sde.evetech.net/), writes the systems, regions and gates to one
-compact JSON file and the item types to another, and prints what changed
-against the files they replace. See docs/eve-data.md for the formats and
+compact JSON file, the item types to another and the places to mine to a
+third, and prints what changed against the files they replace. See docs/eve-data.md for the formats and
 how to update.
 
 Usage:
@@ -17,6 +17,7 @@ Only the Python standard library is needed.
 import argparse
 import gzip
 import json
+import re
 import sys
 import urllib.request
 from pathlib import Path
@@ -29,10 +30,12 @@ TABLES = (
     "types",
     "groups",
     "categories",
+    "dungeons",
 )
 ASSETS = Path(__file__).resolve().parent.parent / "assets" / "eve"
 OUT = ASSETS / "universe.json"
 TYPES_OUT = ASSETS / "types.json"
+SITES_OUT = ASSETS / "sites.json"
 # position2D is in metres (about 1e17 across New Eden). Divided by this,
 # it fits in integers of a few thousand, which keeps the file small and
 # still separates every system.
@@ -44,6 +47,10 @@ LIGHT_YEAR = 9.4607304725808e15
 SKIPPED = {"SKINs", "Blueprint", "Personalization", "Special Edition Assets", "Expert Systems"}
 # Not published, but on a d-scan: wrecks, beacons, NPCs.
 ON_SCAN = {"Celestial", "Entity"}
+# Archetypes of dungeons to mine in: ore anomalies, hidden belts, ice belts.
+MINED = {27: "ore", 81: "ore", 28: "ice"}
+# CCP's own leftovers among them, which no player sees.
+UNUSED = re.compile(r"\bOLD$|^QA |^GREAD|Penalty|Prototype|Development|Tier2")
 
 
 def fetch(url):
@@ -118,6 +125,27 @@ def build_types(tables, source):
         ),
         # [typeID, groupID]: a d-scan gives their name
         "unnamed": sorted([t["typeID"], t["groupID"]] for t in scanned),
+    }
+
+
+def build_sites(tables, source):
+    # Several dungeons share a name: one of them is enough to know it by.
+    sites = {}
+    for d in sorted(tables["dungeons"], key=lambda d: d["dungeonID"]):
+        kind = MINED.get(d.get("archetypeID"))
+        name = " ".join(d.get("name", {}).get("en", "").split())
+        if kind and name and not UNUSED.search(name):
+            names = sites.setdefault((kind, name), set())
+            names.update(" ".join(n.split()) for n in d["name"].values())
+    # A sovereignty hub's upgrades that bring them, by their own names.
+    for t in tables["types"]:
+        name = t["name"]["en"]
+        if t.get("published") and re.fullmatch(r"\w+ Prospecting Array \d", name):
+            sites.setdefault(("ore", name), set()).update(t["name"].values())
+    return {
+        "source": source,
+        # [kind, name, names in EVE's other languages]
+        "sites": sorted([k, n, sorted(names - {n, ""})] for (k, n), names in sites.items()),
     }
 
 
@@ -217,6 +245,15 @@ def report_types(old, new):
             print(f"  {label}: {len(names)} ({', '.join(names[:20])})")
 
 
+def report_sites(old, new):
+    before = {s[1] for s in old["sites"]} if old else set()
+    after = {s[1] for s in new["sites"]}
+    print(f"places to mine: {len(before)} -> {len(after)}")
+    for label, names in (("added", after - before), ("removed", before - after)):
+        if names and old:
+            print(f"  {label}: {len(names)} ({', '.join(sorted(names)[:20])})")
+
+
 def write(path, data):
     """One row per line: diffs stay readable."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -242,6 +279,7 @@ def main():
     for path, make, tell in (
         (OUT, build, report),
         (TYPES_OUT, build_types, report_types),
+        (SITES_OUT, build_sites, report_sites),
     ):
         new = make(tables, source)
         tell(read(path), new)
