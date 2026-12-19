@@ -152,6 +152,20 @@ fn offset(text: &str) -> Option<i64> {
     Some(sign * (n / 100 * 3600 + n % 100 * 60))
 }
 
+/// How long, in two parts: "2d 4h", "4h 21m", "21m", "less than 1m".
+pub fn span(secs: i64) -> String {
+    let minutes = secs / 60;
+    if minutes < 1 {
+        return "less than 1m".into();
+    }
+    let (days, hours, left) = (minutes / 1440, minutes / 60 % 24, minutes % 60);
+    match (days, hours) {
+        (0, 0) => format!("{left}m"),
+        (0, _) => format!("{hours}h {left:02}m"),
+        _ => format!("{days}d {hours}h"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,6 +245,22 @@ mod tests {
             "日本語日本語日本語",
         ] {
             assert_eq!(instant(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn spans() {
+        let all = [
+            (59, "less than 1m"),
+            (60, "1m"),
+            (3600, "1h 00m"),
+            (15_670, "4h 21m"),
+        ];
+        for (secs, says) in all
+            .into_iter()
+            .chain([(-5, "less than 1m"), (187_200, "2d 4h")])
+        {
+            assert_eq!(span(secs), says);
         }
     }
 }

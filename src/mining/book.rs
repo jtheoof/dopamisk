@@ -174,6 +174,20 @@ impl Book {
         self.told.retain(|t| t.source != *source);
     }
 
+    /// Forget the websites that aren't among `ids`. Whether there were any.
+    pub fn keep_sets(&mut self, ids: &[String]) -> bool {
+        let before = self.told.len();
+        self.told
+            .retain(|t| !matches!(&t.source, Source::Set(id) if !ids.contains(id)));
+        self.told.len() != before
+    }
+
+    /// When `source` last told something.
+    pub fn heard(&self, source: &Source) -> Option<i64> {
+        let told = self.told.iter().find(|t| t.source == *source)?;
+        told.reports.iter().map(|r| r.heard).max()
+    }
+
     /// As it was before.
     pub fn take_back(&mut self, undo: Undo) {
         self.forget(&undo.0.source);

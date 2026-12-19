@@ -2,6 +2,8 @@
 //! UI thread for as long as the app runs, and in a file between two runs.
 //! Screens observe the entity; it also tells them when a site is back.
 
+pub mod sources;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -9,7 +11,9 @@ use std::time::Duration;
 
 use gpui::{prelude::*, App, Context, Entity};
 
+use self::sources::Sources;
 use super::intel::Intel;
+use super::store::Store;
 use crate::eve_data::universe;
 use crate::intel::positions::now;
 use crate::mining::book::{count, Book, Site, Source, Undo};
@@ -45,6 +49,10 @@ pub struct Mining {
     pub asking: Option<Scan>,
     /// Only what another Dopamisk writes is shown.
     follows: bool,
+    /// The websites.
+    pub sources: Sources,
+    /// The file was read.
+    loaded: bool,
     read: i64,
     saving: bool,
     /// It changed since it was last saved.
@@ -53,7 +61,12 @@ pub struct Mining {
 
 impl Mining {
     /// `follows`: for a map that runs by itself.
-    pub fn start(intel: &Entity<Intel>, follows: bool, cx: &mut App) -> Entity<Mining> {
+    pub fn start(
+        store: &Entity<Store>,
+        intel: &Entity<Intel>,
+        follows: bool,
+        cx: &mut App,
+    ) -> Entity<Mining> {
         let path = crate::paths::log_dir().join("mining.json");
         cx.new(|cx| {
             let mut mining = Mining {
@@ -65,11 +78,14 @@ impl Mining {
                 taken: None,
                 asking: None,
                 follows,
+                sources: Sources::start(store, follows, cx),
+                loaded: false,
                 read: now(),
                 saving: false,
                 unsaved: false,
             };
             mining.load(cx);
+            mining.sync_sources(cx);
             cx.spawn(async move |this, cx| loop {
                 cx.background_executor().timer(TICK).await;
                 if this.update(cx, |m: &mut Mining, cx| m.tick(cx)).is_err() {
@@ -92,12 +108,15 @@ impl Mining {
                     m.book = book;
                     m.refresh(cx);
                 }
+                m.loaded = true;
+                m.sync_sources(cx);
             });
         })
         .detach();
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
+        self.tick_sources(cx);
         let now = now();
         if self.follows && now - self.read >= READ_AGAIN {
             self.read = now;
@@ -240,6 +259,11 @@ impl Mining {
         self.taken.take_if(|t| t.source == *source);
         self.book.forget(source);
         self.changed(cx);
+    }
+
+    /// When `source` last told something.
+    pub fn heard(&self, source: &Source) -> Option<i64> {
+        self.book.heard(source)
     }
 
     /// How many sites `source` told of, and in how many systems.
