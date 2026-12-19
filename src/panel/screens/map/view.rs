@@ -112,6 +112,16 @@ fn swatch(ink: gpui::Hsla) -> Div {
     div().flex_none().size(size::SWATCH).rounded_full().bg(ink)
 }
 
+/// Intel in the legend and the details: a glow in a ring, wide while it's
+/// fresh, as on the map. A disc is what systems are coloured by.
+fn glow(ink: gpui::Hsla, fresh: bool) -> Div {
+    let glow = swatch(ink.opacity(0.35)).border_color(ink);
+    match fresh {
+        true => glow.border_2(),
+        false => glow.border_1(),
+    }
+}
+
 /// How far from the middle the middle of what's left is, beside something
 /// so wide.
 fn to_the_left(wide: f32, at_left: bool) -> f32 {
@@ -994,12 +1004,12 @@ impl MapView {
     fn legend(&self, t: &Tokens, cx: &Context<Self>) -> Option<Div> {
         let map = self.state.read(cx);
         let wanted = map.settings.legend;
-        let entry = |(ink, label): (gpui::Hsla, String)| {
+        let entry = |swatch: Div, label: String| {
             div()
                 .flex()
                 .items_center()
                 .gap(size::S8)
-                .child(swatch(ink))
+                .child(swatch)
                 .child(label)
         };
         let said = map.painted.legend.iter();
@@ -1011,11 +1021,11 @@ impl MapView {
         entries.retain(|_| wanted);
         let mut intel = Vec::new();
         if wanted && !map.intel.is_empty() {
-            let age = |age, label: &str| (color(Rgb(age_color(age))), label.to_string());
-            intel.push(age(Age::New, "Intel, last minute"));
-            intel.push(age(Age::Recent, "Intel, last 5 minutes"));
-            intel.push(age(Age::Old, "Older intel"));
-            intel.push((color(t.positive), "Reported clear".into()));
+            let age = |age| color(Rgb(age_color(age)));
+            intel.push((glow(age(Age::New), true), "Intel, last minute"));
+            intel.push((glow(age(Age::Recent), true), "Intel, last 5 minutes"));
+            intel.push((glow(age(Age::Old), false), "Older intel"));
+            intel.push((glow(color(t.positive), false), "Reported clear"));
         }
         let drawn = wanted && map.settings.ships_around && {
             let lens = map.lens.borrow();
@@ -1038,10 +1048,18 @@ impl MapView {
             return None;
         }
         let systems = column(size::S2)
-            .children(entries.drain(..).map(entry))
+            .children(
+                entries
+                    .drain(..)
+                    .map(|(ink, label)| entry(swatch(ink), label)),
+            )
             .children(missing.map(|said| div().text_color(color(t.text_secondary)).child(said)))
             .when(colors && !intel.is_empty(), |d| d.child(div().h(size::S4)))
-            .children(intel.into_iter().map(entry));
+            .children(
+                intel
+                    .into_iter()
+                    .map(|(glow, label)| entry(glow, label.into())),
+            );
         let around = ships.iter().map(|&class| {
             let symbol = svg()
                 .data(symbols::of(class).1)
@@ -1237,6 +1255,7 @@ impl MapView {
                         (format!("Reported clear {when} ago"), t.positive)
                     }
                 };
+                let fresh = (map.intel.get(&system)).is_some_and(|i| i.is_fresh(look.now));
                 let worst = intel_card::worst(&details.pilots, look).filter(|_| map.settings.tags);
                 let head = div()
                     .flex()
@@ -1245,7 +1264,7 @@ impl MapView {
                     .gap(size::S8)
                     .px(size::S12)
                     .text_size(text::BODY)
-                    .child(swatch(color(ink)))
+                    .child(glow(color(ink), fresh))
                     .child(said)
                     .children(worst)
                     .children(
@@ -1662,10 +1681,7 @@ impl MapView {
         let matter: Vec<XY> = matter.filter_map(|&s| at(s)).collect();
         // What a popup nobody asked for never hides: what's going on
         // elsewhere, and my characters.
-        let fresh = map
-            .intel
-            .iter()
-            .filter(|(_, i)| !i.clear && i.age(now) != Age::Old);
+        let fresh = map.intel.iter().filter(|(_, i)| i.is_fresh(now));
         let keep: Vec<(usize, Area)> = (fresh.map(|(s, _)| s))
             .chain(mine.positions.iter().map(|(_, s)| s))
             .filter_map(|&s| {
