@@ -5,10 +5,12 @@ use std::ops::Deref;
 
 use gpui::{prelude::*, App, Context, Entity, Subscription};
 
+use super::eve_notifications::{self as eve, EveNotifications};
 use super::intel::{AskedFor, Intel, News, Told};
 use super::mining::{sources::Stopped, Mining};
 use super::standings::Standings;
 use super::store::Store;
+use crate::alerts::engine::eve::Asked;
 use crate::config::Near;
 use crate::feed::{History, Message, Threat};
 use crate::intel::follow::{Heard, HISTORY};
@@ -44,6 +46,7 @@ impl Happened {
         intel: &Entity<Intel>,
         mining: &Entity<Mining>,
         standings: &Entity<Standings>,
+        eve: &Entity<EveNotifications>,
         cx: &mut App,
     ) -> Entity<Happened> {
         cx.new(|cx| {
@@ -62,6 +65,7 @@ impl Happened {
                     cx.subscribe(intel, |h, _, news: &News, cx| h.came(news, cx)),
                     cx.subscribe(intel, |h, _, asked: &AskedFor, cx| h.asked_for(asked, cx)),
                     cx.subscribe(mining, |h, _, stopped: &Stopped, cx| h.stopped(stopped, cx)),
+                    cx.subscribe(eve, |h, _, event: &eve::Event, cx| h.notified(event, cx)),
                 ],
             };
             happened.choose(cx);
@@ -164,6 +168,34 @@ impl Happened {
     fn stopped(&mut self, Stopped { name, why }: &Stopped, cx: &mut Context<Self>) {
         let text = format!("Nothing from “{name}” for an hour. {why}");
         (self.history).say(now(), "Mining source stopped".into(), text);
+        self.settled(cx);
+    }
+
+    /// EVE notified my characters of something, or doesn't.
+    fn notified(&mut self, event: &eve::Event, cx: &mut Context<Self>) {
+        match event {
+            eve::Event::Came(news) => {
+                for news in news.iter() {
+                    self.history.eve(&news.message, news.is_new);
+                }
+            }
+            eve::Event::LoggedOut(gone) => self.history.logged_out(gone),
+            eve::Event::Silent => {
+                let text = "No answer for an hour, so alerts for what EVE notifies you of can't \
+                            go off. Dopamisk keeps asking.";
+                let title = "EVE's notifications can't be read";
+                self.history.say(now(), title.into(), text.into());
+            }
+        }
+        self.settled(cx);
+    }
+
+    /// This is what the alerts with these sentences ask for. `held_back`:
+    /// they were resting.
+    #[allow(dead_code)] // The alerts come next.
+    pub fn asked_eve(&mut self, asked: &Asked, cx: &mut Context<Self>) {
+        self.history
+            .asked_eve(&asked.message, &asked.because, asked.held_back);
         self.settled(cx);
     }
 

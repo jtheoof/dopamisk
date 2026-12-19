@@ -1098,6 +1098,13 @@ tab has that number: "History (2)".
   Its words say the kind too ("Kill: Sabre", "Dallan Roe said"), never the
   icon alone. What's cut off is in a tooltip, and there's none when
   nothing is.
+- **What EVE notifies of** has the mail icon, and "EVE" in place of a
+  system if it's about none. The `warning` icon is for a structure of the
+  player's in danger, too. It's listed with any choice but "Only My
+  Alerts", where an alert has to ask for it: it's the player's own,
+  however far. If EVE can't be asked for some character, the options say
+  so in `text-secondary`, as nobody may miss it; only an alert that can't
+  go off says it in `negative`.
 - **An entry is what goes on**, not a message: a system told of again
   moves up, and after a quarter of an hour without a word the next report
   is another entry. A chat alert about intel is the same entry as the

@@ -211,6 +211,7 @@ Some things only a character can see. To use them, log in with EVE on the **Char
 
 - **Alerts** [only near undocked characters](#alerts): Dopamisk asks EVE whether a character is docked (the scope `esi-location.read_location.v1`).
 - [Assets](#assets): what the character has (`esi-assets.read_assets.v1`), the names of the structures it's in (`esi-universe.read_structures.v1`), and setting a destination there (`esi-ui.write_waypoint.v1`). The last is the only thing that Dopamisk changes in the game, and only when you click it.
+- The [Feed](#feed), on what EVE notifies you of, such as a structure under attack: the character's notifications (`esi-characters.read_notifications.v1`).
 - [Telling friends from hostiles](#friends-and-hostiles) by your contacts, too: those, with their standings, of the character (`esi-characters.read_contacts.v1`), its corporation (`esi-corporations.read_contacts.v1`) and its alliance (`esi-alliances.read_contacts.v1`).
 
 A login from before one of these was added goes on working for the rest: Dopamisk says where you need to log in again.
@@ -218,7 +219,7 @@ A login from before one of these was added goes on working for the rest: Dopamis
 What's kept, and where:
 
 - In your system's keyring (GNOME Keyring, KWallet or any other Secret Service), one entry per character: its name, what you allowed, and the refresh token that EVE gave Dopamisk (with those of your earlier logins, for **Log Out** to end them as well). They're under the service `dopamisk-eve-login`, and nowhere else: without a keyring, you can't log in.
-- In memory, while Dopamisk runs: the tokens that last 20 minutes, and EVE's last answers, your contacts among them.
+- In memory, while Dopamisk runs: the tokens that last 20 minutes, and EVE's last answers, your contacts and EVE's notifications among them.
 - In `~/.cache/dopamisk/assets/`, which only your user can read: what your characters have, and where (see [Assets](#assets)). **Log Out** deletes it; taking the access back on EVE's site doesn't.
 
 To take it back, press **Log Out**: the entry is removed, and EVE is told that the token doesn't count any more. You can also do it on EVE's site, under [Authorized Apps](https://developers.eveonline.com/authorized-apps); Dopamisk then asks you to log in again.
@@ -326,6 +327,7 @@ Kills come from all of New Eden, so to begin with only systems within 9 jumps of
 - An **In-Game Threat** alert has an entry each time it goes off, whether it shows a notification, sends one to your desktop or plays a sound: where, how many hostiles in Local or entries on the overview, which of your characters saw them, and who they are if that alert has [Look Up Who They Are](#who-they-are). When more come it's the same entry; somebody who comes after the others had left, or a quarter of an hour later, is another. It's apart from what your intel channels say of that system.
 - The number on the Feed's icon is how much from your alerts is new since you last looked. A dot means there's only other news.
 - Choose what's listed at the top: **Only My Alerts**; intel within some jumps or in some regions, the same range as in **Now**; or **All Intel**. The options leave out intel, kills, threats or Dopamisk's own news. Apart from threats, what your alerts ask for is always listed, however far. What was left out comes back when you choose more.
+- What EVE notifies you of is there as well, such as a structure under attack, for the characters with an [EVE login](#eve-logins) that allows it. EVE gives its notifications to programs up to ten minutes after they happened, and only those who may know are told, such as a structure's managers. They're kept in memory only. **EVE Notifications**, among the options, leaves them out.
 - With the [dock](#config-panel--previews) on, its icon at the bottom opens the list beside it, over the game and without taking the keyboard. It stays until you press the icon or its ×. The button at the map's top right lists the same over the map.
 - It has the reports from an hour back when Dopamisk starts, and the kills less than a minute old within 9 jumps of your characters, in the range chosen or in sight on the map. It works with every window closed, shows the last 50 of each kind, and writes nothing to disk.
 

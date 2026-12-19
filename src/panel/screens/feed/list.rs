@@ -25,8 +25,10 @@ use crate::intel::popup::Popup;
 use crate::intel::positions::now;
 use crate::intel::range::label;
 use crate::panel::app::show_screen;
+use crate::panel::eve_notifications::Lacks;
 use crate::panel::kit::{
-    column, icons, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, Note, Tip as _, Tone,
+    column, icons, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, Link, Note, Tip as _,
+    Tone,
 };
 use crate::panel::pilots::Viewer;
 use crate::panel::screens::intel_card::{age, Look};
@@ -127,7 +129,7 @@ type Get = fn(&FeedSettings) -> bool;
 type Set = fn(&mut FeedSettings, bool);
 
 /// The kinds that can be left out.
-const KINDS: [(&str, Kind, Get, Set); 4] = [
+const KINDS: [(&str, Kind, Get, Set); 5] = [
     (
         "Intel",
         Kind::Intel,
@@ -145,6 +147,12 @@ const KINDS: [(&str, Kind, Get, Set); 4] = [
         Kind::Threat,
         |f| f.show_threats,
         |f, on| f.show_threats = on,
+    ),
+    (
+        "EVE Notifications",
+        Kind::Eve,
+        |f| f.show_eve,
+        |f, on| f.show_eve = on,
     ),
     (
         "Dopamisk",
@@ -227,6 +235,12 @@ impl FeedList {
             // More about the pilots shown.
             cx.observe(&shared.pilots, |_, _, cx| cx.notify()),
             cx.observe(&shared.standings, |_, _, cx| cx.notify()),
+            // Whose notifications EVE lets be read.
+            cx.observe(&shared.logins, |this, _, cx| {
+                if this.options_open {
+                    cx.notify();
+                }
+            }),
             // Why nothing is there may be another.
             cx.observe(&shared.intel, |this, _, cx| {
                 if this.listed.is_empty() {
@@ -583,6 +597,21 @@ impl FeedList {
                 .text_color(color(t.text_secondary))
                 .child("What other alerts ask for is always listed.")
         });
+        // Nothing to say before it's known, or while they're not asked for.
+        let lacks = Lacks::of(&self.shared.logins.read(cx).known);
+        let lacks = lacks.filter(|_| self.options_open && feed.show_eve);
+        let lacks = lacks.map(|lacks| {
+            let says = match &lacks {
+                Lacks::Login => "EVE's notifications need a character logged in with EVE.".into(),
+                lacks => lacks.says(),
+            };
+            let link = Link::to("eve-logins", lacks.link(), |cx| {
+                show_screen("Characters", cx)
+            });
+            column(size::S2)
+                .child(Note::new(says, Tone::Secondary).dense())
+                .child(div().flex().text_size(text::DETAIL).child(link))
+        });
         self.options_open.then(|| {
             div()
                 .flex()
@@ -592,6 +621,7 @@ impl FeedList {
                 .pb(size::S8)
                 .child(div().flex().flex_wrap().gap_x(size::S16).children(boxes))
                 .children(always)
+                .children(lacks)
         })
     }
 
@@ -661,8 +691,8 @@ impl FeedList {
             _ if self.shared.status.read(cx).one_window => {
                 "Nothing happened yet. What's reported and killed is listed here.".into()
             }
-            _ => "Nothing happened yet. What's reported and killed is listed here, and what \
-                  your alerts ask for."
+            _ => "Nothing happened yet. What's reported and killed is listed here, what EVE \
+                  notifies you of, and what your alerts ask for."
                 .into(),
         };
         let said = match (left_out, pick) {
