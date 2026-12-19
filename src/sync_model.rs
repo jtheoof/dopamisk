@@ -76,7 +76,7 @@ pub enum SyncMsg {
     RestoreUndo,
     AccountAddCharacter(u64, String),
     CharacterUnassign(String),
-    MapAccount(u64),
+    AddAccount(u64),
 }
 
 pub enum DetectState {
@@ -473,7 +473,7 @@ pub fn target_groups(config: &Config, s: &SyncTab, scan: &Scan) -> Vec<TargetGro
                     shared.unwrap_or("")
                 )
             }
-            None => "No account mapped".into(),
+            None => "No account".into(),
         };
         let has_settings = scan.id_of(name).is_some();
         let status = if !has_settings {
@@ -560,7 +560,7 @@ pub fn free_characters(config: &Config, s: &SyncTab) -> Vec<String> {
 }
 
 /// Account files no account is listed for: (account ID, file shown).
-pub fn unmapped_accounts(s: &SyncTab) -> Vec<(u64, String)> {
+pub fn unlisted_accounts(s: &SyncTab) -> Vec<(u64, String)> {
     let Some(scan) = s.scan() else {
         return Vec::new();
     };
@@ -582,8 +582,7 @@ fn build_plan(
         Some(Err(e)) => return Err(e.clone()),
         None => return Err("not scanned yet".into()),
     };
-    let main =
-        main_of(config).ok_or("Tick \"main\" on a character in the Characters tab first.")?;
+    let main = main_of(config).ok_or("Tick Main on a character in the Characters screen first.")?;
     let source = scan.id_of(main).ok_or_else(|| {
         format!("No settings for {main} yet (no game log names it); log in with it once.")
     })?;
@@ -929,7 +928,7 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
             s.accounts_changed();
             Effect::default()
         }
-        SyncMsg::MapAccount(id) => {
+        SyncMsg::AddAccount(id) => {
             s.accounts.add(id);
             // Its profile: where its file is.
             if let Some(scan) = s.scan() {
