@@ -36,7 +36,7 @@ Nothing to set up. Copy, and it's on the map:
   It counts for a week. A table is taken as a whole or not at all, so that a
   few of its sites never look like all there are. If Dopamisk can't read all
   of it, or it has rows that aren't about ore, ice or gas, a notification
-  says so: set the page up with **Add Website** instead, as below.
+  says so: set the page up with **New Website** instead, as below.
 
 The settings, under **Mining**, list what was copied. **Undo** takes back the
 last one, and **Take Sites from What I Copy** switches it off.
@@ -49,7 +49,7 @@ Dopamisk each time you open the page, and when they change.
 
 ![A page with mining timers](images/mining-page.png)
 
-1. In Dopamisk's settings, under **Mining**, press **Add Website**. Paste the
+1. In Dopamisk's settings, under **Mining**, press **New Website**. Paste the
    address of the page with the table, and give it a name.
 
    ![Adding the page](images/mining-add.png)
@@ -68,7 +68,7 @@ Dopamisk each time you open the page, and when they change.
    If a column was taken for another, or a word such as "Dug" isn't
    understood, put it right under **Change Columns**. It doesn't matter what
    the columns are called, in which order they are, or in which language.
-5. Press **Save**.
+5. Press **Add Website**.
 
 From then on it's enough to look at the page as you always do. Dopamisk has
 what the page said when you last had it open: leave it open in a tab to stay
@@ -100,7 +100,7 @@ said before stays on the map until it's too old.
 | What it says | What to do |
 |---|---|
 | The page has no table. Are you logged in there? | Open the page and log in. |
-| No column has the names of systems, or of sites | The page changed, or it's another page. If the table is there, press **Set Up** and choose the columns. |
+| No column has the names of systems, or of sites | The page changed, or it's another page. If the table is there, press **Edit** (the pencil) and choose the columns. |
 | Open the page to update it | It hasn't been open for a day. If opening it changes nothing, see below. |
 | Another program uses port 17866 | Is Dopamisk running twice? Dopamisk tries again by itself. |
 
@@ -112,14 +112,14 @@ If you open the page and nothing arrives:
 - Has the page another address now? Then set it up again with that one.
 - If the browser asks whether the extension may reach `127.0.0.1` or your
   local network, allow it: that's Dopamisk.
-- Press **Set Up**, then **Copy Script**, and replace the script in the
+- Press **Edit** (the pencil), then **Copy Script**, and replace the script in the
   extension. The old one stops working once you press **Save**.
 
 ## A data address (JSON)
 
 Some websites may offer the same sites for programs, at an address of its
-own, often with a key. Ask whoever runs it. In **Add Website**, choose **Data
-Address (JSON)**, paste both, press **Check** and then **Save**. Nothing has
+own, often with a key. Ask whoever runs it. In **New Website**, choose **Data
+Address (JSON)**, paste both, press **Check** and then **Add Website**. Nothing has
 to be open in your browser: Dopamisk asks every five minutes while it runs.
 
 The key is kept in your system's keyring, not in a file, and is sent to that

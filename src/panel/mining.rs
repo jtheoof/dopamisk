@@ -204,7 +204,7 @@ impl Mining {
             Copied::Unclear => tell(
                 "Not all of this table could be read",
                 "So none of it is on the map. Set its page up in Dopamisk's settings, under \
-                 Mining: Add Website.",
+                 Mining: New Website.",
             ),
             Copied::Table(reports) => {
                 let (sites, systems) = count(&reports);
