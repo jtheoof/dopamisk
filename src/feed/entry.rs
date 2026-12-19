@@ -214,7 +214,10 @@ impl Entry {
                         let kill = last.map(|(id, ..)| id);
                         let text = last.map_or(String::new(), |(_, lost, victim)| {
                             let ship = eve_data::types().get(lost);
-                            lost_by(ship.map(|t| t.name.as_str()), victim.as_deref())
+                            lost_by(
+                                ship.map(|t| t.name.as_str()),
+                                victim.as_ref().map(|v| v.1.as_str()),
+                            )
                         });
                         Notification {
                             kill,

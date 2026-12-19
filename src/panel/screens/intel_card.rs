@@ -268,7 +268,7 @@ fn row(
         } => {
             let lost = inked(div().flex_none(), t.negative, t).child("Lost");
             let tip = match victim {
-                Some(victim) => format!("{victim} lost it: the kill on zKillboard"),
+                Some((_, victim)) => format!("{victim} lost it: the kill on zKillboard"),
                 None => "The kill on zKillboard".into(),
             };
             let parts = vec![
@@ -278,7 +278,8 @@ fn row(
             ];
             // The tooltip says whose, where there is one.
             let whose = victim.clone().filter(|_| !look.links);
-            let whose = whose.map(|v| inked(words(v).text_right(), aside, t).into_any_element());
+            let whose =
+                whose.map(|(_, v)| inked(words(v).text_right(), aside, t).into_any_element());
             let parts = parts.into_iter().chain(whose).collect();
             (Some(Page::Kill(*kill)), tip.into(), parts)
         }

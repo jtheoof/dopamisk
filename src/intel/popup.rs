@@ -52,7 +52,8 @@ pub enum What {
     Lost {
         kill: u64,
         ship: u32,
-        victim: Option<String>,
+        /// Their ID and name.
+        victim: Option<(u64, String)>,
     },
     MoreLost(u32),
     /// All there's no room for.

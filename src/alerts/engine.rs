@@ -294,7 +294,7 @@ impl Engine {
             found: vec![Found::Kill {
                 id: kill.id,
                 lost: kill.lost,
-                victim: kill.victim.as_ref().map(|v| v.name.clone()),
+                victim: kill.victim.as_ref().map(|v| (v.id, v.name.clone())),
             }],
             ..Notification::new(kill.time, Origin::Kill, said)
         };

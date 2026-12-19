@@ -394,7 +394,7 @@ impl History {
         let lost = Found::Kill {
             id: kill.id,
             lost: kill.lost,
-            victim: kill.victim.as_ref().map(|p| p.name.clone()),
+            victim: kill.victim.as_ref().map(|p| (p.id, p.name.clone())),
         };
         let pilots = kill.attackers.iter().map(|p| Found::Pilot {
             id: p.id,
