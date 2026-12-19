@@ -1259,6 +1259,7 @@ dependencies = [
  "reqwest",
  "ring",
  "serde",
+ "serde-saphyr",
  "serde_json",
  "skrifa 0.40.0",
  "smithay-client-toolkit",

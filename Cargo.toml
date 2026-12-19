@@ -89,6 +89,12 @@ ring = "0.17"
 base64 = "0.22"
 # Until when ESI's answers count: reads its dates. No dependencies.
 httpdate = "1"
+# The texts of EVE's notifications are YAML, with aliases. Already in the
+# tree through gpui-component, which only builds with it. No unsafe code,
+# and it has limits for texts that mean harm (see eve_notifications::text).
+serde-saphyr = { version = "1.3", default-features = false, features = [
+  "deserialize",
+] }
 
 [dev-dependencies]
 # Unique socket and temp dir names for the integration tests.
