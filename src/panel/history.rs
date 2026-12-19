@@ -13,6 +13,7 @@
 use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::{
     div, prelude::*, App, Context, Entity, FocusHandle, IntoElement, KeystrokeEvent,
@@ -26,6 +27,10 @@ use crate::config::Config;
 
 /// The most places kept behind.
 const MOST: usize = 50;
+
+/// Some mice tell of a side button twice, as two devices. Two presses so
+/// close are one: no finger is that quick (see `mouse_listener`).
+const ECHO: Duration = Duration::from_millis(30);
 
 /// Where one is in a screen: a value of the screen's own, which only it
 /// looks into. A screen that's all one place has the default.
@@ -307,6 +312,8 @@ pub struct Walk {
     start: FocusHandle,
     /// Just gone somewhere: the keyboard has yet to follow.
     arrived: Option<Arrived>,
+    /// When a side button was pressed last.
+    pressed: Option<Instant>,
     _subs: Vec<Subscription>,
 }
 
@@ -368,6 +375,7 @@ impl Walk {
                 trail: None,
                 start: cx.focus_handle(),
                 arrived: None,
+                pressed: None,
                 _subs: subs,
             }
         })
@@ -524,7 +532,13 @@ impl Render for Walk {
         }
         let walk = cx.weak_entity();
         let go = move |way, window: &mut Window, cx: &mut App| {
-            let _ = walk.update(cx, |walk, cx| walk.go(way, window, cx));
+            let _ = walk.update(cx, |walk, cx| {
+                let now = Instant::now();
+                let last = walk.pressed.replace(now);
+                if last.is_none_or(|last| now - last >= ECHO) {
+                    walk.go(way, window, cx);
+                }
+            });
         };
         let config = self.panel.read(cx).shared.config(cx);
         div()
