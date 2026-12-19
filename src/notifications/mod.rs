@@ -103,9 +103,10 @@ impl Notification {
         for found in self.found.iter_mut().chain(&mut self.asked) {
             match found {
                 Found::Pilot { name, .. } => *name = tidy(name, LONGEST),
-                Found::Kill { victim, .. } => {
-                    *victim = victim.as_ref().map(|v| tidy(v, LONGEST));
-                }
+                Found::Kill {
+                    victim: Some((_, name)),
+                    ..
+                } => *name = tidy(name, LONGEST),
                 _ => {}
             }
         }

@@ -75,7 +75,7 @@ pub struct Lost {
     pub id: u64,
     /// The type.
     pub lost: u32,
-    pub victim: Option<String>,
+    pub victim: Option<(u64, String)>,
 }
 
 /// What's asked of the feed.
@@ -176,7 +176,9 @@ fn matches(system: usize, known: &[&Dated], term: &str) -> bool {
                     Found::Ship { ship, .. } => ship_name(*ship).is_some_and(has),
                     Found::Gate { to, .. } => has(&universe.systems[*to].name),
                     Found::Kill { lost, victim, .. } => {
-                        has("kill") || has(lost_name(*lost)) || victim.as_deref().is_some_and(has)
+                        has("kill")
+                            || has(lost_name(*lost))
+                            || victim.as_ref().is_some_and(|v| has(&v.1))
                     }
                     _ => false,
                 }
@@ -322,7 +324,7 @@ mod tests {
         Found::Kill {
             id,
             lost: eve_data::types().ship("Drake").unwrap().id,
-            victim: Some("Some Victim".into()),
+            victim: Some((9, "Some Victim".into())),
         }
     }
 

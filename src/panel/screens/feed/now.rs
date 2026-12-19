@@ -518,7 +518,7 @@ fn kills(kills: &Kills, at: usize, t: &Tokens, words: &mut Vec<AnyElement>) {
     for (i, kill) in kills.last.iter().enumerate() {
         let lost = model::lost_name(kill.lost);
         let tip: SharedString = match &kill.victim {
-            Some(victim) => format!("{victim} lost this {lost}: see it on zKillboard").into(),
+            Some((_, victim)) => format!("{victim} lost this {lost}: see it on zKillboard").into(),
             None => format!("This {lost} was lost: see it on zKillboard").into(),
         };
         let url = format!("https://zkillboard.com/kill/{}/", kill.id);

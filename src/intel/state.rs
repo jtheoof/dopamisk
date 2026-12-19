@@ -71,7 +71,8 @@ pub enum Found {
         id: u64,
         /// Its type.
         lost: u32,
-        victim: Option<String>,
+        /// Their ID and name.
+        victim: Option<(u64, String)>,
     },
 }
 
@@ -429,7 +430,7 @@ impl State {
         found.push(Found::Kill {
             id: kill.id,
             lost: kill.lost,
-            victim: kill.victim.as_ref().map(|p| p.name.clone()),
+            victim: kill.victim.as_ref().map(|p| (p.id, p.name.clone())),
         });
         self.add(time, system, false, &found);
         self.leave_others(system, &pilots);
@@ -789,7 +790,7 @@ mod tests {
         };
         // Bob's isn't known, as if it were a capsule.
         kill.attackers[0].ship = Some(sabre);
-        let lost = format!("Kill {{ id: 7, lost: {loki}, victim: Some(\"Cyd\") }}");
+        let lost = format!("Kill {{ id: 7, lost: {loki}, victim: Some((2, \"Cyd\")) }}");
 
         let mut chat = Chat::default();
         chat.say(50, "Scout", "SV5-8N  Ana  Cyd");
