@@ -309,6 +309,9 @@ pub struct Config {
     /// Intel Alerts: the rules, and how loud they are.
     #[serde(default)]
     pub alerts: AlertSettings,
+    /// What the Feed lists of what happened, `[feed]`.
+    #[serde(default)]
+    pub feed: FeedSettings,
     /// How the map was left.
     #[serde(default)]
     pub map: MapSettings,
@@ -374,7 +377,8 @@ pub struct IntelSettings {
     /// How Intel Reports shows the messages, `[intel.reports]`.
     #[serde(skip_serializing_if = "IntelReports::is_default")]
     pub reports: IntelReports,
-    /// What the Intel Feed shows, `[intel.feed]`.
+    /// How near intel is to count in the Feed, and what it shows of what's
+    /// there now, `[intel.feed]`.
     #[serde(skip_serializing_if = "IntelFeed::is_default")]
     pub feed: IntelFeed,
 }
@@ -409,17 +413,39 @@ impl Default for IntelSettings {
     }
 }
 
-/// The intel that the map lists in its history and opens popups for. What
-/// an alert that's on asks for always is.
+/// `[feed]` table: what the Feed lists of what happened. What an alert that's
+/// on asks for always is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FeedSettings {
+    /// Which intel and kills: the map opens popups for the same.
+    pub intel: FeedIntel,
+    pub show_intel: bool,
+    pub show_kills: bool,
+    /// What Dopamisk says of itself.
+    pub show_dopamisk: bool,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum MapIntel {
-    /// Nothing else.
+pub enum FeedIntel {
+    /// Only what alerts ask for.
     Alerts,
-    /// What's in the Intel Feed's range.
+    /// What's as near as `[intel.feed]` says.
     #[default]
-    Feed,
+    Near,
     All,
+}
+
+impl Default for FeedSettings {
+    fn default() -> Self {
+        FeedSettings {
+            intel: FeedIntel::Near,
+            show_intel: true,
+            show_kills: true,
+            show_dopamisk: true,
+        }
+    }
 }
 
 /// `[map]` table.
@@ -442,8 +468,6 @@ pub struct MapSettings {
     /// Which sites are shown, with `mining`: `all`, `ore`, `ice` or
     /// `mercoxit`.
     pub sites: Filter,
-    /// Which intel is listed in the history and opens popups.
-    pub intel: MapIntel,
     /// New intel opens its popup by itself.
     pub popups: bool,
     /// Portraits and logos in the popups, from EVE's image server.
@@ -464,7 +488,6 @@ impl Default for MapSettings {
             ship: "capital".into(),
             jump_calibration: 5,
             sites: Filter::All,
-            intel: MapIntel::Feed,
             popups: true,
             pictures: true,
             tags: true,
@@ -1022,6 +1045,7 @@ impl Config {
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
             alerts: AlertSettings::default(),
+            feed: FeedSettings::default(),
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
             mining: MiningSettings::default(),
@@ -1233,6 +1257,7 @@ mod tests {
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
             alerts: AlertSettings::default(),
+            feed: FeedSettings::default(),
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
             mining: MiningSettings::default(),
@@ -1299,6 +1324,7 @@ mod tests {
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
             alerts: AlertSettings::default(),
+            feed: FeedSettings::default(),
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
             mining: MiningSettings::default(),
@@ -1364,6 +1390,7 @@ mod tests {
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
             alerts: AlertSettings::default(),
+            feed: FeedSettings::default(),
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
             mining: MiningSettings::default(),

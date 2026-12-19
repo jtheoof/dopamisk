@@ -8,7 +8,7 @@ use gpui::{prelude::*, App, Context, Entity, Subscription};
 use super::intel::{AskedFor, Intel, News, Told};
 use super::mining::{sources::Stopped, Mining};
 use super::store::Store;
-use crate::config::{MapIntel, Near};
+use crate::config::{FeedIntel, Near};
 use crate::eve_data;
 use crate::feed::{History, Message};
 use crate::intel::follow::{Heard, HISTORY};
@@ -19,7 +19,7 @@ use crate::map::intel::NEW;
 use crate::notifications::Notification;
 
 /// Kills count as reported within so many jumps of my characters, if the
-/// Intel Feed doesn't say how near: they come from all of New Eden.
+/// Feed doesn't say how near: they come from all of New Eden.
 const NEAR: u32 = 9;
 
 pub struct Happened {
@@ -74,7 +74,7 @@ impl Happened {
         let config = self.store.read(cx).config();
         let intel = self.intel.read(cx);
         let range = Range::new(config, &intel.positions);
-        (self.history).choose(config.map.intel, range, &intel.jumps)
+        (self.history).choose(&config.feed, range, &intel.jumps)
     }
 
     /// Reports and kills came.
@@ -161,9 +161,9 @@ impl Happened {
     }
 
     /// Something else is listed.
-    pub fn list(&mut self, which: MapIntel, cx: &mut Context<Self>) {
+    pub fn list(&mut self, which: FeedIntel, cx: &mut Context<Self>) {
         self.store.update(cx, |store, cx| {
-            store.edit(move |c| c.map.intel = which);
+            store.edit(move |c| c.feed.intel = which);
             cx.notify();
         });
         self.look_again(cx);

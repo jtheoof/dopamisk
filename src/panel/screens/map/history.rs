@@ -164,7 +164,7 @@ pub fn row(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::MapIntel;
+    use crate::config::{FeedIntel, FeedSettings};
     use crate::feed::{History, Message};
     use crate::intel::range::Range;
     use crate::intel::state::{Found, Sense};
@@ -172,7 +172,11 @@ mod tests {
     #[test]
     fn what_is_read_stays_where_it_is() {
         let mut history = History::default();
-        history.choose(MapIntel::All, Range::default(), &Rc::default());
+        let all = FeedSettings {
+            intel: FeedIntel::All,
+            ..Default::default()
+        };
+        history.choose(&all, Range::default(), &Rc::default());
         let mut tell = |time, system, found| {
             let sense = Sense {
                 systems: vec![system],
