@@ -70,11 +70,14 @@ pub fn send(summary: &str, body: &str, urgency: Urgency) {
         &summary.replace('\0', ""),
         &plain(body),
     ]);
-    std::thread::spawn(move || {
+    let run = move || {
         if let Err(e) = cmd.status() {
             eprintln!("Could not run notify-send: {e}");
         }
-    });
+    };
+    if let Err(e) = std::thread::Builder::new().spawn(run) {
+        eprintln!("Could not run notify-send: {e}");
+    }
 }
 
 /// `body` for notify-send to show as it is: daemons read markup in it,
