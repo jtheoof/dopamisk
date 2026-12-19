@@ -426,7 +426,14 @@ pub fn keep(settings: &mut AlertSettings, original: Option<&Rule>, rule: &Rule) 
         Some(place) if twin.is_some_and(|t| t != place) => {
             settings.rules.remove(place);
         }
-        Some(place) => settings.rules[place] = rule.clone(),
+        // Switched on or off in the list since the form was opened.
+        Some(place) => {
+            let enabled = settings.rules[place].enabled;
+            settings.rules[place] = Rule {
+                enabled,
+                ..rule.clone()
+            };
+        }
         // Who makes it again wants it, also if it was switched off.
         None if twin.is_some() => switch(settings, rule, rule.enabled),
         None => settings.rules.push(rule.clone()),
@@ -707,7 +714,10 @@ mod tests {
         switch(&mut settings, &rule(2), false);
         keep(&mut settings, None, &rule(2));
         assert!(settings.rules[1].enabled);
+        // What the list says since its form was opened stays.
         keep(&mut settings, Some(&rule(1)), &rule(5));
+        assert!(!settings.rules[0].enabled);
+        switch(&mut settings, &rule(5), true);
         assert_eq!(settings.rules, [rule(5), rule(2)]);
         // Changed into another one.
         keep(&mut settings, Some(&rule(5)), &rule(2));
