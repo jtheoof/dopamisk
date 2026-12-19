@@ -7,7 +7,9 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, App, ElementId, IntoElement, RenderOnce, SharedString, Window};
+use gpui::{
+    div, prelude::*, App, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString, Window,
+};
 use gpui_base::CheckboxState;
 use gpui_component::{Icon, IconName};
 
@@ -24,6 +26,7 @@ pub struct Checkbox {
     accessibility_label: Option<SharedString>,
     checked: bool,
     disabled: bool,
+    focus: Option<FocusHandle>,
     on_change: Option<OnChange>,
 }
 
@@ -36,6 +39,7 @@ impl Checkbox {
             accessibility_label: None,
             checked: false,
             disabled: false,
+            focus: None,
             on_change: None,
         }
     }
@@ -69,6 +73,12 @@ impl Checkbox {
         self
     }
 
+    /// With a focus of the screen's own, to put the keyboard on it.
+    pub fn focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
     /// Called with the new value.
     pub fn on_change(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(f));
@@ -79,10 +89,12 @@ impl Checkbox {
 impl RenderOnce for Checkbox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(window, cx);
-        let focus = window
-            .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
+        let focus = self.focus.unwrap_or_else(|| {
+            window
+                .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
+                .read(cx)
+                .clone()
+        });
         let ring = frame::shows_ring(&focus, window);
         let keys = KeyPress::new(&self.id, &focus, window, cx);
         let disabled = self.disabled;
