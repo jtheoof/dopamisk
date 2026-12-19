@@ -76,12 +76,13 @@ impl LocalTime {
     }
 }
 
-/// How long ago, in a word: "12s", "3m", "1h 05m".
+/// How long ago, in a word: "12s", "3m", "1h 05m", and from two days on "3d".
 pub fn ago(secs: i64) -> String {
     match secs.max(0) {
         s @ ..60 => format!("{s}s"),
         s @ ..3600 => format!("{}m", s / 60),
-        s => format!("{}h {:02}m", s / 3600, s / 60 % 60),
+        s @ ..172_800 => format!("{}h {:02}m", s / 3600, s / 60 % 60),
+        s => format!("{}d", s / 86_400),
     }
 }
 
@@ -94,6 +95,10 @@ mod tests {
         // The first is a clock a little behind.
         let said = [-3, 0, 59, 60, 3599, 3660].map(ago);
         assert_eq!(said, ["0s", "0s", "59s", "1m", "59m", "1h 01m"]);
+        assert_eq!(
+            [172_799, 172_800, 300_000].map(ago),
+            ["47h 59m", "2d", "3d"]
+        );
     }
 
     #[test]
