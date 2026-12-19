@@ -1,6 +1,7 @@
 //! EVE's API (ESI). Without a login: who a pilot's name belongs to, and
-//! their corporation and alliance. Only names seen in chat or pasted for
-//! a scan are sent. As a character that's logged in: go through
+//! their corporation and alliance. Only names seen in chat, read from the
+//! game's windows or pasted for a scan are sent, and the IDs in what EVE
+//! notifies the player's characters of, for their names. As a character that's logged in: go through
 //! `crate::eve_login`, which has the tokens.
 //!
 //! Answers about pilots are remembered on disk, as most of the names
