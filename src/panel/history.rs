@@ -22,6 +22,7 @@ use gpui::{
 use super::app::Panel;
 use super::kit;
 use super::screens::AnyScreen;
+use crate::config::Config;
 
 /// The most places kept behind.
 const MOST: usize = 50;
@@ -352,7 +353,9 @@ impl Walk {
                 // recorded, or an open menu.
                 cx.observe_keystrokes(move |walk, ev, window, cx| {
                     if window.window_handle() == here {
-                        if let Some(way) = way_of(ev) {
+                        let way = way_of(ev);
+                        let config = walk.panel.read(cx).shared.config(cx);
+                        if let Some(way) = way.filter(|way| !is_hotkey(*way, config)) {
                             walk.go(way, window, cx);
                         }
                     }
@@ -477,6 +480,24 @@ fn way_of(ev: &KeystrokeEvent) -> Option<NavigationDirection> {
         "right" => Some(NavigationDirection::Forward),
         _ => None,
     }
+}
+
+/// Whether Alt and the arrow are a hotkey of Dopamisk's: that works whatever
+/// has the focus, and a press isn't to do both.
+#[cfg(unix)]
+fn is_hotkey(way: NavigationDirection, config: &Config) -> bool {
+    const ALT: u16 = 56;
+    let arrow = match way {
+        NavigationDirection::Back => 105,
+        NavigationDirection::Forward => 106,
+    };
+    crate::keyboard_listener::is_bound(config, arrow, &[ALT])
+}
+
+/// A hotkey's press doesn't get to a window there.
+#[cfg(not(unix))]
+fn is_hotkey(_: NavigationDirection, _: &Config) -> bool {
+    false
 }
 
 /// Put the keyboard where it was when the place was left; else leave it, if
