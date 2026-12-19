@@ -72,8 +72,8 @@ impl Button {
     }
 
     /// A square button showing only `icon`, for row actions where a
-    /// label won't fit (Move Up, Remove). `label` is what a screen reader
-    /// says, in Title Case.
+    /// label won't fit (Move Up, Remove). `label`, in Title Case, is its
+    /// tooltip and what a screen reader says, unless it's given others.
     pub fn icon_only(
         id: impl Into<ElementId>,
         icon: impl Into<Icon>,
@@ -109,7 +109,7 @@ impl Button {
         self
     }
 
-    /// A tooltip, for an icon that doesn't say enough.
+    /// A tooltip, for what the label doesn't say.
     pub fn tip(mut self, tip: impl Into<SharedString>) -> Self {
         self.tip = Some(tip.into());
         self
@@ -166,6 +166,7 @@ impl RenderOnce for Button {
                 .read(cx)
                 .clone()
         });
+        let tip = self.tip.or(self.icon_only.then(|| self.label.clone()));
         let keys = KeyPress::new(&self.id, &focus, window, cx);
         let ring = !self.disabled && frame::shows_ring(&focus, window);
         let (inside, hover, border, label) = match (self.disabled, self.kind) {
@@ -240,7 +241,7 @@ impl RenderOnce for Button {
             .when(!icon_only, |b| {
                 b.child(div().relative().child(self.label.clone()))
             })
-            .when_some(self.tip, |b, tip| b.tip(tip))
+            .when_some(tip, |b, tip| b.tip(tip))
             .when_some(self.on_click.filter(|_| !disabled), |b, f| {
                 b.on_click(move |e, w, cx| f(e, w, cx))
             })

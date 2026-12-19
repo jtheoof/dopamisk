@@ -149,7 +149,7 @@ impl ScannerView {
         let (select, close) = (self.state.clone(), self.state.clone());
         let button = |id: &'static str, icon, label: &'static str| {
             if narrow {
-                Button::icon_only(id, icon, label).tip(label)
+                Button::icon_only(id, icon, label)
             } else {
                 Button::new(id, label).icon(icon)
             }
