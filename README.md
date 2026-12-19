@@ -23,6 +23,7 @@ Your daily dose of ISK: a free EVE Online companion for Linux, Wayland first and
 - **Local threats** — watches every client's Local member list, even in the background, and [alerts](#alerts) you when a hostile pilot is in a character's system; the region is a box you drag over the member list (Wayland, notify-only)
 - **Overview threats** — watches every client's overview, even in the background, and [alerts](#alerts) you when a new entry, ship or rat, shows up on the tabs you choose (the first one, e.g. Combat, by default); the region is a box you drag over the overview's tabs and list (Wayland, notify-only)
 - **Alerts** — rules you write, such as "when any pilot is reported within 5 jumps of your characters, show a notification and play a sound": on intel, chat messages, being attacked, scrambled or decloaked, and more
+- **Assets** — what all your characters have, and where, in one searchable list, with its value, how far it is, and a click to set a destination there
 
 ## Roadmap
 - Skills, industry and market tools
@@ -205,19 +206,23 @@ With **Keep Running in the Tray** on (Display screen → System Tray), closing t
 Some things only a character can see. To use them, log in with EVE on the **Characters** screen, under **EVE Logins**: your browser opens EVE's own login page, where you choose the character, once for each. Dopamisk never sees your password. It works without any login, too, apart from what needs one:
 
 - **Alerts** [only near undocked characters](#alerts): Dopamisk asks EVE whether a character is docked (the scope `esi-location.read_location.v1`).
+- [Assets](#assets): what the character has (`esi-assets.read_assets.v1`), the names of the structures it's in (`esi-universe.read_structures.v1`), and setting a destination there (`esi-ui.write_waypoint.v1`). The last is the only thing that Dopamisk changes in the game, and only when you click it.
+
+A login from before one of these was added goes on working for the rest: Dopamisk says where you need to log in again.
 
 What's kept, and where:
 
 - In your system's keyring (GNOME Keyring, KWallet or any other Secret Service), one entry per character: its name, what you allowed, and the refresh token that EVE gave Dopamisk (with those of your earlier logins, for **Log Out** to end them as well). They're under the service `dopamisk-eve-login`, and nowhere else: without a keyring, you can't log in.
 - In memory, while Dopamisk runs: the tokens that last 20 minutes, and EVE's last answers.
+- In `~/.cache/dopamisk/assets/`, which only your user can read: what your characters have, and where (see [Assets](#assets)). **Log Out** deletes it; taking the access back on EVE's site doesn't.
 
 To take it back, press **Log Out**: the entry is removed, and EVE is told that the token doesn't count any more. You can also do it on EVE's site, under [Authorized Apps](https://developers.eveonline.com/authorized-apps); Dopamisk then asks you to log in again.
 
-While a login waits, for five minutes at most, Dopamisk listens on port 17865 of your own computer (`localhost`) for the browser to come back. To use an EVE application of your own, [register one](https://developers.eveonline.com/applications) with the scope above and the callback `http://localhost:17865/callback`, and put its client ID in `~/.config/dopamisk/client_id`. There's no client secret to give.
+While a login waits, for five minutes at most, Dopamisk listens on port 17865 of your own computer (`localhost`) for the browser to come back. To use an EVE application of your own, [register one](https://developers.eveonline.com/applications) with the scopes above and the callback `http://localhost:17865/callback`, and put its client ID in `~/.config/dopamisk/client_id`. There's no client secret to give.
 
 #### Dock
 
-**Dock** (Display screen, off by default) adds a narrow bar of icons along the **Left** or **Right** edge of a monitor, like EVE's Neocom: one for each feature's window (Intel Reports, Intel Feed, Intel Scanner, Map) and one for Dopamisk's own window, with the settings.
+**Dock** (Display screen, off by default) adds a narrow bar of icons along the **Left** or **Right** edge of a monitor, like EVE's Neocom: one for each feature's window (Intel Reports, Intel Feed, Intel Scanner, Map, Assets) and one for Dopamisk's own window, with the settings.
 
 - Click an icon to open its window, to bring it to the front if it's open, or to close it if it already has the focus. If your focus follows the mouse, crossing the game on the way gives it the focus, so closing can take a second click. Open windows have a line at the edge of the screen, and an icon's name shows when the pointer is over it.
 - **Keep Other Windows Clear of It** (on by default) makes tiled and maximized windows leave 48 px for the dock, EVE clients included. Turn it off and the dock lies over them, and nothing moves or changes size; it then also covers the side of an alert's notification on the same edge, unless the alerts' **Distance from the Side** is at least 48 px.
@@ -329,7 +334,20 @@ To notice scans, Dopamisk looks at text as it's copied, on your computer only. A
 - The two buttons at the bottom right: **Focus Current Location** shows where your main is, without following them from then on, and **Fit to Window** shows everything.
 - Keys: arrows move, `+` and `-` zoom, `Space` or `0` shows everything, `Enter` shows where your main is, `F` follows, `Ctrl+F` searches, `Esc` closes the popups, then a system's details, then the history.
 
-While the map is open, Dopamisk asks about the pilots it shows, in popups, details and the Intel History, and while a [notification](#alerts) about intel or a kill is on screen about those on it, and no others: zKillboard for their records, ESI for who they fly for, and EVE's image server for pictures. Only their IDs are sent, a few at a time, and for the history, notifications and popups you didn't open yourself no more than 30 records at once, then one every two minutes. The answers are kept in `scanner.json`, `groups.json` and `pictures/` in `~/.cache/dopamisk/`. With tags and danger switched off, zKillboard isn't asked for records; with portraits and logos off, no picture is fetched.
+While the map is open, Dopamisk asks about the pilots it shows, in popups, details and the Intel History, and while a [notification](#alerts) about intel or a kill is on screen about those on it, and no others: zKillboard for their records, ESI for who they fly for, and EVE's image server for pictures. Only their IDs are sent, a few at a time, and for the history, notifications and popups you didn't open yourself no more than 30 records at once, then one every two minutes. The answers are kept in `scanner.json`, `groups.json` and `pictures/` in `~/.cache/dopamisk/`. With tags and danger switched off, zKillboard isn't asked for records; with portraits and logos off, no picture is fetched, for [Assets](#assets) neither.
+
+#### Assets
+
+**Assets**, below Map, shows what your characters have, and where, for all of those [logged in with EVE](#eve-logins): a line for each station, structure or system, with how many items are there, how far it is, their volume and their value. Click one to see what's in it, and a ship or a container to see what's in that.
+
+- **Search** finds items by their name, the name you gave them, their group ("frigate") or category, and by the place, system or region they're in, in all ships and containers. Several words all have to fit: "jita tritanium".
+- The lists beside it choose whose assets to show, what to sort the places by, and who jumps are counted from: your nearest character, or one of them.
+- Right-click a place, or click its `⋮`, for what can be done with it. **Set Destination** and **Add Waypoint** send it to EVE for one character, or for everyone logged in who has a client open on this computer, and **Clear Route** takes the route away. Dopamisk then says who it was sent for, and who not and why; EVE doesn't say whether the route changed. **Pin** keeps a place at the top, **Hide** puts it under **Hidden**, at the end.
+- Each item has its picture, and a ship its pilot's portrait when you show several characters. They come from EVE's image server, which is asked for the kinds of items you scroll to, and for your characters' portraits: not how many you have, or where. They're kept in `~/.cache/dopamisk/pictures/`. With **Portraits and Logos** off on the [map](#map), none are asked for, and the rows are lower.
+- Values are EVE's own average prices, so an estimate. Blueprint copies have none.
+- EVE only names a structure to characters who may dock there: others are an **Unknown Structure**. One with only planets' goods in it is shown as a **Customs Office or Skyhook**, which is a guess.
+
+EVE has a new list once an hour, and it's only asked for with the window open; how old it is is at the bottom right. The last one is kept in `~/.cache/dopamisk/assets/`, which only your user can read, with what you pinned and hid. **Log Out** deletes that character's, and the last one's takes what you pinned and hid with it. Apart from the pictures, nothing about it is sent anywhere but to EVE's API.
 
 #### Alerts
 

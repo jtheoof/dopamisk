@@ -1,6 +1,7 @@
 //! What was found out about the pilots shown, on the map or in a
 //! notification, and asking for the rest (see `crate::pilots::lookup`).
-//! One for all who show them: what one had asked, the others know.
+//! One for all who show them: what one had asked, the others know. The
+//! pictures of items come from here as well.
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
@@ -8,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
-use gpui::{Context, RenderImage, Task};
+use gpui::{Context, EventEmitter, RenderImage, Task};
 
 use crate::config::MapSettings;
 use crate::eve_api::Affiliation;
@@ -25,8 +26,9 @@ const RETRY: Duration = Duration::from_secs(60);
 /// row: in a popup nobody asked for, and in one that's looked at.
 const UNASKED: usize = 8;
 const ASKED: usize = 20;
-/// The most pictures kept once they aren't shown.
-const PICTURES: usize = 600;
+/// The most pictures kept: past that, the oldest of those that aren't shown
+/// go, down to half. One of 32 pixels a side is 4 KB.
+const PICTURES: usize = 2000;
 
 struct Answer<T> {
     /// None: none came.
@@ -76,7 +78,14 @@ impl<K: Eq + Hash, T> Answers<K, T> {
 pub enum Viewer {
     Notifications,
     Map,
+    Assets,
 }
+
+/// Pictures came while [`Viewer::Assets`] shows any. Those who observe
+/// [`Known`] only hear of it if it's one of theirs.
+pub struct OfAssets;
+
+impl EventEmitter<OfAssets> for Known {}
 
 /// What to look up now for one of them, and the pictures it has on
 /// screen.
@@ -86,6 +95,14 @@ pub struct Missing {
     shown: Vec<(Picture, u32)>,
     /// How many pixels a side its pictures have.
     side: u32,
+}
+
+/// What there is of a picture.
+pub enum Drawn {
+    /// Not answered yet.
+    Waiting,
+    Nothing,
+    There(Arc<RenderImage>),
 }
 
 /// What zKillboard says of a pilot.
@@ -126,8 +143,14 @@ impl Known {
                 let more = std::iter::from_fn(|| learnt.try_recv().ok());
                 let all: Vec<Learnt> = std::iter::once(first).chain(more).collect();
                 let taken = this.update(cx, |known, cx| {
+                    let is_picture = |l: &Learnt| matches!(l, Learnt::Picture(..));
+                    if known.viewers.contains_key(&Viewer::Assets) && all.iter().any(is_picture) {
+                        cx.emit(OfAssets);
+                    }
+                    if !all.iter().all(|l| known.is_of_assets(l)) {
+                        cx.notify();
+                    }
                     all.into_iter().for_each(|learnt| known.take(learnt));
-                    cx.notify();
                 });
                 if taken.is_err() {
                     break;
@@ -142,6 +165,15 @@ impl Known {
         if self.viewers.remove(&viewer).is_some() {
             self.ask();
         }
+    }
+
+    /// Whether it's a picture that nobody else shows.
+    fn is_of_assets(&self, learnt: &Learnt) -> bool {
+        let Learnt::Picture(picture, side, _) = learnt else {
+            return false;
+        };
+        let mut others = self.viewers.iter().filter(|(v, _)| **v != Viewer::Assets);
+        !others.any(|(_, v)| v.shown.contains(&(*picture, *side)))
     }
 
     fn take(&mut self, learnt: Learnt) {
@@ -195,6 +227,14 @@ impl Known {
     pub fn picture(&self, viewer: Viewer, picture: Picture) -> Option<Arc<RenderImage>> {
         let side = self.viewers.get(&viewer)?.side;
         self.pictures.get((picture, side)).cloned()
+    }
+
+    pub fn drawn(&self, picture: Picture, side: u32) -> Drawn {
+        match self.pictures.0.get(&(picture, side)).map(|a| &a.what) {
+            None => Drawn::Waiting,
+            Some(None) => Drawn::Nothing,
+            Some(Some(picture)) => Drawn::There(picture.clone()),
+        }
     }
 
     /// What's missing of the popups that `viewer` shows, each with whether
@@ -264,6 +304,19 @@ impl Known {
         self.but_what_is_known(viewer, wanted, side)
     }
 
+    /// The same of pictures alone, the most wanted first.
+    pub fn missing_pictures(
+        &self,
+        viewer: Viewer,
+        pictures: Vec<(Picture, u32)>,
+    ) -> Option<Missing> {
+        let wanted = Wanted {
+            pictures,
+            ..Default::default()
+        };
+        self.but_what_is_known(viewer, wanted, 0)
+    }
+
     /// `wanted` has all the pictures shown.
     fn but_what_is_known(&self, viewer: Viewer, mut wanted: Wanted, side: u32) -> Option<Missing> {
         let now = Instant::now();
@@ -289,15 +342,24 @@ impl Known {
         }
         *now = missing;
         if self.pictures.0.len() > PICTURES {
-            let shown = |p: &(Picture, u32)| self.viewers.values().any(|v| v.shown.contains(p));
-            let gone = |p: &(Picture, u32), _: &mut _| !shown(p);
-            for (_, old) in self.pictures.0.extract_if(gone) {
-                if let Some(picture) = old.what {
-                    cx.drop_image(picture, None);
-                }
+            for picture in self.drop_oldest(PICTURES / 2) {
+                cx.drop_image(picture, None);
             }
         }
         self.ask();
+    }
+
+    /// Forget the oldest pictures but `left`, and never one that's shown.
+    fn drop_oldest(&mut self, left: usize) -> Vec<Arc<RenderImage>> {
+        let shown = |p: &(Picture, u32)| self.viewers.values().any(|v| v.shown.contains(p));
+        let all = self.pictures.0.iter().filter(|(p, _)| !shown(p));
+        let mut all: Vec<_> = all.map(|(p, answer)| (answer.at, *p)).collect();
+        all.sort_unstable_by_key(|(at, _)| *at);
+        all.truncate(self.pictures.0.len().saturating_sub(left));
+        let gone = all
+            .into_iter()
+            .filter_map(|(_, p)| self.pictures.0.remove(&p));
+        gone.filter_map(|answer| answer.what).collect()
     }
 
     fn ask(&self) {
@@ -388,6 +450,54 @@ mod tests {
         known.close(Viewer::Map);
         assert_eq!(known.all_wanted().records, [] as [u64; 0]);
         assert_eq!(known.all_wanted().unasked, [2]);
+    }
+
+    #[test]
+    fn the_oldest_pictures_go_first_but_none_that_is_shown() {
+        let mut known = Known::default();
+        let picture = |id| (Picture::Item(id), 32);
+        let first = Instant::now();
+        for id in 0..10 {
+            let at = first + Duration::from_secs(id.into());
+            let answer = Answer { what: None, at };
+            known.pictures.0.insert(picture(id), answer);
+        }
+        let shown = Missing {
+            shown: vec![picture(1), picture(9)],
+            ..Missing::default()
+        };
+        known.viewers.insert(Viewer::Assets, shown);
+        known.drop_oldest(5);
+        let mut left: Vec<u32> = (0..10)
+            .filter(|id| known.pictures.0.contains_key(&picture(*id)))
+            .collect();
+        left.sort();
+        assert_eq!(left, [1, 6, 7, 8, 9]);
+    }
+
+    #[test]
+    fn pictures_of_assets_are_no_news_to_others() {
+        let mut known = Known::default();
+        let (rifter, shared) = ((Picture::Item(587), 32), (Picture::Item(588), 32));
+        known.viewers.insert(Viewer::Map, Missing::default());
+        known.viewers.insert(Viewer::Assets, Missing::default());
+        let missing = known.missing_pictures(Viewer::Assets, vec![rifter, shared]);
+        let missing = missing.unwrap();
+        assert_eq!(missing.wanted.pictures, [rifter, shared]);
+        known.viewers.insert(Viewer::Assets, missing);
+        // It's being asked for already.
+        let again = known.missing_pictures(Viewer::Assets, vec![rifter, shared]);
+        assert!(again.is_none());
+        known.viewers.get_mut(&Viewer::Map).unwrap().shown = vec![shared];
+        let came = |(picture, side)| Learnt::Picture(picture, side, None);
+        assert!(known.is_of_assets(&came(rifter)) && !known.is_of_assets(&came(shared)));
+        assert!(!known.is_of_assets(&Learnt::Record(1, None)));
+        // There's none of it: that's not the same as waiting for it.
+        assert!(matches!(known.drawn(rifter.0, 32), Drawn::Waiting));
+        known.take(came(rifter));
+        assert!(matches!(known.drawn(rifter.0, 32), Drawn::Nothing));
+        assert!(matches!(known.drawn(rifter.0, 64), Drawn::Waiting));
+        assert_eq!(known.all_wanted().pictures, [shared]);
     }
 
     #[test]

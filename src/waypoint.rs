@@ -7,9 +7,6 @@
 //!
 //! It waits for the network: call it from a worker thread.
 
-// Until a window has a button for it.
-#![allow(dead_code)]
-
 use crate::eve_api::in_parallel;
 use crate::eve_data;
 use crate::eve_login::{Known, Logins, Problem, Use};

@@ -10,8 +10,5 @@
 //! Nothing here is for the UI thread: it waits for the network and the disk,
 //! or goes through thousands of things.
 
-// Until its window shows it.
-#![allow(dead_code)]
-
 pub mod load;
 pub mod tree;

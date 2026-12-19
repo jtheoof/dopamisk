@@ -479,7 +479,7 @@ on its left, without the fill.
 **Sidebar navigation.** Icon (24 px) + label at header size, items 40
 px high and 44 apart, inset 12 px from the sidebar's edges (`145722`,
 where they're 44 and 48). All of them are in sight in a window of the
-default size, 720 × 680: it has no room for a thirteenth.
+default size, 720 × 724: it has no room for a fourteenth.
 Selected item: `selected` fill across the item and a 1 px
 `selected-bar` on its left edge, text `text-strong`. Hover: `hover`.
 Pressing an item, or Enter or Space on it, shows its screen without
@@ -623,7 +623,8 @@ submenus, separators as 1 px `divider`. The item under the pointer, or
 chosen with the arrow keys, is on `hover`. A dangerous item carries a
 `warning` icon. It opens at the pointer, with a right click; what has one
 also has a `⋮` button that opens it, as nothing else says that it's
-there. The row it's for stays lit while it's open. Items are in groups:
+there. With no room below it opens upwards, and to the left with none on
+the right. The row it's for stays lit while it's open. Items are in groups:
 what's done in the game first (Set Destination, Add Waypoint), then the
 row itself (Expand, Collapse), then what's kept (Pin, Hide). An item that
 can be for several characters has a submenu: all of them first, then
@@ -641,16 +642,28 @@ Rows stay in their places while the pointer is over them, whatever
 comes in meanwhile.
 
 **Places and what's in them** (Assets). One list. A place is a band of
-24 px, white 5% over the surface, its text one line across all columns: a
-caret (`▸` closed, `▾` open), the security status in its colour, the
-name, then the rest after dashes ("Crucible - 3 Items - Route: 5 Jumps").
+24 px, white 5% over the surface (`control-fill-neutral`), its text one
+line across the columns: a caret (`▸` closed, `▾` open), the security
+status in its colour, the name, then the rest after dashes ("Crucible - 3
+Items - Route: 5 Jumps"). Ours adds its volume and value, in their columns.
 What's in it is in rows under it, on the surface, in the columns named at
-the top of the list: the name, then what's counted, to the right. Column
+the top of the list: the name, then what's counted, to the right. These
+are 42 px high, with a picture of 32 px before the name, from EVE's image
+server: tech level and faction are in its corner. The room for it is there
+before it comes, empty; where there's none, a plain 20 px icon in
+`text-secondary` is, in `text` on a row that's lit up. Without pictures the
+rows are 24 px. A ship has the 20 px portrait of whose it is before its
+name, if it may be another character's, with their name as its tooltip; a
+plain pilot stands in for one that can't be had. Column
 names are in `text-secondary`. A button before the first closes all.
 What's in a ship or a container is under it, 16 px further in, after a
 caret. A click on a band or a caret opens or closes it. A place that's
 pinned has a pin at its end, and stays first; hidden ones are under a
-band of their own, at the end.
+band of their own, at the end. Only the dropdown above the list sorts it:
+places are sorted, not what's in them. When there's no room, a place's name
+is cut off before what's counted. What a click on a place's menu did shows
+over the bottom left of the list, beside where the pointer is, not at the
+top right, where the toolbar is.
 
 **Filtered count.** Where a search or a filter leaves something out, what's
 left is counted in `positive`, at the bottom, with how many aren't shown:

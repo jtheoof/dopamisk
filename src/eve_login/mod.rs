@@ -462,8 +462,6 @@ impl Logins {
     }
 
     /// The same, of a list that comes in pages: all of it.
-    // Until Assets asks.
-    #[allow(dead_code)]
     pub fn list<T: serde::de::DeserializeOwned + Send>(
         &self,
         id: u64,
@@ -476,8 +474,6 @@ impl Logins {
 
     /// Send something to ESI as a character, such as IDs to ask about. What
     /// it answers isn't kept.
-    // Until Assets asks.
-    #[allow(dead_code)]
     pub fn post<T: serde::de::DeserializeOwned>(
         &self,
         id: u64,
@@ -492,8 +488,6 @@ impl Logins {
 
     /// Have ESI do something in the game, as a character. It only says that
     /// it heard. Never do it but on a click: it's the user's game.
-    // Until waypoints are.
-    #[allow(dead_code)]
     pub fn act(&self, id: u64, what: Use, path: &str) -> Result<(), Problem> {
         let token = |again| self.access(id, what, again);
         self.api.post_as(path, None, token).map(|_| ())

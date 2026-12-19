@@ -182,15 +182,11 @@ impl Universe {
     }
 
     /// A system by its EVE ID.
-    // Until Assets asks.
-    #[allow(dead_code)]
     pub fn with_id(&self, id: u32) -> Option<usize> {
         self.by_id.get(&id).copied()
     }
 
     /// The system an NPC station is in.
-    // Until Assets asks.
-    #[allow(dead_code)]
     pub fn of_station(&self, id: u64) -> Option<usize> {
         self.stations.get(&id).copied()
     }

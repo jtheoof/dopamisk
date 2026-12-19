@@ -1,0 +1,321 @@
+//! The Assets window: what the characters have, and where.
+//!
+//! [`Assets`] (the state) asks for it while the window is open, and keeps
+//! what the user pinned and hid. `rows` puts it in the order it's shown in,
+//! `view` draws it. The rest, with all that waits, is in `crate::assets`.
+
+mod rows;
+mod view;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::channel::mpsc;
+use futures::StreamExt as _;
+use gpui::{prelude::*, Context, Entity, Task, Window};
+use gpui_kit_assets::IconName;
+
+use super::{Screen, Shared};
+use crate::assets::load::{self, Choices, Disk, Esi, Kept};
+use crate::assets::tree::Tree;
+use crate::eve_login::{Known, Problem};
+use crate::intel::positions::now;
+use crate::panel::kit::icons;
+use crate::panel::pilots::Viewer;
+pub use view::AssetsView;
+
+/// How often it's looked whether EVE has something new, and how old the
+/// list is.
+const TICK: Duration = Duration::from_secs(30);
+/// Seconds before someone EVE didn't answer for is asked about again.
+const AGAIN: i64 = 300;
+/// Loading over before that isn't shown: it would only flicker.
+const BUSY_AFTER: Duration = Duration::from_millis(150);
+
+pub struct Assets {
+    shared: Shared,
+    pub kept: Kept,
+    /// `kept` as places and things.
+    pub tree: Arc<Tree>,
+    pub choices: Choices,
+    /// What's on disk was read.
+    read: bool,
+    visible: bool,
+    /// Something is being asked.
+    loading: bool,
+    /// For long enough to show it.
+    pub busy_shown: bool,
+    /// The logins changed meanwhile.
+    changed: bool,
+    /// Whose logins there were when last looked.
+    logins: Known,
+    /// Nothing can be new before then, in Unix time.
+    next: i64,
+    ticking: Option<Task<()>>,
+}
+
+impl Screen for Assets {
+    const TITLE: &'static str = "Assets";
+    const ICON: IconName = icons::ASSETS;
+    const DEFAULT_SIZE: (u32, u32) = (1200, 680);
+    type View = AssetsView;
+
+    fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
+        cx.observe(&shared.logins, |this, _, cx| this.logins_changed(cx))
+            .detach();
+        Assets {
+            shared: shared.clone(),
+            kept: Kept::default(),
+            tree: Arc::default(),
+            choices: Choices::default(),
+            read: false,
+            visible: false,
+            loading: false,
+            busy_shown: false,
+            changed: false,
+            logins: Known::Unread,
+            next: 0,
+            ticking: None,
+        }
+    }
+
+    fn view(
+        state: Entity<Self>,
+        shared: &Shared,
+        window: &mut Window,
+        cx: &mut Context<AssetsView>,
+    ) -> AssetsView {
+        AssetsView::new(state, shared, window, cx)
+    }
+
+    fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.visible = visible;
+        self.shared.pilots.update(cx, |known, cx| match visible {
+            true => known.open(Viewer::Assets, cx),
+            false => known.close(Viewer::Assets),
+        });
+        if !visible {
+            self.ticking = None;
+            return;
+        }
+        self.shared.logins.update(cx, |l, cx| l.look(cx));
+        self.ticking = Some(cx.spawn(async move |this, cx| loop {
+            let on = this.update(cx, |s, cx| {
+                s.check(cx);
+                // How long ago it was.
+                cx.notify();
+            });
+            if on.is_err() {
+                break;
+            }
+            cx.background_executor().timer(TICK).await;
+        }));
+    }
+}
+
+impl Assets {
+    /// Ask EVE if it may have something new.
+    fn check(&mut self, cx: &mut Context<Self>) {
+        if !self.visible || self.loading {
+            return;
+        }
+        if !self.read {
+            self.read_disk(cx);
+        } else if matches!(self.logins, Known::Read(_)) && now() >= self.next {
+            self.refresh(cx);
+        }
+    }
+
+    /// Show at once what was known the last time.
+    fn read_disk(&mut self, cx: &mut Context<Self>) {
+        self.begin(cx);
+        let read = cx.background_spawn(async {
+            let disk = Disk::shared();
+            let kept = disk.kept();
+            let tree = Arc::new(Tree::of(&kept));
+            (kept, tree, disk.choices())
+        });
+        cx.spawn(async move |this, cx| {
+            let (kept, tree, choices) = read.await;
+            let _ = this.update(cx, |s, cx| {
+                s.read = true;
+                s.choices = choices;
+                s.learn(kept, tree);
+                s.end(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.begin(cx);
+        let logins = self.logins.logins().iter();
+        let characters: Vec<(u64, String)> = logins.map(|l| (l.id, l.name.clone())).collect();
+        let kept = self.kept.clone();
+        let (send, mut news) = mpsc::unbounded();
+        cx.background_spawn(async move {
+            let tell = |kept: Kept| {
+                let tree = Arc::new(Tree::of(&kept));
+                let _ = send.unbounded_send((kept, tree));
+            };
+            tell(load::refresh(
+                &Esi,
+                &Disk::shared(),
+                kept,
+                &characters,
+                tell,
+            ));
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            while let Some((kept, tree)) = news.next().await {
+                let taken = this.update(cx, |s, cx| {
+                    s.learn(kept, tree);
+                    cx.notify();
+                });
+                if taken.is_err() {
+                    return;
+                }
+            }
+            let _ = this.update(cx, |s, cx| {
+                s.next = next(&s.kept, now());
+                s.end(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn learn(&mut self, kept: Kept, tree: Arc<Tree>) {
+        self.kept = kept;
+        // The same one is the same to look through.
+        if *self.tree != *tree {
+            self.tree = tree;
+        }
+    }
+
+    fn begin(&mut self, cx: &mut Context<Self>) {
+        self.loading = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(BUSY_AFTER).await;
+            let _ = this.update(cx, |s, cx| {
+                if s.loading {
+                    s.busy_shown = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn end(&mut self, cx: &mut Context<Self>) {
+        self.loading = false;
+        self.busy_shown = false;
+        if std::mem::take(&mut self.changed) {
+            self.follow_logins(cx);
+        } else {
+            self.check(cx);
+        }
+        cx.notify();
+    }
+
+    fn logins_changed(&mut self, cx: &mut Context<Self>) {
+        let known = self.shared.logins.read(cx).known.clone();
+        if known == self.logins {
+            return;
+        }
+        self.logins = known;
+        if let Known::Read(logins) = &self.logins {
+            // At once, whatever is being asked: it may take a while.
+            let ids: Vec<u64> = logins.iter().map(|l| l.id).collect();
+            if ids.is_empty() {
+                self.choices = Choices::default();
+            }
+            cx.background_spawn(async move { Disk::shared().keep_only(&ids) })
+                .detach();
+        }
+        if self.loading {
+            self.changed = true;
+        } else {
+            self.follow_logins(cx);
+        }
+        cx.notify();
+    }
+
+    /// Someone logged in, or out: what's kept of them goes, with the window
+    /// closed as well.
+    fn follow_logins(&mut self, cx: &mut Context<Self>) {
+        let Known::Read(logins) = &self.logins else {
+            return;
+        };
+        self.next = 0;
+        if self.visible {
+            return self.check(cx);
+        }
+        let there = |id: u64| logins.iter().any(|l| l.id == id);
+        if self.kept.holdings.iter().any(|h| !there(h.id)) {
+            // It's read again, without them.
+            self.kept = Kept::default();
+            self.tree = Arc::default();
+            self.read = false;
+        }
+    }
+
+    /// Whether the reload button has anything to ask for now: someone EVE
+    /// didn't answer for.
+    pub fn can_reload(&self) -> bool {
+        !self.loading && self.read && (now() >= self.next || unanswered(&self.kept))
+    }
+
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.next = 0;
+        self.check(cx);
+    }
+
+    /// Change what the user chose, on disk as well.
+    pub fn choose(&mut self, change: impl FnOnce(&mut Choices), cx: &mut Context<Self>) {
+        change(&mut self.choices);
+        cx.notify();
+        let choices = self.choices.clone();
+        cx.background_spawn(async move { Disk::shared().keep_choices(&choices) })
+            .detach();
+    }
+}
+
+fn unanswered(kept: &Kept) -> bool {
+    kept.troubles.iter().any(|(_, p)| *p == Problem::NoAnswer)
+}
+
+/// When EVE may have something new.
+fn next(kept: &Kept, now: i64) -> i64 {
+    if unanswered(kept) {
+        return now + AGAIN;
+    }
+    let new = kept.holdings.iter().map(|h| h.until).min();
+    // Without any, only a login brings something.
+    new.map_or(i64::MAX, |at| at.max(now + TICK.as_secs() as i64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assets::load::Holding;
+
+    #[test]
+    fn asks_when_there_can_be_something_new() {
+        let holding = |until| {
+            Arc::new(Holding {
+                until,
+                ..Holding::default()
+            })
+        };
+        let mut kept = Kept {
+            holdings: vec![holding(5000), holding(4000)],
+            ..Kept::default()
+        };
+        assert_eq!(next(&kept, 1000), 4000);
+        assert_eq!(next(&kept, 4500), 4530, "not at every tick");
+        kept.troubles = vec![("Ana".into(), Problem::NoAnswer)];
+        assert_eq!(next(&kept, 1000), 1300);
+        assert_eq!(next(&Kept::default(), 1000), i64::MAX);
+    }
+}

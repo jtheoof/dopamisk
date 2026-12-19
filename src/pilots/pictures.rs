@@ -1,5 +1,5 @@
-//! Portraits, logos and ships from EVE's image server, kept on disk: the
-//! same few are looked at again and again.
+//! Portraits, logos, ships and other items from EVE's image server, kept on
+//! disk: the same few are looked at again and again.
 
 use super::ask::Asker;
 use image::imageops::FilterType;
@@ -25,6 +25,10 @@ pub enum Picture {
     Alliance(u64),
     /// A ship or any other item, by its type.
     Item(u32),
+    Blueprint(u32),
+    BlueprintCopy(u32),
+    /// What Triglavians and Sleepers left, which is taken apart.
+    Relic(u32),
 }
 
 /// A square of pixels, four bytes each: blue, green, red, opacity.
@@ -41,6 +45,9 @@ impl Picture {
             Picture::Corporation(id) => format!("corporations/{id}/logo"),
             Picture::Alliance(id) => format!("alliances/{id}/logo"),
             Picture::Item(id) => format!("types/{id}/icon"),
+            Picture::Blueprint(id) => format!("types/{id}/bp"),
+            Picture::BlueprintCopy(id) => format!("types/{id}/bpc"),
+            Picture::Relic(id) => format!("types/{id}/relic"),
         };
         format!("{path}?size={SIDE}")
     }
@@ -51,6 +58,9 @@ impl Picture {
             Picture::Corporation(id) => format!("corporation-{id}"),
             Picture::Alliance(id) => format!("alliance-{id}"),
             Picture::Item(id) => format!("item-{id}"),
+            Picture::Blueprint(id) => format!("blueprint-{id}"),
+            Picture::BlueprintCopy(id) => format!("copy-{id}"),
+            Picture::Relic(id) => format!("relic-{id}"),
         })
     }
 
@@ -160,5 +170,6 @@ mod tests {
     fn asks_by_id_only() {
         assert_eq!(Picture::Pilot(7).path(), "characters/7/portrait?size=64");
         assert_eq!(Picture::Item(22456).path(), "types/22456/icon?size=64");
+        assert_eq!(Picture::BlueprintCopy(691).path(), "types/691/bpc?size=64");
     }
 }

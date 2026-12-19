@@ -4,6 +4,7 @@
 use super::load::{Item, Kept, Spot};
 use crate::eve_data;
 use crate::eve_login::Problem;
+use crate::pilots::pictures::Picture;
 use std::collections::{HashMap, HashSet};
 
 /// Things in things in things: deeper than it ever gets in the game. What's
@@ -30,6 +31,9 @@ pub struct Thing {
     /// as for a blueprint's copy.
     pub value: Option<f64>,
     pub blueprint: Option<Blueprint>,
+    /// None if EVE has none of it.
+    pub picture: Option<Picture>,
+    pub is_ship: bool,
     /// Indices in [`Tree::things`].
     pub inside: Vec<usize>,
     /// What a search looks in, lowercase.
@@ -92,6 +96,8 @@ pub struct Tree {
     pub things: Vec<Thing>,
     /// The characters' names.
     pub owners: Vec<String>,
+    /// Their IDs, in the same order.
+    pub owner_ids: Vec<u64>,
 }
 
 /// How much there is of something.
@@ -118,6 +124,7 @@ impl Tree {
         for holding in &kept.holdings {
             let owner = tree.owners.len();
             tree.owners.push(holding.name.clone());
+            tree.owner_ids.push(holding.id);
             let first = tree.things.len();
             let ids: HashSet<u64> = holding.items.iter().map(|i| i.id).collect();
             let index: HashMap<u64, usize> = (holding.items.iter().enumerate())
@@ -318,6 +325,7 @@ fn place(spot: Spot, kept: &Kept) -> Place {
 
 fn thing(item: &Item, owner: usize, given: Option<String>, kept: &Kept) -> Thing {
     const BLUEPRINT: u32 = 9;
+    const RELIC: u32 = 34;
     let data = eve_data::types();
     let kind = data.get(item.kind);
     let name = match (kind, kept.names.types.get(&item.kind)) {
@@ -334,6 +342,14 @@ fn thing(item: &Item, owner: usize, given: Option<String>, kept: &Kept) -> Thing
             Blueprint::Original
         }
     });
+    let picture = match (blueprint, group) {
+        (Some(Blueprint::Copy), _) => Some(Picture::BlueprintCopy(item.kind)),
+        (Some(Blueprint::Original), _) => Some(Picture::Blueprint(item.kind)),
+        (_, Some(group)) if group.category == RELIC => Some(Picture::Relic(item.kind)),
+        // EVE's server has none of these. Rift knows them by their name, too.
+        (_, None) if name.contains("SKIN") => None,
+        _ => Some(Picture::Item(item.kind)),
+    };
     let group = group.map_or("", |g| g.name.as_str());
     let each = kind.map_or(0., |k| if item.single { k.volume } else { k.packaged });
     let price = kept.prices.each.get(&item.kind).filter(|_| !item.copy);
@@ -355,6 +371,8 @@ fn thing(item: &Item, owner: usize, given: Option<String>, kept: &Kept) -> Thing
         volume: each * item.quantity as f64,
         value: price.map(|p| p * item.quantity as f64),
         blueprint,
+        picture,
+        is_ship: data.is_ship(item.kind),
         inside: Vec::new(),
         words,
     }
