@@ -50,8 +50,9 @@ with `source`: the SDE URL, `release` and `buildNumber`.
 
 - `categories`: `[categoryID, name]`
 - `groups`: `[groupID, name, categoryID]`
-- `types`: `[typeID, name, groupID]`, with the mass in kg after it for
-  ships. Skins, blueprints and the like are left out
+- `types`: `[typeID, name, groupID, volume]`, in m³, then the volume when
+  packaged if it's another, and the mass in kg for ships. Skins and the
+  like are left out
 - `ship_names`: `[name, typeID]`, the ships' names in the game's other
   languages: players link ships in their own
 - `unnamed`: `[typeID, groupID]` of what isn't published but shows on a

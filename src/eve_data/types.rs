@@ -14,6 +14,12 @@ pub struct Type {
     pub id: u32,
     pub name: String,
     pub group: u32,
+    /// In m3, assembled.
+    #[allow(dead_code)] // Until Assets shows it.
+    pub volume: f64,
+    /// In m3, as it's moved and sold: the same for most.
+    #[allow(dead_code)]
+    pub packaged: f64,
     /// In kg, for ships.
     pub mass: f64,
 }
@@ -25,12 +31,17 @@ pub struct Group {
     pub category: u32,
 }
 
+/// ID, name, group and volume, then the volume when packaged if it's
+/// another, and the mass of a ship.
 #[derive(Deserialize)]
-#[serde(untagged)]
-enum Row {
-    Ship(u32, String, u32, f64),
-    Other(u32, String, u32),
-}
+struct Row(
+    u32,
+    String,
+    u32,
+    f64,
+    #[serde(default)] Option<f64>,
+    #[serde(default)] f64,
+);
 
 #[derive(Deserialize)]
 struct File {
@@ -84,15 +95,13 @@ impl Types {
         let types: HashMap<u32, Type> = file
             .types
             .into_iter()
-            .map(|row| {
-                let (id, name, group, mass) = match row {
-                    Row::Ship(id, name, group, mass) => (id, name, group, mass),
-                    Row::Other(id, name, group) => (id, name, group, 0.),
-                };
+            .map(|Row(id, name, group, volume, packaged, mass)| {
                 let t = Type {
                     id,
                     name,
                     group,
+                    volume,
+                    packaged: packaged.unwrap_or(volume),
                     mass,
                 };
                 (id, t)
@@ -252,6 +261,18 @@ mod tests {
         for (short, name) in super::NICKNAMES {
             assert_eq!(ship(short), Some(*name));
         }
+    }
+
+    #[test]
+    fn volumes() {
+        let of = |id: u32| {
+            let t = types().get(id).unwrap();
+            (t.name.as_str(), t.volume, t.packaged)
+        };
+        assert_eq!(of(34), ("Tritanium", 0.01, 0.01));
+        assert_eq!(of(587), ("Rifter", 27289., 2500.));
+        assert_eq!(of(11489), ("Giant Secure Container", 3000., 300.));
+        assert_eq!(of(691), ("Rifter Blueprint", 0.01, 0.01));
     }
 
     #[test]
