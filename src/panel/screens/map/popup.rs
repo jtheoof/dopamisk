@@ -9,11 +9,12 @@ use crate::clock::ago;
 use crate::intel::popup::{Popup, Row, What};
 use crate::panel::kit::{icons, Tip as _};
 use crate::panel::screens::intel_card::{
-    bell, hostiles, inked, line, named, open, rows, worst, Look, ROW,
+    bell, count, friendly, inked, line, named, open, rows, worst, Look, ROW,
 };
 use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::Tokens;
 use crate::pilots::Page;
+use crate::standings::sides::Crowd;
 
 /// What a popup says of its system, besides the intel.
 pub struct Head {
@@ -25,7 +26,7 @@ pub struct Head {
     pub mine: Option<SharedString>,
     /// How many, when, and whether it's clear: as it is now, also while
     /// the rows are kept in their places.
-    pub count: u32,
+    pub crowd: Crowd,
     pub time: i64,
     pub clear: bool,
     /// The alerts that ask for it, in their sentences.
@@ -133,15 +134,13 @@ fn cross(t: &Tokens, close: impl Fn(&mut Window, &mut App) + 'static) -> Statefu
 fn summary(head: &Head, popup: &Popup, look: &Look) -> Div {
     let t = look.t;
     let worst = look.tags.then(|| worst(&popup.pilots, look)).flatten();
-    let said = match (head.clear, head.count) {
-        (true, _) => format!("Reported clear {} ago", ago(look.now - head.time)),
-        (_, 0) => "No count".into(),
-        (_, n) => hostiles(n),
-    };
-    let ink = if head.clear {
-        t.positive
-    } else {
-        t.text_strong
+    let words = |said: String, ink| div().flex_none().text_color(color(ink)).child(said);
+    let said = match head.clear {
+        true => {
+            let ago = ago(look.now - head.time);
+            words(format!("Reported clear {ago} ago"), t.positive)
+        }
+        false => count(head.crowd, t).unwrap_or_else(|| words("No count".into(), t.text_strong)),
     };
     let aside = match (&head.mine, head.jumps) {
         (Some(mine), _) => Some((format!("{mine} here").into(), t.primary)),
@@ -150,13 +149,15 @@ fn summary(head: &Head, popup: &Popup, look: &Look) -> Div {
         (None, None) => None,
     };
     line()
-        .child(div().flex_none().text_color(color(ink)).child(said))
+        .child(said)
         .children(worst)
         .children(bell(&head.alerts, t))
+        .child(div().flex_1())
+        .children(friendly(head.crowd, t).filter(|_| !head.clear))
         .children(aside.map(|(said, ink): (SharedString, _)| {
             div()
-                .flex_1()
                 .min_w_0()
+                .ml(size::S4)
                 .truncate()
                 .text_right()
                 .text_color(color(ink))

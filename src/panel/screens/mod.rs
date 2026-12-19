@@ -138,7 +138,6 @@ pub struct Shared {
     /// Who is logged in with EVE.
     pub logins: Entity<Logins>,
     /// Who's a friend, and who isn't.
-    #[allow(dead_code)] // Until something shows it.
     pub standings: Entity<Standings>,
     /// Setting destinations in the game.
     pub waypoints: Entity<Waypoints>,

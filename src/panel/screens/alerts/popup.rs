@@ -42,7 +42,7 @@ use crate::panel::kit::{icons, Truncated};
 use crate::panel::layer;
 use crate::panel::pilots::Viewer;
 use crate::panel::screens::intel_card::{
-    self, alert, hostiles, line, named, pilots, worst, Look, ROW,
+    self, alert, friendly, line, named, pilots, worst, Look, ROW,
 };
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, font, size, text, tokens};
@@ -134,6 +134,11 @@ impl Popups {
                 if p.cards.iter().any(|c| c.intel.is_some()) {
                     cx.notify();
                 }
+            }),
+            // Who turned out to be a friend.
+            cx.observe(&shared.standings, |p, _, cx| {
+                p.unsorted = true;
+                p.sort(cx);
             }),
             cx.observe(&shared.pilots, |p, _, cx| {
                 if p.cards.iter().any(|c| c.intel.is_some()) {
@@ -245,7 +250,8 @@ impl Popups {
     /// What to draw for `note`, or all of it.
     fn intel(&self, note: &Notification, all: bool, cx: &App) -> Option<(usize, Rc<card::Card>)> {
         let known = self.shared.pilots.read(cx);
-        let drawn = card::card(note, all, |id| known.stats(id))?;
+        let who = self.shared.standings.read(cx).known();
+        let drawn = card::card(note, all, &who, |id| known.stats(id))?;
         let systems = &eve_data::universe().systems;
         let system = systems.iter().position(|s| Some(s.id) == note.system)?;
         Some((system, Rc::new(drawn)))
@@ -581,6 +587,16 @@ fn note_place(places: &Places) -> impl IntoElement {
     .inset_0()
 }
 
+/// What a card says in a few words, for the screen reader: who turned out to
+/// be a friend isn't counted any more.
+fn title(note: &Notification, system: usize, drawn: &card::Card) -> String {
+    let crowd = drawn.popup.crowd;
+    let counts = note.origin == Origin::Intel && note.asked.is_empty();
+    let said = crowd.said().filter(|_| counts && crowd.friends > 0);
+    let system = &eve_data::universe().systems[system].name;
+    said.map_or_else(|| note.title.clone(), |said| format!("{said} in {system}"))
+}
+
 impl PopupView {
     fn card(&self, card: &Card, places: &Places, window: &mut Window, cx: &mut App) -> AnyElement {
         let t = tokens(window, cx);
@@ -589,7 +605,10 @@ impl PopupView {
         // Room for the one that does.
         let brief = open.is_some() && !shows_details;
         let (popups, id) = (self.popups.clone(), card.id);
-        let title = SharedString::from(card.alert.note.title.clone());
+        let title = SharedString::from(match &card.intel {
+            Some((system, drawn)) => title(&card.alert.note, *system, drawn),
+            None => card.alert.note.title.clone(),
+        });
         let content = match &card.intel {
             Some((system, drawn)) => self.intel(card, *system, drawn, open, window, cx),
             None => div()
@@ -677,6 +696,7 @@ impl PopupView {
             popup,
         } = drawn;
         let shared = self.popups.read(cx).shared.clone();
+        let who = shared.standings.read(cx).known();
         let (t, map) = (tokens(window, cx), &shared.config(cx).map);
         let (tags, pictures) = (map.tags, map.pictures);
         let place = card.alert.note.place.clone();
@@ -686,12 +706,14 @@ impl PopupView {
                 now: positions::now(),
                 data: eve_data::universe(),
                 known,
+                who: &who,
                 viewer: Viewer::Notifications,
                 tags,
                 pictures,
                 // They were all said at once.
                 ages: false,
                 links: shows_details,
+                all: shows_details,
                 keys: false,
             };
             let title = line()
@@ -708,13 +730,15 @@ impl PopupView {
                         .child(Truncated::new(("place", card.id), place))
                 }));
             let worst = tags.then(|| worst(&popup.pilots, &look)).flatten();
-            let count = (popup.count > 0).then(|| {
-                let count = div().flex_none().text_color(color(t.text_strong));
-                count.child(match card.alert.note.origin {
-                    Origin::Grid => pilots(popup.count),
-                    _ => hostiles(popup.count),
-                })
-            });
+            let crowd = popup.crowd;
+            let count = match card.alert.note.origin {
+                // By the game's own flags, which may not agree.
+                Origin::Grid if crowd.hostiles > 0 => {
+                    let count = div().flex_none().text_color(color(t.text_strong));
+                    Some(count.child(pilots(crowd.hostiles + crowd.friends)))
+                }
+                _ => intel_card::count(crowd, &t),
+            };
             // The details say it below.
             let says = says.clone().filter(|_| !shows_details);
             let says = says.map(|s| Truncated::new(("says", card.id), s));
@@ -732,8 +756,9 @@ impl PopupView {
                     .gap(size::S8)
                     .children(count)
                     .children(alerts)
-                    // Last: it may come later, and nothing moves.
+                    // Last: they may come later, and nothing moves.
                     .children(worst)
+                    .children(friendly(crowd, &t).map(|f| f.ml_auto().pr(size::S4)))
             });
             let head = 1 + usize::from(summary.is_some());
             let rows = match open.is_none() || shows_details {
@@ -825,10 +850,17 @@ impl PopupView {
         let shown: Vec<(&Popup, bool)> = (cards.iter())
             .filter_map(|c| Some((&c.intel.as_ref()?.1.popup, popups.open == Some(c.id))))
             .collect();
+        // Whoever looks at a friend wants their tags as well.
+        let open = cards.iter().find(|c| popups.open == Some(c.id));
+        let friends = open.and_then(|c| Some(&c.intel.as_ref()?.1.popup.friends[..]));
         let side = (f32::from(size::POPUP_PICTURE) * window.scale_factor()).round() as u32;
         let pilots = popups.shared.pilots.clone();
         let (viewer, map) = (Viewer::Notifications, &popups.shared.config(cx).map);
-        if let Some(missing) = pilots.read(cx).missing(viewer, &shown, &[], map, side) {
+        if let Some(missing) =
+            pilots
+                .read(cx)
+                .missing(viewer, &shown, friends.unwrap_or_default(), map, side)
+        {
             cx.defer(move |cx| pilots.update(cx, |p, cx| p.want(viewer, missing, cx)));
         }
     }

@@ -9,7 +9,7 @@ use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
 use crate::eve_data;
-use crate::feed::entry::{Entry, Kind, Said, What};
+use crate::feed::entry::{Entry, Kind, Mood, Said, What};
 use crate::map::intel::NEW;
 use crate::notifications::card::{card, Card};
 use crate::notifications::Notification;
@@ -20,6 +20,7 @@ use crate::panel::screens::intel_card::{self, age, bell, inked, which_alerts, wo
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, size, text};
 use crate::panel_bridge::UiRequest;
+use crate::standings::Standings;
 
 /// Where what it says begins: after how long ago, and its icon.
 const WORDS: Pixels = size::FEED_WORDS;
@@ -51,8 +52,10 @@ fn says_it_below(entry: &Entry) -> bool {
 }
 
 /// How high an entry is while it's closed.
-pub fn height(entry: &Entry) -> Pixels {
-    let rest = entry.said(eve_data::universe(), eve_data::types()).rest;
+pub fn height(entry: &Entry, who: &Standings) -> Pixels {
+    let rest = entry
+        .said(eve_data::universe(), eve_data::types(), who)
+        .rest;
     let second = match rest.iter().all(|r| r.is_empty()) {
         true => Pixels::ZERO,
         false => size::LIST_ROW,
@@ -71,8 +74,17 @@ pub fn head(
 ) -> AnyElement {
     let t = look.t;
     let place = entry.place(look.data);
-    let Said { first: said, rest } = entry.said(look.data, eve_data::types());
-    let said_ink = if entry.is_clear() { t.positive } else { t.text };
+    let Said {
+        first: said,
+        rest,
+        mood,
+    } = entry.said(look.data, eve_data::types(), look.who);
+    let said_ink = match mood {
+        _ if entry.is_clear() => t.positive,
+        Mood::Plain => t.text,
+        Mood::Friends => t.friend,
+        Mood::Loss => t.negative,
+    };
     let (far, far_ink) = match state.jumps {
         Some(0) => ("Here".into(), t.primary),
         Some(1) => ("1 jump".into(), t.text_secondary),
@@ -138,7 +150,9 @@ pub fn head(
         .children(bell(&entry.alerts, t))
         .child(div().flex_1())
         .child(inked(div().flex_none(), ink(far_ink), t).child(far));
-    let pilots: Vec<u64> = entry.pilots().collect();
+    // A friend is no threat.
+    let pilots = entry.pilots().filter(|&id| !look.who.is_friend(id));
+    let pilots: Vec<u64> = pilots.collect();
     let tag = look.tags.then(|| worst(&pilots, look)).flatten();
     let hidden = rest.is_empty() || (state.open && says_it_below(entry));
     let second = (!hidden).then(|| {
@@ -201,6 +215,7 @@ pub fn head(
 /// about intel or a kill.
 pub fn drawn<'a>(
     entry: &Entry,
+    who: &Standings,
     stats: impl Fn(u64) -> Option<&'a crate::pilots::stats::Stats>,
 ) -> (Notification, Option<(usize, Card)>) {
     let mut note = entry.details();
@@ -210,7 +225,7 @@ pub fn drawn<'a>(
     }
     let card = entry
         .system
-        .and_then(|s| Some((s, card(&note, true, stats)?)));
+        .and_then(|s| Some((s, card(&note, true, who, stats)?)));
     (note, card)
 }
 
@@ -223,7 +238,7 @@ pub fn below(
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
-    let (note, card) = drawn(entry, |id| look.known.stats(id));
+    let (note, card) = drawn(entry, look.who, |id| look.known.stats(id));
     let rows = card.map(|(system, card)| {
         let rows = intel_card::rows(&card.popup, system, look, window, cx).0;
         // Their icons are in line with the words above.

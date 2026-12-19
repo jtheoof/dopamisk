@@ -795,6 +795,8 @@ impl Scene {
             // them, the last reported on top.
             let intel = |&n: &usize| Some((self.intel.get(&chart.nodes[n].system)?, places[n]));
             let mut intel: Vec<(&Intel, XY)> = seen.iter().filter_map(intel).collect();
+            // A ring means to look out.
+            intel.retain(|(intel, _)| !intel.only_friends);
             intel.sort_by_key(|(intel, _)| (!intel.clear, intel.time));
             for (_, at) in &intel {
                 let gap = glow_radius(r) + INTEL_GAP;
@@ -888,6 +890,7 @@ impl Scene {
     fn intel_ink(&self, intel: &Intel) -> Rgb {
         match intel.clear {
             true => self.tokens.positive,
+            false if intel.only_friends => self.tokens.friend,
             false => Rgb(colors::age_color(intel.age(self.now))),
         }
     }
@@ -966,11 +969,12 @@ impl Scene {
         let (name, security) = self.name(system, shaped, window);
         let mut lines = vec![vec![name, security]];
         let mut least = 1;
-        let mut say = |text: SharedString, ink: Rgb, shaped: &mut Shaped| {
-            lines.push(vec![shaped.shape(text, text::DETAIL, ink, window)]);
+        let mut say_all = |said: Vec<(SharedString, Rgb)>, shaped: &mut Shaped| {
+            let shape = |(text, ink)| shaped.shape(text, text::DETAIL, ink, window);
+            lines.push(said.into_iter().map(shape).collect());
         };
         if let Some(names) = pilots.get(&system).filter(|_| gap >= NAMES) {
-            say(names.clone(), t.primary, shaped);
+            say_all(vec![(names.clone(), t.primary)], shaped);
             least += 1;
         }
         if let Some(intel) = intel {
@@ -978,19 +982,27 @@ impl Scene {
             let ago = ago(self.now - intel.time);
             // What there is in a word: how many, or the first thing said
             // when nobody counted.
-            let (what, rest) = match (intel.clear, intel.count, &intel.lines[..]) {
+            let (what, rest) = match (intel.clear, intel.crowd.said(), &intel.lines[..]) {
                 (true, ..) => ("Clear".to_string(), &[][..]),
-                (_, 0, [first, rest @ ..]) => (first.clone(), rest),
-                (_, 1, lines) => ("1 hostile".into(), lines),
-                (_, n, lines) => (format!("{n} hostiles"), lines),
+                (_, Some(_), lines) if intel.crowd.hostiles == 0 && !intel.only_friends => {
+                    // A camp, with nobody seen but friends.
+                    let camp = lines.iter().find(|l| !l.ends_with("(friendly)"));
+                    (camp.cloned().unwrap_or_else(|| "Intel".into()), lines)
+                }
+                (_, Some(count), lines) => (count, lines),
+                (_, None, [first, rest @ ..]) => (first.clone(), rest),
+                (_, None, []) => ("Intel".into(), &[][..]),
             };
             let said = format!("{what}, {ago}");
-            say(said.into(), self.intel_ink(intel), shaped);
+            let mut said = vec![(said.into(), self.intel_ink(intel))];
+            let friends = intel.crowd.friendly().filter(|_| !intel.only_friends);
+            said.extend(friends.map(|friends| (friends.into(), t.friend)));
+            say_all(said, shaped);
             // The details have the rest of the system picked.
             if (new || all) && !picked {
                 let more = rest.iter().filter(|line| **line != what);
                 for line in more.take(INTEL_LINES) {
-                    say(line.clone().into(), t.text, shaped);
+                    say_all(vec![(line.clone().into(), t.text)], shaped);
                 }
             }
         }
@@ -1001,7 +1013,7 @@ impl Scene {
                     true => t.text,
                     false => t.text_secondary,
                 };
-                say(note.text.into(), ink, shaped);
+                say_all(vec![(note.text.into(), ink)], shaped);
                 together += 1;
             }
         }

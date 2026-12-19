@@ -2,7 +2,7 @@
 //! EVE's overview has, so that a player knows them at once. None needs its
 //! colour to be told.
 
-use crate::map::ships::Class;
+use crate::map::ships::{Class, Ship};
 use crate::panel::tokens::{Rgb, Tokens};
 
 /// What it stands for, in the legend.
@@ -28,11 +28,14 @@ pub fn label(class: Class) -> &'static str {
     }
 }
 
-/// What nobody said is quieter than what somebody did.
-pub fn ink(class: Class, t: &Tokens) -> Rgb {
-    match class {
-        Class::Unknown => t.text_secondary,
-        _ => t.text_strong,
+/// What nobody said is quieter than what somebody did. Friends are blue,
+/// and have [`PLUS`] too.
+pub fn ink(ship: Ship, t: &Tokens) -> Rgb {
+    match (ship.friend, ship.class) {
+        (false, Class::Unknown) => t.text_secondary,
+        (false, _) => t.text_strong,
+        (true, Class::Unknown) => t.friend.mix(t.map_background, 0.3),
+        (true, _) => t.friend,
     }
 }
 
@@ -50,6 +53,17 @@ macro_rules! symbol {
         )
     };
 }
+
+/// At the top right of a friend's ship, whatever its class, and what keeps
+/// it apart from the ship: that goes under it.
+pub const PLUS: (&str, &[u8]) = (
+    "dopamisk/ship-friend",
+    br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M13 .5v5M10.500 3h5" stroke="black" stroke-width="1.6"/></svg>"#,
+);
+pub const PLUS_EDGE: (&str, &[u8]) = (
+    "dopamisk/ship-friend-edge",
+    br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M13 0v6.500M9.500 3H16" stroke="black" stroke-width="3.6"/></svg>"#,
+);
 
 /// A symbol's name in gpui's cache, and its picture.
 pub fn of(class: Class) -> (&'static str, &'static [u8]) {

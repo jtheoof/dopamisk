@@ -10,7 +10,7 @@ use gpui::{Task, TransformationMatrix};
 use super::canvas::{self as chart, XY};
 use super::{symbols, Map};
 use crate::intel::positions::now;
-use crate::map::ships::{turning, Class, Orbits};
+use crate::map::ships::{turning, Orbits, Ship};
 use crate::panel::theme::{color, tokens};
 
 /// A symbol's side.
@@ -49,7 +49,7 @@ impl Ships {
         }
         let edge = chart::clearance(gap, true);
         let seen = |&(x, y): &XY| x > -edge && y > -edge && x < w + edge && y < h + edge;
-        let there: Vec<(usize, XY, &[Class])> = (map.intel.iter())
+        let there: Vec<(usize, XY, &[Ship])> = (map.intel.iter())
             .filter(|(_, intel)| !intel.ships.is_empty())
             .filter_map(|(&system, intel)| {
                 let at = map.chart.nodes[map.chart.node(system)?].at;
@@ -70,7 +70,7 @@ impl Ships {
         let scale = window.scale_factor();
         window.paint_layer(|window| {
             for (system, (x, y), ships) in there {
-                for ((dx, dy), class) in self.orbits.places(system, ships.len()).zip(ships) {
+                for ((dx, dy), ship) in self.orbits.places(system, ships.len()).zip(ships) {
                     let at = bounds.origin + point(px(x + far * dx), px(y + far * dy));
                     // What's behind would make it hard to tell.
                     let half = px(SIDE / 2.0);
@@ -83,18 +83,24 @@ impl Ships {
                     let corner = plate.origin.scale(scale);
                     let whole = corner.map(|v| v.round());
                     let rest = corner - whole;
-                    let (path, svg) = symbols::of(*class);
-                    let _ = window.paint_svg(
-                        Bounds::new(whole.map(|v| px(v.0 / scale)), plate.size),
-                        path.into(),
-                        Some(svg),
-                        TransformationMatrix {
-                            translation: [rest.x.0, rest.y.0],
-                            ..TransformationMatrix::unit()
-                        },
-                        color(symbols::ink(*class, &t)),
-                        cx,
-                    );
+                    let mut draw = |(path, svg): (&'static str, &'static [u8]), ink| {
+                        let _ = window.paint_svg(
+                            Bounds::new(whole.map(|v| px(v.0 / scale)), plate.size),
+                            path.into(),
+                            Some(svg),
+                            TransformationMatrix {
+                                translation: [rest.x.0, rest.y.0],
+                                ..TransformationMatrix::unit()
+                            },
+                            color(ink),
+                            cx,
+                        );
+                    };
+                    draw(symbols::of(ship.class), symbols::ink(*ship, &t));
+                    if ship.friend {
+                        draw(symbols::PLUS_EDGE, t.map_background);
+                        draw(symbols::PLUS, t.friend);
+                    }
                 }
             }
         });

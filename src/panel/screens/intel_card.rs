@@ -15,7 +15,7 @@ use crate::clock::ago;
 use crate::eve_data::{self, universe::Universe};
 use crate::intel::popup::{self, Popup, Row, What};
 use crate::map::colors::{rounded_security, security_color};
-use crate::panel::kit::{frame, icons, Badge, Tip as _};
+use crate::panel::kit::{flag, frame, icons, Badge, Tip as _};
 use crate::panel::pilots::{logo, Known, Record, Viewer};
 use crate::panel::theme::{color, size};
 use crate::panel::tokens::{Rgb, Tokens};
@@ -24,6 +24,8 @@ use crate::pilots::pictures::Picture;
 use crate::pilots::stats::Stats;
 use crate::pilots::Page;
 use crate::scanner::thousands;
+use crate::standings::sides::{self, Crowd};
+use crate::standings::Standings;
 
 /// The most tags in a row: the rest is in its tooltip.
 const TAGS: usize = 2;
@@ -39,6 +41,8 @@ pub struct Look<'a> {
     pub now: i64,
     pub data: &'static Universe,
     pub known: &'a Known,
+    /// Who's a friend.
+    pub who: &'a Standings,
     pub viewer: Viewer,
     /// What zKillboard makes of the pilots, and portraits and logos.
     pub tags: bool,
@@ -47,6 +51,9 @@ pub struct Look<'a> {
     pub ages: bool,
     /// The rows lead to zKillboard. Not where a click is for all of them.
     pub links: bool,
+    /// Also what zKillboard makes of friends, where somebody wants to know
+    /// it all: they're no threat.
+    pub all: bool,
     /// The rows can be reached with Tab. Not in popups: they come and go.
     pub keys: bool,
 }
@@ -118,6 +125,22 @@ pub fn pilots(count: u32) -> String {
         1 => "1 pilot".to_string(),
         n => format!("{n} pilots"),
     }
+}
+
+/// "3 hostiles", in red, or that there are only friends.
+pub fn count(crowd: Crowd, t: &Tokens) -> Option<Div> {
+    let ink = match crowd.hostiles {
+        0 => t.friend,
+        _ => t.negative,
+    };
+    let said = crowd.said()?;
+    Some(inked(div().flex_none(), ink, t).child(said))
+}
+
+/// "2 friendly", to the right of the rest.
+pub fn friendly(crowd: Crowd, t: &Tokens) -> Option<Div> {
+    let said = crowd.friendly()?;
+    Some(inked(div().flex_none(), t.friend, t).child(said))
 }
 
 /// Camps, bubbles and the like, after a sign that asks for attention.
@@ -211,12 +234,11 @@ fn row(
             let tip = about(*id, name, look).into();
             (Some(Page::Pilot(*id)), tip, parts)
         }
-        What::MorePilots(n) => {
+        What::MorePilots(n, friends) => {
             let said = match (i, n) {
                 // Nobody's named.
-                (0, n) => hostiles(*n),
-                (_, 1) => "+1 more".to_string(),
-                (_, n) => format!("+{n} more"),
+                (0, n) if *friends == 0 => hostiles(*n),
+                _ => more(&[(*n, "more", "more"), (*friends, "friendly", "friendly")]),
             };
             let parts = vec![
                 icon(icons::PILOT, aside).into_any_element(),
@@ -224,14 +246,44 @@ fn row(
             ];
             (None, "".into(), parts)
         }
-        What::Ship { ship: id, count } => {
+        What::Ship {
+            ship: id,
+            count,
+            whose,
+        } => {
             let said = match count {
                 1 => name(*id).to_string(),
                 n => format!("{n} × {}", name(*id)),
             };
-            let said = words(said).text_color(color(t.text_strong));
-            let tip = format!("{} on zKillboard", name(*id));
-            let parts = vec![ship(*id), said.into_any_element()];
+            let friends = whose.friends == *count;
+            let ink = if friends { t.friend } else { t.text_strong };
+            let said = words(said);
+            let said = match friends {
+                true => inked(said, ink, t),
+                false => said.text_color(color(ink)),
+            };
+            let aside = (whose.friends > 0 && !friends).then(|| {
+                let said = format!("{} friendly", whose.friends);
+                inked(div().flex_none(), t.friend, t).child(said)
+            });
+            let place = match (whose.standing, whose.unsaid) {
+                (None, true) => inked(flag(None), t.text_secondary, t).child("?"),
+                (standing, _) => flag(standing.map(|s| s.flag)),
+            };
+            let mut tip = format!("{} on zKillboard", name(*id));
+            if let Some(standing) = whose.standing {
+                tip = format!("{}\n{tip}", sides::words(standing));
+            } else if whose.unsaid {
+                let nobody = match count {
+                    1 => "Nobody said whose ship this is. Counted as hostile.",
+                    _ => "Nobody said whose these all are. The others count as hostile.",
+                };
+                tip = format!("{nobody}\n{tip}");
+            }
+            let parts = vec![ship(*id), place.into_any_element(), said.into_any_element()];
+            let parts = (parts.into_iter())
+                .chain(aside.map(|a| a.into_any_element()))
+                .collect();
             (Some(Page::Ship(*id)), tip.into(), parts)
         }
         What::MoreShips(n) => {
@@ -266,13 +318,24 @@ fn row(
             ship: id,
             victim,
         } => {
-            let lost = inked(div().flex_none(), t.negative, t).child("Lost");
-            let tip = match victim {
-                Some((_, victim)) => format!("{victim} lost it: the kill on zKillboard"),
-                None => "The kill on zKillboard".into(),
+            let standing = victim.as_ref().and_then(|(id, _)| look.who.of(*id));
+            let lost = match standing.is_some_and(|s| s.flag.is_friend()) {
+                true => inked(div().flex_none(), t.negative, t).child("Loss"),
+                false => div().flex_none().child("Kill"),
+            };
+            let tip = match (victim, standing) {
+                (Some((_, victim)), Some(standing)) => {
+                    let what = sides::words(standing);
+                    format!("{victim} lost it\n{what}\nClick for the kill on zKillboard")
+                }
+                (Some((_, victim)), None) => {
+                    format!("{victim} lost it\nClick for the kill on zKillboard")
+                }
+                (None, _) => "The kill on zKillboard".into(),
             };
             let parts = vec![
                 ship(*id),
+                flag(standing.map(|s| s.flag)).into_any_element(),
                 lost.into_any_element(),
                 words(name(*id).to_string()).into_any_element(),
             ];
@@ -284,21 +347,22 @@ fn row(
             (Some(Page::Kill(*kill)), tip.into(), parts)
         }
         What::More(left) => {
-            let each = [
+            let said = words(more(&[
                 (left.pilots, "pilot", "pilots"),
+                (left.friends, "friendly", "friendly"),
                 (left.ships, "ship", "ships"),
                 (left.others, "more", "more"),
-            ];
-            let each = each.into_iter().filter(|(n, ..)| *n > 0);
-            let each =
-                each.map(|(n, one, many)| format!("+{n} {}", if n == 1 { one } else { many }));
-            let said = words(each.collect::<Vec<_>>().join(", "));
+            ]));
             let said = inked(said, aside, t);
             let parts = vec![square().into_any_element(), said.into_any_element()];
             (None, "".into(), parts)
         }
-        What::MoreLost(n) => {
-            let said = words(format!("+{n} more lost")).text_color(color(aside));
+        What::MoreLost(n, ours) => {
+            let said = more(&[
+                (*n, "more kill", "more kills"),
+                (*ours, "more loss", "more losses"),
+            ]);
+            let said = words(said).text_color(color(aside));
             let parts = vec![square().into_any_element(), said.into_any_element()];
             (
                 Some(Page::System(here)),
@@ -332,6 +396,13 @@ fn row(
         .active(|s| s.bg(color(t.pressed)))
         .tip(tip);
     (line.into_any_element(), focused || in_flag)
+}
+
+/// "+2 pilots, +1 ship": each with its name for one, and for many.
+fn more(each: &[(u32, &str, &str)]) -> String {
+    let some = each.iter().filter(|(n, ..)| *n > 0);
+    let some = some.map(|(n, one, many)| format!("+{n} {}", if *n == 1 { one } else { many }));
+    some.collect::<Vec<_>>().join(", ")
 }
 
 /// Not by the second click of two: the first may have been on what was
@@ -381,21 +452,25 @@ fn link_to(
     (link, ring)
 }
 
-/// A pilot: portrait, name, the worst tags and how dangerous. Their standing has its place before the name, once there are
-/// any.
+/// A pilot: portrait, flag, name, the worst tags and how dangerous.
 fn pilot(id: u64, name: &str, look: &Look) -> Vec<AnyElement> {
     let t = look.t;
+    let standing = look.who.of(id);
+    let friend = standing.is_some_and(|s| s.flag.is_friend());
+    let words = div().flex_1().min_w_0().truncate();
+    let words = match friend {
+        true => inked(words, t.friend, t),
+        false => words.text_color(color(t.text_strong)),
+    };
     let mut parts = vec![
         picture(Some(Picture::Pilot(id)), icons::PILOT, look),
-        div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .text_color(color(t.text_strong))
-            .child(name.to_string())
-            .into_any_element(),
+        flag(standing.map(|s| s.flag)).into_any_element(),
+        words.child(name.to_string()).into_any_element(),
     ];
-    if look.tags {
+    if look.tags && friend && !look.all {
+        // What's right of it stays in line.
+        parts.push(danger_cell().into_any_element());
+    } else if look.tags {
         let marks = look.known.stats(id).map(Stats::marks).unwrap_or_default();
         parts.extend(
             (marks.into_iter().take(TAGS))
@@ -455,8 +530,11 @@ fn danger(record: Record, t: &Tokens) -> Div {
         Some(n) if grave => (format!("{n}%"), t.text),
         Some(n) => (format!("{n}%"), t.positive),
     };
-    let cell = div().flex_none().w(size::DANGER).mr(size::S4).text_right();
-    inked(cell, ink, t).child(said)
+    inked(danger_cell(), ink, t).child(said)
+}
+
+fn danger_cell() -> Div {
+    div().flex_none().w(size::DANGER).mr(size::S4).text_right()
 }
 
 /// Text in a colour that's hard to read on a row pointed at: plain there.
@@ -503,7 +581,11 @@ fn about(id: u64, name: &str, look: &Look) -> String {
     if !flies_for.is_empty() {
         lines.push(flies_for.join(", "));
     }
-    if look.tags {
+    lines.push(match look.who.of(id) {
+        Some(standing) => sides::words(standing),
+        None => look.who.unknown_because(id).to_string(),
+    });
+    if look.tags && (look.all || !look.who.is_friend(id)) {
         match look.known.record(id) {
             Record::Waiting => lines.push("zKillboard wasn't asked yet".into()),
             Record::NoAnswer => lines.push("zKillboard doesn't answer".into()),

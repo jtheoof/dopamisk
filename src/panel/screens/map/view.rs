@@ -36,7 +36,7 @@ use crate::map::jump_range::Ship;
 use crate::map::mining;
 use crate::map::popup::{contains, left, on_the_way, place, steps_in, Area, Room, Spot, XY};
 use crate::map::search::{self, Found};
-use crate::map::ships;
+use crate::map::ships::{self, Class};
 use crate::mining::book::{Now, Site, Source};
 use crate::mining::settings::Filter;
 use crate::mining::time::span;
@@ -1100,7 +1100,9 @@ impl MapView {
         // Those of the whole chart: it stays as it is while the map moves.
         let there = map.intel.iter().filter(|_| drawn);
         let there = there.filter(|(system, _)| map.chart.node(**system).is_some());
-        let (ships, left) = ships::named(there.map(|(_, intel)| &intel.ships[..]));
+        let there: Vec<&[ships::Ship]> = there.map(|(_, intel)| &intel.ships[..]).collect();
+        let friends = there.iter().any(|ships| ships.iter().any(|s| s.friend));
+        let (ships, left) = ships::named(there.into_iter());
         let missing = match (map.mode, colors) {
             (_, true) => None,
             (Mode::JumpRange, _) => Some("Type a system to jump from"),
@@ -1140,18 +1142,50 @@ impl MapView {
                     .into_iter()
                     .map(|(glow, label)| entry(glow, label.into())),
             );
-        let around = ships.iter().map(|&class| {
-            let symbol = svg()
-                .data(symbols::of(class).1)
+        let symbol = |ship: ships::Ship, label: &'static str| {
+            let drawn = |data, ink| {
+                let symbol = svg().data(data).absolute().size(size::SHIP);
+                symbol.text_color(color(ink))
+            };
+            let symbol = div()
+                .relative()
                 .flex_none()
                 .size(size::SHIP)
-                .text_color(color(symbols::ink(class, t)));
+                .child(drawn(symbols::of(ship.class).1, symbols::ink(ship, t)))
+                .when(ship.friend, |d| {
+                    d.child(drawn(symbols::PLUS_EDGE.1, t.map_background))
+                        .child(drawn(symbols::PLUS.1, t.friend))
+                });
             div()
                 .flex()
                 .items_center()
                 .gap(size::S8)
                 .child(symbol)
-                .child(symbols::label(class))
+                .child(label)
+        };
+        let around = ships.iter().map(|&class| {
+            let friend = false;
+            symbol(ships::Ship { friend, class }, symbols::label(class))
+        });
+        let around: Vec<Div> = around.collect();
+        // Once there are some to tell apart.
+        let class = Class::Cruiser;
+        let sides = friends.then(|| {
+            column(size::S2)
+                .child(symbol(
+                    ships::Ship {
+                        friend: false,
+                        class,
+                    },
+                    "Hostile, or not known",
+                ))
+                .child(symbol(
+                    ships::Ship {
+                        friend: true,
+                        class,
+                    },
+                    "Friendly",
+                ))
         });
         let left = (left > 0).then(|| {
             let ink = color(t.text_secondary);
@@ -1181,6 +1215,7 @@ impl MapView {
             .child(systems)
             .when(!ships.is_empty(), |d| {
                 d.child(column(size::S2).children(around).children(left))
+                    .children(sides)
             })
             .child(self.measured(&self.legend_at, cx));
         Some(list)
@@ -1244,7 +1279,9 @@ impl MapView {
             let known = map.shared.pilots.read(cx);
             let stats = |id| known.stats(id);
             let types = crate::eve_data::types();
-            (picked, Rc::new(Popup::new(found, IN_CARD, types, stats)))
+            let who = map.shared.standings.read(cx).known();
+            let popup = Popup::new(found, IN_CARD, types, &who, stats);
+            (picked, Rc::new(popup))
         }))
     }
 
@@ -1319,22 +1356,25 @@ impl MapView {
         let (head, rows, row) = self.state.update(cx, |map, cx| {
             map.with_look(t, true, cx, |look, cx| {
                 // As it is now, also while the rows are kept in their places.
-                let (said, ink) = match map.intel.get(&system) {
+                let (count, said, ink) = match map.intel.get(&system) {
                     Some(intel) if !intel.clear => {
                         let when = ago(look.now - intel.time);
-                        let said = match intel.count {
-                            0 => format!("Intel, {when} ago"),
-                            1 => format!("1 hostile, {when} ago"),
-                            n => format!("{n} hostiles, {when} ago"),
+                        let count = intel_card::count(intel.crowd, t);
+                        let count = count.unwrap_or_else(|| div().child("Intel"));
+                        let ink = match intel.only_friends {
+                            true => t.friend,
+                            false => Rgb(age_color(intel.age(look.now))),
                         };
-                        (said, Rgb(age_color(intel.age(look.now))))
+                        (Some(count), format!(", {when} ago"), ink)
                     }
                     other => {
                         let time = other.map_or(details.time, |i| i.time);
                         let when = ago(look.now - time);
-                        (format!("Reported clear {when} ago"), t.positive)
+                        (None, format!("Reported clear {when} ago"), t.positive)
                     }
                 };
+                let friends = map.intel.get(&system).filter(|i| !i.clear);
+                let friends = friends.and_then(|i| intel_card::friendly(i.crowd, t));
                 let fresh = (map.intel.get(&system)).is_some_and(|i| i.is_fresh(look.now));
                 let worst = intel_card::worst(&details.pilots, look).filter(|_| map.settings.tags);
                 let head = div()
@@ -1345,8 +1385,9 @@ impl MapView {
                     .px(size::S12)
                     .text_size(text::BODY)
                     .child(glow(color(ink), fresh))
-                    .child(said)
+                    .child(div().flex().children(count).child(said))
                     .children(worst)
+                    .children(friends)
                     .children(
                         intel_card::which_alerts(&map.alerts_of(system, cx))
                             .map(|which| HelpIcon::new("alerted", which).icon(icons::ALERTS)),
@@ -1736,6 +1777,7 @@ impl MapView {
             })
             .collect();
         let pilots = map.shared.pilots.read(cx);
+        let who = map.shared.standings.read(cx).known();
         let mut open: Vec<Open> = Vec::new();
         let mut add = |system: usize, room: &Room, open: &mut Vec<Open>| -> bool {
             let Some(at) = at(system) else { return false };
@@ -1743,7 +1785,8 @@ impl MapView {
             let popup = held.map(|(_, popup)| popup.clone()).unwrap_or_else(|| {
                 let found = map.known.get(&system).map_or(&[][..], Vec::as_slice);
                 let types = crate::eve_data::types();
-                Rc::new(Popup::new(found, IN_POPUP, types, |id| pilots.stats(id)))
+                let stats = |id| pilots.stats(id);
+                Rc::new(Popup::new(found, IN_POPUP, types, &who, stats))
             });
             let ships = map.settings.ships_around
                 && (map.intel.get(&system)).is_some_and(|i| !i.ships.is_empty());
@@ -1870,7 +1913,9 @@ impl MapView {
         let open = self.popups.iter().map(|p| (&*p.popup, p.pointed));
         let shown: Vec<(&Popup, bool)> = card.map(|c| (c, true)).into_iter().chain(open).collect();
         let pilots = &map.shared.pilots;
-        let missing = (pilots.read(cx)).missing(Viewer::Map, &shown, &[], &map.settings, side);
+        // Whoever looks at a friend wants their tags as well.
+        let friends = card.map_or(&[][..], |c| &c.friends);
+        let missing = (pilots.read(cx)).missing(Viewer::Map, &shown, friends, &map.settings, side);
         if let Some(missing) = missing {
             let pilots = pilots.clone();
             cx.defer(move |cx| pilots.update(cx, |p, cx| p.want(Viewer::Map, missing, cx)));
