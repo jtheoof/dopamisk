@@ -293,7 +293,7 @@ pub struct Config {
     /// Windows).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eve_settings_dir: Option<PathBuf>,
-    /// The Sync tab's choices, kept so "sync after Stop EVE clients" can
+    /// The Sync tab's choices, kept so "sync after Stop EVE Clients" can
     /// run them with no one at the panel.
     #[serde(default)]
     pub sync: SyncSettings,
@@ -723,7 +723,7 @@ impl ScanSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncSettings {
     /// Sync automatically once every client has closed after Dopamisk's
-    /// "Stop EVE clients" (tray menu or Sync tab).
+    /// "Stop EVE Clients" (tray menu or Sync tab).
     #[serde(default)]
     pub after_stop: bool,
     /// "both", "char-only" (windows, overview, UI layout) or "user-only"

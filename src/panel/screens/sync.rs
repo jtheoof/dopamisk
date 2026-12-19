@@ -5,7 +5,7 @@
 //!
 //! [`Sync`] (the state) holds the model and runs its jobs (scans, plans,
 //! Apply, Undo, Restore) on gpui's background executor. It outlives the
-//! window, so "sync after Stop EVE clients" from the tray works with the
+//! window, so "sync after Stop EVE Clients" from the tray works with the
 //! window closed. [`SyncView`] holds the widgets that keep state of their
 //! own and draws the screen.
 

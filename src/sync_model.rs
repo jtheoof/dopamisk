@@ -55,7 +55,7 @@ pub enum SyncMsg {
     /// panel, off its UI thread: it scans every process.
     Clients(usize),
     StopClients,
-    /// The tray's Stop EVE clients was used.
+    /// The tray's Stop EVE Clients was used.
     ClientsStopping,
     AfterStopToggled(bool),
     GfxFrom(String),
@@ -1098,7 +1098,7 @@ fn step_after_stop(config: &Config, s: &mut SyncTab) -> Effect {
             finish_after_stop(
                 s,
                 Err(format!(
-                    "{clients} EVE client(s) still running a minute after Stop EVE clients."
+                    "{clients} EVE client(s) still running a minute after Stop EVE Clients."
                 )),
             );
             AutoSync::Idle
@@ -1139,7 +1139,7 @@ fn sync_after_stop(
     let applied = sync::apply(
         &plan.staged,
         &scan.layout.root,
-        "sync after Stop EVE clients",
+        "sync after Stop EVE Clients",
         &store(config),
     )?;
     Ok((applied_summary(&applied), Some(applied)))

@@ -94,23 +94,23 @@ impl ksni::Tray for SniTray {
         // set, resetting toggle-type so the checkmark vanishes for good. A
         // label-only change survives that, and reads clearly everywhere.
         let previews_label = if show_previews {
-            "Hide previews"
+            "Hide Previews"
         } else {
-            "Show previews"
+            "Show Previews"
         };
         let mut items = vec![
             item("Open Dopamisk", Action::Open),
-            item("Open map", Action::OpenMap),
+            item("Open Map", Action::OpenMap),
             MenuItem::Separator,
             item(previews_label, Action::TogglePreviews),
         ];
         if self.restack_supported {
-            items.push(item("Restack EVE windows", Action::Restack));
+            items.push(item("Restack EVE Windows", Action::Restack));
         }
         // Stops every client at once; greyed out while none is running.
         items.push(
             StandardItem {
-                label: "Stop EVE clients".into(),
+                label: "Stop EVE Clients".into(),
                 enabled: clients_running(),
                 activate: Box::new(|_: &mut SniTray| dispatch(Action::StopClients)),
                 ..Default::default()
@@ -123,7 +123,7 @@ impl ksni::Tray for SniTray {
     }
 
     /// Overriding this (even empty) makes ksni rebuild the menu right
-    /// before the host shows it, so "Stop EVE clients" is current.
+    /// before the host shows it, so "Stop EVE Clients" is current.
     fn menu_about_to_show(&mut self) {}
 
     fn watcher_offline(&self, reason: ksni::OfflineReason) -> bool {
