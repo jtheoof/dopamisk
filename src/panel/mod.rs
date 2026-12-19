@@ -15,6 +15,7 @@
 //! - `intel`: what the intel channels say, followed in the background.
 //! - `dock`: the sidebar as a bar along a screen's edge, as EVE's Neocom.
 //! - `logins`: who is logged in with EVE, and logging in and out.
+//! - `mining`: sites to mine, from all their sources.
 //! - `layer`: windows over the game, and the screens they can be on.
 //! - `windows`: features in windows of their own, opened from the
 //!   sidebar. They're screens as well, listed in `screens::windows`: a
@@ -80,6 +81,8 @@ mod layer;
 #[cfg(test)]
 mod literals;
 mod logins;
+#[allow(dead_code)] // Until its screen uses all of it.
+mod mining;
 mod motion;
 mod pilots;
 mod screens;

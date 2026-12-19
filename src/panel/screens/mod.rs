@@ -24,6 +24,7 @@ use gpui_kit_assets::IconName;
 
 use super::intel::Intel;
 use super::logins::Logins;
+use super::mining::Mining;
 use super::pilots::Known;
 use super::store::Store;
 use crate::config::{Config, LiveSettings};
@@ -115,6 +116,8 @@ pub struct Shared {
     pub logins: Entity<Logins>,
     /// What was found out about the pilots shown.
     pub pilots: Entity<Known>,
+    /// Sites to mine, and when they're back.
+    pub mining: Entity<Mining>,
 }
 
 impl Shared {
