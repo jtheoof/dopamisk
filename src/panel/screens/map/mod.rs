@@ -27,32 +27,28 @@ use gpui_kit_assets::IconName;
 
 use super::{Screen, Shared};
 use crate::alerts::rules::{Rule, When};
-use crate::config::{MapIntel, MapSettings, Near};
+use crate::config::{MapIntel, MapSettings};
 use crate::eve_api::Api;
 use crate::eve_data::{self, universe::Universe};
+use crate::intel::kills::Kill;
 use crate::intel::positions::now;
-use crate::intel::range::{self, Range};
+use crate::intel::range;
 use crate::intel::state::Known;
 use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{Hollow, Inputs, Mode, Painted};
-use crate::map::history::History;
 use crate::map::intel::{self, Layer, NEW};
 use crate::map::jump_range::{self, Ship};
 use crate::map::mining::Sites;
 use crate::map::popup::contains;
 use crate::map::status::{Status, Timer};
 use crate::mining::settings::Filter;
-use crate::panel::intel::{AskedFor, News, Told};
+use crate::panel::intel::News;
 use crate::panel::kit::icons;
 use crate::panel::motion;
 use crate::panel::pilots::Viewer;
 use crate::panel::screens::intel_card::Look;
 use crate::panel::tokens::Tokens;
 use crate::panel_bridge::UiRequest;
-
-/// Kills count as reported within so many jumps of my characters, if the
-/// Intel Feed doesn't say how near: they come from all of New Eden.
-const NEAR: u32 = 9;
 
 /// How often the ages of the intel move on, and EVE may be asked again.
 const TICK: Duration = Duration::from_secs(5);
@@ -134,9 +130,7 @@ pub struct Map {
     /// The systems whose popup was closed, and when what it said then was
     /// reported: it opens by itself again for what's newer.
     closed: HashMap<usize, i64>,
-    /// What was reported lately, kept up while the window is closed, and
-    /// whether it's listed.
-    history: History,
+    /// Whether what was reported lately is listed.
     listing: bool,
     status: Rc<Status>,
     timer: Timer,
@@ -164,9 +158,7 @@ impl Screen for Map {
         let subs = vec![
             cx.observe(&shared.intel, |map, _, cx| map.heard(cx)),
             cx.subscribe(&shared.intel, |map, _, news: &News, cx| map.came(news, cx)),
-            cx.subscribe(&shared.intel, |map, _, asked: &AskedFor, cx| {
-                map.asked_for(asked, cx)
-            }),
+            cx.observe(&shared.happened, |_, _, cx| cx.notify()),
             cx.observe(&shared.store, |map, _, cx| map.configured(cx)),
             cx.observe(&shared.mining, |map, mining, cx| {
                 let sites = mining.read(cx).sites.clone();
@@ -204,7 +196,6 @@ impl Screen for Map {
             known: Rc::default(),
             intel: Rc::default(),
             closed: HashMap::new(),
-            history: History::default(),
             listing: false,
             status: Rc::default(),
             timer: Timer::default(),
@@ -214,7 +205,6 @@ impl Screen for Map {
             watching: None,
             _subs: subs,
         };
-        map.choose_intel(cx);
         map.work_out();
         map
     }
@@ -329,66 +319,22 @@ impl Map {
             let intel = &self.intel;
             (self.closed).retain(|system, _| intel.contains_key(system));
         }
-        self.choose_intel(cx);
         self.arrived(cx);
         self.work_out();
         cx.notify();
     }
 
-    /// List the intel that's asked for, and open popups for it. Whether
-    /// that's other intel than before.
-    fn choose_intel(&mut self, cx: &gpui::App) -> bool {
-        let intel = self.shared.intel.read(cx);
-        let range = Range::new(self.shared.config(cx), &intel.positions);
-        (self.history).choose(self.settings.intel, range, &intel.jumps)
-    }
-
-    /// Reports and kills came, for the history.
+    /// Kills in sight are listed, however far from my characters.
     fn came(&mut self, news: &News, cx: &mut Context<Self>) {
-        self.choose_intel(cx);
-        if news.restart {
-            self.history.restart();
-        }
         let now = now();
-        for heard in &news.heard {
-            let system = heard.sense.moved_to.or(heard.system);
-            if let Some(system) = system.filter(|&s| self.is_on_map(s)) {
-                (self.history).report(heard.report.time, system, &heard.sense, now);
-            }
+        let seen =
+            |k: &&Kill| now - k.time < NEW && self.is_on_map(k.system) && self.sees(k.system);
+        let seen: Vec<&Kill> = news.kills.iter().filter(seen).collect();
+        if !seen.is_empty() {
+            self.shared.happened.clone().update(cx, |happened, cx| {
+                seen.iter().for_each(|kill| happened.in_sight(kill, cx));
+            });
         }
-        let jumps = self.shared.intel.read(cx).jumps.clone();
-        for kill in &news.kills {
-            if !self.is_on_map(kill.system) {
-                continue;
-            }
-            let near = jumps.get(&kill.system).is_some_and(|&n| n <= NEAR)
-                || (self.history.range().near != Near::Everywhere
-                    && self.history.is_near(kill.system));
-            // They're often known a minute or two late, when no popup
-            // opens for them either.
-            let counts = now - kill.time < NEW && (near || self.sees(kill.system));
-            self.history.kill(kill, counts, now);
-        }
-        self.history.settle();
-        cx.notify();
-    }
-
-    /// Some of what came is what an alert asks for.
-    fn asked_for(&mut self, asked: &AskedFor, cx: &mut Context<Self>) {
-        let (system, time) = match &asked.what {
-            Told::Heard(heard) => (heard.sense.moved_to.or(heard.system), heard.report.time),
-            Told::Kill(kill) => (Some(kill.system), kill.time),
-        };
-        let Some(system) = system.filter(|&s| self.is_on_map(s)) else {
-            return;
-        };
-        if let Told::Kill(kill) = &asked.what {
-            // Listed however old or far: an alert told of it.
-            self.history.kill(kill, true, now());
-        }
-        (self.history).asked_for(system, time, asked.alerts.clone());
-        self.history.settle();
-        cx.notify();
     }
 
     /// Whether a system is in sight in the window, and close enough for
@@ -582,23 +528,23 @@ impl Map {
 
     /// Since when a system's intel opens a popup by itself, if it's in
     /// sight and there's room: it's asked for, new, and wasn't closed.
-    fn popup_since(&self, system: usize, now: i64) -> Option<i64> {
+    fn popup_since(&self, system: usize, now: i64, cx: &gpui::App) -> Option<i64> {
         let intel = self.intel.get(&system)?;
         if !self.settings.popups || intel.clear {
             return None;
         }
-        let since = self.history.opens(system, intel.time)?;
+        let since = self.shared.happened.read(cx).opens(system, intel.time)?;
         let closed = self.closed.get(&system).is_some_and(|&at| since <= at);
         (now - since < NEW && !closed).then_some(since)
     }
 
-    fn opens_popup(&self, system: usize, now: i64) -> bool {
-        self.popup_since(system, now).is_some()
+    fn opens_popup(&self, system: usize, now: i64, cx: &gpui::App) -> bool {
+        self.popup_since(system, now, cx).is_some()
     }
 
     /// What each choice of intel is called.
-    fn intel_choices(&self) -> [(MapIntel, String); 3] {
-        let range = self.history.range();
+    fn intel_choices(&self, cx: &gpui::App) -> [(MapIntel, String); 3] {
+        let range = self.shared.happened.read(cx).range();
         let range = range::label(range.near, range.jumps);
         [
             (MapIntel::Alerts, "Only My Alerts".into()),
@@ -607,8 +553,8 @@ impl Map {
         ]
     }
 
-    fn intel_chosen(&self) -> String {
-        let mut choices = self.intel_choices().into_iter();
+    fn intel_chosen(&self, cx: &gpui::App) -> String {
+        let mut choices = self.intel_choices(cx).into_iter();
         let chosen = choices.find(|(which, _)| *which == self.settings.intel);
         chosen.map_or(String::new(), |(_, label)| label)
     }
@@ -679,7 +625,7 @@ impl Map {
             count: heard.map_or(0, |i| i.count),
             time: heard.map_or(0, |i| i.time),
             clear: heard.is_some_and(|i| i.clear),
-            alerts: self.alerts_of(system),
+            alerts: self.alerts_of(system, cx),
             holder: holder.map(|h| h.clone().into()),
             jumps: intel.jumps.get(&system).copied(),
             mine: (!mine.is_empty()).then(|| {
@@ -690,8 +636,8 @@ impl Map {
     }
 
     /// The alerts that ask for what's going on in a system.
-    fn alerts_of(&self, system: usize) -> Vec<String> {
-        let entry = self.history.alerted(system);
+    fn alerts_of(&self, system: usize, cx: &gpui::App) -> Vec<String> {
+        let entry = self.shared.happened.read(cx).alerted(system);
         entry.map(|e| e.alerts.clone()).unwrap_or_default()
     }
 
@@ -736,8 +682,7 @@ impl Map {
 
     fn set_intel(&mut self, which: MapIntel, cx: &mut Context<Self>) {
         self.settings.intel = which;
-        self.shared.edit(cx, move |c| c.map.intel = which);
-        self.choose_intel(cx);
+        (self.shared.happened.clone()).update(cx, |happened, cx| happened.list(which, cx));
         cx.notify();
     }
 
@@ -762,10 +707,6 @@ impl Map {
             // Open tabs stay as they are: they're this window's.
             self.settings = wanted;
             self.changed(cx);
-        }
-        // The Intel Feed's range may be another.
-        if self.choose_intel(cx) {
-            cx.notify();
         }
         let home = self.home;
         self.arrived(cx);

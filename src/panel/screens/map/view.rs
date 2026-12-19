@@ -28,11 +28,11 @@ use super::symbols;
 use super::{Map, Shared, Tab, MOST_JUMPS};
 use crate::clock::ago;
 use crate::config::{MapIntel, MapSettings};
+use crate::feed::Entry;
 use crate::intel::popup::{Most, Popup};
 use crate::intel::positions::now;
 use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{age_color, notes, rounded_security, security_color, Inputs, Mode};
-use crate::map::history::Entry;
 use crate::map::intel::Age;
 use crate::map::jump_range::Ship;
 use crate::map::mining;
@@ -441,7 +441,7 @@ impl MapView {
         let (data, mode, ship) = (map.data, map.mode, map.ship);
         let (level, jumps) = (map.settings.jump_calibration, map.settings.nearby_jumps);
         let (from, around) = (map.from, map.around);
-        let (listed, which) = (map.settings.intel, map.intel_choices());
+        let (listed, which) = (map.settings.intel, map.intel_choices(cx));
         let filter = map.settings.sites;
         let name = |system: Option<usize>| system.map_or("", |s| data.systems[s].name.as_str());
         let modes = choices(Mode::ALL, |m| m.name().into());
@@ -547,7 +547,7 @@ impl MapView {
     /// details; without those, the list.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let map = self.state.read(cx);
-        let by_itself = |system: &usize| map.opens_popup(*system, now());
+        let by_itself = |system: &usize| map.opens_popup(*system, now(), cx);
         let (picked, listing) = (map.picked.is_some(), map.listing);
         if self.popups.iter().any(|p| by_itself(&p.system)) {
             // Those out of sight too, or under the list.
@@ -994,7 +994,7 @@ impl MapView {
             .text_color(color(t.text_secondary))
             .child("Intel");
         let map = self.state.read(cx);
-        let chosen = map.intel_chosen();
+        let chosen = map.intel_chosen(cx);
         let view = cx.weak_entity();
         let follows = div()
             .flex()
@@ -1361,7 +1361,7 @@ impl MapView {
                     .child(said)
                     .children(worst)
                     .children(
-                        intel_card::which_alerts(&map.alerts_of(system))
+                        intel_card::which_alerts(&map.alerts_of(system, cx))
                             .map(|which| HelpIcon::new("alerted", which).icon(icons::ALERTS)),
                     );
                 let (rows, row) = intel_card::rows(details, system, look, window, cx);
@@ -1661,7 +1661,7 @@ impl MapView {
         if !map.listing {
             return;
         }
-        let entries = map.history.entries();
+        let entries = map.shared.happened.read(cx).entries();
         if !Rc::ptr_eq(entries, &self.listed) {
             let now = Instant::now();
             if !self.listed.is_empty() && self.resting.holds(now) {
@@ -1682,8 +1682,8 @@ impl MapView {
         }
         self.resting.waiting = None;
         let at_top = f32::from(self.listed_rows.offset().y) > -1.0;
-        if at_top && map.history.unseen() > 0 {
-            self.state.update(cx, |map, _| map.history.see());
+        if at_top {
+            (map.shared.happened.clone()).update(cx, |happened, cx| happened.see(cx));
         }
     }
 
@@ -1691,7 +1691,7 @@ impl MapView {
     /// new in it.
     fn list_button(&self, t: &Tokens, cx: &mut Context<Self>) -> Div {
         let map = self.state.read(cx);
-        let (listing, news) = (map.listing, map.history.unseen());
+        let (listing, news) = (map.listing, map.shared.happened.read(cx).unseen());
         let label = if listing {
             "Hide Intel History"
         } else {
@@ -1729,8 +1729,8 @@ impl MapView {
         if let Some(why) = no_intel(&map.shared, cx) {
             return why;
         }
-        let left_out = map.history.left_out();
-        let near = map.history.range().near;
+        let left_out = map.shared.happened.read(cx).left_out();
+        let near = map.shared.happened.read(cx).range().near;
         let off = map.no_alerts(cx);
         let said = match (map.settings.intel, off) {
             (_, Some((why, _))) => format!("{why}, so nothing is listed."),
@@ -1803,8 +1803,8 @@ impl MapView {
         let nothing = entries.is_empty().then(|| self.nothing_listed(cx));
         let map = self.state.read(cx);
         let chosen = match map.settings.popups {
-            true => format!("Listed here, and opens popups: {}", map.intel_chosen()),
-            false => format!("Listed here: {}", map.intel_chosen()),
+            true => format!("Listed here, and opens popups: {}", map.intel_chosen(cx)),
+            false => format!("Listed here: {}", map.intel_chosen(cx)),
         };
         let rows = div()
             .id("history-rows")
@@ -1906,7 +1906,7 @@ impl MapView {
         if canvas::is_close(gap) {
             let near = |system| jumps.get(system).copied().unwrap_or(u32::MAX);
             let theirs = (map.intel.iter())
-                .filter(|(system, _)| map.opens_popup(**system, now) && fits(system));
+                .filter(|(system, _)| map.opens_popup(**system, now, cx) && fits(system));
             let in_sight = |system| {
                 let seen = |p| contains(((0.0, 0.0), (w, h)), p);
                 at(system).is_some_and(|p| seen(p) && !card.is_some_and(|c| contains(c, p)))
@@ -1968,7 +1968,7 @@ impl MapView {
                 area,
                 popup,
                 pointed,
-                left: match map.popup_since(system, now) {
+                left: match map.popup_since(system, now, cx) {
                     Some(since) if !pointed => left(now - since),
                     _ => 1.0,
                 },
@@ -2017,7 +2017,7 @@ impl MapView {
         let map = self.state.read(cx);
         let now = now();
         let fade = |p: &Open| {
-            let since = map.popup_since(p.system, now)?;
+            let since = map.popup_since(p.system, now, cx)?;
             Some(steps_in(now - since))
         };
         let waits = self.resting.waiting.map(|_| 1);

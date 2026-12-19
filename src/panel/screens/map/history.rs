@@ -1,11 +1,11 @@
 //! Draws the list of what was reported lately over the map's side
-//! (docs/design.md, Map). What's in it is in `crate::map::history`.
+//! (docs/design.md, Map). What's in it is in `crate::feed`.
 
 use gpui::{div, prelude::*, App, Div, ElementId, Role, SharedString, Stateful, Window};
 
 use crate::eve_data;
 use crate::eve_data::universe::Universe;
-use crate::map::history::{Entry, Said};
+use crate::feed::{Entry, Said};
 use crate::map::intel::NEW;
 use crate::panel::kit::{frame, Truncated};
 use crate::panel::screens::intel_card::{age, bell, inked, which_alerts, worst, Look, ROW};
@@ -166,9 +166,9 @@ mod tests {
 
     use super::*;
     use crate::config::MapIntel;
+    use crate::feed::History;
     use crate::intel::range::Range;
     use crate::intel::state::{Found, Sense};
-    use crate::map::history::History;
 
     #[test]
     fn what_is_read_stays_where_it_is() {

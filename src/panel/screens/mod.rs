@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex};
 use gpui::{prelude::*, AnyView, App, Context, Entity, Render, Window};
 use gpui_kit_assets::IconName;
 
+use super::happened::Happened;
 use super::intel::Intel;
 use super::logins::Logins;
 use super::mining::Mining;
@@ -118,6 +119,8 @@ pub struct Shared {
     pub status: Entity<Status>,
     /// What the intel channels say, and where the characters are.
     pub intel: Entity<Intel>,
+    /// What happened lately.
+    pub happened: Entity<Happened>,
     /// Who is logged in with EVE.
     pub logins: Entity<Logins>,
     /// Setting destinations in the game.

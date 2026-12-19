@@ -76,6 +76,7 @@ mod app;
 mod chrome;
 mod dock;
 mod eve_theme;
+mod happened;
 mod intel;
 mod kit;
 mod layer;
