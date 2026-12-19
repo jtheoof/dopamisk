@@ -16,9 +16,11 @@ use gpui_base::{v_virtual_list, VirtualListScrollHandle};
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
+use super::form;
 use super::rows::{count, distance, isk, volume, Key, Opened, Row, Rows};
+use super::strip::Strip;
 use super::Assets;
-use crate::assets::filter::Sieve;
+use crate::assets::filter::{Filter, Sieve, JOINED};
 use crate::assets::load::Sort;
 use crate::assets::tree::{troubles, Blueprint, Found, Tree};
 use crate::clock::ago;
@@ -51,8 +53,8 @@ const AHEAD: usize = 10;
 const AROUND: &str = "Shown for what's in it: its volume and value are those of what was found.";
 
 pub struct AssetsView {
-    state: Entity<Assets>,
-    shared: Shared,
+    pub(super) state: Entity<Assets>,
+    pub(super) shared: Shared,
     search: Entity<InputState>,
     /// Whose to show: everyone's if None.
     owner: Option<String>,
@@ -73,9 +75,15 @@ pub struct AssetsView {
     opened: Opened,
     selected: Option<Key>,
     over: bool,
-    menu: Entity<ContextMenu>,
+    pub(super) strip: Strip,
+    /// What the list goes by: the filters that are on, or the one in the
+    /// form. Without their names, and what isn't complete yet.
+    filters: Vec<Filter>,
+    /// What they let through changes as characters move.
+    counts_jumps: bool,
+    pub(super) menu: Entity<ContextMenu>,
     /// The place the menu is for.
-    menu_of: Option<u64>,
+    pub(super) menu_of: Option<u64>,
     scroll: VirtualListScrollHandle,
     /// The rows in sight, and those that were when last looked.
     in_sight: Range<usize>,
@@ -264,6 +272,8 @@ impl AssetsView {
             }),
             cx.observe_in(&state, window, |this, _, window, cx| {
                 this.fill_dropdowns(window, cx);
+                this.follow_form(window, cx);
+                this.follow_filters(cx);
                 let tree = this.state.read(cx).tree.clone();
                 if !Arc::ptr_eq(&tree, &this.looked) {
                     this.look(false, cx);
@@ -277,11 +287,15 @@ impl AssetsView {
             cx.observe(&shared.waypoints, |_, _, cx| cx.notify()),
             cx.observe(&shared.logins, |_, _, cx| cx.notify()),
             cx.subscribe(&shared.pilots, |_, _, _: &OfAssets, cx| cx.notify()),
-            // Pictures may be switched off.
-            cx.observe(&shared.store, |_, _, cx| cx.notify()),
+            // Pictures may be switched off, and filters be others.
+            cx.observe(&shared.store, |this, _, cx| {
+                this.follow_filters(cx);
+                cx.notify();
+            }),
             cx.observe(&menu, |this, menu, cx| {
                 if !menu.read(cx).is_open() {
                     this.menu_of = None;
+                    this.strip.menu_closed();
                     this.settle(cx);
                 }
                 cx.notify();
@@ -304,6 +318,9 @@ impl AssetsView {
             opened: Opened::default(),
             selected: None,
             over: false,
+            strip: Strip::new(cx),
+            filters: Vec::new(),
+            counts_jumps: false,
             menu,
             menu_of: None,
             scroll: VirtualListScrollHandle::new(),
@@ -315,6 +332,9 @@ impl AssetsView {
             _subs: subs,
         };
         view.fill_dropdowns(window, cx);
+        // One that was being made when the window was closed.
+        view.follow_form(window, cx);
+        view.filters = view.active(cx);
         view.shown.jumps = view.jumps(cx);
         view.look(true, cx);
         view
@@ -370,9 +390,28 @@ impl AssetsView {
         }
         // The numbers are right at once, the order once it's no bother.
         self.shown.jumps = jumps;
+        if self.counts_jumps {
+            self.look(false, cx);
+        }
         self.unsorted = true;
         self.settle(cx);
         cx.notify();
+    }
+
+    /// What the list should go by, as in [`AssetsView::filters`].
+    fn active(&self, cx: &App) -> Vec<Filter> {
+        let filters = self.state.read(cx).active(cx).into_iter();
+        let filters = filters.map(Filter::complete);
+        filters.filter(|f| !f.conditions.is_empty()).collect()
+    }
+
+    fn follow_filters(&mut self, cx: &mut Context<Self>) {
+        let filters = self.active(cx);
+        if filters != self.filters {
+            self.filters = filters;
+            self.opened.forget_closed();
+            self.look(true, cx);
+        }
     }
 
     /// The pointer is about to pick a row: they stay in their places.
@@ -401,8 +440,10 @@ impl AssetsView {
         let term = self.search.read(cx).value().to_string();
         let owner = self.owner.as_ref();
         let owner = owner.and_then(|o| tree.owners.iter().position(|name| name == o));
+        let sieve = Sieve::new(&self.filters, || (*self.jumps(cx)).clone());
+        self.counts_jumps = sieve.counts_jumps();
         let found = cx.background_spawn(async move {
-            let found = tree.find(&term, owner, &Sieve::default());
+            let found = tree.find(&term, owner, &sieve);
             (tree, found)
         });
         // Another search drops this one.
@@ -830,7 +871,7 @@ impl AssetsView {
         self.sort(cx);
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+    fn toolbar(&self, nobody: bool, t: &Tokens, cx: &mut Context<Self>) -> Div {
         let state = self.state.read(cx);
         let search = TextInput::new(&self.search)
             .placeholder("Search items and places")
@@ -867,6 +908,7 @@ impl AssetsView {
                     .tip("Who jumps are counted from")
                     .child(Dropdown::new(&self.froms).accessibility_label("Jumps Counted From")),
             )
+            .child(self.filters_button(nobody, t, cx))
             .child(
                 Button::icon_only("reload", icons::RELOAD, "Reload")
                     .tip(tip)
@@ -1266,12 +1308,10 @@ impl AssetsView {
             let says: String = match column {
                 Column::Name => {
                     let id = ("thing", thing.id as usize);
+                    let named = Truncated::new(id, name.clone());
                     let named = match around {
-                        true => (div().id(id).truncate())
-                            .tip(format!("{name}\n{AROUND}"))
-                            .child(name.clone())
-                            .into_any_element(),
-                        false => Truncated::new(id, name.clone()).into_any_element(),
+                        true => named.note(AROUND),
+                        false => named,
                     };
                     return place_of(*column)
                         .when(around && !lit, grey)
@@ -1359,7 +1399,7 @@ impl AssetsView {
     }
 
     /// How much of it there is, and how old that is.
-    fn footer(&self, t: &Tokens, cx: &App) -> Div {
+    fn footer(&self, t: &Tokens, window: &Window, cx: &App) -> Div {
         let state = self.state.read(cx);
         let found = &self.shown.found;
         let all = &found.all;
@@ -1373,6 +1413,16 @@ impl AssetsView {
         } else {
             div().child(count(all.items, "Item"))
         };
+        let names = state.names_on(cx);
+        let why = match (&state.draft, names.is_empty()) {
+            (Some(_), _) => "What the filter in the form lets through. ".into(),
+            (None, false) => format!("On: {}. ", names.join(JOINED)),
+            (None, true) => String::new(),
+        };
+        let why = format!("{why}A ship or a container counts as one, with what's in it");
+        let items = div().id("count").tip(why).child(items);
+        // With the form over the list, only what it comes to.
+        let alone = state.draft.is_some() && form::alone(window);
         let totals = [
             count(found.places.len(), "Place"),
             volume(all.volume),
@@ -1427,17 +1477,23 @@ impl AssetsView {
             .text_color(color(t.text_secondary))
             .when(known, |d| {
                 d.child(items)
-                    .children(totals.into_iter().enumerate().map(|(i, says)| {
-                        div()
-                            .id(("total", i))
-                            .when(i == 2, |d| d.tip(value))
-                            .child(says)
-                    }))
+                    .children(
+                        totals
+                            .into_iter()
+                            .enumerate()
+                            .filter(|_| !alone)
+                            .map(|(i, says)| {
+                                div()
+                                    .id(("total", i))
+                                    .when(i == 2, |d| d.tip(value))
+                                    .child(says)
+                            }),
+                    )
             })
             .child(div().flex_1())
             .children(silent)
             .children(loading.filter(|_| known))
-            .children(age)
+            .children(age.filter(|_| !alone))
     }
 
     /// What's shown when there's nothing in the list.
@@ -1454,7 +1510,23 @@ impl AssetsView {
                 .into_any_element();
         }
         let says = if !self.shown.tree.places.is_empty() {
-            "Nothing matches."
+            let searched = !self.search.read(cx).value().trim().is_empty();
+            let says = match (state.draft.is_some(), self.filters.is_empty(), searched) {
+                (true, false, true) => "Nothing matches the search and this filter.",
+                (true, false, false) => "Nothing matches this filter.",
+                (false, false, true) => "Nothing matches the search and the filters that are on.",
+                (false, false, false) => "Nothing matches the filters that are on.",
+                (_, true, _) => "Nothing matches.",
+            };
+            let switches = state.draft.is_none() && !self.filters.is_empty();
+            let (off, list) = (self.state.clone(), self.focus.clone());
+            let off =
+                Button::new("filters-off", "Switch Filters Off").on_click(move |_, window, cx| {
+                    off.update(cx, |s, cx| s.switch_all_off(cx));
+                    // The button goes, and the list comes.
+                    list.focus(window, cx);
+                });
+            return intel_rows::instead(says, switches.then_some(off));
         } else if !state.kept.holdings.is_empty() {
             "Your characters have nothing."
         } else if state.busy_shown {
@@ -1538,17 +1610,32 @@ impl Render for AssetsView {
         } else {
             self.list(columns.clone(), &t, window, cx)
         };
+        let form = self.strip.form.clone().filter(|_| !nobody);
+        if let Some(form) = form.filter(|_| form::alone(window)) {
+            return div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .text_size(text::DETAIL)
+                .child(div().flex().flex_col().flex_1().min_h_0().child(form))
+                .child(self.footer(&t, window, cx));
+        }
+        let filters = match nobody {
+            true => None,
+            false => self.filters(window, cx),
+        };
         div()
             .relative()
             .flex()
             .flex_col()
             .size_full()
             .text_size(text::DETAIL)
-            .child(self.toolbar(cx))
+            .child(self.toolbar(nobody, &t, cx))
+            .children(filters)
             .children(trouble)
             .when(!nobody, |d| d.child(self.header(&columns, &t, cx)))
             .child(body.relative().children(self.waypoints(&t, cx)))
-            .when(!nobody, |d| d.child(self.footer(&t, cx)))
+            .when(!nobody, |d| d.child(self.footer(&t, window, cx)))
             .child(self.menu.clone())
     }
 }

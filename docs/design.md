@@ -577,13 +577,14 @@ taken:
 |---|---|---|
 | Try It | shows or plays one, as a notification or a sound would come | right of its section's title; in a row, the play icon |
 | Preview | says in a box what Apply would change | before Apply |
-| New … ("New Alert") | starts making one, in a form | the screen's toolbar, or right of its section's title; also next to the line that says there's none |
+| New … ("New Alert") | starts making one, in a form | the screen's toolbar, or right of its section's title; also next to the line that says there's none, or the strip it adds to |
 | Add … ("Add Alert") | puts what was made, typed or picked in the list | the form's last button, or right of the field |
-| Edit | opens the form of one that's there | in a row, the pencil |
-| Remove | takes one out of its list | in a row, the cross, last; on a chip, the chip itself |
+| Edit | opens the form of one that's there | in a row, the pencil; where the row is only a checkbox, in its menu |
+| Remove | takes one out of its list | in a row, the cross, last; on a chip, the chip itself; where the row is only a checkbox, in its menu |
 | Apply … ("Apply Region", "Apply Graphics") | puts into effect what was set outside a form, and always says what | where the button that started it was |
 | Go Back to It | opens a form again that was left with changes | after the line over the list that says so |
 | Save, Cancel | keep or drop the changes of a form | under the form, Save last and primary |
+| Switch … Off ("Switch Filters Off") | switches off all that are on, and removes none | under the line that says nothing is left to show |
 | Undo | takes back the last thing done | after the line that says it was done |
 | Reload | reads or asks again for what's shown, with the turning arrow | next to what it reloads |
 | Close … ("Close Details") | puts away a window, a tab or a panel; one a Show … button opened is put away by Hide … ("Hide Feed") | its cross, at its top right (on a tab, at its right end); a box opened by a button: where that button was ("Close the Box") |
@@ -685,12 +686,34 @@ top right, where the toolbar is.
 left is counted in `positive`, at the bottom, with how many aren't shown:
 "3 (47 filtered) Items". The totals after it are in `text-secondary`.
 
-**Filter editor.** One row per condition: a `-` at its left that removes
-it, then dropdowns from the general to the particular: what's compared
-("Group"), how ("Is"), and with what ("Asteroid", then "Ice"). An empty
-row under them adds the next. Below, "Match" with All or Any as radio
-buttons, and "Filter name", a text input. Save is the primary button,
-Close beside it.
+**Filters.** The player's own, as EVE's "My filters", in a strip under the
+toolbar. A funnel in the toolbar shows or hides it, with how many are on over
+its corner, whether the strip is shown or not: its tooltip names them. Each
+is a checkbox and a `⋮` with Edit and Remove, for a pencil and a cross on
+each would be in the way of what's clicked all the time; a right click and
+the Menu key open it as well, and its tooltip has the conditions in words.
+By name, wrapping, four lines at most, or two in a window under 560 px high:
+more scroll, with a scrollbar. A name too long for the window is cut off, and
+then first in the tooltip. New Filter is at the right, with a `?` on what several at once show. Nothing is
+hidden by a filter that isn't said: the count is green, and its tooltip has
+the names.
+
+**Filter editor.** In the strip's place. A line per condition, dropdowns from
+the general to the particular: what's compared ("Group"), how ("Is", left
+out where there's one way only), and with what ("Asteroid", then "Ice"),
+those the player has first; a cross at its right end removes it. "Add a
+condition" under them adds the next. Below, "Match" with All or Any as radio
+buttons, "Filter Name", and Cancel and Save, or Add Filter for a new one, with
+what's missing in words beside them. The list shows what this filter alone
+lets through, as it's made. Beyond half the window the conditions scroll;
+in a window under 560 px high, or 840 if it's under 400 px wide, the form has
+it for itself, over the count.
+Its buttons are 32 px: it's part of a window, not a screen of its own.
+
+**Numbers with a unit.** Where one can be in the billions, it's typed as text
+without a spinner, short if one likes ("1.5b", "20m"). What was understood is
+beside it in `text-secondary`, with its thousands apart and its unit, in a place it
+always has.
 
 **Messages.** Lines of 24 px, a compact row being one line, others with
 4 px above and below and a `divider` between them. What a message is
