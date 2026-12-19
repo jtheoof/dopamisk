@@ -25,6 +25,7 @@ use crate::mining::listen::{new_key, Door, Listener, Sent, PORT};
 use crate::mining::script::script;
 use crate::mining::settings::{address, BadAddress, SourceSettings, Way};
 use crate::mining::table::Table;
+use crate::panel::history::{Form, Forms};
 use crate::panel::store::Store;
 
 /// Why a source told nothing the last time.
@@ -128,6 +129,8 @@ impl Found {
 /// A source being set up, or set up again.
 pub struct Draft {
     pub source: SourceSettings,
+    /// As it was when the form was opened.
+    was: SourceSettings,
     pub is_new: bool,
     /// Where its key in the keyring is for, if it may have one.
     kept: Option<String>,
@@ -173,6 +176,15 @@ impl Draft {
         self.address().is_ok() && self.found.reports().is_some()
     }
 
+    fn is_changed(&self) -> bool {
+        self.source != self.was || self.key.is_some()
+    }
+
+    /// The key that was typed, for its field, which shows dots.
+    pub fn typed_key(&self) -> &str {
+        self.key.as_ref().map_or("", Token::reveal)
+    }
+
     fn start_over(&mut self) {
         self.found = Found::Nothing;
         self.end();
@@ -198,6 +210,8 @@ pub struct Sources {
     changing: usize,
     send: mpsc::UnboundedSender<Sent>,
     pub draft: Option<Draft>,
+    /// Those left by going back.
+    pub forms: Forms<Draft>,
 }
 
 impl Sources {
@@ -223,6 +237,7 @@ impl Sources {
             changing: 0,
             send,
             draft: None,
+            forms: Forms::default(),
         }
     }
 
@@ -245,8 +260,16 @@ impl Sources {
     /// Who may send, the draft in the place of what it was made from.
     fn doors(&self, cx: &App) -> Vec<Door> {
         let draft = self.draft.as_ref();
+        let is_drafts = |id: &str| draft.is_some_and(|d| d.source.id == id);
+        // The browser may have the script of a form that was left.
+        let left = self.forms.unsaved().and_then(|form| {
+            let there = |d: &Draft| d.is_new || self.find(&d.source.id, cx).is_some();
+            form.left(|d| (d.copied && there(d)).then(|| d.source.clone()))?
+        });
+        let left = left.filter(|s| !is_drafts(&s.id));
+        let is_left = |id: &str| left.as_ref().is_some_and(|s| s.id == id);
         let listed = self.listed(cx).iter();
-        let listed = listed.filter(|s| !s.paused && draft.is_none_or(|d| d.source.id != s.id));
+        let listed = listed.filter(|s| !s.paused && !is_drafts(&s.id) && !is_left(&s.id));
         // One that's paused stays so, unless its script was copied again.
         let draft = draft.filter(|d| !d.source.paused || d.copied);
         let draft = draft.map(|d| &d.source);
@@ -259,7 +282,28 @@ impl Sources {
                 origin: url.origin().ascii_serialization(),
             })
         };
-        listed.chain(draft).filter_map(door).collect()
+        let all = listed.chain(draft).chain(&left);
+        all.filter_map(door).collect()
+    }
+
+    /// What the draft waited for since `turn`, also if its form was left.
+    fn answer(&mut self, turn: u32, change: impl FnOnce(&mut Draft)) {
+        match &mut self.draft {
+            Some(draft) if draft.turn == turn => change(draft),
+            _ => {
+                let left = self.forms.unsaved();
+                let left = left.filter(|form| form.left(|d| d.turn == turn) == Some(true));
+                left.map(|form| form.change(change));
+            }
+        }
+    }
+
+    /// The form that was left with a script for the source `id`, which may
+    /// send by now.
+    fn left_for(&self, id: &str) -> Option<Form<Draft>> {
+        let form = self.forms.unsaved()?;
+        let has = form.left(|d| d.copied && d.source.id == id);
+        (has == Some(true)).then(|| form.clone())
     }
 }
 
@@ -343,7 +387,10 @@ impl Mining {
             heard,
         } = sent;
         let draft = self.sources.draft.as_ref().filter(|d| d.source.id == id);
-        let source = draft.map(|d| d.source.clone());
+        let source = draft.map(|d| d.source.clone()).or_else(|| {
+            let form = self.sources.left_for(&id)?;
+            form.left(|d| d.source.clone())
+        });
         let Some(source) = source.or_else(|| self.sources.find(&id, cx)) else {
             return;
         };
@@ -369,15 +416,26 @@ impl Mining {
         heard: i64,
         cx: &mut Context<Self>,
     ) {
-        if let Some(draft) = self.sources.draft.as_mut().filter(|d| d.source.id == id) {
-            draft.heard = heard;
-            draft.found = match read {
-                Some((table, reading)) => Found::Table(table, reading),
-                None => Found::Trouble(Trouble::NoTable),
+        let left = self.sources.left_for(id);
+        let draft = self.sources.draft.as_mut().filter(|d| d.source.id == id);
+        if draft.is_some() || left.is_some() {
+            let told = |draft: &mut Draft| {
+                draft.heard = heard;
+                draft.found = match read {
+                    Some((table, reading)) => Found::Table(table, reading),
+                    None => Found::Trouble(Trouble::NoTable),
+                };
+                // They may have been picked while it was read.
+                if draft.source.columns != *picked {
+                    draft.read_again();
+                }
             };
-            // They may have been picked while it was read.
-            if draft.source.columns != *picked {
-                draft.read_again();
+            match (draft, left) {
+                (Some(draft), _) => told(draft),
+                (None, Some(left)) => {
+                    left.change(told);
+                }
+                (None, None) => {}
             }
             cx.notify();
             return;
@@ -488,8 +546,15 @@ impl Mining {
         .detach();
     }
 
-    /// Begin a new source, or set `id` up again.
+    /// Begin a new source, or set `id` up again: with the changes that wait,
+    /// if there are some.
     pub fn set_up(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
+        let same = |d: &Draft| !d.is_new && Some(d.source.id.as_str()) == id;
+        let waits = self.sources.forms.unsaved();
+        let waits = waits.filter(|form| form.left(same) == Some(true)).cloned();
+        if waits.is_some_and(|form| self.reopen(&form, cx)) {
+            return;
+        }
         let source = id.and_then(|id| self.sources.find(id, cx));
         let is_new = source.is_none();
         let source = source.unwrap_or_else(|| SourceSettings {
@@ -510,7 +575,10 @@ impl Mining {
             let url = address(&source.address, Way::Json, fake_eve().is_some());
             url.map(|url| site(&url)).unwrap_or_default()
         });
+        self.set_aside();
+        self.sources.forms.begin();
         self.sources.draft = Some(Draft {
+            was: source.clone(),
             source,
             is_new,
             kept,
@@ -525,6 +593,62 @@ impl Mining {
         self.sync_sources(cx);
     }
 
+    /// The open form is left as it is, for who comes back to it. Until then
+    /// what its page sends is for the source as it's saved, unless the script
+    /// was copied for the form.
+    fn set_aside(&mut self) {
+        if let Some(mut draft) = self.sources.draft.take() {
+            let has_changes = draft.is_changed();
+            if !has_changes {
+                draft.end();
+            }
+            self.sources.forms.leave(draft, has_changes);
+        }
+    }
+
+    /// Show the list of websites. Not while the form is being saved.
+    pub fn leave_draft(&mut self, cx: &mut Context<Self>) -> bool {
+        let busy = self
+            .sources
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.busy.is_some());
+        if busy && self.sources.is_changing_keys() {
+            return false;
+        }
+        self.set_aside();
+        self.sync_sources(cx);
+        cx.notify();
+        true
+    }
+
+    /// Whether the website of a form that was left can still be saved.
+    fn is_good(&self, form: &Form<Draft>, cx: &App) -> bool {
+        let good = |d: &Draft| d.is_new || self.sources.find(&d.source.id, cx).is_some();
+        form.left(good) == Some(true)
+    }
+
+    /// Open a form again as it was left. Whether it's there.
+    pub fn reopen(&mut self, form: &Form<Draft>, cx: &mut Context<Self>) -> bool {
+        if self.sources.draft.is_some() && self.sources.forms.open() == form {
+            return true;
+        }
+        if !self.is_good(form, cx) {
+            return false;
+        }
+        self.set_aside();
+        self.sources.draft = self.sources.forms.reopen(form);
+        self.sync_sources(cx);
+        cx.notify();
+        true
+    }
+
+    /// The form with changes that waits to be gone on with.
+    pub fn unsaved(&self, cx: &App) -> Option<Form<Draft>> {
+        let unsaved = self.sources.forms.unsaved();
+        unsaved.filter(|form| self.is_good(form, cx)).cloned()
+    }
+
     /// Leave the source as it was.
     pub fn drop_draft(&mut self, cx: &mut Context<Self>) {
         self.sources.draft = None;
@@ -534,6 +658,15 @@ impl Mining {
     fn with_draft(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Draft)) {
         if let Some(draft) = &mut self.sources.draft {
             change(draft);
+            if draft.is_changed() {
+                // Another one waits no more, nor for anything: its script
+                // isn't let in either.
+                let left = self.sources.forms.unsaved();
+                left.map(|form| form.change(Draft::end));
+                if self.sources.forms.changed() {
+                    self.sync_sources(cx);
+                }
+            }
             cx.notify();
         }
     }
@@ -631,11 +764,8 @@ impl Mining {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(BUSY_AFTER).await;
             let _ = this.update(cx, |m, cx| {
-                let draft = m.sources.draft.as_mut();
-                if let Some(draft) = draft.filter(|d| d.turn == turn) {
-                    draft.busy_shown = true;
-                    cx.notify();
-                }
+                m.sources.answer(turn, |draft| draft.busy_shown = true);
+                cx.notify();
             });
         })
         .detach();
@@ -657,16 +787,14 @@ impl Mining {
         cx.spawn(async move |this, cx| {
             let asked = asked.await;
             let _ = this.update(cx, |m, cx| {
-                let draft = m.sources.draft.as_mut();
-                let Some(draft) = draft.filter(|d| d.turn == turn) else {
-                    return;
-                };
-                draft.end();
-                draft.heard = now();
-                draft.found = match asked.said {
-                    Ok(told) => Found::Feed(told),
-                    Err((trouble, _)) => Found::Trouble(trouble),
-                };
+                m.sources.answer(turn, |draft| {
+                    draft.end();
+                    draft.heard = now();
+                    draft.found = match asked.said {
+                        Ok(told) => Found::Feed(told),
+                        Err((trouble, _)) => Found::Trouble(trouble),
+                    };
+                });
                 cx.notify();
             });
         })
@@ -837,7 +965,14 @@ impl Draft {
 
 fn put(sources: &mut Vec<SourceSettings>, source: &SourceSettings) {
     match sources.iter_mut().find(|s| s.id == source.id) {
-        Some(old) => *old = source.clone(),
+        // It may have been paused since its form was opened.
+        Some(old) => {
+            let paused = old.paused;
+            *old = SourceSettings {
+                paused,
+                ..source.clone()
+            };
+        }
         None => sources.push(source.clone()),
     }
 }
@@ -906,5 +1041,23 @@ mod tests {
         doing.works(9100);
         doing.fails(why(), 9200);
         assert_eq!(doing.stopped(9200 + STOPPED), Some(why()));
+    }
+
+    #[test]
+    fn saving_a_form_keeps_what_was_paused_meanwhile() {
+        let source = SourceSettings {
+            id: "abc".into(),
+            ..SourceSettings::default()
+        };
+        let mut sources = vec![SourceSettings {
+            paused: true,
+            ..source.clone()
+        }];
+        let named = SourceSettings {
+            name: "Timers".into(),
+            ..source
+        };
+        put(&mut sources, &named);
+        assert!(sources[0].paused && sources[0].name == "Timers");
     }
 }

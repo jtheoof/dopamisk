@@ -98,6 +98,11 @@ impl<T> Form<T> {
     pub fn left<R>(&self, look: impl FnOnce(&T) -> R) -> Option<R> {
         self.0.borrow().as_ref().map(look)
     }
+
+    /// Change what was left.
+    pub fn change<R>(&self, change: impl FnOnce(&mut T) -> R) -> Option<R> {
+        self.0.borrow_mut().as_mut().map(change)
+    }
 }
 
 impl<T> Default for Form<T> {
