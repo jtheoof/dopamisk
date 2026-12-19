@@ -287,6 +287,15 @@ impl Camera {
         }
     }
 
+    /// What was in the middle goes so many pixels left and up of it.
+    pub fn aside(self, (left, up): (f32, f32)) -> Self {
+        let (x, y) = self.centre;
+        Self {
+            centre: (x + left / self.scale, y + up / self.scale),
+            ..self
+        }
+    }
+
     pub fn to_screen(self, (x, y): (f32, f32), w: f32, h: f32) -> (f32, f32) {
         (
             w / 2.0 + (x - self.centre.0) * self.scale,
@@ -431,6 +440,22 @@ mod tests {
         let centre = data.find("Jita").unwrap();
         let alone = Chart::new(data, Kind::Nearby { centre, jumps: 0 });
         assert!(Camera::fit(&alone, 1200.0, 800.0).gap(&alone) <= FIT_GAP);
+    }
+
+    #[test]
+    fn aside_leaves_room() {
+        let chart = region("Deklein");
+        let (w, h) = (1200.0, 800.0);
+        // For something 300 px wide at the right.
+        let cam = Camera::fit(&chart, w - 300.0, h).aside((150.0, 0.0));
+        for node in &chart.nodes {
+            let (x, _) = cam.to_screen(node.at, w, h);
+            assert!((0.0..=w - 300.0).contains(&x));
+        }
+        let at = chart.nodes[0].at;
+        let cam = cam.close_to(at, &chart).aside((150.0, 40.0));
+        let (x, y) = cam.to_screen(at, w, h);
+        assert!((x - 450.0).abs() < 0.1 && (y - 360.0).abs() < 0.1);
     }
 
     #[test]

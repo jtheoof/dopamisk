@@ -68,8 +68,9 @@ pub enum Tab {
 pub struct Lens {
     /// Where a chart was moved to; one that wasn't fits the window.
     cameras: HashMap<Kind, Camera>,
-    /// A system to bring to the middle when next drawn.
-    look: Option<usize>,
+    /// A system to bring to the middle when next drawn, and how far left
+    /// and up of it, in pixels, for what covers the map.
+    look: Option<(usize, (f32, f32))>,
     origin: (f32, f32),
     size: (f32, f32),
     /// Where the names that open a region are in the window.
@@ -88,9 +89,10 @@ impl Lens {
         if self.size.0 <= 0.0 {
             return;
         }
-        if let Some(node) = self.look.take().and_then(|s| chart.node(s)) {
+        let there = |(system, aside)| Some((chart.node(system)?, aside));
+        if let Some((node, aside)) = self.look.take().and_then(there) {
             let close = self.camera(chart).close_to(chart.nodes[node].at, chart);
-            self.cameras.insert(chart.kind, close);
+            self.cameras.insert(chart.kind, close.aside(aside));
         }
     }
 }
@@ -405,7 +407,7 @@ impl Map {
         };
         match self.tab {
             Tab::Nearby if !region => {}
-            Tab::NewEden if !region => self.lens.borrow_mut().look = Some(home),
+            Tab::NewEden if !region => self.lens.borrow_mut().look = Some((home, (0.0, 0.0))),
             _ => {
                 let region = self.region_of(home);
                 if self.tab == Tab::Region(region) {
@@ -422,6 +424,36 @@ impl Map {
                 self.tab = Tab::Region(region);
             }
         }
+    }
+
+    /// Why the main can't be shown: nobody knows where they are, or it's
+    /// on no map.
+    fn lost(&self, cx: &gpui::App) -> Option<String> {
+        match self.main(cx) {
+            None => Some(
+                "None of your characters is in the game, so there's no location to show.".into(),
+            ),
+            Some((_, system)) if self.is_on_map(system) => None,
+            Some((name, system)) => {
+                let system = &self.data.systems[system].name;
+                Some(format!("{name} is in {system}, which isn't on the map."))
+            }
+        }
+    }
+
+    /// Bring the main to the middle, or `aside`, so many pixels left and up
+    /// of it: on this chart if they're on it, else where following them
+    /// would go. It doesn't switch that on.
+    fn focus_main(&mut self, aside: (f32, f32), cx: &mut Context<Self>) {
+        self.home = self.main(cx).map(|(_, system)| system);
+        let Some(home) = self.home.filter(|&h| self.is_on_map(h)) else {
+            return;
+        };
+        if self.chart.node(home).is_none() {
+            self.go_home(true);
+        }
+        self.lens.borrow_mut().look = Some((home, aside));
+        self.changed(cx);
     }
 
     fn set_follow(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -499,7 +531,7 @@ impl Map {
             self.follow = false;
         }
         self.pick(Some(system), cx);
-        self.lens.borrow_mut().look = Some(system);
+        self.lens.borrow_mut().look = Some((system, (0.0, 0.0)));
         self.changed(cx);
     }
 

@@ -138,7 +138,7 @@ pub mod size {
     pub const MAP_RESULTS: Pixels = px(260.);
     pub const MAP_CARD: Pixels = px(380.);
     /// The two buttons over it.
-    pub const MAP_BUTTONS: Pixels = px(64.);
+    pub const MAP_BUTTONS: Pixels = px(72.);
     /// The list of what was reported lately. With the map at its narrowest
     /// useful, 720, a popup still fits beside it.
     pub const MAP_HISTORY: Pixels = px(320.);
