@@ -127,7 +127,7 @@ type Get = fn(&FeedSettings) -> bool;
 type Set = fn(&mut FeedSettings, bool);
 
 /// The kinds that can be left out.
-const KINDS: [(&str, Kind, Get, Set); 3] = [
+const KINDS: [(&str, Kind, Get, Set); 4] = [
     (
         "Intel",
         Kind::Intel,
@@ -139,6 +139,12 @@ const KINDS: [(&str, Kind, Get, Set); 3] = [
         Kind::Kill,
         |f| f.show_kills,
         |f, on| f.show_kills = on,
+    ),
+    (
+        "Threats",
+        Kind::Threat,
+        |f| f.show_threats,
+        |f, on| f.show_threats = on,
     ),
     (
         "Dopamisk",
@@ -575,7 +581,7 @@ impl FeedList {
                 .h(size::LIST_ROW)
                 .text_size(text::DETAIL)
                 .text_color(color(t.text_secondary))
-                .child("What your alerts ask for is always listed.")
+                .child("What other alerts ask for is always listed.")
         });
         self.options_open.then(|| {
             div()
@@ -618,8 +624,9 @@ impl FeedList {
     fn nothing(&self, cx: &mut Context<Self>) -> AnyElement {
         let happened = self.shared.happened.read(cx);
         let (left_out, near) = (happened.left_out(), happened.range().near);
+        let threats = happened.hides_threats();
         let off = no_alerts(&self.shared, cx);
-        if let Some(why) = no_intel(&self.shared, cx).filter(|_| off.is_none()) {
+        if let Some(why) = no_intel(&self.shared, cx).filter(|_| off.is_none() && !threats) {
             return why;
         }
         let config = self.shared.config(cx);
@@ -631,8 +638,23 @@ impl FeedList {
             (false, true) => Some(("Intel is", "Show Intel")),
             (true, false) => Some(("Kills are", "Show Kills")),
         };
+        let mut threats_said = !threats;
         let said = match (pick, off) {
-            _ if let Some((what, _)) = hidden => format!("{what} left out in the options."),
+            _ if let Some((what, _)) = hidden => {
+                let what = match (threats, config.feed.show_intel, config.feed.show_kills) {
+                    (false, ..) => what,
+                    (true, false, false) => "Intel, kills and threats are",
+                    (true, false, true) => "Intel and threats are",
+                    (true, true, _) => "Kills and threats are",
+                };
+                threats_said = true;
+                format!("{what} left out in the options.")
+            }
+            // Something from an alert there may be, only not listed.
+            (pick, None) if threats && (left_out == 0 || pick == Pick::Alerts) => {
+                threats_said = true;
+                "Threats are left out in the options.".into()
+            }
             (_, Some((why, _))) => format!("{why}, so no intel is listed."),
             (Pick::Alerts, None) => "Nothing from your alerts yet.".into(),
             (Pick::Near(..), _) if left_out > 0 => nothing_near(near, &self.shared, cx).into(),
@@ -649,6 +671,10 @@ impl FeedList {
             (1, Pick::Alerts) => format!("{said} There's other intel on 1 system."),
             (n, Pick::Alerts) => format!("{said} There's other intel on {n} systems."),
             (n, _) => format!("{said} {}", elsewhere(n)),
+        };
+        let said = match threats_said {
+            true => said,
+            false => format!("{said} Threats are left out in the options."),
         };
         let alerts = off.filter(|(_, can_help)| *can_help).map(|_| {
             Button::new("alerts", "Open Alerts").on_click(|_, _, cx| show_screen("Alerts", cx))
@@ -668,7 +694,14 @@ impl FeedList {
                 })
             })
         });
-        let buttons: Vec<Button> = alerts.into_iter().chain(all).collect();
+        let shared = self.shared.clone();
+        // A third would be below the edge over the map.
+        let threats = (threats && (alerts.is_none() || all.is_none())).then(|| {
+            Button::new("threats", "Show Threats")
+                .on_click(move |_, _, cx| shared.edit(cx, |c| c.feed.show_threats = true))
+        });
+        let buttons = alerts.into_iter().chain(all).chain(threats);
+        let buttons: Vec<Button> = buttons.collect();
         column(size::S8)
             .items_start()
             .p(size::S12)

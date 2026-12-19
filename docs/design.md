@@ -1076,11 +1076,13 @@ tab has that number: "History (2)".
   chosen ("Intel Within 5 Jumps"), or "All Intel". The range is that of
   the tab Now, and the map's popups follow the choice. Behind the options
   button kinds can be left out, each with its icon. What an alert asked
-  for is always listed, and the options say so; that a system is clear is
-  listed with what it clears.
+  for is always listed, and the options say so; but threats, which are all
+  from alerts, can be left out too. That a system is clear is listed with
+  what it clears.
 - **With nothing to list** it says why, how many systems there's other
   intel on, and offers "Show All Intel" if there is some. If no alert is
-  on, "Open Alerts" comes first.
+  on, "Open Alerts" comes first. "Show Threats" is last, if they're left
+  out and it isn't the third, which wouldn't fit over the map.
 - **Beside the dock** it's 360 px wide and 560 high, or as high as there's
   room, from its icon up, in `surface-popup` with a `border-popup`, and
   keeps its height: its rows don't move as it fills. Its header is as high

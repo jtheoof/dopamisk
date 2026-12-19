@@ -145,6 +145,8 @@ impl History {
                     Kind::Intel => choice.show_intel,
                     Kind::Kill => choice.show_kills,
                     Kind::Dopamisk => choice.show_dopamisk,
+                    // All of them are from alerts.
+                    Kind::Threat => return choice.show_threats,
                     _ => true,
                 };
                 let (Some(system), What::Intel(intel)) = (entry.system, &entry.what) else {
@@ -177,6 +179,12 @@ impl History {
             there.filter_map(|e| e.system).collect()
         };
         (systems(&self.kept).difference(&systems(&self.listed))).count()
+    }
+
+    /// Whether there are threats that aren't listed, as was chosen.
+    pub fn hides_threats(&self) -> bool {
+        let any = || self.kept.iter().any(|e| e.kind() == Kind::Threat);
+        !self.choice.show_threats && any()
     }
 
     /// Since when what's reported of `system`, at `time` the last, opens
@@ -1168,6 +1176,23 @@ mod tests {
         assert_eq!(history.entries().len(), 4);
         history.tell(|h| h.threat(threat(6, 200 + QUIET, Local, 2, "Mia"), true, false));
         assert_eq!(history.entries().len(), 5);
+    }
+
+    #[test]
+    fn threats_can_be_left_out() {
+        let mut history = all_intel();
+        history.tell(|h| h.threat(threat(1, 100, Origin::Local, 1, "Mia"), false, false));
+        let (range, jumps) = (history.range.clone(), history.jumps.clone());
+        let without = FeedSettings {
+            show_threats: false,
+            ..only(FeedIntel::All)
+        };
+        history.0.choose(&without, range.clone(), &jumps);
+        // Nor are they counted, or taken for intel elsewhere.
+        assert!(history.entries().is_empty() && history.hides_threats());
+        assert_eq!((history.unseen(), history.left_out()), (0, 0));
+        history.0.choose(&only(FeedIntel::All), range, &jumps);
+        assert_eq!((history.entries().len(), history.unseen()), (1, 1));
     }
 
     #[test]
