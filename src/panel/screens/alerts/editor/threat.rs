@@ -14,9 +14,6 @@ use crate::panel::screens::threats::{self, model};
 use crate::panel::screens::Screen;
 use crate::panel::theme::{size, text};
 
-/// The most clients listed under what's watched.
-const CLIENTS: usize = 4;
-
 const LOCAL_HELP: &str = "Counts red, orange, yellow and teal flags in Local. Neutrals are white \
                           and aren't counted, unless you give them a colour in EVE's overview \
                           settings.";
@@ -62,12 +59,9 @@ impl Editor {
                 .child(check)
                 .child(HelpIcon::new((label, 1usize), help));
             section = section.child(check).when(ticked, |s| {
-                let under = column(size::S8)
-                    .pl(size::S24)
-                    .pt(size::S4)
-                    .pb(size::S16)
-                    .children(self.watched(watch, cx));
-                s.child(under)
+                let watched = self.watched(watch, cx);
+                let under = column(size::S8).pl(size::S24).pt(size::S4).pb(size::S16);
+                s.when(!watched.is_empty(), |s| s.child(under.children(watched)))
             });
         }
         let already = already(&self.shared.config(cx).alerts, d);
@@ -91,76 +85,60 @@ impl Editor {
         vec![top.into_any_element()]
     }
 
-    /// What's known of where `watch` looks and what it sees, and what can
-    /// be done about it.
+    /// What `watch` still needs, to be set here. Once it's set up, where
+    /// it looks, or what's wrong there: one line for all clients. The rest
+    /// is on the Threats screen.
     fn watched(&self, watch: Watch, cx: &Context<Self>) -> Vec<AnyElement> {
         let (config, regions) = (self.shared.config(cx), self.shared.regions.read(cx));
         let settings = model::settings(config, watch);
-        let has_region = settings.has_region();
-        let mut out = Vec::new();
-        let mut lines_of = Vec::new();
-        let mut say = |note: Note| lines_of.push(note.dense());
-        let note = regions.note.as_ref().filter(|(of, _)| *of == watch);
-        let problem = note.and_then(|(_, said)| said.as_ref().err());
-        let has_problem = problem.is_some();
-        if regions.picking == Some(watch) {
-            say(Note::new(threats::picking(watch), Tone::Normal));
-        } else if !has_region && !local_scan::can_pick() {
-            // The reason is all there is, in the buttons' place.
-        } else if !has_region {
-            say(Note::new(
-                match watch {
-                    Watch::Local => "Show Dopamisk where Local's member list is in the EVE window.",
-                    Watch::Grid => "Show Dopamisk where the overview is in the EVE window.",
-                },
-                Tone::Negative,
-            ));
-        } else if model::lacks(config, watch).is_some() && has_problem {
-            // It's the same one.
-        } else if model::lacks(config, watch).is_some() {
-            say(Note::new(
-                "The overview's tabs aren't set up: have them in the box, with one selected.",
-                Tone::Negative,
-            ));
-        } else if !regions.seen.paused && local_scan::blocked().is_none() {
-            let lines = match watch {
-                Watch::Local => &regions.seen.local,
-                Watch::Grid => &regions.seen.grid,
-            };
-            if lines.is_empty() {
-                say(Note::new("No EVE client is in sight yet.", Tone::Secondary));
-            }
-            for line in lines.iter().take(CLIENTS) {
-                say(Note::new(
-                    format!("{}: {}", line.name, line.seen),
-                    line.tone,
-                ));
-            }
-            if lines.len() > CLIENTS {
-                let more = format!("And {} more.", lines.len() - CLIENTS);
-                say(Note::new(more, Tone::Secondary));
-            }
-        }
-        if let Some(problem) = problem {
-            say(Note::new(problem.clone(), Tone::Negative));
-        }
-        // Those of a list close together.
-        out.push(column(size::S2).children(lines_of).into_any_element());
-        if watch == Watch::Grid && model::tabs_set_up(settings) {
-            let tabs = Note::new(model::tabs_that_alert(settings), Tone::Secondary).dense();
-            out.push(tabs.into_any_element());
-            let choose = Link::to("tabs", "Choose Tabs on the Threats Screen", |cx| {
-                show_screen("Threats", cx)
-            });
-            let choose = div().flex().text_size(text::BODY).child(choose);
-            out.push(choose.into_any_element());
-        }
-        if local_scan::blocked().is_none() {
+        let buttons = || {
             let (shared, title) = (&self.shared, Alerts::TITLE);
-            let buttons = threats::region_buttons(shared, watch, title, &self.focuses, cx);
-            out.push(buttons.into_any_element());
+            threats::region_buttons(shared, watch, title, &self.focuses, cx).into_any_element()
+        };
+        let says = |note: Note| note.dense().into_any_element();
+        if regions.picking == Some(watch) {
+            let what = Note::new(threats::picking(watch), Tone::Normal);
+            return vec![says(what), buttons()];
         }
-        out
+        let blocked = local_scan::blocked().is_some();
+        if model::lacks(config, watch).is_none() {
+            let trouble = regions.seen.trouble[index(watch)].clone();
+            let trouble = trouble.filter(|_| !blocked && !regions.seen.paused);
+            let where_ = match watch {
+                // A region may be of one character only, by hand.
+                Watch::Local => settings.region.map(|_| "All characters.".into()),
+                Watch::Grid => Some(model::on_tabs(settings)),
+            };
+            let note = match trouble {
+                Some(trouble) => Some(Note::new(trouble, Tone::Negative)),
+                None => where_.map(|w| Note::new(w, Tone::Secondary)),
+            };
+            let change = Link::to(("change", index(watch)), "Change on Threats", |cx| {
+                show_screen("Threats", cx)
+            })
+            .focus(self.focuses.region(watch));
+            let line = row()
+                .children(note.map(says))
+                .child(div().text_size(text::BODY).child(change));
+            return vec![line.into_any_element()];
+        }
+        if blocked {
+            // Said at the top: it can't be set here.
+            return Vec::new();
+        }
+        let problem = regions.note.as_ref().filter(|(of, _)| *of == watch);
+        let problem = problem.and_then(|(_, said)| said.as_ref().err());
+        let what = match (problem, watch) {
+            (Some(problem), _) => problem,
+            // The reason is there, in the button's place.
+            _ if !settings.has_region() && !local_scan::can_pick() => "",
+            (_, Watch::Local) => "Show Dopamisk where Local's member list is in the EVE window.",
+            _ if !settings.has_region() => "Show Dopamisk where the overview is in the EVE window.",
+            _ if !local_scan::can_pick() => "The overview's tabs aren't set up.",
+            _ => "The overview's tabs aren't set up: have them in the box, with one selected.",
+        };
+        let what = (!what.is_empty()).then(|| says(Note::new(what.to_string(), Tone::Negative)));
+        what.into_iter().chain([buttons()]).collect()
     }
 
     /// Under Show a Notification: whether who they are is looked up, for
