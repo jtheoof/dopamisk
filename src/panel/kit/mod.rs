@@ -19,6 +19,7 @@
 //! - [`SideButtons`]: back and forward with the mouse's side buttons.
 //! - [`Table`] (with [`TableColumn`], and [`TableScroll`] kept by the
 //!   view): sortable columns over rows drawn only where they're seen.
+//! - [`ContextMenu`] of [`MenuItem`]s: what a right click on a row opens.
 //! - [`KeyRecorder`] (with [`modifier_items`] for its modifier
 //!   dropdown): records a hotkey as the config stores it.
 //!
@@ -39,6 +40,7 @@ mod input;
 mod key_recorder;
 mod layout;
 mod link;
+mod menu;
 mod radio;
 mod side_buttons;
 mod slider;
@@ -59,6 +61,7 @@ pub use layout::{
     column, row, tooltip_box, FormRow, GroupHeader, HelpIcon, Note, Section, Tip, Tone, Truncated,
 };
 pub use link::Link;
+pub use menu::{ContextMenu, MenuItem};
 pub use radio::Radios;
 pub use side_buttons::SideButtons;
 pub use slider::Slider;
@@ -114,6 +117,10 @@ pub mod icons {
     pub const EDIT: IconName = IconName::Pencil;
     /// A row's drag handle.
     pub const GRIP: IconName = IconName::GripVertical;
+    /// Opens a row's menu.
+    pub const MENU: IconName = IconName::EllipsisVertical;
+    /// Of an item that opens a submenu.
+    pub const SUBMENU: IconName = IconName::ChevronRight;
 
     /// The dropdown's arrow: a small filled `▾`, as in the client (not
     /// Lucide's outline chevron).
@@ -173,7 +180,9 @@ pub mod assets {
             Image,
             Bell,
             Play,
-            Pencil
+            Pencil,
+            EllipsisVertical,
+            ChevronRight
         ]
     );
 
