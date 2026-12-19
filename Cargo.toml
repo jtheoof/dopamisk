@@ -55,6 +55,8 @@ gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
 # layer (already in the tree through it).
 gpui-component = "=1.0.0"
 gpui-base = "=1.0.0"
+# The one gpui-base has.
+html5ever = "0.27"
 # Its icons (check marks, chevrons, spinner): without them they draw blank.
 gpui-kit-assets = "=1.0.0"
 # The family name of EVE's font files, to ask gpui for it by name.

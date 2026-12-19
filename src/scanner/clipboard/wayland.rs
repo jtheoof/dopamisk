@@ -2,7 +2,7 @@
 //! or the `wlr-data-control` it comes from on compositors that don't have
 //! it yet. They're the same but for the names.
 
-use super::{read_pipe, text_kind, Backend, PNG};
+use super::{html_kind, read_pipe, text_kind, Backend, LONGEST, LONGEST_HTML, PNG};
 use anyhow::{anyhow, Context, Result};
 use nix::fcntl::{fcntl, FcntlArg, OFlag};
 use std::collections::HashMap;
@@ -109,6 +109,26 @@ macro_rules! data_control {
                 }
             }
 
+            impl DataControl {
+                fn read_as(
+                    &mut self,
+                    kind: fn(&[String]) -> Option<&str>,
+                    longest: usize,
+                ) -> Option<String> {
+                    let offer = self.state.selection.as_ref()?;
+                    let kinds = self.state.kinds.get(&offer.id())?;
+                    if kinds.iter().any(|k| k == OURS) {
+                        return None;
+                    }
+                    let kind = kind(kinds)?;
+                    let (read, write) = std::io::pipe().ok()?;
+                    offer.receive(kind.to_string(), write.as_fd());
+                    self.conn.flush().ok()?;
+                    drop(write);
+                    String::from_utf8(read_pipe(read, longest)?).ok()
+                }
+            }
+
             impl Backend for DataControl {
                 fn fd(&self) -> BorrowedFd<'_> {
                     self.queue.as_fd()
@@ -132,17 +152,11 @@ macro_rules! data_control {
                 }
 
                 fn read(&mut self) -> Option<String> {
-                    let offer = self.state.selection.as_ref()?;
-                    let kinds = self.state.kinds.get(&offer.id())?;
-                    if kinds.iter().any(|k| k == OURS) {
-                        return None;
-                    }
-                    let kind = text_kind(kinds)?;
-                    let (read, write) = std::io::pipe().ok()?;
-                    offer.receive(kind.to_string(), write.as_fd());
-                    self.conn.flush().ok()?;
-                    drop(write);
-                    String::from_utf8(read_pipe(read)?).ok()
+                    self.read_as(text_kind, LONGEST)
+                }
+
+                fn read_html(&mut self) -> Option<String> {
+                    self.read_as(html_kind, LONGEST_HTML)
                 }
 
                 fn copy_png(&mut self, png: Arc<[u8]>) -> Result<()> {

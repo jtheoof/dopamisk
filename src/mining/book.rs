@@ -12,7 +12,7 @@ use std::path::Path;
 
 const DAY: i64 = 24 * 3600;
 /// The most sites one source can tell of.
-const MOST: usize = 2000;
+pub const MOST: usize = 2000;
 /// The longest name kept, in characters.
 const LONGEST: usize = 80;
 

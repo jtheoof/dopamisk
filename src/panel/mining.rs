@@ -201,6 +201,11 @@ impl Mining {
                 let undo = self.book.replace_in(&Source::Hub, &[system], reports);
                 self.took(Source::Hub, what, undo, cx);
             }
+            Copied::Unclear => tell(
+                "Not all of this table could be read",
+                "So none of it is on the map. Set its page up in Dopamisk's settings, under \
+                 Mining: Add Website.",
+            ),
             Copied::Table(reports) => {
                 let (sites, systems) = count(&reports);
                 let what = match systems {

@@ -1,6 +1,6 @@
 //! The clipboard of the X server, told of changes by XFIXES.
 
-use super::{readable, text_kind, Backend, LONGEST, PATIENCE};
+use super::{html_kind, readable, text_kind, Backend, LONGEST, LONGEST_HTML, PATIENCE};
 use anyhow::{bail, Context, Result};
 use std::os::fd::{AsFd as _, BorrowedFd};
 use std::sync::Arc;
@@ -167,17 +167,23 @@ impl X11 {
     }
 
     /// The clipboard as `target`.
-    fn fetch(&mut self, target: Atom, end: Instant) -> Option<Vec<u8>> {
+    fn fetch(&mut self, target: Atom, end: Instant, longest: usize) -> Option<Vec<u8>> {
         // A window for each, so that what an owner still sends after we
         // gave up on it isn't taken for the next answer.
         let window = make_window(&self.conn, self.root).ok()?;
-        let answer = self.fetch_on(window, target, end);
+        let answer = self.fetch_on(window, target, end, longest);
         let _ = self.conn.destroy_window(window);
         let _ = self.conn.flush();
         answer
     }
 
-    fn fetch_on(&mut self, window: Window, target: Atom, end: Instant) -> Option<Vec<u8>> {
+    fn fetch_on(
+        &mut self,
+        window: Window,
+        target: Atom,
+        end: Instant,
+        longest: usize,
+    ) -> Option<Vec<u8>> {
         let property = self.atoms.DOPAMISK_CLIPBOARD;
         self.conn
             .convert_selection(window, self.atoms.CLIPBOARD, target, property, self.since)
@@ -192,7 +198,7 @@ impl X11 {
         if !given {
             return None;
         }
-        let (kind, first) = self.take_property(window)?;
+        let (kind, first) = self.take_property(window, longest)?;
         if kind != self.atoms.INCR {
             return Some(first);
         }
@@ -210,21 +216,21 @@ impl X11 {
                 }
                 _ => None,
             })?;
-            let (_, part) = self.take_property(window)?;
+            let (_, part) = self.take_property(window, longest)?;
             if part.is_empty() {
                 return Some(all);
             }
             all.extend(part);
-            if all.len() > LONGEST {
+            if all.len() > longest {
                 return None;
             }
         }
     }
 
     /// Its type and value; none when it's too long.
-    fn take_property(&self, window: Window) -> Option<(Atom, Vec<u8>)> {
+    fn take_property(&self, window: Window, longest: usize) -> Option<(Atom, Vec<u8>)> {
         let property = self.atoms.DOPAMISK_CLIPBOARD;
-        let most = (LONGEST / 4) as u32;
+        let most = (longest / 4) as u32;
         let reply = self
             .conn
             .get_property(true, window, property, AtomEnum::ANY, 0, most)
@@ -242,7 +248,7 @@ impl X11 {
     /// What the clipboard can be had as: all of it or nothing, as one of
     /// them may say that it's a secret.
     fn offered(&mut self, end: Instant) -> Option<Vec<String>> {
-        let atoms = self.fetch(self.atoms.TARGETS, end)?;
+        let atoms = self.fetch(self.atoms.TARGETS, end, LONGEST)?;
         let (atoms, _) = atoms.as_chunks::<4>();
         if atoms.len() > MOST_KINDS {
             return None;
@@ -255,6 +261,23 @@ impl X11 {
         let name = |r: GetAtomNameReply| String::from_utf8_lossy(&r.name).into_owned();
         let names = asked.into_iter().map(|c| c.reply().map(name));
         names.collect::<Result<_, _>>().ok()
+    }
+
+    fn read_as(&mut self, kind: fn(&[String]) -> Option<&str>, longest: usize) -> Option<String> {
+        let end = Instant::now() + PATIENCE;
+        let offered = self.offered(end)?;
+        if self.changed {
+            // That was about something else than what's there now, which
+            // gets its turn.
+            return None;
+        }
+        let target = self.atom(kind(&offered)?)?;
+        let text = self.fetch(target, end, longest)?;
+        if self.changed {
+            // It may be of what's there now, which may be a secret.
+            return None;
+        }
+        String::from_utf8(text).ok()
     }
 }
 
@@ -271,15 +294,11 @@ impl Backend for X11 {
     }
 
     fn read(&mut self) -> Option<String> {
-        let end = Instant::now() + PATIENCE;
-        let offered = self.offered(end)?;
-        if self.changed {
-            // That was about something else than what's there now, which
-            // gets its turn.
-            return None;
-        }
-        let target = self.atom(text_kind(&offered)?)?;
-        String::from_utf8(self.fetch(target, end)?).ok()
+        self.read_as(text_kind, LONGEST)
+    }
+
+    fn read_html(&mut self) -> Option<String> {
+        self.read_as(html_kind, LONGEST_HTML)
     }
 
     fn copy_png(&mut self, png: Arc<[u8]>) -> Result<()> {

@@ -301,7 +301,7 @@ Kills come from all of New Eden, so to begin with only systems within 9 jumps of
 - **Copy as Image** puts the scan on the clipboard as a picture, for a chat.
 - **Options** turns the opening off for either kind, leaves out your own characters and the pilots, corporations and alliances you name, and picks the columns.
 
-To notice scans, Dopamisk looks at text as it's copied, on your computer only. A list of pilots is taken only while an EVE client has the focus. Anything that isn't a scan is dropped at once, never kept, logged or sent, and what password managers mark as secret isn't read. The pilots' names go to ESI and their IDs to zKillboard; the answers are kept in `~/.cache/dopamisk/scanner.json`. A d-scan is sent nowhere.
+To notice scans, Dopamisk looks at text as it's copied, on your computer only. A list of pilots is taken only while an EVE client has the focus. Anything that isn't a scan, nor about [sites to mine](docs/mining-sources.md), is dropped at once, never kept, logged or sent, and what password managers mark as secret isn't read. The pilots' names go to ESI and their IDs to zKillboard; the answers are kept in `~/.cache/dopamisk/scanner.json`. A d-scan is sent nowhere.
 
 #### Map
 
