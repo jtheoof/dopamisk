@@ -280,6 +280,7 @@ impl RenderOnce for HelpIcon {
 pub struct Truncated {
     id: ElementId,
     text: SharedString,
+    note: Option<SharedString>,
 }
 
 impl Truncated {
@@ -287,21 +288,32 @@ impl Truncated {
         Truncated {
             id: id.into(),
             text: text.into(),
+            note: None,
         }
+    }
+
+    /// For the tooltip, also if nothing is cut off.
+    pub fn note(mut self, note: impl Into<SharedString>) -> Self {
+        self.note = Some(note.into());
+        self
     }
 }
 
 impl RenderOnce for Truncated {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let cut = window.use_keyed_state(self.id.clone(), cx, |_, _| false);
-        let tip = *cut.read(cx);
+        let tip = match (*cut.read(cx), self.note) {
+            (true, Some(note)) => Some(format!("{}\n{note}", self.text).into()),
+            (true, None) => Some(self.text.clone()),
+            (false, note) => note,
+        };
         let text = self.text.clone();
         div()
             .id(self.id)
             .relative()
             .w_full()
             .truncate()
-            .when(tip, |d| d.tip(self.text.clone()))
+            .when_some(tip, |d, tip| d.tip(tip))
             .child(self.text)
             .child(
                 // Laid out with the text's own style, so measured as drawn.
