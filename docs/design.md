@@ -670,7 +670,10 @@ name, if it may be another character's, with their name as its tooltip; a
 plain pilot stands in for one that can't be had. Column
 names are in `text-secondary`. A button before the first closes all.
 What's in a ship or a container is under it, 16 px further in, after a
-caret. A click on a band or a caret opens or closes it. A place that's
+caret. One that a search or a filter only shows for what's in it is in
+`text-secondary`, and doesn't count itself: its volume and value, and so the
+place's and the totals, are those of what was found in it. Its tooltip and a
+screen reader say so. A click on a band or a caret opens or closes it. A place that's
 pinned has a pin at its end, and stays first; hidden ones are under a
 band of their own, at the end. Only the dropdown above the list sorts it:
 places are sorted, not what's in them. When there's no room, a place's name

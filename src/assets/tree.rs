@@ -203,6 +203,8 @@ impl Tree {
             searched: !terms.is_empty(),
             shown: vec![false; self.things.len()],
             opened: vec![false; self.things.len()],
+            around: vec![false; self.things.len()],
+            volume: vec![0.; self.things.len()],
             worth: vec![None; self.things.len()],
             ..Found::default()
         };
@@ -216,7 +218,7 @@ impl Tree {
                 }
                 sum += Sum {
                     items: 1,
-                    volume: self.things[thing].volume,
+                    volume: found.volume[thing],
                     value: found.worth[thing].unwrap_or(0.),
                 };
             }
@@ -246,20 +248,30 @@ impl Tree {
             .filter(|term| !around.contains(*term) && !t.words.contains(*term))
             .cloned()
             .collect();
-        let mut worth = t.value;
+        let matches = left.is_empty();
+        // What's only there for what's in it doesn't count itself.
+        let (mut volume, mut worth) = match matches {
+            true => (t.volume, t.value),
+            false => (0., None),
+        };
         let mut inside_is = false;
         for &inside in &t.inside {
             // What's said of the box counts for what's in it.
             if self.look(inside, "", &left, depth + 1, found) {
                 inside_is = true;
+                if !matches {
+                    volume += found.volume[inside];
+                }
                 if let Some(more) = found.worth[inside] {
                     worth = Some(worth.unwrap_or(0.) + more);
                 }
             }
         }
-        let is = left.is_empty() || inside_is;
+        let is = matches || inside_is;
         found.shown[thing] = is;
-        found.opened[thing] = !left.is_empty() && inside_is;
+        found.opened[thing] = !matches && inside_is;
+        found.around[thing] = !matches && inside_is;
+        found.volume[thing] = volume;
         found.worth[thing] = worth;
         is
     }
@@ -276,8 +288,13 @@ pub struct Found {
     pub shown: Vec<bool>,
     /// Those with something in them that the search is about.
     pub opened: Vec<bool>,
-    /// What each is worth, with what's shown in it. None if EVE has no price
-    /// for any of it.
+    /// Those that are only there for what's in them.
+    pub around: Vec<bool>,
+    /// How big each is, without what's in it, or if it's only there for that,
+    /// what was found in it.
+    pub volume: Vec<f64>,
+    /// What each is worth, with what's in it, or if it's only there for that,
+    /// what was found in it. None if EVE has no price for any of it.
     pub worth: Vec<Option<f64>>,
     pub all: Sum,
     /// How many items, counted as in `all`, aren't shown: not what's looked
@@ -579,8 +596,16 @@ mod tests {
             .filter_map(|(t, opened)| opened.then_some(t.id))
             .collect();
         assert_eq!(opened, [10]);
-        // With what was found in it.
-        assert_eq!(found.all.value, 500_000. + 4000. + 20.);
+        // The ore alone, not the ship it's in, nor the ship's volume.
+        assert_eq!(found.all.value, 4000. + 20.);
+        assert_eq!(found.all.volume, 10. + 0.05);
+        let around = |id| tree.things.iter().position(|t| t.id == id).unwrap();
+        assert!(found.around[around(10)] && !found.around[around(12)]);
+        assert_eq!(found.worth[around(10)], Some(4000.));
+        // A ship that's looked for counts, with all that's in it.
+        let ship = tree.find("lucky", None);
+        assert_eq!((ship.all.value, ship.all.volume), (504_000., 27289.));
+        assert!(!ship.around[around(10)]);
         let ben = tree.find("", Some(1));
         assert_eq!((ben.all.items, ben.left_out), (3, 3));
         assert_eq!(ben.places.len(), 3);
