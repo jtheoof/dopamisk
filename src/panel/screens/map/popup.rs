@@ -138,9 +138,11 @@ fn summary(head: &Head, popup: &Popup, look: &Look) -> Div {
     let said = match head.clear {
         true => {
             let ago = ago(look.now - head.time);
-            words(format!("Reported clear {ago} ago"), t.positive)
+            words(format!("Reported clear {ago} ago"), t.positive).into_any_element()
         }
-        false => count(head.crowd, t).unwrap_or_else(|| words("No count".into(), t.text_strong)),
+        false => count(head.crowd, t)
+            .map(|c| c.into_any_element())
+            .unwrap_or_else(|| words("No count".into(), t.text_strong).into_any_element()),
     };
     let aside = match (&head.mine, head.jumps) {
         (Some(mine), _) => Some((format!("{mine} here").into(), t.primary)),

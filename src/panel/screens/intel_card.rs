@@ -2,11 +2,12 @@
 //! Map): in the map's popup, its details and its history, and on a
 //! notification's card. What they say is in `crate::intel::popup`.
 
+use std::panic::Location;
 use std::rc::Rc;
 
 use gpui::{
-    div, img, prelude::*, AnyElement, App, ClickEvent, Div, ElementId, SharedString, Stateful,
-    Window,
+    div, img, prelude::*, AnyElement, App, ClickEvent, Div, ElementId, Hsla, SharedString,
+    Stateful, StyleRefinement, Window,
 };
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
@@ -128,7 +129,7 @@ pub fn pilots(count: u32) -> String {
 }
 
 /// "3 hostiles", in red, or that there are only friends.
-pub fn count(crowd: Crowd, t: &Tokens) -> Option<Div> {
+pub fn count(crowd: Crowd, t: &Tokens) -> Option<Inked> {
     let ink = match crowd.hostiles {
         0 => t.friend,
         _ => t.negative,
@@ -138,7 +139,7 @@ pub fn count(crowd: Crowd, t: &Tokens) -> Option<Div> {
 }
 
 /// "2 friendly", to the right of the rest.
-pub fn friendly(crowd: Crowd, t: &Tokens) -> Option<Div> {
+pub fn friendly(crowd: Crowd, t: &Tokens) -> Option<Inked> {
     let said = crowd.friendly()?;
     Some(inked(div().flex_none(), t.friend, t).child(said))
 }
@@ -256,19 +257,20 @@ fn row(
                 n => format!("{n} × {}", name(*id)),
             };
             let friends = whose.friends == *count;
-            let ink = if friends { t.friend } else { t.text_strong };
             let said = words(said);
             let said = match friends {
-                true => inked(said, ink, t),
-                false => said.text_color(color(ink)),
+                true => inked(said, t.friend, t).into_any_element(),
+                false => said.text_color(color(t.text_strong)).into_any_element(),
             };
             let aside = (whose.friends > 0 && !friends).then(|| {
                 let said = format!("{} friendly", whose.friends);
                 inked(div().flex_none(), t.friend, t).child(said)
             });
             let place = match (whose.standing, whose.unsaid) {
-                (None, true) => inked(flag(None), t.text_secondary, t).child("?"),
-                (standing, _) => flag(standing.map(|s| s.flag)),
+                (None, true) => inked(flag(None), t.text_secondary, t)
+                    .child("?")
+                    .into_any_element(),
+                (standing, _) => flag(standing.map(|s| s.flag)).into_any_element(),
             };
             let mut tip = format!("{} on zKillboard", name(*id));
             if let Some(standing) = whose.standing {
@@ -280,7 +282,7 @@ fn row(
                 };
                 tip = format!("{nobody}\n{tip}");
             }
-            let parts = vec![ship(*id), place.into_any_element(), said.into_any_element()];
+            let parts = vec![ship(*id), place, said];
             let parts = (parts.into_iter())
                 .chain(aside.map(|a| a.into_any_element()))
                 .collect();
@@ -320,8 +322,10 @@ fn row(
         } => {
             let standing = victim.as_ref().and_then(|(id, _)| look.who.of(*id));
             let lost = match standing.is_some_and(|s| s.flag.is_friend()) {
-                true => inked(div().flex_none(), t.negative, t).child("Loss"),
-                false => div().flex_none().child("Kill"),
+                true => inked(div().flex_none(), t.negative, t)
+                    .child("Loss")
+                    .into_any_element(),
+                false => div().flex_none().child("Kill").into_any_element(),
             };
             let tip = match (victim, standing) {
                 (Some((_, victim)), Some(standing)) => {
@@ -336,7 +340,7 @@ fn row(
             let parts = vec![
                 ship(*id),
                 flag(standing.map(|s| s.flag)).into_any_element(),
-                lost.into_any_element(),
+                lost,
                 words(name(*id).to_string()).into_any_element(),
             ];
             // The tooltip says whose, where there is one.
@@ -457,15 +461,15 @@ fn pilot(id: u64, name: &str, look: &Look) -> Vec<AnyElement> {
     let t = look.t;
     let standing = look.who.of(id);
     let friend = standing.is_some_and(|s| s.flag.is_friend());
-    let words = div().flex_1().min_w_0().truncate();
+    let words = div().flex_1().min_w_0().truncate().child(name.to_string());
     let words = match friend {
-        true => inked(words, t.friend, t),
-        false => words.text_color(color(t.text_strong)),
+        true => inked(words, t.friend, t).into_any_element(),
+        false => words.text_color(color(t.text_strong)).into_any_element(),
     };
     let mut parts = vec![
         picture(Some(Picture::Pilot(id)), icons::PILOT, look),
         flag(standing.map(|s| s.flag)).into_any_element(),
-        words.child(name.to_string()).into_any_element(),
+        words,
     ];
     if look.tags && friend && !look.all {
         // What's right of it stays in line.
@@ -486,16 +490,17 @@ fn flag_of(pilot: u64, look: &Look, window: &mut Window, cx: &mut App) -> (AnyEl
     let t = look.t;
     let flag = look.known.flag(pilot);
     let group = flag.and_then(|f| look.known.group(f));
+    let (ink, plain) = (color(t.text_secondary), color(t.text));
     let flag_box = div()
         .flex()
         .flex_none()
         .items_center()
         .gap(size::S4)
         .w(size::POPUP_FLAG)
-        .map(|d| inked(d, t.text_secondary, t))
         .child(picture(flag.map(logo), icons::CHARACTERS, look))
         .children(group.map(|g| div().min_w_0().truncate().child(format!("[{}]", g.ticker))));
     let (Some(flag), Some(group), true) = (flag, group, look.links) else {
+        let flag_box = tinted(flag_box.id("flag"), ink, plain, window);
         return (flag_box.into_any_element(), false);
     };
     let page = match flag {
@@ -506,7 +511,7 @@ fn flag_of(pilot: u64, look: &Look, window: &mut Window, cx: &mut App) -> (AnyEl
     let (link, focused) = window.with_id(("flag", pilot), |window| {
         link_to(page, flag_box, look, window, cx)
     });
-    let link = link
+    let link = tinted(link, ink, plain, window)
         .hover(|s| s.text_color(color(t.text_strong)).underline())
         .tip(format!("{} on zKillboard", group.name));
     let link = div().id(("flag", pilot)).flex_none().child(link);
@@ -516,7 +521,7 @@ fn flag_of(pilot: u64, look: &Look, window: &mut Window, cx: &mut App) -> (AnyEl
 /// How dangerous, in percent: red from where zKillboard says so. Never
 /// green beside a grave tag, as if that one were harmless; "?" when it
 /// isn't known.
-fn danger(record: Record, t: &Tokens) -> Div {
+fn danger(record: Record, t: &Tokens) -> Inked {
     let (ratio, grave) = match record {
         Record::Known(stats) => {
             let grave = stats.marks().first().is_some_and(|m| m.tag.is_grave());
@@ -538,10 +543,50 @@ fn danger_cell() -> Div {
 }
 
 /// Text in a colour that's hard to read on a row pointed at: plain there.
-pub fn inked(text: Div, ink: Rgb, t: &Tokens) -> Div {
-    let plain = color(t.text);
-    text.text_color(color(ink))
-        .group_hover(ROW, move |s| s.text_color(plain))
+#[derive(IntoElement)]
+pub struct Inked {
+    text: Div,
+    id: ElementId,
+    ink: Hsla,
+    plain: Hsla,
+}
+
+#[track_caller]
+pub fn inked(text: Div, ink: Rgb, t: &Tokens) -> Inked {
+    Inked {
+        text,
+        // gpui only tells what has an ID that its row is pointed at. Where
+        // it's written will do: those with the same one share their row.
+        id: ElementId::CodeLocation(*Location::caller()),
+        ink: color(ink),
+        plain: color(t.text),
+    }
+}
+
+impl Styled for Inked {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.text.style()
+    }
+}
+
+impl ParentElement for Inked {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.text.extend(elements);
+    }
+}
+
+impl RenderOnce for Inked {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        tinted(self.text.id(self.id), self.ink, self.plain, window)
+    }
+}
+
+/// The same, of what has an ID already.
+fn tinted(text: Stateful<Div>, ink: Hsla, plain: Hsla, window: &Window) -> Stateful<Div> {
+    // gpui keeps the row the pointer was on when it left the window.
+    let here = window.is_window_hovered();
+    text.text_color(ink)
+        .when(here, |d| d.group_hover(ROW, move |s| s.text_color(plain)))
 }
 
 fn square() -> Div {

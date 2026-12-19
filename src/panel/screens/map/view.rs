@@ -1359,8 +1359,8 @@ impl MapView {
                 let (count, said, ink) = match map.intel.get(&system) {
                     Some(intel) if !intel.clear => {
                         let when = ago(look.now - intel.time);
-                        let count = intel_card::count(intel.crowd, t);
-                        let count = count.unwrap_or_else(|| div().child("Intel"));
+                        let count = intel_card::count(intel.crowd, t).map(|c| c.into_any_element());
+                        let count = count.unwrap_or_else(|| "Intel".into_any_element());
                         let ink = match intel.only_friends {
                             true => t.friend,
                             false => Rgb(age_color(intel.age(look.now))),
