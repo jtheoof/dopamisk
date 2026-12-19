@@ -11,7 +11,9 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -106,14 +108,24 @@ pub fn is_pilot_name(name: &str) -> bool {
         }
 }
 
-/// ESI didn't say: it's offline, busy, or it refused.
+/// Why ESI didn't say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NoAnswer;
+pub enum Silent {
+    /// It's offline, busy, or it refused.
+    NoAnswer,
+    /// The character may not see it, such as a structure they can't dock at.
+    Forbidden,
+}
 
 /// What ESI last told a character.
 struct Kept {
-    body: String,
+    body: Arc<str>,
     etag: Option<String>,
+    /// How many pages the whole has.
+    pages: u32,
+    /// Since when it's been so, as ESI says it: the same for all the pages
+    /// of one list.
+    modified: Option<String>,
     /// It isn't asked again before then.
     until: Instant,
 }
@@ -121,12 +133,33 @@ struct Kept {
 #[derive(Default)]
 struct Told {
     kept: Option<Kept>,
-    /// When ESI last didn't answer.
-    failed: Option<Instant>,
+    /// When ESI last didn't say, and why.
+    failed: Option<(Instant, Silent)>,
+}
+
+/// A whole list that has pages.
+#[derive(Debug, PartialEq)]
+pub struct Listed<T> {
+    pub items: Vec<T>,
+    /// Since when it's been so, in Unix time.
+    pub modified: Option<i64>,
+    /// ESI has nothing newer before then.
+    pub until: Instant,
+}
+
+/// A page, and what tells whether it goes with another.
+struct Page<T> {
+    items: Vec<T>,
+    pages: u32,
+    modified: Option<String>,
+    until: Instant,
 }
 
 /// The same question waits for its answer instead of being asked twice.
 type Question = Arc<Mutex<Told>>;
+
+/// At most so many pages of a list: ESI has a thousand items on each.
+const PAGES: u32 = 1000;
 
 /// What ESI didn't answer isn't asked again for that long: each one who asks
 /// would wait in turn.
@@ -424,12 +457,88 @@ impl Api {
     /// again, with true, when ESI doesn't take the first one.
     ///
     /// Call it through `eve_login::Logins::get`.
-    pub fn get_as<T: serde::de::DeserializeOwned, E: From<NoAnswer>>(
+    pub fn get_as<T: serde::de::DeserializeOwned, E: From<Silent>>(
+        &self,
+        character: u64,
+        path: &str,
+        token: impl FnMut(bool) -> Result<Token, E>,
+    ) -> Result<T, E> {
+        self.told(character, path, token, |kept| kept.body.clone())
+            .and_then(|body| Ok(read(&body)?))
+    }
+
+    /// The same, of a list that comes in pages: all of them.
+    ///
+    /// Call it through `eve_login::Logins::list`.
+    pub fn list_as<T, E>(
+        &self,
+        character: u64,
+        path: &str,
+        token: impl Fn(bool) -> Result<Token, E> + Sync,
+    ) -> Result<Listed<T>, E>
+    where
+        T: serde::de::DeserializeOwned + Send,
+        E: From<Silent> + Send,
+    {
+        let page = |n: &u32| -> Result<Page<T>, E> {
+            let path = format!("{path}?page={n}");
+            let kept = self.told(character, &path, &token, |k| {
+                (k.body.clone(), k.pages, k.modified.clone(), k.until)
+            });
+            let (body, pages, modified, until) = kept?;
+            Ok(Page {
+                items: read(&body)?,
+                pages,
+                modified,
+                until,
+            })
+        };
+        for _ in 0..2 {
+            let first = page(&1)?;
+            let rest: Vec<u32> = (2..=first.pages).collect();
+            // One that's missing is enough to give up: the others would only
+            // count against the limits.
+            let gave_up = AtomicBool::new(false);
+            let next = |n: &u32| {
+                if gave_up.load(Ordering::Relaxed) {
+                    return Err(Silent::NoAnswer.into());
+                }
+                let page = page(n);
+                gave_up.fetch_or(page.is_err(), Ordering::Relaxed);
+                page
+            };
+            let rest: Result<Vec<Page<T>>, E> = in_parallel(&rest, next).into_iter().collect();
+            let rest = rest?;
+            // ESI made a new list meanwhile: something could be missing, or
+            // there twice.
+            let same = |p: &Page<T>| p.modified == first.modified && p.pages == first.pages;
+            if !rest.iter().all(same) {
+                self.forget_list(character, path);
+                continue;
+            }
+            let modified = first.modified.as_deref();
+            let modified = modified.and_then(|m| httpdate::parse_http_date(m).ok());
+            let modified = modified.and_then(|m| m.duration_since(UNIX_EPOCH).ok());
+            let until = rest.iter().map(|p| p.until).fold(first.until, Instant::min);
+            let rest = rest.into_iter().flat_map(|p| p.items);
+            return Ok(Listed {
+                items: first.items.into_iter().chain(rest).collect(),
+                modified: modified.map(|m| m.as_secs() as i64),
+                until,
+            });
+        }
+        Err(Silent::NoAnswer.into())
+    }
+
+    /// What `character` was told about `path`, after asking if that doesn't
+    /// count any more.
+    fn told<R, E: From<Silent>>(
         &self,
         character: u64,
         path: &str,
         mut token: impl FnMut(bool) -> Result<Token, E>,
-    ) -> Result<T, E> {
+        take: impl FnOnce(&Kept) -> R,
+    ) -> Result<R, E> {
         let question = {
             let mut told = self.told.lock().unwrap();
             let now = Instant::now();
@@ -445,24 +554,16 @@ impl Api {
         // Poisoned: the one who asked panicked, and kept nothing half done.
         let mut told = question.lock().unwrap_or_else(|e| e.into_inner());
         if told.kept.as_ref().is_none_or(|k| Instant::now() >= k.until) {
-            if told.failed.is_some_and(|at| at.elapsed() < FAILED) {
-                return Err(NoAnswer.into());
+            if let Some((_, why)) = told.failed.filter(|(at, _)| at.elapsed() < FAILED) {
+                return Err(why.into());
             }
             self.ask_as(path, &mut told, &mut token)?;
         }
-        let body = told
-            .kept
-            .as_ref()
-            .map(|k| k.body.as_str())
-            .unwrap_or_default();
-        serde_json::from_str(body).map_err(|e| {
-            // Not what it says: that's the character's.
-            eprintln!("Couldn't read EVE's answer, at its column {}", e.column());
-            NoAnswer.into()
-        })
+        let kept = told.kept.as_ref().ok_or(Silent::NoAnswer)?;
+        Ok(take(kept))
     }
 
-    fn ask_as<E: From<NoAnswer>>(
+    fn ask_as<E: From<Silent>>(
         &self,
         path: &str,
         told: &mut Told,
@@ -480,28 +581,87 @@ impl Api {
             }
             let answer = self.answer(request);
             // Until it turns out to be one.
-            *failed = Some(Instant::now());
-            let answer = answer.ok_or(NoAnswer)?;
+            *failed = Some((Instant::now(), Silent::NoAnswer));
+            let answer = answer.ok_or(Silent::NoAnswer)?;
             let until = Instant::now() + good_for(answer.headers());
+            let header = |name: &str| {
+                let value = answer.headers().get(name)?.to_str().ok()?;
+                Some(value.to_string())
+            };
+            let modified = header("last-modified");
             match (answer.status().as_u16(), kept.as_mut()) {
-                (304, Some(kept)) => kept.until = until,
+                (304, Some(kept)) => {
+                    kept.until = until;
+                    if modified.is_some() {
+                        kept.modified = modified;
+                    }
+                }
                 (200, _) => {
-                    let etag = answer.headers().get("etag");
-                    let etag = etag.and_then(|e| e.to_str().ok()).map(str::to_string);
-                    let body = answer.text().map_err(|_| NoAnswer)?;
-                    *kept = Some(Kept { body, etag, until });
+                    let etag = header("etag");
+                    let pages = header("x-pages").and_then(|p| p.parse().ok());
+                    let body = body_of(answer)?;
+                    *kept = Some(Kept {
+                        body: body.into(),
+                        etag,
+                        pages: pages.unwrap_or(1).min(PAGES),
+                        modified,
+                        until,
+                    });
                 }
                 (401, _) if !again => continue,
+                (403, _) => {
+                    *failed = Some((Instant::now(), Silent::Forbidden));
+                    return Err(Silent::Forbidden.into());
+                }
                 (status, _) => {
-                    // Without the address: it says whose character it is.
-                    eprintln!("ESI answered {status} to a character");
-                    return Err(NoAnswer.into());
+                    refused(status);
+                    return Err(Silent::NoAnswer.into());
                 }
             }
             *failed = None;
             return Ok(());
         }
-        Err(NoAnswer.into())
+        Err(Silent::NoAnswer.into())
+    }
+
+    /// Send something as a character, and give what's answered: nothing is
+    /// kept. `path` and `token` as for [`Api::get_as`]. It's sent again only
+    /// if ESI didn't take the token, and so did nothing with it.
+    ///
+    /// Call it through `eve_login::Logins::post`.
+    pub fn post_as<E: From<Silent>>(
+        &self,
+        path: &str,
+        body: Option<&serde_json::Value>,
+        mut token: impl FnMut(bool) -> Result<Token, E>,
+    ) -> Result<String, E> {
+        for again in [false, true] {
+            let mut request = (self.careful.post(format!("{}/{path}", self.esi)))
+                .header("X-Compatibility-Date", ESI_DATE)
+                .bearer_auth(token(again)?.reveal());
+            request = match body {
+                Some(body) => request.json(body),
+                // The server wants to hear that there's none.
+                None => request.header("Content-Length", "0"),
+            };
+            let answer = self.answer(request).ok_or(Silent::NoAnswer)?;
+            match answer.status().as_u16() {
+                200..=299 => return Ok(body_of(answer)?),
+                401 if !again => continue,
+                403 => return Err(Silent::Forbidden.into()),
+                status => {
+                    refused(status);
+                    return Err(Silent::NoAnswer.into());
+                }
+            }
+        }
+        Err(Silent::NoAnswer.into())
+    }
+
+    /// Forget the pages of a list.
+    fn forget_list(&self, character: u64, path: &str) {
+        let mut told = self.told.lock().unwrap();
+        told.retain(|(c, p), _| *c != character || p.split('?').next() != Some(path));
     }
 
     /// Forget what `character` was told.
@@ -603,6 +763,32 @@ pub fn fake_eve() -> Option<String> {
     let fake = std::env::var("DOPAMISK_FAKE_EVE").ok()?;
     let port = fake.strip_prefix("http://127.0.0.1:")?;
     port.parse::<u16>().ok().map(|_| fake)
+}
+
+/// What's in an answer, if it isn't absurdly long.
+fn body_of(answer: reqwest::blocking::Response) -> Result<String, Silent> {
+    // A page of a thousand assets is 250 KB.
+    const LONGEST: u64 = 16 << 20;
+    let mut body = String::new();
+    let read = answer.take(LONGEST + 1).read_to_string(&mut body);
+    match read {
+        Ok(n) if n as u64 <= LONGEST => Ok(body),
+        _ => Err(Silent::NoAnswer),
+    }
+}
+
+/// What ESI told a character, or sent back to them.
+pub fn read<T: serde::de::DeserializeOwned>(body: &str) -> Result<T, Silent> {
+    serde_json::from_str(body).map_err(|e| {
+        // Not what it says: that's the character's.
+        eprintln!("Couldn't read EVE's answer, at its column {}", e.column());
+        Silent::NoAnswer
+    })
+}
+
+/// Without the address: it says whose character it is.
+fn refused(status: u16) {
+    eprintln!("ESI answered {status} to a character");
 }
 
 /// For how long an answer counts, by the server's own clock.
