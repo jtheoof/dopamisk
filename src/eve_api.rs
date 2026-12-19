@@ -275,17 +275,26 @@ impl Api {
             });
             answers.insert(name.to_lowercase(), Answer { pilot, asked });
         }
-        if answers.is_empty() {
-            return;
+        if !answers.is_empty() {
+            self.remember(answers, now);
         }
+    }
+
+    fn remember(&self, answers: HashMap<String, Answer>, now: u64) {
         let mut all = self.answers.lock().unwrap();
         all.extend(answers);
         // Another Dopamisk may have learnt other names since.
         for (name, answer) in read_answers(&self.cache) {
-            all.entry(name).or_insert(answer);
+            let known = all.entry(name).or_insert_with(|| answer.clone());
+            if known.asked == 0 {
+                *known = answer;
+            }
         }
-        all.retain(|_, a| a.is_fresh(now));
-        if let Err(e) = write_answers(&self.cache, &all) {
+        // Those to ask again next time count until then, here only.
+        all.retain(|_, a| a.is_fresh(now) || a.asked == 0);
+        let settled = all.iter().filter(|(_, a)| a.asked > 0);
+        let settled = settled.map(|(n, a)| (n.clone(), a.clone())).collect();
+        if let Err(e) = write_answers(&self.cache, &settled) {
             eprintln!("Couldn't remember pilots' names: {e}");
         }
     }
@@ -732,6 +741,21 @@ mod tests {
         assert!(fresh(Activity::Active, 29) && !fresh(Activity::Active, 31));
         assert!(fresh(Activity::Inactive, 0) && !fresh(Activity::Inactive, 2));
         assert!(fresh(Activity::Dormant, 6) && !fresh(Activity::Dormant, 8));
+    }
+
+    #[test]
+    fn believes_in_a_pilot_whose_activity_is_not_known() {
+        // Nobody answers there: zKillboard may be down alone, too.
+        let api = Api::of("http://127.0.0.1:1");
+        let pilot = Some(Pilot {
+            id: 7,
+            name: "Jane Example".into(),
+            activity: Activity::Active,
+        });
+        let answer = Answer { pilot, asked: 0 };
+        api.remember(HashMap::from([("jane example".into(), answer)]), now());
+        let found = api.pilots(&["Jane Example".to_string()]);
+        assert_eq!(found["Jane Example"].as_ref().unwrap().id, 7);
     }
 
     #[test]
