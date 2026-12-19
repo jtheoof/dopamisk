@@ -1,14 +1,17 @@
 //! The map's Mining colours: where there's something to mine, where all is
 //! mined out, and what's said of it by a system's name.
 
-use super::colors::{Hollow, Painted, AVAILABLE, MINED};
+use super::colors::{Hollow, Note, Painted, AVAILABLE, MINED};
 use crate::mining::book::{Back, Now, Site, Source};
 use crate::mining::settings::Filter;
 use crate::mining::time::span;
 use std::collections::{HashMap, HashSet};
 
-/// The most sites by a system's name.
+/// The most sites by a system's name, and of one that's pointed at.
 const LINES: usize = 3;
+const ALL_LINES: usize = 12;
+/// The longest name by a system's, in characters: all of the game's fit.
+const LONGEST: usize = 50;
 
 /// By the system's index.
 pub type Sites = HashMap<usize, Vec<Site>>;
@@ -97,25 +100,62 @@ pub fn state(site: &Site, now: i64) -> String {
     }
 }
 
-/// The sites of a system, for by its name: only what isn't plain is said of
-/// one that's available.
-pub fn lines(sites: &[Site], filter: Filter, now: i64) -> Vec<String> {
+/// For by a system's name: what's available, or else the next one back and
+/// what may be there.
+pub fn short(sites: &[Site], filter: Filter, now: i64) -> Vec<Note> {
     let sites: Vec<&Site> = sites.iter().filter(|s| filter.takes(s.kind)).collect();
+    let available = sites.iter().filter(|s| s.now.is_available());
+    let mut said: Vec<&Site> = available.copied().collect();
+    if said.is_empty() {
+        // They come in the order they're back: the first is enough.
+        let next = sites.iter().position(|s| matches!(s.now, Now::Mined(_)));
+        let says = |(i, s): &(usize, &&Site)| Some(*i) == next || s.now == Now::There;
+        let sites = sites.iter().enumerate().filter(says);
+        said = sites.map(|(_, site)| *site).collect();
+    }
+    lines(&said, LINES, |site| line(site, cut(&site.name), now))
+}
+
+/// All the sites of a system, for when it's pointed at.
+pub fn all(sites: &[Site], filter: Filter, now: i64) -> Vec<Note> {
+    let sites: Vec<&Site> = sites.iter().filter(|s| filter.takes(s.kind)).collect();
+    lines(&sites, ALL_LINES, |site| line(site, site.name.clone(), now))
+}
+
+fn lines(sites: &[&Site], most: usize, line: impl Fn(&Site) -> Note) -> Vec<Note> {
     // One more takes as much room as saying that there is.
-    let most = if sites.len() == LINES + 1 {
-        LINES + 1
-    } else {
-        LINES
+    let most = match sites.len() == most + 1 {
+        true => most + 1,
+        false => most,
     };
-    let line = |site: &&Site| match site.now {
-        Now::Available => site.name.clone(),
-        _ => format!("{}, {}", site.name, state(site, now)),
-    };
-    let mut lines: Vec<String> = sites.iter().take(most).map(line).collect();
+    let mut lines: Vec<Note> = sites.iter().take(most).map(|s| line(s)).collect();
     if sites.len() > most {
-        lines.push(format!("+{} more", sites.len() - most));
+        lines.push(Note::quiet(format!("+{} more", sites.len() - most)));
     }
     lines
+}
+
+/// Only what isn't plain is said of one that's available.
+fn line(site: &Site, name: String, now: i64) -> Note {
+    let text = match site.now {
+        Now::Available => name,
+        _ => format!("{name}, {}", state(site, now)),
+    };
+    Note {
+        text,
+        stands_out: site.now.is_available(),
+    }
+}
+
+/// A name no longer than has room; pointing at the system shows all of it.
+fn cut(name: &str) -> String {
+    match name.char_indices().nth(LONGEST) {
+        Some(_) => {
+            let start: String = name.chars().take(LONGEST - 1).collect();
+            format!("{}…", start.trim_end())
+        }
+        None => name.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -187,22 +227,94 @@ mod tests {
         assert_eq!(ice.systems, [Some(MINED), None]);
     }
 
+    /// The lines, with a star before those that stand out.
+    fn starred(notes: Vec<Note>) -> Vec<String> {
+        let star = |n: Note| format!("{}{}", if n.stands_out { "*" } else { "" }, n.text);
+        notes.into_iter().map(star).collect()
+    }
+
     #[test]
     fn what_is_said_by_a_name() {
-        let of = |system, filter| lines(&sites()[&system], filter, 0);
-        let both = ["Veldspar Deposit", "Blue Ice Belt, back in 4h 21m"];
-        assert_eq!(of(1, Filter::All), both);
+        let of = |system, filter| starred(short(&sites()[&system], filter, 0));
+        let all = |system, filter| starred(all(&sites()[&system], filter, 0));
+        let both = ["*Veldspar Deposit", "Blue Ice Belt, back in 4h 21m"];
+        assert_eq!(of(1, Filter::All), both[..1]);
+        assert_eq!(all(1, Filter::All), both);
+        // Of what's asked for, nothing is available.
         assert_eq!(of(1, Filter::Ice), both[1..]);
+        assert_eq!(all(1, Filter::Ice), both[1..]);
         assert_eq!(of(3, Filter::All), ["Veldspar Array, upgrade installed"]);
-        assert_eq!(of(4, Filter::Ore)[0], "Veldspar Deposit, back by now");
-        let many = |n| {
-            let one = site("Veldspar Deposit", Kind::Ore, Now::Available, Source::Scan);
-            lines(&vec![one; n], Filter::All, 0)
+        let back = "*Veldspar Deposit, back by now";
+        assert_eq!(of(4, Filter::Ore), [back]);
+        let both = [back, "Veldspar Array, upgrade installed"];
+        assert_eq!(all(4, Filter::Ore), both);
+    }
+
+    #[test]
+    fn the_next_one_back_is_enough() {
+        let ore = |name, now| site(name, Kind::Ore, now, Source::Copied);
+        let mined = [
+            ore("Omber Deposit", Now::Mined(Back::By(7_200))),
+            ore("Veldspar Deposit", Now::Mined(Back::At(10_800))),
+            ore("Scordite Deposit", Now::Mined(Back::Unknown)),
+        ];
+        let of = |sites: &[Site]| starred(short(sites, Filter::All, 0));
+        let next = "Omber Deposit, back in 2h 00m at most";
+        assert_eq!(of(&mined), [next]);
+        assert_eq!(of(&mined[2..]), ["Scordite Deposit, mined out"]);
+        let mut sites = mined.to_vec();
+        sites.push(ore("Kernite Deposit", Now::There));
+        assert_eq!(of(&sites), [next, "Kernite Deposit, could be there"]);
+        assert_eq!(all(&sites, Filter::All, 0).len(), 4);
+    }
+
+    /// What's counted is only what would be shown.
+    #[test]
+    fn many_sites_and_long_names() {
+        let mined = Now::Mined(Back::At(60));
+        let mut sites = vec![site("Veldspar Deposit", Kind::Ore, mined, Source::Scan); 20];
+        let mut of = |n| {
+            let one = site("Omber Deposit", Kind::Ore, Now::Available, Source::Scan);
+            sites.splice(0..0, vec![one; n]);
+            starred(short(&sites, Filter::All, 0))
         };
-        assert_eq!(
-            (many(4).len(), many(4)[3].as_str()),
-            (4, "Veldspar Deposit")
-        );
-        assert_eq!((many(9).len(), many(9)[3].as_str()), (4, "+6 more"));
+        assert_eq!(of(4), ["*Omber Deposit"; 4]);
+        assert_eq!(of(5)[3..], ["+6 more"]);
+        assert_eq!(starred(all(&sites, Filter::All, 0))[12..], ["+17 more"]);
+
+        let long = format!("Veldspar {}", "é".repeat(60));
+        let long = [site(&long, Kind::Ore, mined, Source::Copied)];
+        let said = &of_one(&long);
+        assert!(said.ends_with("é…, back in 1m"), "{said}");
+        assert_eq!(said.split(',').next().unwrap().chars().count(), LONGEST);
+        let all = starred(all(&long, Filter::All, 0));
+        assert_eq!(all, [format!("{}, back in 1m", long[0].name)]);
+        let game = "Average Hedbergite, Hemorphite and Jaspet Deposit";
+        let game = [site(game, Kind::Ore, Now::Available, Source::Copied)];
+        assert_eq!(of_one(&game), format!("*{}", game[0].name));
+    }
+
+    fn of_one(sites: &[Site]) -> String {
+        starred(short(sites, Filter::All, 0)).remove(0)
+    }
+
+    /// Whatever a page calls it, the words here are ours.
+    #[test]
+    fn a_page_in_another_language() {
+        use crate::mining::{book::Book, columns, table::Table};
+        let text = "Système\tGisement\tÉtat\tRetour\n\
+            Jita\tGisement de kernite\tbof\t4:21:15\nJita\tCeinture de glace bleue\touf\t-\n\
+            Amarr\tGisement de kernite\tbof\t0:12:05\nAmarr\tCeinture de glace bleue\tbof\t2:00:00";
+        let table = Table::from_text(text).unwrap();
+        let reading = columns::read(&table, &Default::default(), 0);
+        let mut book = Book::default();
+        book.replace(&Source::Copied, reading.reports);
+        let sites = book.sites(0);
+        let of = |system: u32| starred(short(&sites[&system], Filter::All, 0));
+        assert_eq!(of(30000142), ["*Blue Ice Belt"]);
+        let [next] = &of(30002187)[..] else { panic!() };
+        assert!(next.ends_with(", back in 12m"), "{next}");
+        let words = ["bof", "ouf", "Retour"];
+        assert!(!words.iter().any(|w| next.contains(w)), "{next}");
     }
 }

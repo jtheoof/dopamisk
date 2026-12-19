@@ -343,19 +343,33 @@ Dopamisk knows:
 
 | | Colour | Dot |
 |---|---|---|
-| A site is available | `#98c9d3` | full |
+| A site is available, or should be back by now | `#98c9d3` | full |
 | All are mined out | `#45676f` | full |
-| An upgrade makes sites there ("Upgrade installed"), or a source doesn't say whether they're mined out ("Could be there") | `#98c9d3` | hollow, 1.5 px, 1 px if it's small |
+| An upgrade makes sites there ("Upgrade installed"), or a source doesn't say whether they're mined out ("Could be there"), and none is available | `#98c9d3` | hollow, 1.5 px, 1 px if it's small |
 | Nothing known | grey | full |
 
 The two blues are far apart in brightness, so they read without telling hues
-apart, and by the name, up close, each site says when it's back. So nothing
-may dim a dot: names keep off them, and where they can't, the dot is over the
-name's plate. From so far that a ring has no room, under 2 px in radius, a
-hollow dot is grey: dimmer, it would say "mined out". The client
-writes how many there are in the dot: ours are too small for it. Three sites
-by a name, then "+2 more"; the details have all of them, each with who told
-of it and when.
+apart. So nothing may dim a dot: names keep off them, and where they can't,
+the dot is over the name's plate. From so far that a ring has no room, under
+2 px in radius, a hollow dot is grey: dimmer, it would say "mined out". The
+client writes how many there are in the dot: ours are too small for it.
+
+By the name, up close, is what one would go there for, in words of ours and
+never a website's:
+
+| | Says | Colour |
+|---|---|---|
+| Some are available | only those, by name alone; "…, back by now" if nobody saw it | `text` |
+| None is | the next one back, "…, back in 2h 38m" | `text-secondary` |
+| Nothing is known of some, and none is available | the next one back, then those: "…, upgrade installed" or "…, could be there" | `text-secondary` |
+
+Not in the dots' blues: one is nearly Nord's `primary`, which is the
+characters' line. Three lines, then "+2 more", which counts only what would
+be shown. Names are whole, but for those over 50 characters, longer than any
+of the game's: they end in "…", before the state. A system that's pointed at
+has all its sites with whole names, 12 lines at most, in the same two
+colours, and no line is dropped for want of room. The one picked keeps the
+short lines: its details have the rest, each with who told of it and when.
 
 ## Typography
 

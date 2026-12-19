@@ -233,13 +233,33 @@ fn steps(from: &[u32; 5], colors: &[u32; 5]) -> Vec<(u32, String)> {
         .collect()
 }
 
-/// What a system's colour stands for, in words, for under its name.
-pub fn notes(mode: Mode, inputs: &Inputs, system: usize, now: i64) -> Vec<String> {
-    if mode == Mode::Mining {
-        let sites = inputs.sites.get(&system);
-        return sites.map_or(Vec::new(), |s| mining::lines(s, inputs.filter, now));
+/// A line under a system's name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Note {
+    pub text: String,
+    /// It's what one looks for.
+    pub stands_out: bool,
+}
+
+impl Note {
+    pub fn quiet(text: String) -> Note {
+        Note {
+            text,
+            stands_out: false,
+        }
     }
-    note(mode, inputs, system).into_iter().collect()
+}
+
+/// What a system's colour stands for, in words, for under its name; `all`
+/// there is to say if it's pointed at.
+pub fn notes(mode: Mode, inputs: &Inputs, system: usize, all: bool, now: i64) -> Vec<Note> {
+    if mode == Mode::Mining {
+        let say = if all { mining::all } else { mining::short };
+        let sites = inputs.sites.get(&system);
+        return sites.map_or(Vec::new(), |s| say(s, inputs.filter, now));
+    }
+    let note = note(mode, inputs, system).map(Note::quiet);
+    note.into_iter().collect()
 }
 
 fn note(mode: Mode, inputs: &Inputs, system: usize) -> Option<String> {
