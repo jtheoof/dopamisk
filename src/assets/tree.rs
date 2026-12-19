@@ -1,6 +1,7 @@
 //! The assets as a tree: places, what's in them, and what's in that, at any
 //! depth. And what of it a search finds.
 
+use super::filter::Sieve;
 use super::load::{Item, Kept, Spot};
 use crate::eve_data;
 use crate::eve_login::Problem;
@@ -21,7 +22,9 @@ pub struct Thing {
     /// What the owner called it.
     pub given: Option<String>,
     pub name: String,
+    /// Such as Frigate, in the category Ship. Empty if it isn't known.
     pub group: &'static str,
+    pub category: &'static str,
     /// Where in what it's in, such as "High Slot 1".
     pub slot: String,
     pub quantity: u64,
@@ -30,14 +33,27 @@ pub struct Thing {
     /// In ISK, all of them, without what's in it. None if EVE has no price,
     /// as for a blueprint's copy.
     pub value: Option<f64>,
+    /// The same of a single one.
+    pub each: Option<f64>,
+    /// The same of all of them, with what's in it.
+    pub worth: Option<f64>,
+    pub packaged: bool,
     pub blueprint: Option<Blueprint>,
     /// None if EVE has none of it.
     pub picture: Option<Picture>,
     pub is_ship: bool,
     /// Indices in [`Tree::things`].
     pub inside: Vec<usize>,
-    /// What a search looks in, lowercase.
+    /// What a search looks in, lowercase: a line each for what its owner
+    /// called it, its name, its group and its category.
     words: String,
+}
+
+impl Thing {
+    /// What its owner called it and its name, lowercase.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.words.split('\n').take(2)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,7 +168,26 @@ impl Tree {
         }
         tree.guess_customs_offices(kept);
         tree.sort();
+        for i in 0..tree.places.len() {
+            for thing in tree.places[i].inside.clone() {
+                tree.weigh(thing, 0);
+            }
+        }
         tree
+    }
+
+    /// What a thing is worth with what's in it.
+    fn weigh(&mut self, thing: usize, depth: usize) -> Option<f64> {
+        let mut worth = self.things[thing].value;
+        if depth < DEEPEST {
+            for inside in self.things[thing].inside.clone() {
+                if let Some(more) = self.weigh(inside, depth + 1) {
+                    worth = Some(worth.unwrap_or(0.) + more);
+                }
+            }
+        }
+        self.things[thing].worth = worth;
+        worth
     }
 
     /// A place without a name that has only planets' goods is most likely a
@@ -196,11 +231,12 @@ impl Tree {
         }
     }
 
-    /// What's found of `term`, in what `owner` has, or everyone.
-    pub fn find(&self, term: &str, owner: Option<usize>) -> Found {
+    /// What's found of `term`, in what `owner` has, or everyone, of what
+    /// `sieve` lets through.
+    pub fn find(&self, term: &str, owner: Option<usize>, sieve: &Sieve) -> Found {
         let terms: Vec<String> = term.split_whitespace().map(str::to_lowercase).collect();
         let mut found = Found {
-            searched: !terms.is_empty(),
+            searched: !terms.is_empty() || !sieve.is_open(),
             shown: vec![false; self.things.len()],
             opened: vec![false; self.things.len()],
             around: vec![false; self.things.len()],
@@ -212,7 +248,13 @@ impl Tree {
             let mut sum = Sum::default();
             for &thing in &place.inside {
                 let others = owner.is_some_and(|o| self.things[thing].owner != o);
-                if others || !self.look(thing, &place.words, &terms, 0, &mut found) {
+                let look = Look {
+                    around: &place.words,
+                    terms: &terms,
+                    through: false,
+                    depth: 0,
+                };
+                if others || !self.look(thing, place, sieve, look, &mut found) {
                     found.left_out += 1;
                     continue;
                 }
@@ -230,25 +272,27 @@ impl Tree {
         found
     }
 
-    /// Mark a thing as found if it has all of `terms`, in its own words or
-    /// those around it, and then with all in it; or if something in it does.
+    /// Mark a thing as found if it has all of the terms, in its own words or
+    /// those around it, and the filters let it or something around it
+    /// through, and then with all in it; or if something in it is found.
     fn look(
         &self,
         thing: usize,
-        around: &str,
-        terms: &[String],
-        depth: usize,
+        place: &Place,
+        sieve: &Sieve,
+        look: Look,
         found: &mut Found,
     ) -> bool {
-        if depth > DEEPEST {
+        if look.depth > DEEPEST {
             return false;
         }
         let t = &self.things[thing];
-        let left: Vec<String> = (terms.iter())
-            .filter(|term| !around.contains(*term) && !t.words.contains(*term))
+        let left: Vec<String> = (look.terms.iter())
+            .filter(|term| !look.around.contains(*term) && !t.words.contains(*term))
             .cloned()
             .collect();
-        let matches = left.is_empty();
+        let through = look.through || sieve.lets_through(t, place, self);
+        let matches = left.is_empty() && through;
         // What's only there for what's in it doesn't count itself.
         let (mut volume, mut worth) = match matches {
             true => (t.volume, t.value),
@@ -257,7 +301,13 @@ impl Tree {
         let mut inside_is = false;
         for &inside in &t.inside {
             // What's said of the box counts for what's in it.
-            if self.look(inside, "", &left, depth + 1, found) {
+            let look = Look {
+                around: "",
+                terms: &left,
+                through,
+                depth: look.depth + 1,
+            };
+            if self.look(inside, place, sieve, look, found) {
                 inside_is = true;
                 if !matches {
                     volume += found.volume[inside];
@@ -277,10 +327,20 @@ impl Tree {
     }
 }
 
+/// What's left to find on the way into a thing.
+#[derive(Clone, Copy)]
+struct Look<'a> {
+    around: &'a str,
+    terms: &'a [String],
+    /// The filters let something it's in through.
+    through: bool,
+    depth: usize,
+}
+
 /// What a search found.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Found {
-    /// Whether anything was searched for.
+    /// Whether anything was searched for, or a filter is on.
     pub searched: bool,
     /// Indices in [`Tree::places`], and how much was found there.
     pub places: Vec<(usize, Sum)>,
@@ -369,7 +429,12 @@ fn thing(item: &Item, owner: usize, given: Option<String>, kept: &Kept) -> Thing
     };
     let group = group.map_or("", |g| g.name.as_str());
     let each = kind.map_or(0., |k| if item.single { k.volume } else { k.packaged });
-    let price = kept.prices.each.get(&item.kind).filter(|_| !item.copy);
+    let price = kept
+        .prices
+        .each
+        .get(&item.kind)
+        .filter(|_| !item.copy)
+        .copied();
     let words = [
         given.as_deref().unwrap_or_default(),
         &name,
@@ -383,10 +448,14 @@ fn thing(item: &Item, owner: usize, given: Option<String>, kept: &Kept) -> Thing
         given,
         name,
         group,
+        category: category.unwrap_or_default(),
         slot: slot(&item.flag),
         quantity: item.quantity,
         volume: each * item.quantity as f64,
         value: price.map(|p| p * item.quantity as f64),
+        each: price,
+        worth: None,
+        packaged: !item.single,
         blueprint,
         picture,
         is_ship: data.is_ship(item.kind),
@@ -533,7 +602,7 @@ mod tests {
         // Assembled, and two packaged ones.
         assert_eq!(rifter.volume, 27289.);
         assert_eq!(tree.things[jita.inside[2]].volume, 5000.);
-        let worth = tree.find("", None).worth;
+        let worth = tree.find("", None, &Sieve::default()).worth;
         assert_eq!(worth[jita.inside[1]], Some(504_000.));
         assert_eq!(worth[jita.inside[0]], None);
         // A copy has no price.
@@ -559,7 +628,7 @@ mod tests {
     fn finds_by_name_group_and_place_with_what_it_is_in() {
         let tree = Tree::of(&kept());
         let found = |term: &str| {
-            let found = tree.find(term, None);
+            let found = tree.find(term, None, &Sieve::default());
             let places = found.places.iter();
             let names = places.map(|(i, _)| tree.places[*i].name.clone());
             let shown = (tree.things.iter().zip(&found.shown)).filter(|(_, s)| **s);
@@ -581,7 +650,7 @@ mod tests {
         assert_eq!(found("jita tritanium").1, [10, 12]);
         assert_eq!(found("rifter tritanium").1, [10, 12]);
         assert!(found("nothing so called").0.is_empty());
-        let all = tree.find("", None);
+        let all = tree.find("", None, &Sieve::default());
         assert!(!all.searched && all.shown.iter().all(|s| *s));
         assert_eq!((all.places.len(), all.all.items, all.left_out), (4, 6, 0));
     }
@@ -589,7 +658,7 @@ mod tests {
     #[test]
     fn counts_what_is_left_out_and_whose_it_is() {
         let tree = Tree::of(&kept());
-        let found = tree.find("tritanium", None);
+        let found = tree.find("tritanium", None, &Sieve::default());
         assert_eq!((found.all.items, found.left_out), (2, 4));
         // Only the ship is open: what's looked for is in it.
         let opened: Vec<u64> = (tree.things.iter().zip(&found.opened))
@@ -603,10 +672,10 @@ mod tests {
         assert!(found.around[around(10)] && !found.around[around(12)]);
         assert_eq!(found.worth[around(10)], Some(4000.));
         // A ship that's looked for counts, with all that's in it.
-        let ship = tree.find("lucky", None);
+        let ship = tree.find("lucky", None, &Sieve::default());
         assert_eq!((ship.all.value, ship.all.volume), (504_000., 27289.));
         assert!(!ship.around[around(10)]);
-        let ben = tree.find("", Some(1));
+        let ben = tree.find("", Some(1), &Sieve::default());
         assert_eq!((ben.all.items, ben.left_out), (3, 3));
         assert_eq!(ben.places.len(), 3);
     }
@@ -626,7 +695,7 @@ mod tests {
             holdings: vec![Arc::new(holding)],
             ..Kept::default()
         };
-        let found = Tree::of(&kept).find("", None);
+        let found = Tree::of(&kept).find("", None, &Sieve::default());
         let shown = found.shown.iter().filter(|s| **s).count();
         assert_eq!((found.all.items, shown), (1, DEEPEST + 1));
     }

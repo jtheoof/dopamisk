@@ -1,4 +1,5 @@
 use crate::alerts::rules::{AlertSettings, BuiltIn, Rule, Threat, When};
+use crate::assets::filter::AssetSettings;
 use crate::local_scan::Watch;
 use crate::mining::settings::{Filter, MiningSettings};
 use anyhow::{Context, Result};
@@ -321,6 +322,9 @@ pub struct Config {
     /// Sites to mine: where they're from.
     #[serde(default)]
     pub mining: MiningSettings,
+    /// The filters in Assets.
+    #[serde(default)]
+    pub assets: AssetSettings,
     /// The size each feature's window was left at, by its title.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub windows: BTreeMap<String, (u32, u32)>,
@@ -1060,6 +1064,7 @@ impl Config {
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
             mining: MiningSettings::default(),
+            assets: AssetSettings::default(),
             windows: BTreeMap::new(),
         }
     }
@@ -1272,6 +1277,7 @@ mod tests {
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
             mining: MiningSettings::default(),
+            assets: AssetSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 1000,
             eve_height: 1080,
@@ -1339,6 +1345,7 @@ mod tests {
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
             mining: MiningSettings::default(),
+            assets: AssetSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 1000,
             eve_height: 1080,
@@ -1405,6 +1412,7 @@ mod tests {
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
             mining: MiningSettings::default(),
+            assets: AssetSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 4147,
             eve_height: 2160,
