@@ -28,7 +28,7 @@ use crate::map::intel::NEW;
 use crate::notifications::{reason, Notification, Origin};
 use crate::standings::Standings;
 
-pub use entry::{Entry, Kind, Message, What};
+pub use entry::{Entry, Kind, Message, Threat, What};
 
 /// The most entries of a kind listed, and kept for each choice of what is.
 const MOST: usize = 50;
@@ -169,10 +169,11 @@ impl History {
         list
     }
 
-    /// How many systems there's something about that isn't listed.
+    /// How many systems there's intel about that isn't listed.
     pub fn left_out(&self) -> usize {
         let systems = |entries: &[Rc<Entry>]| -> HashSet<usize> {
-            let there = entries.iter().filter(|e| !e.is_clear());
+            let intel = |e: &&Rc<Entry>| matches!(e.what, What::Intel(_)) && !e.is_clear();
+            let there = entries.iter().filter(intel);
             there.filter_map(|e| e.system).collect()
         };
         (systems(&self.kept).difference(&systems(&self.listed))).count()
@@ -270,12 +271,15 @@ impl History {
 
     /// The player saw a notification, or put it away.
     pub fn see_note(&mut self, note: &Notification) -> bool {
-        let system = || {
-            let systems = &eve_data::universe().systems;
-            systems.iter().position(|s| Some(s.id) == note.system)
-        };
+        // What it's for may have grown since.
+        let is_it = |t: &Threat| t.note.time == note.time && t.is_where(note);
         let place = match note.origin {
-            Origin::Intel | Origin::Kill => system().and_then(|s| self.told_at(s, note.time)),
+            Origin::Intel | Origin::Kill => {
+                system_of(note).and_then(|s| self.told_at(s, note.time))
+            }
+            Origin::Local | Origin::Grid => {
+                (self.kept.iter()).position(|e| matches!(&e.what, What::Threat(t) if is_it(t)))
+            }
             _ => self.place_of(note),
         };
         let id = place.map(|i| self.kept[i].id);
@@ -328,26 +332,55 @@ impl History {
         self.tidy();
     }
 
-    /// Somebody was seen in my own client, in `system` if it's known.
+    /// An alert went off for who was seen in my own client. `grows`: others
+    /// were there already, so it's still the same. `held_back`: the alert was
+    /// resting.
     #[allow(dead_code)]
-    pub fn threat(&mut self, time: i64, system: Option<usize>, threat: entry::Threat) {
+    pub fn threat(&mut self, mut threat: Threat, grows: bool, held_back: bool) {
+        let (time, because) = (threat.note.time, threat.note.because.clone());
         let goes_on = |e: &Rc<Entry>| {
-            let same = matches!(&e.what, What::Threat(t)
-                if (t.seen_in, &t.character) == (threat.seen_in, &threat.character));
-            same && e.system == system && time - e.time < QUIET
+            let same = matches!(&e.what, What::Threat(t) if t.is_where(&threat.note));
+            same && grows && time - e.time < QUIET
         };
         match self.kept.iter().position(goes_on) {
             Some(i) => {
                 let entry = Rc::make_mut(&mut self.kept[i]);
                 entry.time = entry.time.max(time);
-                entry.what = What::Threat(threat);
-                self.unseen.insert(entry.id);
+                entry.ask(time, &because);
+                if let What::Threat(before) = &mut entry.what {
+                    threat.keep(&before.note);
+                    threat.alerts.splice(0..0, before.alerts.drain(..));
+                    **before = threat;
+                }
+                if !held_back {
+                    self.unseen.insert(entry.id);
+                }
             }
             None => {
-                self.begin(system, time, What::Threat(threat), true);
+                let system = system_of(&threat.note);
+                self.begin(system, time, What::Threat(Box::new(threat)), true);
+                Rc::make_mut(&mut self.kept[0]).ask(time, &because);
             }
         }
         self.tidy();
+    }
+
+    /// `note` knows more of who the alert with this number was for. That's
+    /// nothing new to be told of.
+    #[allow(dead_code)]
+    pub fn identify(&mut self, alert: u64, note: Notification) {
+        let is_it = |e: &Rc<Entry>| matches!(&e.what, What::Threat(t) if t.alerts.contains(&alert));
+        let Some(i) = self.kept.iter().position(is_it) else {
+            return;
+        };
+        if let What::Threat(threat) = &mut Rc::make_mut(&mut self.kept[i]).what {
+            if threat.alerts.last() == Some(&alert) {
+                (threat.note, threat.identified) = (note, true);
+            } else if !threat.identified {
+                // Late, and the last one may not ask who they are.
+                threat.keep(&note);
+            }
+        }
     }
 
     /// A report of `system`, as [`crate::intel::state::State`] takes it.
@@ -508,6 +541,13 @@ impl History {
 pub struct News {
     pub asked: usize,
     pub others: usize,
+}
+
+/// Where a notification is about, by its index in the universe.
+fn system_of(note: &Notification) -> Option<usize> {
+    let systems = &eve_data::universe().systems;
+    let id = note.system?;
+    systems.iter().position(|s| s.id == id)
 }
 
 /// An entry for what goes on in `system`.
@@ -1080,28 +1120,131 @@ mod tests {
         assert_eq!(history.entries().len(), 4);
     }
 
+    /// So many in Local of `HERE`, or on Mia's overview.
+    fn threat(alert: u64, time: i64, origin: Origin, count: u32, by: &str) -> Threat {
+        let local = origin == Origin::Local;
+        Threat {
+            alerts: vec![alert],
+            identified: false,
+            counted: format!("{count} {}", if local { "hostiles" } else { "entries" }),
+            note: Notification {
+                system: Some(universe().systems[HERE].id),
+                found: local.then_some(Found::Others(count)).into_iter().collect(),
+                because: vec!["When a hostile shows up".into()],
+                own: Some(Own {
+                    character: by.into(),
+                    danger: true,
+                }),
+                ..Notification::new(time, origin, "")
+            },
+        }
+    }
+
     #[test]
     fn who_is_seen_near_me_counts() {
-        use entry::{SeenIn, Threat};
+        use Origin::{Grid, Local};
         let mut history = all_intel();
         history.choose(FeedIntel::Alerts, 0);
-        let threat = |count| Threat {
-            seen_in: SeenIn::Local,
-            character: "Mia".into(),
-            count,
-            who: Vec::new(),
+        history.tell(|h| h.threat(threat(1, 100, Local, 1, "Mia"), false, false));
+        assert_eq!(history.news().asked, 1);
+        assert_eq!(history.entries()[0].alerts, ["When a hostile shows up"]);
+        // More come, whoever sees them.
+        history.see();
+        history.tell(|h| h.threat(threat(2, 120, Local, 3, "Ana"), true, false));
+        assert_eq!((history.entries().len(), history.news().asked), (1, 1));
+        assert!(all(&history)[0].1.starts_with("3 hostiles; In Local"));
+        // Each has an overview of their own, and what's said of the system
+        // is apart.
+        history.tell(|h| h.threat(threat(3, 121, Grid, 2, "Mia"), true, false));
+        history.tell(|h| h.threat(threat(4, 122, Grid, 2, "Ana"), true, false));
+        history.report(123, HERE, &sense(&[pilot(1)]), 123);
+        history.asked_for(HERE, 123, vec!["When somebody's there".into()]);
+        assert_eq!(history.entries().len(), 4);
+        // They had left before the next one came.
+        history.tell(|h| h.threat(threat(5, 200, Local, 1, "Mia"), false, false));
+        assert_eq!(history.entries().len(), 5);
+        // The channels have nothing of it.
+        history.restart();
+        assert_eq!(history.entries().len(), 4);
+        history.tell(|h| h.threat(threat(6, 200 + QUIET, Local, 2, "Mia"), true, false));
+        assert_eq!(history.entries().len(), 5);
+    }
+
+    #[test]
+    fn a_resting_alert_adds_to_what_it_told_of() {
+        let mut history = all_intel();
+        let more = |alert, count| threat(alert, 100 + alert as i64, Origin::Local, count, "Mia");
+        history.tell(|h| h.threat(more(1, 1), false, false));
+        history.see();
+        history.tell(|h| h.threat(more(2, 2), true, true));
+        assert_eq!(history.news().asked, 0);
+        assert!(all(&history)[0].1.starts_with("2 hostiles"));
+        // Somebody else, whom nothing told of: that's news here.
+        history.tell(|h| h.threat(more(3, 1), false, true));
+        assert_eq!(history.news().asked, 1);
+    }
+
+    #[test]
+    fn who_they_are_comes_into_the_same_entry() {
+        let mut history = all_intel();
+        let local = |alert, count| threat(alert, 100 + alert as i64, Origin::Local, count, "Mia");
+        let known = |alert, count, pilots: &[u64]| {
+            let mut note = local(alert, count).note;
+            note.found = pilots.iter().copied().map(pilot).collect();
+            let others = count - pilots.len() as u32;
+            note.found
+                .extend((others > 0).then_some(Found::Others(others)));
+            note
         };
-        history.tell(|h| h.threat(100, Some(HERE), threat(1)));
-        history.tell(|h| h.threat(120, Some(HERE), threat(3)));
+        let said = |history: &Told| all(history)[0].1.clone();
+        history.tell(|h| h.threat(local(1, 2), false, false));
+        // Its card was dismissed before it's known who they are.
+        assert!(history.0.see_note(&local(1, 2).note));
+        history.tell(|h| h.identify(1, known(1, 2, &[1])));
+        assert_eq!((history.entries().len(), history.unseen()), (1, 0));
+        let by = "Seen by Mia's client";
         assert_eq!(
-            history.news(),
-            News {
-                asked: 1,
-                others: 0
-            }
+            said(&history),
+            format!("2 hostiles; In Local; Pilot 1 +1; {by}")
         );
-        assert_eq!(history.entries().len(), 1);
-        assert!(all(&history)[0].1.starts_with("3 hostiles in Local"));
+        // Somebody comes: who was known still is.
+        history.tell(|h| h.threat(local(2, 3), true, false));
+        assert_eq!(
+            said(&history),
+            format!("3 hostiles; In Local; Pilot 1 +2; {by}")
+        );
+        // Without a system no rows have them, only this.
+        assert_eq!(history.entries()[0].details().text, "Pilot 1, 2 more");
+        // Of another one.
+        history.tell(|h| h.identify(9, known(9, 2, &[1, 2])));
+        assert_eq!(
+            said(&history),
+            format!("3 hostiles; In Local; Pilot 1 +2; {by}")
+        );
+        // The card of the first doesn't say that there are more.
+        assert!(!history.0.see_note(&known(1, 2, &[1])));
+        assert!(history.0.see_note(&known(2, 3, &[1, 2, 3])));
+        // Late, of the first: it helps until the last one is known.
+        history.tell(|h| h.identify(1, known(1, 2, &[1, 2])));
+        assert!(said(&history).starts_with("3 hostiles; In Local; Pilot 1, Pilot 2 +1;"));
+        history.tell(|h| h.identify(2, known(2, 3, &[3])));
+        history.tell(|h| h.identify(1, known(1, 2, &[1, 2])));
+        assert!(said(&history).starts_with("3 hostiles; In Local; Pilot 3 +2;"));
+    }
+
+    #[test]
+    fn who_flies_what_stays_when_more_come() {
+        let mut history = all_intel();
+        let grid = |alert, count| threat(alert, 100 + alert as i64, Origin::Grid, count, "Mia");
+        history.tell(|h| h.threat(grid(1, 1), false, false));
+        let mut known = grid(1, 1).note;
+        known.found = vec![pilot(1)];
+        known.text = "Loki: Pilot 1".into();
+        history.tell(|h| h.identify(1, known));
+        history.tell(|h| h.threat(grid(2, 2), true, false));
+        let entry = history.entries()[0].clone();
+        assert_eq!(entry.details().text, "Loki: Pilot 1");
+        assert_eq!(entry.pilots().collect::<Vec<_>>(), [1]);
     }
 
     #[test]

@@ -44,7 +44,7 @@ pub enum What {
     Intel(Intel),
     /// What an alert was for, if that isn't intel.
     Note(Box<Notification>),
-    Threat(Threat),
+    Threat(Box<Threat>),
     Dopamisk {
         title: String,
         text: String,
@@ -70,32 +70,20 @@ pub struct Message {
     pub text: String,
 }
 
-/// Who was seen in my own client. Nothing tells of these yet: it's room
-/// for what the Threats watchers see.
+/// Who was seen in my own client, in Local or on the overview, when an
+/// alert went off for them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Threat {
-    pub seen_in: SeenIn,
-    /// My character, whose client it is.
-    pub character: String,
-    /// How many, also those whose name can't be read.
-    pub count: u32,
-    pub who: Vec<Seen>,
-}
-
-#[allow(dead_code)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SeenIn {
-    Local,
-    Grid,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Seen {
-    pub name: String,
-    /// By its type, if it was seen too.
-    pub ship: Option<u32>,
-    /// The name was read without doubt.
-    pub sure: bool,
+    /// The alerts that went off for them, by their numbers, the last one
+    /// last.
+    pub alerts: Vec<u64>,
+    /// Who they are was found out for the last one.
+    pub identified: bool,
+    /// How many it told of, in words: "2 entries on Combat".
+    pub counted: String,
+    /// What its notification says by now, with who they are as far as it's
+    /// known. Its `own` is whose client it was.
+    pub note: Notification,
 }
 
 /// What an entry says.
@@ -157,32 +145,40 @@ impl Entry {
     }
 
     /// It puts one of my characters in danger.
-    pub fn is_danger(&self) -> bool {
+    pub fn is_danger(&self, who: &Standings) -> bool {
         match &self.what {
             What::Note(note) => note.own.as_ref().is_some_and(|own| own.danger),
-            What::Threat(_) => true,
+            What::Threat(_) => !self.only_friends(who),
             _ => false,
         }
     }
 
-    fn found(&self) -> &[Dated] {
+    /// Who and what it's about, also what's gone since.
+    fn found(&self) -> Vec<&Found> {
         match &self.what {
-            What::Intel(i) => &i.found,
-            _ => &[],
+            What::Intel(i) => i.found.iter().map(|d| &d.found).collect(),
+            What::Threat(threat) => threat.note.found.iter().collect(),
+            _ => Vec::new(),
         }
     }
 
     pub fn pilots(&self) -> impl Iterator<Item = u64> + '_ {
-        self.found().iter().filter_map(|d| match d.found {
-            Found::Pilot { id, .. } => Some(id),
+        self.found().into_iter().filter_map(|found| match found {
+            Found::Pilot { id, .. } => Some(*id),
             _ => None,
         })
     }
 
     /// Only friends are there, and nothing happened to them: no news.
     pub fn only_friends(&self, who: &Standings) -> bool {
-        let there = self.found().iter().filter(|d| d.cleared.is_none());
-        who.only_friends(there.map(|d| &d.found))
+        match &self.what {
+            What::Intel(i) => {
+                let there = i.found.iter().filter(|d| d.cleared.is_none());
+                who.only_friends(there.map(|d| &d.found))
+            }
+            What::Threat(threat) => who.only_friends(threat.note.found.iter()),
+            _ => false,
+        }
     }
 
     /// Where it is: the system, or what stands for one.
@@ -193,7 +189,7 @@ impl Entry {
                 let own = note.own.as_ref().map(|own| own.character.clone());
                 own.or_else(|| note.channel.clone()).unwrap_or_default()
             }
-            (What::Threat(threat), None) => threat.character.clone(),
+            (What::Threat(threat), None) => threat.character().to_string(),
             (What::Dopamisk { .. }, None) => "Dopamisk".into(),
             (What::Intel(_), None) => String::new(),
         }
@@ -224,7 +220,7 @@ impl Entry {
                 said
             }
             What::Note(note) => noted(note, self.system.is_some()),
-            What::Threat(threat) => threat.said(types),
+            What::Threat(threat) => threat.said(data, types, who),
             What::Dopamisk { title, text } => Said::new(title, vec![text.clone()]),
         }
     }
@@ -264,44 +260,110 @@ impl Entry {
                 }
             }
             What::Note(note) => (**note).clone(),
-            What::Threat(threat) => Notification::new(self.time, Origin::Game, threat.seen_by()),
+            What::Threat(threat) => threat.note.clone(),
             What::Dopamisk { text, .. } => Notification::new(self.time, Origin::Game, text.clone()),
         };
         let systems = &eve_data::universe().systems;
         note.system = self.system.map(|s| systems[s].id);
-        note.place = None;
+        note.place = match &self.what {
+            What::Threat(threat) => Some(threat.seen()),
+            _ => None,
+        };
         note.because.clone_from(&self.alerts);
         note.tidied()
     }
 }
 
 impl Threat {
-    fn said(&self, types: &Types) -> Said {
-        let n = self.count.max(self.who.len() as u32);
-        let first = match self.seen_in {
-            SeenIn::Local => format!("{} in Local", hostiles(n)),
-            SeenIn::Grid => format!("{} on grid", hostiles(n)),
+    /// My character, whose client it was.
+    fn character(&self) -> &str {
+        let own = self.note.own.as_ref();
+        own.map_or("", |own| own.character.as_str())
+    }
+
+    /// Where, and by whom.
+    fn seen(&self) -> String {
+        match self.note.origin {
+            Origin::Local => format!("In Local, by {}", self.character()),
+            _ => format!("On grid with {}", self.character()),
+        }
+    }
+
+    fn said(&self, data: &Universe, types: &Types, who: &Standings) -> Said {
+        let dated = |found: &Found| Dated {
+            time: self.note.time,
+            found: found.clone(),
+            cleared: None,
         };
-        let who = self.who.iter().map(|seen| {
-            let ship = seen.ship.and_then(|id| types.get(id));
-            let name = match seen.sure {
-                true => seen.name.clone(),
-                false => format!("{}?", seen.name),
-            };
-            ship.map_or(name.clone(), |ship| format!("{name} ({})", ship.name))
+        let found: Vec<Dated> = self.note.found.iter().map(dated).collect();
+        let (crowd, mut rest) = intel::Intel::summary(&found, data, types, who);
+        rest.push(format!("Seen by {}'s client", self.character()));
+        // Where they were seen is on the second line: the first has no room for
+        // it where the Feed is narrow.
+        let (counted, tab) = match self.counted.split_once(" on ") {
+            Some((counted, tab)) => (counted, Some(tab)),
+            None => (self.counted.as_str(), None),
+        };
+        let place = match self.note.origin {
+            Origin::Local => Some("In Local".to_string()),
+            _ => tab.map(|tab| format!("On {tab}")),
+        };
+        rest.splice(0..0, place);
+        // On the overview anything is counted, rats too: that stays as it was
+        // told.
+        let is_local = self.note.origin == Origin::Local;
+        let friends = is_local && crowd.is_friends();
+        let said = crowd.said().filter(|_| is_local);
+        Said {
+            friendly: crowd.friendly().filter(|_| !friends),
+            mood: match is_local {
+                true if friends => Mood::Friends,
+                true => Mood::Hostiles,
+                false => Mood::Plain,
+            },
+            ..Said::new(said.unwrap_or_else(|| counted.into()), rest)
+        }
+    }
+
+    /// Both are of the same Local, or of the same character's overview.
+    pub(super) fn is_where(&self, note: &Notification) -> bool {
+        let one_local = note.origin == Origin::Local && note.system.is_some();
+        (self.note.origin, self.note.system) == (note.origin, note.system)
+            && (one_local || self.note.own == note.own)
+    }
+
+    /// Those `known` of an alert before are still there, as far as they're
+    /// not more than were counted since, until it's read anew.
+    pub(super) fn keep(&mut self, known: &Notification) {
+        let note = &mut self.note;
+        if note.origin != Origin::Local {
+            if !known.found.is_empty() {
+                note.found.clone_from(&known.found);
+                note.text.clone_from(&known.text);
+            }
+            return;
+        }
+        let count = |f: &Found| match f {
+            Found::Others(n) => *n,
+            _ => u32::from(f.is_pilot()),
+        };
+        let all: u32 = note.found.iter().map(count).sum();
+        let named = known.found.iter().filter(|f| f.is_pilot());
+        let mut found: Vec<Found> = named.take(all as usize).cloned().collect();
+        if found.is_empty() {
+            return;
+        }
+        let names = found.iter().filter_map(|f| match f {
+            Found::Pilot { name, .. } => Some(name.clone()),
+            _ => None,
         });
-        Said::new(first, who.chain([self.seen_by()]).collect())
-    }
-
-    fn seen_by(&self) -> String {
-        format!("Seen by {}'s client", self.character)
-    }
-}
-
-fn hostiles(count: u32) -> String {
-    match count {
-        1 => "1 hostile".to_string(),
-        n => format!("{n} hostiles"),
+        let others = all - found.len() as u32;
+        let more = (others > 0).then(|| format!("{others} more"));
+        note.text = names.chain(more).collect::<Vec<_>>().join(", ");
+        if others > 0 {
+            found.push(Found::Others(others));
+        }
+        note.found = found;
     }
 }
 
@@ -436,7 +498,7 @@ mod tests {
             lines(&there),
             ["Jita Warp scrambled", "Mira Testpilot, by Jorin Vask"]
         );
-        assert!(there.is_danger() && there.kind() == Kind::Own);
+        assert!(there.is_danger(&Standings::default()) && there.kind() == Kind::Own);
         // Nobody knows where they are.
         let lost = entry(hit, None);
         assert_eq!(
@@ -475,31 +537,92 @@ mod tests {
 
     #[test]
     fn says_who_was_seen() {
-        let seen = |name: &str, ship: Option<&str>, sure| Seen {
-            name: name.into(),
-            ship: ship.map(|s| types().ship(s).unwrap().id),
-            sure,
+        use crate::standings::tests::{ana_and, FOE, FRIEND};
+        let jita = universe().find("Jita");
+        let pilot = |id, ship| Found::Pilot {
+            id,
+            name: format!("Pilot {id}"),
+            ship,
         };
-        let threat = |seen_in, count, who| {
-            let character = "Mira Testpilot".into();
-            let what = What::Threat(Threat {
-                seen_in,
-                character,
-                count,
-                who,
-            });
-            lines(&entry(what, universe().find("Jita")))
+        let threat = |origin, counted: &str, found: Vec<Found>| {
+            let note = Notification {
+                found,
+                own: Some(Own {
+                    character: "Mira Testpilot".into(),
+                    danger: true,
+                }),
+                ..Notification::new(100, origin, "")
+            };
+            let counted = counted.into();
+            What::Threat(Box::new(Threat {
+                alerts: vec![1],
+                identified: false,
+                counted,
+                note,
+            }))
         };
-        let local = threat(SeenIn::Local, 3, vec![]);
         let by = "Seen by Mira Testpilot's client";
-        assert_eq!(local, ["Jita 3 hostiles in Local", by]);
-        let who = vec![
-            seen("Jorin Vask", Some("Sabre"), true),
-            seen("Tess Arkin", None, false),
+        let three = threat(Origin::Local, "3 hostiles", vec![Found::Others(3)]);
+        assert_eq!(
+            lines(&entry(three.clone(), jita)),
+            ["Jita 3 hostiles".into(), format!("In Local, {by}")]
+        );
+        // Nobody knows where they are.
+        assert_eq!(
+            lines(&entry(three.clone(), None))[0],
+            "Mira Testpilot 3 hostiles"
+        );
+        let place = entry(three, None).details().place;
+        assert_eq!(place.as_deref(), Some("In Local, by Mira Testpilot"));
+        // On the overview they may be rats, which only its words say.
+        let two = threat(Origin::Grid, "2 entries on Combat", vec![]);
+        assert_eq!(
+            lines(&entry(two, jita)),
+            ["Jita 2 entries".into(), format!("On Combat, {by}")]
+        );
+        let sabre = types().ship("Sabre").unwrap().id;
+        let found = vec![
+            pilot(FOE, Some(sabre)),
+            Found::Others(1),
+            Found::Ship {
+                ship: sabre,
+                count: 1,
+            },
         ];
-        let grid = threat(SeenIn::Grid, 0, who);
-        assert_eq!(grid[0], "Jita 2 hostiles on grid");
-        assert_eq!(grid[1], format!("Jorin Vask (Sabre), Tess Arkin?, {by}"));
+        let known = entry(threat(Origin::Grid, "2 entries on Combat", found), jita);
+        assert_eq!(lines(&known)[0], "Jita 2 entries");
+        assert_eq!(
+            lines(&known)[1],
+            format!("On Combat, Sabre, Pilot 20 +1, {by}")
+        );
+        assert_eq!(known.pilots().collect::<Vec<_>>(), [FOE]);
+        let place = known.details().place;
+        assert_eq!(place.as_deref(), Some("On grid with Mira Testpilot"));
+        let friend = vec![pilot(FRIEND, None)];
+        let friend = entry(threat(Origin::Grid, "2 entries on Combat", friend), jita);
+        let friend = friend.said(universe(), types(), &ana_and());
+        assert_eq!(
+            (&*friend.first, &*friend.rest[0]),
+            ("2 entries", "On Combat")
+        );
+        assert_eq!(friend.friendly.as_deref(), Some("1 friendly"));
+        // The game's flags may not know who's a friend.
+        let local = |found| {
+            let entry = entry(threat(Origin::Local, "2 hostiles", found), jita);
+            let said = entry.said(universe(), types(), &ana_and());
+            (said, entry.is_danger(&ana_and()))
+        };
+        let (both, danger) = local(vec![pilot(FRIEND, None), pilot(FOE, None)]);
+        assert_eq!(both.first, "1 hostile");
+        assert_eq!(both.friendly.as_deref(), Some("1 friendly"));
+        assert_eq!(
+            both.rest[..2],
+            ["In Local", "Pilot 20, Pilot 10 (friendly)"]
+        );
+        assert!(both.mood == Mood::Hostiles && danger);
+        let (friends, danger) = local(vec![pilot(FRIEND, None)]);
+        assert_eq!(friends.first, "Only friends");
+        assert!(friends.mood == Mood::Friends && friends.friendly.is_none() && !danger);
     }
 
     #[test]
