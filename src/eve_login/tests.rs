@@ -278,7 +278,7 @@ fn log_in(world: &World, code: &str) -> Result<Login, Problem> {
     assert_eq!(of("code_challenge_method"), "S256");
     assert_eq!(
         (of("client_id"), of("scope")),
-        (CLIENT.into(), SCOPE.into())
+        (CLIENT.into(), Use::ALL.map(Use::scope).join(" "))
     );
     let (state, challenge) = (of("state"), of("code_challenge"));
     let code = code.to_string();

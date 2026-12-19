@@ -1,5 +1,6 @@
-//! Logins with EVE, one per character, for what only they can see: where
-//! they are docked, their notifications, their contacts.
+//! Logins with EVE, one per character, for what only they can see, such as
+//! where they are docked and what they have, and for setting a destination
+//! in their game.
 //!
 //! - [`Logins`]: all of it, shared by the whole process. A feature asks ESI
 //!   with [`Logins::get`], for a [`Use`], and gets an answer or a
@@ -51,21 +52,34 @@ const EARLY: Duration = Duration::from_secs(60);
 pub enum Use {
     /// Whether the character is docked, for the alerts.
     Docked,
+    /// What the character has, and where.
+    Assets,
+    /// The names of players' structures, for where that is.
+    Structures,
+    /// Setting a destination in the game: the only one that changes
+    /// anything.
+    Waypoints,
 }
 
 impl Use {
-    pub const ALL: [Use; 1] = [Use::Docked];
+    pub const ALL: [Use; 4] = [Use::Docked, Use::Assets, Use::Structures, Use::Waypoints];
 
     fn scope(self) -> &'static str {
         match self {
             Use::Docked => "esi-location.read_location.v1",
+            Use::Assets => "esi-assets.read_assets.v1",
+            Use::Structures => "esi-universe.read_structures.v1",
+            Use::Waypoints => "esi-ui.write_waypoint.v1",
         }
     }
 
-    /// After "Used for".
+    /// After "Used for", among others.
     pub fn words(self) -> &'static str {
         match self {
-            Use::Docked => "alerts, to tell whether it's docked",
+            Use::Docked => "alerts (whether it's docked)",
+            Use::Assets => "assets",
+            Use::Structures => "names of structures",
+            Use::Waypoints => "setting destinations",
         }
     }
 }
@@ -150,11 +164,11 @@ impl Login {
     }
 
     #[cfg(test)]
-    pub fn made_up(id: u64, name: &str) -> Login {
+    pub fn made_up(id: u64, name: &str, uses: &[Use]) -> Login {
         Login {
             id,
             name: name.into(),
-            scopes: vec![Use::Docked.scope().into()],
+            scopes: uses.iter().map(|u| u.scope().into()).collect(),
             taken_back: false,
         }
     }
