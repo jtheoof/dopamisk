@@ -3,7 +3,7 @@
 //! asking is done on other threads; screens observe the entity.
 //!
 //! Nothing is asked before there's somebody to tell apart: an intel channel
-//! to read, an alert for kills, or a pilot spoken of.
+//! to read, an alert for kills, a pilot spoken of or a list of them scanned.
 
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
@@ -16,7 +16,7 @@ use super::logins::Logins;
 use super::store::Store;
 use crate::alerts::rules::{Rule, When};
 use crate::eve_api::Api;
-use crate::eve_login::{Known, Use};
+use crate::eve_login::{Known, Problem, Use};
 use crate::eve_settings::accounts::Accounts;
 use crate::intel::positions::now;
 use crate::intel::read::Kind;
@@ -96,13 +96,15 @@ pub struct Standings {
     contacts: Job<Whose>,
     /// When they were last all read, in Unix time.
     read: Option<i64>,
+    /// EVE didn't answer for all of them, the last time.
+    incomplete: bool,
     /// Pilots being asked about.
     asking: HashSet<u64>,
     /// When to ask about those EVE didn't answer for, and about all.
     retry: i64,
     again: i64,
-    /// The keyring was looked in.
-    looked: bool,
+    /// When the keyring was last looked in, in Unix time.
+    looked: Option<i64>,
     /// Somebody shows pilots whom nobody spoke of.
     needed: bool,
     _subs: Vec<Subscription>,
@@ -132,10 +134,11 @@ impl Standings {
                 main: None,
                 contacts: Job::default(),
                 read: None,
+                incomplete: false,
                 asking: HashSet::new(),
                 retry: 0,
                 again: now() + AGAIN,
-                looked: false,
+                looked: None,
                 needed: false,
                 _subs: vec![
                     cx.observe(store, |s: &mut Self, _, cx| s.ask(cx)),
@@ -156,6 +159,12 @@ impl Standings {
     #[allow(dead_code)] // Until something shows it.
     pub fn read(&self) -> Option<i64> {
         self.read
+    }
+
+    /// Whether EVE didn't answer for all my contacts, the last time.
+    #[allow(dead_code)] // Until something shows it.
+    pub fn is_incomplete(&self) -> bool {
+        self.incomplete
     }
 
     /// These pilots are shown, and weren't in a report.
@@ -191,10 +200,13 @@ impl Standings {
             })
             .collect();
         let now = now();
+        // Often that was asked to make sure of their names: then a friend
+        // sets no alert off, not even when first spoken of.
+        let flying = Api::shared().known_affiliations(&pilots);
         self.change(
             |known| {
                 known.speak_of(pilots, now);
-                let mut is_news = false;
+                let mut is_news = known.learn(flying, now);
                 // zKillboard says who they fly for.
                 for kill in &news.kills {
                     let all = kill.attackers.iter().chain(&kill.victim);
@@ -217,7 +229,21 @@ impl Standings {
         } else if now >= self.retry {
             self.ask_pilots(false, cx);
         }
+        self.look_again(now, cx);
         self.ask(cx);
+    }
+
+    /// The keyring may be unlocked, or there, only a while after Dopamisk.
+    fn look_again(&mut self, now: i64, cx: &mut Context<Self>) {
+        let every = match &self.logins.read(cx).known {
+            Known::Trouble(Problem::Locked) => RETRY,
+            Known::Trouble(_) => AGAIN,
+            _ => return,
+        };
+        if self.looked.is_some_and(|at| now - at >= every) {
+            self.looked = Some(now);
+            self.logins.update(cx, |l, cx| l.look(cx));
+        }
     }
 
     /// Ask who pilots fly for: those not known, or also those who may fly
@@ -259,8 +285,8 @@ impl Standings {
         if config.intel.channels.is_empty() && !kills && !used {
             return;
         }
-        if !self.looked {
-            self.looked = true;
+        if self.looked.is_none() {
+            self.looked = Some(now());
             self.logins.update(cx, |l, cx| l.look(cx));
         }
         self.ask_mine(cx);
@@ -268,10 +294,12 @@ impl Standings {
     }
 
     /// Those logged in, and those of them who allowed their contacts. None
-    /// if the keyring doesn't say, or not yet.
+    /// before the keyring was looked in: one that doesn't say has nobody.
     fn logged_in(&self, cx: &App) -> Option<(Vec<u64>, Vec<u64>)> {
-        let Known::Read(logins) = &self.logins.read(cx).known else {
-            return None;
+        let logins = match &self.logins.read(cx).known {
+            Known::Read(logins) => &logins[..],
+            Known::Trouble(_) => &[],
+            Known::Unread => return None,
         };
         let able = logins.iter().filter(|l| l.allows(Use::Contacts));
         Some((
@@ -281,7 +309,15 @@ impl Standings {
     }
 
     fn logins_changed(&mut self, cx: &mut Context<Self>) {
+        let before = self.known.contacts().len();
         self.drop_logged_out(cx);
+        if self.known.contacts().len() < before {
+            // Who logs in again has them read again, not only when it's time.
+            self.contacts.asked = None;
+            if self.known.contacts().is_empty() {
+                (self.read, self.incomplete) = (None, false);
+            }
+        }
         self.ask(cx);
     }
 
@@ -353,10 +389,11 @@ impl Standings {
             let (contacts, complete) = asked.await;
             let _ = this.update(cx, |s, cx| {
                 s.contacts.end(complete, CONTACTS, now());
+                s.incomplete = !complete;
                 if complete {
                     s.read = Some(now());
-                    cx.notify();
                 }
+                cx.notify();
                 s.change(|known| known.set_contacts(contacts), cx);
                 // Somebody may have logged out meanwhile.
                 s.drop_logged_out(cx);

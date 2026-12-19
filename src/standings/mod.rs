@@ -160,8 +160,15 @@ impl Standings {
     pub fn unknown_because(&self, pilot: u64) -> &'static str {
         match self.pilots.get(&pilot).is_some_and(|s| s.who.is_some()) {
             false => "Standing not known yet",
-            true if self.contacts.is_empty() => "Standing not known: no contacts to go by",
-            true => "Standing not known: not all contacts can be read",
+            true => self.no_standing(),
+        }
+    }
+
+    /// The same, of one it's known who they fly for.
+    pub fn no_standing(&self) -> &'static str {
+        match self.contacts.is_empty() {
+            true => "Standing not known: no contacts to go by",
+            false => "Standing not known: not all contacts can be read",
         }
     }
 

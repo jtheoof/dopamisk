@@ -432,6 +432,13 @@ impl Api {
         known
     }
 
+    /// The same, of those asked about lately, without asking.
+    pub fn known_affiliations(&self, pilots: &[u64]) -> Vec<Affiliation> {
+        let all = self.flying.lock().unwrap();
+        let fresh = |id: &u64| all.get(id).filter(|(_, asked)| asked.elapsed() < FLYING);
+        pilots.iter().filter_map(|id| Some(fresh(id)?.0)).collect()
+    }
+
     /// The names of pilots, corporations, alliances...
     pub fn names(&self, ids: &[u64]) -> HashMap<u64, String> {
         #[derive(Deserialize)]
@@ -926,8 +933,10 @@ mod tests {
         };
         api.flying.lock().unwrap().insert(1, (who, Instant::now()));
         assert_eq!(api.affiliations(&[1, 2, 2]), [(1, who)].into());
+        assert_eq!(api.known_affiliations(&[1, 2]), [who]);
         let old = Instant::now().checked_sub(FLYING).unwrap();
         api.flying.lock().unwrap().insert(1, (who, old));
+        assert!(api.known_affiliations(&[1]).is_empty());
         assert!(api.affiliations(&[1]).is_empty());
     }
 
