@@ -1,6 +1,6 @@
 //! Logins with EVE, one per character, for what only they can see, such as
-//! where they are docked, what they have and who their contacts are, and for
-//! setting a destination in their game.
+//! where they are docked, what they have, who their contacts are and what
+//! EVE notifies them of, and for setting a destination in their game.
 //!
 //! - [`Logins`]: all of it, shared by the whole process. A feature asks ESI
 //!   with [`Logins::get`] (or `list`, `post` and `act`), for a [`Use`], and gets an answer or a
@@ -62,11 +62,14 @@ pub enum Use {
     /// The contacts of the character, its corporation and its alliance, for
     /// who's a friend.
     Contacts,
+    /// What EVE notifies the character of, for the alerts and the Feed.
+    Notifications,
 }
 
 impl Use {
-    pub const ALL: [Use; 5] = [
+    pub const ALL: [Use; 6] = [
         Use::Docked,
+        Use::Notifications,
         Use::Assets,
         Use::Structures,
         Use::Waypoints,
@@ -84,6 +87,7 @@ impl Use {
                 "esi-corporations.read_contacts.v1",
                 "esi-alliances.read_contacts.v1",
             ],
+            Use::Notifications => &["esi-characters.read_notifications.v1"],
         }
     }
 
@@ -107,6 +111,7 @@ impl Use {
             Use::Structures => "names of structures",
             Use::Waypoints => "setting destinations",
             Use::Contacts => "telling friends from hostiles",
+            Use::Notifications => "EVE's notifications",
         }
     }
 }

@@ -8,7 +8,6 @@ use crate::eve_login::{Known, Login, Problem, Use};
 use crate::panel::kit::{column, row, Button, ButtonRow, Link, Note, Section, Spinner, Tone};
 use crate::panel::logins::{Doing, Logins, ALLOWED};
 use crate::panel::theme::{color, size, text, tokens};
-use crate::waypoint::listed;
 
 const HELP: &str = "Some things only a character can see, so EVE tells them to Dopamisk once \
      you log in as that character. You do it on EVE's own page, in your browser, and choose the \
@@ -90,6 +89,15 @@ pub fn without(logins: &[&str], characters: &[String]) -> Vec<String> {
     characters.iter().filter(has).cloned().collect()
 }
 
+/// "a, b and c", however many: it's what the player allows.
+fn all_of(words: &[&str]) -> String {
+    match words {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
 /// What a login is used for, or why it isn't.
 fn says(login: &Login) -> (String, Tone) {
     if login.taken_back {
@@ -98,7 +106,7 @@ fn says(login: &Login) -> (String, Tone) {
     }
     let words = |allowed: bool| {
         let uses = Use::ALL.iter().filter(|u| login.allows(**u) == allowed);
-        listed(&uses.map(|u| u.words()).collect::<Vec<_>>())
+        all_of(&uses.map(|u| u.words()).collect::<Vec<_>>())
     };
     match (words(true), words(false)) {
         (used, lacks) if lacks.is_empty() => (format!("Used for {used}."), Tone::Secondary),
@@ -191,8 +199,8 @@ mod tests {
         let (used, tone) = says(&Login::made_up(7, "Ana Prime", &Use::ALL));
         assert_eq!(
             used,
-            "Used for alerts (whether it's docked), assets, names of structures, setting \
-             destinations and telling friends from hostiles."
+            "Used for alerts (whether it's docked), EVE's notifications, assets, names of \
+             structures, setting destinations and telling friends from hostiles."
         );
         assert!(tone == Tone::Secondary);
         // From before there was more to allow: it goes on working.
@@ -200,8 +208,8 @@ mod tests {
         let (used, tone) = says(&login);
         assert_eq!(
             used,
-            "Used for alerts (whether it's docked). Log in again for assets, names of \
-             structures, setting destinations and telling friends from hostiles."
+            "Used for alerts (whether it's docked). Log in again for EVE's notifications, \
+             assets, names of structures, setting destinations and telling friends from hostiles."
         );
         assert!(tone == Tone::Normal);
         login.taken_back = true;
