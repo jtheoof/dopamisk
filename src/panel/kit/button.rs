@@ -43,6 +43,7 @@ pub struct Button {
     icon_only: bool,
     bare: bool,
     small: bool,
+    room_for: Option<SharedString>,
     cut: Cut,
     accessibility_label: Option<SharedString>,
     focus: Option<FocusHandle>,
@@ -64,6 +65,7 @@ impl Button {
             icon_only: false,
             bare: false,
             small: false,
+            room_for: None,
             cut: Cut::BottomRight,
             accessibility_label: None,
             focus: None,
@@ -123,6 +125,13 @@ impl Button {
     /// 40 px high, for the window's action bar.
     pub fn tall(mut self) -> Self {
         self.tall = true;
+        self
+    }
+
+    /// As wide as with this label, for one that changes: the buttons beside
+    /// it stay where they are.
+    pub fn room_for(mut self, label: impl Into<SharedString>) -> Self {
+        self.room_for = Some(label.into());
         self
     }
 
@@ -239,7 +248,8 @@ impl RenderOnce for Button {
             })
             .when_some(self.icon, |b, icon| b.child(icon.size(icon_size)))
             .when(!icon_only, |b| {
-                b.child(div().relative().child(self.label.clone()))
+                let other = self.room_for.map(|l| div().h_0().invisible().child(l));
+                b.child(div().relative().child(self.label.clone()).children(other))
             })
             .when_some(tip, |b, tip| b.tip(tip))
             .when_some(self.on_click.filter(|_| !disabled), |b, f| {

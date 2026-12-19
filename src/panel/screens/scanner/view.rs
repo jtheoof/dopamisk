@@ -14,6 +14,7 @@ use crate::panel::kit::{
     InputState, Note, Radios, Spinner, Table, TableCell, TableColumn, TableScroll, Tabs, Tip as _,
     Tone, Truncated,
 };
+use crate::panel::screens::intel_rows::options_label;
 use crate::panel::screens::Shared;
 use crate::panel::theme::{self, color, size, text, tokens};
 use crate::panel::tokens::Tokens;
@@ -154,6 +155,7 @@ impl ScannerView {
                 Button::new(id, label).icon(icon)
             }
         };
+        let options = options_label(state.options);
         let share = self.state.clone();
         let busy = matches!(state.status, Some(Status::Busy(_)));
         let nothing = state.scans.is_empty() || state.options || busy;
@@ -187,7 +189,8 @@ impl ScannerView {
                                 }),
                         )
                         .button(
-                            button("options", icons::SETTINGS, "Options")
+                            button("options", icons::SETTINGS, options)
+                                .room_for(options_label(!state.options))
                                 .selected(state.options)
                                 .on_click(self.on(Scanner::toggle_options)),
                         ),
@@ -231,7 +234,7 @@ impl ScannerView {
         if roster.order.is_empty() {
             return middle(
                 "Nobody Left",
-                ["Everyone in this scan is left out. See Options."],
+                ["Everyone in this scan is left out in the options."],
                 window,
                 cx,
             );
