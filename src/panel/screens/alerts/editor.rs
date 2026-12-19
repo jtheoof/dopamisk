@@ -1,17 +1,21 @@
-//! The form for one rule. What's chosen goes to the draft in the state at
-//! once, and the sentence above the buttons says what it means: there it
-//! moves nothing when it takes another line.
+//! The form for one rule: a new one is made in steps, and all of one that's
+//! changed is on a page, from the same parts. What's chosen goes to the
+//! draft in the state at once, and the sentence above the buttons says what
+//! it means: there it moves nothing when it takes another line.
 
 use std::path::PathBuf;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Div, Entity, IntoElement, PathPromptOptions, Render,
+    div, prelude::*, AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _,
+    IntoElement, KeystrokeEvent, MouseButton, PathPromptOptions, Point, Render, ScrollHandle,
     SharedString, Subscription, Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::Icon;
+use gpui_kit_assets::IconName;
 
-use super::draft::{split, typed, Draft, Kind};
-use super::{is_narrow, Alerts, Page};
+use super::draft::{split, typed, Draft, Kind, Step};
+use super::{is_narrow, room, Alerts, Page};
 use crate::alerts::installed::{self, Theme};
 use crate::alerts::rules::{duration, BuiltIn, Happening, Near, Reported, Sound};
 use crate::alerts::sound;
@@ -19,8 +23,8 @@ use crate::eve_data;
 use crate::eve_login::{Known, Use};
 use crate::panel::app::show_screen;
 use crate::panel::kit::{
-    column, row, set_text, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, FormRow, Group,
-    InputEvent, InputState, Link, Note, Section, Tabs, TextInput, Tone,
+    column, icons, row, set_text, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, FormRow,
+    Group, InputEvent, InputState, Link, Note, Section, Tabs, TextInput, Tone, WideChoice,
 };
 use crate::panel::screens::{logins::without, Shared};
 use crate::panel::theme::{color, size, text, tokens};
@@ -32,6 +36,9 @@ const JUMPS: [u32; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 30, 50];
 const PAUSES: [u32; 9] = [0, 10, 30, 60, 120, 300, 600, 1800, 3600];
 /// How long without combat until it's over, in seconds.
 const OVER: [u32; 6] = [10, 20, 30, 60, 120, 300];
+
+/// Over the kinds there are.
+pub const PICK: &str = "Pick what should set off the new alert.";
 
 /// `Near`, with any system for the one being typed.
 #[derive(Debug, Clone, PartialEq)]
@@ -78,6 +85,25 @@ pub struct Editor {
     own_file: bool,
     /// The desktop can't show a file dialog.
     no_picker: bool,
+    /// All of the form.
+    root: FocusHandle,
+    /// Where what's between the steps and the buttons starts.
+    top: FocusHandle,
+    /// Where a step's rows start, past what's in its header.
+    rows: FocusHandle,
+    /// The kinds to pick from, in their order.
+    kinds: [FocusHandle; Kind::ALL.len()],
+    /// The step that's shown.
+    step: Step,
+    /// What's between the steps and the buttons, scrolled.
+    scroll: ScrollHandle,
+    /// It was just gone to: the keyboard has yet to follow.
+    entered: bool,
+    /// The mouse hasn't been pressed on it yet, but for the second press of
+    /// a double-click on what led to it.
+    fresh: bool,
+    /// Ctrl+Enter is held down, and did what it does.
+    held: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -99,6 +125,16 @@ impl Editor {
         ];
         // For who can be told to be docked.
         shared.logins.update(cx, |l, cx| l.look(cx));
+        // Before the fields and the dropdowns, which have it for themselves.
+        let (form, here) = (cx.weak_entity(), window.window_handle());
+        subs.push(cx.intercept_keystrokes(move |ev, window, cx| {
+            if window.window_handle() == here {
+                let taken = form.update(cx, |form, cx| form.key(ev, window, cx));
+                if matches!(taken, Ok(true)) {
+                    cx.stop_propagation();
+                }
+            }
+        }));
         // A dropdown that sets a value of the draft.
         macro_rules! choices {
             ($set:expr) => {{
@@ -109,12 +145,18 @@ impl Editor {
                 choices
             }};
         }
-        let (near, sub) = Choices::new(window, cx, |this: &mut Self, place, _, cx| {
+        let (near, sub) = Choices::new(window, cx, |this: &mut Self, place, window, cx| {
             let near = match place {
                 Place::AnyCharacter => Near::AnyCharacter,
                 Place::Character(name) => Near::Character(name),
                 // Its field keeps what was typed while it isn't shown.
-                Place::System => Near::System(this.system.read(cx).value().trim().to_string()),
+                Place::System => {
+                    let field = this.system.read(cx);
+                    let (typed, focus) = (field.value(), field.focus_handle(cx));
+                    // After the dropdown, which takes it back as it closes.
+                    window.defer(cx, move |window, cx| focus.focus(window, cx));
+                    Near::System(typed.trim().to_string())
+                }
             };
             this.change(cx, |d| d.intel.near = near);
         });
@@ -139,9 +181,7 @@ impl Editor {
                 Played::File => {
                     let typed = this.file.read(cx).value();
                     this.own_file = true;
-                    this.change(cx, |d| {
-                        d.does_mut().sound = Some(Sound::File(typed.trim().into()))
-                    });
+                    this.change(cx, |d| d.set_sound(Some(Sound::File(typed.trim().into()))));
                     sound::hush();
                     return;
                 }
@@ -209,6 +249,15 @@ impl Editor {
             installed: Vec::new(),
             own_file: false,
             no_picker: false,
+            root: cx.focus_handle(),
+            top: cx.focus_handle(),
+            rows: cx.focus_handle(),
+            kinds: Kind::ALL.map(|_| cx.focus_handle()),
+            step: Step::Kind,
+            scroll: ScrollHandle::new(),
+            entered: true,
+            fresh: true,
+            held: false,
             _subs: subs,
         };
         editor.fill(window, cx);
@@ -228,7 +277,7 @@ impl Editor {
 
     /// Set the sound, and play it to hear what was picked.
     fn choose(&self, sound: Option<Sound>, cx: &mut Context<Self>) {
-        self.change(cx, |d| d.does_mut().sound.clone_from(&sound));
+        self.change(cx, |d| d.set_sound(sound.clone()));
         self.state.update(cx, |s, cx| {
             match &sound {
                 Some(sound) => s.try_sound(sound, cx),
@@ -240,7 +289,7 @@ impl Editor {
 
     fn draft<'a>(&self, cx: &'a App) -> Option<&'a Draft> {
         match &self.state.read(cx).page {
-            Page::Edit(draft) if draft.id == self.id => Some(draft),
+            Page::Form(draft) if draft.id == self.id => Some(draft),
             _ => None,
         }
     }
@@ -286,6 +335,13 @@ impl Editor {
         let Some(d) = self.draft(cx).cloned() else {
             return;
         };
+        let before = std::mem::replace(&mut self.step, d.step());
+        if before != d.step() {
+            self.entered = true;
+            // Going back twice in a row is meant.
+            self.fresh = d.step() > before;
+            self.scroll.set_offset(Point::default());
+        }
         // Places: you, a system, then each character.
         let intel = self.shared.intel.read(cx);
         let (positions, channels) = (intel.positions.clone(), intel.channels.clone());
@@ -375,15 +431,78 @@ impl Editor {
                     if !this.own_file {
                         this.own_file = true;
                         let typed = this.file.read(cx).value();
-                        this.change(cx, |d| {
-                            d.does_mut().sound = Some(Sound::File(typed.trim().into()))
-                        });
+                        this.change(cx, |d| d.set_sound(Some(Sound::File(typed.trim().into()))));
                     }
                     this.sync(window, cx);
                 }
             });
         })
         .detach();
+    }
+
+    /// Ctrl+Enter is the main button, from anywhere in the form. Whether
+    /// `ev` was that.
+    fn key(&mut self, ev: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let m = ev.keystroke.modifiers;
+        let only_ctrl = m.control && m.number_of_modifiers() == 1;
+        if ev.keystroke.key != "enter" || !only_ctrl {
+            self.held = false;
+            return false;
+        }
+        // In an open dropdown it picks, as Enter.
+        let picks = ev.context_stack.iter().any(|c| c.contains("List"));
+        if picks || !self.root.contains_focused(window, cx) {
+            return false;
+        }
+        if !std::mem::replace(&mut self.held, true) {
+            self.state.update(cx, |s, cx| s.go_on(cx));
+            if self.draft(cx).is_some_and(|d| d.step() != self.step) {
+                // What had it goes with the step: for the key's release to
+                // be heard here.
+                self.root.focus(window, cx);
+            }
+        }
+        true
+    }
+
+    /// Put the keyboard on the first thing of the step just gone to, once
+    /// it's drawn.
+    fn enter(&mut self, d: &Draft, window: &Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.entered) {
+            return;
+        }
+        let picked = Kind::ALL.iter().position(|k| Some(*k) == d.kind());
+        let kind = self.kinds[picked.unwrap_or(0)].clone();
+        if let (Step::Kind, true, Some(picked)) = (d.step(), d.is_new(), picked) {
+            // After the line over them. In a small window it can be out of
+            // sight.
+            self.scroll.scroll_to_item(picked + 1);
+        }
+        let (top, rows) = (self.top.clone(), self.rows.clone());
+        let step = d.is_new().then(|| d.step());
+        window.defer(cx, move |window, cx| match step {
+            Some(Step::Kind) => kind.focus(window, cx),
+            Some(_) => {
+                rows.focus(window, cx);
+                window.focus_next(cx);
+            }
+            None => top.focus(window, cx),
+        });
+    }
+
+    /// The first row of a step.
+    fn rows_start(&self, d: &Draft) -> Option<Div> {
+        d.is_new().then(|| div().track_focus(&self.rows))
+    }
+
+    /// The fields of its kind.
+    fn details(&self, d: &Draft, narrow: bool, cx: &Context<Self>) -> Vec<AnyElement> {
+        match d.kind() {
+            Some(Kind::Intel) => self.intel(d, narrow, cx),
+            Some(Kind::Game) => self.game(d, narrow),
+            Some(Kind::Chat) => self.chat(d, narrow),
+            None => Vec::new(),
+        }
     }
 
     /// A checkbox that puts `item` in a list of the draft, or out of it.
@@ -496,6 +615,10 @@ impl Editor {
                 ))
             });
         // First where, which a small window would have out of sight.
+        let place = column(size::S24)
+            .children(needs_channels(&self.shared, cx))
+            .child(place);
+        let place = div().children(self.rows_start(d)).child(place);
         vec![place.into_any_element(), what.into_any_element()]
     }
 
@@ -551,6 +674,7 @@ impl Editor {
                 "Dopamisk reads them from EVE's game logs, so \"Log Game Info to File\" has to \
                  be on in the game's settings, and the game in English.",
             )
+            .children(self.rows_start(d))
             .child(several(boxes))
             .when(of.contains(&Happening::CombatOver), |s| {
                 s.child(
@@ -573,9 +697,10 @@ impl Editor {
         vec![section.into_any_element()]
     }
 
-    fn chat(&self, narrow: bool) -> Vec<AnyElement> {
+    fn chat(&self, d: &Draft, narrow: bool) -> Vec<AnyElement> {
         let section = Section::new("Which Messages")
             .subtitle("All that you fill in has to fit.")
+            .children(self.rows_start(d))
             .child(line("Channel", narrow).child(filling(Dropdown::new(&self.channel))))
             .child(
                 line("Sender", narrow).child(filling(
@@ -613,6 +738,7 @@ impl Editor {
             .on_click(move |_, _, cx| state.update(cx, |s, cx| s.try_rule(&trying, cx)));
         Section::new("What to Do")
             .action(try_it)
+            .children(self.rows_start(d))
             .child(self.flag("Show a Notification", d.does().popup, |d, on| {
                 d.does_mut().popup = on
             }))
@@ -658,22 +784,70 @@ impl Editor {
     }
 }
 
-/// What the alert is, as it's written now.
-fn sentence(d: &Draft, t: &Tokens) -> Div {
+fn icon(kind: Kind) -> IconName {
+    match kind {
+        Kind::Intel => icons::INTEL,
+        Kind::Game => icons::PILOT,
+        Kind::Chat => icons::REPORTS,
+    }
+}
+
+/// The kinds of alerts, to pick what the new one is.
+pub fn kinds(
+    state: &Entity<Alerts>,
+    picked: Option<Kind>,
+    focus: Option<&[FocusHandle; Kind::ALL.len()]>,
+) -> [AnyElement; Kind::ALL.len()] {
+    let mut i = 0;
+    Kind::ALL.map(|kind| {
+        let state = state.clone();
+        let choice = WideChoice::new(("kind", i), icon(kind), kind.label(), kind.says())
+            .picked(picked == Some(kind))
+            .when_some(focus, |choice, focus| choice.focus(&focus[i]))
+            .on_pick(move |_, cx| state.update(cx, |s, cx| s.pick(kind, cx)));
+        i += 1;
+        // 8 px apart, and room for the focus ring of one that's scrolled to.
+        let apart = div().flex_none().py(size::S4).child(choice);
+        apart.into_any_element()
+    })
+}
+
+/// What alerts about intel lack, if they do.
+pub fn needs_channels(shared: &Shared, cx: &App) -> Option<AnyElement> {
+    if !shared.config(cx).intel.channels.is_empty() {
+        return None;
+    }
+    let choose = Button::new("choose", "Choose Intel Channels")
+        .on_click(|_, _, cx| show_screen("Intel", cx));
+    let note = "Alerts about intel need the chat channels where it's reported.";
+    let says = column(size::S8)
+        .items_start()
+        .child(Note::new(note, Tone::Negative))
+        .child(choose);
+    Some(says.into_any_element())
+}
+
+/// What the alert is, as it's written now. The steps of a new one say it
+/// as far as it goes. In `lines` at most: it can name any number of pilots.
+fn sentence(d: &Draft, t: &Tokens, lines: Option<usize>) -> Div {
     let rule = d.rule();
+    let does = !d.is_new() || d.step() == Step::Does;
     column(size::S2)
         .child(
             div()
                 .text_size(text::BODY)
                 .text_color(color(t.text_strong))
+                .when_some(lines, |says, lines| says.line_clamp(lines).text_ellipsis())
                 .child(rule.when.sentence()),
         )
-        .child(
-            div()
-                .text_size(text::DETAIL)
-                .text_color(color(t.text_secondary))
-                .child(rule.then()),
-        )
+        .when(does, |says| {
+            says.child(
+                div()
+                    .text_size(text::DETAIL)
+                    .text_color(color(t.text_secondary))
+                    .child(rule.then()),
+            )
+        })
 }
 
 /// A row of the form, its label above where there's no room beside.
@@ -792,77 +966,175 @@ impl Render for Editor {
         let Some(d) = self.draft(cx).cloned() else {
             return div();
         };
+        self.enter(&d, window, cx);
         let narrow = is_narrow(window);
+        let (new, step) = (d.is_new(), d.step());
         // Then the sentence goes with the rest, for some of it to be in sight.
         let short = window.viewport_size().height < size::SHORT;
-        let state = self.state.clone();
-        let kinds = Tabs::new("kind", Kind::ALL.map(Kind::label))
-            .selected(Kind::ALL.iter().position(|k| *k == d.kind).unwrap_or(0))
-            .on_select(move |i, _, cx| {
-                state.update(cx, |s, cx| s.change(|d| d.kind = Kind::ALL[i], cx))
-            });
-        let when = match d.kind {
-            Kind::Intel => self.intel(&d, narrow, cx),
-            Kind::Game => self.game(&d, narrow),
-            Kind::Chat => self.chat(narrow),
+        let says = !new || step > Step::Kind;
+        let parts = match step {
+            _ if !new => {
+                let mut parts = self.details(&d, narrow, cx);
+                parts.push(self.does(&d, narrow, cx));
+                parts
+            }
+            Step::Kind => {
+                let pick = div().pb(size::S8).child(Note::new(PICK, Tone::Secondary));
+                let kinds = kinds(&self.state, d.kind(), Some(&self.kinds));
+                std::iter::once(pick.into_any_element())
+                    .chain(kinds)
+                    .collect()
+            }
+            Step::Details => self.details(&d, narrow, cx),
+            Step::Does => vec![self.does(&d, narrow, cx)],
         };
-        let form = column(size::SECTION_GAP)
+        let parts = parts.into_iter().map(|part| div().flex_none().child(part));
+        let form = div()
+            .id("form")
+            .size_full()
+            .flex()
+            .flex_col()
+            .when(says, |form| form.gap(size::SECTION_GAP))
             .px(size::S24)
             .py(size::S16)
-            .child(kinds)
-            .children(when)
-            .child(self.does(&d, narrow, cx))
-            .when(short, |form| form.child(sentence(&d, &t)));
-        let problem = d.problem();
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .children(parts)
+            .when(short && says, |form| {
+                form.child(sentence(&d, &t, None).flex_none())
+            });
+        let rule_off = || div().flex_none().h(size::LINE).bg(color(t.divider));
+        div()
+            .track_focus(&self.root)
+            .flex()
+            .flex_col()
+            .size_full()
+            .capture_any_mouse_down(cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                if this.fresh && ev.button == MouseButton::Left && ev.click_count > 1 {
+                    cx.stop_propagation();
+                } else {
+                    this.fresh = false;
+                }
+            }))
+            .capture_key_up(cx.listener(|this, _, _, _| this.held = false))
+            .child(self.head(&d, &t))
+            .child(rule_off())
+            .child(
+                div()
+                    .track_focus(&self.top)
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(form)
+                    .vertical_scrollbar(&self.scroll),
+            )
+            .child(rule_off())
+            .when(!short && says, |form| {
+                let says = sentence(&d, &t, Some(3))
+                    .flex_none()
+                    .px(size::S24)
+                    .pt(size::S12);
+                form.child(says.bg(color(t.surface_header)))
+            })
+            .child(self.foot(&d, room(window) < size::NOTE_BESIDE, &t, cx))
+    }
+}
+
+impl Editor {
+    /// Over the form: the steps of a new one, or what kind one is that's
+    /// changed.
+    fn head(&self, d: &Draft, t: &Tokens) -> Div {
+        let head = row().flex_none().px(size::S16).py(size::S4);
+        if let Some(kind) = d.kind().filter(|_| !d.is_new()) {
+            return head
+                .gap(size::S8)
+                .px(size::S24)
+                .h(size::WINDOW_HEADER)
+                .text_size(text::HEADER)
+                .text_color(color(t.text_strong))
+                .child(Icon::new(icon(kind)).size(size::ICON_BARE))
+                .child(kind.label());
+        }
+        let state = self.state.clone();
+        let labels = Step::ALL.iter().enumerate();
+        let labels = labels.map(|(i, step)| format!("{} {}", i + 1, step.label()));
+        let shown = Step::ALL.iter().position(|s| *s == d.step());
+        let reached = Step::ALL.iter().filter(|s| d.reaches(**s)).count();
+        head.child(
+            Tabs::new("steps", labels)
+                .selected(shown.unwrap_or(0))
+                .disabled_from(reached)
+                .on_select(move |i, _, cx| {
+                    state.update(cx, |s, cx| s.change(|d| d.go_to(Step::ALL[i]), cx))
+                }),
+        )
+    }
+
+    /// Under it: what's missing, and the buttons.
+    fn foot(&self, d: &Draft, note_over: bool, t: &Tokens, cx: &Context<Self>) -> Div {
+        let (new, step) = (d.is_new(), d.step());
         let act = |act: fn(&mut Alerts, &mut Context<Alerts>)| {
             let state = self.state.clone();
             move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| state.update(cx, act)
         };
-        let buttons = ButtonRow::new()
-            .button(
-                Button::new("cancel", "Cancel")
-                    .tall()
-                    .on_click(act(|s, cx| s.show(Page::Rules, cx))),
-            )
-            .button(
-                Button::new("save", "Save")
-                    .tall()
-                    .primary()
-                    .disabled(problem.is_some())
-                    .on_click(act(|s, cx| s.save(cx))),
+        let missing = match (new, step) {
+            (true, Step::Details) => d.lacks(step),
+            _ => d.problem(),
+        };
+        let go_on = match (new, step) {
+            (false, _) => Some("Save"),
+            // Picking one goes on.
+            (true, Step::Kind) => None,
+            (true, Step::Details) => Some("Continue"),
+            (true, Step::Does) => Some("Add Alert"),
+        };
+        let mut buttons = ButtonRow::new().button(
+            Button::new("cancel", "Cancel")
+                .tall()
+                .on_click(act(|s, cx| s.show(Page::Rules, cx))),
+        );
+        if new && step > Step::Kind {
+            let back = Button::new("back", "Back").tall();
+            buttons = buttons.button(back.on_click(act(|s, cx| s.change(Draft::back, cx))));
+        }
+        if let Some(label) = go_on {
+            let go_on = Button::new("go-on", label).tall().primary();
+            buttons = buttons.button(
+                go_on
+                    .tip("Ctrl+Enter")
+                    .disabled(missing.is_some())
+                    .on_click(act(|s, cx| s.go_on(cx))),
             );
+        }
         let trouble = self.state.read(cx).trouble.clone();
-        let note = match (trouble, problem) {
+        let note = match (trouble, missing.filter(|_| go_on.is_some())) {
             (Some(trouble), _) => Some(Note::new(trouble, Tone::Negative)),
-            (None, Some(problem)) => Some(Note::new(problem, Tone::Secondary)),
+            (None, Some(missing)) => Some(Note::new(missing, Tone::Secondary)),
             (None, None) => None,
         };
-        let rule_off = || div().flex_none().h(size::LINE).bg(color(t.divider));
-        div()
+        let foot = div()
             .flex()
-            .flex_col()
-            .size_full()
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(div().size_full().child(form).overflow_y_scrollbar()),
-            )
-            .child(rule_off())
-            .when(!short, |form| {
-                let says = sentence(&d, &t).flex_none().px(size::S24).pt(size::S12);
-                form.child(says.bg(color(t.surface_header)))
-            })
-            .child(
-                row()
-                    .flex_none()
-                    .gap(size::S12)
-                    .px(size::S12)
-                    .py(size::S8)
-                    .bg(color(t.surface_header))
-                    .child(div().flex_1().min_w_0().children(note))
-                    .child(div().flex_none().child(buttons)),
-            )
+            .flex_none()
+            .pl(size::S24)
+            .pr(size::S12)
+            .py(size::S8)
+            .bg(color(t.surface_header));
+        let buttons = div().flex_none().child(buttons);
+        if !note_over {
+            let note = div().flex_1().min_w_0().children(note);
+            return foot
+                .items_center()
+                .gap(size::S12)
+                .child(note)
+                .child(buttons);
+        }
+        // Over the buttons, its line kept when there's none: it comes and
+        // goes while one types.
+        let line = div().min_h(size::S24).children(note);
+        foot.flex_col()
+            .gap(size::S4)
+            .when(go_on.is_some(), |foot| foot.child(line))
+            .child(buttons.self_end())
     }
 }
 

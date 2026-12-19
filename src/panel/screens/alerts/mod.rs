@@ -3,8 +3,8 @@
 //!
 //! [`Alerts`] (the state) gives what's new, from `shared.intel` and from
 //! `crate::alerts::watch`, to the engine, and does what the engine says.
-//! `view` lists the rules, `editor` is the form for one, and `draft` what
-//! the form holds, without widgets.
+//! `view` lists the rules, `editor` is the form for one, step by step if
+//! it's new, and `draft` what the form holds, without widgets.
 
 mod details;
 mod draft;
@@ -23,7 +23,7 @@ use futures::StreamExt as _;
 use gpui::{AppContext as _, Context, Entity, Pixels, Task, Window};
 use gpui_kit_assets::IconName;
 
-use self::draft::Draft;
+use self::draft::{Draft, Kind, Step};
 use self::popup::Popups;
 use super::{Screen, Shared};
 use crate::alerts::docked::docked;
@@ -90,9 +90,8 @@ struct Known {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Page {
     Rules,
-    /// What to start a new rule from.
-    New,
-    Edit(Box<Draft>),
+    /// The form: for a new rule, or to change one.
+    Form(Box<Draft>),
 }
 
 /// Who these characters fly for, and whether all could be asked about.
@@ -157,9 +156,17 @@ impl Screen for Alerts {
             UiRequest::EditAlert(id) => self.edit_for(*id, cx),
             UiRequest::NewAlertFor(id) => {
                 let systems = &crate::eve_data::universe().systems;
-                if let Some(system) = systems.iter().find(|s| s.id == *id) {
-                    self.lead_to(draft::hostiles_in(&system.name), true, cx);
-                }
+                let Some(system) = systems.iter().find(|s| s.id == *id) else {
+                    return;
+                };
+                // What and where are known. Without a channel it would
+                // never go off, which its details say.
+                let step = match self.shared.config(cx).intel.channels.is_empty() {
+                    true => Step::Details,
+                    false => Step::Does,
+                };
+                let draft = Draft::filled(0, draft::hostiles_in(&system.name), step);
+                self.lead_to(draft, cx);
             }
             _ => {}
         }
@@ -408,8 +415,8 @@ impl Alerts {
     /// the user's own moved.
     fn find_gone(&self, cx: &mut Context<Self>) {
         let drafted = match &self.page {
-            Page::Edit(draft) => draft.does().sound.clone(),
-            _ => None,
+            Page::Form(draft) => draft.does().sound.clone(),
+            Page::Rules => None,
         };
         let rules = self.shared.config(cx).alerts.rules.iter();
         let sounds = rules.filter_map(|r| r.sound.clone()).chain(drafted);
@@ -471,12 +478,22 @@ impl Alerts {
         cx.notify();
     }
 
-    /// Open the form: for `rule` itself, or to make a new one from it.
-    fn open(&mut self, rule: Rule, is_new: bool, cx: &mut Context<Self>) {
+    /// Open the form for `draft`.
+    fn open(&mut self, mut draft: Draft, cx: &mut Context<Self>) {
         self.drafts += 1;
-        let original = (!is_new).then(|| rule.clone());
-        let draft = Draft::of(self.drafts, rule, original);
-        self.show(Page::Edit(Box::new(draft)), cx);
+        draft.id = self.drafts;
+        self.show(Page::Form(Box::new(draft)), cx);
+    }
+
+    /// Make a new one of that kind, or go on with the one being made.
+    fn pick(&mut self, kind: Kind, cx: &mut Context<Self>) {
+        if let Page::Form(_) = &self.page {
+            self.change(|d| d.pick(kind), cx);
+        } else {
+            let mut draft = Draft::blank(0);
+            draft.pick(kind);
+            self.open(draft, cx);
+        }
     }
 
     /// Open the form for the rule that the card `id` is from.
@@ -486,42 +503,69 @@ impl Alerts {
         let Some(rule) = note.and_then(|n| alerts.rule_for(&n.because)) else {
             return;
         };
-        self.lead_to(rule.clone(), false, cx);
+        self.lead_to(Draft::change(0, rule.clone()), cx);
     }
 
     /// Open the form as [`Alerts::open`] does, from elsewhere: not over
     /// changes that aren't saved yet.
-    fn lead_to(&mut self, rule: Rule, is_new: bool, cx: &mut Context<Self>) {
-        let Page::Edit(draft) = &self.page else {
-            self.open(rule, is_new, cx);
+    fn lead_to(&mut self, draft: Draft, cx: &mut Context<Self>) {
+        let Page::Form(open) = &self.page else {
+            self.open(draft, cx);
             return;
         };
-        let same = match &draft.original {
-            Some(original) => *original == rule,
-            None => is_new && draft.rule() == rule,
-        };
-        if !same && !draft.is_changed() {
-            self.open(rule, is_new, cx);
+        let same = open.kind().is_some()
+            && match &open.original {
+                Some(_) => open.original == draft.original,
+                None => draft.is_new() && open.rule() == draft.rule(),
+            };
+        if !same && !open.is_changed() {
+            self.open(draft, cx);
             return;
         }
         // Open already, or in the way.
-        self.trouble = (!same).then(|| "Save or cancel this alert first.".into());
+        let first = match open.is_new() {
+            true => "Add or cancel this alert first.",
+            false => "Save or cancel this alert first.",
+        };
+        self.trouble = (!same).then(|| first.into());
         cx.notify();
     }
 
-    /// Change the rule in the form.
+    /// Change the rule in the form, or go to another of its steps.
     fn change(&mut self, change: impl FnOnce(&mut Draft), cx: &mut Context<Self>) {
-        if let Page::Edit(draft) = &mut self.page {
+        if let Page::Form(draft) = &mut self.page {
             let before = draft.clone();
             change(draft);
+            draft.suit_sound();
             if *draft != before {
+                if draft.step() != before.step() {
+                    // It was about the step left.
+                    self.trouble = None;
+                }
                 cx.notify();
             }
         }
     }
 
+    /// What the form's main button does: on to the next step, or done.
+    fn go_on(&mut self, cx: &mut Context<Self>) {
+        let Page::Form(draft) = &self.page else {
+            return;
+        };
+        let next = match draft.step() {
+            _ if !draft.is_new() => None,
+            Step::Kind => Some(Step::Details),
+            Step::Details => Some(Step::Does),
+            Step::Does => None,
+        };
+        match next {
+            Some(step) => self.change(|d| d.go_to(step), cx),
+            None => self.save(cx),
+        }
+    }
+
     fn save(&mut self, cx: &mut Context<Self>) {
-        let Page::Edit(draft) = &self.page else {
+        let Page::Form(draft) = &self.page else {
             return;
         };
         if draft.problem().is_some() {
