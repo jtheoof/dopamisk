@@ -223,7 +223,11 @@ pub fn head(
         // Also from the keyboard: gpui makes a click of its press.
         .on_click(move |_, window, cx| press(window, cx))
         .when(state.picked, |d| d.bg(color(t.selected_item)))
-        .when(!state.picked, |d| d.hover(|s| s.bg(color(t.hover))))
+        .when(!state.picked, |d| {
+            // gpui keeps the one the pointer was on when it left the window.
+            let here = window.is_window_hovered();
+            d.hover(|s| if here { s.bg(color(t.hover)) } else { s })
+        })
         .active(|s| s.bg(color(t.pressed)))
         .when(keys.down, |d| d.bg(color(t.pressed)))
         .child(first)

@@ -583,10 +583,14 @@ impl RenderOnce for Inked {
 
 /// The same, of what has an ID already.
 fn tinted(text: Stateful<Div>, ink: Hsla, plain: Hsla, window: &Window) -> Stateful<Div> {
-    // gpui keeps the row the pointer was on when it left the window.
-    let here = window.is_window_hovered();
+    // gpui keeps the row the pointer was on when it left the window. It has
+    // to hear of it even so, or it misses the row the pointer comes back to.
+    let over = match window.is_window_hovered() {
+        true => plain,
+        false => ink,
+    };
     text.text_color(ink)
-        .when(here, |d| d.group_hover(ROW, move |s| s.text_color(plain)))
+        .group_hover(ROW, move |s| s.text_color(over))
 }
 
 fn square() -> Div {
