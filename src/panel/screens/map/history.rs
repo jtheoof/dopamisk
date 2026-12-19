@@ -1,11 +1,13 @@
-//! Draws the list of what was reported lately over the map's side
+//! Draws the list of what happened lately over the map's side
 //! (docs/design.md, Map). What's in it is in `crate::feed`.
 
-use gpui::{div, prelude::*, App, Div, ElementId, Role, SharedString, Stateful, Window};
+use std::rc::Rc;
+
+use gpui::{div, prelude::*, App, Div, ElementId, Role, Stateful, Window};
 
 use crate::eve_data;
 use crate::eve_data::universe::Universe;
-use crate::feed::{Entry, Said};
+use crate::feed::entry::{Entry, Said};
 use crate::map::intel::NEW;
 use crate::panel::kit::{frame, Truncated};
 use crate::panel::screens::intel_card::{age, bell, inked, which_alerts, worst, Look, ROW};
@@ -13,10 +15,10 @@ use crate::panel::theme::{color, size, text};
 
 /// How far down what was at `y` in the `old` list goes in the `new` one,
 /// to scroll as far: what's pointed at or read stays where it is.
-pub fn moved(old: &[Entry], new: &[Entry], y: f32, data: &'static Universe) -> f32 {
-    let tops = |entries: &[Entry]| -> Vec<f32> {
+pub fn moved(old: &[Rc<Entry>], new: &[Rc<Entry>], y: f32, data: &'static Universe) -> f32 {
+    let tops = |entries: &[Rc<Entry>]| -> Vec<f32> {
         let mut top = 0.0;
-        let mut add = |(i, entry): (usize, &Entry)| {
+        let mut add = |(i, entry): (usize, &Rc<Entry>)| {
             // Below the line between it and the one above.
             top += if i > 0 { f32::from(size::LINE) } else { 0.0 };
             let at = top;
@@ -35,8 +37,7 @@ pub fn moved(old: &[Entry], new: &[Entry], y: f32, data: &'static Universe) -> f
     let first = was.partition_point(|&top| top <= y).saturating_sub(1);
     // The next one if that one was told of again, or is gone.
     let stays = (old.iter().zip(&was).skip(first)).find_map(|(entry, top)| {
-        let same =
-            |e: &Entry| (e.system, e.began, e.time) == (entry.system, entry.began, entry.time);
+        let same = |e: &Rc<Entry>| (e.id, e.time) == (entry.id, entry.time);
         Some(is[new.iter().position(same)?] - top)
     });
     stays.unwrap_or(0.0)
@@ -53,9 +54,9 @@ pub fn row(
     cx: &mut App,
 ) -> (Stateful<Div>, bool) {
     let t = look.t;
-    let system = &look.data.systems[entry.system];
+    let place = entry.place(look.data);
     let Said { first: said, rest } = entry.said(look.data, eve_data::types());
-    let said_ink = if entry.clear { t.positive } else { t.text };
+    let said_ink = if entry.is_clear() { t.positive } else { t.text };
     let (far, far_ink) = match jumps {
         Some(0) => ("Here".into(), t.primary),
         Some(1) => ("1 jump".into(), t.text_secondary),
@@ -69,7 +70,7 @@ pub fn row(
     } else {
         t.text_secondary
     };
-    let mut spoken = format!("{}, {said}, {far}, {when} ago", system.name);
+    let mut spoken = format!("{place}, {said}, {far}, {when} ago");
     if let Some(which) = which_alerts(&entry.alerts) {
         spoken = format!("{spoken}. {which}");
     }
@@ -93,7 +94,7 @@ pub fn row(
             div()
                 .flex_none()
                 .text_color(color(t.text_strong))
-                .child(system.name.clone()),
+                .child(place),
         )
         .child(
             div()
@@ -123,7 +124,7 @@ pub fn row(
             )
             .children(tag)
     });
-    let id: ElementId = SharedString::from(format!("{}-{}", entry.system, entry.began)).into();
+    let id = ElementId::from(("entry", entry.id));
     let focus = window.use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle().tab_stop(true));
     let focus = focus.read(cx).clone();
     let ring = frame::shows_ring(&focus, window);
@@ -162,11 +163,9 @@ pub fn row(
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
-
     use super::*;
     use crate::config::MapIntel;
-    use crate::feed::History;
+    use crate::feed::{History, Message};
     use crate::intel::range::Range;
     use crate::intel::state::{Found, Sense};
 
@@ -180,7 +179,13 @@ mod tests {
                 found: vec![found],
                 ..Default::default()
             };
-            history.report(time, system, &sense, time);
+            let message = Message {
+                time,
+                author: "Scout".into(),
+                channel: "test.intel".into(),
+                text: String::new(),
+            };
+            history.report(message, system, &sense, time);
             history.settle();
             history.entries().clone()
         };

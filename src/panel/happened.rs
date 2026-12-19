@@ -9,11 +9,13 @@ use super::intel::{AskedFor, Intel, News, Told};
 use super::store::Store;
 use crate::config::{MapIntel, Near};
 use crate::eve_data;
-use crate::feed::History;
+use crate::feed::{History, Message};
+use crate::intel::follow::{Heard, HISTORY};
 use crate::intel::kills::Kill;
 use crate::intel::positions::now;
 use crate::intel::range::Range;
 use crate::map::intel::NEW;
+use crate::notifications::Notification;
 
 /// Kills count as reported within so many jumps of my characters, if the
 /// Intel Feed doesn't say how near: they come from all of New Eden.
@@ -72,13 +74,13 @@ impl Happened {
     fn came(&mut self, news: &News, cx: &mut Context<Self>) {
         self.choose(cx);
         if news.restart {
-            self.history.restart();
+            self.history.restart(now() - HISTORY);
         }
         let now = now();
         for heard in &news.heard {
             let system = heard.sense.moved_to.or(heard.system);
             if let Some(system) = system.filter(|&s| is_on_map(s)) {
-                (self.history).report(heard.report.time, system, &heard.sense, now);
+                (self.history).report(message(heard), system, &heard.sense, now);
             }
         }
         let jumps = self.intel.read(cx).jumps.clone();
@@ -118,10 +120,29 @@ impl Happened {
         self.settled(cx);
     }
 
-    /// All of it was looked at.
-    pub fn see(&mut self, cx: &mut Context<Self>) {
-        if self.history.unseen() > 0 {
-            self.history.see();
+    /// What an alert is for, if that isn't intel or a kill. `held_back`:
+    /// the alert was resting.
+    pub fn note(&mut self, note: Notification, held_back: bool, cx: &mut Context<Self>) {
+        let own = note.own.as_ref().map(|own| own.character.as_str());
+        let positions = &self.intel.read(cx).positions;
+        let at = positions
+            .iter()
+            .find(|(name, _)| Some(name.as_str()) == own);
+        let system = at.map(|&(_, system)| system);
+        self.history.note(note, system, held_back);
+        self.settled(cx);
+    }
+
+    /// The player saw these entries.
+    pub fn see(&mut self, ids: impl IntoIterator<Item = u64>, cx: &mut Context<Self>) {
+        if self.history.see(ids) {
+            cx.notify();
+        }
+    }
+
+    /// The player saw a notification, or put it away.
+    pub fn see_note(&mut self, note: &Notification, cx: &mut Context<Self>) {
+        if self.history.see_note(note) {
             cx.notify();
         }
     }
@@ -138,6 +159,17 @@ impl Happened {
     fn settled(&mut self, cx: &mut Context<Self>) {
         self.history.settle();
         cx.notify();
+    }
+}
+
+fn message(heard: &Heard) -> Message {
+    let report = &heard.report;
+    let words: Vec<&str> = report.tokens.iter().map(|t| t.text.as_str()).collect();
+    Message {
+        time: report.time,
+        author: report.author.clone(),
+        channel: report.channel.clone(),
+        text: words.join(" "),
     }
 }
 

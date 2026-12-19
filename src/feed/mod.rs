@@ -1,102 +1,64 @@
-//! What happened lately, also while nobody looks. One entry for what goes
-//! on in a system, however many messages tell of it. There's one for all
-//! who show it, in `panel::happened`. How it's drawn is in
-//! `panel::screens::map::history`.
+//! What happened lately that concerns me, also while nobody looks: intel
+//! and kills, whatever an alert asked for, and what Dopamisk has to say.
+//! There's one for all who show it, in `panel::happened`.
+//!
+//! What goes on in a system is one entry, however many messages and kills
+//! tell of it, and an alert about it marks it. The other kinds (see
+//! [`entry`]) have entries of their own.
 //!
 //! What's listed is chosen ([`MapIntel`]), and so is what opens a popup by
-//! itself. More is kept than that: the last [`MOST`] that each choice
-//! lists, so that intel from afar doesn't push out what's near, and
-//! another choice has something to show at once.
+//! itself. What an alert asked for always is. More is kept than that: the
+//! last [`MOST`] of each kind that each choice lists, so that intel from
+//! afar doesn't push out what's near, nor kills what was said, and another
+//! choice has something to show at once.
 //!
 //! It's kept in memory only, and goes when Dopamisk quits.
+
+pub mod entry;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use crate::config::MapIntel;
-use crate::eve_data::{types::Types, universe::Universe};
+use crate::eve_data;
 use crate::intel::kills::Kill;
 use crate::intel::range::Range;
-use crate::intel::state::{merge, Dated, Found, Sense};
-use crate::map::intel::{Intel, NEW};
+use crate::intel::state::{merge, Found, Sense};
+use crate::map::intel::NEW;
+use crate::notifications::{reason, Notification, Origin};
 
-/// The most entries listed, and kept for each choice of what is.
+pub use entry::{Entry, Kind, Message, What};
+
+/// The most entries of a kind listed, and kept for each choice of what is.
 const MOST: usize = 50;
 /// After this long without a word of a system, in seconds, what's said of
 /// it next is something else.
 const QUIET: i64 = 900;
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Entry {
-    /// Its index in the universe.
-    pub system: usize,
-    /// When it was last told of, Unix time.
-    pub time: i64,
-    /// When it was first.
-    pub began: i64,
-    /// The system was said to be clear, of what the entry before has.
-    pub clear: bool,
-    /// The alerts that ask for what was told here, in their sentences, and
-    /// when the last of it was: whether they said so or were resting.
-    pub alerts: Vec<String>,
-    pub alerted: Option<i64>,
-    found: Vec<Dated>,
-    /// Counts up with each piece of news; 0 for what was old when heard.
-    news: u64,
-}
-
-/// What an entry says.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Said {
-    /// How many, or what there is when nobody said.
-    pub first: String,
-    /// The rest, what matters the most first.
-    pub rest: Vec<String>,
-}
-
 #[derive(Debug, Default)]
 pub struct History {
     /// All that's kept, the newest first.
-    kept: Vec<Entry>,
+    kept: Vec<Rc<Entry>>,
     /// Those of them that are asked for.
-    listed: Rc<Vec<Entry>>,
+    listed: Rc<Vec<Rc<Entry>>>,
     which: MapIntel,
     /// The Intel Feed's, and the jumps from the nearest character to each
     /// system.
     range: Range,
     jumps: Rc<HashMap<usize, u32>>,
-    news: u64,
-    seen: u64,
+    /// How many entries there were.
+    count: u64,
+    /// Those with something in them that the player hasn't seen.
+    unseen: HashSet<u64>,
     /// What alerts asked for: the system, when it was told, and their
     /// sentences. For when the same is read again.
     asked_for: VecDeque<(usize, i64, Vec<String>)>,
 }
 
-impl Entry {
-    pub fn said(&self, data: &Universe, types: &Types) -> Said {
-        let (count, mut rest) = Intel::summary(&self.found, data, types);
-        let first = match (self.clear, count) {
-            (true, _) => "Reported clear".into(),
-            (_, 0) if !rest.is_empty() => rest.remove(0),
-            (_, 0) => "Intel".into(),
-            (_, 1) => "1 hostile".into(),
-            (_, n) => format!("{n} hostiles"),
-        };
-        Said { first, rest }
-    }
-
-    pub fn pilots(&self) -> impl Iterator<Item = u64> + '_ {
-        self.found.iter().filter_map(|d| match d.found {
-            Found::Pilot { id, .. } => Some(id),
-            _ => None,
-        })
-    }
-}
-
 impl History {
     /// What's listed, the newest first. Call [`History::settle`] after
     /// telling it something.
-    pub fn entries(&self) -> &Rc<Vec<Entry>> {
+    pub fn entries(&self) -> &Rc<Vec<Rc<Entry>>> {
         &self.listed
     }
 
@@ -134,12 +96,14 @@ impl History {
             self.list(which).into_iter().for_each(|i| keep[i] = true);
         }
         let same = listed.len() == self.listed.len()
-            && (listed.iter().zip(&*self.listed)).all(|(&i, e)| self.kept[i] == *e);
+            && (listed.iter().zip(&*self.listed)).all(|(&i, e)| Rc::ptr_eq(&self.kept[i], e));
         if !same {
             self.listed = Rc::new(listed.iter().map(|&i| self.kept[i].clone()).collect());
         }
         let mut keep = keep.into_iter();
         self.kept.retain(|_| keep.next() == Some(true));
+        let there: HashSet<u64> = self.kept.iter().map(|e| e.id).collect();
+        self.unseen.retain(|id| there.contains(id));
     }
 
     /// The places of those that a choice lists.
@@ -147,31 +111,40 @@ impl History {
         // From the oldest: that a system is clear is listed with what
         // there was before.
         let mut systems = HashSet::new();
+        let near = |system: usize| match which {
+            MapIntel::All => true,
+            MapIntel::Feed => self.is_near(system),
+            MapIntel::Alerts => false,
+        };
         let mut list: Vec<usize> = (self.kept.iter().enumerate().rev())
             .filter(|(_, entry)| {
-                let listed = match which {
-                    MapIntel::All => true,
-                    MapIntel::Feed if self.is_near(entry.system) => true,
-                    _ if entry.clear => systems.contains(&entry.system),
-                    _ => entry.alerted.is_some(),
+                let (Some(system), What::Intel(intel)) = (entry.system, &entry.what) else {
+                    return true;
                 };
-                if listed && !entry.clear {
-                    systems.insert(entry.system);
+                let before = intel.clear && systems.contains(&system);
+                let listed = near(system) || entry.alerted.is_some() || before;
+                if listed && !intel.clear {
+                    systems.insert(system);
                 }
                 listed
             })
             .map(|(i, _)| i)
             .collect();
         list.reverse();
-        list.truncate(MOST);
+        let mut each: HashMap<Kind, usize> = HashMap::new();
+        list.retain(|&i| {
+            let count = each.entry(self.kept[i].kind()).or_default();
+            *count += 1;
+            *count <= MOST
+        });
         list
     }
 
     /// How many systems there's something about that isn't listed.
     pub fn left_out(&self) -> usize {
-        let systems = |entries: &[Entry]| -> HashSet<usize> {
-            let there = entries.iter().filter(|e| !e.clear);
-            there.map(|e| e.system).collect()
+        let systems = |entries: &[Rc<Entry>]| -> HashSet<usize> {
+            let there = entries.iter().filter(|e| !e.is_clear());
+            there.filter_map(|e| e.system).collect()
         };
         (systems(&self.kept).difference(&systems(&self.listed))).count()
     }
@@ -186,77 +159,170 @@ impl History {
         }
     }
 
-    /// How many of the systems listed have news since they were last
-    /// looked at. That one is clear is none to look for.
-    pub fn unseen(&self) -> usize {
-        let unseen = |e: &&Entry| e.news > self.seen && !e.clear;
-        let systems: HashSet<usize> = (self.listed.iter().filter(unseen))
-            .map(|e| e.system)
-            .collect();
-        systems.len()
+    /// How much of what's listed the player hasn't seen.
+    pub fn news(&self) -> News {
+        let mut news = News::default();
+        for entry in self.listed.iter().filter(|e| self.is_new(e.id)) {
+            match entry.alerted.is_some() || entry.kind() == Kind::Threat {
+                true => news.asked += 1,
+                false => news.others += 1,
+            }
+        }
+        news
+    }
+
+    /// Whether there's something in an entry that the player hasn't seen.
+    pub fn is_new(&self, id: u64) -> bool {
+        self.unseen.contains(&id)
+    }
+
+    /// The player saw these. Whether any of them was new.
+    pub fn see(&mut self, ids: impl IntoIterator<Item = u64>) -> bool {
+        let seen = ids.into_iter().filter(|id| self.unseen.remove(id));
+        seen.count() > 0
     }
 
     /// What's going on in `system`, if an alert asks for it.
     pub fn alerted(&self, system: usize) -> Option<&Entry> {
-        let last = self.kept.iter().find(|e| e.system == system)?;
-        (!last.clear && last.alerted.is_some()).then_some(last)
+        let last = self.kept.iter().find(|e| is_intel_of(e, system))?;
+        (!last.is_clear() && last.alerted.is_some()).then_some(last)
     }
 
-    /// Start over: what was reported is read again.
-    pub fn restart(&mut self) {
-        self.kept.clear();
-        (self.news, self.seen) = (0, 0);
+    /// What was reported from `since` on is read again, maybe from other
+    /// channels. What alerts asked for before that stays.
+    pub fn restart(&mut self, since: i64) {
+        let reported = |e: &Entry| matches!(&e.what, What::Intel(i) if i.message.is_some());
+        (self.kept).retain(|e| !reported(e) || (e.time < since && e.alerted.is_some()));
     }
 
     /// What was told of `system` at `time` is what the alerts with these
     /// sentences ask for.
     pub fn asked_for(&mut self, system: usize, time: i64, alerts: Vec<String>) {
+        // As notifications have them.
+        let alerts = alerts.iter().map(|a| reason(a)).collect();
         self.asked_for.push_back((system, time, alerts));
         if self.asked_for.len() > MOST {
             self.asked_for.pop_front();
         }
-        self.mark(system, time);
+        if let Some(id) = self.mark(system, time) {
+            self.unseen.insert(id);
+        }
     }
 
-    fn mark(&mut self, system: usize, time: i64) {
+    /// Mark what alerts asked for of `system` at `time`, if they did.
+    /// Returns the entry.
+    fn mark(&mut self, system: usize, time: i64) -> Option<u64> {
         let asked = |(s, t, _): &&(usize, i64, Vec<String>)| (*s, *t) == (system, time);
-        let mut asked = self.asked_for.iter().filter(asked).peekable();
-        if asked.peek().is_none() {
-            return;
+        let asked: Vec<String> = (self.asked_for.iter().filter(asked))
+            .flat_map(|(.., alerts)| alerts.clone())
+            .collect();
+        if asked.is_empty() {
+            return None;
         }
+        let place = self.told_at(system, time)?;
+        let entry = Rc::make_mut(&mut self.kept[place]);
+        entry.ask(time, &asked);
+        Some(entry.id)
+    }
+
+    /// The entry that has what was told of `system` at `time`.
+    fn told_at(&self, system: usize, time: i64) -> Option<usize> {
         // A kill may be from before the first word of it, but that's only
         // for what no entry has.
         let during = |early: i64| {
             move |e: &Entry| {
-                e.system == system && !e.clear && (e.began - early..=e.time).contains(&time)
+                let within = (e.began - early..=e.time).contains(&time);
+                is_intel_of(e, system) && !e.is_clear() && within
             }
         };
-        let entries = &mut self.kept;
-        let place = entries.iter().position(during(0));
-        let Some(place) = place.or_else(|| entries.iter().position(during(QUIET))) else {
-            return;
-        };
-        let entry = &mut entries[place];
-        entry.alerted = entry.alerted.max(Some(time));
-        for alert in asked.flat_map(|a| &a.2) {
-            if !entry.alerts.contains(alert) {
-                entry.alerts.push(alert.clone());
-            }
-        }
+        let place = self.kept.iter().position(|e| during(0)(e));
+        place.or_else(|| self.kept.iter().position(|e| during(QUIET)(e)))
     }
 
-    /// All of it was looked at.
-    pub fn see(&mut self) {
-        self.seen = self.news;
+    /// The player saw a notification, or put it away.
+    pub fn see_note(&mut self, note: &Notification) -> bool {
+        let system = || {
+            let systems = &eve_data::universe().systems;
+            systems.iter().position(|s| Some(s.id) == note.system)
+        };
+        let place = match note.origin {
+            Origin::Intel | Origin::Kill => system().and_then(|s| self.told_at(s, note.time)),
+            _ => self.place_of(note),
+        };
+        let id = place.map(|i| self.kept[i].id);
+        self.see(id)
+    }
+
+    /// What an alert is for, at `system` if it's known where. `held_back`:
+    /// the alert was resting. Returns the entry that has it.
+    pub fn note(&mut self, note: Notification, system: Option<usize>, held_back: bool) -> u64 {
+        let because = note.because.clone();
+        if let Some(i) = self.place_of(&note) {
+            // Told already: read in an intel channel, or going on still.
+            let entry = Rc::make_mut(&mut self.kept[i]);
+            entry.ask(note.time, &because);
+            if let What::Note(before) = &mut entry.what {
+                entry.time = entry.time.max(note.time);
+                entry.system = system.or(entry.system);
+                **before = note;
+            }
+            let id = entry.id;
+            if !held_back {
+                self.unseen.insert(id);
+            }
+            self.tidy();
+            return id;
+        }
+        let time = note.time;
+        let id = self.begin(system, time, What::Note(Box::new(note)), true);
+        Rc::make_mut(&mut self.kept[0]).ask(time, &because);
+        self.tidy();
+        id
+    }
+
+    /// The entry that says what `note` does already.
+    fn place_of(&self, note: &Notification) -> Option<usize> {
+        let goes_on = |e: &Entry, before: &Notification| {
+            let same = (&before.own, &before.title) == (&note.own, &note.title);
+            before.own.is_some() && same && note.time - e.time < QUIET
+        };
+        self.kept.iter().position(|e| match &e.what {
+            What::Note(before) => goes_on(e, before) || is_said_in(note, before),
+            What::Intel(i) => i.message.as_ref().is_some_and(|m| m.is_of(note)),
+            _ => false,
+        })
+    }
+
+    /// Somebody was seen in my own client, in `system` if it's known.
+    #[allow(dead_code)]
+    pub fn threat(&mut self, time: i64, system: Option<usize>, threat: entry::Threat) {
+        let goes_on = |e: &Rc<Entry>| {
+            let same = matches!(&e.what, What::Threat(t)
+                if (t.seen_in, &t.character) == (threat.seen_in, &threat.character));
+            same && e.system == system && time - e.time < QUIET
+        };
+        match self.kept.iter().position(goes_on) {
+            Some(i) => {
+                let entry = Rc::make_mut(&mut self.kept[i]);
+                entry.time = entry.time.max(time);
+                entry.what = What::Threat(threat);
+                self.unseen.insert(entry.id);
+            }
+            None => {
+                self.begin(system, time, What::Threat(threat), true);
+            }
+        }
+        self.tidy();
     }
 
     /// A report of `system`, as [`crate::intel::state::State`] takes it.
-    pub fn report(&mut self, time: i64, system: usize, sense: &Sense, now: i64) {
+    pub fn report(&mut self, message: Message, system: usize, sense: &Sense, now: i64) {
+        let time = message.time;
         if !sense.questions.is_empty() {
             return;
         }
         if sense.clear {
-            self.clear(time, system);
+            self.clear(message, system);
             return;
         }
         let moved = sense.moved_to;
@@ -267,21 +333,43 @@ impl History {
         // A gate, or that nobody was seen, says nothing alone.
         let says = |f: &Found| !matches!(f, Found::Gate { .. } | Found::NoVisual);
         let named = moved.is_some() || !sense.systems.is_empty();
-        let news = self.news_at(time, now);
+        let news = now - time < NEW;
+        let of = message.clone();
         match self.going_on(system, time) {
             Some(entry) if !found.is_empty() => {
-                merge(&mut entry.found, time, named, &found);
-                entry.tell(time, news);
+                entry.learn(time, named, &found, Some(message));
+                let id = entry.id;
+                news.then(|| self.unseen.insert(id));
             }
             None if found.iter().any(says) => {
-                let mut known = Vec::new();
-                merge(&mut known, time, named, &found);
-                self.begin(system, time, known, news);
+                let what = What::Intel(entry::Intel::default());
+                self.begin(Some(system), time, what, news);
+                Rc::make_mut(&mut self.kept[0]).learn(time, named, &found, Some(message));
             }
             _ => {}
         }
         self.mark(system, time);
         self.tidy();
+        self.join(&of);
+    }
+
+    /// The same message may have been told already, for an alert about
+    /// chat: the entry of its system has it now.
+    fn join(&mut self, message: &Message) {
+        let is_it = |e: &Rc<Entry>| matches!(&e.what, What::Note(n) if message.is_of(n));
+        let has = |e: &Rc<Entry>| matches!(&e.what, What::Intel(i) if i.message.as_ref() == Some(message));
+        let Some(to) = self.kept.iter().position(has) else {
+            return;
+        };
+        if let Some(at) = self.kept.iter().position(is_it) {
+            let note = self.kept[at].clone();
+            let to = Rc::make_mut(&mut self.kept[to]);
+            to.ask(note.time, &note.alerts);
+            if self.unseen.remove(&note.id) {
+                self.unseen.insert(to.id);
+            }
+            self.kept.remove(at);
+        }
     }
 
     /// A kill: part of what goes on there if something does, else
@@ -299,37 +387,47 @@ impl History {
         });
         let ships = (kill.ships.iter()).map(|&(ship, count)| Found::Ship { ship, count });
         let mut found: Vec<Found> = pilots.chain(ships).collect();
-        let news = self.news_at(time, now);
+        let news = now - time < NEW;
         // What it belongs to may be over.
-        let during = |e: &&mut Entry| {
-            e.system == kill.system && !e.clear && time <= e.time && time >= e.began - QUIET
+        let during = |e: &&mut Rc<Entry>| {
+            let within = time <= e.time && time >= e.began - QUIET;
+            is_intel_of(e, kill.system) && !e.is_clear() && within
         };
         if let Some(entry) = self.kept.iter_mut().find(during) {
             // Who's there was told since.
-            merge(&mut entry.found, time, false, &[lost]);
+            Rc::make_mut(entry).learn(time, false, &[lost], None);
             return;
         }
         found.push(lost);
         if let Some(entry) = self.going_on(kill.system, time) {
-            merge(&mut entry.found, time, false, &found);
-            entry.tell(time, news);
+            entry.learn(time, false, &found, None);
+            let id = entry.id;
+            news.then(|| self.unseen.insert(id));
         } else if counts {
-            let mut known = Vec::new();
-            merge(&mut known, time, false, &found);
-            self.begin(kill.system, time, known, news);
+            let what = What::Intel(entry::Intel::default());
+            self.begin(Some(kill.system), time, what, news);
+            Rc::make_mut(&mut self.kept[0]).learn(time, false, &found, None);
         }
         self.mark(kill.system, time);
         self.tidy();
     }
 
     /// Only of what was told before: there's nothing else to clear.
-    fn clear(&mut self, time: i64, system: usize) {
-        match self.kept.iter_mut().find(|e| e.system == system) {
-            Some(last) if last.clear => last.time = last.time.max(time),
+    fn clear(&mut self, message: Message, system: usize) {
+        let time = message.time;
+        let last = self.kept.iter_mut().find(|e| is_intel_of(e, system));
+        match last {
+            Some(last) if last.is_clear() => {
+                Rc::make_mut(last).learn(time, false, &[], Some(message));
+            }
             Some(last) if last.time <= time => {
+                let intel = entry::Intel {
+                    clear: true,
+                    message: Some(message),
+                    ..Default::default()
+                };
                 // No news to count.
-                self.begin(system, time, Vec::new(), 0);
-                self.kept[0].clear = true;
+                self.begin(Some(system), time, What::Intel(intel), false);
             }
             _ => {}
         }
@@ -338,31 +436,29 @@ impl History {
 
     /// What's happening in a system at `time`, if that isn't over.
     fn going_on(&mut self, system: usize, time: i64) -> Option<&mut Entry> {
-        let last = self.kept.iter_mut().find(|e| e.system == system)?;
-        (!last.clear && time - last.time < QUIET).then_some(last)
+        let last = self.kept.iter_mut().find(|e| is_intel_of(e, system))?;
+        (!last.is_clear() && time - last.time < QUIET).then(|| Rc::make_mut(last))
     }
 
-    fn news_at(&mut self, time: i64, now: i64) -> u64 {
-        if now - time >= NEW {
-            return 0;
-        }
-        self.news += 1;
-        self.news
-    }
-
-    fn begin(&mut self, system: usize, time: i64, found: Vec<Dated>, news: u64) {
+    /// Returns its ID. It's the first until [`History::tidy`] puts it in
+    /// its place, before those told of in the same second.
+    fn begin(&mut self, system: Option<usize>, time: i64, what: What, news: bool) -> u64 {
+        self.count += 1;
+        let id = self.count;
         let entry = Entry {
-            system,
+            id,
             time,
             began: time,
-            clear: false,
+            system,
             alerts: Vec::new(),
             alerted: None,
-            found,
-            news,
+            what,
         };
-        // Before those told of in the same second.
-        self.kept.insert(0, entry);
+        if news {
+            self.unseen.insert(id);
+        }
+        self.kept.insert(0, Rc::new(entry));
+        id
     }
 
     fn tidy(&mut self) {
@@ -370,10 +466,58 @@ impl History {
     }
 }
 
+/// How much is new: what my alerts asked for, or Dopamisk saw near my
+/// characters, and the rest.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct News {
+    pub asked: usize,
+    pub others: usize,
+}
+
+/// An entry for what goes on in `system`.
+fn is_intel_of(entry: &Entry, system: usize) -> bool {
+    matches!(entry.what, What::Intel(_)) && entry.system == Some(system)
+}
+
+/// Both are of the same chat message.
+fn is_said_in(a: &Notification, b: &Notification) -> bool {
+    a.author.is_some()
+        && (&a.author, &a.channel, &a.text) == (&b.author, &b.channel, &b.text)
+        && a.time == b.time
+}
+
+impl Message {
+    /// Whether an alert was about this one. Its words may be put together
+    /// another way.
+    fn is_of(&self, note: &Notification) -> bool {
+        let is = |a: &str, b: &Option<String>| Some(reason(a)) == *b;
+        self.time == note.time && is(&self.author, &note.author) && is(&self.channel, &note.channel)
+    }
+}
+
 impl Entry {
-    fn tell(&mut self, time: i64, news: u64) {
+    /// What was `found` in its system, with `replace` in place of who was
+    /// there before, and who said so.
+    fn learn(&mut self, time: i64, replace: bool, found: &[Found], said: Option<Message>) {
+        let What::Intel(intel) = &mut self.what else {
+            return;
+        };
+        merge(&mut intel.found, time, replace, found);
+        // They may be read in another order than they were said.
+        let last = intel.message.as_ref().map_or(i64::MIN, |m| m.time);
+        if let Some(said) = said.filter(|m| m.time >= last) {
+            intel.message = Some(said);
+        }
         self.time = self.time.max(time);
-        self.news = self.news.max(news);
+    }
+
+    fn ask(&mut self, time: i64, alerts: &[String]) {
+        self.alerted = self.alerted.max(Some(time));
+        for alert in alerts {
+            if !self.alerts.contains(alert) {
+                self.alerts.push(alert.clone());
+            }
+        }
     }
 }
 
@@ -382,6 +526,7 @@ mod tests {
     use super::*;
     use crate::eve_data::{types, universe};
     use crate::intel::kills::Pilot;
+    use crate::notifications::Own;
 
     const HERE: usize = 7;
 
@@ -404,7 +549,7 @@ mod tests {
         }
 
         fn report(&mut self, time: i64, system: usize, sense: &Sense, now: i64) {
-            self.tell(|h| h.report(time, system, sense, now));
+            self.tell(|h| h.report(said(time, "Scout", "test.intel"), system, sense, now));
         }
 
         fn kill(&mut self, kill: &Kill, counts: bool, now: i64) {
@@ -416,11 +561,17 @@ mod tests {
         }
 
         fn restart(&mut self) {
-            self.tell(History::restart);
+            self.tell(|h| h.restart(0));
         }
 
         fn see(&mut self) {
-            self.0.see();
+            let all: Vec<u64> = self.entries().iter().map(|e| e.id).collect();
+            self.0.see(all);
+        }
+
+        /// What's new, whoever asked for it.
+        fn unseen(&self) -> usize {
+            self.news().asked + self.news().others
         }
 
         /// With the feed's range so many jumps, `HERE` in it, the next
@@ -433,7 +584,19 @@ mod tests {
         }
 
         fn systems(&self) -> Vec<usize> {
-            self.entries().iter().map(|e| e.system - HERE).collect()
+            self.entries()
+                .iter()
+                .map(|e| e.system.unwrap() - HERE)
+                .collect()
+        }
+    }
+
+    fn said(time: i64, author: &str, channel: &str) -> Message {
+        Message {
+            time,
+            author: author.into(),
+            channel: channel.into(),
+            text: "As it was said".into(),
         }
     }
 
@@ -483,7 +646,7 @@ mod tests {
 
     /// When and what, the newest first.
     fn all(history: &Told) -> Vec<(i64, String)> {
-        let say = |e: &Entry| {
+        let say = |e: &Rc<Entry>| {
             let said = e.said(universe(), types());
             let what = std::iter::once(said.first).chain(said.rest);
             (e.time, what.collect::<Vec<_>>().join("; "))
@@ -551,8 +714,8 @@ mod tests {
         // Back at once: that's new.
         history.report(140, HERE, &sense(&[pilot(1)]), 140);
         assert_eq!(all(&history)[0], (140, "1 hostile; Pilot 1".into()));
-        // In one system still.
-        assert_eq!((all(&history).len(), history.unseen()), (3, 1));
+        // Both, but not that it was clear.
+        assert_eq!((all(&history).len(), history.unseen()), (3, 2));
     }
 
     #[test]
@@ -583,7 +746,7 @@ mod tests {
     fn a_kill_is_part_of_what_goes_on() {
         let mut history = all_intel();
         history.kill(&kill(100), true, 110);
-        let lost = |time| (time, "1 hostile; Loki lost; Sabre; Pilot 1".to_string());
+        let lost = |time| (time, "Kill: Loki; Sabre; Pilot 1".to_string());
         assert_eq!(all(&history), [lost(100)]);
         let mut history = all_intel();
         history.report(100, HERE, &sense(&[pilot(1), pilot(2)]), 100);
@@ -649,7 +812,7 @@ mod tests {
             history.report(i as i64, i, &sense(&[pilot(1)]), 0);
         }
         assert_eq!(history.entries().len(), MOST);
-        assert_eq!(history.entries()[0].system, MOST + 4);
+        assert_eq!(history.entries()[0].system, Some(MOST + 4));
     }
 
     /// A report in each system, by its place after `HERE`, and an alert
@@ -727,7 +890,7 @@ mod tests {
         }
         history.choose(MapIntel::Alerts, 5);
         assert_eq!(history.systems(), [3, 3]);
-        assert!(history.entries()[0].clear);
+        assert!(history.entries()[0].is_clear());
         history.choose(MapIntel::Feed, 5);
         assert_eq!(history.systems(), [3, 3]);
         history.choose(MapIntel::Feed, 10);
@@ -746,5 +909,140 @@ mod tests {
         // New once it's listed.
         history.choose(MapIntel::All, 5);
         assert_eq!(history.unseen(), 2);
+    }
+    fn chat(time: i64, author: &str) -> Notification {
+        let said = said(time, author, "test.intel");
+        Notification {
+            title: format!("{author} in test.intel"),
+            author: Some(said.author),
+            channel: Some(said.channel),
+            because: vec!["When somebody writes".into()],
+            ..Notification::new(time, Origin::Chat, said.text)
+        }
+    }
+
+    fn attacked(time: i64, by: &str) -> Notification {
+        Notification {
+            title: "Mia is attacked".into(),
+            own: Some(Own {
+                character: "Mia".into(),
+                danger: true,
+            }),
+            because: vec!["When one is attacked".into()],
+            ..Notification::new(time, Origin::Game, format!("By {by}"))
+        }
+    }
+
+    #[test]
+    fn other_alerts_have_their_own_entries() {
+        let mut history = all_intel();
+        history.choose(MapIntel::Alerts, 0);
+        history.tell(|h| h.note(chat(100, "Ana"), None, false));
+        history.tell(|h| h.note(attacked(110, "Bob"), Some(HERE), false));
+        assert_eq!(
+            history.news(),
+            News {
+                asked: 2,
+                others: 0
+            }
+        );
+        history.see();
+        // It goes on: the same entry, and nothing new while the alert rests.
+        history.tell(|h| h.note(attacked(130, "Cyd"), Some(HERE), true));
+        assert_eq!(history.entries().len(), 2);
+        assert_eq!(all(&history)[0], (130, "Attacked; Mia; by Cyd".into()));
+        assert_eq!(history.news(), News::default());
+        history.tell(|h| h.note(attacked(140, "Cyd"), Some(HERE), false));
+        assert_eq!(history.news().asked, 1);
+        // Its notification was clicked.
+        assert!(history.0.see_note(&attacked(140, "Cyd")));
+        assert!(!history.0.see_note(&attacked(140, "Cyd")));
+        // Later it's another one.
+        history.tell(|h| h.note(attacked(140 + QUIET, "Cyd"), Some(HERE), false));
+        assert_eq!(history.entries().len(), 3);
+        // Nothing of it is in the channels.
+        history.restart();
+        assert_eq!(history.entries().len(), 3);
+    }
+
+    #[test]
+    fn a_message_is_one_entry_whatever_asks_for_it() {
+        for chat_first in [true, false] {
+            let mut history = all_intel();
+            let intel = |h: &mut Told| h.report(100, HERE, &sense(&[pilot(1)]), 100);
+            if !chat_first {
+                intel(&mut history);
+            }
+            history.tell(|h| h.note(chat(100, "Scout"), None, false));
+            if chat_first {
+                intel(&mut history);
+            }
+            assert_eq!(history.entries().len(), 1, "chat first: {chat_first}");
+            let entry = &history.entries()[0];
+            assert_eq!(entry.kind(), Kind::Intel);
+            assert_eq!(entry.alerts, ["When somebody writes"]);
+            assert_eq!(
+                history.news(),
+                News {
+                    asked: 1,
+                    others: 0
+                }
+            );
+            // Somebody else's is another.
+            history.tell(|h| h.note(chat(100, "Ana"), None, false));
+            assert_eq!(history.entries().len(), 2);
+        }
+    }
+
+    #[test]
+    fn one_kind_does_not_push_out_another() {
+        let mut history = all_intel();
+        history.tell(|h| h.note(chat(1, "Ana"), None, false));
+        history.report(2, HERE + 400, &sense(&[pilot(1)]), 2);
+        for i in 0..MOST + 5 {
+            let kill = Kill {
+                id: i as u64,
+                system: i,
+                ..kill(10 + i as i64)
+            };
+            history.kill(&kill, true, 10);
+        }
+        let of = |kind| (history.entries().iter().filter(|e| e.kind() == kind)).count();
+        assert_eq!(
+            (of(Kind::Chat), of(Kind::Intel), of(Kind::Kill)),
+            (1, 1, MOST)
+        );
+    }
+
+    #[test]
+    fn who_is_seen_near_me_counts() {
+        use entry::{SeenIn, Threat};
+        let mut history = all_intel();
+        history.choose(MapIntel::Alerts, 0);
+        let threat = |count| Threat {
+            seen_in: SeenIn::Local,
+            character: "Mia".into(),
+            count,
+            who: Vec::new(),
+        };
+        history.tell(|h| h.threat(100, Some(HERE), threat(1)));
+        history.tell(|h| h.threat(120, Some(HERE), threat(3)));
+        assert_eq!(
+            history.news(),
+            News {
+                asked: 1,
+                others: 0
+            }
+        );
+        assert_eq!(history.entries().len(), 1);
+        assert!(all(&history)[0].1.starts_with("3 hostiles in Local"));
+    }
+
+    #[test]
+    fn what_alerts_asked_for_outlives_the_channels() {
+        let mut history = some(&[0, 1], 1);
+        // Read again from later on.
+        history.tell(|h| h.restart(1000));
+        assert_eq!(history.systems(), [1]);
     }
 }
