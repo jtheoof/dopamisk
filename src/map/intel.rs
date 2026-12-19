@@ -2,8 +2,10 @@
 //! long ago that was said, and what it was.
 
 use crate::eve_data::{types::Types, universe::Universe};
-use crate::intel::state::{danger, Dated, Found, Known};
-use crate::map::ships::{self, Class};
+use crate::intel::state::{Dated, Found, Known};
+use crate::map::ships::{self, Ship};
+use crate::standings::sides::Crowd;
+use crate::standings::Standings;
 use std::collections::HashMap;
 
 /// What's known of a system now.
@@ -11,8 +13,10 @@ use std::collections::HashMap;
 pub struct Intel {
     /// When the last of it was said, Unix time.
     pub time: i64,
-    /// How many hostiles; 0 when nobody said, or it's clear.
-    pub count: u32,
+    /// How many there are; nobody when nobody said, or it's clear.
+    pub crowd: Crowd,
+    /// They're all with me: nothing to look out for.
+    pub only_friends: bool,
     /// How bad it is: as many hostiles, and more for a camp or a spike.
     pub danger: u32,
     /// Said to be clear.
@@ -20,16 +24,16 @@ pub struct Intel {
     /// What it is, a line each, the most important first.
     pub lines: Vec<String>,
     /// The ships there, for the symbols around the system.
-    pub ships: Vec<Class>,
+    pub ships: Vec<Ship>,
 }
 
 /// By the systems' index in the universe.
 pub type Layer = HashMap<usize, Intel>;
 
 /// What's known, for the map.
-pub fn layer(known: &Known, data: &Universe, types: &Types) -> Layer {
+pub fn layer(known: &Known, data: &Universe, types: &Types, who: &Standings) -> Layer {
     (known.iter().filter(|(_, found)| !found.is_empty()))
-        .map(|(&system, found)| (system, Intel::new(found, data, types)))
+        .map(|(&system, found)| (system, Intel::new(found, data, types, who)))
         .collect()
 }
 
@@ -51,29 +55,42 @@ const NAMES: usize = 3;
 const LOST: usize = 3;
 
 impl Intel {
-    fn new(found: &[Dated], data: &Universe, types: &Types) -> Intel {
+    fn new(found: &[Dated], data: &Universe, types: &Types, who: &Standings) -> Intel {
         let there: Vec<&Found> = (found.iter().filter(|d| d.cleared.is_none()))
             .map(|d| &d.found)
             .collect();
-        let count = count(&there);
+        let crowd = who.crowd(there.iter().copied());
+        // What's as bad as more of them.
+        let more = there.iter().map(|found| match found {
+            Found::GateCamp => 3,
+            Found::Spike => 10,
+            _ => 0,
+        });
         Intel {
             time: (found.iter().map(|d| d.cleared.unwrap_or(d.time)).max()).unwrap_or(0),
-            count,
-            danger: danger(found),
+            crowd,
+            only_friends: who.only_friends(there.iter().copied()),
+            danger: crowd.hostiles + more.sum::<u32>(),
             clear: there.is_empty(),
-            lines: lines(&there, data, types),
-            ships: ships::around(&there, count, types),
+            lines: lines(&there, data, types, who),
+            ships: ships::around(&there, crowd, types, who),
         }
     }
 
-    /// How many hostiles were `found`, 0 when nobody said, and the rest
-    /// in short: what can be cut off at the end comes last.
-    pub fn summary(found: &[Dated], data: &Universe, types: &Types) -> (u32, Vec<String>) {
+    /// How many were `found`, and the rest in short: what can be cut off
+    /// at the end comes last.
+    pub fn summary(
+        found: &[Dated],
+        data: &Universe,
+        types: &Types,
+        who: &Standings,
+    ) -> (Crowd, Vec<String>) {
         let there: Vec<&Found> = found.iter().map(|d| &d.found).collect();
-        let words = words(&there, data, types);
+        let words = words(&there, data, types, who);
         let what = words.rest.into_iter().chain(words.lost);
         let what = what.chain(words.ships).chain(words.pilots);
-        (count(&there), what.chain(words.no_visual).collect())
+        let crowd = who.crowd(there.iter().copied());
+        (crowd, what.chain(words.no_visual).collect())
     }
 
     pub fn age(&self, now: i64) -> Age {
@@ -84,24 +101,10 @@ impl Intel {
         }
     }
 
-    /// Somebody may still be there.
+    /// Somebody who isn't a friend may still be there.
     pub fn is_fresh(&self, now: i64) -> bool {
-        !self.clear && self.age(now) != Age::Old
+        !self.clear && !self.only_friends && self.age(now) != Age::Old
     }
-}
-
-/// The pilots and the ships are the same ones, told twice.
-fn count(there: &[&Found]) -> u32 {
-    let (mut pilots, mut ships) = (0, 0);
-    for found in there {
-        match found {
-            Found::Pilot { .. } => pilots += 1,
-            Found::Others(n) => pilots += n,
-            Found::Ship { count, .. } => ships += count,
-            _ => {}
-        }
-    }
-    pilots.max(ships)
 }
 
 /// What's in a system, in words.
@@ -118,7 +121,7 @@ struct Words {
 }
 
 /// A line each, the most important first.
-fn lines(there: &[&Found], data: &Universe, types: &Types) -> Vec<String> {
+fn lines(there: &[&Found], data: &Universe, types: &Types, who: &Standings) -> Vec<String> {
     let Words {
         pilots,
         crowd,
@@ -126,25 +129,36 @@ fn lines(there: &[&Found], data: &Universe, types: &Types) -> Vec<String> {
         lost,
         rest,
         no_visual,
-    } = words(there, data, types);
+    } = words(there, data, types, who);
     let who = pilots.or(crowd).into_iter().chain(ships);
     who.chain(rest).chain(no_visual).chain(lost).collect()
 }
 
-fn words(there: &[&Found], data: &Universe, types: &Types) -> Words {
+/// What's said of a friend, or of their ship, in a list.
+pub fn friendly(name: &str, is_friend: bool) -> String {
+    match is_friend {
+        true => format!("{name} (friendly)"),
+        false => name.to_string(),
+    }
+}
+
+fn words(there: &[&Found], data: &Universe, types: &Types, who: &Standings) -> Words {
     let (mut pilots, mut others, mut ships) = (Vec::new(), 0, Vec::new());
     let (mut rest, mut lost, mut no_visual) = (Vec::new(), Vec::new(), None);
     let name = |id: u32| types.get(id).map_or("Unknown ship", |t| t.name.as_str());
     for found in there {
         match found {
-            Found::Pilot { name, .. } => pilots.push(name.as_str()),
+            Found::Pilot { id, name, .. } => pilots.push((who.is_friend(*id), name.as_str())),
             Found::Others(n) => others += n,
             Found::Ship { ship, count } => {
                 let name = name(*ship);
-                ships.push(match count {
-                    0 | 1 => name.to_string(),
+                let count = (*count).max(1);
+                let theirs = who.whose(there.iter().copied(), *ship, count).friends;
+                let said = match count {
+                    1 => name.to_string(),
                     n => format!("{n} × {name}"),
-                });
+                };
+                ships.push((theirs == count, friendly(&said, theirs == count)));
             }
             Found::Gate { to, ansiblex } => {
                 let what = if *ansiblex { "Ansiblex" } else { "gate" };
@@ -158,14 +172,22 @@ fn words(there: &[&Found], data: &Universe, types: &Types) -> Words {
             Found::GateCamp => rest.push("Gate camp".into()),
             Found::CombatProbes => rest.push("Combat probes".into()),
             Found::Bubbles => rest.push("Bubbles".into()),
-            Found::Kill { lost: ship, .. } => lost.push(name(*ship)),
+            Found::Kill {
+                lost: ship, victim, ..
+            } => {
+                let friend = victim.as_ref().is_some_and(|(id, _)| who.is_friend(*id));
+                lost.push(friendly(name(*ship), friend));
+            }
         }
     }
+    // Friends last.
+    pilots.sort_by_key(|(friend, _)| *friend);
+    ships.sort_by_key(|(friend, _)| *friend);
     let unnamed = others as usize + pilots.len().saturating_sub(NAMES);
     let named = pilots
         .iter()
         .take(NAMES)
-        .copied()
+        .map(|&(friend, name)| friendly(name, friend))
         .collect::<Vec<_>>()
         .join(", ");
     let (pilots, crowd) = match (named.is_empty(), unnamed) {
@@ -187,7 +209,10 @@ fn words(there: &[&Found], data: &Universe, types: &Types) -> Words {
     Words {
         pilots,
         crowd,
-        ships: (!ships.is_empty()).then(|| ships.join(", ")),
+        ships: (!ships.is_empty()).then(|| {
+            let ships: Vec<String> = ships.into_iter().map(|(_, said)| said).collect();
+            ships.join(", ")
+        }),
         lost,
         rest,
         no_visual,
@@ -244,28 +269,72 @@ mod tests {
             ),
             (6, (0..5).map(|i| dated(5, kill(i), None)).collect()),
         ]);
-        let layer = layer(&known, data, types);
+        let layer = layer(&known, data, types, &Standings::default());
         assert_eq!(layer.len(), 5);
         // Nobody counted them.
         let spike = &layer[&5];
-        assert_eq!((spike.count, spike.danger), (0, 10));
+        assert_eq!((spike.crowd.hostiles, spike.danger), (0, 10));
         assert_eq!(spike.lines, ["Spike", "Sabre lost"]);
         assert_eq!(layer[&6].lines, ["Sabre, Sabre, Sabre and 2 more lost"]);
         let first = &layer[&1];
-        assert_eq!((first.time, first.count, first.clear), (20, 4, false));
+        assert_eq!(
+            (first.time, first.crowd.hostiles, first.clear),
+            (20, 4, false)
+        );
         assert_eq!(first.danger, 4);
         assert_eq!(first.lines, ["Pilot 1 +3", "2 × Sabre", "On the Jita gate"]);
         let clear = &layer[&2];
-        assert_eq!((clear.time, clear.count, clear.clear), (30, 0, true));
+        assert_eq!(
+            (clear.time, clear.crowd.hostiles, clear.clear),
+            (30, 0, true)
+        );
         assert!(clear.lines.is_empty());
         assert!(layer[&3].lines[0].ends_with("Pilot 2 +4"));
+    }
+
+    #[test]
+    fn says_who_is_a_friend() {
+        use crate::standings::tests::{ana_and, FOE, FRIEND};
+        let (data, types) = (crate::eve_data::universe(), crate::eve_data::types());
+        let sabre = types.ship("Sabre").unwrap().id;
+        let pilot = |id, ship| Found::Pilot {
+            id,
+            name: format!("Pilot {id}"),
+            ship,
+        };
+        let ship = Found::Ship {
+            ship: sabre,
+            count: 1,
+        };
+        let said = |found: Vec<Found>| {
+            let dated = found.into_iter().map(|found| Dated {
+                time: 5,
+                found,
+                cleared: None,
+            });
+            Intel::new(&dated.collect::<Vec<_>>(), data, types, &ana_and())
+        };
+        let both = said(vec![
+            pilot(FRIEND, Some(sabre)),
+            pilot(FOE, None),
+            ship.clone(),
+        ]);
+        let friends = ["Pilot 20, Pilot 10 (friendly)", "Sabre (friendly)"];
+        assert_eq!(both.lines, friends);
+        assert_eq!((both.danger, both.only_friends), (1, false));
+        assert!(both.is_fresh(5));
+        let ships: Vec<bool> = both.ships.iter().map(|s| s.friend).collect();
+        assert_eq!(ships, [false, true]);
+        let only = said(vec![pilot(FRIEND, Some(sabre)), ship]);
+        assert!(only.only_friends && !only.is_fresh(5) && only.danger == 0);
     }
 
     #[test]
     fn ages() {
         let intel = Intel {
             time: 1000,
-            count: 1,
+            crowd: Crowd::default(),
+            only_friends: false,
             danger: 1,
             clear: false,
             lines: vec![],

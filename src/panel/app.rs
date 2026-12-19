@@ -145,12 +145,13 @@ impl Panel {
         let intel = Intel::start(&store, cx);
         let mining = Mining::start(&store, &intel, matches!(mode, Mode::Window(_)), cx);
         let logins = Logins::new(cx);
+        let standings = Standings::start(&store, &intel, &logins, cx);
         let shared = Shared {
-            standings: Standings::start(&store, &intel, &logins, cx),
             store: store.clone(),
             live,
             status,
-            happened: Happened::start(&store, &intel, &mining, cx),
+            happened: Happened::start(&store, &intel, &mining, &standings, cx),
+            standings,
             mining,
             intel,
             logins,

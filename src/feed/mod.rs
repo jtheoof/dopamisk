@@ -26,6 +26,7 @@ use crate::intel::range::Range;
 use crate::intel::state::{merge, Found, Sense};
 use crate::map::intel::NEW;
 use crate::notifications::{reason, Notification, Origin};
+use crate::standings::Standings;
 
 pub use entry::{Entry, Kind, Message, What};
 
@@ -53,6 +54,10 @@ pub struct History {
     /// What alerts asked for: the system, when it was told, and their
     /// sentences. For when the same is read again.
     asked_for: VecDeque<(usize, i64, Vec<String>)>,
+    /// Who's a friend, and the entries where only those are: they're listed,
+    /// but no news.
+    who: Rc<Standings>,
+    friendly: HashSet<u64>,
 }
 
 impl History {
@@ -76,6 +81,20 @@ impl History {
         (self.choice, self.range, self.jumps) = (choice.clone(), range, jumps.clone());
         self.settle();
         true
+    }
+
+    /// Who's a friend now. Whether that changes what's news.
+    pub fn know(&mut self, who: Rc<Standings>) -> bool {
+        let before = std::mem::take(&mut self.friendly);
+        self.who = who;
+        self.find_friends();
+        before != self.friendly
+    }
+
+    /// What an alert asked for is news all the same.
+    fn find_friends(&mut self) {
+        let quiet = |e: &&Rc<Entry>| e.alerted.is_none() && e.only_friends(&self.who);
+        self.friendly = self.kept.iter().filter(quiet).map(|e| e.id).collect();
     }
 
     pub fn range(&self) -> &Range {
@@ -107,6 +126,7 @@ impl History {
         self.kept.retain(|_| keep.next() == Some(true));
         let there: HashSet<u64> = self.kept.iter().map(|e| e.id).collect();
         self.unseen.retain(|id| there.contains(id));
+        self.find_friends();
     }
 
     /// The places of those that a choice lists.
@@ -182,7 +202,7 @@ impl History {
 
     /// Whether there's something in an entry that the player hasn't seen.
     pub fn is_new(&self, id: u64) -> bool {
-        self.unseen.contains(&id)
+        self.unseen.contains(&id) && !self.friendly.contains(&id)
     }
 
     /// The player saw these. Whether any of them was new.
@@ -667,7 +687,7 @@ mod tests {
     /// When and what, the newest first.
     fn all(history: &Told) -> Vec<(i64, String)> {
         let say = |e: &Rc<Entry>| {
-            let said = e.said(universe(), types());
+            let said = e.said(universe(), types(), &Standings::default());
             let what = std::iter::once(said.first).chain(said.rest);
             (e.time, what.collect::<Vec<_>>().join("; "))
         };

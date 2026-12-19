@@ -521,7 +521,8 @@ mod tests {
     fn hostiles_by_how_many() {
         let intel = |count| Intel {
             time: 0,
-            count,
+            crowd: Default::default(),
+            only_friends: false,
             danger: count,
             clear: count == 0,
             lines: vec![],

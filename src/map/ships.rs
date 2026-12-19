@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 use super::intel::{Age, Layer};
 use crate::eve_data::types::Types;
 use crate::intel::state::Found;
+use crate::standings::sides::Crowd;
+use crate::standings::Standings;
 
 /// As EVE's overview tells ships apart, from the one that matters most.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -81,22 +83,38 @@ impl Class {
     }
 }
 
+/// One of the ships around a system. Hostiles go before friends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Ship {
+    pub friend: bool,
+    pub class: Class,
+}
+
 /// The most symbols around a system.
 const MOST: usize = 8;
 
-/// A symbol for each hostile there, `count` in all, the biggest ships
-/// first. Of too many, at least one of each class there is room for.
-pub fn around(there: &[&Found], count: u32, types: &Types) -> Vec<Class> {
-    let mut all: Vec<Class> = Vec::new();
+/// A symbol for each of the `crowd` there, the hostiles and the biggest
+/// ships first. Of too many, at least one of each class there is room for.
+pub fn around(there: &[&Found], crowd: Crowd, types: &Types, who: &Standings) -> Vec<Ship> {
+    let mut all: Vec<Ship> = Vec::new();
+    let mut add = |friend, class, count: u32| {
+        let ship = Ship { friend, class };
+        all.extend(std::iter::repeat_n(ship, MOST.min(count as usize)));
+    };
+    let (mut hostiles, mut friends) = (0, 0);
     for found in there {
         if let Found::Ship { ship, count } = found {
             let class = Class::of(*ship, types);
-            let room = MOST.min(*count.max(&1) as usize);
-            all.extend(std::iter::repeat_n(class, room));
+            let count = (*count).max(1);
+            let theirs = who.whose(there.iter().copied(), *ship, count).friends;
+            add(false, class, count - theirs);
+            add(true, class, theirs);
+            (hostiles, friends) = (hostiles + count - theirs, friends + theirs);
         }
     }
-    let unseen = (count as usize).saturating_sub(all.len()).min(MOST);
-    all.extend(std::iter::repeat_n(Class::Unknown, unseen));
+    let unknown = Class::Unknown;
+    add(false, unknown, crowd.hostiles.saturating_sub(hostiles));
+    add(true, unknown, crowd.friends.saturating_sub(friends));
     all.sort_unstable();
     if all.len() > MOST {
         let mut one_each = all.clone();
@@ -118,8 +136,8 @@ const NAMED: usize = 8;
 /// The classes drawn, for the legend: EVE's, the worst first, and the one
 /// that's ours last, which nobody knows from the game. And how many are
 /// left out.
-pub fn named<'a>(drawn: impl Iterator<Item = &'a [Class]>) -> (Vec<Class>, usize) {
-    let mut all: Vec<Class> = drawn.flatten().copied().collect();
+pub fn named<'a>(drawn: impl Iterator<Item = &'a [Ship]>) -> (Vec<Class>, usize) {
+    let mut all: Vec<Class> = drawn.flatten().map(|s| s.class).collect();
     all.sort_unstable_by_key(|&c| (c == Class::Unknown, c));
     all.dedup();
     let unknown = all.pop_if(|c| *c == Class::Unknown);
@@ -151,6 +169,7 @@ pub fn turning(
     let mut fresh: Vec<(u32, i64, usize)> = seen
         .filter_map(|system| Some((intel.get(&system)?, system)))
         .filter(|(intel, _)| !intel.ships.is_empty() && intel.age(now) != Age::Old)
+        .filter(|(intel, _)| !intel.only_friends)
         .map(|(intel, system)| (far(system), -intel.time, system))
         .collect();
     fresh.sort_unstable();
@@ -212,7 +231,19 @@ mod tests {
 
     fn drawn(said: &[(&str, u32)], count: u32) -> Vec<Class> {
         let found = ships(said);
-        around(&found.iter().collect::<Vec<_>>(), count, types())
+        let crowd = Crowd {
+            hostiles: count,
+            friends: 0,
+        };
+        let who = Standings::default();
+        let drawn = around(&found.iter().collect::<Vec<_>>(), crowd, types(), &who);
+        drawn.into_iter().map(|s| s.class).collect()
+    }
+
+    fn hostile(classes: &[Class]) -> Vec<Ship> {
+        let friend = false;
+        let all = classes.iter().map(|&class| Ship { friend, class });
+        all.collect()
     }
 
     #[test]
@@ -271,13 +302,16 @@ mod tests {
     #[test]
     fn the_legend_names_what_is_drawn() {
         use Class::*;
-        let drawn: [&[Class]; 2] = [&[Cruiser, Unknown, Capsule], &[Titan, Cruiser]];
+        let drawn = [
+            hostile(&[Cruiser, Unknown, Capsule]),
+            hostile(&[Titan, Cruiser]),
+        ];
         assert_eq!(
-            named(drawn.into_iter()),
+            named(drawn.iter().map(Vec::as_slice)),
             (vec![Titan, Cruiser, Capsule, Unknown], 0)
         );
         assert_eq!(named([].into_iter()), (vec![], 0));
-        let many: [&[Class]; 1] = [&[
+        let many = hostile(&[
             Titan,
             Dreadnought,
             Carrier,
@@ -288,19 +322,20 @@ mod tests {
             Unknown,
             Hauler,
             Miner,
-        ]];
-        let (named, left) = named(many.into_iter());
+        ]);
+        let (named, left) = named([&many[..]].into_iter());
         assert_eq!((named.len(), named[7], left), (NAMED, Unknown, 2));
     }
 
     fn heard(ago: i64, ships: &[Class]) -> Intel {
         Intel {
             time: 1000 - ago,
-            count: 1,
+            crowd: Crowd::default(),
+            only_friends: false,
             danger: 1,
             clear: false,
             lines: Vec::new(),
-            ships: ships.to_vec(),
+            ships: hostile(ships),
         }
     }
 

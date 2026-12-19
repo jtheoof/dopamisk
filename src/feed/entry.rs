@@ -3,8 +3,9 @@
 
 use crate::eve_data::{self, types::Types, universe::Universe};
 use crate::intel::state::{Dated, Found};
-use crate::map::intel;
+use crate::map::intel::{self, friendly};
 use crate::notifications::{Notification, Origin};
+use crate::standings::Standings;
 
 /// What it's about, for its icon, and to choose which are listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -104,6 +105,18 @@ pub struct Said {
     pub first: String,
     /// The rest, what matters the most first.
     pub rest: Vec<String>,
+    pub mood: Mood,
+}
+
+/// What its colour says as well.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Mood {
+    #[default]
+    Plain,
+    /// Nobody's there but friends.
+    Friends,
+    /// A friend lost something.
+    Loss,
 }
 
 impl Said {
@@ -111,6 +124,7 @@ impl Said {
         Said {
             first: first.into(),
             rest,
+            mood: Mood::Plain,
         }
     }
 }
@@ -160,6 +174,12 @@ impl Entry {
         })
     }
 
+    /// Only friends are there, and nothing happened to them: no news.
+    pub fn only_friends(&self, who: &Standings) -> bool {
+        let there = self.found().iter().filter(|d| d.cleared.is_none());
+        who.only_friends(there.map(|d| &d.found))
+    }
+
     /// Where it is: the system, or what stands for one.
     pub fn place(&self, data: &Universe) -> String {
         match (&self.what, self.system) {
@@ -174,18 +194,25 @@ impl Entry {
         }
     }
 
-    pub fn said(&self, data: &Universe, types: &Types) -> Said {
+    pub fn said(&self, data: &Universe, types: &Types, who: &Standings) -> Said {
         match &self.what {
-            What::Intel(i) if self.kind() == Kind::Kill => killed(&i.found, data, types),
+            What::Intel(i) if self.kind() == Kind::Kill => killed(&i.found, data, types, who),
             What::Intel(i) => {
-                let (count, mut rest) = intel::Intel::summary(&i.found, data, types);
-                let first = match (i.clear, count) {
-                    (true, _) => "Reported clear".into(),
-                    (_, 0) if !rest.is_empty() => rest.remove(0),
-                    (_, 0) => "Intel".into(),
-                    (_, n) => hostiles(n),
+                let (crowd, mut rest) = intel::Intel::summary(&i.found, data, types, who);
+                let first = match (i.clear, crowd.said(), crowd.friendly()) {
+                    (true, ..) => "Reported clear".into(),
+                    (_, Some(hostiles), Some(friends)) if crowd.hostiles > 0 => {
+                        format!("{hostiles}, {friends}")
+                    }
+                    (_, Some(count), _) => count,
+                    (_, None, _) if !rest.is_empty() => rest.remove(0),
+                    (_, None, _) => "Intel".into(),
                 };
-                Said::new(first, rest)
+                let mut said = Said::new(first, rest);
+                if !i.clear && crowd.hostiles == 0 && crowd.friends > 0 {
+                    said.mood = Mood::Friends;
+                }
+                said
             }
             What::Note(note) => noted(note, self.system.is_some()),
             What::Threat(threat) => threat.said(types),
@@ -279,20 +306,42 @@ pub fn lost_by(ship: Option<&str>, victim: Option<&str>) -> String {
 }
 
 /// What was lost, then those who did it.
-fn killed(found: &[Dated], data: &Universe, types: &Types) -> Said {
+fn killed(found: &[Dated], data: &Universe, types: &Types, who: &Standings) -> Said {
     let is_kill = |d: &&Dated| matches!(d.found, Found::Kill { .. });
-    let lost = found.iter().filter(is_kill).filter_map(|d| match d.found {
-        Found::Kill { lost, .. } => Some(types.get(lost).map_or("Ship", |t| t.name.as_str())),
+    let lost = found.iter().filter_map(|d| match &d.found {
+        Found::Kill { lost, victim, .. } => {
+            let friend = victim.as_ref().is_some_and(|(id, _)| who.is_friend(*id));
+            Some((friend, types.get(*lost).map_or("Ship", |t| t.name.as_str())))
+        }
         _ => None,
     });
-    let lost: Vec<&str> = lost.collect();
+    let lost: Vec<(bool, &str)> = lost.collect();
     let others: Vec<Dated> = found.iter().filter(|d| !is_kill(d)).cloned().collect();
-    let (_, rest) = intel::Intel::summary(&others, data, types);
-    let first = match lost.len() {
-        1 => format!("Kill: {}", lost[0]),
-        n => format!("{n} kills: {}", lost.join(", ")),
+    let (_, rest) = intel::Intel::summary(&others, data, types, who);
+    let losses = lost.iter().filter(|(friend, _)| *friend).count();
+    let what = match (lost.len() - losses, losses) {
+        (1, 0) => "Kill".into(),
+        (0, 1) => "Loss".into(),
+        (n, 0) => format!("{n} kills"),
+        (0, n) => format!("{n} losses"),
+        (kills, losses) => {
+            let s = |n, one: &str, many: &str| if n == 1 { one.to_string() } else { many.into() };
+            let kills = format!("{kills} {}", s(kills, "kill", "kills"));
+            format!("{kills}, {losses} {}", s(losses, "loss", "losses"))
+        }
     };
-    Said::new(first, rest)
+    let all_alike = losses == 0 || losses == lost.len();
+    let names = lost
+        .iter()
+        .map(|&(friend, name)| friendly(name, friend && !all_alike));
+    let first = format!("{what}: {}", names.collect::<Vec<_>>().join(", "));
+    Said {
+        mood: match losses {
+            0 => Mood::Plain,
+            _ => Mood::Loss,
+        },
+        ..Said::new(first, rest)
+    }
 }
 
 /// A chat message, or what happened to my character, who's named below if
@@ -353,7 +402,7 @@ mod tests {
 
     /// Where, what and the rest, on two lines.
     fn lines(entry: &Entry) -> [String; 2] {
-        let Said { first, rest } = entry.said(universe(), types());
+        let Said { first, rest, .. } = entry.said(universe(), types(), &Standings::default());
         let place = entry.place(universe());
         [format!("{place} {first}"), rest.join(", ")]
     }
@@ -466,5 +515,55 @@ mod tests {
         assert_eq!(note.system, Some(30_000_142));
         assert_eq!(note.because, clear.alerts);
         assert!(clear.is_clear() && clear.kind() == Kind::Intel);
+    }
+
+    #[test]
+    fn says_who_is_a_friend_and_who_lost() {
+        use crate::standings::tests::{ana_and, FOE, FRIEND};
+        let loki = types().ship("Loki").unwrap().id;
+        let pilot = |id| Found::Pilot {
+            id,
+            name: format!("Pilot {id}"),
+            ship: None,
+        };
+        let kill = |id, victim| Found::Kill {
+            id,
+            lost: loki,
+            victim: Some((victim, "Tess".into())),
+        };
+        let said = |message: bool, found: Vec<Found>| {
+            let message = message.then(|| Message {
+                time: 100,
+                author: "Scout".into(),
+                channel: "test.intel".into(),
+                text: String::new(),
+            });
+            let found = found.into_iter().map(|found| Dated {
+                time: 100,
+                found,
+                cleared: None,
+            });
+            let intel = Intel {
+                clear: false,
+                message,
+                found: found.collect(),
+            };
+            let entry = entry(What::Intel(intel), universe().find("Jita"));
+            let who = ana_and();
+            let said = entry.said(universe(), types(), &who);
+            (said, entry.only_friends(&who))
+        };
+        let (both, only) = said(true, vec![pilot(FRIEND), pilot(FOE)]);
+        assert_eq!(both.first, "1 hostile, 1 friendly");
+        assert_eq!(both.rest, ["Pilot 20, Pilot 10 (friendly)"]);
+        assert!(both.mood == Mood::Plain && !only);
+        let (friends, only) = said(true, vec![pilot(FRIEND)]);
+        assert_eq!(friends.first, "Only friends");
+        assert!(friends.mood == Mood::Friends && only);
+        let (loss, only) = said(false, vec![kill(1, FRIEND), pilot(FOE)]);
+        assert_eq!(loss.first, "Loss: Loki");
+        assert!(loss.mood == Mood::Loss && !only);
+        let (mixed, _) = said(false, vec![kill(1, FRIEND), kill(2, FOE)]);
+        assert_eq!(mixed.first, "1 kill, 1 loss: Loki (friendly), Loki");
     }
 }

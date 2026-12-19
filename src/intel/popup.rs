@@ -6,6 +6,8 @@ use crate::eve_data::types::Types;
 use crate::intel::state::{Dated, Found};
 use crate::pilots::stats::Stats;
 use crate::pilots::tags::Mark;
+use crate::standings::sides::{Crowd, Whose};
+use crate::standings::Standings;
 
 /// What's said of a system, a row each.
 #[derive(Debug, Clone, PartialEq)]
@@ -14,11 +16,12 @@ pub struct Popup {
     pub time: i64,
     /// Said to be clear, of all there was.
     pub clear: bool,
-    /// How many hostiles; 0 when nobody said.
-    pub count: u32,
+    /// How many there are; nobody when nobody said.
+    pub crowd: Crowd,
     pub rows: Vec<Row>,
-    /// Every pilot named, also those there's no row for.
+    /// Every pilot named but the friends, also those there's no row for.
     pub pilots: Vec<u64>,
+    pub friends: Vec<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -36,11 +39,12 @@ pub enum What {
         id: u64,
         name: String,
     },
-    /// Hostiles there's no row for: named or not.
-    MorePilots(u32),
+    /// Those there's no row for, named or not, and how many more friends.
+    MorePilots(u32, u32),
     Ship {
         ship: u32,
         count: u32,
+        whose: Whose,
     },
     MoreShips(u32),
     /// They're at the gate, or Ansiblex, to this system.
@@ -55,7 +59,8 @@ pub enum What {
         /// Their ID and name.
         victim: Option<(u64, String)>,
     },
-    MoreLost(u32),
+    /// How many more, and how many of those friends lost.
+    MoreLost(u32, u32),
     /// All there's no room for.
     More(Left),
 }
@@ -64,6 +69,7 @@ pub enum What {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Left {
     pub pilots: u32,
+    pub friends: u32,
     pub ships: u32,
     pub others: u32,
 }
@@ -82,9 +88,10 @@ impl Popup {
         found: &[Dated],
         most: Most,
         types: &Types,
+        who: &Standings,
         stats: impl Fn(u64) -> Option<&'a Stats>,
     ) -> Popup {
-        Popup::with(found, &[], most, types, stats)
+        Popup::with(found, &[], most, types, who, stats)
     }
 
     /// The same, with the pilots and ships in `first` before the others of
@@ -94,6 +101,7 @@ impl Popup {
         first: &[Found],
         most: Most,
         types: &Types,
+        who: &Standings,
         stats: impl Fn(u64) -> Option<&'a Stats>,
     ) -> Popup {
         let there = || found.iter().filter(|d| d.cleared.is_none());
@@ -130,12 +138,12 @@ impl Popup {
             }
         }
         let named = pilots.len() as u32;
-        let flown: u32 = ships.iter().map(|s| s.2).sum();
-        // The worst first; the last seen, of those alike.
+        let crowd = who.crowd(there().map(|d| &d.found));
+        // The worst first, and friends last; the last seen, of those alike.
         let is_first =
             |id| (first.iter()).any(|f| matches!(f, Found::Pilot { id: i, .. } if *i == id));
         pilots.sort_by_key(|&(time, id, _)| {
-            std::cmp::Reverse((is_first(id), threat(stats(id)), time))
+            std::cmp::Reverse((is_first(id), !who.is_friend(id), threat(stats(id)), time))
         });
         let mass = |ship| types.get(ship).map_or(0, |t| t.mass as u64);
         let is_first =
@@ -160,16 +168,22 @@ impl Popup {
         }));
         let more = others + named - shown as u32;
         if more > 0 {
+            let friends = pilots[shown..].iter().filter(|p| who.is_friend(p.1));
+            let friends = friends.count() as u32;
             let left = pilots[shown..].iter().map(|p| p.0);
             rows.push(Row {
                 time: newest(&mut left.chain((others > 0).then_some(others_time))),
-                what: What::MorePilots(more),
+                what: What::MorePilots(more - friends, friends),
             });
         }
         let shown = room(ships.len(), most.ships);
         rows.extend(ships[..shown].iter().map(|&(time, ship, count)| Row {
             time,
-            what: What::Ship { ship, count },
+            what: What::Ship {
+                ship,
+                count,
+                whose: who.whose(there().map(|d| &d.found), ship, count),
+            },
         }));
         if shown < ships.len() {
             rows.push(Row {
@@ -191,17 +205,24 @@ impl Popup {
             Some(Row { time, what })
         }));
         if shown < lost.len() {
+            let ours = lost[shown..].iter().filter(|(_, found)| {
+                matches!(found, Found::Kill { victim: Some((id, _)), .. } if who.is_friend(*id))
+            });
+            let ours = ours.count() as u32;
             rows.push(Row {
                 time: newest(&mut lost[shown..].iter().map(|l| l.0)),
-                what: What::MoreLost((lost.len() - shown) as u32),
+                what: What::MoreLost((lost.len() - shown) as u32 - ours, ours),
             });
         }
+        let pilots = pilots.iter().map(|p| p.1);
+        let (friends, hostile) = pilots.partition(|&id| who.is_friend(id));
         Popup {
             time: newest(&mut found.iter().map(|d| d.cleared.unwrap_or(d.time))),
             clear: there().next().is_none(),
-            count: (named + others).max(flown),
+            crowd,
             rows,
-            pilots: pilots.iter().map(|p| p.1).collect(),
+            pilots: hostile,
+            friends,
         }
     }
 
@@ -323,8 +344,11 @@ mod tests {
                 },
             ),
         ];
-        let popup = Popup::new(&found, MOST, types(), |_| None);
-        assert_eq!((popup.time, popup.count, popup.clear), (14, 5, false));
+        let popup = Popup::new(&found, MOST, types(), &Standings::default(), |_| None);
+        assert_eq!(
+            (popup.time, popup.crowd.hostiles, popup.clear),
+            (14, 5, false)
+        );
         let rows: Vec<(i64, &What)> = popup.rows.iter().map(|r| (r.time, &r.what)).collect();
         assert_eq!(
             rows,
@@ -337,20 +361,22 @@ mod tests {
                         name: "Pilot 1".into()
                     }
                 ),
-                (9, &What::MorePilots(4)),
+                (9, &What::MorePilots(4, 0)),
                 // The bigger first.
                 (
                     12,
                     &What::Ship {
                         ship: loki,
-                        count: 1
+                        count: 1,
+                        whose: Whose::default()
                     }
                 ),
                 (
                     12,
                     &What::Ship {
                         ship: sabre,
-                        count: 2
+                        count: 2,
+                        whose: Whose::default()
                     }
                 ),
                 (13, &What::Said("No visual")),
@@ -376,9 +402,11 @@ mod tests {
         ]
         .into();
         let found: Vec<Dated> = (1..=8).map(|id| said(id as i64, pilot(id))).collect();
-        let popup = Popup::new(&found, MOST, types(), |id| stats.get(&id));
+        let popup = Popup::new(&found, MOST, types(), &Standings::default(), |id| {
+            stats.get(&id)
+        });
         assert_eq!(popup.shown().collect::<Vec<_>>(), [4, 2, 5]);
-        assert_eq!(popup.rows[3].what, What::MorePilots(5));
+        assert_eq!(popup.rows[3].what, What::MorePilots(5, 0));
         assert_eq!(popup.rows[3].time, 8);
         // The harmless one after those nobody knows.
         assert_eq!(popup.pilots, [4, 2, 5, 8, 7, 6, 3, 1]);
@@ -386,20 +414,53 @@ mod tests {
         assert_eq!((mark.tag, how_many), (Tag::Cyno, 1));
         assert_eq!(worst(&popup.pilots, |_| None), None);
         // One more than there's room for is shown, not counted.
-        let popup = Popup::new(&found[..4], MOST, types(), |_| None);
+        let popup = Popup::new(&found[..4], MOST, types(), &Standings::default(), |_| None);
         assert_eq!(popup.shown().count(), 4);
         assert_eq!(popup.rows.len(), 4);
+    }
+
+    #[test]
+    fn friends_come_last_and_are_no_threat() {
+        use crate::standings::tests::{ana_and, FOE, FRIEND, STRANGER};
+        let who = ana_and();
+        let found = [FRIEND, FOE, STRANGER].map(|id| said(10, pilot(id)));
+        // The friend is the worst of them, and nobody's threat.
+        let stats = cyno(1);
+        let of = |id| (id == FRIEND).then_some(&stats);
+        let popup = Popup::new(&found, MOST, types(), &who, of);
+        assert_eq!(popup.shown().last(), Some(FRIEND));
+        assert_eq!((popup.crowd.hostiles, popup.crowd.friends), (2, 1));
+        assert_eq!(popup.friends, [FRIEND]);
+        assert_eq!(worst(&popup.pilots, of), None);
+        // As high as before anybody was known.
+        let before = Popup::new(&found, MOST, types(), &Standings::default(), of);
+        assert_eq!(popup.rows.len(), before.rows.len());
     }
 
     #[test]
     fn clear_is_not_empty() {
         let mut gone = said(10, pilot(1));
         gone.cleared = Some(30);
-        let popup = Popup::new(&[gone.clone()], MOST, types(), |_| None);
-        assert_eq!((popup.time, popup.clear, popup.count), (30, true, 0));
+        let popup = Popup::new(
+            &[gone.clone()],
+            MOST,
+            types(),
+            &Standings::default(),
+            |_| None,
+        );
+        assert_eq!(
+            (popup.time, popup.clear, popup.crowd),
+            (30, true, Crowd::default())
+        );
         assert!(popup.rows.is_empty() && popup.pilots.is_empty());
         // Clear of them, but not of what's there since.
-        let popup = Popup::new(&[gone, said(40, Found::Ess)], MOST, types(), |_| None);
+        let popup = Popup::new(
+            &[gone, said(40, Found::Ess)],
+            MOST,
+            types(),
+            &Standings::default(),
+            |_| None,
+        );
         assert_eq!((popup.time, popup.clear, popup.rows.len()), (40, false, 1));
     }
 }

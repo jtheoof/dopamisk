@@ -303,24 +303,6 @@ pub struct Dated {
 /// What's known of each system, by its index in the universe.
 pub type Known = BTreeMap<usize, Vec<Dated>>;
 
-/// How many pilots there are, as far as known, and what's as bad as
-/// more of them.
-pub fn danger(known: &[Dated]) -> u32 {
-    let there = || known.iter().filter(|d| d.cleared.is_none());
-    let (mut pilots, mut ships, mut more) = (0, 0, 0);
-    for dated in there() {
-        match dated.found {
-            Found::Pilot { .. } => pilots += 1,
-            Found::Others(n) => pilots += n,
-            Found::Ship { count, .. } => ships += count,
-            Found::GateCamp => more += 3,
-            Found::Spike => more += 10,
-            _ => {}
-        }
-    }
-    pilots.max(ships) + more
-}
-
 /// Add what was seen in a system to what's `known` of it; with `replace`,
 /// whoever was said to be there before isn't any more.
 pub fn merge(known: &mut Vec<Dated>, time: i64, replace: bool, found: &[Found]) {
@@ -656,8 +638,6 @@ mod tests {
         // 4 in all, with Bob.
         chat.say(120, "Scout", "HED-GP  Bob  4 neuts");
         assert_eq!(chat.at("HED-GP"), "Bubbles, Bob, +3");
-        let known = chat.state.known().values().next().unwrap();
-        assert_eq!(danger(known), 4);
     }
 
     #[test]
@@ -742,7 +722,6 @@ mod tests {
             chat.at("HED-GP"),
             "Ana (cleared), 1 Sabre (cleared), GateCamp (cleared), Wormhole"
         );
-        assert_eq!(danger(chat.state.known().values().next().unwrap()), 0);
         chat.say(120, "Scout", "HED-GP  Ana  Bob");
         chat.say(130, "Scout", "Kill: Ana (Sabre)");
         assert_eq!(chat.at("HED-GP"), "GateCamp (cleared), Wormhole, Bob");

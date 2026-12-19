@@ -516,9 +516,10 @@ mod tests {
         let popup = Popup {
             time: 0,
             clear: false,
-            count: 30,
+            crowd: Default::default(),
             rows: vec![row(1), row(2)],
             pilots: (1..=30).collect(),
+            friends: Vec::new(),
         };
         let mut known = Known::default();
         known.take(Learnt::Record(1, Some(Stats::default())));

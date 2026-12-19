@@ -167,20 +167,22 @@ mod tests {
         let note = counted(&told);
         assert_eq!(note.title, "3 hostiles in Jita");
         assert_eq!(note.because, ["When a hostile shows up in Local"]);
-        let drawn = card(&note, false, |_| None).unwrap();
-        assert_eq!((drawn.popup.count, drawn.popup.rows.len()), (3, 0));
+        let drawn = card(&note, false, &Default::default(), |_| None).unwrap();
+        assert_eq!((drawn.popup.crowd.hostiles, drawn.popup.rows.len()), (3, 0));
         (told.known_system, told.place) = (false, "Mia".into());
         let note = counted(&told);
         assert_eq!(note.title, "3 hostiles in Mia's Local");
-        assert!(note.place.is_none() && card(&note, false, |_| None).is_none());
+        assert!(
+            note.place.is_none() && card(&note, false, &Default::default(), |_| None).is_none()
+        );
         // On the overview they may be rats.
         let mut told = report(Watch::Grid, &[], 0).told;
         told.what = "2 entries on Combat".into();
         let note = counted(&told);
         assert_eq!(note.title, "2 entries on Combat in Jita");
-        let drawn = card(&note, false, |_| None).unwrap();
+        let drawn = card(&note, false, &Default::default(), |_| None).unwrap();
         assert_eq!(drawn.says.as_deref(), Some("2 entries on Combat"));
-        assert_eq!((drawn.popup.count, drawn.popup.rows.len()), (0, 0));
+        assert_eq!((drawn.popup.crowd.hostiles, drawn.popup.rows.len()), (0, 0));
     }
 
     #[test]
@@ -192,8 +194,8 @@ mod tests {
         assert_eq!(note.system, Some(30_000_142));
         // Jane is the one who came.
         assert!(matches!(&note.asked[..], [Found::Pilot { id: 1, .. }]));
-        let card = card(&note, false, |_| None).unwrap();
-        assert_eq!(card.popup.count, 14);
+        let card = card(&note, false, &Default::default(), |_| None).unwrap();
+        assert_eq!(card.popup.crowd.hostiles, 14);
         let one = super::note(&report(Watch::Local, &[("Jane", true)], 0));
         assert_eq!((one.title.as_str(), one.asked.len()), ("Jane in Jita", 0));
     }
@@ -215,7 +217,13 @@ mod tests {
         report.told.known_system = false;
         let note = super::note(&report);
         assert_eq!(note.title, "2 pilots on Mia's grid");
-        assert_eq!((note.system, card(&note, false, |_| None)), (None, None));
+        assert_eq!(
+            (
+                note.system,
+                card(&note, false, &Default::default(), |_| None)
+            ),
+            (None, None)
+        );
         assert_eq!(note.lines(), ["Loki: somebody"]);
     }
 }

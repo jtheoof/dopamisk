@@ -6,6 +6,7 @@ use crate::eve_data;
 use crate::intel::popup::{Left, Most, Popup, Row, What};
 use crate::intel::state::{Dated, Found};
 use crate::pilots::stats::Stats;
+use crate::standings::Standings;
 
 /// The most rows on a card, for four of them to fit.
 pub const ROWS: usize = 5;
@@ -36,6 +37,7 @@ pub struct Card {
 pub fn card<'a>(
     note: &Notification,
     all: bool,
+    who: &Standings,
     stats: impl Fn(u64) -> Option<&'a Stats>,
 ) -> Option<Card> {
     let drawn = !matches!(note.origin, Origin::Chat | Origin::Game);
@@ -50,7 +52,7 @@ pub fn card<'a>(
     };
     let found: Vec<Dated> = note.found.iter().cloned().map(dated).collect();
     let most = if all { IN_DETAILS } else { ON_CARD };
-    let mut popup = Popup::with(&found, &note.asked, most, eve_data::types(), stats);
+    let mut popup = Popup::with(&found, &note.asked, most, eve_data::types(), who, stats);
     let mut alerts = Vec::new();
     popup.rows.retain_mut(|row| match &mut row.what {
         What::Alert(said) => {
@@ -67,10 +69,10 @@ pub fn card<'a>(
         .iter()
         .any(|r| matches!(r.what, What::Pilot { .. }))
     {
-        (popup.rows).retain(|row| !matches!(row.what, What::MorePilots(_)));
+        (popup.rows).retain(|row| !matches!(row.what, What::MorePilots(..)));
     }
     if !all {
-        cut(&mut popup.rows, &note.asked, ROWS);
+        cut(&mut popup.rows, &note.asked, &popup.friends, ROWS);
     }
     Some(Card {
         alerts,
@@ -81,12 +83,13 @@ pub fn card<'a>(
 
 /// Keep to `most` rows, the last one saying what had to go: what says the
 /// least goes first, and what was `asked` for last.
-fn cut(rows: &mut Vec<Row>, asked: &[Found], most: usize) {
+fn cut(rows: &mut Vec<Row>, asked: &[Found], friends: &[u64], most: usize) {
     let time = rows.first().map_or(0, |row| row.time);
     let mut left = Left::default();
     rows.retain(|row| match row.what {
-        What::MorePilots(n) => {
+        What::MorePilots(n, friends) => {
             left.pilots += n;
+            left.friends += friends;
             false
         }
         What::MoreShips(n) => {
@@ -99,6 +102,7 @@ fn cut(rows: &mut Vec<Row>, asked: &[Found], most: usize) {
         let (mut pilots, mut ships) = (0, 0);
         let worth = rows.iter().map(|row| match &row.what {
             what if asked.iter().any(|f| is(what, f)) => 7,
+            What::Pilot { id, .. } if friends.contains(id) => 1,
             What::Pilot { .. } => {
                 pilots += 1;
                 [5, 3, 1][(pilots - 1).min(2)]
@@ -117,6 +121,7 @@ fn cut(rows: &mut Vec<Row>, asked: &[Found], most: usize) {
             .min_by_key(|&(i, worth)| (worth, usize::MAX - i));
         let Some((least, _)) = least else { return };
         match rows.remove(least).what {
+            What::Pilot { id, .. } if friends.contains(&id) => left.friends += 1,
             What::Pilot { .. } => left.pilots += 1,
             What::Ship { count, .. } => left.ships += count,
             _ => left.others += 1,
@@ -167,13 +172,14 @@ mod tests {
     }
 
     fn rows(note: &Notification, all: bool) -> Vec<What> {
-        let card = card(note, all, |_| None).unwrap();
+        let card = card(note, all, &Standings::default(), |_| None).unwrap();
         card.popup.rows.into_iter().map(|r| r.what).collect()
     }
 
     fn more(pilots: u32, ships: u32, others: u32) -> What {
         What::More(Left {
             pilots,
+            friends: 0,
             ships,
             others,
         })
@@ -192,7 +198,9 @@ mod tests {
         assert!(matches!(card[2], What::Ship { count: 4, .. }));
         assert!(matches!(card[3], What::Ship { count: 2, .. }));
         assert_eq!(card[4], more(4, 1, 1));
-        let alerts = super::card(&note, false, |_| None).unwrap().alerts;
+        let alerts = super::card(&note, false, &Standings::default(), |_| None)
+            .unwrap()
+            .alerts;
         assert_eq!(alerts, ["Gate camp"]);
         // The details have each.
         let details = rows(&note, true);
@@ -234,7 +242,9 @@ mod tests {
             danger: Some(99),
             ..Default::default()
         };
-        let card = card(&note, false, |id| (id != 3).then_some(&dangerous));
+        let card = card(&note, false, &Standings::default(), |id| {
+            (id != 3).then_some(&dangerous)
+        });
         let rows = card.unwrap().popup.rows;
         assert_eq!(rows.len(), ROWS);
         assert!(matches!(rows[0].what, What::Pilot { id: 3, .. }));
@@ -252,11 +262,29 @@ mod tests {
             danger: Some(99),
             ..Default::default()
         };
-        let before = card(&note, false, |_| None).unwrap().popup;
-        let after = card(&note, false, |id| (id == 1).then_some(&dangerous));
+        let before = card(&note, false, &Standings::default(), |_| None)
+            .unwrap()
+            .popup;
+        let after = card(&note, false, &Standings::default(), |id| {
+            (id == 1).then_some(&dangerous)
+        });
         let after = after.unwrap().popup;
         assert_eq!(before.rows.len(), after.rows.len());
         assert_eq!(after.shown().next(), Some(1));
+    }
+
+    #[test]
+    fn friends_make_room_for_hostiles() {
+        use crate::standings::tests::{ana_and, FOE, FRIEND};
+        let mut found = vec![pilot(FRIEND), pilot(FOE), pilot(3), pilot(4)];
+        found.extend([ship("Sabre", 1), ship("Loki", 1)]);
+        let note = note(Origin::Intel, found);
+        let known = card(&note, false, &ana_and(), |_| None).unwrap().popup;
+        assert!(!known.shown().any(|id| id == FRIEND));
+        let left = known.rows.last().unwrap();
+        assert!(matches!(left.what, What::More(Left { friends: 1, .. })));
+        let before = card(&note, false, &Standings::default(), |_| None);
+        assert_eq!(known.rows.len(), before.unwrap().popup.rows.len());
     }
 
     #[test]
@@ -276,10 +304,18 @@ mod tests {
     #[test]
     fn words_stay_words() {
         for origin in [Origin::Chat, Origin::Game] {
-            assert_eq!(card(&note(origin, vec![pilot(1)]), false, |_| None), None);
+            assert_eq!(
+                card(
+                    &note(origin, vec![pilot(1)]),
+                    false,
+                    &Standings::default(),
+                    |_| None
+                ),
+                None
+            );
         }
         let mut nowhere = note(Origin::Intel, vec![pilot(1)]);
         nowhere.system = None;
-        assert_eq!(card(&nowhere, false, |_| None), None);
+        assert_eq!(card(&nowhere, false, &Standings::default(), |_| None), None);
     }
 }

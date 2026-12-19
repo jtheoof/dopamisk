@@ -220,6 +220,7 @@ impl FeedList {
             }),
             // More about the pilots shown.
             cx.observe(&shared.pilots, |_, _, cx| cx.notify()),
+            cx.observe(&shared.standings, |_, _, cx| cx.notify()),
             // Why nothing is there may be another.
             cx.observe(&shared.intel, |this, _, cx| {
                 if this.listed.is_empty() {
@@ -299,13 +300,14 @@ impl FeedList {
     }
 
     /// How high the entries are with all of them in sight.
-    fn height(&self, window: &Window) -> Pixels {
+    fn height(&self, window: &Window, cx: &App) -> Pixels {
+        let who = self.shared.standings.read(cx).known();
         let is_group = |line: &&Rc<Line>| matches!(***line, Line::Group(_));
         let groups = self.lines.values().filter(is_group).count();
         let groups = size::POPUP_ROW * groups as f32;
         let entries = self.listed.iter().map(|e| match self.open == Some(e.id) {
             true => (self.rows.height_of(e.id as usize)).unwrap_or(window.viewport_size().height),
-            false => entry::height(e),
+            false => entry::height(e, &who),
         });
         entries.fold(groups, |sum, high| sum + high)
     }
@@ -680,11 +682,15 @@ impl FeedList {
     /// Have what isn't known of the pilots shown looked up.
     fn look_up_pilots(&self, window: &Window, cx: &mut Context<Self>) {
         let known = self.shared.pilots.read(cx);
+        let who = self.shared.standings.read(cx).known();
         let open = (self.listed.iter()).find(|e| Some(e.id) == self.open);
-        let open = open.and_then(|e| entry::drawn(e, |id| known.stats(id)).1);
+        let open = open.and_then(|e| entry::drawn(e, &who, |id| known.stats(id)).1);
         let shown: Vec<(&Popup, bool)> = open.iter().map(|(_, c)| (&c.popup, true)).collect();
         let tagged = self.listed.iter().flat_map(|e| e.pilots());
-        let tagged: Vec<u64> = tagged.take(TAGGED).collect();
+        let tagged = tagged.filter(|&id| !who.is_friend(id)).take(TAGGED);
+        // Whoever looks at a friend wants their tags as well.
+        let friends = open.iter().flat_map(|(_, c)| c.popup.friends.clone());
+        let tagged: Vec<u64> = friends.chain(tagged).collect();
         let side = (f32::from(size::POPUP_PICTURE) * window.scale_factor()).round() as u32;
         let (viewer, map) = (viewer(self.place), &self.shared.config(cx).map);
         if let Some(missing) = known.missing(viewer, &shown, &tagged, map, side) {
@@ -711,6 +717,7 @@ fn draw_line(
     let (open, picked) = (list.read(cx).open, list.read(cx).picked_entry());
     let (tags, pictures) = (shared.config(cx).map.tags, shared.config(cx).map.pictures);
     let jumps = shared.intel.read(cx).jumps.clone();
+    let who = shared.standings.read(cx).known();
     let list = list.clone();
     shared.pilots.clone().update(cx, |known, cx| {
         let look = Look {
@@ -719,11 +726,13 @@ fn draw_line(
             now: now(),
             data: eve_data::universe(),
             known,
+            who: &who,
             tags,
             pictures,
             // It's at the entry's start.
             ages: false,
             links: true,
+            all: true,
             keys: place != Place::Dock,
         };
         let entry = match &**line {
@@ -773,7 +782,7 @@ impl Render for FeedList {
             let same = self.blank.is_some() && self.same_height;
             match same {
                 true => self.high,
-                false => self.height(window),
+                false => self.height(window, cx),
             }
         });
         if let Some(high) = high {
@@ -784,7 +793,7 @@ impl Render for FeedList {
                 window.defer(cx, move |window, cx| {
                     let _ = list.update(cx, |list, cx| {
                         let same = list.blank.is_some() && list.same_height;
-                        if !same && list.height(window) != list.high {
+                        if !same && list.height(window, cx) != list.high {
                             cx.notify();
                         }
                     });

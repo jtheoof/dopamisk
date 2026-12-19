@@ -127,6 +127,9 @@ pub struct Map {
     /// The systems whose popup was closed, and when what it said then was
     /// reported: it opens by itself again for what's newer.
     closed: HashMap<usize, i64>,
+    /// Where those reported turned out to be friends, and when they were:
+    /// the popup that opened for it stays its time, and says so.
+    turned: HashMap<usize, i64>,
     /// Whether what happened lately is listed.
     listing: bool,
     status: Rc<Status>,
@@ -164,6 +167,11 @@ impl Screen for Map {
                     map.changed(cx);
                 }
             }),
+            // Who turned out to be a friend.
+            cx.observe(&shared.standings, |map, _, cx| {
+                map.lay(cx);
+                map.changed(cx);
+            }),
             // More about the pilots shown.
             cx.observe(&shared.pilots, |_, _, cx| cx.notify()),
         ];
@@ -193,6 +201,7 @@ impl Screen for Map {
             known: Rc::default(),
             intel: Rc::default(),
             closed: HashMap::new(),
+            turned: HashMap::new(),
             listing: false,
             status: Rc::default(),
             timer: Timer::default(),
@@ -311,14 +320,29 @@ impl Map {
     fn heard(&mut self, cx: &mut Context<Self>) {
         let known = self.shared.intel.read(cx).known.clone();
         if !Rc::ptr_eq(&known, &self.known) {
-            self.intel = Rc::new(intel::layer(&known, self.data, eve_data::types()));
             self.known = known;
+            self.lay(cx);
             let intel = &self.intel;
             (self.closed).retain(|system, _| intel.contains_key(system));
         }
         self.arrived(cx);
         self.work_out();
         cx.notify();
+    }
+
+    /// What's known, for the chart, by who's a friend now.
+    fn lay(&mut self, cx: &mut Context<Self>) {
+        let who = self.shared.standings.read(cx).known();
+        let intel = intel::layer(&self.known, self.data, eve_data::types(), &who);
+        self.turned
+            .retain(|system, at| intel.get(system).is_some_and(|i| i.time == *at));
+        for (&system, now) in intel.iter().filter(|(_, i)| i.only_friends) {
+            let before = self.intel.get(&system);
+            if before.is_some_and(|b| b.time == now.time && !b.only_friends) {
+                self.turned.insert(system, now.time);
+            }
+        }
+        self.intel = Rc::new(intel);
     }
 
     /// Kills in sight are listed, however far from my characters.
@@ -527,7 +551,8 @@ impl Map {
     /// sight and there's room: it's asked for, new, and wasn't closed.
     fn popup_since(&self, system: usize, now: i64, cx: &gpui::App) -> Option<i64> {
         let intel = self.intel.get(&system)?;
-        if !self.settings.popups || intel.clear {
+        let friends = intel.only_friends && !self.turned.contains_key(&system);
+        if !self.settings.popups || intel.clear || friends {
             return None;
         }
         let since = self.shared.happened.read(cx).opens(system, intel.time)?;
@@ -588,7 +613,7 @@ impl Map {
         let heard = self.intel.get(&system);
         popup::Head {
             system,
-            count: heard.map_or(0, |i| i.count),
+            crowd: heard.map(|i| i.crowd).unwrap_or_default(),
             time: heard.map_or(0, |i| i.time),
             clear: heard.is_some_and(|i| i.clear),
             alerts: self.alerts_of(system, cx),
@@ -615,17 +640,21 @@ impl Map {
         cx: &mut gpui::App,
         draw: impl FnOnce(&Look, &mut gpui::App) -> R,
     ) -> R {
+        let who = self.shared.standings.read(cx).known();
         self.shared.pilots.clone().update(cx, |known, cx| {
             let look = Look {
                 t,
                 now: now(),
                 data: self.data,
                 known,
+                who: &who,
                 viewer: Viewer::Map,
                 tags: self.settings.tags,
                 pictures: self.settings.pictures,
                 ages: true,
                 links: true,
+                // The details.
+                all: keys,
                 keys,
             };
             draw(&look, cx)

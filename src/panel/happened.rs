@@ -7,6 +7,7 @@ use gpui::{prelude::*, App, Context, Entity, Subscription};
 
 use super::intel::{AskedFor, Intel, News, Told};
 use super::mining::{sources::Stopped, Mining};
+use super::standings::Standings;
 use super::store::Store;
 use crate::config::Near;
 use crate::feed::{History, Message};
@@ -42,6 +43,7 @@ impl Happened {
         store: &Entity<Store>,
         intel: &Entity<Intel>,
         mining: &Entity<Mining>,
+        standings: &Entity<Standings>,
         cx: &mut App,
     ) -> Entity<Happened> {
         cx.new(|cx| {
@@ -52,6 +54,11 @@ impl Happened {
                 _subs: vec![
                     cx.observe(store, |h: &mut Happened, _, cx| h.look_again(cx)),
                     cx.observe(intel, |h, _, cx| h.look_again(cx)),
+                    cx.observe(standings, |h, standings, cx| {
+                        if h.history.know(standings.read(cx).known()) {
+                            cx.notify();
+                        }
+                    }),
                     cx.subscribe(intel, |h, _, news: &News, cx| h.came(news, cx)),
                     cx.subscribe(intel, |h, _, asked: &AskedFor, cx| h.asked_for(asked, cx)),
                     cx.subscribe(mining, |h, _, stopped: &Stopped, cx| h.stopped(stopped, cx)),
