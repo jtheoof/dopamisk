@@ -79,7 +79,7 @@ fn system(system: &Option<String>) -> String {
 pub fn local_line(name: &str, s: &ClientStatus) -> ClientLine {
     let (seen, tone) = match (s.last_shot.elapsed() < s.fresh_for, s.threats) {
         (false, _) => (STALE.to_string(), Tone::Negative),
-        (true, None) => ("region outside the frame".to_string(), Tone::Negative),
+        (true, None) => (OUTSIDE_WINDOW.to_string(), Tone::Negative),
         (true, Some(0)) => ("clear".to_string(), Tone::Positive),
         (true, Some(n)) => (local_scan::threats_label(n), Tone::Negative),
     };
@@ -93,6 +93,9 @@ pub fn local_line(name: &str, s: &ClientStatus) -> ClientLine {
 
 /// What a client shows when it sent no frame lately.
 const STALE: &str = "no frames (minimized?)";
+
+/// What a smaller client may show.
+const OUTSIDE_WINDOW: &str = "region outside the window";
 
 /// What the grid scan sees in a client: red when it can't watch or
 /// alerts, green when a tab that alerts is empty, dim otherwise (a tab
@@ -122,10 +125,12 @@ pub fn grid_line(name: &str, s: &GridStatus) -> ClientLine {
     ClientLine {
         name: name.to_string(),
         system: system(&s.system),
-        seen: if fresh {
-            s.view.describe()
-        } else {
-            STALE.to_string()
+        seen: match &s.view {
+            _ if !fresh => STALE.to_string(),
+            // Likely nothing is wrong, or another tab's is out of the box.
+            GridView::NoTab => "no tab in sight (docked?)".to_string(),
+            GridView::Outside => OUTSIDE_WINDOW.to_string(),
+            view => view.describe(),
         },
         tone,
     }
@@ -446,7 +451,7 @@ mod tests {
         let red = local_line("A", &local(Some(3), now));
         assert_eq!(said(&red), ("3 hostiles", "negative"));
         let out = local_line("A", &local(None, now));
-        assert_eq!(said(&out), ("region outside the frame", "negative"));
+        assert_eq!(said(&out), (OUTSIDE_WINDOW, "negative"));
         let stale = local_line("A", &local(Some(0), Duration::from_secs(10)));
         assert_eq!(said(&stale), (STALE, "negative"));
     }
@@ -468,7 +473,8 @@ mod tests {
             said(&line(tab_view(1, false, 2))),
             ("Tab 2: no alert", "secondary")
         );
-        assert_eq!(tone_of(GridView::NoTab), "secondary");
+        let docked = line(GridView::NoTab);
+        assert_eq!(said(&docked), ("no tab in sight (docked?)", "secondary"));
         assert_eq!(tone_of(GridView::Outside), "negative");
         assert_eq!(tone_of(GridView::NotSetUp), "negative");
         assert_eq!(line(tab_view(0, false, 0)).system, "?");
