@@ -24,8 +24,8 @@ use crate::eve_login::{Known, Use};
 use crate::panel::app::show_screen;
 use crate::panel::kit::{
     column, icons, row, set_text, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, FormRow,
-    Group, InputEvent, InputState, Link, Note, Section, SideButtons as _, Tabs, TextInput, Tone,
-    WideChoice,
+    Group, HelpIcon, InputEvent, InputState, Link, Note, Section, SideButtons as _, Tabs,
+    TextInput, Tone, WideChoice,
 };
 use crate::panel::screens::{logins::without, Shared};
 use crate::panel::theme::{color, size, text, tokens};
@@ -557,6 +557,28 @@ impl Editor {
                     state.update(cx, |s, cx| s.change(change, cx))
                 })
         });
+        // Where reports come from, and not one more of them.
+        let on = self.shared.config(cx).intel.kills;
+        let says = if on {
+            "The killers and their ships count as reported where the kill was."
+        } else {
+            "“Kills from zKillboard” is off on the Intel screen."
+        };
+        let kills = self.flag(
+            "Also Look at Kills on zKillboard",
+            d.intel.kills,
+            |d, on| d.intel.kills = on,
+        );
+        let not_ours = "Kills that your own alliance or corporation made are left out.";
+        let kills = row()
+            .gap(size::S8)
+            .child(kills.disabled(!on))
+            .child(HelpIcon::new("kills-help", not_ours));
+        let kills = div().pt(size::S12).child(kills).child(
+            div()
+                .pl(size::S24)
+                .child(Note::new(says, Tone::Secondary).dense()),
+        );
         let what = Section::new("What Is Reported")
             .subtitle("Any one of these sets it off.")
             .child(several(boxes))
@@ -569,8 +591,8 @@ impl Editor {
                         Dropdown::new(&self.class).placeholder("Add a class"),
                     ))
                     .children(classes),
-            );
-        let kills = self.shared.config(cx).intel.kills;
+            )
+            .child(kills);
         let system = matches!(d.intel.near, Near::System(_));
         let place = Section::new("Where")
             .child(
@@ -602,19 +624,7 @@ impl Editor {
                     }),
                 )
             })
-            .when(d.intel.asks_docked(), |s| s.children(self.unknown(d, cx)))
-            .child(
-                self.flag("Kills on zKillboard Count Too", d.intel.kills, |d, on| {
-                    d.intel.kills = on
-                })
-                .disabled(!kills),
-            )
-            .when(!kills, |s| {
-                s.child(Note::new(
-                    "Kills are switched off on the Intel screen.",
-                    Tone::Secondary,
-                ))
-            });
+            .when(d.intel.asks_docked(), |s| s.children(self.unknown(d, cx)));
         // First where, which a small window would have out of sight.
         let place = column(size::S24)
             .children(needs_channels(&self.shared, cx))
