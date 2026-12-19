@@ -154,6 +154,21 @@ impl Book {
         self.undo(source, before)
     }
 
+    /// `source` told of these sites, and nothing of others.
+    pub fn add(&mut self, source: &Source, reports: Vec<Report>) -> Undo {
+        let told = self.entry(source);
+        let before = told.reports.clone();
+        for report in tidy(reports) {
+            let same = |r: &Report| r.system == report.system && r.name == report.name;
+            match told.reports.iter().position(same) {
+                Some(at) => told.reports[at] = report,
+                None if told.reports.len() < MOST => told.reports.push(report),
+                None => {}
+            }
+        }
+        self.undo(source, before)
+    }
+
     /// Forget all that `source` said.
     pub fn forget(&mut self, source: &Source) {
         self.told.retain(|t| t.source != *source);
@@ -181,6 +196,13 @@ impl Book {
     pub fn count(&self, source: &Source) -> (usize, usize) {
         let told = self.told.iter().find(|t| t.source == *source);
         told.map_or((0, 0), |t| count(&t.reports))
+    }
+
+    /// How many sites `source` told of in `system`.
+    pub fn count_in(&self, source: &Source, system: u32) -> usize {
+        let told = self.told.iter().find(|t| t.source == *source);
+        let there = told.map(|t| t.reports.iter().filter(|r| r.system == system));
+        there.map_or(0, Iterator::count)
     }
 
     /// The sites of each system, by its EVE ID: those available first, then
@@ -427,6 +449,10 @@ mod tests {
         let first = book.replace_in(&Source::Scan, &[JITA], vec![a]);
         book.replace_in(&Source::Scan, &[AMARR], vec![b]);
         assert_eq!(book.count(&Source::Scan), (2, 2));
+        let later = site(AMARR, "Omber Deposit", State::Available, NOW + 60);
+        let other = site(AMARR, "Gneiss Deposit", State::Available, NOW + 60);
+        book.add(&Source::Scan, vec![later, other]);
+        assert_eq!(book.count(&Source::Scan), (3, 2));
         book.replace_in(&Source::Scan, &[AMARR], vec![]);
         assert_eq!(book.count(&Source::Scan), (1, 1));
         book.take_back(first);
