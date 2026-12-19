@@ -357,7 +357,7 @@ pub fn grid_picked(
             None,
             Err(
                 "Region saved, but the box had no selected tab: the tabs aren't set up. \
-                 Change Region… with the overview's tabs in the box."
+                 Press Change Region with the overview's tabs in the box."
                     .into(),
             ),
         ),
