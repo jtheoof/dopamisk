@@ -1260,6 +1260,7 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
+ "skrifa 0.40.0",
  "smithay-client-toolkit",
  "swash",
  "toml 0.8.23",

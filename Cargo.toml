@@ -93,6 +93,10 @@ httpdate = "1"
 [dev-dependencies]
 # Unique socket and temp dir names for the integration tests.
 uuid = { version = "1", features = ["v4"] }
+# The try-out that reads names from pictures of the client
+# (examples/read_names): draws EVE's font with FreeType's auto-hinter, as
+# the client does. Already in the tree through swash.
+skrifa = "0.40"
 
 [target.'cfg(unix)'.dependencies]
 x11rb = { version = "0.13", features = ["all-extensions", "cursor"] }
