@@ -26,6 +26,7 @@ use crate::eve_data;
 use crate::intel::positions::now;
 use crate::intel::range::{label, Range};
 use crate::intel::state::{Found, Known};
+use crate::map::intel::friendly;
 use crate::panel::kit::{
     flag, Button, Checkbox, Choice, Choices, Dropdown, InputEvent, InputState, Link, TextInput,
 };
@@ -35,7 +36,7 @@ use crate::panel::screens::intel_rows::{
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::Tokens;
-use crate::standings::Standings;
+use crate::standings::{sides, Standings};
 
 /// How often the ages are looked at.
 const TICK: Duration = Duration::from_secs(1);
@@ -488,20 +489,20 @@ fn crowd(crowd: &Crowd, there: bool, who: &Standings, t: &Tokens, words: &mut Ve
         t.text_secondary
     });
     let names = crowd.pilots.iter().cloned();
-    words.extend(names.map(|(id, name)| known_pilot(id, name, ink, who, t)));
+    words.extend(names.map(|(id, name)| known_pilot(id, name, there, who, t)));
     match (crowd.more_pilots, crowd.pilots.is_empty()) {
         (0, _) => {}
         (n, false) => words.push(part(ink, format!("+{n}")).into_any_element()),
         (1, true) => words.push(pilot("1 pilot", ink, t)),
         (n, true) => words.push(pilot(format!("{n} pilots"), ink, t)),
     }
-    for &(ship, count) in &crowd.ships {
-        words.push(ships(
-            ship_name(ship).unwrap_or("Unknown ship"),
-            count,
-            ink,
-            t,
-        ));
+    for &(ship, count, friends) in &crowd.ships {
+        let name = friendly(ship_name(ship).unwrap_or("Unknown ship"), friends);
+        let ink = match friends && there {
+            true => color(t.friend),
+            false => ink,
+        };
+        words.push(ships(&name, count, ink, t));
     }
     match crowd.more_ships {
         0 => {}
@@ -543,7 +544,11 @@ fn kills(kills: &Kills, at: usize, who: &Standings, t: &Tokens, words: &mut Vec<
     for (i, kill) in kills.last.iter().enumerate() {
         let lost = model::lost_name(kill.lost);
         let tip: SharedString = match &kill.victim {
-            Some((_, victim)) => format!("{victim} lost this {lost}: see it on zKillboard").into(),
+            Some((id, victim)) => {
+                let what = who.of(*id).map(|s| format!(" ({})", sides::words(s)));
+                let what = what.unwrap_or_default();
+                format!("{victim}{what} lost this {lost}: see it on zKillboard").into()
+            }
             None => format!("This {lost} was lost: see it on zKillboard").into(),
         };
         let url = format!("https://zkillboard.com/kill/{}/", kill.id);

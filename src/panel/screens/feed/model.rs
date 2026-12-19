@@ -55,8 +55,9 @@ pub struct Crowd {
     pub pilots: Vec<(u64, String)>,
     /// How many pilots aren't named.
     pub more_pilots: u32,
-    /// Types and how many, the most first.
-    pub ships: Vec<(u32, u32)>,
+    /// Types, how many, and whether they're all friends': those last, and
+    /// the most first.
+    pub ships: Vec<(u32, u32, bool)>,
     /// How many ships are of other types.
     pub more_ships: u32,
     /// The rest: camps, gates and so on.
@@ -249,6 +250,7 @@ impl Crowd {
         found.sort_by_key(|d| (friend(d), Reverse(d.time)));
         let mut crowd = Crowd::default();
         let mut ships: BTreeMap<u32, u32> = BTreeMap::new();
+        let all = found.clone();
         for dated in found {
             match &dated.found {
                 Found::Pilot { .. } if crowd.pilots.len() == PILOTS => crowd.more_pilots += 1,
@@ -258,15 +260,19 @@ impl Crowd {
                 other => crowd.other.push(other.clone()),
             }
         }
-        crowd.ships = ships.into_iter().collect();
-        crowd.ships.sort_by_key(|&(_, count)| Reverse(count));
+        let side = |(ship, count): (u32, u32)| {
+            let whose = who.whose(all.iter().map(|d| &d.found), ship, count);
+            (ship, count, whose.friends == count)
+        };
+        crowd.ships = ships.into_iter().map(side).collect();
+        (crowd.ships).sort_by_key(|&(_, count, friends)| (friends, Reverse(count)));
         crowd.keep_ships(SHIPS);
         crowd
     }
 
     fn keep_ships(&mut self, most: usize) {
         let rest = self.ships.split_off(self.ships.len().min(most));
-        self.more_ships += rest.iter().map(|(_, count)| count).sum::<u32>();
+        self.more_ships += rest.iter().map(|(_, count, _)| count).sum::<u32>();
     }
 
     /// Count rather than name, but for someone alone.
@@ -436,7 +442,7 @@ mod tests {
         assert_eq!(pilots, ["Pilot 0", "Pilot 1", "Pilot 2"]);
         assert_eq!(crowd.more_pilots, 102);
         let ships: Vec<_> = (crowd.ships.iter())
-            .map(|&(s, n)| (ship_name(s).unwrap(), n))
+            .map(|&(s, n, _)| (ship_name(s).unwrap(), n))
             .collect();
         assert_eq!(ships, [("Muninn", 60), ("Loki", 30), ("Onyx", 3)]);
         assert_eq!(crowd.more_ships, 4);
@@ -455,6 +461,27 @@ mod tests {
         };
         let ids: Vec<u64> = crowd.pilots.iter().map(|p| p.0).collect();
         assert_eq!(ids, [FOE, FRIEND]);
+
+        let flies = |id, ship| Found::Pilot {
+            id,
+            name: "Pilot".into(),
+            ship: eve_data::types().ship(ship).map(|t| t.id),
+        };
+        let known = [
+            at(1000, flies(FRIEND, "Loki")),
+            at(1000, ship("Loki", 2)),
+            at(1000, flies(FRIEND, "Sabre")),
+            at(1000, ship("Sabre", 1)),
+            at(1000, ship("Onyx", 1)),
+        ];
+        let crowd = Crowd::of(known.iter().collect(), &ana_and());
+        let ships: Vec<_> = (crowd.ships.iter())
+            .map(|&(s, n, friends)| (ship_name(s).unwrap(), n, friends))
+            .collect();
+        assert_eq!(
+            ships,
+            [("Loki", 2, false), ("Onyx", 1, false), ("Sabre", 1, true)]
+        );
     }
 
     #[test]

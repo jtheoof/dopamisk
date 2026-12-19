@@ -435,26 +435,36 @@ pub fn pilot(name: impl Into<SharedString>, ink: Hsla, t: &Tokens) -> AnyElement
 }
 
 /// A pilot by their ID, with a flag where the icon would be once it's known
-/// what they are to me.
+/// what they are to me. Who isn't `there` any more is no brighter than the
+/// rest.
 pub fn known_pilot(
     id: u64,
     name: impl Into<SharedString>,
-    ink: Hsla,
+    there: bool,
     who: &Standings,
     t: &Tokens,
 ) -> AnyElement {
-    let Some(standing) = who.of(id) else {
-        return pilot(name, ink, t);
-    };
-    let ink = match standing.flag.is_friend() {
-        true => color(t.friend),
-        false => ink,
-    };
+    let standing = who.of(id);
+    let ink = color(match standing {
+        _ if !there => t.text_secondary,
+        Some(s) if s.flag.is_friend() => t.friend,
+        _ => t.text_strong,
+    });
+    let why = || who.unknown_because(id).to_string();
     let name = div()
         .id(("pilot", id))
         .min_w_0()
-        .tip(sides::words(standing))
+        .tip(standing.map_or_else(why, sides::words))
         .child(name.into());
+    let Some(standing) = standing else {
+        return marked(
+            color(t.text_secondary),
+            icons::PILOT,
+            ink,
+            name.into_any_element(),
+        )
+        .into_any_element();
+    };
     div()
         .flex()
         .min_w_0()

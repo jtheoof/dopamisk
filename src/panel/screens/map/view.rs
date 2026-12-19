@@ -1387,11 +1387,12 @@ impl MapView {
                     .child(glow(color(ink), fresh))
                     .child(div().flex().children(count).child(said))
                     .children(worst)
-                    .children(friends)
                     .children(
                         intel_card::which_alerts(&map.alerts_of(system, cx))
                             .map(|which| HelpIcon::new("alerted", which).icon(icons::ALERTS)),
-                    );
+                    )
+                    // Last: they may come later, and nothing moves.
+                    .children(friends.map(|f| f.ml_auto()));
                 let (rows, row) = intel_card::rows(details, system, look, window, cx);
                 (head, rows, row)
             })
