@@ -14,7 +14,7 @@ Your daily dose of ISK: a free EVE Online companion for Linux, Wayland first and
 - **Config panel** styled after the EVE client, in your main character's colour theme, for character order, per-character jump hotkeys, preview sizing, and display mode
 - **Daemon architecture** for near-zero-latency window switching
 - **Auto-stack windows** to perfectly center multiple EVE clients
-- **Drag-to-position with snap-to-dock** on previews and the list window; lockable layout for play
+- **Drag-to-position with snap-to-dock** on previews and the client list; lockable layout for play
 - **Multi-compositor support** — X11, KDE Plasma (Wayland), Sway, Hyprland, GNOME (Wayland; auto-stack excepted)
 - **Minimize inactive clients** — optional, reduces resource usage when cycling away
 - **Dock** — optional: the sidebar as a bar of icons along an edge of a monitor, over the game (Hyprland, Sway, KDE Plasma)
@@ -197,7 +197,7 @@ sudo evtest /dev/input/eventX # Replace X with the correct event number i.e even
 
 `dopamisk start` opens the config panel and spawns one preview window per running EVE client. The panel has eight screens: **Display** (display mode, preview windows, system tray), **Characters** (cycle order, per-character jump hotkeys, the main character, [EVE logins](#eve-logins)), **Hotkeys**, **Sync** (settings sync between characters, see below), **Threats** (where Local and the overview are in the EVE window, see below), **Intel** (the intel channels, see below), **Alerts** ([what to be told about](#alerts)) and **Mining** ([sites to mine](docs/mining-sources.md), for the map). Changes apply live and are saved on their own. The panel takes the EVE colour theme of the character ticked **Main** (Photon without one); the previews and the client list keep the `theme` of `config.toml`.
 
-Previews and the list window:
+Previews and the client list:
 - **Left-click-drag** to reposition; edges snap to adjacent windows
 - **Click without drag** on a preview to foreground that EVE client
 - **Lock Positions** in the panel to freeze the layout during play
@@ -384,7 +384,7 @@ The **Alerts** screen has the rules. No alert goes off until there's one that's 
 - **EVE Notifies You**: what EVE tells one of your characters in its notifications, such as a structure under attack, fuel running low or a war: see [EVE's notifications](#eves-notifications).
 - **Somebody Writes**: a message in any chat channel your characters have open, by its channel, its sender or its words.
 
-An alert shows a notification, sends a desktop notification, plays a sound, or does several of these. Its desktop notification has an **Urgency**: low, normal or critical, which most desktops keep on screen until dismissed and let through Do Not Disturb. Most aren't repeated for a minute, or for as long as you choose. **Try It**, in its form and as ▷ in the list, does what it would do. Alerts given the same **Group** are switched on and off together. In Intel Reports, a message that set off an alert has a bar at its left.
+An alert shows a notification, sends a desktop notification, plays a sound, or does several of these. Its desktop notification has a **Desktop Urgency**: low, normal or critical, which most desktops keep on screen until dismissed and let through Do Not Disturb. Most aren't repeated for a minute, or for as long as you choose. **Try It**, in its form and as ▷ in the list, does what it would do. Alerts given the same **Group** are switched on and off together. In Intel Reports, a message that set off an alert has a bar at its left.
 
 The notifications show over the game and never take the keyboard, and you choose their monitor and place. **Try It** shows one there, or says why it couldn't. **EVE's Monitor**, unless you choose another, is the one with the EVE client you used last, looked up each time a notification shows. On Sway it's the monitor you used last that shows a client, and without a client, or if your desktop doesn't say, it's the first one from the left. They work on KDE Plasma, Sway and Hyprland; on GNOME and X11, desktop notifications are sent instead. One about intel or a kill shows what the map's popup does, with the map closed too: how far it is first, how many there are, a camp or bubbles, then two pilots and two ships, those the alert names first, then the most dangerous and the biggest, and how many more. Others are words. Click one for its details: every pilot and ship, with links to zKillboard, all that was said, by whom, where and when, and which alert it's from, with buttons to show the system on the map, open the kill on zKillboard, or edit the alert. It then stays until you close it with its cross. A desktop notification is the one your desktop shows, where and for how long it's set to.
 

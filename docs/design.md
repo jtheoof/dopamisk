@@ -573,7 +573,7 @@ taken:
 |---|---|---|
 | Try It | shows or plays one, as a notification or a sound would come | right of its section's title; in a row, the play icon |
 | Preview | says in a box what Apply would change | before Apply |
-| New … ("New Alert") | starts making one, in a form | the screen's toolbar; also next to the line that says there's none |
+| New … ("New Alert") | starts making one, in a form | the screen's toolbar, or right of its section's title; also next to the line that says there's none |
 | Add … ("Add Alert") | puts what was made, typed or picked in the list | the form's last button, or right of the field |
 | Edit | opens the form of one that's there | in a row, the pencil |
 | Remove | takes one out of its list | in a row, the cross, last; on a chip, the chip itself |
@@ -1236,11 +1236,11 @@ text).
   - `src/panel/tokens.rs` checks the contrast of each text token on
     each surface it's used on, in every preset and Nord, focused and
     unfocused.
-- **Judgement, by the `ui-reviewer` agent:** given a diff and a
   - `src/panel/wording.rs` fails on a button, link or menu item that isn't
     in Title Case, or that has another word for an action named in "One
     action, one name". It only sees labels written where the control is
     made.
+- **Judgement, by the `ui-reviewer` agent:** given a diff and a
   screenshot of the changed window, it compares against this document
   and the reference screenshots, and reports drift: density, hierarchy,
   alignment, component style, missing states, wording. It also searches
