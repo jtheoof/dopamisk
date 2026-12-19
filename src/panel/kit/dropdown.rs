@@ -12,8 +12,8 @@
 //! A long list can be in named [`Group`]s.
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, Focusable, IntoElement, RenderOnce,
-    SharedString, Subscription, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement,
+    RenderOnce, SharedString, Subscription, Window,
 };
 use gpui_component::select::{Select, SelectDelegate, SelectEvent, SelectItem, SelectState};
 use gpui_component::{Icon, IndexPath, Sizable};
@@ -277,6 +277,11 @@ impl<T: SelectItem + 'static> Choices<T> {
     /// The items last given.
     pub fn items(&self) -> impl Iterator<Item = &T> {
         self.groups.iter().flat_map(|g| &g.items)
+    }
+
+    /// For the keyboard to go to the dropdown.
+    pub fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.state.read(cx).focus_handle(cx)
     }
 }
 
