@@ -15,7 +15,7 @@ use gpui::{
 };
 use gpui_kit_assets::IconName;
 
-use super::intel_rows::{self, alert, part, pilot, ship_name, ships, system, Rows};
+use super::intel_rows::{self, alert, known_pilot, part, ship_name, ships, system, Rows};
 use super::{Screen, Shared};
 use crate::clock::LocalTime;
 use crate::config::IntelReports;
@@ -28,6 +28,7 @@ use crate::panel::kit::{
 };
 use crate::panel::theme::{color, size, tokens};
 use crate::panel::tokens::Tokens;
+use crate::standings::Standings;
 
 pub struct Reports {
     shared: Shared,
@@ -118,6 +119,8 @@ impl ReportsView {
                     this.update(window, cx)
                 }
             }),
+            // Who turned out to be a friend.
+            cx.observe(&shared.standings, |_, _, cx| cx.notify()),
             cx.observe_in(&shared.store, window, |this, _, window, cx| {
                 this.update(window, cx)
             }),
@@ -200,7 +203,7 @@ fn matches(heard: &Heard, term: &str) -> bool {
 }
 
 /// EVE time, as in the game's chat.
-fn clock(time: i64) -> String {
+pub fn clock(time: i64) -> String {
     let t = LocalTime::from_secs(time);
     format!("{:02}:{:02}", t.hour, t.minute)
 }
@@ -264,9 +267,10 @@ impl ReportsView {
         let intel = self.shared.intel.read(cx);
         let (jumps, alerted) = (intel.jumps.clone(), intel.alerted());
         let options = self.options.clone();
+        let who = self.shared.standings.read(cx).known();
         let draw = move |heard: &Rc<Heard>, window: &mut Window, cx: &mut App| {
             let t = tokens(window, cx);
-            let row = row(heard, &options, &jumps, &t);
+            let row = row(heard, &options, &jumps, &who, &t);
             if !is_alerted(heard, &alerted) {
                 return row;
             }
@@ -290,6 +294,7 @@ fn row(
     heard: &Rc<Heard>,
     options: &IntelReports,
     jumps: &HashMap<usize, u32>,
+    who: &Standings,
     t: &Tokens,
 ) -> AnyElement {
     let report = &heard.report;
@@ -302,7 +307,7 @@ fn row(
         words.push(aside(format!("{}:", report.author)).into_any_element());
     }
     for token in &report.tokens {
-        say(token, options, jumps, t, &mut words);
+        say(token, options, jumps, who, t, &mut words);
     }
     let when = aside(clock(report.time)).flex_none();
     let key = intel_rows::Row::key(heard);
@@ -314,6 +319,7 @@ fn say(
     token: &Token,
     options: &IntelReports,
     jumps: &HashMap<usize, u32>,
+    who: &Standings,
     t: &Tokens,
     words: &mut Vec<AnyElement>,
 ) {
@@ -345,7 +351,7 @@ fn say(
             let verb = token.text.split_whitespace().next().unwrap_or_default();
             system(*to, (&format!("{verb} "), ""))
         }
-        Some(Kind::Pilot(_)) => pilot(text, strong, t),
+        Some(Kind::Pilot(id)) => known_pilot(*id, text, strong, who, t),
         Some(Kind::Ship { ship, count }) => {
             let name = ship_name(*ship).unwrap_or(&token.text);
             ships(name, *count, strong, t)

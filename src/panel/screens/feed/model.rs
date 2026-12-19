@@ -10,6 +10,7 @@ use crate::eve_data::{self, universe::Space};
 use crate::intel::range::Range;
 use crate::intel::state::{Dated, Found, Known};
 use crate::panel::screens::intel_rows::ship_name;
+use crate::standings::Standings;
 
 /// The most of each shown in a row: the rest is counted.
 const PILOTS: usize = 3;
@@ -50,8 +51,8 @@ pub enum What {
 /// Who and what is in a system.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Crowd {
-    /// The last seen first.
-    pub pilots: Vec<String>,
+    /// By ID and name, the last seen first, and friends last.
+    pub pilots: Vec<(u64, String)>,
     /// How many pilots aren't named.
     pub more_pilots: u32,
     /// Types and how many, the most first.
@@ -75,6 +76,7 @@ pub struct Lost {
     pub id: u64,
     /// The type.
     pub lost: u32,
+    /// Their ID and name.
     pub victim: Option<(u64, String)>,
 }
 
@@ -85,6 +87,7 @@ pub struct Asked<'a> {
     pub term: &'a str,
     pub jumps: &'a HashMap<usize, u32>,
     pub range: &'a Range,
+    pub who: &'a Standings,
 }
 
 /// The rows to show, in order.
@@ -100,7 +103,7 @@ pub fn rows(known: &Known, asked: &Asked) -> Vec<Row> {
             if !matches(system, &shown, asked.term) {
                 return None;
             }
-            let groups = groups(&shown);
+            let groups = groups(&shown, asked.who);
             let jumps = asked.jumps.get(&system).copied();
             (!groups.is_empty()).then_some(Row {
                 system,
@@ -187,7 +190,7 @@ fn matches(system: usize, known: &[&Dated], term: &str) -> bool {
 
 /// What's there by how recent it is, the kills and what's gone: four at
 /// most.
-fn groups(known: &[&Dated]) -> Vec<Group> {
+fn groups(known: &[&Dated], who: &Standings) -> Vec<Group> {
     let (mut there, mut gone, mut kills) = (Vec::new(), Vec::new(), Vec::new());
     for &dated in known {
         match (&dated.found, dated.cleared) {
@@ -201,7 +204,7 @@ fn groups(known: &[&Dated]) -> Vec<Group> {
         (there.into_iter()).partition(|(time, _)| newest - time < TOGETHER);
     let crowd = |of: Vec<(i64, &Dated)>, what: fn(Crowd) -> What, short: bool| {
         let time = of.iter().map(|(time, _)| *time).max()?;
-        let mut crowd = Crowd::of(of.into_iter().map(|(_, d)| d).collect());
+        let mut crowd = Crowd::of(of.into_iter().map(|(_, d)| d).collect(), who);
         if short {
             crowd.shorten();
         }
@@ -241,14 +244,15 @@ fn lost(mut kills: Vec<&Dated>) -> Option<Group> {
 }
 
 impl Crowd {
-    fn of(mut found: Vec<&Dated>) -> Crowd {
-        found.sort_by_key(|d| Reverse(d.time));
+    fn of(mut found: Vec<&Dated>, who: &Standings) -> Crowd {
+        let friend = |d: &Dated| matches!(d.found, Found::Pilot { id, .. } if who.is_friend(id));
+        found.sort_by_key(|d| (friend(d), Reverse(d.time)));
         let mut crowd = Crowd::default();
         let mut ships: BTreeMap<u32, u32> = BTreeMap::new();
         for dated in found {
             match &dated.found {
                 Found::Pilot { .. } if crowd.pilots.len() == PILOTS => crowd.more_pilots += 1,
-                Found::Pilot { name, .. } => crowd.pilots.push(name.clone()),
+                Found::Pilot { id, name, .. } => crowd.pilots.push((*id, name.clone())),
                 Found::Others(n) => crowd.more_pilots += n,
                 Found::Ship { ship, count } => *ships.entry(*ship).or_default() += count,
                 other => crowd.other.push(other.clone()),
@@ -338,6 +342,7 @@ mod tests {
         config.intel.feed = options.clone();
         let range = Range::new(&config, &[("Scout".into(), system("Jita"))]);
         let asked = Asked {
+            who: &Standings::default(),
             options,
             term,
             jumps: &universe.jumps([system("Jita")], u32::MAX),
@@ -416,7 +421,7 @@ mod tests {
             known.push(at(1000, ship(name, count)));
         }
         known.extend((0..20).map(|i| at(980 + i as i64, kill(i))));
-        let groups = groups(&known.iter().collect::<Vec<_>>());
+        let groups = groups(&known.iter().collect::<Vec<_>>(), &Standings::default());
         let [Group {
             time: 1000,
             what: What::There(crowd),
@@ -427,7 +432,8 @@ mod tests {
         else {
             panic!("{groups:?}");
         };
-        assert_eq!(crowd.pilots, ["Pilot 0", "Pilot 1", "Pilot 2"]);
+        let pilots: Vec<&str> = crowd.pilots.iter().map(|p| p.1.as_str()).collect();
+        assert_eq!(pilots, ["Pilot 0", "Pilot 1", "Pilot 2"]);
         assert_eq!(crowd.more_pilots, 102);
         let ships: Vec<_> = (crowd.ships.iter())
             .map(|&(s, n)| (ship_name(s).unwrap(), n))
@@ -439,11 +445,24 @@ mod tests {
     }
 
     #[test]
+    fn friends_come_after_the_others() {
+        use crate::standings::tests::{ana_and, FOE, FRIEND};
+        // The friend was seen last.
+        let known = [at(990, pilot(FOE)), at(1000, pilot(FRIEND))];
+        let groups = groups(&known.iter().collect::<Vec<_>>(), &ana_and());
+        let What::There(crowd) = &groups[0].what else {
+            panic!("{groups:?}");
+        };
+        let ids: Vec<u64> = crowd.pilots.iter().map(|p| p.0).collect();
+        assert_eq!(ids, [FOE, FRIEND]);
+    }
+
+    #[test]
     fn who_was_there_before_is_shorter() {
         let mut known: Vec<Dated> = (0..5).map(|i| at(100, pilot(i))).collect();
         known.extend([at(100, ship("Sabre", 3)), at(100, ship("Loki", 2))]);
         known.push(at(1000, pilot(9)));
-        let groups = groups(&known.iter().collect::<Vec<_>>());
+        let groups = groups(&known.iter().collect::<Vec<_>>(), &Standings::default());
         let What::There(before) = &groups[1].what else {
             panic!("{groups:?}");
         };
@@ -467,7 +486,7 @@ mod tests {
         let row = Row {
             system: 0,
             jumps: None,
-            groups: groups(&known.iter().collect::<Vec<_>>()),
+            groups: groups(&known.iter().collect::<Vec<_>>(), &Standings::default()),
         };
         let times: Vec<i64> = row.groups.iter().map(|g| g.time).collect();
         assert_eq!(times, [1000, 990, 650, 400]);
