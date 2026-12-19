@@ -7,6 +7,8 @@
 //! numbers, which are all that a link is made from.
 
 pub mod card;
+#[cfg(unix)]
+pub mod sighted;
 
 use crate::clock::{ago, LocalTime};
 use crate::eve_data;
@@ -30,6 +32,12 @@ pub enum Origin {
     Chat,
     /// Happened to one of my characters.
     Game,
+    /// Seen in Local, by its hostile flag.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    Local,
+    /// Seen on the overview.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    Grid,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,7 +133,11 @@ impl Notification {
             })
         });
         details.extend(system.map(|s| ("System", s)));
-        details.extend(self.place.clone().map(|p| ("Distance", p)));
+        let place = match self.origin {
+            Origin::Local | Origin::Grid => "Seen",
+            _ => "Distance",
+        };
+        details.extend(self.place.clone().map(|p| (place, p)));
         details.push(("When", self.when(now)));
         let because = self.because.iter().cloned();
         let labels = ["Set Off By"].into_iter().chain(std::iter::repeat(""));

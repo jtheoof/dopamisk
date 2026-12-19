@@ -8,14 +8,15 @@ use gpui::{div, prelude::*, App, Div, SharedString, Window};
 
 use crate::eve_data;
 use crate::intel::positions::now;
-use crate::notifications::Notification;
+use crate::notifications::{Notification, Origin};
 use crate::panel::kit::{column, Button, ButtonRow};
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel_bridge::{self, UiRequest};
 
-/// What was said, and the rest of what's known.
-pub fn details(note: &Notification, window: &Window, cx: &App) -> Div {
+/// What was said, and the rest of what's known. `has_rows`: who and what is
+/// there is above it already.
+pub fn details(note: &Notification, has_rows: bool, window: &Window, cx: &App) -> Div {
     let t = tokens(window, cx);
     let rows = note.details(now()).into_iter().map(|(label, value)| {
         div()
@@ -37,14 +38,15 @@ pub fn details(note: &Notification, window: &Window, cx: &App) -> Div {
                     .child(value),
             )
     });
-    let said = SharedString::from(note.text.clone());
+    let repeats = has_rows && note.origin == Origin::Local;
+    let said = (!repeats && !note.text.is_empty()).then(|| SharedString::from(note.text.clone()));
     column(size::S8)
-        .child(
+        .children(said.map(|said| {
             div()
                 .text_size(text::BODY)
                 .text_color(color(t.text))
-                .child(said),
-        )
+                .child(said)
+        }))
         .child(column(size::S2).children(rows))
 }
 

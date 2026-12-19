@@ -28,8 +28,8 @@ use crate::config::{OverviewTab, ScanRegion};
 use crate::local_scan::{self, Watch};
 use crate::notify::Urgency;
 use crate::panel::kit::{
-    column, icons, row, set_text, Button, ButtonRow, Checkbox, FormRow, GroupHeader, HelpIcon,
-    InputEvent, InputState, Note, Radios, Section, TextInput, Tone, Truncated,
+    column, icons, row, set_text, Beta, Button, ButtonRow, Checkbox, FormRow, GroupHeader,
+    HelpIcon, InputEvent, InputState, Note, Radios, Section, TextInput, Tone, Truncated,
 };
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel_bridge::UiRequest;
@@ -66,7 +66,8 @@ const LOCAL: Words = Words {
     picking: "Drag the box over Local's standing flags, then Apply.",
     picking_help: "Drag the box over the standing flags of the Local member list (its title \
                    strip or inside it moves it, its edges resize it). It outlines the flags \
-                   it counts. Every client is watched at the same place in its window.",
+                   it counts. Every client is watched at the same place in its window. To \
+                   look up who they are, have their names in the box as well.",
 };
 
 const GRID: Words = Words {
@@ -85,8 +86,18 @@ const GRID: Words = Words {
                    to watch, and down to the bottom of the overview, with a tab selected. It \
                    outlines the selected tab's line and each entry it counts, and names the \
                    tab in its strip. Apply sets the tabs up as the box shows them: the grid \
-                   scan then looks for them at that height only.",
+                   scan then looks for them at that height only. To look up who they are, \
+                   have the Name and Type columns in the box, whole.",
 };
+
+const NAMES_HELP: &str =
+    "Reads the names of those an alert is about from the client's picture, and the ships on the \
+     overview, then shows who they are in a notification of Dopamisk's, as it does for intel. \
+     The names and the pilots' IDs go to EVE's public servers, and the IDs to zKillboard. Your \
+     own characters are never looked up. The region has to hold the names: in Local's compact \
+     list, or the overview's Name and Type columns.\n\n\
+     Beta: it can't read names yet with EVE's UI Scaling at anything but 100%, on a screen \
+     that's scaled, or in Local's list with portraits. The alerts themselves don't wait for names, nor need them.";
 
 const URGENCY_HELP: &str = "How the desktop shows the alerts. Critical usually stays until \
                             dismissed and gets through Do Not Disturb; Low and Normal usually \
@@ -172,6 +183,23 @@ impl Threats {
         self.refresh(cx);
     }
 
+    fn set_names(&mut self, watch: Watch, on: bool, cx: &mut Context<Self>) {
+        self.shared
+            .edit(cx, move |c| model::settings_mut(c, watch).names = on);
+        self.forget_unnamed(watch);
+        self.refresh(cx);
+    }
+
+    /// What kept names from being read may be put right now.
+    fn forget_unnamed(&self, watch: Watch) {
+        #[cfg(unix)]
+        if let Some(shared) = local_scan::shared() {
+            shared.unnamed.forget(watch);
+        }
+        #[cfg(not(unix))]
+        let _ = watch;
+    }
+
     fn set_urgency(&mut self, watch: Watch, urgency: Urgency, cx: &mut Context<Self>) {
         self.shared
             .edit(cx, move |c| model::settings_mut(c, watch).urgency = urgency);
@@ -240,6 +268,7 @@ impl Threats {
             }
         });
         self.note = Some((watch, note));
+        self.forget_unnamed(watch);
         self.refresh(cx);
         cx.notify();
     }
@@ -445,6 +474,23 @@ impl ThreatsView {
             .checked(config.enabled)
             .on_change(move |on, _, cx| state.update(cx, |s, cx| s.set_enabled(watch, on, cx)))
             .into_any_element()];
+
+        let state = self.state.clone();
+        let names = Checkbox::new((w.id, 7usize))
+            .label("Look Up Who They Are")
+            .checked(config.names)
+            .on_change(move |on, _, cx| state.update(cx, |s, cx| s.set_names(watch, on, cx)));
+        out.push(
+            row()
+                .child(names)
+                .child(Beta)
+                .child(HelpIcon::new((w.id, 8usize), NAMES_HELP))
+                .into_any_element(),
+        );
+        let unnamed = s.seen.unnamed[usize::from(watch == Watch::Grid)];
+        if let Some(why) = unnamed.filter(|_| config.enabled && config.names) {
+            out.push(Note::new(why, Tone::Negative).into_any_element());
+        }
 
         let state = self.state.clone();
         out.push(

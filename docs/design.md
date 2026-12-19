@@ -640,6 +640,14 @@ same rows, and smaller: read in a second, in a fight.
   there, and leads to its page on zKillboard.
 - The map's options for tags and for pictures count here too.
 
+About who was seen in Local or on grid, it's the same card. Where it was
+seen is in place of how far it is ("In Local", "On grid with" a
+character). It comes once a name or a ship is known, and fills in as more
+are: one card for each system's Local, and one for each character's grid,
+which then starts its time anew. Those who weren't there before come
+first; nothing more marks them. On grid they're "pilots", as they may be
+friends.
+
 **Tree.** Chevron, folder icon, label. Children indented 16 px.
 
 **Dialog.** Icon + question as title ("Join Fleet?"), body in `text`,
@@ -649,6 +657,12 @@ primary.
 **Help.** A small round `?` icon next to a header opens a tooltip with
 the long explanation, on hover or when it takes keyboard focus (it's
 a tab stop, with the focus ring).
+
+**Beta.** A feature that works, but not everywhere yet, has "Beta" after
+its name, before the `?`: at detail size in `text-secondary`, 18 px high
+in a 1 px `border-control`, square and not filled, as it's no button. The
+help starts with what it does and ends with what it can't do yet. It goes
+once it can.
 
 **Cut-off text.** One line that doesn't fit ends in "…" and shows all
 of it in a tooltip. Text that fits gets no tooltip repeating it. A

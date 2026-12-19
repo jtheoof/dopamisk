@@ -3,6 +3,7 @@
 
 use super::ask::Asker;
 use super::now;
+use crate::eve_api::Api;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -63,6 +64,17 @@ impl Groups {
 
     /// None: no answer.
     pub fn get(&self, id: GroupId, ask: &Asker) -> Option<Group> {
+        self.get_by(id, |path| ask.insist(|| ask.api.get(path)))
+    }
+
+    /// The same, asking once at most, and not while EVE wants to be left
+    /// alone: for who can't wait.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn get_now(&self, id: GroupId, api: &Api) -> Option<Group> {
+        self.get_by(id, |path| api.get(path))
+    }
+
+    fn get_by(&self, id: GroupId, ask: impl Fn(&str) -> Option<Group>) -> Option<Group> {
         if let Some(group) = self.known(id, now()) {
             return Some(group);
         }
@@ -70,7 +82,7 @@ impl Groups {
             GroupId::Corporation(id) => format!("corporations/{id}"),
             GroupId::Alliance(id) => format!("alliances/{id}"),
         };
-        let group: Group = ask.insist(|| ask.api.get(&path))?;
+        let group = ask(&path)?;
         self.keep(id, &group, now());
         Some(group)
     }
