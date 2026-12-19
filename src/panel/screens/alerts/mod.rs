@@ -174,6 +174,18 @@ impl Screen for Alerts {
                 let draft = Draft::filled(0, draft::threat(*watch), Step::Details);
                 self.lead_to(draft, cx);
             }
+            UiRequest::EditThreatAlert(watch) => {
+                let rule = self
+                    .shared
+                    .config(cx)
+                    .alerts
+                    .threats(*watch)
+                    .next()
+                    .cloned();
+                if let Some(rule) = rule {
+                    self.lead_to(Draft::change(0, rule), cx);
+                }
+            }
             UiRequest::NewAlertFor(id) => {
                 let systems = &crate::eve_data::universe().systems;
                 let Some(system) = systems.iter().find(|s| s.id == *id) else {
@@ -195,7 +207,10 @@ impl Screen for Alerts {
     fn opens_for(request: &UiRequest) -> bool {
         matches!(
             request,
-            UiRequest::EditAlert(_) | UiRequest::NewAlertFor(_) | UiRequest::NewThreatAlert(_)
+            UiRequest::EditAlert(_)
+                | UiRequest::NewAlertFor(_)
+                | UiRequest::NewThreatAlert(_)
+                | UiRequest::EditThreatAlert(_)
         )
     }
 
