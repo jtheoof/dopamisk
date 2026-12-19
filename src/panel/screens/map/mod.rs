@@ -2,8 +2,8 @@
 //! with the characters, the intel, and systems coloured by what's asked
 //! of them. What it works out is in `crate::map`; here are its state
 //! (this file), its window (`view`), the drawing (`canvas`), the popups
-//! over it (`popup`), the list of what was reported lately (`history`)
-//! and the ships that turn around systems (`ships`).
+//! over it (`popup`) and the ships that turn around systems (`ships`).
+//! The list of what happened lately is the Feed's.
 //!
 //! It follows the main character, the configured one or the first that's
 //! logged in: the region's tab goes where they go, until another region
@@ -11,7 +11,6 @@
 //! `panel_bridge::request(UiRequest::ShowOnMap(Some(id)))`.
 
 mod canvas;
-mod history;
 mod popup;
 mod ships;
 mod symbols;
@@ -26,13 +25,11 @@ use gpui::{prelude::*, Context, Entity, Task, Window};
 use gpui_kit_assets::IconName;
 
 use super::{Screen, Shared};
-use crate::alerts::rules::{Rule, When};
-use crate::config::{FeedIntel, MapSettings};
+use crate::config::MapSettings;
 use crate::eve_api::Api;
 use crate::eve_data::{self, universe::Universe};
 use crate::intel::kills::Kill;
 use crate::intel::positions::now;
-use crate::intel::range;
 use crate::intel::state::Known;
 use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{Hollow, Inputs, Mode, Painted};
@@ -130,7 +127,7 @@ pub struct Map {
     /// The systems whose popup was closed, and when what it said then was
     /// reported: it opens by itself again for what's newer.
     closed: HashMap<usize, i64>,
-    /// Whether what was reported lately is listed.
+    /// Whether what happened lately is listed.
     listing: bool,
     status: Rc<Status>,
     timer: Timer,
@@ -361,7 +358,7 @@ impl Map {
         }
     }
 
-    /// List what was reported lately, or put the list away.
+    /// List what happened lately, or put the list away.
     fn list(&mut self, on: bool, cx: &mut Context<Self>) {
         self.listing = on;
         cx.notify();
@@ -542,37 +539,6 @@ impl Map {
         self.popup_since(system, now, cx).is_some()
     }
 
-    /// What each choice of intel is called.
-    fn intel_choices(&self, cx: &gpui::App) -> [(FeedIntel, String); 3] {
-        let range = self.shared.happened.read(cx).range();
-        let range = range::label(range.near, range.jumps);
-        [
-            (FeedIntel::Alerts, "Only My Alerts".into()),
-            (FeedIntel::Near, format!("Same as Intel Feed ({range})")),
-            (FeedIntel::All, "All Intel".into()),
-        ]
-    }
-
-    fn intel_chosen(&self, cx: &gpui::App) -> String {
-        let mut choices = self.intel_choices(cx).into_iter();
-        let chosen = choices.find(|(which, _)| *which == self.shared.config(cx).feed.intel);
-        chosen.map_or(String::new(), |(_, label)| label)
-    }
-
-    /// Why there can't be any intel with "Only My Alerts", if that's so.
-    /// And whether Alerts can help.
-    fn no_alerts(&self, cx: &gpui::App) -> Option<(&'static str, bool)> {
-        if self.shared.config(cx).feed.intel != FeedIntel::Alerts {
-            return None;
-        }
-        let alerts = &self.shared.config(cx).alerts;
-        let intel = |r: &Rule| matches!(r.when, When::Intel(_)) && r.when.problem().is_none();
-        if self.shared.status.read(cx).one_window {
-            return Some(("Alerts need Dopamisk running", false));
-        }
-        (!alerts.active().any(intel)).then_some(("No alert for intel is on", true))
-    }
-
     /// Don't open these by themselves again for the same intel.
     fn close_popups(&mut self, systems: impl IntoIterator<Item = usize>, cx: &mut Context<Self>) {
         for system in systems {
@@ -678,11 +644,6 @@ impl Map {
         self.settings.sites = filter;
         self.shared.edit(cx, move |c| c.map.sites = filter);
         self.changed(cx);
-    }
-
-    fn set_intel(&mut self, which: FeedIntel, cx: &mut Context<Self>) {
-        (self.shared.happened.clone()).update(cx, |happened, cx| happened.list(which, cx));
-        cx.notify();
     }
 
     /// Show the systems around one; None for around the main.

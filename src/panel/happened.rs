@@ -8,8 +8,7 @@ use gpui::{prelude::*, App, Context, Entity, Subscription};
 use super::intel::{AskedFor, Intel, News, Told};
 use super::mining::{sources::Stopped, Mining};
 use super::store::Store;
-use crate::config::{FeedIntel, Near};
-use crate::eve_data;
+use crate::config::Near;
 use crate::feed::{History, Message};
 use crate::intel::follow::{Heard, HISTORY};
 use crate::intel::kills::Kill;
@@ -86,12 +85,12 @@ impl Happened {
         let now = now();
         for heard in &news.heard {
             let system = heard.sense.moved_to.or(heard.system);
-            if let Some(system) = system.filter(|&s| is_on_map(s)) {
+            if let Some(system) = system {
                 (self.history).report(message(heard), system, &heard.sense, now);
             }
         }
         let jumps = self.intel.read(cx).jumps.clone();
-        for kill in news.kills.iter().filter(|k| is_on_map(k.system)) {
+        for kill in news.kills.iter() {
             let near = jumps.get(&kill.system).is_some_and(|&n| n <= NEAR)
                 || (self.history.range().near != Near::Everywhere
                     && self.history.is_near(kill.system));
@@ -116,7 +115,7 @@ impl Happened {
             Told::Heard(heard) => (heard.sense.moved_to.or(heard.system), heard.report.time),
             Told::Kill(kill) => (Some(kill.system), kill.time),
         };
-        let Some(system) = system.filter(|&s| is_on_map(s)) else {
+        let Some(system) = system else {
             return;
         };
         if let Told::Kill(kill) = &asked.what {
@@ -141,7 +140,7 @@ impl Happened {
     }
 
     fn stopped(&mut self, Stopped { name, why }: &Stopped, cx: &mut Context<Self>) {
-        let text = format!("Nothing from \"{name}\" for an hour. {why}");
+        let text = format!("Nothing from “{name}” for an hour. {why}");
         (self.history).say(now(), "Mining source stopped".into(), text);
         self.settled(cx);
     }
@@ -160,15 +159,6 @@ impl Happened {
         }
     }
 
-    /// Something else is listed.
-    pub fn list(&mut self, which: FeedIntel, cx: &mut Context<Self>) {
-        self.store.update(cx, |store, cx| {
-            store.edit(move |c| c.feed.intel = which);
-            cx.notify();
-        });
-        self.look_again(cx);
-    }
-
     fn settled(&mut self, cx: &mut Context<Self>) {
         self.history.settle();
         cx.notify();
@@ -184,8 +174,4 @@ fn message(heard: &Heard) -> Message {
         channel: report.channel.clone(),
         text: words.join(" "),
     }
-}
-
-fn is_on_map(system: usize) -> bool {
-    eve_data::universe().systems[system].map.is_some()
 }

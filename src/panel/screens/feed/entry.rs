@@ -45,7 +45,6 @@ fn says_it_below(entry: &Entry) -> bool {
     !matches!(entry.kind(), Kind::Own | Kind::Threat)
 }
 
-#[allow(dead_code)]
 /// How high an entry is while it's closed.
 pub fn height(entry: &Entry) -> Pixels {
     let rest = entry.said(eve_data::universe(), eve_data::types()).rest;
@@ -167,8 +166,8 @@ pub fn head(
         .flex()
         .flex_col()
         .pl(size::S8)
-        // The scrollbar goes there.
-        .pr(size::SCROLLBAR)
+        // The scrollbar lies over them.
+        .pr(size::S16 + size::S4)
         .pb(size::S4)
         .text_size(text::DETAIL)
         .cursor_pointer()
@@ -223,7 +222,7 @@ pub fn below(
         .flex()
         .flex_col()
         .pl(size::S8)
-        .pr(size::SCROLLBAR)
+        .pr(size::S16 + size::S4)
         .pb(size::S12)
         .text_size(text::DETAIL)
         .children(rows)
