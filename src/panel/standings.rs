@@ -3,7 +3,7 @@
 //! asking is done on other threads; screens observe the entity.
 //!
 //! Nothing is asked before there's somebody to tell apart: an intel channel
-//! to read, or a pilot spoken of.
+//! to read, an alert for kills, or a pilot spoken of.
 
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
@@ -14,6 +14,7 @@ use gpui::{prelude::*, App, Context, Entity, Subscription};
 use super::intel::{Intel, News};
 use super::logins::Logins;
 use super::store::Store;
+use crate::alerts::rules::{Rule, When};
 use crate::eve_api::Api;
 use crate::eve_login::{Known, Use};
 use crate::eve_settings::accounts::Accounts;
@@ -93,6 +94,8 @@ pub struct Standings {
     /// The main character, as it was last found.
     main: Option<load::Main>,
     contacts: Job<Whose>,
+    /// When they were last all read, in Unix time.
+    read: Option<i64>,
     /// Pilots being asked about.
     asking: HashSet<u64>,
     /// When to ask about those EVE didn't answer for, and about all.
@@ -100,6 +103,8 @@ pub struct Standings {
     again: i64,
     /// The keyring was looked in.
     looked: bool,
+    /// Somebody shows pilots whom nobody spoke of.
+    needed: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -126,10 +131,12 @@ impl Standings {
                 mine: Job::default(),
                 main: None,
                 contacts: Job::default(),
+                read: None,
                 asking: HashSet::new(),
                 retry: 0,
                 again: now() + AGAIN,
                 looked: false,
+                needed: false,
                 _subs: vec![
                     cx.observe(store, |s: &mut Self, _, cx| s.ask(cx)),
                     cx.observe(intel, |s, _, cx| s.ask(cx)),
@@ -144,6 +151,27 @@ impl Standings {
     #[allow(dead_code)] // Until something shows it.
     pub fn known(&self) -> Rc<standings::Standings> {
         self.known.clone()
+    }
+
+    /// When my contacts were last read, in Unix time.
+    #[allow(dead_code)] // Until something shows it.
+    pub fn read(&self) -> Option<i64> {
+        self.read
+    }
+
+    /// These pilots are shown, and weren't in a report.
+    #[allow(dead_code)] // Until something shows it.
+    pub fn want(&mut self, pilots: impl IntoIterator<Item = u64>, cx: &mut Context<Self>) {
+        Rc::make_mut(&mut self.known).speak_of(pilots, now());
+        self.ask_pilots(false, cx);
+        self.ask(cx);
+    }
+
+    /// Who flies for whom is known already, and shown.
+    #[allow(dead_code)] // Until something shows it.
+    pub fn need(&mut self, cx: &mut Context<Self>) {
+        self.needed = true;
+        self.ask(cx);
     }
 
     /// Change what's known, with whether that's news.
@@ -226,8 +254,12 @@ impl Standings {
 
     /// Ask about my characters, and for their contacts, if it's time.
     fn ask(&mut self, cx: &mut Context<Self>) {
-        let has_channels = !self.store.read(cx).config().intel.channels.is_empty();
-        if !has_channels && !self.known.is_used() {
+        let config = self.store.read(cx).config();
+        // Those by my own side set off no alert.
+        let kills = |r: &Rule| matches!(&r.when, When::Intel(i) if i.kills);
+        let kills = config.intel.kills && config.alerts.active().any(kills);
+        let used = self.needed || self.known.is_used();
+        if config.intel.channels.is_empty() && !kills && !used {
             return;
         }
         if !self.looked {
@@ -324,6 +356,10 @@ impl Standings {
             let (contacts, complete) = asked.await;
             let _ = this.update(cx, |s, cx| {
                 s.contacts.end(complete, CONTACTS, now());
+                if complete {
+                    s.read = Some(now());
+                    cx.notify();
+                }
                 s.change(|known| known.set_contacts(contacts), cx);
                 // Somebody may have logged out meanwhile.
                 s.drop_logged_out(cx);

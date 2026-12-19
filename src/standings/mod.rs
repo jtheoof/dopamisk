@@ -10,6 +10,7 @@
 //! [`load`] asks EVE, for `crate::panel::standings`, which keeps it.
 
 pub mod load;
+pub mod sides;
 
 use crate::eve_api::Affiliation;
 use std::collections::HashMap;
@@ -97,7 +98,7 @@ impl From<Flag> for Standing {
 pub type Contacts = HashMap<u64, f32>;
 
 /// What's known of it all.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct Standings {
     /// Who my characters fly for.
     mine: Vec<Affiliation>,
@@ -118,6 +119,13 @@ struct Seen {
     who: Option<(Affiliation, i64)>,
 }
 
+/// Nothing of it: it's not for a log, whoever prints what holds it.
+impl std::fmt::Debug for Standings {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_struct("Standings").finish_non_exhaustive()
+    }
+}
+
 impl Standings {
     /// What a pilot is to my characters. None: it's not known, and they
     /// count as hostile.
@@ -126,7 +134,35 @@ impl Standings {
             return Some(Flag::Mine.into());
         }
         let (who, _) = self.pilots.get(&pilot)?.who?;
-        self.agree(|mine| self.to(mine, &who))
+        self.of_one(&who)
+    }
+
+    /// The same, of one who flies for these.
+    pub fn of_one(&self, who: &Affiliation) -> Option<Standing> {
+        match self.is_mine(who.pilot) {
+            true => Some(Flag::Mine.into()),
+            false => self.agree(|mine| self.to(mine, who)),
+        }
+    }
+
+    /// What all who fly for a corporation, or only for an alliance, are.
+    pub fn of_group(&self, corporation: Option<u64>, alliance: Option<u64>) -> Option<Standing> {
+        // Nobody has these IDs.
+        self.of_one(&Affiliation {
+            pilot: 0,
+            corporation: corporation.unwrap_or(0),
+            alliance,
+            faction: None,
+        })
+    }
+
+    /// Why there's no standing of a pilot, in words.
+    pub fn unknown_because(&self, pilot: u64) -> &'static str {
+        match self.pilots.get(&pilot).is_some_and(|s| s.who.is_some()) {
+            false => "Standing not known yet",
+            true if self.contacts.is_empty() => "Standing not known: no contacts to go by",
+            true => "Standing not known: not all contacts can be read",
+        }
     }
 
     /// Whether they're with my characters, for sure.
@@ -257,8 +293,28 @@ pub fn is_npc(corporation: u64) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    /// For what Ana makes of others: one of her alliance, one whose alliance
+    /// she has in red, and one nobody asked about.
+    pub const FRIEND: u64 = 10;
+    pub const FOE: u64 = 20;
+    pub const STRANGER: u64 = 30;
+
+    pub fn ana_and() -> Standings {
+        let mut all = Standings::default();
+        all.set_mine(vec![flies(ANA, OURS.0, OURS.1)], None);
+        all.set_contacts([(ANA, book(&[(THEIRS.1, -10.0)]))].into());
+        all.learn(
+            [
+                flies(FRIEND, 98_000_009, OURS.1),
+                flies(FOE, THEIRS.0, THEIRS.1),
+            ],
+            0,
+        );
+        all
+    }
 
     const ANA: u64 = 1;
     const BORS: u64 = 2;
