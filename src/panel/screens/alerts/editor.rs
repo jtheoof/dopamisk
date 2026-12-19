@@ -107,13 +107,16 @@ impl Editor {
                 choices
             }};
         }
-        let near = choices!(|d: &mut Draft, place| {
-            d.intel.near = match place {
+        let (near, sub) = Choices::new(window, cx, |this: &mut Self, place, _, cx| {
+            let near = match place {
                 Place::AnyCharacter => Near::AnyCharacter,
                 Place::Character(name) => Near::Character(name),
-                Place::System => Near::System(String::new()),
-            }
+                // Its field keeps what was typed while it isn't shown.
+                Place::System => Near::System(this.system.read(cx).value().trim().to_string()),
+            };
+            this.change(cx, |d| d.intel.near = near);
         });
+        subs.push(sub);
         let from = choices!(|d: &mut Draft, n: u32| {
             d.intel.from = n;
             d.intel.to = d.intel.to.max(n);
