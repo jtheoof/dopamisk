@@ -167,6 +167,12 @@ impl Types {
         category.and_then(|c| self.category_name(c)) == Some("Ship")
     }
 
+    /// The ships whose name, as EVE writes it in English, begins with this.
+    pub fn ships_from(&self, start: &str) -> Vec<&Type> {
+        let ships = self.types.values().filter(|t| self.is_ship(t.id));
+        ships.filter(|t| t.name.starts_with(start)).collect()
+    }
+
     /// Whether an item is called exactly that.
     pub fn is_type_name(&self, name: &str) -> bool {
         self.names.contains(name)
@@ -207,6 +213,15 @@ mod tests {
 
     fn ship(name: &str) -> Option<&'static str> {
         types().ship(name).map(|t| t.name.as_str())
+    }
+
+    #[test]
+    fn ships_by_the_start_of_their_name() {
+        let named = |start| types().ships_from(start).len();
+        assert_eq!(named("Maledic"), 1);
+        assert!(named("Vexor") > 1 && named("Caldari Navy H") == 1);
+        // Not an item, nor another case.
+        assert_eq!(named("Tritanium") + named("sabre"), 0);
     }
 
     #[test]
