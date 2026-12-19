@@ -106,6 +106,8 @@ pub mod size {
     pub const SECTION_GAP: Pixels = px(48.);
     /// Icons in buttons and fields.
     pub const ICON: Pixels = px(14.);
+    /// The flag before a pilot's name: the client's are 10.
+    pub const FLAG: Pixels = px(12.);
     /// In a button that's only an icon, as big as the client's over the
     /// map.
     pub const ICON_BARE: Pixels = px(20.);
