@@ -834,11 +834,24 @@ impl SyncView {
             let Some(account) = self.accounts.get(&id) else {
                 continue;
             };
-            sec = sec.child(GroupHeader::new(format!("Account {id}")));
             sec = sec.child(
-                FormRow::new("Name")
-                    .child(TextInput::new(&account.name).placeholder("Account name")),
+                div()
+                    .flex()
+                    .items_end()
+                    .justify_between()
+                    .child(GroupHeader::new(format!("Account {id}")))
+                    .child(
+                        Button::icon_only(
+                            ("account-remove", id as usize),
+                            icons::REMOVE,
+                            format!("Remove Account {id}"),
+                        )
+                        .on_click(self.on(SyncMsg::AccountRemove(id))),
+                    ),
             );
+            sec = sec.child(FormRow::new("Name").child(
+                TextInput::new(&account.name).placeholder("Your launcher login, for example"),
+            ));
             sec = sec.child(FormRow::new("Profile").child(Dropdown::new(&account.profile)));
             let mut chars = FormRow::new("Characters");
             if a.characters.is_empty() {
@@ -855,30 +868,32 @@ impl SyncView {
             sec = sec.child(chars);
             if has_free {
                 sec = sec.child(
-                    FormRow::new("Add Character")
+                    FormRow::new("Character")
                         .child(Dropdown::new(&account.add).placeholder("Pick a character")),
                 );
             }
-            sec = sec.child(ButtonRow::new().button(self.button(
-                ("account-remove", id as usize),
-                "Remove Account",
-                Some(SyncMsg::AccountRemove(id)),
-            )));
         }
 
         // Account files no account is listed for.
-        for (id, file) in model::unmapped_accounts(s) {
+        for (id, file) in model::unlisted_accounts(s) {
             sec = sec.child(
-                ButtonRow::new()
-                    .button(self.button(
-                        ("map-account", id as usize),
-                        "Map Account",
-                        Some(SyncMsg::MapAccount(id)),
-                    ))
-                    .trailing(Note::new(
-                        format!("Account {id} ({file}) isn't mapped."),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(size::S8)
+                    .min_h(size::FORM_ROW)
+                    .child(div().flex_1().min_w_0().child(Note::new(
+                        format!("Account {id} ({file}) isn't listed."),
                         Tone::Secondary,
-                    )),
+                    )))
+                    .child(
+                        self.button(
+                            ("add-account", id as usize),
+                            "Add Account",
+                            Some(SyncMsg::AddAccount(id)),
+                        )
+                        .accessibility_label(format!("Add Account {id}")),
+                    ),
             );
         }
 
@@ -923,6 +938,10 @@ impl SyncView {
                 .into_any_element(),
             DetectState::Found(d) => {
                 let show = |p: &std::path::Path| s.layout().map(|l| l.show(p)).unwrap_or_default();
+                let save = match s.accounts.get(d.account) {
+                    Some(_) => "Save",
+                    None => "Add Account",
+                };
                 let mut col = div().flex().flex_col().child(Note::new(
                     format!(
                         "Account {} ({}), profile {}",
@@ -950,7 +969,7 @@ impl SyncView {
                 }
                 col = col
                     .child(
-                        FormRow::new("Account Name").child(
+                        FormRow::new("Name").child(
                             div().flex_1().min_w(size::FIELD_MIN).child(
                                 TextInput::new(&self.detect_name)
                                     .placeholder("Your launcher login, for example"),
@@ -958,9 +977,10 @@ impl SyncView {
                         ),
                     )
                     .child(
-                        ButtonRow::new()
-                            .button(self.button("detect-save", "Save", Some(SyncMsg::DetectSave)))
-                            .button(cancel()),
+                        ButtonRow::new().button(cancel()).button(
+                            self.button("detect-save", save, Some(SyncMsg::DetectSave))
+                                .primary(),
+                        ),
                     );
                 if let Some(e) = &s.detect_error {
                     col = col.child(Note::new(e.clone(), Tone::Negative));
