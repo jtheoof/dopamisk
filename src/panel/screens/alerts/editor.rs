@@ -597,7 +597,7 @@ impl Editor {
                 .child(Note::new(says, Tone::Secondary).dense()),
         );
         let what = Section::new("What Is Reported")
-            .subtitle("Any one of these sets it off.")
+            .subtitle("Any one of these sets it off. Friends don't, unless you name them.")
             .child(several(boxes))
             .child(line("Pilots", narrow).child(filling(
                 TextInput::new(&self.pilots).placeholder("Names, with commas between them"),
