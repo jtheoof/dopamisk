@@ -62,7 +62,7 @@ const LOCAL: Words = Words {
 
 const GRID: Words = Words {
     id: "grid",
-    title: "Grid Scan",
+    title: "Overview Threats",
     subtitle: "Counts what the overview lists.",
     help: "Watches the overview of every EVE client, even in the background, about once a \
            second, and counts its entries: ships or rats, whatever their colour. An In-Game \
@@ -74,8 +74,8 @@ const GRID: Words = Words {
     picking_help: "Drag the box from just left of the first tab's label to past the last tab \
                    to watch, and down to the bottom of the overview, with a tab selected. It \
                    outlines the selected tab's line and each entry it counts, and names the \
-                   tab in its strip. Apply Region sets the tabs up as the box shows them: the grid \
-                   scan then looks for them at that height only. To look up who they are, \
+                   tab in its strip. Apply Region sets the tabs up as the box shows them: Dopamisk \
+                   then looks for them at that height only. To look up who they are, \
                    have the Name and Type columns in the box, whole.",
 };
 
