@@ -73,6 +73,15 @@ They were taken at UI scale 100% on 3840×2160, with the custom theme
 | `151732` | Window context menu with radio choices |
 | `152726`–`152841` | Settings → User Interface in each preset: Photon, Carbon, Amarr, Caldari, Gallente, Minmatar, ORE, Servant Sisters (window transparency at Full, blur on) |
 
+And of 2026-12-19, named `swappy-screenshot-20261219-*.png`, with Photon:
+
+| File suffix | Shows |
+|---|---|
+| `102920`, `102940` | Personal Assets: the places closed, and with one open |
+| `103014` | Its Search tab |
+| `103036`, `103051` | Context menus of a place and of an item |
+| `103116`, `103127` | Inventory with "My filters", then with one ticked: the filtered count |
+
 Not covered yet: a focused button, progress bars, notifications (ours
 are described under Components).
 EVE has no toggle switches: use checkboxes.
@@ -425,7 +434,10 @@ shown, or else "Could be there".
 | Checkbox | 16 × 16 |
 | List row (overview, wallet) | 22–24 |
 | Dropdown list item | 32 |
-| Context menu item | 22 |
+| Context menu item | 22, its label 34 in, 7 above the first and under the last |
+| Context menu separator | 13 with the room around it, 7 in from both sides |
+| Band of a place (assets) | 24, against the next one |
+| Item under it, with a picture | 42, the picture 32 |
 | Gap between sections | 48–64 |
 | Sidebar width | 200 (300 in EVE's settings, a far bigger window) |
 | Sidebar item | 40 high, 44 apart (44 and 48 in EVE), inset 12 in the sidebar, 24 px icon |
@@ -604,9 +616,17 @@ clear `×` once it has text. The placeholder turns from
 `hover`. Number inputs get a small up/down spinner;
 holding an arrow keeps stepping, as holding the key does.
 
-**Context menu.** `surface-menu`, items at body size 22 px high, an
-optional icon column on the left, `›` for submenus, separators as 1 px
-`divider`. A dangerous item carries a `warning` icon.
+**Context menu.** `surface-menu` with a 1 px `border-popup`, items at
+body size 22 px high, an optional icon column on the left, `›` for
+submenus, separators as 1 px `divider`. The item under the pointer, or
+chosen with the arrow keys, is on `hover`. A dangerous item carries a
+`warning` icon. It opens at the pointer, with a right click; what has one
+also has a `⋮` button that opens it, as nothing else says that it's
+there. The row it's for stays lit while it's open. Items are in groups:
+what's done in the game first (Set Destination, Add Waypoint), then the
+row itself (Expand, Collapse), then what's kept (Pin, Hide). An item that
+can be for several characters has a submenu: all of them first, then
+each by name.
 
 **Tooltip.** `surface-tooltip`, title in `text`, details in
 `text-secondary`, 8–12 px padding, no border. It shows at once, with
@@ -618,6 +638,22 @@ tinted to mean something (standings). Numbers right aligned. A click
 selects a row; a double-click or Enter opens it, if it leads somewhere.
 Rows stay in their places while the pointer is over them, whatever
 comes in meanwhile.
+
+**Places and what's in them** (Assets). One list. A place is a band of
+24 px, white 5% over the surface, its text one line across all columns: a
+caret (`▸` closed, `▾` open), the security status in its colour, the
+name, then the rest after dashes ("Crucible - 3 Items - Route: 5 Jumps").
+What's in it is in rows under it, on the surface, in the columns named at
+the top of the list: the name, then what's counted, to the right. Column
+names are in `text-secondary`. A button before the first closes all.
+What's in a ship or a container is under it, 16 px further in, after a
+caret. A click on a band or a caret opens or closes it. A place that's
+pinned has a pin at its end, and stays first; hidden ones are under a
+band of their own, at the end.
+
+**Filtered count.** Where a search or a filter leaves something out, what's
+left is counted in `positive`, at the bottom, with how many aren't shown:
+"3 (47 filtered) Items". The totals after it are in `text-secondary`.
 
 **Messages.** Lines of 24 px, a compact row being one line, others with
 4 px above and below and a `divider` between them. What a message is
