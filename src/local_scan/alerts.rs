@@ -64,6 +64,8 @@ pub struct Alert {
     pub place: String,
     pub known_system: bool,
     pub threats: u32,
+    /// Others were there already.
+    pub grows: bool,
     /// The characters in that system, in input order.
     pub characters: Vec<String>,
 }
@@ -116,6 +118,7 @@ impl Alerts {
                     place,
                     known_system,
                     threats,
+                    grows: baseline > 0,
                     characters,
                 });
             }
@@ -196,7 +199,9 @@ mod tests {
         for s in 4..=40 {
             assert!(alerts.update(&x(2), at(s)).is_empty());
         }
-        assert_eq!(places(&alerts.update(&x(3), at(41))), [("X", 3)]);
+        let sent = alerts.update(&x(3), at(41));
+        assert_eq!(places(&sent), [("X", 3)]);
+        assert!(sent[0].grows, "two were still there");
     }
 
     #[test]
@@ -213,7 +218,9 @@ mod tests {
         assert!(alerts.update(&x(Some(0)), at(103)).is_empty());
         // Clear for `SETTLE`: the next one alerts.
         assert!(alerts.update(&x(Some(0)), at(134)).is_empty());
-        assert_eq!(places(&alerts.update(&x(Some(1)), at(135))), [("X", 1)]);
+        let sent = alerts.update(&x(Some(1)), at(135));
+        assert_eq!(places(&sent), [("X", 1)]);
+        assert!(!sent[0].grows);
     }
 
     #[test]

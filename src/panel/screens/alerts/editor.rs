@@ -838,7 +838,7 @@ impl Editor {
             })
             .child(line("Don't Repeat For", narrow).child(filling(Dropdown::new(&self.pause))))
             .when(silences, |s| {
-                let says = "Those who come meanwhile aren't told of, not even after it.";
+                let says = "Those who come meanwhile are only in the Feed.";
                 s.child(Note::new(says, Tone::Secondary))
             })
             .child(

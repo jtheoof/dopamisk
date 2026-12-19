@@ -335,7 +335,7 @@ impl History {
     /// An alert went off for who was seen in my own client. `grows`: others
     /// were there already, so it's still the same. `held_back`: the alert was
     /// resting.
-    #[allow(dead_code)]
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub fn threat(&mut self, mut threat: Threat, grows: bool, held_back: bool) {
         let (time, because) = (threat.note.time, threat.note.because.clone());
         let goes_on = |e: &Rc<Entry>| {
@@ -367,7 +367,7 @@ impl History {
 
     /// `note` knows more of who the alert with this number was for. That's
     /// nothing new to be told of.
-    #[allow(dead_code)]
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub fn identify(&mut self, alert: u64, note: Notification) {
         let is_it = |e: &Rc<Entry>| matches!(&e.what, What::Threat(t) if t.alerts.contains(&alert));
         let Some(i) = self.kept.iter().position(is_it) else {

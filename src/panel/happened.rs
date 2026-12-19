@@ -10,7 +10,7 @@ use super::mining::{sources::Stopped, Mining};
 use super::standings::Standings;
 use super::store::Store;
 use crate::config::Near;
-use crate::feed::{History, Message};
+use crate::feed::{History, Message, Threat};
 use crate::intel::follow::{Heard, HISTORY};
 use crate::intel::kills::Kill;
 use crate::intel::positions::now;
@@ -143,6 +143,21 @@ impl Happened {
             .find(|(name, _)| Some(name.as_str()) == own);
         let system = at.map(|&(_, system)| system);
         self.history.note(note, system, held_back);
+        self.settled(cx);
+    }
+
+    /// An alert went off for who was seen in a client: see
+    /// [`History::threat`].
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn threat(&mut self, threat: Threat, grows: bool, held_back: bool, cx: &mut Context<Self>) {
+        self.history.threat(threat, grows, held_back);
+        self.settled(cx);
+    }
+
+    /// More is known of who the alert with this number was for.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn identify(&mut self, alert: u64, note: Notification, cx: &mut Context<Self>) {
+        self.history.identify(alert, note);
         self.settled(cx);
     }
 

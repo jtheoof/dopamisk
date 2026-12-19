@@ -1,6 +1,6 @@
 //! What to say of those seen in Local or on grid.
 
-use super::{Notification, Origin};
+use super::{Notification, Origin, Own};
 use crate::eve_data;
 use crate::intel::state::Found;
 use crate::local_scan::who::{Report, Sighting, Told};
@@ -18,6 +18,10 @@ fn about(told: &Told) -> Notification {
         place: told.known_system.then_some(place),
         system: told.system(),
         because: told.because.clone(),
+        own: Some(Own {
+            character: by.clone(),
+            danger: true,
+        }),
         ..Notification::new(told.time, origin, "")
     }
 }
@@ -151,6 +155,9 @@ mod tests {
                 count: 3,
                 what: "3 hostiles".into(),
                 because: vec!["When a hostile shows up in Local".into()],
+                grows: false,
+                held_back: false,
+                card: true,
                 desktop: false,
                 urgency: crate::notify::Urgency::Critical,
             },

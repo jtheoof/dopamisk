@@ -490,6 +490,9 @@ mod tests {
             count,
             what: format!("{count} hostiles"),
             because: Vec::new(),
+            grows: false,
+            held_back: false,
+            card: true,
             desktop: false,
             urgency: crate::notify::Urgency::Critical,
         })

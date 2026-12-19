@@ -25,6 +25,18 @@ pub struct Does {
     pub because: Vec<String>,
 }
 
+/// The rules such a threat is for, a sentence each, whether they rest or
+/// not.
+pub fn reasons(settings: &AlertSettings, watch: Watch) -> Vec<String> {
+    sentences(settings.threats(watch))
+}
+
+fn sentences<'a>(rules: impl Iterator<Item = &'a Rule>) -> Vec<String> {
+    let mut because: Vec<String> = rules.map(|r| r.when.sentence()).collect();
+    because.dedup();
+    because
+}
+
 #[derive(Default)]
 pub struct Judge {
     /// When a rule last alerted, for each watcher and place.
@@ -57,8 +69,7 @@ impl Judge {
         if rules.is_empty() {
             return None;
         }
-        let mut because: Vec<String> = rules.iter().map(|r| r.when.sentence()).collect();
-        because.dedup();
+        let because = sentences(rules.iter().copied());
         let mut sound = rules.iter().find_map(|r| r.sound.clone());
         let played = |(at, last): &(Instant, Sound)| {
             now.duration_since(*at) < SOUND_GAP && sound.as_ref() == Some(last)
@@ -174,6 +185,9 @@ mod tests {
         assert!(judge.judge(&settings, Watch::Local, &mia, now).is_some());
         assert!(judge.judge(&settings, Watch::Grid, &mia, now).is_some());
         assert!(judge.judge(&settings, Watch::Local, &mia, now).is_none());
+        // It's still what it's for.
+        assert_eq!(reasons(&settings, Watch::Local).len(), 1);
+        assert!(reasons(&AlertSettings::default(), Watch::Local).is_empty());
     }
 
     #[test]

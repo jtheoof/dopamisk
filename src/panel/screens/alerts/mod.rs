@@ -32,6 +32,8 @@ use crate::alerts::rules::{AlertSettings, Rule, Sound, When};
 use crate::alerts::sound;
 use crate::alerts::watch::{self, Wanted};
 use crate::eve_login::Logins;
+#[cfg(unix)]
+use crate::feed::Threat;
 use crate::intel::positions::now;
 #[cfg(unix)]
 use crate::intel::state::Found;
@@ -227,9 +229,10 @@ impl Alerts {
         self.watch_sightings(cx);
     }
 
-    /// Show what the threat watch alerts about: how many at once, then who
-    /// they are as it finds out. The rest of what an alert does is done by
-    /// then, as is all of it where no card can be shown.
+    /// Keep in the Feed what the threat watch alerts about, and show it if
+    /// it's to be: how many at once, then who they are as it finds out. The
+    /// rest of what an alert does is done by then, as is all of it where no
+    /// card can be shown.
     #[cfg(unix)]
     fn watch_sightings(&mut self, cx: &mut Context<Self>) {
         let screens = layer::screens(cx);
@@ -257,10 +260,23 @@ impl Alerts {
             who::News::Counted(told) => (told, sighted::counted(told)),
             who::News::Found(report) => (&report.told, sighted::note(report)),
         };
+        let happened = self.shared.happened.clone();
+        happened.update(cx, |h, cx| match news {
+            who::News::Counted(told) => {
+                let threat = Threat {
+                    alerts: vec![told.alert],
+                    identified: false,
+                    counted: told.what.clone(),
+                    note: note.clone(),
+                };
+                h.threat(threat, told.grows, told.held_back, cx);
+            }
+            who::News::Found(_) => h.identify(told.alert, note.clone(), cx),
+        });
         let alert = Alert {
             note,
             repeats: false,
-            popup: true,
+            popup: told.card,
             desktop: told.desktop,
             urgency: told.urgency,
             sound: None,
@@ -271,8 +287,10 @@ impl Alerts {
         });
         let pilots: Vec<u64> = pilots.collect();
         (self.shared.standings).update(cx, |s, cx| s.want(pilots, cx));
-        self.popups
-            .update(cx, |p, cx| p.tell(&alert, told.about(), told.alert, cx));
+        if told.card {
+            self.popups
+                .update(cx, |p, cx| p.tell(&alert, told.about(), told.alert, cx));
+        }
     }
 
     fn config_changed(&mut self, cx: &mut Context<Self>) {
