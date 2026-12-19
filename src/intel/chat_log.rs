@@ -233,13 +233,6 @@ mod tests {
     use super::*;
     use std::io::Write;
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("dopamisk-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     fn utf16(text: &str) -> Vec<u8> {
         text.encode_utf16().flat_map(u16::to_le_bytes).collect()
     }
@@ -289,14 +282,14 @@ mod tests {
 
     #[test]
     fn a_message_two_characters_saw_is_given_once() {
-        let dir = scratch("chat-once");
+        let dir = crate::test_dir::TestDir::new();
         let (a, b) = (
             dir.join("Intel_20261128_011207_1.txt"),
             dir.join("Intel_20261128_011210_2.txt"),
         );
         append(&a, &header("Intel", "Ann"));
         append(&b, &header("Intel", "Ben"));
-        let mut logs = ChatLogs::new(dir);
+        let mut logs = ChatLogs::new(dir.to_path_buf());
         assert!(logs.poll(0).is_empty());
         append(&a, &line("01:13:00", "Cat", "Jita clr"));
         append(&b, &line("01:13:01", "Cat", "Jita clr"));
@@ -317,14 +310,14 @@ mod tests {
 
     #[test]
     fn old_messages_and_sessions_are_left_out() {
-        let dir = scratch("chat-old");
+        let dir = crate::test_dir::TestDir::new();
         let old = header("Intel", "Ann") + &line("01:13:00", "Cat", "old session");
         append(&dir.join("Intel_20261127_011207_1.txt"), &old);
         let new = header("Intel", "Ann")
             + &line("01:13:00", "Cat", "too old")
             + &line("02:00:00", "Cat", "recent");
         append(&dir.join("Intel_20261128_011207_1.txt"), &new);
-        let mut logs = ChatLogs::new(dir);
+        let mut logs = ChatLogs::new(dir.to_path_buf());
         let got = logs.poll(parse_time("2026.11.28 01:50:00").unwrap());
         let texts: Vec<_> = got.iter().map(|m| m.text.as_str()).collect();
         assert_eq!(texts, ["recent"]);

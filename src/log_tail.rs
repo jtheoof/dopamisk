@@ -85,16 +85,15 @@ mod tests {
 
     #[test]
     fn a_game_log_is_utf8() {
-        let name = format!("dopamisk-log-tail-{}", std::process::id());
-        let path = std::env::temp_dir().join(name);
+        let dir = crate::test_dir::TestDir::new();
+        let path = dir.join("log.txt");
         let mut file = std::fs::File::create(&path).unwrap();
-        let mut log = LogTail::utf8(path.clone());
+        let mut log = LogTail::utf8(path);
         let mut add = |bytes: &[u8]| file.write_all(bytes).unwrap();
         add("Ana\r\nBén\r\nhal".as_bytes());
         assert_eq!(log.read_new().unwrap(), ["Ana", "Bén"]);
         assert!(log.read_new().unwrap().is_empty());
         add(b"f\r\n");
         assert_eq!(log.read_new().unwrap(), ["half"]);
-        std::fs::remove_file(path).unwrap();
     }
 }

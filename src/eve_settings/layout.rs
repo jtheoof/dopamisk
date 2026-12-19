@@ -365,7 +365,7 @@ mod tests {
 
     #[test]
     fn profiles_and_paths() {
-        let tmp = std::env::temp_dir().join(format!("dopamisk-layout-{}", std::process::id()));
+        let tmp = crate::test_dir::TestDir::new();
         let root = tmp.join("c_ccp_eve_tq_tranquility");
         std::fs::create_dir_all(root.join("settings_Default")).unwrap();
         std::fs::create_dir_all(root.join("settings_Potato")).unwrap();
@@ -386,6 +386,5 @@ mod tests {
             layout.files("core_char_"),
             vec![(7, root.join("settings_Default/core_char_7.dat"))]
         );
-        std::fs::remove_dir_all(&tmp).unwrap();
     }
 }

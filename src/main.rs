@@ -35,6 +35,8 @@ mod preview_common;
 mod preview_positions;
 mod scanner;
 mod sync_model;
+#[cfg(test)]
+mod test_dir;
 mod theme;
 mod tray;
 mod ui_font;

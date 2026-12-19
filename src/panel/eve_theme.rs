@@ -365,15 +365,9 @@ mod tests {
         assert_eq!(parse_argb("#gg88c0d0"), None);
     }
 
-    fn temp_dir() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("dopamisk-theme-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     #[test]
     fn follows_the_files_and_falls_back_to_photon() {
-        let dir = temp_dir();
+        let dir = crate::test_dir::TestDir::new();
         let char_file = dir.join("core_char_1.dat");
         let user_file = dir.join("core_user_2.dat");
         std::fs::write(&user_file, nord_user_file()).unwrap();

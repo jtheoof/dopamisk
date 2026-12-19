@@ -163,8 +163,8 @@ fn graphics_parity_with_awk() {
             "device block of {}",
             src.display()
         );
-        let block_file =
-            std::env::temp_dir().join(format!("dopamisk-parity-block-{}", std::process::id()));
+        let dir = crate::test_dir::TestDir::new();
+        let block_file = dir.join("block");
         std::fs::write(&block_file, &block_awk).unwrap();
         for tgt in &files {
             if tgt == src {
@@ -186,7 +186,6 @@ fn graphics_parity_with_awk() {
             assert_eq!(new, new_awk, "{} -> {}", src.display(), tgt.display());
             n += 1;
         }
-        let _ = std::fs::remove_file(&block_file);
     }
     println!("graphics parity: {n} copies identical");
     assert!(n > 0, "need two core_public__.yaml files");

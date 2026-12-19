@@ -243,9 +243,7 @@ mod tests {
 
     #[test]
     fn says_what_is_new() {
-        let dir = std::env::temp_dir().join(format!("dopamisk-follow-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new();
         let lines = "[ 2026.12.18 10:00:00 ] EVE System > Channel MOTD: HED-GP clr\n\
                      [ 2026.12.18 10:00:01 ] Scout > 36N  +3\n";
         log(&dir, "some intel", 1, lines);
@@ -268,7 +266,7 @@ mod tests {
             },
             eve_settings_dir: None,
         };
-        let mut follower = Follower::new(dir.clone(), settings);
+        let mut follower = Follower::new(dir.to_path_buf(), settings);
         // 2026-12-18 10:01:00 UTC
         let now = 1_797_588_060;
         let nobody = |_: &[String]| read::Names::new();
@@ -284,6 +282,5 @@ mod tests {
         let update = follower.poll(now + 600, &[], nobody);
         assert_eq!(update.known, Some(Known::new()), "expired");
         assert!(update.heard.is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

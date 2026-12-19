@@ -689,8 +689,8 @@ mod tests {
 
     #[test]
     fn remembers_answers_for_a_while() {
-        let dir = std::env::temp_dir().join(format!("dopamisk-api-{}", std::process::id()));
-        let path = dir.join("pilots.json");
+        let dir = crate::test_dir::TestDir::new();
+        let path = dir.join("cache/pilots.json");
         let pilot = |activity| {
             Some(Pilot {
                 id: 7,
@@ -716,7 +716,6 @@ mod tests {
         *api.quiet_until.lock().unwrap() = Some(Instant::now() + Duration::from_secs(60));
         let names = ["Ana PRIME", "nobody", "somebody", "!"].map(String::from);
         let found = api.pilots(&names);
-        std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(found["Ana PRIME"], pilot(Activity::Active));
         assert_eq!(found["nobody"], None);
         assert!(!found.contains_key("somebody"), "not asked, so not known");
@@ -766,8 +765,8 @@ mod tests {
     #[test]
     #[ignore]
     fn real_answers() {
-        let dir = std::env::temp_dir().join(format!("dopamisk-api-real-{}", std::process::id()));
-        let api = Api::new(&dir.join("pilots.json"));
+        let dir = crate::test_dir::TestDir::new();
+        let api = Api::new(&dir.join("cache/pilots.json"));
         let names = ["chribba", "Zzqqxx Nobody Here"].map(String::from);
         let found = api.pilots(&names);
         assert_eq!(found["Zzqqxx Nobody Here"], None);
@@ -779,6 +778,5 @@ mod tests {
         let names = api.names(&[flies_for.corporation, flies_for.corporation]);
         println!("{names:?}");
         assert_eq!(names.len(), 1);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

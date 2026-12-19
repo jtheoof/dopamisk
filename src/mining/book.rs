@@ -494,8 +494,8 @@ mod tests {
 
     #[test]
     fn kept_in_a_file() {
-        let dir = std::env::temp_dir().join(format!("dopamisk-book-{}", uuid::Uuid::new_v4()));
-        let path = dir.join("mining.json");
+        let dir = crate::test_dir::TestDir::new();
+        let path = dir.join("cache/mining.json");
         assert_eq!(Book::load(&path), Book::default());
         let mut book = Book::default();
         let mined = State::Mined(Back::By(NOW + HOUR));
@@ -517,6 +517,5 @@ mod tests {
         assert!(old.expire(NOW + 8 * DAY));
         assert!(!old.expire(NOW + 8 * DAY));
         assert_eq!(old.count(&Source::Hub), (1, 1));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
