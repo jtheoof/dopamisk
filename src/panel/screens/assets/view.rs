@@ -46,6 +46,9 @@ const SETTLES: Duration = Duration::from_millis(100);
 /// Rows beyond those in sight, on either side, that get their pictures.
 const AHEAD: usize = 10;
 
+/// Said of a ship or a container that isn't what's looked for.
+const AROUND: &str = "Shown for what's in it: its volume and value are those of what was found.";
+
 pub struct AssetsView {
     state: Entity<Assets>,
     shared: Shared,
@@ -1203,11 +1206,16 @@ impl AssetsView {
     /// An item in words: whose it is as well, if there are several.
     fn spoken(&self, thing: usize) -> String {
         let tree = &self.shown.tree;
+        let around = self.shown.found.around[thing];
         let thing = &tree.things[thing];
-        match tree.owners.len() {
-            0 | 1 => thing.name.clone(),
-            _ => format!("{}, {}", thing.name, tree.owners[thing.owner]),
+        let mut says = thing.name.clone();
+        if tree.owners.len() > 1 {
+            says.push_str(&format!(", {}", tree.owners[thing.owner]));
         }
+        if around {
+            says.push_str(&format!(". {AROUND}"));
+        }
+        says
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1248,45 +1256,52 @@ impl AssetsView {
                 .id(("pilot", thing.id as usize))
                 .tip(tree.owners[thing.owner].clone())
         });
-        let cell =
-            |column: &Column| {
-                let says: String =
-                    match column {
-                        Column::Name => {
-                            return place_of(*column)
-                                .pl(size::S8 + size::S16 * (depth + 1) as f32)
-                                .children(caret.take())
-                                .children(picture.take())
-                                .children(pilot.take())
-                                .child(div().flex_1().min_w_0().pl(gap).child(Truncated::new(
-                                    ("thing", thing.id as usize),
-                                    name.clone(),
-                                )))
-                                .into_any_element();
-                        }
-                        Column::Quantity => thousands(thing.quantity),
-                        Column::Group => thing.group.into(),
-                        Column::Slot => thing.slot.clone(),
-                        Column::Owner => tree.owners[thing.owner].clone(),
-                        Column::Volume => volume(thing.volume),
-                        Column::Value => self.shown.found.worth[index].map_or(String::new(), isk),
+        let around = self.shown.found.around[index];
+        let grey = |d: Div| {
+            d.text_color(color(t.text_secondary))
+                .group_hover(ROW, |s| s.text_color(color(t.text)))
+        };
+        let cell = |column: &Column| {
+            let says: String = match column {
+                Column::Name => {
+                    let id = ("thing", thing.id as usize);
+                    let named = match around {
+                        true => (div().id(id).truncate())
+                            .tip(format!("{name}\n{AROUND}"))
+                            .child(name.clone())
+                            .into_any_element(),
+                        false => Truncated::new(id, name.clone()).into_any_element(),
                     };
-                let faint = !lit && !column.is_number();
-                let id = SharedString::from(format!("{}-{}", column.title(), thing.id));
-                let says = Truncated::new(id, says);
-                place_of(*column)
-                    .when(faint, |d| {
-                        d.text_color(color(t.text_secondary))
-                            .group_hover(ROW, |s| s.text_color(color(t.text)))
-                    })
-                    .child(
-                        div()
-                            .min_w_0()
-                            .when(!column.is_number(), |d| d.w_full())
-                            .child(says),
-                    )
-                    .into_any_element()
+                    return place_of(*column)
+                        .when(around && !lit, grey)
+                        .pl(size::S8 + size::S16 * (depth + 1) as f32)
+                        .children(caret.take())
+                        .children(picture.take())
+                        .children(pilot.take())
+                        .child(div().flex_1().min_w_0().pl(gap).child(named))
+                        .into_any_element();
+                }
+                Column::Quantity => thousands(thing.quantity),
+                Column::Group => thing.group.into(),
+                Column::Slot => thing.slot.clone(),
+                Column::Owner => tree.owners[thing.owner].clone(),
+                Column::Volume => volume(self.shown.found.volume[index]),
+                Column::Value => self.shown.found.worth[index].map_or(String::new(), isk),
             };
+            let of_it = around && *column == Column::Quantity;
+            let faint = !lit && (of_it || !column.is_number());
+            let id = SharedString::from(format!("{}-{}", column.title(), thing.id));
+            let says = Truncated::new(id, says);
+            place_of(*column)
+                .when(faint, grey)
+                .child(
+                    div()
+                        .min_w_0()
+                        .when(!column.is_number(), |d| d.w_full())
+                        .child(says),
+                )
+                .into_any_element()
+        };
         columns.iter().map(cell).collect()
     }
 
