@@ -231,6 +231,6 @@ mod tests {
             ),
             (None, None)
         );
-        assert_eq!(note.lines(), ["Loki: somebody"]);
+        assert_eq!(note.lines(0), ["Loki: somebody"]);
     }
 }

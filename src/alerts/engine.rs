@@ -994,7 +994,7 @@ mod tests {
         let mut game = intel(near(system("HED-GP"), 0, 2));
         let alert = game.say(1001, "Scout", "HED-GP  Ana").unwrap();
         assert_eq!(alert.note.title, "Hostile in HED-GP");
-        assert_eq!(alert.note.lines(), ["Scout: HED-GP Ana"]);
+        assert_eq!(alert.note.lines(0), ["Scout: HED-GP Ana"]);
         assert_eq!(alert.note.channel.as_deref(), Some("intel"));
         assert_eq!(
             alert.note.because,
@@ -1031,12 +1031,12 @@ mod tests {
         assert_eq!(any.say(1001, "Scout", "HED-GP  Ana"), None, "nobody's in");
         place(&mut any);
         let alert = any.say(1002, "Scout", "HED-GP  Bob").unwrap();
-        assert_eq!(alert.note.lines()[0], "In Max's system", "the nearest");
+        assert_eq!(alert.note.lines(0)[0], "In Max's system", "the nearest");
         // At least 1 jump: of the other one, then.
         let mut any = intel(near(Near::AnyCharacter, 1, 5));
         place(&mut any);
         let alert = any.say(1001, "Scout", "HED-GP  Ana").unwrap();
-        assert_eq!(alert.note.lines()[0], "4 jumps from Mia");
+        assert_eq!(alert.note.lines(0)[0], "4 jumps from Mia");
 
         let mut mia = intel(near(Near::Character("mia".into()), 0, 3));
         place(&mut mia);
@@ -1089,12 +1089,12 @@ mod tests {
 
         // Nothing known: as any rule.
         let alert = any.say(1002, "Scout", "HED-GP  Bob").unwrap();
-        assert_eq!(alert.note.lines()[0], "In Max's system");
+        assert_eq!(alert.note.lines(0)[0], "In Max's system");
         let line = |docked: &[&str], near: Near| {
             let mut game = undocked(near, 5);
             game.engine.docked = names(docked);
             let alert = game.say(1001, "Scout", "HED-GP  Ana");
-            alert.map(|a| a.note.lines()[0].clone())
+            alert.map(|a| a.note.lines(0)[0].clone())
         };
         let from_mia = Some("4 jumps from Mia".to_string());
         assert_eq!(line(&["Max"], Near::AnyCharacter), from_mia);
@@ -1400,7 +1400,7 @@ mod tests {
         let dead = kill(7, 1001, &[("Ana", 5), ("Bob", 5)]);
         let alert = game.engine.killed(&dead, 1100).unwrap();
         assert_eq!(alert.note.title, "2 hostiles in HED-GP");
-        assert_eq!(alert.note.lines(), ["Loki of Cyd destroyed"]);
+        assert_eq!(alert.note.lines(0), ["Loki of Cyd destroyed"]);
         assert_eq!((alert.note.kill, alert.note.time), (Some(7), 1001));
         // Read again, or too late.
         assert_eq!(game.engine.killed(&dead, 1200), None);
@@ -1457,7 +1457,7 @@ mod tests {
             assert_eq!(alert.is_some(), alerts, "{when:?}");
             if let Some(alert) = alert {
                 assert_eq!(alert.note.title, "Ana in Corp");
-                assert_eq!(alert.note.lines(), ["Form UP <b>now</b>"]);
+                assert_eq!(alert.note.lines(0), ["Form UP <b>now</b>"]);
             }
         }
         // What I say, and what the game does, only when chosen.
@@ -1606,7 +1606,7 @@ mod tests {
         let alerts = game.engine.tick(1019);
         assert_eq!(alerts.len(), 1);
         assert_eq!(alerts[0].note.title, "Mia is out of combat");
-        assert_eq!(alerts[0].note.lines(), ["Last with Guristas Arrogator"]);
+        assert_eq!(alerts[0].note.lines(0), ["Last with Guristas Arrogator"]);
         assert!(!game.engine.is_waiting());
         assert!(game.engine.tick(1030).is_empty());
     }

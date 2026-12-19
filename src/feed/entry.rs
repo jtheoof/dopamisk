@@ -2,10 +2,12 @@
 //! words.
 
 use crate::eve_data::{self, types::Types, universe::Universe};
+use crate::eve_notifications::message as eve;
 use crate::intel::state::{Dated, Found};
 use crate::map::intel::{self, friendly};
 use crate::notifications::{Notification, Origin};
 use crate::standings::Standings;
+use std::rc::Rc;
 
 /// What it's about, for its icon, and to choose which are listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -16,6 +18,8 @@ pub enum Kind {
     Chat,
     /// It happened to one of my characters.
     Own,
+    /// EVE notified my characters of it.
+    Eve,
     /// Dopamisk saw somebody in my own client.
     Threat,
     /// Dopamisk says it of itself.
@@ -45,6 +49,7 @@ pub enum What {
     /// What an alert was for, if that isn't intel.
     Note(Box<Notification>),
     Threat(Box<Threat>),
+    Eve(Rc<eve::Message>),
     Dopamisk {
         title: String,
         text: String,
@@ -133,8 +138,10 @@ impl Entry {
                 Origin::Chat => Kind::Chat,
                 Origin::Game => Kind::Own,
                 Origin::Local | Origin::Grid => Kind::Threat,
+                Origin::Eve => Kind::Eve,
             },
             What::Threat(_) => Kind::Threat,
+            What::Eve(_) => Kind::Eve,
             What::Dopamisk { .. } => Kind::Dopamisk,
         }
     }
@@ -144,11 +151,12 @@ impl Entry {
         matches!(&self.what, What::Intel(i) if i.clear)
     }
 
-    /// It puts one of my characters in danger.
+    /// It puts one of my characters, or a structure, in danger.
     pub fn is_danger(&self, who: &Standings) -> bool {
         match &self.what {
             What::Note(note) => note.own.as_ref().is_some_and(|own| own.danger),
             What::Threat(_) => !self.only_friends(who),
+            What::Eve(message) => message.danger,
             _ => false,
         }
     }
@@ -190,6 +198,7 @@ impl Entry {
                 own.or_else(|| note.channel.clone()).unwrap_or_default()
             }
             (What::Threat(threat), None) => threat.character().to_string(),
+            (What::Eve(message), None) => message.owner().unwrap_or("EVE").into(),
             (What::Dopamisk { .. }, None) => "Dopamisk".into(),
             (What::Intel(_), None) => String::new(),
         }
@@ -221,12 +230,13 @@ impl Entry {
             }
             What::Note(note) => noted(note, self.system.is_some()),
             What::Threat(threat) => threat.said(data, types, who),
+            What::Eve(message) => Said::new(message.short.clone(), message.facts(who)),
             What::Dopamisk { title, text } => Said::new(title, vec![text.clone()]),
         }
     }
 
     /// All that's known of it, as a notification has it.
-    pub fn details(&self) -> Notification {
+    pub fn details(&self, who: &Standings) -> Notification {
         let mut note = match &self.what {
             What::Intel(i) => {
                 let there = i.found.iter().filter(|d| d.cleared.is_none());
@@ -261,6 +271,11 @@ impl Entry {
             }
             What::Note(note) => (**note).clone(),
             What::Threat(threat) => threat.note.clone(),
+            What::Eve(message) => Notification {
+                eve: vec![message.clone()],
+                facts: message.rows(who),
+                ..Notification::new(self.time, Origin::Eve, message.words(who))
+            },
             What::Dopamisk { text, .. } => Notification::new(self.time, Origin::Game, text.clone()),
         };
         let systems = &eve_data::universe().systems;
@@ -572,7 +587,7 @@ mod tests {
             lines(&entry(three.clone(), None))[0],
             "Mira Testpilot 3 hostiles"
         );
-        let place = entry(three, None).details().place;
+        let place = entry(three, None).details(&Standings::default()).place;
         assert_eq!(place.as_deref(), Some("In Local, by Mira Testpilot"));
         // On the overview they may be rats, which only its words say.
         let two = threat(Origin::Grid, "2 entries on Combat", vec![]);
@@ -596,7 +611,7 @@ mod tests {
             format!("On Combat, Sabre, Pilot 20 +1, {by}")
         );
         assert_eq!(known.pilots().collect::<Vec<_>>(), [FOE]);
-        let place = known.details().place;
+        let place = known.details(&Standings::default()).place;
         assert_eq!(place.as_deref(), Some("On grid with Mira Testpilot"));
         let friend = vec![pilot(FRIEND, None)];
         let friend = entry(threat(Origin::Grid, "2 entries on Combat", friend), jita);
@@ -641,7 +656,7 @@ mod tests {
             universe().find("Jita"),
         );
         clear.alerts = vec!["When somebody's there".into()];
-        let note = clear.details();
+        let note = clear.details(&Standings::default());
         assert_eq!(note.text, "Jita clr");
         assert_eq!(note.author.as_deref(), Some("Scout"));
         assert_eq!(note.system, Some(30_000_142));

@@ -21,6 +21,8 @@ use std::rc::Rc;
 
 use crate::config::{FeedIntel, FeedSettings};
 use crate::eve_data;
+use crate::eve_notifications::book::without;
+use crate::eve_notifications::message as eve;
 use crate::intel::kills::Kill;
 use crate::intel::range::Range;
 use crate::intel::state::{merge, Found, Sense};
@@ -147,6 +149,7 @@ impl History {
                     Kind::Dopamisk => choice.show_dopamisk,
                     // All of them are from alerts.
                     Kind::Threat => return choice.show_threats,
+                    Kind::Eve => choice.show_eve && choice.intel != FeedIntel::Alerts,
                     _ => true,
                 };
                 let (Some(system), What::Intel(intel)) = (entry.system, &entry.what) else {
@@ -288,6 +291,16 @@ impl History {
             Origin::Local | Origin::Grid => {
                 (self.kept.iter()).position(|e| matches!(&e.what, What::Threat(t) if is_it(t)))
             }
+            // One that only counts them hasn't shown them.
+            Origin::Eve if note.eve.len() > 1 => return false,
+            Origin::Eve => {
+                let says = |e: &&Rc<Entry>| match &e.what {
+                    What::Eve(m) => note.eve.iter().any(|n| n.id == m.id),
+                    _ => false,
+                };
+                let ids: Vec<u64> = self.kept.iter().filter(says).map(|e| e.id).collect();
+                return self.see(ids);
+            }
             _ => self.place_of(note),
         };
         let id = place.map(|i| self.kept[i].id);
@@ -332,6 +345,61 @@ impl History {
             What::Intel(i) => i.message.as_ref().is_some_and(|m| m.is_of(note)),
             _ => false,
         })
+    }
+
+    /// EVE notified my characters of this, or another of them of the same.
+    #[allow(dead_code)] // Asked for next.
+    pub fn eve(&mut self, message: &Rc<eve::Message>, is_new: bool) {
+        self.eve_entry(message, is_new);
+        self.tidy();
+    }
+
+    /// It's what the alerts with these sentences ask for.
+    #[allow(dead_code)] // Asked for next.
+    pub fn asked_eve(&mut self, message: &Rc<eve::Message>, because: &[String], held_back: bool) {
+        let because: Vec<String> = because.iter().map(|b| reason(b)).collect();
+        let i = self.eve_entry(message, false);
+        let entry = Rc::make_mut(&mut self.kept[i]);
+        entry.ask(message.time, &because);
+        if !held_back {
+            self.unseen.insert(entry.id);
+        }
+        self.tidy();
+    }
+
+    /// The place of the entry for `message`, as it's known now.
+    fn eve_entry(&mut self, message: &Rc<eve::Message>, is_new: bool) -> usize {
+        let is_it = |e: &Rc<Entry>| matches!(&e.what, What::Eve(m) if m.id == message.id);
+        match self.kept.iter().position(is_it) {
+            Some(i) => {
+                Rc::make_mut(&mut self.kept[i]).what = What::Eve(message.clone());
+                i
+            }
+            None => {
+                let what = What::Eve(message.clone());
+                self.begin(message.system, message.time, what, is_new);
+                0
+            }
+        }
+    }
+
+    /// These characters logged out: what EVE notified only them of goes.
+    #[allow(dead_code)] // Asked for next.
+    pub fn logged_out(&mut self, gone: &HashSet<u64>) {
+        self.kept.retain_mut(|entry| {
+            let What::Eve(message) = &entry.what else {
+                return true;
+            };
+            let mut left = vec![message.clone()];
+            without(&mut left, gone, |m| m);
+            let Some(left) = left.pop() else {
+                return false;
+            };
+            if left != *message {
+                Rc::make_mut(entry).what = What::Eve(left);
+            }
+            true
+        });
     }
 
     /// Dopamisk has something to say of itself.
@@ -1149,6 +1217,53 @@ mod tests {
     }
 
     #[test]
+    fn what_eve_notifies_of_is_listed_once() {
+        use crate::eve_notifications::{examples, kinds::Group};
+        let attacked = |id, time, to: &[u64]| {
+            let mut message = examples::of(Group::Attacked, time).unwrap();
+            message.id = id;
+            message.to = to.iter().map(|id| (*id, format!("Pilot {id}"))).collect();
+            Rc::new(message)
+        };
+        let mut history = all_intel();
+        let first = attacked(1, 1_797_711_600, &[1]);
+        history.tell(|h| h.eve(&first, false));
+        assert_eq!((history.entries().len(), history.unseen()), (1, 0));
+        let said = all(&history)[0].1.clone();
+        let wanted = "Attacked; Shield 94%; Jorin Vask (Example Raiders); Astrahus Example Haven";
+        assert_eq!(said, wanted);
+        assert!(history.entries()[0].is_danger(&Standings::default()));
+        // Another was told as well, then an alert asks for it.
+        let both = attacked(1, 1_797_711_600, &[1, 2]);
+        history.tell(|h| h.eve(&both, false));
+        let because = ["When it happens".to_string()];
+        history.tell(|h| h.asked_eve(&both, &because, true));
+        assert_eq!((history.entries().len(), history.unseen()), (1, 0));
+        history.tell(|h| h.asked_eve(&both, &because, false));
+        assert_eq!(history.news().asked, 1);
+        let mut note = Notification::new(0, Origin::Eve, "");
+        note.eve = vec![both];
+        // One that counts several hasn't shown them.
+        let mut counts = note.clone();
+        counts.eve.push(attacked(3, 1_797_711_600, &[1]));
+        assert!(!history.0.see_note(&counts));
+        assert!(history.0.see_note(&note));
+        // Of those not asked for, none with Only My Alerts.
+        history.tell(|h| h.eve(&attacked(2, 1_797_711_700, &[1]), true));
+        assert_eq!((history.entries().len(), history.news().others), (2, 1));
+        history.choose(FeedIntel::Alerts, 0);
+        assert_eq!(history.entries().len(), 1);
+        history.choose(FeedIntel::All, 0);
+        // Who logs out takes theirs along.
+        history.tell(|h| h.logged_out(&HashSet::from([1])));
+        let left = history.entries().clone();
+        assert_eq!(left.len(), 1);
+        assert!(matches!(&left[0].what, What::Eve(m) if m.told_to() == "Pilot 2"));
+        history.tell(|h| h.logged_out(&HashSet::from([2])));
+        assert!(history.entries().is_empty());
+    }
+
+    #[test]
     fn who_is_seen_near_me_counts() {
         use Origin::{Grid, Local};
         let mut history = all_intel();
@@ -1176,6 +1291,36 @@ mod tests {
         assert_eq!(history.entries().len(), 4);
         history.tell(|h| h.threat(threat(6, 200 + QUIET, Local, 2, "Mia"), true, false));
         assert_eq!(history.entries().len(), 5);
+    }
+
+    #[test]
+    fn a_long_attack_leaves_room_for_threats() {
+        use crate::eve_notifications::{examples, kinds::Group};
+        let mut history = all_intel();
+        let start = 1_797_711_600;
+        history.tell(|h| h.threat(threat(1, start, Origin::Local, 1, "Mia"), false, false));
+        for id in 0..60 {
+            let mut message = examples::of(Group::Attacked, start + 60 + id).unwrap();
+            message.id = id as u64;
+            history.tell(|h| h.eve(&Rc::new(message), true));
+        }
+        let of = |history: &Told, kind| {
+            let entries = history.entries().iter();
+            entries.filter(|e| e.kind() == kind).count()
+        };
+        assert_eq!(
+            (of(&history, Kind::Threat), of(&history, Kind::Eve)),
+            (1, MOST)
+        );
+        // Nor the other way round, each system's Local being one.
+        for i in 0..60 {
+            let at = start + 200 + i * 2 * QUIET;
+            history.tell(|h| h.threat(threat(2, at, Origin::Local, 1, "Mia"), false, false));
+        }
+        assert_eq!(
+            (of(&history, Kind::Threat), of(&history, Kind::Eve)),
+            (MOST, MOST)
+        );
     }
 
     #[test]
@@ -1239,7 +1384,10 @@ mod tests {
             format!("3 hostiles; In Local; Pilot 1 +2; {by}")
         );
         // Without a system no rows have them, only this.
-        assert_eq!(history.entries()[0].details().text, "Pilot 1, 2 more");
+        assert_eq!(
+            history.entries()[0].details(&Standings::default()).text,
+            "Pilot 1, 2 more"
+        );
         // Of another one.
         history.tell(|h| h.identify(9, known(9, 2, &[1, 2])));
         assert_eq!(
@@ -1268,7 +1416,7 @@ mod tests {
         history.tell(|h| h.identify(1, known));
         history.tell(|h| h.threat(grid(2, 2), true, false));
         let entry = history.entries()[0].clone();
-        assert_eq!(entry.details().text, "Loki: Pilot 1");
+        assert_eq!(entry.details(&Standings::default()).text, "Loki: Pilot 1");
         assert_eq!(entry.pilots().collect::<Vec<_>>(), [1]);
     }
 

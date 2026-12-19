@@ -32,6 +32,7 @@ pub fn icon(kind: Kind) -> IconName {
         Kind::Kill => icons::KILL,
         Kind::Chat => icons::REPORTS,
         Kind::Own => icons::SHIP,
+        Kind::Eve => icons::EVE,
         Kind::Threat => icons::THREATS,
         Kind::Dopamisk => icons::GEAR,
     }
@@ -248,7 +249,7 @@ pub fn drawn<'a>(
     who: &Standings,
     stats: impl Fn(u64) -> Option<&'a crate::pilots::stats::Stats>,
 ) -> (Notification, Option<(usize, Card)>) {
-    let mut note = entry.details();
+    let mut note = entry.details(who);
     let card = entry
         .system
         .and_then(|s| Some((s, card(&note, true, who, stats)?)));
