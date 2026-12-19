@@ -20,6 +20,7 @@ type OnChange = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub struct Checkbox {
     id: ElementId,
     label: Option<SharedString>,
+    icon: Option<Icon>,
     accessibility_label: Option<SharedString>,
     checked: bool,
     disabled: bool,
@@ -31,6 +32,7 @@ impl Checkbox {
         Checkbox {
             id: id.into(),
             label: None,
+            icon: None,
             accessibility_label: None,
             checked: false,
             disabled: false,
@@ -41,6 +43,12 @@ impl Checkbox {
     /// The label right of the box, in Title Case.
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// Before the label: what stands for it elsewhere.
+    pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
+        self.icon = Some(icon.into());
         self
     }
 
@@ -125,6 +133,14 @@ impl RenderOnce for Checkbox {
             .when(ring, |c| {
                 c.child(frame::focus_ring(Cut::None, color(t.border_primary)))
             });
+        if let Some(icon) = self.icon {
+            let ink = if disabled {
+                t.text_disabled_label
+            } else {
+                t.text_secondary
+            };
+            base = base.child(icon.size(size::ICON).text_color(color(ink)));
+        }
         if let Some(label) = &self.label {
             base = base.accessibility_label(label.clone()).child(
                 div()
