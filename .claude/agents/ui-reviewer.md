@@ -29,7 +29,8 @@ Unless you're told otherwise, review `git diff origin/master...HEAD`
 and the uncommitted changes (`git diff HEAD`). Use Bash only for
 read-only commands such as `git diff`, `git log`, `git show` and
 `grep`. Read the whole view or component a hunk touches, not just the
-hunk.
+hunk. Asked to review the whole panel, take every control as if the
+change had added it.
 
 If you are given a screenshot of the changed window, open it with Read
 and review what it shows, not only the code. Say which findings come
@@ -92,6 +93,34 @@ from the screenshot and which from the code.
    Say what the player would notice and when ("the window freezes for
    the length of a write, 300 ms after each change"). Don't report
    costs too small to notice.
+10. **Consistency.** One action has one name, one icon and one place in
+    all of Dopamisk's windows (see "One action, one name" in the
+    document). A diff can't show this: the other control that does the
+    same is in a file the change doesn't touch. So for each control the
+    change adds, renames or moves:
+    - Say in a few plain words what it does when pressed: follow its
+      handler, don't go by its label.
+    - Search all of `src/panel` for others that do the same or nearly,
+      by the handler and what it calls, by the icon, and by the words one
+      might have used ("Try", "Show", "Test", "Preview"; "Add", "New",
+      "Create"; "Remove", "Delete", "Clear"). Look at buttons, icon-only
+      buttons, links and menu items.
+    - Compare name, icon, place (in the toolbar, right of the section's
+      title, in the row, under the form), order among its neighbours,
+      "…", tooltip and what screen readers say.
+    - The other way round, too: one name for two different actions.
+
+    Some controls aren't in `src/panel`: the tray's menu (`src/tray`)
+    and the buttons of the box over the game (`src/local_scan/picker.rs`).
+    For the whole panel, first list every control by what it does, then
+    compare those that do the same.
+
+    Do the same for words: one thing called by two names in labels, help
+    and the README (tab, box or region; notification, card or popup).
+    Names in the code don't count, only what the player reads.
+
+    Report each with both places, `file:line` each, and which one to
+    follow: the document's, or else the one used most.
 
 ## Out of scope
 

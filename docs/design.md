@@ -407,6 +407,9 @@ shown, or else "Could be there".
   Settings", "Copy Settings", "Stop EVE Clients"). Sentence case for
   subtitles, help, tooltips and messages ("These settings allow you to
   tweak performance and quality of the rendering").
+- **Ellipsis:** none on a button, link or menu item, also when it leads
+  to a form or a dialog ("New Alert"). "…" is for what's under way
+  ("Press a key…") and for text that's cut off.
 
 ## Spacing and density
 
@@ -537,7 +540,28 @@ with `selected`, its border `border-primary`, while that's shown.
 
 An icon-only button, for row actions where labels won't fit (Move
 Up, Move Down, Remove): a 32 px square with the icon centred, the same
-frame, and its action spoken by screen readers in Title Case.
+frame, and its action spoken by screen readers in Title Case. Its
+tooltip says it as well: an icon alone has to be guessed.
+
+**One action, one name.** An action has the same name, icon and place in
+every Dopamisk window. A new control that does what another one does
+takes over all three; if it does something else, it has another name. What
+it's about goes in its tooltip and in what screen readers say ("Try It:
+When a hostile shows up in Local"), not in a name of its own. The same
+goes for things: a word for each, in labels and texts alike. These are
+taken:
+
+| Name | What it does | Where |
+|---|---|---|
+| Try It | shows or plays one, as a notification or a sound would come | right of its section's title; in a row, the play icon |
+| Preview | says in a box what Apply would change | before Apply |
+| New … ("New Alert") | starts making one, in a form | the screen's toolbar; also next to the line that says there's none |
+| Add … ("Add Alert") | puts what was made, typed or picked in the list | the form's last button, or right of the field |
+| Edit | opens the form of one that's there | in a row, the pencil |
+| Remove | takes one out of its list | in a row, the cross, last; on a chip, the chip itself |
+| Apply … ("Apply Region") | puts into effect what was set outside a form, and says what unless the section's title does | where the button that started it was |
+| Save, Cancel | keep or drop the changes of a form | under the form, Save last and primary |
+| Undo | takes back the last thing done | after the line that says it was done |
 
 **Key binding.** A button showing the bound key ("F1", "Tab"), or
 "None" when there's none. At least as wide as a number field, and
@@ -1006,7 +1030,9 @@ text).
 - **Judgement, by the `ui-reviewer` agent:** given a diff and a
   screenshot of the changed window, it compares against this document
   and the reference screenshots, and reports drift: density, hierarchy,
-  alignment, component style, missing states, wording. It doesn't edit.
+  alignment, component style, missing states, wording. It also searches
+  the rest of the panel for what does the same as a new or renamed
+  control, which a diff doesn't show. It doesn't edit.
 
 ## Decided
 
