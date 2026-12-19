@@ -157,7 +157,7 @@ impl NowView {
             pick,
             cx.subscribe(&search, |this, _, ev: &InputEvent, cx| {
                 if let InputEvent::Change = ev {
-                    this.rows.to_top();
+                    this.rows.go_to_top();
                     this.update(cx);
                 }
             }),
@@ -210,7 +210,7 @@ impl NowView {
         if options != self.options {
             let order = |o: &IntelFeed| (o.nearest_first, o.near, o.jumps);
             if order(&options) != order(&self.options) {
-                self.rows.to_top();
+                self.rows.go_to_top();
             }
             self.options = options;
             self.rows.remeasure();

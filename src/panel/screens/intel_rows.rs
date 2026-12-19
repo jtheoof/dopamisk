@@ -28,6 +28,7 @@ use crate::panel_bridge::{self, UiRequest};
 /// it keeps moving.
 const STILL: Duration = Duration::from_secs(2);
 const LONGEST: Duration = Duration::from_secs(8);
+
 /// A row of [`Rows`].
 pub trait Row: 'static {
     /// Tells it from the others, whatever it says now.
@@ -41,6 +42,9 @@ pub struct Rows<T> {
     rows: Rc<Vec<Rc<T>>>,
     list: ListState,
     newest_last: bool,
+    hold_at_top: bool,
+    /// It was at its top, and the row pointed at keeps it from there.
+    held: bool,
     /// To scroll it with the keys.
     focus: FocusHandle,
 }
@@ -52,12 +56,20 @@ impl<T: Row> Rows<T> {
             rows: Rc::default(),
             list: new_list(newest_last),
             newest_last,
+            hold_at_top: false,
+            held: false,
             focus: cx.focus_handle().tab_stop(true),
         }
     }
 
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
+    }
+
+    /// Have the row pointed at stay there at the list's top too.
+    pub fn hold_at_top(mut self) -> Self {
+        self.hold_at_top = true;
+        self
     }
 
     /// Turn it over, which starts it over.
@@ -76,8 +88,8 @@ impl<T: Row> Rows<T> {
 
     /// Show `rows`. One not drawn yet is guessed to be `height` high, for
     /// the scrollbar. The row at `pointer`, a height in the window, stays
-    /// there, unless the list is at its top. Returns whether anything
-    /// changed.
+    /// there, unless the list is at its top and doesn't hold there.
+    /// Returns whether anything changed.
     pub fn set(&mut self, rows: Vec<Rc<T>>, height: Pixels, pointer: Option<Pixels>) -> bool {
         let same = |(a, b): (&Rc<T>, &Rc<T>)| Rc::ptr_eq(a, b);
         if rows.len() == self.rows.len() && rows.iter().zip(self.rows.iter()).all(same) {
@@ -86,11 +98,17 @@ impl<T: Row> Rows<T> {
         let keys = |rows: &[Rc<T>]| rows.iter().map(T::key).collect::<Vec<_>>();
         let top = self.list.logical_scroll_top();
         let at_top = top.item_ix == 0 && top.offset_in_item <= size::LINE;
-        let pointed = pointer.filter(|_| !at_top).and_then(|y| self.row_at(y));
+        let held = self.hold_at_top || !at_top;
+        let pointed = pointer.filter(|_| held).and_then(|y| self.row_at(y));
         let pointed = pointed.and_then(|(key, above)| {
             let at = rows.iter().position(|row| T::key(row) == key)?;
             Some((at, above))
         });
+        // How high those in sight are: the list forgets, or guesses.
+        let drawn: HashMap<usize, Pixels> = (self.rows.iter().enumerate())
+            .skip(top.item_ix)
+            .map_while(|(i, row)| Some((T::key(row), self.list.bounds_for_item(i)?.size.height)))
+            .collect();
         // From the last, for the places of those before to stay right.
         for (old, count) in changes(&keys(&self.rows), &keys(&rows)).into_iter().rev() {
             self.list.splice(old, count);
@@ -100,13 +118,14 @@ impl<T: Row> Rows<T> {
             self.list.scroll_to(ListOffset::default());
         }
         self.list = self.list.clone().with_uniform_item_height(height);
-        if let Some((item_ix, above)) = pointed {
-            let offset_in_item = Pixels::ZERO;
+        self.held |= at_top && pointed.is_some();
+        if let Some((at, above)) = pointed {
+            let high = |i: usize| *drawn.get(&T::key(&rows[i])).unwrap_or(&height);
+            let (item_ix, offset_in_item) = above_it(at, above, high);
             self.list.scroll_to(ListOffset {
                 item_ix,
                 offset_in_item,
             });
-            self.list.scroll_by(-above);
         }
         self.rows = Rc::new(rows);
         true
@@ -136,8 +155,38 @@ impl<T: Row> Rows<T> {
         }
     }
 
-    pub fn to_top(&self) {
+    /// What was blank below the last row.
+    pub fn blank(&self) -> Pixels {
+        let last = self.rows.len().checked_sub(1);
+        let last = last.and_then(|i| self.list.bounds_for_item(i));
+        let below = last.map(|b| self.list.viewport_bounds().bottom() - b.bottom());
+        below.unwrap_or_default().max(Pixels::ZERO)
+    }
+
+    /// How high the row with this key was drawn.
+    pub fn height_of(&self, key: usize) -> Option<Pixels> {
+        let i = self.rows.iter().position(|row| T::key(row) == key)?;
+        Some(self.list.bounds_for_item(i)?.size.height)
+    }
+
+    pub fn go_to_top(&mut self) {
+        self.held = false;
         self.list.scroll_to(ListOffset::default());
+    }
+
+    /// The pointer left: back to the top, if it's what kept the list from
+    /// there. Returns whether it was.
+    pub fn let_go(&mut self) -> bool {
+        let held = self.held;
+        if held {
+            self.go_to_top();
+        }
+        held
+    }
+
+    /// The player scrolled: it stays where they leave it.
+    pub fn scrolled(&mut self) {
+        self.held = false;
     }
 
     /// The rows in sight when last drawn.
@@ -217,6 +266,18 @@ fn scroll(list: &ListState, ev: &KeyDownEvent) -> bool {
         _ => return false,
     }
     true
+}
+
+/// What's at the top of a list, and how much of it is out of sight, when
+/// the top of row `at` is so far below the list's.
+fn above_it(at: usize, below: Pixels, high: impl Fn(usize) -> Pixels) -> (usize, Pixels) {
+    let (mut first, mut left) = (at, below);
+    // Less than a pixel is how places are rounded.
+    while left >= size::LINE && first > 0 {
+        first -= 1;
+        left -= high(first);
+    }
+    (first, (-left).max(Pixels::ZERO))
 }
 
 /// What turns `old` into `new`: ranges of `old`, and how many rows take
@@ -486,6 +547,21 @@ pub fn no_intel(shared: &Shared, cx: &App) -> Option<AnyElement> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_row_pointed_at_stays_in_its_place() {
+        // Rows of 10, 20, 30 and 40 lines.
+        let line = size::LINE;
+        let high = |i: usize| line * (10. * (i + 1) as f32);
+        let top = |at, below: f32| above_it(at, line * below, high);
+        assert_eq!(top(2, 0.), (2, Pixels::ZERO));
+        assert_eq!(top(2, 20.), (1, Pixels::ZERO));
+        assert_eq!(top(2, 25.), (0, line * 5.));
+        // Its own top is out of sight.
+        assert_eq!(top(2, -5.), (2, line * 5.));
+        // Nothing more above.
+        assert_eq!(top(1, 50.), (0, Pixels::ZERO));
+    }
 
     #[test]
     fn rows_wait_for_the_pointer_to_rest() {
