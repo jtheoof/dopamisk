@@ -10,6 +10,7 @@ pub mod words;
 
 use sites::Sites;
 use std::sync::OnceLock;
+pub use types::kinds;
 use types::Types;
 use universe::Universe;
 

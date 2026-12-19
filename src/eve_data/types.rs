@@ -2,7 +2,8 @@
 //! give them, and what a d-scan shows.
 
 use serde::Deserialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::OnceLock;
 
 const JSON: &str = include_str!("../../assets/eve/types.json");
 
@@ -146,7 +147,7 @@ impl Types {
     pub fn ship_classes(&self) -> Vec<&str> {
         let ships = self.types.values().map(|t| &self.groups[&t.group]);
         let ships = ships.filter(|g| g.category == SHIP);
-        let classes: std::collections::BTreeSet<&str> = ships.map(|g| g.name.as_str()).collect();
+        let classes: BTreeSet<&str> = ships.map(|g| g.name.as_str()).collect();
         classes.into_iter().collect()
     }
 
@@ -165,9 +166,8 @@ impl Types {
             .get(&group.or_else(|| self.unnamed.get(&id).copied())?)
     }
 
-    /// The names of all categories, each with those of its groups.
-    pub fn kinds(&self) -> std::collections::BTreeMap<&str, std::collections::BTreeSet<&str>> {
-        let mut kinds = std::collections::BTreeMap::<_, std::collections::BTreeSet<_>>::new();
+    fn kinds(&self) -> BTreeMap<&str, BTreeSet<&str>> {
+        let mut kinds = BTreeMap::<_, BTreeSet<_>>::new();
         for group in self.types.values().map(|t| &self.groups[&t.group]) {
             if let Some(category) = self.category_name(group.category) {
                 kinds.entry(category).or_default().insert(&*group.name);
@@ -226,9 +226,16 @@ impl Types {
     }
 }
 
+/// The names of all categories, each with those of its groups. Going
+/// through all the types takes a moment, so it's done once.
+pub fn kinds() -> &'static BTreeMap<&'static str, BTreeSet<&'static str>> {
+    static KINDS: OnceLock<BTreeMap<&str, BTreeSet<&str>>> = OnceLock::new();
+    KINDS.get_or_init(|| super::types().kinds())
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::eve_data::types;
+    use crate::eve_data::{kinds, types};
 
     fn ship(name: &str) -> Option<&'static str> {
         types().ship(name).map(|t| t.name.as_str())
@@ -236,7 +243,7 @@ mod tests {
 
     #[test]
     fn groups_under_their_category() {
-        let kinds = types().kinds();
+        let kinds = kinds();
         assert!(kinds["Ship"].contains("Frigate") && kinds["Asteroid"].contains("Ice"));
         assert!(kinds.len() > 20 && !kinds["Ship"].contains("Ice"));
     }
