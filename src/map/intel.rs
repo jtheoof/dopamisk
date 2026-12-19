@@ -210,6 +210,7 @@ mod tests {
         let pilot = |id: u64| Found::Pilot {
             id,
             name: format!("Pilot {id}"),
+            ship: None,
         };
         let kill = |id| Found::Kill {
             id,

@@ -309,6 +309,7 @@ mod tests {
         Found::Pilot {
             id,
             name: format!("Pilot {id}"),
+            ship: None,
         }
     }
 

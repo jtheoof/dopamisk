@@ -110,7 +110,7 @@ impl Popup {
             };
             let mut say = |what| rest.push(Row { time: *time, what });
             match found {
-                Found::Pilot { id, name } => pilots.push((*time, *id, name)),
+                Found::Pilot { id, name, .. } => pilots.push((*time, *id, name)),
                 Found::Others(n) => (others, others_time) = (others + n, *time),
                 Found::Ship { ship, count } => ships.push((*time, *ship, (*count).max(1))),
                 Found::GateCamp => alert("Gate camp"),
@@ -266,6 +266,7 @@ mod tests {
         Found::Pilot {
             id,
             name: format!("Pilot {id}"),
+            ship: None,
         }
     }
 

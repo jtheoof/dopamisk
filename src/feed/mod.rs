@@ -399,6 +399,7 @@ impl History {
         let pilots = kill.attackers.iter().map(|p| Found::Pilot {
             id: p.id,
             name: p.name.clone(),
+            ship: p.ship,
         });
         let ships = (kill.ships.iter()).map(|&(ship, count)| Found::Ship { ship, count });
         let mut found: Vec<Found> = pilots.chain(ships).collect();
@@ -632,6 +633,7 @@ mod tests {
         Found::Pilot {
             id,
             name: format!("Pilot {id}"),
+            ship: None,
         }
     }
 
