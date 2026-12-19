@@ -151,6 +151,10 @@ sudo evtest  # Select your mouse, then click buttons to see their codes
 - Check permissions: `ls -l /dev/input/event*`
 - Disable if needed: `enable_mouse_buttons = false` in config
 
+### Back and Forward
+
+`Alt+Left` and `Alt+Right` go back and forward in each of Dopamisk's windows: to the screen, tab, form or system on the map where you were. So do the mouse's side buttons, unless they switch your clients, as they do to begin with (`enable_mouse_buttons`).
+
 ### Keyboard Bindings
 
 **Quick Setup:**
@@ -370,7 +374,7 @@ EVE has a new list once an hour, and it's only asked for with the window open; h
 
 #### Alerts
 
-The **Alerts** screen has the rules. No alert goes off until there's one that's on: without any, the screen says so, and adds the most useful one in a click (hostiles reported within 5 jumps of your characters). Or press **New Alert** and go step by step: what sets it off, the details, then what to do. The sentence above the buttons says what you made. Go back as you like, also with the mouse's side buttons, unless they switch your clients, as they do to begin with (`enable_mouse_buttons`): nothing you chose is lost. The alerts work as long as Dopamisk runs (`dopamisk start`), with every window closed.
+The **Alerts** screen has the rules. No alert goes off until there's one that's on: without any, the screen says so, and adds the most useful one in a click (hostiles reported within 5 jumps of your characters). Or press **New Alert** and go step by step: what sets it off, the details, then what to do. The sentence above the buttons says what you made. [Go back](#back-and-forward) as you like: nothing you chose is lost. Look at something else before you add it, and the list has a link back to it. The alerts work as long as Dopamisk runs (`dopamisk start`), with every window closed.
 
 - **Intel Is Reported**: any pilot or ship, pilots and ship classes you choose, a gate camp, bubbles, a wormhole, an ESS or a skyhook, from and to a number of jumps from a system, from one of your characters or from any of them. It needs your [intel channels](#intel-channels). **Also Look at Kills on zKillboard**, ticked to begin with, counts the killers and their ships as reported where the kill was. [Friends](#friends-and-hostiles) don't set it off unless you name them, nor do kills they had a part in. **Only Undocked Characters** leaves out the characters that are docked: it needs an [EVE login](#eve-logins) for each of them. Those that aren't logged in, and those EVE doesn't answer for within two seconds, count as undocked, so that no alert is missed.
 - **In-Game Threat**: a hostile shows up in Local, or something new on your overview, as your clients' windows show it: see [Local threats](#local-threats) and [Overview threats](#overview-threats). The first time, its details have you show Dopamisk where each is in the EVE window, for all your characters. From then on the **Threats** screen is where to change that, choose the overview's tabs and see what each client shows; the alert only says so if something has to be put right. It isn't held back for a minute as the others are, as those who come after the first are news too: with a pause you choose, those who come during it are only in the [Feed](#feed). Also, its desktop notification is critical unless you choose otherwise. It also works without a panel (`dopamisk daemon`), with desktop notifications only. If you used the watchers of 1.0.0, those that were on are alerts now, and do what they did.

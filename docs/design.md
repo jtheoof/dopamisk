@@ -577,6 +577,7 @@ taken:
 | Edit | opens the form of one that's there | in a row, the pencil |
 | Remove | takes one out of its list | in a row, the cross, last; on a chip, the chip itself |
 | Apply … ("Apply Region") | puts into effect what was set outside a form, and says what unless the section's title does | where the button that started it was |
+| Go Back to It | opens a form again that was left with changes | after the line over the list that says so |
 | Save, Cancel | keep or drop the changes of a form | under the form, Save last and primary |
 | Undo | takes back the last thing done | after the line that says it was done |
 
@@ -793,11 +794,9 @@ a line of its own over them in a narrow window; the last one says what
 it does ("Add Alert"). A step where picking goes on has only Cancel.
 Ctrl+Enter presses the main one from anywhere, and its tooltip says so.
 A step starts at its top, with the focus on the first control under its
-header, or on what was picked before. Going back loses nothing. The
-mouse's side buttons, pressed over the form, go to the step before and
-to the next one, if it can be reached, and never do more: not from the
-last step, nor out of the first. One that switches EVE clients is left
-to that. What's known from where it was opened is filled in, and its
+header, or on what was picked before. Going back loses nothing, by the
+button as by the mouse: each step is a place (see Back and Forward), and
+the button Back is never a step forward in that. What's known from where it was opened is filled in, and its
 steps are passed over. Changing the thing later is a single page with
 the same parts, under a heading that says what it is.
 A setting that isn't the thing's own but is needed for it can be in a
@@ -837,6 +836,52 @@ until the next action if not.
 A job that waits for the player somewhere else, such as a login in the
 browser, says what to do there under the header of the section it was
 started from, with a button to cancel it.
+
+## Back and Forward
+
+Every window remembers where one has been in it, as EVE does for what
+one looks up in its information window. The mouse's side buttons go back
+and forward, anywhere in the window, and so do Alt+Left and Alt+Right.
+There are no arrows for it: they'd be clutter. One of the side buttons
+that switches EVE clients does only that.
+
+- A **step** is going somewhere, whatever led there: another screen in
+  the sidebar, a form that takes the whole room, a step of it, a tab, a
+  system picked on the map. What one does in a place isn't one: ticks,
+  typing, sorting, filters, scrolling, zooming, popups, what opens in a
+  list. Nor is what moves by itself, such as the map following the main.
+- Back returns to the place as it was: how far it was scrolled, what had
+  the focus, what was typed in a form. Two start at their top instead: a
+  step of a form (see Step by step), and the Feed's tabs, whose lists are
+  new each time.
+- Going somewhere new after Back drops what was ahead.
+- With nowhere to go, nothing happens. Back never closes a window, and
+  a window that's opened again starts anew.
+- What's gone meanwhile is skipped: an alert that was removed, a tab
+  that was closed, a form that was saved or cancelled.
+- With a dropdown or a menu open, or a key binding being recorded, the
+  keys are for that, and a press beside it only closes it.
+
+**Nothing is saved by going back, and nothing is lost.** A form that's
+left, by Back or by the sidebar, stays as it is. If it has changes, they
+wait even when no step leads to them any more: a line that stays above
+the list says "You have an alert that isn't saved.", or "You have changes
+to an alert that aren't saved.", with a link, "Go Back to It". Opening
+the same one again opens it with them. One form waits at a time: it ends
+with Save or Cancel, or when something is changed in another form. What
+a form is doing goes on when it's left, such as waiting for a page; while
+it's being saved, Back stays. A field of a setting is saved when it's
+left, by Back as by anything else.
+
+| Window | Its places |
+|---|---|
+| Dopamisk | each screen; in Alerts the list, a form, the steps of a new one; in Mining the list and the form of a website |
+| Feed | Now, History |
+| Map | a tab with the system picked, or none; for Nearby also what it's around |
+| Intel Scanner | each scan, also one that opens by a copy; the options |
+| Assets, Intel Reports | one: nothing to go back to |
+
+The dock and the notifications aren't windows one goes around in.
 
 ## Friends and Hostiles
 
