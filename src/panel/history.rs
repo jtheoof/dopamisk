@@ -48,6 +48,12 @@ impl Place {
         }
     }
 
+    /// How often the screen moved by itself so far: that's no step.
+    pub fn led(mut self, times: usize) -> Self {
+        self.led = times;
+        self
+    }
+
     /// How often a button of the screen's own went back so far: that's Back
     /// as well, and not one more step.
     pub fn back(mut self, times: usize) -> Self {
@@ -618,6 +624,16 @@ mod tests {
         assert_eq!(name(&t.here), "details");
         assert_eq!(go(&mut t, Forward), Some("does"));
         assert_eq!(go(&mut t, Forward), Some("map"));
+    }
+
+    #[test]
+    fn what_moved_by_itself_is_no_step() {
+        let place = |name: &'static str, led| on(0, Place::new(name).led(led));
+        let mut t = Trail::new(place("here", 0));
+        assert!(t.at(place("there", 1)).is_none());
+        assert_eq!(name(&t.here), "there");
+        assert!(t.at(place("picked", 1)).is_some());
+        assert_eq!(go(&mut t, Back), Some("there"));
     }
 
     #[test]

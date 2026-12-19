@@ -39,6 +39,7 @@ use crate::map::mining::Sites;
 use crate::map::popup::contains;
 use crate::map::status::{Status, Timer};
 use crate::mining::settings::Filter;
+use crate::panel::history::{Arrival, Place};
 use crate::panel::intel::News;
 use crate::panel::kit::icons;
 use crate::panel::motion;
@@ -56,6 +57,25 @@ pub enum Tab {
     Nearby,
     /// By its ID.
     Region(u32),
+}
+
+/// Where one is on the map.
+#[derive(Debug, Clone, Copy)]
+struct At {
+    tab: Tab,
+    /// What Nearby is about, if it was chosen.
+    around: Option<usize>,
+    picked: Option<usize>,
+    /// As it was when one left: another of these is no other place.
+    follow: bool,
+    camera: Option<Camera>,
+}
+
+impl PartialEq for At {
+    fn eq(&self, other: &Self) -> bool {
+        let of = |at: &At| (at.tab, at.around, at.picked);
+        of(self) == of(other)
+    }
 }
 
 /// Where the map looks, kept while its window is closed. The canvas
@@ -108,6 +128,8 @@ pub struct Map {
     /// The region's tab that following opened: it goes when they leave.
     followed: Option<u32>,
     follow: bool,
+    /// How often following opened another tab by itself.
+    led: usize,
     /// The system Nearby is about, and the one jumps start from: where
     /// the main is unless one was typed.
     around: Option<usize>,
@@ -116,6 +138,8 @@ pub struct Map {
     /// Where the main was when last looked at.
     home: Option<usize>,
     chart: Rc<Chart>,
+    /// Where the last chart of Nearby was moved to, if it was.
+    nearby: Option<Camera>,
     /// Kept: it takes longest to make.
     new_eden: Rc<Chart>,
     reach: Rc<Reach>,
@@ -185,11 +209,13 @@ impl Screen for Map {
             settings,
             followed: None,
             follow: true,
+            led: 0,
             around: None,
             from: None,
             picked: None,
             home: None,
             chart: new_eden.clone(),
+            nearby: None,
             new_eden,
             reach: Rc::default(),
             sites: shared.mining.read(cx).sites.clone(),
@@ -222,6 +248,63 @@ impl Screen for Map {
         cx: &mut Context<view::MapView>,
     ) -> view::MapView {
         view::MapView::new(state, shared, window, cx)
+    }
+
+    fn place(&self, _: &gpui::App) -> Place {
+        let at = At {
+            tab: self.tab,
+            around: self.around.filter(|_| self.tab == Tab::Nearby),
+            picked: self.picked,
+            follow: self.follow,
+            camera: None,
+        };
+        Place::new(at).led(self.led)
+    }
+
+    fn left(&self, last: &Place, cx: &gpui::App) -> Place {
+        let Some(at) = last.get::<At>() else {
+            return last.clone();
+        };
+        let gone = at.tab == Tab::Nearby && self.place(cx).get::<At>() != Some(at);
+        let camera = match gone {
+            true => self.nearby,
+            false => {
+                let lens = self.lens.borrow();
+                lens.cameras.get(&self.kind(at.tab)).copied()
+            }
+        };
+        Place::new(At { camera, ..*at }).led(self.led)
+    }
+
+    fn go(&mut self, to: &Place, cx: &mut Context<Self>) -> Arrival {
+        let Some(at) = to.get::<At>() else {
+            return Arrival::Gone;
+        };
+        if !self.tabs().contains(&at.tab) {
+            return Arrival::Gone;
+        }
+        if at.tab != self.tab {
+            // Not to a region that my main has left.
+            let home = self.home.map(|h| Tab::Region(self.region_of(h)));
+            let away = matches!(at.tab, Tab::Region(_)) && home != Some(at.tab);
+            self.follow = (self.follow || at.follow) && !away;
+        }
+        self.tab = at.tab;
+        if at.tab == Tab::Nearby {
+            self.around = at.around;
+        }
+        self.pick(at.picked, cx);
+        self.work_out();
+        let mut lens = self.lens.borrow_mut();
+        lens.look = None;
+        match at.camera {
+            Some(camera) => lens.cameras.insert(self.chart.kind, camera),
+            // It fitted the window.
+            None => lens.cameras.remove(&self.chart.kind),
+        };
+        drop(lens);
+        self.changed(cx);
+        Arrival::There
     }
 
     fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
@@ -397,7 +480,11 @@ impl Map {
         let first = self.home.is_none();
         self.home = home;
         if self.follow {
+            let before = self.tab;
             self.go_home(first);
+            if self.tab != before {
+                self.led += 1;
+            }
         }
     }
 
@@ -714,18 +801,23 @@ impl Map {
         self.around.or(self.home).filter(|&s| self.is_on_map(s))
     }
 
-    /// Make the chart and the colours for what's chosen. Both take well
-    /// under a frame.
-    fn work_out(&mut self) {
+    /// Which chart a tab has now.
+    fn kind(&self, tab: Tab) -> Kind {
         let jumps = self.settings.nearby_jumps.clamp(1, MOST_JUMPS);
-        let kind = match (self.tab, self.centre()) {
+        match (tab, self.centre()) {
             (Tab::Region(region), _) => Kind::Region(region),
             (Tab::Nearby, Some(centre)) => Kind::Nearby { centre, jumps },
             _ => Kind::NewEden,
-        };
+        }
+    }
+
+    /// Make the chart and the colours for what's chosen. Both take well
+    /// under a frame.
+    fn work_out(&mut self) {
+        let kind = self.kind(self.tab);
         if kind != self.chart.kind {
             if let Kind::Nearby { .. } = self.chart.kind {
-                self.lens.borrow_mut().cameras.remove(&self.chart.kind);
+                self.nearby = self.lens.borrow_mut().cameras.remove(&self.chart.kind);
             }
             self.chart = match kind {
                 Kind::NewEden => self.new_eden.clone(),
