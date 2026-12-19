@@ -366,6 +366,9 @@ impl Render for IntelView {
             );
         }
         let view = cx.entity();
+        // With no room for the field beside its label and the button.
+        let room = window.viewport_size().width - size::SIDEBAR - size::S24 * 2.;
+        let narrow = room < size::LABEL_COLUMN + size::FIELD_MIN * 2.;
         let nothing_typed = self.typed.read(cx).value().trim().is_empty();
         let none_found = self.found.items().next().is_none();
         let add = Section::new("Add a Channel")
@@ -382,19 +385,28 @@ impl Render for IntelView {
                 ),
             )
             .child(
-                FormRow::new("By Name").child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(size::S8)
-                        .w_full()
-                        .child(div().flex_1().min_w(size::FIELD_MIN).child(
-                            TextInput::new(&self.typed).placeholder("As on its tab in the game"),
-                        ))
-                        .child(Button::new("add", "Add").disabled(nothing_typed).on_click(
-                            move |_, window, cx| view.update(cx, |v, cx| v.add_typed(window, cx)),
-                        )),
-                ),
+                FormRow::new("By Name")
+                    .map(|row| if narrow { row.stacked() } else { row })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(size::S8)
+                            .w_full()
+                            .child(
+                                div().flex_1().min_w(size::FIELD_MIN).child(
+                                    TextInput::new(&self.typed)
+                                        .placeholder("As on its tab in the game"),
+                                ),
+                            )
+                            .child(
+                                Button::new("add", "Add Channel")
+                                    .disabled(nothing_typed)
+                                    .on_click(move |_, window, cx| {
+                                        view.update(cx, |v, cx| v.add_typed(window, cx))
+                                    }),
+                            ),
+                    ),
             );
         let state = self.state.clone();
         let more = Section::new("What Counts")
