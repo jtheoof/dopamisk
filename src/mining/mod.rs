@@ -4,6 +4,8 @@
 //! - `book`: what each source said of the sites, and what that makes of
 //!   them now: a mined out one comes back by itself.
 //! - `copied`: what's on the clipboard, if it's about sites.
+//! - `listen`: where the script in the user's browser sends a page's tables;
+//!   `script` makes it.
 //! - `settings`: what the user set up.
 //! - `table`: rows and columns out of a copied text.
 //! - `columns`: which column says what, and the sites in a table.
@@ -12,6 +14,8 @@
 pub mod book;
 pub mod columns;
 pub mod copied;
+pub mod listen;
+pub mod script;
 pub mod settings;
 pub mod table;
 pub mod time;
