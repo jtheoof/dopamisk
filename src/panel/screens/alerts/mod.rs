@@ -317,6 +317,8 @@ impl Alerts {
     fn intel_came(&mut self, intel: Entity<Intel>, news: &News, cx: &mut Context<Self>) {
         let positions = intel.read(cx).positions.clone();
         self.engine.positions.clone_from(&positions);
+        // They heard of it first, and may know who's a friend.
+        self.engine.who = self.shared.standings.read(cx).known();
         self.queue.push_back(news.clone());
         self.next_intel(cx);
     }
