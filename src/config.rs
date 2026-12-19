@@ -424,6 +424,8 @@ pub struct FeedSettings {
     pub show_kills: bool,
     /// Who was seen in Local and on the overview.
     pub show_threats: bool,
+    /// What EVE notifies my characters of.
+    pub show_eve: bool,
     /// What Dopamisk says of itself.
     pub show_dopamisk: bool,
 }
@@ -446,6 +448,7 @@ impl Default for FeedSettings {
             show_intel: true,
             show_kills: true,
             show_threats: true,
+            show_eve: true,
             show_dopamisk: true,
         }
     }

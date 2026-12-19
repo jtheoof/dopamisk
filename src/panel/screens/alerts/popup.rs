@@ -515,7 +515,11 @@ impl Popups {
 
 pub fn send_to_desktop(alert: &Alert) {
     let note = &alert.note;
-    notify::send(&note.title, &note.lines().join("\n"), alert.urgency);
+    notify::send(
+        &note.title,
+        &note.lines(positions::now()).join("\n"),
+        alert.urgency,
+    );
 }
 
 fn anchor(spot: Spot) -> Anchor {
@@ -548,7 +552,7 @@ impl PopupView {
 
 /// What a card has under its title at first.
 fn lines(card: &Card, brief: bool, t: &Tokens) -> Vec<AnyElement> {
-    let mut lines = card.alert.note.lines();
+    let mut lines = card.alert.note.lines(positions::now());
     if brief {
         lines.truncate(1);
     }

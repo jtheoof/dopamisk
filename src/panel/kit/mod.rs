@@ -99,6 +99,8 @@ pub mod icons {
     pub const MOVE_DOWN: IconName = IconName::ChevronDown;
     pub const INTEL: IconName = IconName::Radio;
     pub const REPORTS: IconName = IconName::MessageSquareText;
+    /// What EVE notifies of.
+    pub const EVE: IconName = IconName::Mail;
     /// Somebody was killed.
     pub const KILL: IconName = IconName::Skull;
     /// Show it in a window of its own.
@@ -205,6 +207,7 @@ pub mod assets {
             CircleQuestionMark,
             GripVertical,
             Radio,
+            Mail,
             MessageSquareText,
             Skull,
             AppWindow,

@@ -1,6 +1,6 @@
 //! What a notification is: something to tell the player, wherever it's
 //! from. No widgets here, and nothing about what made one: the alerts are
-//! the first to, and EVE's own can come after them.
+//! the first to.
 //!
 //! What's in one may be a stranger's (a chat message, a pilot's name): it's
 //! made of plain text only, tidied by [`Notification::tidied`], and of
@@ -12,7 +12,9 @@ pub mod sighted;
 
 use crate::clock::{ago, LocalTime};
 use crate::eve_data;
+use crate::eve_notifications::message::Message;
 use crate::intel::state::Found;
+use std::rc::Rc;
 
 /// The longest title, and the longest text on a card, in characters.
 const LONGEST: usize = 240;
@@ -38,6 +40,8 @@ pub enum Origin {
     /// Seen on the overview.
     #[cfg_attr(not(unix), allow(dead_code))]
     Grid,
+    /// EVE notified one of my characters of it.
+    Eve,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +68,10 @@ pub struct Notification {
     pub because: Vec<String>,
     /// Which of my characters it happened to, or whose client it was seen in.
     pub own: Option<Own>,
+    /// What EVE notified of, if it did: one, or several that are counted.
+    pub eve: Vec<Rc<Message>>,
+    /// What's known of that, each with what it is in Title Case.
+    pub facts: Vec<(&'static str, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +97,8 @@ impl Notification {
             asked: Vec::new(),
             because: Vec::new(),
             own: None,
+            eve: Vec::new(),
+            facts: Vec::new(),
         }
     }
 
@@ -118,14 +128,38 @@ impl Notification {
     }
 
     /// What's under the title at first: where it is, then what was said.
-    pub fn lines(&self) -> Vec<String> {
+    /// Before that, how old it is, if it's late by nature.
+    pub fn lines(&self, now: i64) -> Vec<String> {
         let said = match (&self.author, self.origin) {
             // A chat message's author is in the title.
             (Some(author), Origin::Intel) => format!("{author}: {}", self.text),
             _ => self.text.clone(),
         };
         let said = (!said.is_empty()).then(|| tidy(&said, LONGEST));
-        self.place.clone().into_iter().chain(said).collect()
+        let age = match self.eve.len() {
+            1 => Some(format!("{} ago", ago(now - self.time))),
+            _ => None,
+        };
+        let place = match (age, self.place.clone()) {
+            // It goes on: "8m ago, in Ana Prime's system".
+            (Some(age), Some(mut place)) => {
+                if let Some(first) = place.get_mut(..1) {
+                    first.make_ascii_lowercase();
+                }
+                Some(format!("{age}, {place}"))
+            }
+            (age, place) => age.or(place),
+        };
+        place.into_iter().chain(said).collect()
+    }
+
+    /// What was said or happened, for the details: without what
+    /// [`Notification::details`] has in rows of their own.
+    pub fn said(&self) -> String {
+        match &self.eve[..] {
+            [one] if !one.unread => one.more.join(". "),
+            _ => self.text.clone(),
+        }
     }
 
     /// The rest of what's known, each with what it is in Title Case.
@@ -134,6 +168,7 @@ impl Notification {
         let said_by = self.author.clone().map(|a| ("Said By", a));
         details.extend(said_by);
         details.extend(self.channel.clone().map(|c| ("Channel", c)));
+        details.extend(self.facts.iter().cloned());
         let system = self.system.and_then(|id| {
             let universe = eve_data::universe();
             let system = universe.systems.iter().find(|s| s.id == id)?;
@@ -150,6 +185,10 @@ impl Notification {
         };
         details.extend(self.place.clone().map(|p| (place, p)));
         details.push(("When", self.when(now)));
+        if let [one] = &self.eve[..] {
+            let told = one.told_to();
+            details.extend((!told.is_empty()).then_some(("Told To", told)));
+        }
         let because = self.because.iter().cloned();
         let labels = ["Set Off By"].into_iter().chain(std::iter::repeat(""));
         details.extend(labels.zip(because));
@@ -251,7 +290,7 @@ mod tests {
     fn a_few_lines_and_then_the_details() {
         let long = format!("Jita {}", "+1 ".repeat(200));
         let said = intel(&long).tidied();
-        let lines = said.lines();
+        let lines = said.lines(0);
         assert_eq!(lines[0], "2 jumps from Mia");
         assert!(lines[1].starts_with("Scout: Jita") && lines[1].ends_with('…'));
         assert_eq!(said.text, long.trim(), "all of it");
@@ -273,13 +312,13 @@ mod tests {
     #[test]
     fn only_what_is_known() {
         let plain = Notification::new(TEN, Origin::Game, "By a rat");
-        assert_eq!(plain.lines(), ["By a rat"]);
+        assert_eq!(plain.lines(0), ["By a rat"]);
         let details = plain.details(TEN + 26 * 3600);
         assert_eq!(details.len(), 1);
         assert_eq!(details[0].1, "26h 00m ago, 2026-12-18 10:00 EVE time");
         let mut chat = intel("hi");
         chat.origin = Origin::Chat;
-        assert_eq!(chat.lines()[1], "hi", "the title says who");
+        assert_eq!(chat.lines(0)[1], "hi", "the title says who");
         chat.system = Some(1);
         assert!(chat
             .details(TEN)
