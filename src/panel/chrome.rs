@@ -9,8 +9,8 @@ use std::sync::{Arc, LazyLock};
 
 use gpui::{
     div, img, prelude::*, AnyView, App, Context, CursorStyle, Decorations, Div, Entity, Image,
-    ImageFormat, IntoElement, MouseButton, Render, ResizeEdge, SharedString, Tiling, Window,
-    WindowBounds,
+    ImageFormat, IntoElement, MouseButton, Render, ResizeEdge, ScrollHandle, SharedString, Tiling,
+    Window, WindowBounds,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
@@ -36,6 +36,8 @@ pub struct Chrome {
     panel: Entity<Panel>,
     /// Each screen's view in this window, in sidebar order.
     views: Vec<AnyView>,
+    /// How far each is scrolled: it stays so while another is shown.
+    scrolls: Vec<ScrollHandle>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -82,6 +84,8 @@ impl Chrome {
         Chrome {
             panel,
             views,
+            // One each: copies of a handle scroll together.
+            scrolls: (0..count).map(|_| ScrollHandle::new()).collect(),
             _subs: subs,
         }
     }
@@ -162,14 +166,21 @@ impl Render for Chrome {
                 ));
 
         let view = self.views[active].clone();
-        let body = div().id("screen").flex_1().h_full().min_w_0();
-        let body = if fills {
-            body.child(view).into_any_element()
+        let view = if fills {
+            div().size_full().child(view).into_any_element()
         } else {
-            body.child(div().px(size::S24).py(size::S16).child(view))
-                .overflow_y_scrollbar()
-                .into_any_element()
+            let scroll = &self.scrolls[active];
+            let page = div().px(size::S24).py(size::S16).child(view);
+            let page = div()
+                .id(("screen", active))
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .child(page);
+            let page = div().relative().size_full().child(page);
+            page.vertical_scrollbar(scroll).into_any_element()
         };
+        let body = div().relative().flex_1().h_full().min_w_0().child(view);
 
         let version = match update {
             // A status, not a label: sentence case.
