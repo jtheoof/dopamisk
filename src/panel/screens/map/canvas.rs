@@ -194,7 +194,7 @@ pub struct OnTop {
 
 impl OnTop {
     pub fn paint(&self, t: &Tokens, window: &mut Window, cx: &mut App) {
-        let background = color(t.map_background).opacity(0.85);
+        let background = color(t.map_background).opacity(PLATE);
         window.paint_layer(|window| {
             for &(at, r, ink) in &self.rings {
                 ring(at, r, 1.0, ink, window);
@@ -231,6 +231,8 @@ struct Label {
 }
 
 const PIECE_GAP: f32 = 5.0;
+/// How much of what's behind a name is hidden.
+const PLATE: f32 = 0.85;
 
 /// How far the glow of a system's intel goes, with its ring.
 fn glow_radius(r: f32) -> f32 {
@@ -717,7 +719,7 @@ impl Scene {
         let names = under.iter().filter(|l| l.region.is_some());
         window.paint_layer(|window| {
             for label in under.iter().filter(|l| l.region.is_none()) {
-                label.paint_plate(background.opacity(0.7), window);
+                label.paint_plate(background.opacity(PLATE), window);
             }
         });
         window.paint_layer(|window| {
@@ -753,7 +755,9 @@ impl Scene {
                         color(t.pressed)
                     }
                     (_, true) => color(t.hover),
-                    _ => background.opacity(0.7),
+                    // From afar there are systems under them, not gates.
+                    _ if chart.kind == Kind::NewEden => background.opacity(0.7),
+                    _ => background.opacity(PLATE),
                 };
                 label.paint_plate(plate, window);
             }
