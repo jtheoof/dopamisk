@@ -2,9 +2,11 @@
 //! Without widgets.
 
 use crate::alerts::rules::{
-    AlertSettings, BuiltIn, Chat, Game, Happening, Intel, Near, Reported, Rule, Sound, Threat, When,
+    AlertSettings, BuiltIn, Chat, Eve, Game, Happening, Intel, Near, Reported, Rule, Sound, Threat,
+    When,
 };
 use crate::eve_data;
+use crate::eve_notifications::kinds::Group;
 use crate::local_scan::Watch;
 use crate::notify::Urgency;
 
@@ -13,10 +15,12 @@ pub enum Kind {
     Intel,
     Threat,
     Game,
+    Eve,
     Chat,
 }
 
 impl Kind {
+    /// Not [`Kind::Eve`] yet: the form can't make one.
     pub const ALL: [Kind; 4] = [Kind::Intel, Kind::Threat, Kind::Game, Kind::Chat];
 
     pub fn label(self) -> &'static str {
@@ -24,6 +28,7 @@ impl Kind {
             Kind::Intel => "Intel Is Reported",
             Kind::Threat => "In-Game Threat",
             Kind::Game => "It Happens to You",
+            Kind::Eve => "EVE Notifies You",
             Kind::Chat => "Somebody Writes",
         }
     }
@@ -34,6 +39,7 @@ impl Kind {
             Kind::Intel => "Pilots, ships or a gate camp, near you or near a system.",
             Kind::Threat => "A hostile in Local, or something new on your overview.",
             Kind::Game => "You're attacked, decloaked or invited to a conversation.",
+            Kind::Eve => "A structure is attacked, fuel runs low or a war is declared.",
             Kind::Chat => "A message from somebody, or with a word you choose.",
         }
     }
@@ -74,6 +80,7 @@ pub struct Draft {
     pub game: Game,
     pub chat: Chat,
     pub threat: Threat,
+    pub eve: Eve,
     /// The box that sets where they look is open over a client.
     pub boxed: bool,
     /// What it does; what sets it off is above.
@@ -87,7 +94,7 @@ pub struct Draft {
     start: Option<Chosen>,
 }
 
-type Chosen = (Intel, Game, Chat, Threat, Rule);
+type Chosen = (Intel, Game, Chat, Threat, Eve, Rule);
 
 impl Draft {
     /// To change `rule`.
@@ -122,6 +129,9 @@ impl Draft {
                 of: vec![Watch::Local],
                 names: false,
             },
+            eve: Eve {
+                of: vec![Group::Attacked],
+            },
             boxed: false,
             start: None,
             own_sound: false,
@@ -146,6 +156,10 @@ impl Draft {
                 draft.threat = threat;
                 Kind::Threat
             }
+            When::Eve(eve) => {
+                draft.eve = eve;
+                Kind::Eve
+            }
         };
         draft.kind = Some(kind);
         draft.start = Some(draft.chosen());
@@ -168,6 +182,7 @@ impl Draft {
             self.game.clone(),
             self.chat.clone(),
             self.threat.clone(),
+            self.eve.clone(),
             does,
         )
     }
@@ -175,7 +190,7 @@ impl Draft {
     /// A new one of which nothing was chosen but what's seen.
     pub fn only_ticks(&self) -> bool {
         let mut chosen = self.chosen();
-        if let Some((_, _, _, threat, _)) = &self.start {
+        if let Some((_, _, _, threat, ..)) = &self.start {
             chosen.3.of.clone_from(&threat.of);
         }
         self.is_new() && Some(chosen) == self.start
@@ -320,6 +335,11 @@ impl Draft {
                 let names = self.threat.names && self.rule.popup;
                 When::Threat(Threat { of, names })
             }
+            Kind::Eve => {
+                let of = Group::ALL.into_iter();
+                let of = of.filter(|g| self.eve.of.contains(g)).collect();
+                When::Eve(Eve { of })
+            }
         };
         Rule {
             when,
@@ -367,12 +387,24 @@ fn suits(when: &When) -> BuiltIn {
                 Happening::OutOfCharges | Happening::AsteroidDepleted => BuiltIn::Bell,
                 Happening::CombatOver | Happening::Invited => BuiltIn::Chime,
             });
-            let loudness = |s: &BuiltIn| BuiltIn::ALL.iter().position(|b| b == s);
-            sounds.max_by_key(loudness).unwrap_or(BuiltIn::Chime)
+            loudest(sounds)
         }
         When::Chat(_) => BuiltIn::Ping,
         When::Threat(_) => BuiltIn::Warning,
+        When::Eve(eve) => {
+            let sounds = eve.of.iter().map(|group| match group {
+                Group::Attacked | Group::Sovereignty => BuiltIn::Warning,
+                Group::RunningLow | Group::Wars => BuiltIn::Bell,
+                _ => BuiltIn::Chime,
+            });
+            loudest(sounds)
+        }
     }
+}
+
+fn loudest(sounds: impl Iterator<Item = BuiltIn>) -> BuiltIn {
+    let loudness = |s: &BuiltIn| BuiltIn::ALL.iter().position(|b| b == s);
+    sounds.max_by_key(loudness).unwrap_or(BuiltIn::Chime)
 }
 
 fn hostiles(near: Near, to: u32) -> Intel {
@@ -555,6 +587,31 @@ mod tests {
         assert!(!with_names(&draft));
         draft.does_mut().popup = true;
         assert!(with_names(&draft));
+    }
+
+    #[test]
+    fn an_alert_for_what_eve_notifies_of() {
+        let mut draft = Draft::blank(0);
+        draft.pick(Kind::Eve);
+        assert!(draft.reaches(Step::Does) && !draft.is_changed());
+        let does = |d: &Draft| (d.does().repeat_secs, d.does().urgency);
+        assert_eq!(does(&draft), (3600, Urgency::Critical));
+        // In the order of the list, whichever was ticked first.
+        draft.eve.of.insert(0, Group::Wars);
+        let made = draft.rule();
+        let When::Eve(eve) = &made.when else {
+            panic!("{made:?}");
+        };
+        assert_eq!(eve.of, [Group::Attacked, Group::Wars]);
+        // As it was made, opened again.
+        let again = Draft::filled(0, made.clone(), Step::Details);
+        assert_eq!((again.kind(), again.rule()), (Some(Kind::Eve), made));
+        // Less urgent news is told less urgently.
+        draft.eve.of = vec![Group::Wars];
+        draft.suit();
+        assert_eq!(does(&draft), (3600, Urgency::Normal));
+        draft.eve.of.clear();
+        assert!(!draft.reaches(Step::Does) && draft.problem().is_some());
     }
 
     #[test]

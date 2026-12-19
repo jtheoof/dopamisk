@@ -519,6 +519,8 @@ impl Editor {
             Some(Kind::Game) => self.game(d, narrow),
             Some(Kind::Chat) => self.chat(d, narrow),
             Some(Kind::Threat) => self.threat(d, cx),
+            // Its fields come with the asking.
+            Some(Kind::Eve) => Vec::new(),
             None => Vec::new(),
         }
     }
@@ -862,6 +864,7 @@ fn icon(kind: Kind) -> IconName {
         Kind::Game => icons::PILOT,
         Kind::Chat => icons::REPORTS,
         Kind::Threat => icons::THREATS,
+        Kind::Eve => icons::EVE,
     }
 }
 
