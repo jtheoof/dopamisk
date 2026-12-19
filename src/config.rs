@@ -568,6 +568,10 @@ pub struct ScannerSettings {
     pub watch_dscans: bool,
     /// Leave out the characters Dopamisk knows as yours.
     pub leave_out_own: bool,
+    /// Leave out those of your corporation, your alliance and your contacts
+    /// in good standing.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub leave_out_friends: bool,
     /// Pilots, corporations and alliances left out, by name.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<String>,
@@ -586,9 +590,10 @@ impl Default for ScannerSettings {
             watch_pilots: true,
             watch_dscans: true,
             leave_out_own: true,
+            leave_out_friends: false,
             left_out: Vec::new(),
             columns: Vec::new(),
-            sort: "danger".into(),
+            sort: "standing".into(),
             largest_first: true,
         }
     }

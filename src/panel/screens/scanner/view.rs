@@ -10,7 +10,7 @@ use gpui_component::scroll::ScrollableElement as _;
 
 use super::{Content, Scan, Scanner, Status};
 use crate::panel::kit::{
-    column, fit_column, frame, icons, Badge, Button, ButtonRow, GroupHeader, InputEvent,
+    column, fit_column, flag, frame, icons, Badge, Button, ButtonRow, GroupHeader, InputEvent,
     InputState, Note, Radios, Spinner, Table, TableCell, TableColumn, TableScroll, Tabs, Tip as _,
     Tone, Truncated,
 };
@@ -21,8 +21,9 @@ use crate::pilots;
 use crate::pilots::stats::Stats;
 use crate::pilots::tags::Mark;
 use crate::scanner::dscan::{distance, DScan, Filter, Line, Section};
-use crate::scanner::pilots::{Cell, Column, Roster, State};
+use crate::scanner::pilots::{Cell, Column, Roster, State, Total};
 use crate::scanner::thousands;
+use crate::standings::sides;
 use std::collections::HashSet;
 
 /// The lines shown of a part of a d-scan that lists things one by one.
@@ -196,7 +197,8 @@ impl ScannerView {
         let columns = state.columns(cx);
         let mut widths = Vec::new();
         for (i, &column) in columns.iter().enumerate() {
-            let cells = roster.order.iter().map(|&p| {
+            let drawn = column == Column::Standing;
+            let cells = roster.order.iter().filter(|_| !drawn).map(|&p| {
                 let cell = roster.row_cell(&roster.pilots[p], &columns, i, now);
                 SharedString::from(cell.text().to_string())
             });
@@ -667,17 +669,25 @@ fn cell(
     now: i64,
     (window, cx): (&Window, &App),
 ) -> TableCell {
-    let said = roster(state).and_then(|roster| {
+    let shown = roster(state).and_then(|roster| {
         let pilot = roster.pilots.get(*roster.order.get(row)?)?;
-        let said = roster.row_cell(pilot, columns, i, now);
-        let tags = matches!(said, Cell::Text(_)) && columns[i] == Column::Tags;
-        Some((said, pilot.stats().filter(|_| tags)))
+        Some((roster, pilot))
     });
-    match said {
-        Some((_, Some(stats))) => badges(row, stats, window, cx),
-        Some((Cell::Text(text), _)) => TableCell::Text(text.into()),
-        None | Some((Cell::Empty, _)) => TableCell::Empty,
-        Some((other, _)) => TableCell::Secondary(other.text().to_string().into()),
+    let Some((roster, pilot)) = shown else {
+        return TableCell::Empty;
+    };
+    let said = roster.row_cell(pilot, columns, i, now);
+    match (columns[i], said) {
+        (Column::Standing, Cell::Text(words)) => {
+            let flag = flag(pilot.standing.map(|s| s.flag));
+            TableCell::Element(flag.id(("standing", row)).tip(words).into_any_element())
+        }
+        (Column::Tags, Cell::Text(_)) if pilot.stats().is_some() => {
+            badges(row, pilot.stats().unwrap_or(&Stats::default()), window, cx)
+        }
+        (_, Cell::Text(text)) => TableCell::Text(text.into()),
+        (_, Cell::Empty) => TableCell::Empty,
+        (_, other) => TableCell::Secondary(other.text().to_string().into()),
     }
 }
 
@@ -747,7 +757,7 @@ fn tags_column(roster: &Roster, window: &Window, cx: &App) -> Pixels {
 
 /// The totals one under the other: each kind's title, then its lines,
 /// and an empty one.
-fn total_groups(roster: &Roster) -> impl Iterator<Item = (&'static str, &[(String, usize)])> {
+fn total_groups(roster: &Roster) -> impl Iterator<Item = (&'static str, &[Total])> {
     [
         ("Alliances", &roster.alliances[..]),
         ("Corporations", &roster.corporations[..]),
@@ -779,19 +789,25 @@ fn total_row(roster: &Roster, mut i: usize, t: Tokens) -> AnyElement {
                 .child(title)
                 .into_any_element();
         }
-        if let Some((name, n)) = of.get(i - 1) {
+        if let Some(total) = of.get(i - 1) {
             let id = SharedString::from(format!("{title}-{i}"));
             let text = SharedString::from(format!("{id}-name"));
             return row
                 .id(id)
                 .hover(|s| s.bg(color(t.hover)))
+                // There's none for a militia.
+                .when(title != "Militias", |d| {
+                    let place = flag(total.standing.map(|s| s.flag));
+                    let place = place.id(SharedString::from(format!("{text}-flag")));
+                    d.child(place.when_some(total.standing, |d, s| d.tip(sides::words(s))))
+                })
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(Truncated::new(text, name.clone())),
+                        .child(Truncated::new(text, total.name.clone())),
                 )
-                .child(div().flex_none().child(thousands(*n as u64)))
+                .child(div().flex_none().child(thousands(total.count as u64)))
                 .into_any_element();
         }
         if i == of.len() + 1 {

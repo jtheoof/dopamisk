@@ -5,7 +5,7 @@
 //!
 //! What was learnt is remembered (see `crate::pilots::ask`).
 
-use super::pilots::{Found, Named, State};
+use super::pilots::{Found, LeftOut, Named, State};
 use crate::eve_api::{in_parallel, Affiliation};
 use crate::pilots::ask::{Asker, Details, Memory};
 use crate::pilots::{now, stats::Stats};
@@ -41,12 +41,11 @@ impl Drop for Loading {
     }
 }
 
-/// Ask about `names` from a thread of its own. `left_out` (lowercase
-/// names of pilots, corporations and alliances) aren't asked about
-/// further than it takes to know them.
+/// Ask about `names` from a thread of its own. Those `left_out` aren't asked
+/// about further than it takes to know them.
 pub fn start(
     names: Vec<String>,
-    left_out: HashSet<String>,
+    left_out: LeftOut,
     send: impl Fn(Update) + Send + Sync + 'static,
 ) -> Loading {
     let stop = Arc::new(AtomicBool::new(false));
@@ -71,8 +70,8 @@ struct Loader<'a> {
 }
 
 impl Loader<'_> {
-    fn run(&self, mut names: Vec<String>, left_out: &HashSet<String>) {
-        names.retain(|n| !left_out.contains(&n.to_lowercase()));
+    fn run(&self, mut names: Vec<String>, left_out: &LeftOut) {
+        names.retain(|n| !left_out.has_name(n));
         let mut ids: Vec<u64> = Vec::new();
         let mut group_names: HashMap<u64, String> = HashMap::new();
         for names in names.chunks(BATCH) {
@@ -80,13 +79,8 @@ impl Loader<'_> {
                 return;
             }
             let who = self.who(names, &mut group_names);
-            let out = |n: &str| left_out.contains(&n.to_lowercase());
-            let named = |n: &Option<Named>| n.as_ref().is_some_and(|n| out(&n.name));
             ids.extend(who.iter().filter_map(|(_, name, state)| match state {
-                State::Found(f) => {
-                    let out = out(name) || named(&f.corporation) || named(&f.alliance);
-                    (!out).then_some(f.id)
-                }
+                State::Found(f) => (!left_out.has(name, Some(f))).then_some(f.id),
                 _ => None,
             }));
             (self.send)(Update::Who(who));
@@ -234,7 +228,7 @@ mod tests {
     fn real_answers() {
         let (tx, rx) = std::sync::mpsc::channel();
         let names = ["Chribba", "Zzqqxx Nobody Here"].map(String::from);
-        let _loading = start(names.to_vec(), HashSet::new(), move |u| {
+        let _loading = start(names.to_vec(), LeftOut::default(), move |u| {
             let _ = tx.send(u);
         });
         let mut roster = super::super::pilots::Roster::new(&names);

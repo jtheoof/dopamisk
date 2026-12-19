@@ -56,6 +56,12 @@ impl ScannerView {
                     .on_change(self.change(|s, on, cx| s.set_leave_out_own(on, cx))),
             )
             .child(
+                Checkbox::new("leave-out-friends")
+                    .label("Leave Out Friendly Pilots")
+                    .checked(settings.leave_out_friends)
+                    .on_change(self.change(|s, on, cx| s.set_leave_out_friends(on, cx))),
+            )
+            .child(
                 FormRow::new("Also Leave Out")
                     .map(|row| if narrow { row.stacked() } else { row })
                     .child(div().flex_1().min_w_0().child(

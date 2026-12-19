@@ -4,10 +4,12 @@
 
 use super::load::Update;
 use super::thousands;
+use crate::eve_api::Affiliation;
 use crate::eve_data::types;
 use crate::pilots::ask::Details;
 use crate::pilots::stats::{self, Stats};
 use crate::pilots::tags::Mark;
+use crate::standings::{sides, Flag, Standing, Standings};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -18,6 +20,43 @@ const DAY: i64 = 24 * 3600;
 pub struct Named {
     pub id: u64,
     pub name: String,
+}
+
+impl Found {
+    /// Who they fly for, to tell whether they're a friend.
+    fn who(&self) -> Option<Affiliation> {
+        Some(Affiliation {
+            pilot: self.id,
+            corporation: self.corporation.as_ref()?.id,
+            alliance: self.alliance.as_ref().map(|a| a.id),
+            faction: None,
+        })
+    }
+}
+
+/// Who isn't shown.
+#[derive(Debug, Clone, Default)]
+pub struct LeftOut {
+    /// Pilots, corporations and alliances, lowercase.
+    pub names: HashSet<String>,
+    /// Those who are friends by these.
+    pub friends: Option<Standings>,
+}
+
+impl LeftOut {
+    pub fn has_name(&self, name: &str) -> bool {
+        self.names.contains(&name.to_lowercase())
+    }
+
+    pub fn has(&self, name: &str, found: Option<&Found>) -> bool {
+        let named = |n: &Option<Named>| n.as_ref().is_some_and(|n| self.has_name(&n.name));
+        let groups = found.is_some_and(|f| named(&f.corporation) || named(&f.alliance));
+        let friend = || {
+            let standing = self.friends.as_ref()?.of_one(&found?.who()?)?;
+            Some(standing.flag.is_friend())
+        };
+        self.has_name(name) || groups || friend() == Some(true)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -68,6 +107,8 @@ pub struct Pilot {
     pub stats: Later<Stats>,
     /// Which of the groups that fight together, and how many are in it.
     pub partners: Option<(usize, usize)>,
+    /// What they are to me, if that's known.
+    pub standing: Option<Standing>,
     /// Left out: neither shown nor asked about.
     hidden: bool,
     /// Somebody's finding out, or has found out, what there is to know.
@@ -114,6 +155,8 @@ impl Pilot {
 /// A column of the pilots' table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Column {
+    /// The flag EVE has before a name.
+    Standing,
     Pilot,
     Corporation,
     Alliance,
@@ -137,7 +180,8 @@ pub enum Column {
 
 impl Column {
     /// In the order they're first listed.
-    pub const ALL: [Column; 19] = [
+    pub const ALL: [Column; 20] = [
+        Column::Standing,
         Column::Pilot,
         Column::Corporation,
         Column::Alliance,
@@ -160,7 +204,7 @@ impl Column {
     ];
 
     /// How many of `ALL` show until the user chooses.
-    const SHOWN: usize = 12;
+    const SHOWN: usize = 13;
 
     pub fn defaults() -> Vec<Column> {
         Self::ALL[..Self::SHOWN].to_vec()
@@ -169,6 +213,7 @@ impl Column {
     /// Its name in config.toml.
     pub fn key(self) -> &'static str {
         match self {
+            Column::Standing => "standing",
             Column::Pilot => "pilot",
             Column::Corporation => "corporation",
             Column::Alliance => "alliance",
@@ -215,6 +260,7 @@ impl Column {
 
     pub fn title(self) -> &'static str {
         match self {
+            Column::Standing => "Standing",
             Column::Pilot => "Pilot",
             Column::Corporation => "Corporation",
             Column::Alliance => "Alliance",
@@ -239,6 +285,7 @@ impl Column {
 
     pub fn help(self) -> &'static str {
         match self {
+            Column::Standing => "The flag EVE shows for the pilot, once their standing is known",
             Column::Pilot => "The pilot's name. Double-click a pilot, or press Enter, to open zKillboard",
             Column::Corporation => "The pilot's corporation",
             Column::Alliance => "The alliance of the pilot's corporation",
@@ -318,6 +365,15 @@ impl Cell {
     }
 }
 
+/// How many pilots fly for the same.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Total {
+    pub name: String,
+    pub count: usize,
+    /// What those are to me, if that's known.
+    pub standing: Option<Standing>,
+}
+
 /// The pilots of a scan, sorted, with their totals.
 #[derive(Debug, Clone, Default)]
 pub struct Roster {
@@ -325,13 +381,15 @@ pub struct Roster {
     /// Indices into `pilots`, as the table lists them: those left out
     /// aren't there.
     pub order: Vec<usize>,
-    pub alliances: Vec<(String, usize)>,
-    pub corporations: Vec<(String, usize)>,
-    pub militias: Vec<(String, usize)>,
+    pub alliances: Vec<Total>,
+    pub corporations: Vec<Total>,
+    pub militias: Vec<Total>,
     /// How many are still waited for.
     pub waiting: usize,
     /// How many got no answer, or not to everything.
     pub unanswered: usize,
+    /// What corporations and alliances are to me, by ID.
+    groups: HashMap<u64, Standing>,
     /// Names of the alliances fought alongside.
     names: HashMap<u64, String>,
 }
@@ -422,17 +480,37 @@ impl Roster {
     }
 
     /// Leave out the pilots named, and those of the corporations and
-    /// alliances named, and only them. `left_out` is lowercase.
-    pub fn leave_out(&mut self, left_out: &HashSet<String>) {
-        let out = |name: &str| left_out.contains(&name.to_lowercase());
-        let named = |n: &Option<Named>| n.as_ref().is_some_and(|n| out(&n.name));
+    /// alliances named, and only them.
+    pub fn leave_out(&mut self, left_out: &LeftOut) {
         for pilot in &mut self.pilots {
-            let found = pilot.found();
-            pilot.hidden = out(&pilot.name)
-                || found.is_some_and(|f| named(&f.corporation) || named(&f.alliance));
+            pilot.hidden = left_out.has(&pilot.name, pilot.found());
             // Nobody goes on asking about them.
             pilot.asked &= !pilot.hidden;
         }
+    }
+
+    /// Tell friends from the rest. Whether that's news.
+    pub fn tell_apart(&mut self, who: &Standings) -> bool {
+        let mut news = false;
+        for pilot in &mut self.pilots {
+            let found = pilot.found().and_then(Found::who);
+            let standing = found.and_then(|found| who.of_one(&found));
+            news |= pilot.standing != standing;
+            pilot.standing = standing;
+        }
+        // For the totals, which are counted anew once it's settled.
+        self.groups.clear();
+        for found in self.pilots.iter().filter_map(Pilot::found) {
+            let Some(flies) = found.who() else { continue };
+            let corporation = who.of_group(Some(flies.corporation), flies.alliance);
+            self.groups
+                .extend(corporation.map(|s| (flies.corporation, s)));
+            if let Some(id) = flies.alliance {
+                self.groups
+                    .extend(who.of_group(None, Some(id)).map(|s| (id, s)));
+            }
+        }
+        news
     }
 
     fn shown(&self) -> impl Iterator<Item = &Pilot> {
@@ -443,9 +521,10 @@ impl Roster {
     /// the order, unless it's to stay as it is.
     pub fn settle(&mut self, sort: Option<(Column, bool)>, now: i64) {
         self.find_partners();
-        self.alliances = totals(self.shown().map(|p| p.found()?.alliance.as_ref()));
-        self.corporations = totals(self.shown().map(|p| p.found()?.corporation.as_ref()));
-        self.militias = totals(self.shown().map(|p| p.found()?.faction.as_ref()));
+        let of = &self.groups;
+        self.alliances = totals(self.shown().map(|p| p.found()?.alliance.as_ref()), of);
+        self.corporations = totals(self.shown().map(|p| p.found()?.corporation.as_ref()), of);
+        self.militias = totals(self.shown().map(|p| p.found()?.faction.as_ref()), of);
         let waits = |p: &&Pilot| match p.state {
             State::Looking => true,
             State::Found(_) => p.details == Later::Loading || p.stats == Later::Loading,
@@ -476,6 +555,11 @@ impl Roster {
             .collect();
         let shown = |&i: &usize| !self.pilots[i].hidden;
         let mut order: Vec<usize> = (0..self.pilots.len()).filter(shown).collect();
+        if column == Column::Standing {
+            // Of the same side, the most dangerous first.
+            let danger = |i: usize| self.pilots[i].stats().and_then(|s| s.danger);
+            order.sort_by_key(|&i| std::cmp::Reverse(danger(i)));
+        }
         order.sort_by(|&a, &b| match (&keys[a], &keys[b]) {
             (Some(a), Some(b)) if largest_first => b.cmp(a),
             (Some(a), Some(b)) => a.cmp(b),
@@ -489,6 +573,10 @@ impl Roster {
         let some = |n: u32| number(n).filter(|_| n > 0);
         let stats = pilot.stats();
         match column {
+            Column::Standing => {
+                pilot.found()?;
+                number(against(pilot.standing.map(|s| s.flag)))
+            }
             Column::Age => Some(Key::Number((now - pilot.details()?.born) as f64)),
             Column::Security => Some(Key::Number(f64::from(pilot.details()?.security))),
             Column::Danger => number(stats?.danger?),
@@ -522,7 +610,12 @@ impl Roster {
     /// One of them.
     pub fn row_cell(&self, pilot: &Pilot, columns: &[Column], i: usize, now: i64) -> Cell {
         match pilot.problem() {
-            Some(problem) if columns.iter().position(|&c| c != Column::Pilot) == Some(i) => {
+            Some(problem)
+                if columns
+                    .iter()
+                    .position(|c| !matches!(c, Column::Pilot | Column::Standing))
+                    == Some(i) =>
+            {
                 Cell::Problem(problem)
             }
             _ => self.cell(pilot, columns[i], now),
@@ -544,6 +637,12 @@ impl Roster {
             None => Cell::Empty,
         };
         match column {
+            Column::Standing => {
+                return match pilot.standing {
+                    Some(standing) => Cell::Text(sides::words(standing)),
+                    None => Cell::Empty,
+                }
+            }
             Column::Corporation => return name(&found.corporation),
             Column::Alliance => return name(&found.alliance),
             Column::Militia => return name(&found.faction),
@@ -694,17 +793,40 @@ fn ships(ships: &[stats::Ship]) -> String {
     )
 }
 
+/// How much they're against me, from my own characters on. Those nobody
+/// knows count as hostile, after those who are for sure.
+fn against(flag: Option<Flag>) -> u32 {
+    match flag {
+        Some(Flag::Terrible) => 8,
+        Some(Flag::Bad) => 7,
+        Some(Flag::Neutral) => 6,
+        None => 5,
+        Some(Flag::Good) => 4,
+        Some(Flag::Excellent) => 3,
+        Some(Flag::Alliance) => 2,
+        Some(Flag::Corporation) => 1,
+        Some(Flag::Mine) => 0,
+    }
+}
+
 /// How many there are of each, most first.
-fn totals<'a>(of: impl Iterator<Item = Option<&'a Named>>) -> Vec<(String, usize)> {
+fn totals<'a>(
+    of: impl Iterator<Item = Option<&'a Named>>,
+    standings: &HashMap<u64, Standing>,
+) -> Vec<Total> {
     let mut counts: HashMap<u64, (&str, usize)> = HashMap::new();
     for named in of.flatten() {
         counts.entry(named.id).or_insert((&named.name, 0)).1 += 1;
     }
-    let mut totals: Vec<(String, usize)> = counts
-        .into_values()
-        .map(|(name, n)| (name.to_string(), n))
+    let mut totals: Vec<Total> = counts
+        .into_iter()
+        .map(|(id, (name, count))| Total {
+            name: name.to_string(),
+            count,
+            standing: standings.get(&id).copied(),
+        })
         .collect();
-    totals.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    totals.sort_by(|a, b| (b.count.cmp(&a.count)).then_with(|| a.name.cmp(&b.name)));
     totals
 }
 
@@ -759,7 +881,10 @@ mod tests {
         State::Found(Found {
             id,
             corporation: Some(named(corporation)),
-            alliance: alliance.map(named),
+            alliance: alliance.map(|name| Named {
+                id: name.len() as u64 + 100,
+                name: name.into(),
+            }),
             faction: None,
         })
     }
@@ -777,6 +902,48 @@ mod tests {
             ("Dee".into(), "Dee".into(), found(4, "Red", Some("Reds"))),
         ]));
         r
+    }
+
+    fn counted(totals: &[Total]) -> Vec<(&str, usize)> {
+        totals.iter().map(|t| (t.name.as_str(), t.count)).collect()
+    }
+
+    fn named(names: &[&str]) -> LeftOut {
+        LeftOut {
+            names: names.iter().map(|n| n.to_string()).collect(),
+            friends: None,
+        }
+    }
+
+    #[test]
+    fn hostiles_come_first_and_friends_can_go() {
+        let mut who = Standings::default();
+        // Bob flies for my corporation, and Dee is one of mine.
+        let mine = Affiliation {
+            pilot: 99,
+            corporation: 4,
+            alliance: None,
+            faction: None,
+        };
+        let dee = Affiliation {
+            pilot: 4,
+            corporation: 8,
+            ..mine
+        };
+        who.set_mine(vec![mine, dee], Some(99));
+        let mut r = roster();
+        assert!(r.tell_apart(&who));
+        assert!(!r.tell_apart(&who), "nothing new");
+        r.settle(Some((Column::Standing, true)), NOW);
+        assert_eq!(names(&r), ["Ana Prime", "Bob", "Dee", "Cy"]);
+        assert_eq!(r.pilots[1].standing.unwrap().flag, Flag::Corporation);
+        assert!(r.corporations[1].standing.is_some() && r.alliances[0].standing.is_none());
+        r.leave_out(&LeftOut {
+            names: HashSet::new(),
+            friends: Some(who),
+        });
+        r.settle(Some((Column::Standing, true)), NOW);
+        assert_eq!(names(&r), ["Ana Prime", "Cy"]);
     }
 
     fn names(r: &Roster) -> Vec<&str> {
@@ -802,11 +969,8 @@ mod tests {
         let row: Vec<&str> = row.iter().map(Cell::text).collect();
         assert_eq!(row, ["Cy", "No such pilot", ""]);
         assert_eq!(cell(&r, 0, Column::Danger), Cell::Loading);
-        assert_eq!(r.alliances, [("Reds".to_string(), 2)]);
-        assert_eq!(
-            r.corporations,
-            [("Red".to_string(), 2), ("Blue".to_string(), 1)]
-        );
+        assert_eq!(counted(&r.alliances), [("Reds", 2)]);
+        assert_eq!(counted(&r.corporations), [("Red", 2), ("Blue", 1)]);
 
         let stats = Stats {
             danger: Some(80),
@@ -888,7 +1052,7 @@ mod tests {
     fn leaves_out_by_pilot_corporation_or_alliance() {
         let mut r = roster();
         let mut left = |names: &[&str]| {
-            r.leave_out(&names.iter().map(|n| n.to_string()).collect());
+            r.leave_out(&named(names));
             r.settle(None, NOW);
             r.order.len()
         };
@@ -898,17 +1062,17 @@ mod tests {
         assert_eq!(left(&["blue", "red"]), 1);
         // They come back.
         assert_eq!(left(&[]), 4);
-        assert_eq!(r.alliances, [("Reds".to_string(), 2)]);
+        assert_eq!(counted(&r.alliances), [("Reds", 2)]);
     }
 
     #[test]
     fn asks_again_about_those_without_an_answer() {
         let mut r = roster();
-        r.leave_out(&HashSet::from(["bob".to_string()]));
+        r.leave_out(&named(&["bob"]));
         assert_eq!(r.take_unanswered(), ["Ana Prime", "Cy", "Dee"]);
         assert!(r.take_unanswered().is_empty());
         // Bob is back, and Ana's record didn't come.
-        r.leave_out(&HashSet::new());
+        r.leave_out(&LeftOut::default());
         r.apply(Update::Stats(1, None));
         r.settle(None, NOW);
         assert_eq!(r.unanswered, 1);
@@ -928,7 +1092,7 @@ mod tests {
         let mut r = roster();
         r.settle(Some((Column::Pilot, true)), NOW);
         assert_eq!(names(&r), ["Dee", "Cy", "Bob", "Ana Prime"]);
-        r.leave_out(&HashSet::from(["cy".to_string()]));
+        r.leave_out(&named(&["cy"]));
         r.settle(None, NOW);
         assert_eq!(names(&r), ["Dee", "Bob", "Ana Prime"]);
     }

@@ -11,7 +11,7 @@ use crate::pilots;
 use crate::scanner::clipboard::Clipboard;
 use crate::scanner::dscan::{distance, Filter, Section};
 use crate::scanner::picture::{Colours, Look, Picture, Table};
-use crate::scanner::pilots::{Column, Roster};
+use crate::scanner::pilots::{Column, Roster, Total};
 use crate::scanner::thousands;
 use crate::text_render::TextFont;
 
@@ -28,12 +28,21 @@ impl Scanner {
         if self.copying {
             return;
         }
-        let columns = self.columns(cx);
+        // Who's a friend is the player's own: no flags in it, nor an order
+        // that tells.
+        let mut columns = self.columns(cx);
+        columns.retain(|c| *c != Column::Standing);
+        let by_side = self.sort(cx).0 == Column::Standing;
         let Some(scan) = self.scan() else { return };
         let picture = Picture {
             title: title(scan),
             stacks: match &scan.content {
-                Content::Pilots { roster, .. } => pilots(roster, &columns),
+                Content::Pilots { roster, .. } if by_side => {
+                    let mut roster = roster.clone();
+                    roster.sort((Column::Danger, true), pilots::now());
+                    self::pilots(&roster, &columns)
+                }
+                Content::Pilots { roster, .. } => self::pilots(roster, &columns),
                 Content::DScan { sections, .. } => d_scan(sections),
             },
             colours: colours(&tokens(window, cx)),
@@ -135,7 +144,7 @@ fn pilots(roster: &Roster, columns: &[Column]) -> Vec<Vec<Table>> {
             rows: of
                 .iter()
                 .take(TOTALS)
-                .map(|(name, n)| vec![name.clone(), thousands(*n as u64)])
+                .map(|Total { name, count, .. }| vec![name.clone(), thousands(*count as u64)])
                 .collect(),
             ..Table::default()
         })

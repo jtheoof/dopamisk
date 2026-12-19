@@ -30,7 +30,7 @@ use crate::scanner::dscan::{DScan, Filter, Section};
 use crate::scanner::focus::Game;
 use crate::scanner::load::{self, Loading, Update};
 use crate::scanner::parse::{self, Copied};
-use crate::scanner::pilots::{Column, Roster};
+use crate::scanner::pilots::{Column, LeftOut, Roster};
 pub use view::ScannerView;
 
 /// Scans kept; the oldest goes when another comes.
@@ -52,8 +52,8 @@ pub struct Scanner {
     /// None when there's no thread to watch it.
     clipboard: Option<Clipboard>,
     game: Game,
-    /// The names left out, lowercase, as of the last scan or change.
-    left_out: HashSet<String>,
+    /// Who's left out, as of the last scan or change.
+    left_out: LeftOut,
     /// The pointer is over the pilots: they stay in their places.
     held: bool,
     /// A picture is being made.
@@ -126,6 +126,9 @@ impl Screen for Scanner {
             }
         })
         .detach();
+        // Who turned out to be a friend.
+        cx.observe(&shared.standings, |this, _, cx| this.tell_apart(cx))
+            .detach();
         Scanner {
             shared: shared.clone(),
             scans: Vec::new(),
@@ -134,7 +137,7 @@ impl Screen for Scanner {
             next_id: 0,
             clipboard,
             game,
-            left_out: HashSet::new(),
+            left_out: LeftOut::default(),
             held: false,
             copying: false,
             status: None,
@@ -292,6 +295,10 @@ impl Scanner {
             cx.notify();
             return;
         }
+        if let Copied::Pilots(_) = &copied {
+            let standings = self.shared.standings.clone();
+            standings.update(cx, |s, cx| s.need(cx));
+        }
         let id = self.next_id;
         self.next_id += 1;
         let content = match &copied {
@@ -361,13 +368,15 @@ impl Scanner {
 
     fn learn(&mut self, id: u64, updates: Vec<Update>, cx: &mut Context<Self>) {
         let sort = (!self.held).then(|| self.sort(cx));
+        let who = self.shared.standings.read(cx).known();
         let left_out = std::mem::take(&mut self.left_out);
         if let Some((roster, _)) = self.roster_mut(id) {
             for update in updates {
                 // A corporation is only known now.
-                let who = matches!(update, Update::Who(_));
+                let is_who = matches!(update, Update::Who(_));
                 roster.apply(update);
-                if who {
+                if is_who {
+                    roster.tell_apart(&who);
                     roster.leave_out(&left_out);
                 }
             }
@@ -396,6 +405,32 @@ impl Scanner {
         cx.notify();
     }
 
+    /// Who's a friend may be another by now.
+    fn tell_apart(&mut self, cx: &mut Context<Self>) {
+        if self.scans.is_empty() {
+            return;
+        }
+        let who = self.shared.standings.read(cx).known();
+        let mut news = false;
+        for scan in &mut self.scans {
+            if let Content::Pilots { roster, .. } = &mut scan.content {
+                if roster.tell_apart(&who) {
+                    roster.settle(None, pilots::now());
+                    news = true;
+                }
+            }
+        }
+        if !news {
+            return;
+        }
+        if self.settings(cx).leave_out_friends {
+            self.leave_out_again(cx);
+        } else if !self.held {
+            self.sort_again(cx);
+        }
+        cx.notify();
+    }
+
     fn refresh_left_out(&mut self, cx: &App) {
         let config = self.shared.config(cx);
         let mut names: HashSet<String> = config
@@ -410,7 +445,11 @@ impl Scanner {
             let own = config.characters.iter().chain(&config.main_character);
             names.extend(own.cloned().chain(listed).map(|n| n.to_lowercase()));
         }
-        self.left_out = names;
+        let who = || (*self.shared.standings.read(cx).known()).clone();
+        self.left_out = LeftOut {
+            friends: config.scanner.leave_out_friends.then(who),
+            names,
+        };
     }
 
     /// The player does something else: a problem is no news any more, and
@@ -443,7 +482,7 @@ impl Scanner {
 
     fn sort(&self, cx: &App) -> (Column, bool) {
         let settings = self.settings(cx);
-        let column = Column::from_key(&settings.sort).unwrap_or(Column::Danger);
+        let column = Column::from_key(&settings.sort).unwrap_or(Column::Standing);
         (column, settings.largest_first)
     }
 
@@ -531,6 +570,12 @@ impl Scanner {
 
     fn set_leave_out_own(&mut self, on: bool, cx: &mut Context<Self>) {
         self.shared.edit(cx, move |c| c.scanner.leave_out_own = on);
+        self.leave_out_again(cx);
+    }
+
+    fn set_leave_out_friends(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.shared
+            .edit(cx, move |c| c.scanner.leave_out_friends = on);
         self.leave_out_again(cx);
     }
 
