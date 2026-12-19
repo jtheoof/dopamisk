@@ -734,7 +734,7 @@ impl Mining {
     /// Copy the draft's script, with a new key: one copied before doesn't
     /// get in any more.
     pub fn copy_script(&mut self, cx: &mut Context<Self>) {
-        let Some(draft) = &mut self.sources.draft else {
+        let Some(draft) = &self.sources.draft else {
             return;
         };
         let (Ok(url), Ok((key, hash))) = (draft.address(), new_key()) else {
@@ -745,9 +745,11 @@ impl Mining {
             name => name.to_string(),
         };
         let text = script(&draft.source.id, &name, &url, &key);
-        draft.source.script = hash;
-        draft.copied = true;
-        draft.start_over();
+        self.with_draft(cx, |d| {
+            d.source.script = hash;
+            d.copied = true;
+            d.start_over();
+        });
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.sync_sources(cx);
     }
