@@ -3,29 +3,23 @@
 //! client, see `local_scan::picker`), the overview's tabs, and what the
 //! watchers see in each client right now.
 //!
-//! [`Threats`] (the state) holds what the scanner last showed, the open
-//! picker and the last note, and polls the scanner every second while
-//! the screen is seen or the picker is open. The picker hands its region
-//! back through `panel_bridge` (`UiRequest::RegionPicked`), which the
-//! panel passes to [`Screen::request`]. [`ThreatsView`] holds the tab
+//! [`Regions`], which other screens share, holds what the scanner last
+//! showed, the open box and the last note. [`ThreatsView`] holds the tab
 //! name inputs and draws the screen. What it shows is worked out in
 //! `model`, without widgets.
 
-mod model;
-
-use std::collections::HashMap;
-use std::sync::Arc;
-use std::time::Duration;
+pub mod model;
+mod regions;
 
 use gpui::{
     div, img, prelude::*, relative, AnyElement, App, Context, Entity, Hsla, IntoElement, Render,
-    RenderImage, SharedString, Subscription, Window,
+    SharedString, Subscription, Window,
 };
 use gpui_kit_assets::IconName;
 
 use super::{Screen, Shared};
-use crate::config::{OverviewTab, ScanRegion};
-use crate::local_scan::{self, Watch};
+use crate::config::OverviewTab;
+use crate::local_scan::Watch;
 use crate::notify::Urgency;
 use crate::panel::kit::{
     column, icons, row, set_text, Beta, Button, ButtonRow, Checkbox, FormRow, GroupHeader,
@@ -33,11 +27,9 @@ use crate::panel::kit::{
 };
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel_bridge::UiRequest;
-use model::{ClientLine, Seen, URGENCIES};
-
-/// How often the clients' status is read while the screen is seen or
-/// the picker is open: it changes on its own.
-const POLL: Duration = Duration::from_secs(1);
+use model::{ClientLine, URGENCIES};
+use regions::picker_send;
+pub use regions::Regions;
 
 /// The words of one watcher's section.
 struct Words {
@@ -120,19 +112,6 @@ fn words(watch: Watch) -> &'static Words {
 
 pub struct Threats {
     shared: Shared,
-    /// The picker is open, for this watcher.
-    picking: Option<Watch>,
-    /// The last thing to report, and under which watcher: Ok(info) or
-    /// Err(problem).
-    note: Option<(Watch, Result<String, String>)>,
-    /// What the scanner showed at the last poll.
-    seen: Seen,
-    /// The tabs' label pictures, by the label's grid (see
-    /// `local_scan::tab_picture`); `None` when there is none. Loaded
-    /// once: a new image every render would upload it again each time.
-    pictures: HashMap<String, Option<Arc<RenderImage>>>,
-    visible: bool,
-    polling: bool,
 }
 
 impl Screen for Threats {
@@ -143,12 +122,6 @@ impl Screen for Threats {
     fn new(shared: &Shared, _cx: &mut Context<Self>) -> Self {
         Threats {
             shared: shared.clone(),
-            picking: None,
-            note: None,
-            seen: Seen::default(),
-            pictures: HashMap::new(),
-            visible: false,
-            polling: false,
         }
     }
 
@@ -162,16 +135,12 @@ impl Screen for Threats {
     }
 
     fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
-        self.visible = visible;
-        if visible {
-            self.refresh(cx);
-        }
-        self.poll(cx);
+        (self.shared.regions).update(cx, |r, cx| r.shown(Self::TITLE, visible, cx));
     }
 
     fn request(&mut self, request: &UiRequest, cx: &mut Context<Self>) {
         if let UiRequest::RegionPicked(watch, region) = request {
-            self.picked(*watch, *region, cx);
+            (self.shared.regions).update(cx, |r, cx| r.picked(*watch, *region, cx));
         }
     }
 }
@@ -180,24 +149,16 @@ impl Threats {
     fn set_enabled(&mut self, watch: Watch, on: bool, cx: &mut Context<Self>) {
         self.shared
             .edit(cx, move |c| model::settings_mut(c, watch).enabled = on);
-        self.refresh(cx);
+        self.shared.regions.update(cx, |r, cx| r.refresh(cx));
     }
 
     fn set_names(&mut self, watch: Watch, on: bool, cx: &mut Context<Self>) {
         self.shared
             .edit(cx, move |c| model::settings_mut(c, watch).names = on);
-        self.forget_unnamed(watch);
-        self.refresh(cx);
-    }
-
-    /// What kept names from being read may be put right now.
-    fn forget_unnamed(&self, watch: Watch) {
-        #[cfg(unix)]
-        if let Some(shared) = local_scan::shared() {
-            shared.unnamed.forget(watch);
-        }
-        #[cfg(not(unix))]
-        let _ = watch;
+        self.shared.regions.update(cx, |r, cx| {
+            r.forget_unnamed(watch);
+            r.refresh(cx);
+        });
     }
 
     fn set_urgency(&mut self, watch: Watch, urgency: Urgency, cx: &mut Context<Self>) {
@@ -220,159 +181,6 @@ impl Threats {
             }
         });
     }
-
-    /// Open the region picker for `watch` over an EVE client.
-    fn pick(&mut self, watch: Watch, cx: &mut Context<Self>) {
-        if self.picking.is_some() {
-            return;
-        }
-        let saved = model::settings(self.shared.config(cx), watch).region;
-        match open_picker(watch, saved) {
-            Ok(()) => {
-                self.picking = Some(watch);
-                self.note = None;
-            }
-            Err(e) => self.note = Some((watch, Err(e))),
-        }
-        self.poll(cx);
-        cx.notify();
-    }
-
-    /// The picker closed: save its region, or nothing on Cancel.
-    fn picked(&mut self, watch: Watch, region: Option<ScanRegion>, cx: &mut Context<Self>) {
-        self.picking = None;
-        let Some(r) = region else {
-            self.note = None;
-            cx.notify();
-            return;
-        };
-        let mut note = Ok("Region saved.".to_string());
-        let mut tabs: Option<Vec<OverviewTab>> = None;
-        if watch == Watch::Grid {
-            // The tabs the box had: set up from now on.
-            let strip = local_scan::shared().and_then(|s| s.take_set_up_tabs());
-            let saved = self.shared.config(cx).grid_scan.tabs.clone();
-            let (merged, said) = model::grid_picked(&saved, &r, strip.as_deref());
-            if let (Some(_), Some(strip)) = (&merged, &strip) {
-                local_scan::save_tab_pictures(strip);
-                self.pictures.clear();
-            }
-            tabs = merged;
-            note = said;
-        }
-        self.shared.edit(cx, move |c| {
-            let s = model::settings_mut(c, watch);
-            s.region = Some(r);
-            if let Some(tabs) = &tabs {
-                s.tabs = tabs.clone();
-            }
-        });
-        self.note = Some((watch, note));
-        self.forget_unnamed(watch);
-        self.refresh(cx);
-        cx.notify();
-    }
-
-    fn snapshot(&mut self, watch: Watch, cx: &mut Context<Self>) {
-        let note = if local_scan::request_snapshot() {
-            Ok(format!(
-                "Saving every client's next frame to {}.",
-                local_scan::scan_dir().display()
-            ))
-        } else {
-            Err("Nothing is captured: turn a watch on (or set a region) first.".into())
-        };
-        self.note = Some((watch, note));
-        cx.notify();
-    }
-
-    /// Lift the threat toggle hotkey's pause.
-    fn resume(&mut self, cx: &mut Context<Self>) {
-        if let Some(shared) = local_scan::shared() {
-            shared.set_paused(false);
-        }
-        self.refresh(cx);
-    }
-
-    /// Read what the scanner sees now, and the tabs' pictures not loaded
-    /// yet; redraw if anything changed.
-    fn refresh(&mut self, cx: &mut Context<Self>) {
-        let seen = Seen::read(local_scan::shared().as_deref());
-        let mut changed = seen != self.seen;
-        self.seen = seen;
-        for t in &self.shared.config(cx).grid_scan.tabs {
-            if !self.pictures.contains_key(&t.grid) {
-                let picture = local_scan::tab_picture(&t.grid).map(|p| {
-                    let frame = image::Frame::new(model::label_pixels(&p));
-                    Arc::new(RenderImage::new([frame]))
-                });
-                self.pictures.insert(t.grid.clone(), picture);
-                changed = true;
-            }
-        }
-        if changed {
-            cx.notify();
-        }
-    }
-
-    /// Read the scanner every second while the screen is seen or the
-    /// picker is open.
-    fn poll(&mut self, cx: &mut Context<Self>) {
-        if self.polling || !self.watching() {
-            return;
-        }
-        self.polling = true;
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(POLL).await;
-            let go_on = this.update(cx, |s, cx| {
-                if !s.watching() {
-                    s.polling = false;
-                    return false;
-                }
-                s.refresh(cx);
-                true
-            });
-            if !matches!(go_on, Ok(true)) {
-                break;
-            }
-        })
-        .detach();
-    }
-
-    fn watching(&self) -> bool {
-        self.visible || self.picking.is_some()
-    }
-}
-
-/// Apply or cancel the open picker.
-fn picker_send(apply: bool) {
-    #[cfg(unix)]
-    {
-        use local_scan::picker::{self, PickerCommand};
-        picker::send(if apply {
-            PickerCommand::Apply
-        } else {
-            PickerCommand::Cancel
-        });
-    }
-    #[cfg(not(unix))]
-    let _ = apply;
-}
-
-/// Open the picker; its region comes back as `UiRequest::RegionPicked`.
-#[cfg(unix)]
-fn open_picker(watch: Watch, saved: Option<ScanRegion>) -> Result<(), String> {
-    let shared =
-        local_scan::shared().ok_or("The scanner isn't running in this process.".to_string())?;
-    let done = move |region| {
-        crate::panel_bridge::request(UiRequest::RegionPicked(watch, region));
-    };
-    local_scan::picker::open(shared, watch, saved, done)
-}
-
-#[cfg(not(unix))]
-fn open_picker(_watch: Watch, _saved: Option<ScanRegion>) -> Result<(), String> {
-    Err("Not supported on this platform yet.".into())
 }
 
 pub struct ThreatsView {
@@ -390,9 +198,12 @@ impl ThreatsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subs = vec![cx.observe_in(&shared.store, window, |this, _, window, cx| {
-            this.sync_widgets(window, cx)
-        })];
+        let subs = vec![
+            cx.observe_in(&shared.store, window, |this, _, window, cx| {
+                this.sync_widgets(window, cx)
+            }),
+            cx.observe(&shared.regions, |_, _, cx| cx.notify()),
+        ];
         let mut view = ThreatsView {
             state,
             shared: shared.clone(),
@@ -439,13 +250,13 @@ impl ThreatsView {
 /// Drawing: reads the state, builds kit widgets. Nothing here changes
 /// state; clicks call `Threats`.
 impl ThreatsView {
-    /// A click handler calling `f` on the state.
+    /// A click handler calling `f` on the regions.
     fn on(
         &self,
-        f: impl Fn(&mut Threats, &mut Context<Threats>) + 'static,
+        f: impl Fn(&mut Regions, &mut Context<Regions>) + 'static,
     ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
-        let state = self.state.clone();
-        move |_, _, cx| state.update(cx, |s, cx| f(s, cx))
+        let regions = self.shared.regions.clone();
+        move |_, _, cx| regions.update(cx, |s, cx| f(s, cx))
     }
 
     /// The pause the threat toggle hotkey set, with a way out.
@@ -465,7 +276,7 @@ impl ThreatsView {
     }
 
     /// A watcher's switch, urgency, region, picker buttons and note.
-    fn controls(&self, s: &Threats, watch: Watch, cx: &App) -> Vec<AnyElement> {
+    fn controls(&self, s: &Regions, watch: Watch, cx: &App) -> Vec<AnyElement> {
         let w = words(watch);
         let config = model::settings(self.shared.config(cx), watch);
         let state = self.state.clone();
@@ -565,7 +376,7 @@ impl ThreatsView {
 
     /// A watcher's clients: character, system and what it sees, in
     /// words and colour. Off, what they last showed is stale: nothing.
-    fn clients(&self, s: &Threats, watch: Watch, window: &Window, cx: &App) -> Vec<AnyElement> {
+    fn clients(&self, s: &Regions, watch: Watch, window: &Window, cx: &App) -> Vec<AnyElement> {
         let on = model::settings(self.shared.config(cx), watch).enabled || s.picking == Some(watch);
         let lines = match watch {
             Watch::Local => &s.seen.local,
@@ -601,7 +412,7 @@ impl ThreatsView {
         out
     }
 
-    fn local_section(&self, s: &Threats, window: &Window, cx: &App) -> Section {
+    fn local_section(&self, s: &Regions, window: &Window, cx: &App) -> Section {
         Section::new(LOCAL.title)
             .subtitle(LOCAL.subtitle)
             .help(LOCAL.help)
@@ -609,7 +420,7 @@ impl ThreatsView {
             .children(self.clients(s, Watch::Local, window, cx))
     }
 
-    fn grid_section(&self, s: &Threats, window: &Window, cx: &App) -> Section {
+    fn grid_section(&self, s: &Regions, window: &Window, cx: &App) -> Section {
         Section::new(GRID.title)
             .subtitle(GRID.subtitle)
             .help(GRID.help)
@@ -621,7 +432,7 @@ impl ThreatsView {
     /// The overview's tabs, as set up when the region was applied, left
     /// to right: each with its label, name, Alert, and the clients where
     /// it is selected now.
-    fn tabs(&self, s: &Threats, window: &Window, cx: &App) -> Vec<AnyElement> {
+    fn tabs(&self, s: &Regions, window: &Window, cx: &App) -> Vec<AnyElement> {
         let config = &self.shared.config(cx).grid_scan;
         let t = tokens(window, cx);
         let mut out = vec![div()
@@ -784,8 +595,8 @@ fn client_row(id: SharedString, l: &ClientLine, window: &Window, cx: &App) -> An
 
 impl Render for ThreatsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = self.state.clone();
-        let s = state.read(cx);
+        let regions = self.shared.regions.clone();
+        let s = regions.read(cx);
         column(size::SECTION_GAP)
             .when(s.seen.paused, |d| d.child(self.paused()))
             .child(self.local_section(s, window, cx))

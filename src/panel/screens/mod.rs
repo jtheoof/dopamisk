@@ -32,6 +32,7 @@ use crate::config::{Config, LiveSettings};
 use crate::eve_settings::accounts::Accounts;
 use crate::panel_bridge::UiRequest;
 use crate::version_check::UpdateStatus;
+pub use threats::Regions;
 
 /// The screens in the order of the sidebar. One line each.
 pub fn all(shared: &Shared, cx: &mut App) -> Vec<Box<dyn AnyScreen>> {
@@ -120,6 +121,8 @@ pub struct Shared {
     pub pilots: Entity<Known>,
     /// Sites to mine, and when they're back.
     pub mining: Entity<Mining>,
+    /// Where the threat watchers look, and what they see there.
+    pub regions: Entity<Regions>,
 }
 
 impl Shared {

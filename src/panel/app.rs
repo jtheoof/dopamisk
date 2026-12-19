@@ -20,7 +20,7 @@ use super::intel::Intel;
 use super::logins::Logins;
 use super::mining::Mining;
 use super::pilots::Known;
-use super::screens::{self, AnyScreen, Shared, Status};
+use super::screens::{self, AnyScreen, Regions, Shared, Status};
 use super::store::Store;
 use super::windows::{raise, Feature};
 use super::{kit, layer, theme};
@@ -148,6 +148,7 @@ impl Panel {
             intel,
             logins: Logins::new(cx),
             pilots: cx.new(|_| Known::default()),
+            regions: cx.new(|_| Regions::new(&store)),
         };
         let screens = screens::all(&shared, cx);
         let features = screens::windows(&shared, cx);
