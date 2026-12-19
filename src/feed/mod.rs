@@ -293,6 +293,12 @@ impl History {
         })
     }
 
+    /// Dopamisk has something to say of itself.
+    pub fn say(&mut self, time: i64, title: String, text: String) {
+        self.begin(None, time, What::Dopamisk { title, text }, true);
+        self.tidy();
+    }
+
     /// Somebody was seen in my own client, in `system` if it's known.
     #[allow(dead_code)]
     pub fn threat(&mut self, time: i64, system: Option<usize>, threat: entry::Threat) {
