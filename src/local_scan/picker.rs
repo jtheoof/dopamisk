@@ -127,6 +127,17 @@ impl Rect {
         px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h
     }
 
+    /// The smallest one around both.
+    fn around(&self, o: &Rect) -> Rect {
+        let (x, y) = (self.x.min(o.x), self.y.min(o.y));
+        Rect {
+            x,
+            y,
+            w: (self.x + self.w).max(o.x + o.w) - x,
+            h: (self.y + self.h).max(o.y + o.h) - y,
+        }
+    }
+
     fn intersect(&self, o: &Rect) -> Option<Rect> {
         let x0 = self.x.max(o.x);
         let y0 = self.y.max(o.y);
@@ -322,12 +333,15 @@ enum Hit {
     },
 }
 
-/// The title strip and its two buttons, for a box.
-fn strip_layout(b: &Rect) -> (Rect, Rect, Rect) {
+/// The title strip and its two buttons, for a box on the monitor `m`: over
+/// the box from its left edge, and moved as far as it takes to be whole on
+/// the monitor, for the buttons to be in reach.
+fn strip_layout(b: &Rect, m: &Rect) -> (Rect, Rect, Rect) {
+    let w = b.w.max(STRIP_MIN_W).min(m.w);
     let strip = Rect {
-        x: b.x,
-        y: b.y - STRIP_H,
-        w: b.w.max(STRIP_MIN_W),
+        x: b.x.min(m.x + m.w - w).max(m.x),
+        y: (b.y - STRIP_H).min(m.y + m.h - STRIP_H).max(m.y),
+        w,
         h: STRIP_H,
     };
     let cancel = Rect {
@@ -343,8 +357,8 @@ fn strip_layout(b: &Rect) -> (Rect, Rect, Rect) {
     (strip, apply, cancel)
 }
 
-fn hit(b: &Rect, px: i32, py: i32) -> Hit {
-    let (strip, apply, cancel) = strip_layout(b);
+fn hit(b: &Rect, m: &Rect, px: i32, py: i32) -> Hit {
+    let (strip, apply, cancel) = strip_layout(b, m);
     if apply.contains(px, py) {
         return Hit::Apply;
     }
@@ -760,11 +774,15 @@ impl Picker {
 
     fn draw(&mut self) {
         let status = self.status_text();
+        let (strip, apply, cancel) = strip_layout(&self.rect, &self.monitor.rect);
+        // What's drawn, and where the box is in it.
+        let all = strip.around(&self.rect);
+        let (bx, by) = (self.rect.x - all.x, self.rect.y - all.y);
         let flags: Vec<[f32; 4]> = match (region_for(&self.rect, &self.win.rect), self.marks()) {
             (Some(region), Some(marks)) => {
-                // Region origin in box coordinates (below the strip).
-                let ox = (self.win.rect.x + region.x as i32 - self.rect.x) as f32;
-                let oy = (self.win.rect.y + region.y as i32 - self.rect.y + STRIP_H) as f32;
+                // The region's origin in what's drawn.
+                let ox = (self.win.rect.x + region.x as i32 - all.x) as f32;
+                let oy = (self.win.rect.y + region.y as i32 - all.y) as f32;
                 marks
                     .iter()
                     .map(|f| [ox + f[0], oy + f[1], f[2], f[3]])
@@ -775,7 +793,7 @@ impl Picker {
         let Some(surfaces) = &self.surfaces else {
             return;
         };
-        let (w, h) = (self.rect.w.max(STRIP_MIN_W), self.rect.h + STRIP_H);
+        let (w, h) = (all.w, all.h);
         let stride = w * 4;
         let Ok((buffer, canvas)) = self
             .pool
@@ -796,9 +814,32 @@ impl Picker {
             }
         };
 
-        // The strip, with the status and the buttons.
-        let (strip, apply, cancel) = strip_layout(&self.rect);
-        let local = |r: &Rect| (r.x - strip.x, r.y - strip.y, r.w, r.h);
+        // The box: a faint tint inside a 2 px border.
+        let bw = self.rect.w;
+        let bh = self.rect.h;
+        fill(canvas, (bx, by, bw, bh), [0x14, 0x14, 0x14, 0x14]);
+        let border = opaque(BORDER);
+        fill(canvas, (bx, by, bw, 2), border);
+        fill(canvas, (bx, by + bh - 2, bw, 2), border);
+        fill(canvas, (bx, by, 2, bh), border);
+        fill(canvas, (bx + bw - 2, by, 2, bh), border);
+
+        // What the scanner found, outlined.
+        let flag = opaque(FLAG);
+        for f in &flags {
+            let x0 = f[0].floor() as i32 - 1;
+            let y0 = f[1].floor() as i32 - 1;
+            let x1 = (f[0] + f[2]).ceil() as i32;
+            let y1 = (f[1] + f[3]).ceil() as i32;
+            fill(canvas, (x0, y0, x1 - x0 + 1, 1), flag);
+            fill(canvas, (x0, y1, x1 - x0 + 1, 1), flag);
+            fill(canvas, (x0, y0, 1, y1 - y0 + 1), flag);
+            fill(canvas, (x1, y0, 1, y1 - y0 + 1), flag);
+        }
+
+        // The strip, with the status and the buttons: over the box, where
+        // there's no room above it.
+        let local = |r: &Rect| (r.x - all.x, r.y - all.y, r.w, r.h);
         fill(canvas, local(&strip), opaque(STRIP_BG));
         fill(canvas, local(&apply), opaque(APPLY_BG));
         fill(canvas, local(&cancel), opaque(CANCEL_BG));
@@ -816,7 +857,9 @@ impl Picker {
                 TEXT,
             );
         };
-        text(canvas, &self.font, &status, 8, 2, apply.x - strip.x - 12);
+        let (sx, sy, _, _) = local(&strip);
+        let room = apply.x - strip.x - 12;
+        text(canvas, &self.font, &status, sx + 8, sy + 2, room);
         let (ax, ay, _, _) = local(&apply);
         text(
             canvas,
@@ -836,33 +879,8 @@ impl Picker {
             BUTTON_W - BUTTON_PAD,
         );
 
-        // The box: a faint tint inside a 2 px border.
-        let bw = self.rect.w;
-        let bh = self.rect.h;
-        fill(canvas, (0, STRIP_H, bw, bh), [0x14, 0x14, 0x14, 0x14]);
-        let border = opaque(BORDER);
-        fill(canvas, (0, STRIP_H, bw, 2), border);
-        fill(canvas, (0, STRIP_H + bh - 2, bw, 2), border);
-        fill(canvas, (0, STRIP_H, 2, bh), border);
-        fill(canvas, (bw - 2, STRIP_H, 2, bh), border);
-
-        // What the scanner found, outlined.
-        let flag = opaque(FLAG);
-        for f in &flags {
-            let x0 = f[0].floor() as i32 - 1;
-            let y0 = f[1].floor() as i32 - 1;
-            let x1 = (f[0] + f[2]).ceil() as i32;
-            let y1 = (f[1] + f[3]).ceil() as i32;
-            fill(canvas, (x0, y0, x1 - x0 + 1, 1), flag);
-            fill(canvas, (x0, y1, x1 - x0 + 1, 1), flag);
-            fill(canvas, (x0, y0, 1, y1 - y0 + 1), flag);
-            fill(canvas, (x1, y0, 1, y1 - y0 + 1), flag);
-        }
-
         let m = self.monitor.rect;
-        surfaces
-            .subsurface
-            .set_position(strip.x - m.x, strip.y - m.y);
+        surfaces.subsurface.set_position(all.x - m.x, all.y - m.y);
         if buffer.attach_to(&surfaces.sub_surface).is_err() {
             return;
         }
@@ -911,11 +929,11 @@ impl Picker {
                         self.dirty = true;
                     }
                 } else {
-                    self.set_cursor(cursor_for(hit(&self.rect, px, py)));
+                    self.set_cursor(cursor_for(hit(&self.rect, &m, px, py)));
                 }
             }
             PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
-                match hit(&self.rect, px, py) {
+                match hit(&self.rect, &m, px, py) {
                     Hit::Apply => self.finish(PickerCommand::Apply),
                     Hit::Cancel => self.finish(PickerCommand::Cancel),
                     Hit::Nothing => {}
@@ -998,6 +1016,8 @@ impl LayerShellHandler for Picker {
     ) {
         let (w, h) = configure.new_size;
         let (w, h) = if w > 0 && h > 0 {
+            // hyprctl has a turned monitor's sides the wrong way round.
+            (self.monitor.rect.w, self.monitor.rect.h) = (w as i32, h as i32);
             (w as i32, h as i32)
         } else {
             (self.monitor.rect.w, self.monitor.rect.h)
@@ -1179,14 +1199,20 @@ mod tests {
             w: 40,
             h: 200,
         };
-        let (strip, apply, cancel) = strip_layout(&b);
+        let m = Rect {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        };
+        let (strip, apply, cancel) = strip_layout(&b, &m);
         assert_eq!(strip.w, STRIP_MIN_W);
-        assert_eq!(hit(&b, apply.x + 1, apply.y + 1), Hit::Apply);
-        assert_eq!(hit(&b, cancel.x + 1, cancel.y + 1), Hit::Cancel);
-        assert_eq!(hit(&b, strip.x + 1, strip.y + 1), Hit::Move);
-        assert_eq!(hit(&b, 120, 200), Hit::Move);
+        assert_eq!(hit(&b, &m, apply.x + 1, apply.y + 1), Hit::Apply);
+        assert_eq!(hit(&b, &m, cancel.x + 1, cancel.y + 1), Hit::Cancel);
+        assert_eq!(hit(&b, &m, strip.x + 1, strip.y + 1), Hit::Move);
+        assert_eq!(hit(&b, &m, 120, 200), Hit::Move);
         assert_eq!(
-            hit(&b, 98, 200),
+            hit(&b, &m, 98, 200),
             Hit::Resize {
                 left: true,
                 right: false,
@@ -1195,7 +1221,7 @@ mod tests {
             }
         );
         assert_eq!(
-            hit(&b, 141, 302),
+            hit(&b, &m, 141, 302),
             Hit::Resize {
                 left: false,
                 right: true,
@@ -1203,7 +1229,61 @@ mod tests {
                 bottom: true
             }
         );
-        assert_eq!(hit(&b, 300, 200), Hit::Nothing);
+        assert_eq!(hit(&b, &m, 300, 200), Hit::Nothing);
+    }
+
+    #[test]
+    fn the_strip_stays_on_the_monitor() {
+        // To the right of another one.
+        let m = Rect {
+            x: 2560,
+            y: 100,
+            w: 1920,
+            h: 1080,
+        };
+        let (w, h) = (110, 300);
+        let (left, right) = (m.x, m.x + m.w - w);
+        let (top, bottom) = (m.y, m.y + m.h - h);
+        let (x, y) = (m.x + 700, m.y + 400);
+        let strip_at = |x, y| {
+            let b = Rect { x, y, w, h };
+            let (strip, apply, cancel) = strip_layout(&b, &m);
+            assert_eq!(strip.intersect(&m), Some(strip), "{b:?}");
+            // Pressed where they're drawn.
+            for (button, is) in [(apply, Hit::Apply), (cancel, Hit::Cancel)] {
+                assert_eq!(button.intersect(&strip), Some(button), "{b:?}");
+                let middle = (button.x + button.w / 2, button.y + button.h / 2);
+                assert_eq!(hit(&b, &m, middle.0, middle.1), is, "{b:?}");
+            }
+            let all = strip.around(&b);
+            assert_eq!(all.intersect(&b), Some(b));
+            assert_eq!(all.intersect(&strip), Some(strip));
+            (strip.x, strip.y)
+        };
+        let above = |y| y - STRIP_H;
+        assert_eq!(strip_at(x, y), (x, above(y)));
+        assert_eq!(strip_at(left, y), (left, above(y)));
+        // Its right edge is the box's.
+        let moved = m.x + m.w - STRIP_MIN_W;
+        assert_eq!(strip_at(right, y), (moved, above(y)));
+        assert_eq!(strip_at(right - 30, y), (moved, above(y)));
+        assert_eq!(strip_at(x, bottom), (x, above(bottom)));
+        // No room above: over the box.
+        assert_eq!(strip_at(x, top), (x, top));
+        assert_eq!(strip_at(right, top), (moved, top));
+        // Of a window that's partly off the monitor.
+        assert_eq!(strip_at(right + 80, top - 50), (moved, top));
+        assert_eq!(strip_at(left - 80, bottom + 2 * h).0, left);
+
+        // A box wider than the strip has one as wide, to the edge.
+        let wide = Rect {
+            x: m.x + m.w - 800,
+            y,
+            w: 800,
+            h,
+        };
+        let strip = strip_layout(&wide, &m).0;
+        assert_eq!((strip.x, strip.w), (wide.x, wide.w));
     }
 
     #[test]
