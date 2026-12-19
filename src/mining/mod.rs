@@ -6,6 +6,8 @@
 //! - `copied`: what's on the clipboard, if it's about sites.
 //! - `listen`: where the script in the user's browser sends a page's tables;
 //!   `script` makes it.
+//! - `feed`: sites from a website that tells them as JSON; `keys` has the
+//!   keys of those.
 //! - `settings`: what the user set up.
 //! - `table`: rows and columns out of a copied text.
 //! - `columns`: which column says what, and the sites in a table.
@@ -14,6 +16,8 @@
 pub mod book;
 pub mod columns;
 pub mod copied;
+pub mod feed;
+pub mod keys;
 pub mod listen;
 pub mod script;
 pub mod settings;

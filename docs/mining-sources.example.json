@@ -1,0 +1,23 @@
+{
+  "dopamisk_mining": 1,
+  "sites": [
+    {
+      "system": "HED-GP",
+      "site": "Large Veldspar Deposit",
+      "status": "mined",
+      "back": "2026-12-19T04:21:00Z",
+      "respawn_minutes": 600,
+      "seen": "2026-12-17T18:21:00Z"
+    },
+    {
+      "system": 30001161,
+      "site": "Blue Ice Belt",
+      "status": "available"
+    },
+    {
+      "system": "J105934",
+      "site": "The Big Cloud",
+      "kind": "gas"
+    }
+  ]
+}
