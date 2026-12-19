@@ -17,6 +17,7 @@ pub mod rows;
 
 use std::collections::{HashMap, HashSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -29,6 +30,7 @@ use super::{lock, Shared, Watch};
 use crate::eve_data;
 use crate::eve_login::Logins;
 use crate::eve_settings::accounts::Accounts;
+use crate::notify::Urgency;
 use find::{Eve, Finder};
 use letters::Letters;
 use rows::Entry;
@@ -85,8 +87,16 @@ pub struct Told {
     pub seen_by: String,
     /// In Unix time.
     pub time: i64,
-    /// How many it told of: hostiles, or entries of any kind.
+    /// How many it told of: hostiles, or entries of any kind...
     pub count: u32,
+    /// ...and in words: "3 hostiles", "2 entries on Combat".
+    pub what: String,
+    /// What the player asked to be told, a sentence each.
+    pub because: Vec<String>,
+    /// The desktop was told as well.
+    pub desktop: bool,
+    /// For the desktop, if it has to be told in place of a card.
+    pub urgency: Urgency,
 }
 
 /// What alerts are told apart by: who watched, and where. Each character
@@ -105,6 +115,15 @@ impl Told {
         let found = self.known_system.then(|| universe.find(&self.place))?;
         Some(universe.systems[found?].id)
     }
+}
+
+/// What there is to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum News {
+    /// An alert went out, with the count.
+    Counted(Told),
+    /// Who it was about, as far as it's known by now.
+    Found(Report),
 }
 
 /// What's known by now of who an alert was about.
@@ -182,16 +201,36 @@ impl Troubles {
     }
 }
 
-/// Where the reports go. Nobody is asked about while nobody listens.
-static LISTENER: Mutex<Option<UnboundedSender<Report>>> = Mutex::new(None);
+/// Where the news goes. Nobody is asked about while nobody listens.
+static LISTENER: Mutex<Option<UnboundedSender<News>>> = Mutex::new(None);
+/// The listener can show cards.
+static CARDS: AtomicBool = AtomicBool::new(false);
 /// My characters, in lowercase. Nobody is asked about before they're known.
 static MINE: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
-/// Get the reports, in place of who did before.
-pub fn listen() -> UnboundedReceiver<Report> {
+/// Get the news, in place of who did before.
+pub fn listen() -> UnboundedReceiver<News> {
     let (send, receive) = unbounded();
     *lock(&LISTENER) = Some(send);
     receive
+}
+
+/// Whether cards can be shown on this desktop, as known by now.
+pub fn can_show(cards: bool) {
+    CARDS.store(cards, Ordering::Relaxed);
+}
+
+/// Whether cards are shown.
+pub fn has_cards() -> bool {
+    let listens = |l: &UnboundedSender<News>| !l.is_closed();
+    CARDS.load(Ordering::Relaxed) && lock(&LISTENER).as_ref().is_some_and(listens)
+}
+
+/// Tell the listener. It doesn't wait for it.
+pub fn tell(news: News) {
+    if let Some(listener) = &*lock(&LISTENER) {
+        let _ = listener.unbounded_send(news);
+    }
 }
 
 /// These are my characters: they're never looked up.
@@ -236,7 +275,6 @@ struct Open {
 pub struct Feed {
     looks: Option<SyncSender<Look>>,
     open: Vec<Open>,
-    alerts: u64,
 }
 
 impl Feed {
@@ -259,13 +297,11 @@ impl Feed {
     /// come from the characters `of`.
     pub fn alerted(
         &mut self,
-        mut told: Told,
+        told: Told,
         of: Vec<String>,
         seen: Option<(&RgbImage, &[Flag])>,
         clients: Vec<String>,
     ) {
-        self.alerts += 1;
-        told.alert = self.alerts;
         let told = Arc::new(told);
         self.open.retain(|o| o.told.about() != told.about());
         if let Some((picture, rows)) = seen {
@@ -420,10 +456,7 @@ fn run(looks: &Receiver<Look>, shared: &Shared) {
         let done = catch_unwind(AssertUnwindSafe(|| match &fonts {
             Some(fonts) => {
                 // Not once it was turned off.
-                let wanted = |watch| {
-                    let settings = shared.settings_of(watch);
-                    settings.enabled && settings.names
-                };
+                let wanted = |watch| shared.names(watch);
                 new.retain(|l| wanted(l.told.watch) && l.at.elapsed() < PAST);
                 finder.only(wanted);
                 match new.is_empty() {
@@ -457,11 +490,7 @@ fn work(
         *finder = Finder::default();
         return Vec::new();
     }
-    let send = |report: Report| {
-        if let Some(listener) = &*lock(&LISTENER) {
-            let _ = listener.unbounded_send(report);
-        }
-    };
+    let send = |report| tell(News::Found(report));
     if new.is_empty() {
         let now = Instant::now();
         finder.reports(Some(now)).into_iter().for_each(send);
@@ -506,6 +535,10 @@ mod tests {
             seen_by: "Mia".into(),
             time: 100,
             count: 2,
+            what: "2 hostiles".into(),
+            because: Vec::new(),
+            desktop: false,
+            urgency: Urgency::Critical,
         }
     }
 
@@ -533,7 +566,11 @@ mod tests {
         saw(&feed, "Mia", &rows);
         assert!(looks.try_recv().is_err() && !feed.is_open(Watch::Local, "Mia"));
         let (of, seen) = (vec!["Mia".to_string()], Some((&picture, &rows[..])));
-        feed.alerted(told(Watch::Local, "Jita"), of.clone(), seen, Vec::new());
+        let numbered = |alert| Told {
+            alert,
+            ..told(Watch::Local, "Jita")
+        };
+        feed.alerted(numbered(1), of.clone(), seen, Vec::new());
         assert!(feed.is_open(Watch::Local, "Mia"));
         assert!(!feed.is_open(Watch::Grid, "Mia") && !feed.is_open(Watch::Local, "Ana"));
         saw(&feed, "Ana", &rows);
@@ -546,7 +583,7 @@ mod tests {
             [1, 1]
         );
         // Another alert about the place takes over.
-        feed.alerted(told(Watch::Local, "Jita"), of, None, Vec::new());
+        feed.alerted(numbered(2), of, None, Vec::new());
         saw(&feed, "Mia", &rows);
         assert_eq!(looks.recv().unwrap().told.alert, 2);
         // The reader is gone.
@@ -588,7 +625,10 @@ mod tests {
     #[test]
     fn a_slow_answer_tells_of_an_alert_once() {
         let mut reports = listen();
-        let mut next = || reports.try_recv().ok();
+        let mut next = || match reports.try_recv().ok()? {
+            News::Found(report) => Some(report),
+            counted => panic!("{counted:?}"),
+        };
         let fonts = Fonts::of(FONT).unwrap();
         let alert = Arc::new(told(Watch::Local, "Jita"));
         let look = |name: &str| {

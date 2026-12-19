@@ -642,8 +642,10 @@ same rows, and smaller: read in a second, in a fight.
 
 About who was seen in Local or on grid, it's the same card. Where it was
 seen is in place of how far it is ("In Local", "On grid with" a
-character). It comes once a name or a ship is known, and fills in as more
-are: one card for each system's Local, and one for each character's grid,
+character). It comes at once with how many there are, or how many entries,
+in words, and fills in as names and ships are found, if they're looked
+up. It may grow then, when the pointer isn't on one: who they are is worth
+more than cards that keep still. There's one card for each system's Local, and one for each character's grid,
 which then starts its time anew. Those who weren't there before come
 first; nothing more marks them. On grid they're "pilots", as they may be
 friends.
@@ -706,6 +708,19 @@ last step, nor out of the first. One that switches EVE clients is left
 to that. What's known from where it was opened is filled in, and its
 steps are passed over. Changing the thing later is a single page with
 the same parts, under a heading that says what it is.
+A setting that isn't the thing's own but is needed for it can be in a
+step, where one finds out it's missing. It's kept with the thing, and
+undone by Cancel, unless it has a button of its own that says it's
+applied: that one saves at once.
+
+**A box over the game.** To show Dopamisk where something is in EVE's
+window (a region), a box opens over the client, with its own buttons.
+The window says meanwhile what to drag it over, and has the same buttons
+where the one that opened it was: Apply Region and Close the Box, not
+"Cancel", which a form has for itself. The focus goes to the first, and back
+after. A form waits for it, and leaving the screen closes it. What's
+seen there now is shown as soon as it's set: one sees that it works
+before relying on it.
 
 **Steps.** What the user has to do elsewhere (a userscript in the browser):
 numbered lines under a group header, each with its button at its right,

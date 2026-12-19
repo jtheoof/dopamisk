@@ -25,6 +25,8 @@ const IN_DETAILS: Most = Most {
 pub struct Card {
     /// Camps, bubbles and the like: above the rows, which are few.
     pub alerts: Vec<&'static str>,
+    /// What's there in words, as long as nothing else is known.
+    pub says: Option<String>,
     pub popup: Popup,
 }
 
@@ -37,7 +39,8 @@ pub fn card<'a>(
     stats: impl Fn(u64) -> Option<&'a Stats>,
 ) -> Option<Card> {
     let drawn = !matches!(note.origin, Origin::Chat | Origin::Game);
-    if !drawn || note.system.is_none() || note.found.is_empty() {
+    let says = (note.origin == Origin::Grid && note.found.is_empty()).then(|| note.text.clone());
+    if !drawn || note.system.is_none() || (note.found.is_empty() && says.is_none()) {
         return None;
     }
     let dated = |found| Dated {
@@ -69,7 +72,11 @@ pub fn card<'a>(
     if !all {
         cut(&mut popup.rows, &note.asked, ROWS);
     }
-    Some(Card { alerts, popup })
+    Some(Card {
+        alerts,
+        says,
+        popup,
+    })
 }
 
 /// Keep to `most` rows, the last one saying what had to go: what says the

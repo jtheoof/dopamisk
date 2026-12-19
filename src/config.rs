@@ -1,4 +1,5 @@
-use crate::alerts::rules::AlertSettings;
+use crate::alerts::rules::{AlertSettings, BuiltIn, Rule, Threat, When};
+use crate::local_scan::Watch;
 use crate::mining::settings::{Filter, MiningSettings};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -624,8 +625,10 @@ impl ScanRegion {
 /// every client's window.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScanSettings {
-    #[serde(default)]
-    pub enabled: bool,
+    /// Up to 1.0.0: it's watched, and its alerts sent to the desktop. Now
+    /// an alert says so: see [`Config::migrate_watchers`].
+    #[serde(default, skip_serializing, rename = "enabled")]
+    was_on: bool,
     /// The part of every client's frame to watch: the standing flags of
     /// the Local member list, or the overview's tabs and first
     /// columns. Clients share one layout (the Sync tab).
@@ -638,10 +641,9 @@ pub struct ScanSettings {
     /// sent to EVE's public API, and to zKillboard.
     #[serde(default)]
     pub names: bool,
-    /// How urgent its alerts are (`notify-send --urgency`): critical by
-    /// default, which most notification daemons keep until dismissed.
-    #[serde(default)]
-    pub urgency: crate::notify::Urgency,
+    /// How urgent they were.
+    #[serde(default, skip_serializing, rename = "urgency")]
+    was_urgent: crate::notify::Urgency,
     /// Grid scan only: the overview's tabs, left to right, as found when
     /// the region was applied; their names and which of them alert. With
     /// none set to alert, the first (leftmost) tab does.
@@ -675,6 +677,11 @@ pub struct OverviewTab {
 }
 
 impl ScanSettings {
+    /// Whether it's known where to look, in any client.
+    pub fn has_region(&self) -> bool {
+        self.region.is_some() || !self.regions.is_empty()
+    }
+
     /// Where to look in `character`'s client.
     #[cfg_attr(not(unix), allow(dead_code))] // only the Wayland grabber crops
     pub fn region_for(&self, character: &str) -> Option<ScanRegion> {
@@ -1054,7 +1061,38 @@ impl Config {
     pub(crate) fn parse(contents: &str) -> Result<Self> {
         let mut config: Self = toml::from_str(contents).context("Failed to parse config.toml")?;
         config.migrate_modifier_key();
+        config.migrate_watchers();
         Ok(config)
+    }
+
+    /// Up to 1.0.0 each watcher had a switch of its own, and sent its
+    /// alerts to the desktop. One that was on becomes the rule that does
+    /// the same. The file needn't be written for that: until it is, the
+    /// same rule comes out of it each time, and then the switch is gone.
+    fn migrate_watchers(&mut self) {
+        let watchers = [
+            (Watch::Local, &mut self.local_scan),
+            (Watch::Grid, &mut self.grid_scan),
+        ];
+        for (watch, settings) in watchers {
+            if !std::mem::take(&mut settings.was_on) {
+                continue;
+            }
+            let when = When::Threat(Threat { of: vec![watch] });
+            let rule = Rule {
+                // Who they are only shows there.
+                popup: settings.names,
+                desktop: true,
+                urgency: settings.was_urgent,
+                sound: None,
+                ..Rule::new(when, BuiltIn::Warning)
+            };
+            let rules = &mut self.alerts.rules;
+            match rules.iter_mut().find(|r| r.same(&rule)) {
+                Some(there) => there.enabled = true,
+                None => rules.push(rule),
+            }
+        }
     }
 
     /// Move the old `modifier_key` to `backward_modifier`. It only ever
@@ -1517,18 +1555,84 @@ mod tests {
         assert_eq!(distinct.modifier_key, None);
     }
 
-    #[test]
-    fn alert_urgency_reads_and_defaults_to_critical() {
-        use crate::notify::Urgency;
-        let s: ScanSettings = toml::from_str("enabled = true").unwrap();
-        assert_eq!(s.urgency, Urgency::Critical);
-        for (text, u) in [("low", Urgency::Low), ("normal", Urgency::Normal)] {
-            let s: ScanSettings = toml::from_str(&format!("urgency = \"{text}\"")).unwrap();
-            assert_eq!(s.urgency, u);
-            assert!(toml::to_string(&s)
-                .unwrap()
-                .contains(&format!("urgency = \"{text}\"")));
+    /// The file of 1.0.0, with these lines under each watcher.
+    fn of_1_0_0(local: &str, grid: &str) -> String {
+        let mut file = Config::build_default(1920, 1080);
+        file.local_scan.region = Some(ScanRegion {
+            x: 20,
+            y: 60,
+            width: 230,
+            height: 440,
+            client: None,
+            tab_line: None,
+        });
+        let text = toml::to_string_pretty(&file).unwrap();
+        // It had no alerts.
+        let mut table: toml::Table = toml::from_str(&text).unwrap();
+        table.remove("alerts");
+        for (name, lines) in [("local_scan", local), ("grid_scan", grid)] {
+            let lines: toml::Table = toml::from_str(lines).unwrap();
+            let scan = table[name].as_table_mut().unwrap();
+            scan.remove("names");
+            scan.extend(lines);
         }
+        toml::to_string_pretty(&table).unwrap()
+    }
+
+    #[test]
+    fn a_watcher_that_was_on_becomes_an_alert() {
+        use crate::notify::Urgency;
+        let old = of_1_0_0(
+            "enabled = true\nurgency = \"critical\"",
+            "enabled = true\nurgency = \"low\"",
+        );
+        let config = Config::parse(&old).unwrap();
+        // What each did, and nothing else.
+        let does = |r: &Rule| (r.popup, r.desktop, r.sound.is_some(), r.repeat_secs);
+        let rules = &config.alerts.rules;
+        assert_eq!(rules.len(), 2);
+        assert!(rules.iter().all(|r| r.enabled));
+        assert!(rules.iter().all(|r| does(r) == (false, true, false, 0)));
+        let urgency = |watch| config.alerts.threats(watch).next().unwrap().urgency;
+        assert_eq!(urgency(Watch::Local), Urgency::Critical);
+        assert_eq!(urgency(Watch::Grid), Urgency::Low);
+        // The same each time, as long as it isn't written.
+        assert_eq!(Config::parse(&old).unwrap().alerts, config.alerts);
+        // Written, the switch is gone and the rule is there once.
+        let new = toml::to_string_pretty(&config).unwrap();
+        let table: toml::Table = toml::from_str(&new).unwrap();
+        for name in ["local_scan", "grid_scan"] {
+            let scan = table[name].as_table().unwrap();
+            assert!(!scan.contains_key("enabled") && !scan.contains_key("urgency"));
+        }
+        let mut again = Config::parse(&new).unwrap();
+        assert_eq!(again.alerts, config.alerts);
+        assert!(again.local_scan.has_region() && !again.grid_scan.has_region());
+        // Removed, it stays so.
+        again.alerts.rules.clear();
+        let without = toml::to_string_pretty(&again).unwrap();
+        assert!(Config::parse(&without).unwrap().alerts.rules.is_empty());
+        // Switched on by hand where the rule is there already.
+        let mut table = table;
+        table["alerts"]["rules"][0]["enabled"] = false.into();
+        let scan = table["local_scan"].as_table_mut().unwrap();
+        scan.insert("enabled".into(), true.into());
+        let both = Config::parse(&toml::to_string(&table).unwrap()).unwrap();
+        assert_eq!(both.alerts, config.alerts);
+    }
+
+    #[test]
+    fn a_watcher_that_was_off_is_no_alert() {
+        let config = Config::parse(&of_1_0_0("enabled = false", "urgency = \"low\"")).unwrap();
+        assert!(config.alerts.rules.is_empty());
+        // Critical unless it said otherwise, and with a region or without.
+        let config = Config::parse(&of_1_0_0("", "enabled = true")).unwrap();
+        let rules = &config.alerts.rules;
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].urgency, crate::notify::Urgency::Critical);
+        // Names were on: they only show in our notification.
+        let config = Config::parse(&of_1_0_0("enabled = true\nnames = true", "")).unwrap();
+        assert!(config.alerts.rules[0].popup && config.local_scan.names);
     }
 
     #[test]

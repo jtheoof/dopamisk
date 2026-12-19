@@ -25,6 +25,7 @@ use gpui_kit_assets::IconName;
 
 use self::draft::{Draft, Kind, Step};
 use self::popup::Popups;
+use super::threats::model;
 use super::{Screen, Shared};
 use crate::alerts::docked::docked;
 use crate::alerts::engine::{Alert, Engine};
@@ -36,12 +37,14 @@ use crate::eve_login::Logins;
 use crate::intel::positions::now;
 #[cfg(unix)]
 use crate::local_scan::who;
+use crate::local_scan::Watch;
 #[cfg(unix)]
 use crate::notifications::sighted;
 use crate::notifications::{Notification, Origin};
 use crate::notify::Urgency;
 use crate::panel::intel::{AskedFor, Intel, News, Told};
 use crate::panel::kit::icons;
+use crate::panel::layer;
 use crate::panel::theme::size;
 use crate::panel_bridge::UiRequest;
 pub use view::AlertsView;
@@ -71,6 +74,8 @@ pub struct Alerts {
     /// The sound files of the rules, and of the form, that aren't there.
     gone: HashSet<PathBuf>,
     drafts: usize,
+    /// The screen is seen.
+    visible: bool,
     /// Waits for the end of a fight.
     tick: Option<Task<()>>,
     /// Intel not looked at yet, the oldest first: EVE is asked who is docked
@@ -145,6 +150,7 @@ impl Screen for Alerts {
             trouble: None,
             gone: HashSet::new(),
             drafts: 0,
+            visible: false,
             tick: None,
             queue: VecDeque::new(),
             asking: false,
@@ -153,12 +159,21 @@ impl Screen for Alerts {
         if !shared.status.read(cx).one_window {
             alerts.watch(cx);
         }
+        cx.observe(&shared.regions, |this, regions, cx| {
+            let boxed = regions.read(cx).picking.is_some();
+            this.change(|d| d.boxed = boxed, cx);
+        })
+        .detach();
         alerts
     }
 
     fn request(&mut self, request: &UiRequest, cx: &mut Context<Self>) {
         match request {
             UiRequest::EditAlert(id) => self.edit_for(*id, cx),
+            UiRequest::NewThreatAlert(watch) => {
+                let draft = Draft::filled(0, draft::threat(*watch), Step::Details);
+                self.lead_to(draft, cx);
+            }
             UiRequest::NewAlertFor(id) => {
                 let systems = &crate::eve_data::universe().systems;
                 let Some(system) = systems.iter().find(|s| s.id == *id) else {
@@ -178,10 +193,15 @@ impl Screen for Alerts {
     }
 
     fn opens_for(request: &UiRequest) -> bool {
-        matches!(request, UiRequest::EditAlert(_) | UiRequest::NewAlertFor(_))
+        matches!(
+            request,
+            UiRequest::EditAlert(_) | UiRequest::NewAlertFor(_) | UiRequest::NewThreatAlert(_)
+        )
     }
 
     fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.visible = visible;
+        self.look(cx);
         if visible {
             self.find_gone(cx);
         }
@@ -219,14 +239,23 @@ impl Alerts {
         self.watch_sightings(cx);
     }
 
-    /// Say who those are that the threat watch alerts about, as it finds
-    /// out. The alert itself is the desktop's, and went out before.
+    /// Show what the threat watch alerts about: how many at once, then who
+    /// they are as it finds out. The rest of what an alert does is done by
+    /// then, as is all of it where no card can be shown.
     #[cfg(unix)]
     fn watch_sightings(&mut self, cx: &mut Context<Self>) {
-        let mut reports = who::listen();
+        let screens = layer::screens(cx);
+        // Without a monitor the desktop keeps them for later.
+        let can = |cx: &gpui::App| {
+            let is_one = !layer::screens(cx).read(cx).choices().is_empty();
+            who::can_show(is_one && Popups::supported(cx) == Some(true));
+        };
+        can(cx);
+        cx.observe(&screens, move |_, _, cx| can(cx)).detach();
+        let mut news = who::listen();
         cx.spawn(async move |this, cx| {
-            while let Some(report) = reports.next().await {
-                if this.update(cx, |s, cx| s.sighted(&report, cx)).is_err() {
+            while let Some(news) = news.next().await {
+                if this.update(cx, |s, cx| s.sighted(&news, cx)).is_err() {
                     break;
                 }
             }
@@ -235,28 +264,29 @@ impl Alerts {
     }
 
     #[cfg(unix)]
-    fn sighted(&mut self, report: &who::Report, cx: &mut Context<Self>) {
+    fn sighted(&mut self, news: &who::News, cx: &mut Context<Self>) {
+        let (told, note) = match news {
+            who::News::Counted(told) => (told, sighted::counted(told)),
+            who::News::Found(report) => (&report.told, sighted::note(report)),
+        };
         let alert = Alert {
-            note: sighted::note(report),
+            note,
             repeats: false,
             popup: true,
-            desktop: false,
-            urgency: Urgency::Normal,
+            desktop: told.desktop,
+            urgency: told.urgency,
             sound: None,
         };
-        if Popups::supported(cx) == Some(true) {
-            let told = &report.told;
-            self.popups
-                .update(cx, |p, cx| p.tell(&alert, told.about(), told.alert, cx));
-        } else if report.is_last {
-            // The desktop's can't be changed: once, with all there is.
-            popup::send_to_desktop(&alert);
-        }
+        self.popups
+            .update(cx, |p, cx| p.tell(&alert, told.about(), told.alert, cx));
     }
 
     fn config_changed(&mut self, cx: &mut Context<Self>) {
         let config = self.shared.config(cx);
         self.engine.set_rules(&config.alerts);
+        if let Page::Form(draft) = &mut self.page {
+            draft.names_are([config.local_scan.names, config.grid_scan.names]);
+        }
         let wanted = Wanted::by(&config.alerts, config.eve_settings_dir.clone());
         if let Ok(mut now) = self.wanted.lock() {
             if *now != wanted {
@@ -264,6 +294,11 @@ impl Alerts {
             }
         }
         self.find_mine(cx);
+        if self.visible {
+            // One for threats may be on now.
+            self.look(cx);
+            cx.notify();
+        }
     }
 
     /// Who my characters are, and who they fly for.
@@ -519,14 +554,42 @@ impl Alerts {
         self.page = page;
         self.trouble = None;
         sound::hush();
+        self.look(cx);
         self.find_gone(cx);
         cx.notify();
+    }
+
+    /// Have shown what the watchers see, where the screen shows it.
+    fn look(&self, cx: &mut Context<Self>) {
+        let threats = |r: &Rule| matches!(r.when, When::Threat(_));
+        let watches = self.watched();
+        // Whether they're paused.
+        let any =
+            matches!(self.page, Page::Rules) && self.shared.config(cx).alerts.active().any(threats);
+        let shows = self.visible && (!watches.is_empty() || any);
+        self.shared.regions.update(cx, |regions, cx| {
+            regions.shown(Self::TITLE, shows.then_some(watches), cx);
+        });
+    }
+
+    /// The watchers whose details are in sight, with what sets where they
+    /// look.
+    fn watched(&self) -> Vec<Watch> {
+        match &self.page {
+            Page::Form(d) if self.visible && (!d.is_new() || d.step() == Step::Details) => {
+                d.watches().to_vec()
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// Open the form for `draft`.
     fn open(&mut self, mut draft: Draft, cx: &mut Context<Self>) {
         self.drafts += 1;
         draft.id = self.drafts;
+        let config = self.shared.config(cx);
+        draft.start_with([config.local_scan.names, config.grid_scan.names]);
+        draft.boxed = self.shared.regions.read(cx).picking.is_some();
         self.show(Page::Form(Box::new(draft)), cx);
     }
 
@@ -576,19 +639,35 @@ impl Alerts {
         cx.notify();
     }
 
+    /// Open the form for `rule`, which does already what the new one in the
+    /// form would.
+    fn edit_instead(&mut self, rule: &Rule, cx: &mut Context<Self>) {
+        let draft = Draft::change(0, rule.clone());
+        match &self.page {
+            // What was ticked is how one got here.
+            Page::Form(open) if open.only_ticks() => self.open(draft, cx),
+            _ => self.lead_to(draft, cx),
+        }
+    }
+
     /// Change the rule in the form, or go to another of its steps.
     fn change(&mut self, change: impl FnOnce(&mut Draft), cx: &mut Context<Self>) {
         if let Page::Form(draft) = &mut self.page {
             let before = draft.clone();
             change(draft);
-            draft.suit_sound();
-            if *draft != before {
-                if draft.step() != before.step() {
-                    // It was about the step left.
-                    self.trouble = None;
-                }
-                cx.notify();
+            draft.suit();
+            if *draft == before {
+                return;
             }
+            if draft.step() != before.step() {
+                // It was about the step left.
+                self.trouble = None;
+            }
+            let shown = |d: &Draft| (d.step(), d.watches().to_vec());
+            if shown(draft) != shown(&before) {
+                self.look(cx);
+            }
+            cx.notify();
         }
     }
 
@@ -611,8 +690,13 @@ impl Alerts {
             return;
         }
         let (original, rule) = (draft.original.clone(), draft.rule());
+        let names = draft.names_picked();
         self.shared.edit(cx, move |c| {
             draft::keep(&mut c.alerts, original.as_ref(), &rule);
+            // With the alert, for Local and for the overview.
+            for &(watch, on) in &names {
+                model::settings_mut(c, watch).names = on;
+            }
         });
         self.removed = None;
         self.show(Page::Rules, cx);

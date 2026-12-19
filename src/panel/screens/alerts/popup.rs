@@ -471,6 +471,13 @@ impl Popups {
 
     /// The desktop says it instead, but for a sample: it's about ours.
     fn failed(&mut self, why: &str, cx: &mut Context<Self>) {
+        #[cfg(unix)]
+        for about in self.cards.iter().filter_map(|c| c.about.as_ref()) {
+            // What's found out later isn't for another one.
+            if let Some(said) = self.told.get_mut(about) {
+                said.dismissed = true;
+            }
+        }
         for card in self.cards.drain(..) {
             if card.sample {
                 let trouble = format!(
@@ -652,7 +659,11 @@ impl PopupView {
         cx: &mut App,
     ) -> Div {
         let shows_details = open == Some(card.id);
-        let card::Card { alerts, popup } = drawn;
+        let card::Card {
+            alerts,
+            says,
+            popup,
+        } = drawn;
         let shared = self.popups.read(cx).shared.clone();
         let (t, map) = (tokens(window, cx), &shared.config(cx).map);
         let (tags, pictures) = (map.tags, map.pictures);
@@ -691,6 +702,17 @@ impl PopupView {
                     _ => hostiles(popup.count),
                 })
             });
+            // The details say it below.
+            let says = says.clone().filter(|_| !shows_details);
+            let says = says.map(|s| Truncated::new(("says", card.id), s));
+            let says = says.map(|s| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_color(color(t.text_strong))
+                    .child(s)
+            });
+            let count = count.or(says);
             let alerts = (!alerts.is_empty()).then(|| alert(alerts, &look));
             let summary = (count.is_some() || alerts.is_some()).then(|| {
                 line()

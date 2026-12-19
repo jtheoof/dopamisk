@@ -3,21 +3,53 @@
 use super::{Notification, Origin};
 use crate::eve_data;
 use crate::intel::state::Found;
-use crate::local_scan::who::{Report, Sighting};
+use crate::local_scan::who::{Report, Sighting, Told};
 use crate::local_scan::Watch;
 
-pub fn note(report: &Report) -> Notification {
-    let Report { told, seen, .. } = report;
+/// A notification about that, with where it is.
+fn about(told: &Told) -> Notification {
     let by = &told.seen_by;
     let (origin, place) = match told.watch {
         Watch::Local => (Origin::Local, "In Local".to_string()),
         Watch::Grid => (Origin::Grid, format!("On grid with {by}")),
     };
-    let there = match (told.known_system, told.watch) {
+    Notification {
+        // The title says it where the system isn't known.
+        place: told.known_system.then_some(place),
+        system: told.system(),
+        because: told.because.clone(),
+        ..Notification::new(told.time, origin, "")
+    }
+}
+
+/// After how many, or who.
+fn there(told: &Told) -> String {
+    let by = &told.seen_by;
+    match (told.known_system, told.watch) {
         (true, _) => format!("in {}", told.place),
         (false, Watch::Local) => format!("in {by}'s Local"),
         (false, Watch::Grid) => format!("on {by}'s grid"),
+    }
+}
+
+/// How many there are, before it's known who.
+pub fn counted(told: &Told) -> Notification {
+    let mut note = Notification {
+        title: format!("{} {}", told.what, there(told)),
+        ..about(told)
     };
+    match told.watch {
+        Watch::Local => note.found = vec![Found::Others(told.count)],
+        // Ships, rats or anything: what they are is said in words.
+        Watch::Grid => note.text.clone_from(&told.what),
+    }
+    note.tidied()
+}
+
+/// Who they are, as far as it's known.
+pub fn note(report: &Report) -> Notification {
+    let Report { told, seen, .. } = report;
+    let there = there(told);
     let all = seen.len() as u32 + report.others;
     let title = match (&seen[..], all - seen.len() as u32) {
         ([one], 0) => format!("{} {there}", one.name),
@@ -60,12 +92,10 @@ pub fn note(report: &Report) -> Notification {
     let new = seen.iter().filter(|s| is_news && s.is_new);
     Notification {
         title,
-        // The title says it where the system isn't known.
-        place: told.known_system.then_some(place),
-        system: told.system(),
+        text,
         asked: new.map(pilot).collect(),
         found,
-        ..Notification::new(told.time, origin, text)
+        ..about(told)
     }
     .tidied()
 }
@@ -97,7 +127,7 @@ fn ship(id: u32) -> Option<&'static str> {
 mod tests {
     use super::*;
     use crate::eve_data::types;
-    use crate::local_scan::who::{Sure, Told};
+    use crate::local_scan::who::Sure;
     use crate::notifications::card::card;
 
     fn report(watch: Watch, seen: &[(&str, bool)], others: u32) -> Report {
@@ -118,12 +148,38 @@ mod tests {
                 seen_by: "Mia".into(),
                 time: 100,
                 count: 3,
+                what: "3 hostiles".into(),
+                because: vec!["When a hostile shows up in Local".into()],
+                desktop: false,
+                urgency: crate::notify::Urgency::Critical,
             },
             seen: seen.collect(),
             ships: Vec::new(),
             others,
             is_last: false,
         }
+    }
+
+    #[test]
+    fn how_many_there_are_at_first() {
+        let mut told = report(Watch::Local, &[], 0).told;
+        let note = counted(&told);
+        assert_eq!(note.title, "3 hostiles in Jita");
+        assert_eq!(note.because, ["When a hostile shows up in Local"]);
+        let drawn = card(&note, false, |_| None).unwrap();
+        assert_eq!((drawn.popup.count, drawn.popup.rows.len()), (3, 0));
+        (told.known_system, told.place) = (false, "Mia".into());
+        let note = counted(&told);
+        assert_eq!(note.title, "3 hostiles in Mia's Local");
+        assert!(note.place.is_none() && card(&note, false, |_| None).is_none());
+        // On the overview they may be rats.
+        let mut told = report(Watch::Grid, &[], 0).told;
+        told.what = "2 entries on Combat".into();
+        let note = counted(&told);
+        assert_eq!(note.title, "2 entries on Combat in Jita");
+        let drawn = card(&note, false, |_| None).unwrap();
+        assert_eq!(drawn.says.as_deref(), Some("2 entries on Combat"));
+        assert_eq!((drawn.popup.count, drawn.popup.rows.len()), (0, 0));
     }
 
     #[test]

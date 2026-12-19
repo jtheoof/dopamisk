@@ -2,6 +2,7 @@
 //! how it reads as a sentence.
 
 use super::installed;
+use crate::local_scan::Watch;
 use crate::notifications::reason;
 use crate::notify::Urgency;
 use serde::{Deserialize, Serialize};
@@ -186,6 +187,12 @@ impl AlertSettings {
         self.rules.iter().filter(|r| self.is_on(r))
     }
 
+    /// The rules that count for what `watch` sees.
+    pub fn threats(&self, watch: Watch) -> impl Iterator<Item = &Rule> {
+        self.active()
+            .filter(move |r| matches!(&r.when, When::Threat(t) if t.of.contains(&watch)))
+    }
+
     /// The rule that a notification says it's because of, unless it was
     /// changed or removed since.
     pub fn rule_for(&self, because: &[String]) -> Option<&Rule> {
@@ -248,16 +255,16 @@ fn a_minute() -> u32 {
 }
 
 impl Rule {
-    /// With a notification, a sound and a pause of a minute.
+    /// With a notification, a sound, and what's usual for its kind.
     pub fn new(when: When, sound: BuiltIn) -> Self {
         Rule {
             enabled: true,
             group: None,
             popup: true,
             desktop: false,
-            urgency: normal(),
+            urgency: when.usual_urgency(),
             sound: Some(Sound::BuiltIn(sound)),
-            repeat_secs: a_minute(),
+            repeat_secs: when.usual_pause(),
             when,
         }
     }
@@ -281,6 +288,8 @@ pub enum When {
     Chat(Chat),
     /// Something happens to one of my characters.
     Game(Game),
+    /// Something is seen in the clients' windows.
+    Threat(Threat),
 }
 
 /// Intel: any of `of`, `pilots` and `ship_classes`, near a place.
@@ -424,6 +433,14 @@ impl Default for Game {
             over_secs: 30,
         }
     }
+}
+
+/// Any of `of` sees more than before: hostiles in Local, or entries of the
+/// overview.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Threat {
+    pub of: Vec<Watch>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -585,6 +602,25 @@ pub fn duration(secs: u32) -> String {
 }
 
 impl When {
+    /// How urgent the desktop's notification is unless one is chosen: a
+    /// hostile isn't for Do Not Disturb to hold back.
+    pub fn usual_urgency(&self) -> Urgency {
+        match self {
+            When::Threat(_) => Urgency::Critical,
+            _ => normal(),
+        }
+    }
+
+    /// The pause until one is chosen, in seconds. A watcher is quiet by
+    /// itself while nothing comes, and those who come after the first are
+    /// news.
+    pub fn usual_pause(&self) -> u32 {
+        match self {
+            When::Threat(_) => 0,
+            _ => a_minute(),
+        }
+    }
+
     /// Why it can't happen as it's written, if so.
     pub fn problem(&self) -> Option<&'static str> {
         match self {
@@ -610,6 +646,8 @@ impl When {
             When::Chat(_) => None,
             When::Game(g) if g.of.is_empty() => Some("Choose what happens."),
             When::Game(_) => None,
+            When::Threat(t) if t.of.is_empty() => Some("Choose what's seen."),
+            When::Threat(_) => None,
         }
     }
 
@@ -660,6 +698,18 @@ impl When {
                     None => String::new(),
                 };
                 format!("When one of your characters {what}{with}")
+            }
+            When::Threat(t) => {
+                let seen = [
+                    (Watch::Local, "a hostile shows up in Local"),
+                    (Watch::Grid, "something new is on the overview"),
+                ];
+                let seen = seen.into_iter().filter(|(watch, _)| t.of.contains(watch));
+                let seen: Vec<String> = seen.map(|(_, says)| says.to_string()).collect();
+                match &seen[..] {
+                    [] => "When … is seen".to_string(),
+                    seen => format!("When {}", any_of(seen)),
+                }
             }
         }
     }
@@ -859,6 +909,33 @@ mod tests {
         assert_eq!(problem(intel(&[Reported::Ess], near("hed-gp"), 0, 5)), None);
         assert!(When::Chat(Chat::default()).problem().is_some());
         assert!(When::Game(Game::default()).problem().is_some());
+        assert!(When::Threat(Threat::default()).problem().is_some());
+    }
+
+    #[test]
+    fn threats() {
+        let when = |of: &[Watch]| When::Threat(Threat { of: of.to_vec() });
+        assert_eq!(
+            when(&[Watch::Local]).sentence(),
+            "When a hostile shows up in Local"
+        );
+        assert_eq!(
+            when(&[Watch::Grid, Watch::Local]).sentence(),
+            "When a hostile shows up in Local or something new is on the overview"
+        );
+        let rule = Rule::new(when(&[Watch::Grid]), BuiltIn::Warning);
+        assert_eq!((rule.urgency, rule.repeat_secs), (Urgency::Critical, 0));
+        let text = toml::to_string(&rule).unwrap();
+        assert!(text.contains("of = [\"overview\"]"), "{text}");
+        assert_eq!(toml::from_str::<Rule>(&text).unwrap(), rule);
+        let mut settings = AlertSettings {
+            rules: vec![rule],
+            ..Default::default()
+        };
+        assert_eq!(settings.threats(Watch::Grid).count(), 1);
+        assert_eq!(settings.threats(Watch::Local).count(), 0);
+        settings.rules[0].enabled = false;
+        assert_eq!(settings.threats(Watch::Grid).count(), 0);
     }
 
     #[test]

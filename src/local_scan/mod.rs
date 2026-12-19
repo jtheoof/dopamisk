@@ -21,6 +21,8 @@
 //! - `alerts` turns the threat counts into one notification per system,
 //!   and a new one when more threats show up; `grid_alerts` does the
 //!   same for each client's overview entries.
+//! - `judge` says which of the user's alerts a threat sets off, and what
+//!   they do.
 //! - `who` reads the names next to the flags, and the pilots and ships of
 //!   the overview, from the same crops.
 //! - `picker` is the box the user drags over a client's Local member
@@ -39,6 +41,7 @@ pub mod alerts;
 mod capture_wayland;
 pub mod detect;
 pub mod grid_alerts;
+mod judge;
 pub mod overview;
 #[cfg(unix)]
 pub mod picker;
@@ -54,11 +57,14 @@ use std::time::{Duration, Instant};
 
 use image::RgbImage;
 
+use crate::alerts::rules::AlertSettings;
+use crate::alerts::sound;
 use crate::clock::LocalTime;
 use crate::config::{Config, OverviewTab, ScanRegion, ScanSettings};
 use crate::eve_settings::layout::Layout;
 use crate::notify::{self, Urgency};
 use alerts::{Alerts, Client, Samples, HOLD};
+use judge::{Does, Judge};
 use systems::SystemTracker;
 
 /// How often each system's Local is captured (one of its clients at a
@@ -101,12 +107,18 @@ pub fn capture_gap() -> Duration {
 }
 
 /// One of the two watchers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Watch {
     /// The Local member list's standing flags.
     Local,
     /// The overview's entries: what is on the grid.
+    #[serde(rename = "overview")]
     Grid,
+}
+
+impl Watch {
+    pub const ALL: [Watch; 2] = [Watch::Local, Watch::Grid];
 }
 
 /// What the scanner last saw in one client's Local.
@@ -226,6 +238,10 @@ impl GridStatus {
 pub struct Shared {
     settings: Mutex<ScanSettings>,
     grid: Mutex<ScanSettings>,
+    /// The user's alerts: what's watched, and what's done about it.
+    alerts: Mutex<AlertSettings>,
+    /// What a screen shows now: it's watched as well, without alerting.
+    looking: Mutex<Vec<Watch>>,
     /// The picker's box while it is open, and for which watcher: looked at
     /// instead of that watcher's regions, and it sends no alerts.
     trial: Mutex<Option<(Watch, ScanRegion)>>,
@@ -241,6 +257,8 @@ pub struct Shared {
     snapshot: AtomicBool,
     /// The capture thread is running.
     capturing: AtomicBool,
+    /// The desktop has no way to.
+    cant_capture: AtomicBool,
     /// Both watchers are paused (the threat toggle hotkey): nothing is
     /// captured and the alerts' state is kept as it was.
     paused: AtomicBool,
@@ -346,9 +364,28 @@ impl Shared {
         lock(&self.resting).contains(character)
     }
 
-    /// Whether `watch` wants frames.
+    /// Whether an alert is on for what `watch` sees.
+    fn alerting(&self, watch: Watch) -> bool {
+        lock(&self.alerts).threats(watch).next().is_some()
+    }
+
+    /// Whether `watch` wants frames. With an alert on also without a region:
+    /// a snapshot shows where it is, for who has to write it by hand.
     fn watching(&self, watch: Watch) -> bool {
-        self.settings_of(watch).enabled || self.trial(watch).is_some()
+        let looking = || lock(&self.looking).contains(&watch);
+        let shown = || self.settings_of(watch).has_region() && looking();
+        self.trial(watch).is_some() || self.alerting(watch) || shown()
+    }
+
+    /// A screen shows what these see now.
+    pub fn look(&self, watches: Vec<Watch>) {
+        *lock(&self.looking) = watches;
+    }
+
+    /// Whether the names `watch` sees are to be looked up.
+    #[cfg(unix)]
+    fn names(&self, watch: Watch) -> bool {
+        self.settings_of(watch).names && self.alerting(watch)
     }
 
     /// Whether frames are wanted at all.
@@ -372,7 +409,7 @@ impl Shared {
         if self.trial(Watch::Grid).is_some() {
             Some(CAPTURE)
         } else {
-            self.grid_settings().enabled.then_some(GRID_CAPTURE)
+            self.watching(Watch::Grid).then_some(GRID_CAPTURE)
         }
     }
 }
@@ -410,6 +447,29 @@ pub fn shared() -> Option<Arc<Shared>> {
     SHARED.get().cloned()
 }
 
+/// Why nothing can be watched from here, if so.
+pub fn blocked() -> Option<&'static str> {
+    #[cfg(unix)]
+    {
+        use crate::window_manager::{detect_display_server, DisplayServer};
+        if detect_display_server() != DisplayServer::Wayland {
+            return Some("Threats can only be watched on Wayland for now.");
+        }
+    }
+    let cant = |s: Arc<Shared>| s.cant_capture.load(Ordering::Relaxed);
+    if shared().is_some_and(cant) {
+        return Some("This desktop doesn't let Dopamisk see the clients' windows.");
+    }
+    let elsewhere = "This window isn't the one that watches your clients. Start Dopamisk with \
+                     “dopamisk start” to set this up.";
+    shared().is_none().then_some(elsewhere)
+}
+
+/// Whether the region's box can be opened on this desktop: see `picker`.
+pub fn can_pick() -> bool {
+    std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+}
+
 /// Ask for a snapshot of every client. False when nothing is captured.
 pub fn request_snapshot() -> bool {
     match SHARED.get() {
@@ -427,11 +487,11 @@ pub fn toggle_paused() {
     let Some(shared) = SHARED.get() else {
         return;
     };
-    let (local, grid) = (shared.settings().enabled, shared.grid_settings().enabled);
+    let [local, grid] = Watch::ALL.map(|w| shared.alerting(w));
     if !shared.paused() && !local && !grid {
         notify::send(
             "No threat watch to pause",
-            "Turn on Local or the grid scan in the Threats tab first.",
+            "Make an In-Game Threat alert first.",
             Urgency::Normal,
         );
         return;
@@ -458,6 +518,14 @@ pub fn toggle_paused() {
             Urgency::Normal,
         );
     }
+}
+
+/// Whether a panel in this process shows cards.
+fn has_cards() -> bool {
+    #[cfg(unix)]
+    return who::has_cards();
+    #[cfg(not(unix))]
+    return false;
 }
 
 /// Where what the watchers saw is saved: each alert's region, and
@@ -519,6 +587,8 @@ pub fn spawn(config: &Config) {
     let shared = Arc::new(Shared {
         settings: Mutex::new(config.local_scan.clone()),
         grid: Mutex::new(config.grid_scan.clone()),
+        alerts: Mutex::new(config.alerts.clone()),
+        looking: Mutex::default(),
         trial: Mutex::new(None),
         status: Mutex::new(HashMap::new()),
         grid_status: Mutex::new(HashMap::new()),
@@ -526,6 +596,7 @@ pub fn spawn(config: &Config) {
         set_up: Mutex::new(None),
         snapshot: AtomicBool::new(false),
         capturing: AtomicBool::new(false),
+        cant_capture: AtomicBool::new(false),
         paused: AtomicBool::new(false),
         resting: Mutex::new(HashSet::new()),
         #[cfg(unix)]
@@ -538,6 +609,22 @@ pub fn spawn(config: &Config) {
         .name("local-scan".into())
         .spawn(move || Scanner::new(shared).run(eve_settings_dir))
         .expect("spawn local-scan thread");
+}
+
+/// A threat, as it's told of.
+struct Told<'a> {
+    watch: Watch,
+    /// The system, or the character who saw it if that isn't known.
+    place: &'a str,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    known_system: bool,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    count: u32,
+    /// "3 hostiles", "2 entries on Combat".
+    #[cfg_attr(not(unix), allow(dead_code))]
+    what: String,
+    /// Who sees it.
+    of: &'a [String],
 }
 
 #[derive(Default)]
@@ -586,6 +673,10 @@ struct Scanner {
     clients: HashMap<String, ClientState>,
     alerts: Alerts,
     grid_alerts: grid_alerts::Alerts,
+    judge: Judge,
+    /// How many alerts there were.
+    #[cfg(unix)]
+    told: u64,
     /// System -> rounds so far, to rotate which of its clients is captured.
     turns: HashMap<String, usize>,
     /// Reads the names, apart.
@@ -600,6 +691,9 @@ impl Scanner {
             clients: HashMap::new(),
             alerts: Alerts::default(),
             grid_alerts: grid_alerts::Alerts::default(),
+            judge: Judge::default(),
+            #[cfg(unix)]
+            told: 0,
             turns: HashMap::new(),
             #[cfg(unix)]
             who: who::Feed::default(),
@@ -635,12 +729,10 @@ impl Scanner {
                 if let Ok(config) = Config::load() {
                     *lock(&self.shared.settings) = config.local_scan;
                     *lock(&self.shared.grid) = config.grid_scan;
+                    *lock(&self.shared.alerts) = config.alerts;
                 }
                 #[cfg(unix)]
-                if [Watch::Local, Watch::Grid]
-                    .map(|w| self.names(w))
-                    .contains(&true)
-                {
+                if Watch::ALL.map(|w| self.names(w)).contains(&true) {
                     self.who.start(&self.shared);
                 }
             }
@@ -698,7 +790,10 @@ impl Scanner {
                 self.shared.capturing.store(true, Ordering::Relaxed);
                 println!("Local scan: capturing EVE clients");
             }
-            Err(e) => eprintln!("Local scan: can't capture EVE clients: {e:#}"),
+            Err(e) => {
+                self.shared.cant_capture.store(true, Ordering::Relaxed);
+                eprintln!("Local scan: can't capture EVE clients: {e:#}");
+            }
         }
     }
 
@@ -747,8 +842,7 @@ impl Scanner {
     /// Whether the names `watch` sees are to be looked up.
     #[cfg(unix)]
     fn names(&self, watch: Watch) -> bool {
-        let settings = self.shared.settings_of(watch);
-        settings.enabled && settings.names
+        self.shared.names(watch)
     }
 
     /// After an alert, have the names of the next frames read as well:
@@ -795,19 +889,49 @@ impl Scanner {
         windows.into_iter().chain(played).collect()
     }
 
-    /// Have the names read of those an alert just told of.
-    #[cfg(unix)]
-    fn name_them(
-        &mut self,
-        watch: Watch,
-        (place, known_system): (&str, bool),
-        count: u32,
-        of: &[String],
-        tracker: &SystemTracker,
-    ) {
-        if !self.names(watch) {
+    /// Do what the alerts say about a threat, at once: nothing here waits.
+    /// `title` and `body` are for the desktop.
+    fn alert(&mut self, told: &Told, title: &str, body: &str, tracker: &SystemTracker) {
+        let settings = lock(&self.shared.alerts).clone();
+        // Each character has its own grid.
+        let places = match told.watch {
+            Watch::Local => vec![told.place.to_string()],
+            Watch::Grid => told.of.to_vec(),
+        };
+        let does = (self.judge).judge(&settings, told.watch, &places, Instant::now());
+        let Some(does) = does else {
             return;
+        };
+        // Where there's no panel to show ours, the desktop's takes its place.
+        let popup = does.popup && has_cards();
+        if does.desktop || (does.popup && !popup) {
+            notify::send(title, body, does.urgency);
         }
+        if let Some(sound) = &does.sound {
+            let problem = sound::play(sound, settings.volume);
+            if !does.popup && !does.desktop {
+                // All there is: what it's about is said if it isn't heard.
+                let (title, body) = (title.to_string(), body.to_string());
+                let heard = move || {
+                    if futures::executor::block_on(problem).is_ok() {
+                        notify::send(&title, &body, does.urgency);
+                    }
+                };
+                let _ = std::thread::Builder::new().spawn(heard);
+            }
+        }
+        #[cfg(unix)]
+        if popup {
+            self.show(told, does, tracker);
+        }
+        #[cfg(not(unix))]
+        let _ = (popup, tracker);
+    }
+
+    /// Have the panel show a card, and the names read of those it's about.
+    #[cfg(unix)]
+    fn show(&mut self, told: &Told, does: Does, tracker: &SystemTracker) {
+        let watch = told.watch;
         let hit = |character: &str| {
             let client = self.clients.get(character)?;
             let hit = match watch {
@@ -822,26 +946,37 @@ impl Scanner {
             };
             Some((crop, rows))
         };
-        let hits = (of.iter()).filter_map(|c| Some((c, hit(c)?)));
-        let Some((seen_by, (crop, rows))) = hits.max_by_key(|(_, hit)| hit.1.len()) else {
+        let hits = (told.of.iter()).filter_map(|c| Some((c, hit(c)?)));
+        let best = hits.max_by_key(|(_, hit)| hit.1.len());
+        let seen_by = best.map(|(c, _)| c).or(told.of.first());
+        let Some(seen_by) = seen_by.cloned() else {
             return;
         };
-        let told = who::Told {
-            alert: 0,
+        self.told += 1;
+        let card = who::Told {
+            alert: self.told,
             watch,
-            place: place.to_string(),
-            known_system,
+            place: told.place.to_string(),
+            known_system: told.known_system,
             seen_by: seen_by.clone(),
             time: crate::intel::positions::now(),
-            count,
+            count: told.count,
+            what: told.what.clone(),
+            because: does.because,
+            desktop: does.desktop,
+            urgency: does.urgency,
+        };
+        who::tell(who::News::Counted(card.clone()));
+        let Some((_, seen)) = best.filter(|_| self.names(watch)) else {
+            return;
         };
         // All of a system see the same Local, but each its own grid.
         let of = match watch {
-            Watch::Local => of.to_vec(),
-            Watch::Grid => vec![seen_by.clone()],
+            Watch::Local => told.of.to_vec(),
+            Watch::Grid => vec![seen_by],
         };
         let clients = self.played(tracker);
-        self.who.alerted(told, of, Some((crop, rows)), clients);
+        self.who.alerted(card, of, Some(seen), clients);
     }
 
     /// Count the hostile flags in a client's Local crop; returns them.
@@ -1099,7 +1234,7 @@ impl Scanner {
             .retain(|_, c| c.last_shot.is_some_and(|t| t.elapsed() < GONE));
         lock(&self.shared.status).retain(|name, _| self.clients.contains_key(name));
         lock(&self.shared.grid_status).retain(|name, _| self.clients.contains_key(name));
-        if !self.shared.settings().enabled || self.shared.trial(Watch::Local).is_some() {
+        if !self.shared.alerting(Watch::Local) || self.shared.trial(Watch::Local).is_some() {
             return;
         }
         let mut clients: Vec<Client> = self
@@ -1128,7 +1263,15 @@ impl Scanner {
                 )
             };
             println!("Local scan: danger in local: {body}");
-            notify::send("Danger in local", &body, self.shared.settings().urgency);
+            let told = Told {
+                watch: Watch::Local,
+                place: &alert.place,
+                known_system: alert.known_system,
+                count: alert.threats,
+                what: threats_label(alert.threats),
+                of: &alert.characters,
+            };
+            self.alert(&told, "Danger in local", &body, tracker);
             let stamp = LocalTime::now().file_stamp();
             for character in &alert.characters {
                 if let Some((_, crop, flags)) = self
@@ -1140,20 +1283,11 @@ impl Scanner {
                     save_region(&name, crop, flags, true);
                 }
             }
-            // Last: the alert doesn't wait for it.
-            #[cfg(unix)]
-            self.name_them(
-                Watch::Local,
-                (&alert.place, alert.known_system),
-                alert.threats,
-                &alert.characters,
-                tracker,
-            );
         }
     }
 
     fn check_grid(&mut self, tracker: &SystemTracker) {
-        if !self.shared.grid_settings().enabled || self.shared.trial(Watch::Grid).is_some() {
+        if !self.shared.alerting(Watch::Grid) || self.shared.trial(Watch::Grid).is_some() {
             return;
         }
         let mut clients: Vec<grid_alerts::Client> = self
@@ -1187,7 +1321,15 @@ impl Scanner {
                 format!("{what}, {}'s grid", alert.place)
             };
             println!("Grid scan: new on grid: {body}");
-            notify::send("New on grid", &body, self.shared.grid_settings().urgency);
+            let told = Told {
+                watch: Watch::Grid,
+                place: &alert.place,
+                known_system: alert.known_system,
+                count: alert.entries,
+                what,
+                of: &alert.characters,
+            };
+            self.alert(&told, "New on grid", &body, tracker);
             let stamp = LocalTime::now().file_stamp();
             for character in &alert.characters {
                 if let Some((_, crop, boxes)) = self
@@ -1199,14 +1341,6 @@ impl Scanner {
                     save_region(&name, crop, boxes, true);
                 }
             }
-            #[cfg(unix)]
-            self.name_them(
-                Watch::Grid,
-                (&alert.place, alert.known_system),
-                alert.entries,
-                &alert.characters,
-                tracker,
-            );
         }
     }
 }
@@ -1332,11 +1466,11 @@ pub fn entries_label(n: u32) -> String {
     }
 }
 
-/// "1 threat", "3 threats".
+/// "1 hostile", "3 hostiles".
 pub fn threats_label(n: u32) -> String {
     match n {
-        1 => "1 threat".to_string(),
-        n => format!("{n} threats"),
+        1 => "1 hostile".to_string(),
+        n => format!("{n} hostiles"),
     }
 }
 

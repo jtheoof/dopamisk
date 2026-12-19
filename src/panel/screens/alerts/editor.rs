@@ -3,6 +3,8 @@
 //! draft in the state at once, and the sentence above the buttons says what
 //! it means: there it moves nothing when it takes another line.
 
+mod threat;
+
 use std::path::PathBuf;
 
 use gpui::{
@@ -22,6 +24,7 @@ use crate::alerts::rules::{duration, BuiltIn, Happening, Near, Reported, Sound};
 use crate::alerts::sound;
 use crate::eve_data;
 use crate::eve_login::{Known, Use};
+use crate::local_scan::{self, Watch};
 use crate::notify::Urgency;
 use crate::panel::app::show_screen;
 use crate::panel::kit::{
@@ -29,6 +32,7 @@ use crate::panel::kit::{
     Group, HelpIcon, InputEvent, InputState, Link, Note, Radios, Section, SideButtons as _, Tabs,
     TextInput, Tone, WideChoice,
 };
+use crate::panel::screens::threats::{model, Focuses};
 use crate::panel::screens::{logins::without, Shared};
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::Tokens;
@@ -98,6 +102,8 @@ pub struct Editor {
     top: FocusHandle,
     /// Where a step's rows start, past what's in its header.
     rows: FocusHandle,
+    /// What the region's box is opened and applied with.
+    focuses: Focuses,
     /// The kinds to pick from, in their order.
     kinds: [FocusHandle; Kind::ALL.len()],
     /// The step that's shown.
@@ -129,6 +135,9 @@ impl Editor {
                 this.sync(window, cx)
             }),
             cx.observe(&shared.logins, |_, _, cx| cx.notify()),
+            cx.observe_in(&shared.regions, window, |this, _, window, cx| {
+                this.regions_changed(window, cx)
+            }),
         ];
         // For who can be told to be docked.
         shared.logins.update(cx, |l, cx| l.look(cx));
@@ -179,7 +188,7 @@ impl Editor {
         let class = choices!(|d: &mut Draft, class: String| d.intel.ship_classes.push(class));
         let channel = choices!(|d: &mut Draft, channel| d.chat.channel = channel);
         let over = choices!(|d: &mut Draft, secs| d.game.over_secs = secs);
-        let pause = choices!(|d: &mut Draft, secs| d.does_mut().repeat_secs = secs);
+        let pause = choices!(|d: &mut Draft, secs| d.set_pause(secs));
         let (sound, sub) = Choices::new(window, cx, |this: &mut Self, played, _, cx| {
             let sound = match played {
                 Played::Nothing => None,
@@ -259,6 +268,7 @@ impl Editor {
             root: cx.focus_handle(),
             top: cx.focus_handle(),
             rows: cx.focus_handle(),
+            focuses: Focuses::new(shared, cx),
             kinds: Kind::ALL.map(|_| cx.focus_handle()),
             step: Step::Kind,
             scroll: ScrollHandle::new(),
@@ -508,6 +518,7 @@ impl Editor {
             Some(Kind::Intel) => self.intel(d, narrow, cx),
             Some(Kind::Game) => self.game(d, narrow),
             Some(Kind::Chat) => self.chat(d, narrow),
+            Some(Kind::Threat) => self.threat(d, cx),
             None => Vec::new(),
         }
     }
@@ -731,6 +742,27 @@ impl Editor {
         vec![section.into_any_element()]
     }
 
+    /// What an alert for threats still needs, where it isn't in sight.
+    fn cant_go_off(&self, d: &Draft, cx: &Context<Self>) -> Option<AnyElement> {
+        if !d.is_new() {
+            return None;
+        }
+        let blocked = local_scan::blocked();
+        let why = model::cant_go_off(self.shared.config(cx), d.watches(), blocked)?;
+        let can = blocked.is_none() && local_scan::can_pick();
+        let state = self.state.clone();
+        let set = Link::to("set-it", "Set It in Details", move |cx| {
+            state.update(cx, |s, cx| s.change(Draft::back, cx));
+        });
+        let says = column(size::S4)
+            .pb(size::S8)
+            .child(Note::new(why, Tone::Negative))
+            .when(can, |d| {
+                d.child(div().flex().text_size(text::BODY).child(set))
+            });
+        Some(says.into_any_element())
+    }
+
     fn does(&self, d: &Draft, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
         let gone = self.state.read(cx).gone(d.does().sound.as_ref());
         let groups = self.shared.config(cx).alerts.groups();
@@ -751,13 +783,15 @@ impl Editor {
         let (state, trying) = (self.state.clone(), d.rule());
         // Where ours can't be shown, the desktop's is sent in its place.
         let on_desktop = trying.desktop || (trying.popup && Popups::supported(cx) == Some(false));
+        let looked_up = |w: &Watch| d.names[threat::index(*w)];
+        let unnamed = !trying.popup && d.watches().iter().any(looked_up);
+        // The others are about what's said, not who is still there.
+        let silences = !d.watches().is_empty() && trying.repeat_secs > 0;
         let state_of = self.state.clone();
         let urgency = Radios::new("urgency", Urgency::ALL.map(|u| u.to_string()))
             .selected(Urgency::ALL.iter().position(|u| *u == trying.urgency))
             .on_select(move |i, _, cx| {
-                state_of.update(cx, |s, cx| {
-                    s.change(|d| d.does_mut().urgency = Urgency::ALL[i], cx)
-                })
+                state_of.update(cx, |s, cx| s.change(|d| d.set_urgency(Urgency::ALL[i]), cx))
             });
         let nothing = !(trying.popup || trying.desktop || trying.sound.is_some());
         let try_it = Button::new("try", "Try It")
@@ -765,10 +799,17 @@ impl Editor {
             .on_click(move |_, _, cx| state.update(cx, |s, cx| s.try_rule(&trying, cx)));
         Section::new("What to Do")
             .action(try_it)
+            .children(self.cant_go_off(d, cx))
             .children(self.rows_start(d))
             .child(self.flag("Show a Notification", d.does().popup, |d, on| {
                 d.does_mut().popup = on
             }))
+            .when(unnamed, |s| {
+                s.child(Note::new(
+                    "Who they are only shows in Dopamisk's notification.",
+                    Tone::Secondary,
+                ))
+            })
             .child(
                 self.flag("Send a Desktop Notification", d.does().desktop, |d, on| {
                     d.does_mut().desktop = on
@@ -776,7 +817,7 @@ impl Editor {
             )
             .when(on_desktop, |s| {
                 s.child(
-                    line("Its Urgency", narrow)
+                    line("Desktop Urgency", narrow)
                         .child(urgency)
                         .child(HelpIcon::new("urgency-help", URGENCY_HELP)),
                 )
@@ -803,6 +844,10 @@ impl Editor {
                 ))
             })
             .child(line("Don't Repeat For", narrow).child(filling(Dropdown::new(&self.pause))))
+            .when(silences, |s| {
+                let says = "Those who come meanwhile aren't told of, not even after it.";
+                s.child(Note::new(says, Tone::Secondary))
+            })
             .child(
                 line("Group", narrow)
                     .child(filling(
@@ -823,6 +868,7 @@ fn icon(kind: Kind) -> IconName {
         Kind::Intel => icons::INTEL,
         Kind::Game => icons::PILOT,
         Kind::Chat => icons::REPORTS,
+        Kind::Threat => icons::THREATS,
     }
 }
 
