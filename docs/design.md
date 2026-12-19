@@ -264,6 +264,59 @@ From Rift's `SecurityColors.kt`, which matches the client:
 |---|---|---|---|---|---|---|---|---|---|---|
 | `#2c75e1` | `#399aeb` | `#4ecef8` | `#60dba3` | `#71e754` | `#f5ff83` | `#dc6c06` | `#ce440f` | `#bb1116` | `#731f1f` | `#8d3163` |
 
+### Map colours
+
+What systems are coloured by, measured in the client's map in December
+2026. Colours of data: the same in every theme, in `src/map/colors.rs`.
+
+What's counted (jumps, ships destroyed, NPC kills) goes from yellow to
+orange, one ramp for all:
+
+| Jumps in the client | 1 | 5 | 11 | 22 | 32 | 39 | 62 | 64 |
+|---|---|---|---|---|---|---|---|---|
+| Colour | `#edbe33` | `#edbb32` | `#f1b731` | `#efab2c` | `#ec9c26` | `#e89324` | `#ef831f` | `#f1831f` |
+
+We have five steps of it, so that the legend can say what each is. The
+last is ours, for what's busier than anything in the pictures:
+
+| Step | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|
+| Colour | `#edbe31` | `#efaf2d` | `#ec9c26` | `#ef831f` | `#e8691a` |
+| Jumps | 1 | 10 | 25 | 50 | 250 |
+| Ships destroyed | 1 | 3 | 5 | 10 | 25 |
+| NPC kills | 1 | 50 | 200 | 500 | 1000 |
+
+A system without any is grey: `#8a8a87` in the client, quieter in ours.
+
+**Gates** have the colour of their systems. If those differ, they blend
+from one to the other along the gate, evenly in sRGB. A system without a
+value is grey at its end too.
+
+| Gate | Share of the colour, in the client | Ours |
+|---|---|---|
+| In a constellation (`#777776` between greys) | 86% | 86% |
+| Out of it, dashed | about 55% | 60% |
+| Out of the region, dashed | about 37% | 45% |
+
+Ours are thinner, so the dim ones are a little stronger. On New Eden,
+gates between regions are solid at 35%: they cross everything. A gate
+shorter than 20 px has the one colour halfway.
+
+**Sovereignty**: the client gives each alliance a colour. ESI doesn't
+have it, and it isn't in the logo: Solyaris Chtonium's is silver and navy,
+on a green disc. We have those we measured, by the alliance's ID
+(`MEASURED`), and for the others twelve colours of our own, leaving out
+those that could be taken for a measured one. The smallest, and the
+factions besides the four empires, share one grey, whatever the legend
+has beside it. To add one: in the client's
+map, colour the stars by sovereignty, take a picture, and pick the disc
+behind the logo, near the middle of the window, where nothing is dimmed.
+
+| Alliance | ID | Colour |
+|---|---|---|
+| Solyaris Chtonium | 1042504553 | `#6dc367` |
+| Test Alliance Please Ignore | 498125261 | `#df6d3c` |
+
 ## Typography
 
 - **Font:** EVE Sans Neue, regular, loaded from the EVE shared cache at
@@ -585,8 +638,9 @@ with where they're from (`src/pilots/tags.rs`).
 
 ## Map
 
-Black background. Systems are discs, gates are grey lines (`#767674`),
-with dashes for jumps out of the constellation or the region. System
+Black background. Systems are discs, and gates lines in the colours of
+the two systems they join: see Map colours. Gates out of the
+constellation or the region are dashed, and dimmer. System
 names are small `text`, followed by the security status in its security
 colour; a name that has no room isn't shown until there is some. Colour
 on a system means data (security, jumps, kills, our characters), never
@@ -595,7 +649,23 @@ quiet grey (`#878787`). The legend can be switched off; when the numbers
 for the colours can't be had, that's still said in its place. Our own
 choices, not taken from EVE: our characters' systems have a ring in the
 theme accent, and those with intel a glow in red, orange or brown by its
-age, green once reported clear.
+age, green once reported clear. Busy systems are yellow and orange too,
+so intel is told by its shape: the glow is in a ring, 2 px wide until
+it's five minutes old and 1 px after, with 2 px of nothing around it that
+cuts gates off. From afar, where systems touch, the rings go over all of
+them, the last reported on top, and the names of regions move off them if
+there's room near. In the legend and the details intel is such a ring, and
+what systems are coloured by a disc.
+
+**Focus Current Location** and **Fit to Window** are at the bottom right,
+as in the client: bare icons, 20 px in `text-secondary`, with `hover`
+behind them and `text-strong` when pointed at. They're ours: a dot in a
+ring with four ticks, and four corners. They stand left of the details
+and the list, and popups and names keep off them; the legend leaves them
+room. They show things in what the list, the details and the legend leave
+free. Enter and Space do the same while the map itself has the keyboard;
+a button or a checkbox that has it takes them. With nobody's location
+known, the first is disabled and its tooltip says why.
 
 The popup over a system with intel, ours as well:
 
