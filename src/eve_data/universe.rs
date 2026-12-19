@@ -88,6 +88,7 @@ struct File {
     regions: Vec<Region>,
     systems: Vec<System>,
     gates: Vec<(u32, u32)>,
+    stations: Vec<(u32, u32)>,
 }
 
 pub struct Universe {
@@ -99,6 +100,9 @@ pub struct Universe {
     /// Indices into `systems`, each pair once.
     pub gates: Vec<(usize, usize)>,
     by_name: HashMap<String, usize>,
+    by_id: HashMap<u32, usize>,
+    /// The system of each NPC station, by the station's ID.
+    stations: HashMap<u64, usize>,
     /// The first 2 to 4 letters of names like HED-GP, lowercase, to the
     /// systems that start so.
     by_start: HashMap<String, Vec<usize>>,
@@ -127,6 +131,12 @@ impl Universe {
                 (Some(&a), Some(&b)) => gates.push((a, b)),
                 _ => return Err(format!("map data has a gate to an unknown system: {a}-{b}")),
             }
+        }
+        let mut stations = HashMap::with_capacity(file.stations.len());
+        for (station, system) in file.stations {
+            let system = by_id.get(&system);
+            let system = system.ok_or(format!("station {station} is in an unknown system"))?;
+            stations.insert(u64::from(station), *system);
         }
         let by_name = file
             .systems
@@ -159,6 +169,8 @@ impl Universe {
             systems: file.systems,
             gates,
             by_name,
+            by_id,
+            stations,
             by_start,
             neighbours,
         })
@@ -167,6 +179,20 @@ impl Universe {
     /// A system by name, as the Local chat log writes it (case ignored).
     pub fn find(&self, name: &str) -> Option<usize> {
         self.by_name.get(&name.trim().to_lowercase()).copied()
+    }
+
+    /// A system by its EVE ID.
+    // Until Assets asks.
+    #[allow(dead_code)]
+    pub fn with_id(&self, id: u32) -> Option<usize> {
+        self.by_id.get(&id).copied()
+    }
+
+    /// The system an NPC station is in.
+    // Until Assets asks.
+    #[allow(dead_code)]
+    pub fn of_station(&self, id: u64) -> Option<usize> {
+        self.stations.get(&id).copied()
     }
 
     /// The system a player means: its name in any case, with 0 and O
@@ -373,9 +399,25 @@ mod tests {
     }
 
     #[test]
+    fn stations_are_in_their_systems() {
+        let data = data();
+        assert!(data.stations.len() > 5000, "{}", data.stations.len());
+        let of = |id| data.of_station(id).map(|i| data.systems[i].name.as_str());
+        // Jita IV - Moon 4 - Caldari Navy Assembly Plant.
+        assert_eq!(of(60003760), Some("Jita"));
+        assert_eq!(of(1), None);
+        assert_eq!(data.with_id(30000142), data.find("Jita"));
+    }
+
+    #[test]
     fn rejects_a_gate_to_nowhere() {
         let json = r#"{"source":{"release":"r","buildNumber":1},"scale":1,
-            "regions":[[1,"A"]],"systems":[[10,"S",1,2,0.5,[0,0],[0,0,0]]],"gates":[[10,11]]}"#;
+            "regions":[[1,"A"]],"systems":[[10,"S",1,2,0.5,[0,0],[0,0,0]]],"gates":[[10,11]],
+            "stations":[]}"#;
         assert!(Universe::parse(json).is_err());
+        let good = json.replace("[[10,11]]", "[]");
+        assert!(Universe::parse(&good).is_ok());
+        let lost = good.replace(r#""stations":[]"#, r#""stations":[[60,11]]"#);
+        assert!(Universe::parse(&lost).is_err());
     }
 }

@@ -31,6 +31,7 @@ TABLES = (
     "groups",
     "categories",
     "dungeons",
+    "npcStations",
 )
 ASSETS = Path(__file__).resolve().parent.parent / "assets" / "eve"
 OUT = ASSETS / "universe.json"
@@ -93,7 +94,6 @@ def flat(position):
     return [round(position["x"] / SCALE), round(-position["y"] / SCALE)]
 
 
-def build_types(tables, source):
 def number(n):
     """Without the .0 of a whole one."""
     return int(n) if n == int(n) else n
@@ -109,6 +109,7 @@ def size(t, is_ship):
     return [volume] if packaged == volume else [volume, packaged]
 
 
+def build_types(tables, source):
     categories = {c["categoryID"]: c["name"]["en"] for c in tables["categories"]}
     groups = {g["groupID"]: g for g in tables["groups"]}
     category = lambda t: categories[groups[t["groupID"]]["categoryID"]]
@@ -202,6 +203,8 @@ def build(tables, source):
         ),
         # [solarSystemID, solarSystemID], each pair once, smaller ID first.
         "gates": [list(g) for g in gates if g[0] in ids and g[1] in ids],
+        # [stationID, solarSystemID] of NPC stations: ESI has their names.
+        "stations": sorted([s["stationID"], s["solarSystemID"]] for s in tables["npcStations"]),
     }
 
 
@@ -247,6 +250,7 @@ def report(old, new):
             print(f"{label}: {len(items)} ({shown})")
     if old["regions"] != new["regions"]:
         print("regions changed")
+    print(f"stations: {len(old.get('stations', []))} -> {len(new['stations'])}")
 
 
 def report_types(old, new):

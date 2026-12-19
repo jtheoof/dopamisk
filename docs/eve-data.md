@@ -17,7 +17,9 @@ These tables are used, as JSON Lines:
 - `mapSolarSystems`: `solarSystemID`, `name.en`, `regionID`,
   `constellationID`, `securityStatus`, `position`, `position2D`
 - `mapStargates`: `solarSystemID`, `destination.solarSystemID`
-- `types`: `typeID`, `name.en`, `groupID`, `published`, `mass`
+- `types`: `typeID`, `name.en`, `groupID`, `published`, `volume`,
+  `packagedVolume`, `mass`
+- `npcStations`: `stationID`, `solarSystemID`
 - `groups`, `categories`: their IDs and `name.en`
 - `dungeons`: `dungeonID`, `archetypeID` and `name` in every language, of
   the archetypes to mine in (ore anomalies, hidden belts, ice belts)
@@ -45,6 +47,8 @@ with `source`: the SDE URL, `release` and `buildNumber`.
   `[x, y, z]` in light years
 - `gates`: `[solarSystemID, solarSystemID]`, each pair once, smaller ID
   first
+- `stations`: `[stationID, solarSystemID]` of the NPC stations. Their
+  names aren't in the SDE: ESI has them
 
 `types.json`, read by `src/eve_data/types.rs`:
 
