@@ -191,8 +191,8 @@ mod tests {
         let (used, tone) = says(&Login::made_up(7, "Ana Prime", &Use::ALL));
         assert_eq!(
             used,
-            "Used for alerts (whether it's docked), assets, names of structures and \
-             setting destinations."
+            "Used for alerts (whether it's docked), assets, names of structures, setting \
+             destinations and telling friends from hostiles."
         );
         assert!(tone == Tone::Secondary);
         // From before there was more to allow: it goes on working.
@@ -201,7 +201,7 @@ mod tests {
         assert_eq!(
             used,
             "Used for alerts (whether it's docked). Log in again for assets, names of \
-             structures and setting destinations."
+             structures, setting destinations and telling friends from hostiles."
         );
         assert!(tone == Tone::Normal);
         login.taken_back = true;

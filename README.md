@@ -207,13 +207,14 @@ Some things only a character can see. To use them, log in with EVE on the **Char
 
 - **Alerts** [only near undocked characters](#alerts): Dopamisk asks EVE whether a character is docked (the scope `esi-location.read_location.v1`).
 - [Assets](#assets): what the character has (`esi-assets.read_assets.v1`), the names of the structures it's in (`esi-universe.read_structures.v1`), and setting a destination there (`esi-ui.write_waypoint.v1`). The last is the only thing that Dopamisk changes in the game, and only when you click it.
+- Telling friends from hostiles: the contacts, with their standings, of the character (`esi-characters.read_contacts.v1`), its corporation (`esi-corporations.read_contacts.v1`) and its alliance (`esi-alliances.read_contacts.v1`).
 
 A login from before one of these was added goes on working for the rest: Dopamisk says where you need to log in again.
 
 What's kept, and where:
 
 - In your system's keyring (GNOME Keyring, KWallet or any other Secret Service), one entry per character: its name, what you allowed, and the refresh token that EVE gave Dopamisk (with those of your earlier logins, for **Log Out** to end them as well). They're under the service `dopamisk-eve-login`, and nowhere else: without a keyring, you can't log in.
-- In memory, while Dopamisk runs: the tokens that last 20 minutes, and EVE's last answers.
+- In memory, while Dopamisk runs: the tokens that last 20 minutes, and EVE's last answers, your contacts among them.
 - In `~/.cache/dopamisk/assets/`, which only your user can read: what your characters have, and where (see [Assets](#assets)). **Log Out** deletes it; taking the access back on EVE's site doesn't.
 
 To take it back, press **Log Out**: the entry is removed, and EVE is told that the token doesn't count any more. You can also do it on EVE's site, under [Authorized Apps](https://developers.eveonline.com/authorized-apps); Dopamisk then asks you to log in again.
