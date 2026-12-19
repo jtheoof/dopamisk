@@ -1,5 +1,5 @@
 //! The list of rules, each a sentence, in their groups; the Threats
-//! screen's watchers beside them; and what a new rule can start from.
+//! screen's watchers beside them.
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, Focusable as _, IntoElement,
@@ -7,8 +7,8 @@ use gpui::{
 };
 use gpui_component::scroll::ScrollableElement as _;
 
-use super::draft::presets;
-use super::editor::{durations, filling, line, Editor};
+use super::draft::{self, Draft, Step};
+use super::editor::{durations, filling, kinds, line, needs_channels, Editor, PICK};
 use super::{room, Alerts, Page};
 use crate::alerts::rules::{unread_because, AlertSettings, PopupSettings, Rule, Spot, When};
 use crate::panel::app::show_screen;
@@ -146,9 +146,9 @@ pub struct AlertsView {
     /// Where the page starts: Tab goes on from there once the button that
     /// changed it is gone, and not from the window's first.
     start: FocusHandle,
-    /// What's on the page, to tell when it changes: the form's ID or
-    /// whether it's the examples, and how many alerts there are.
-    page: (Option<usize>, bool, usize),
+    /// What's on the page, to tell when it changes: the form's ID, or how
+    /// many alerts there are.
+    page: (Option<usize>, usize),
     /// The form, while it's open.
     editor: Option<Entity<Editor>>,
     amounts: Vec<AmountWidgets>,
@@ -207,12 +207,11 @@ impl AlertsView {
         view
     }
 
-    fn page(state: &Entity<Alerts>, shared: &Shared, cx: &App) -> (Option<usize>, bool, usize) {
+    fn page(state: &Entity<Alerts>, shared: &Shared, cx: &App) -> (Option<usize>, usize) {
         let rules = shared.config(cx).alerts.rules.len();
         match &state.read(cx).page {
-            Page::Edit(draft) => (Some(draft.id), false, 0),
-            Page::New => (None, true, 0),
-            Page::Rules => (None, false, rules),
+            Page::Form(draft) => (Some(draft.id), 0),
+            Page::Rules => (None, rules),
         }
     }
 
@@ -222,8 +221,8 @@ impl AlertsView {
             self.start.focus(window, cx);
         }
         let draft = match &self.state.read(cx).page {
-            Page::Edit(draft) => Some(draft.id),
-            _ => None,
+            Page::Form(draft) => Some(draft.id),
+            Page::Rules => None,
         };
         let shown = self.editor.as_ref().map(|e| e.read(cx).id);
         if draft != shown {
@@ -399,7 +398,7 @@ impl AlertsView {
             .button(
                 Button::icon_only(("edit", index), icons::EDIT, format!("Edit: {sentence}"))
                     .tip("Edit")
-                    .on_click(act(|s, rule, cx| s.open(rule, false, cx))),
+                    .on_click(act(|s, rule, cx| s.open(Draft::change(0, rule), cx))),
             )
             .button(
                 Button::icon_only(
@@ -465,11 +464,8 @@ impl AlertsView {
             })
             .children(self.problem(cx));
         if alerts.rules.is_empty() {
-            page = page.child(self.start_from(
-                "Start with an Alert",
-                "Pick what should set it off. You can change everything about it.",
-                cx,
-            ));
+            let own = Section::new("Or Make Your Own").subtitle(PICK);
+            page = page.child(own.child(div().children(kinds(&self.state, None, None))));
         } else {
             page = page.child(list);
         }
@@ -534,24 +530,6 @@ impl AlertsView {
             .children(rows)
     }
 
-    /// The rules there are to start from.
-    fn start_from(
-        &self,
-        title: &'static str,
-        subtitle: &'static str,
-        _cx: &Context<Self>,
-    ) -> Section {
-        let rows = presets().into_iter().enumerate().map(|(i, (name, rule))| {
-            let state = self.state.clone();
-            Button::new(("preset", i), name).on_click(move |_, _, cx| {
-                state.update(cx, |s, cx| s.open(rule.clone(), true, cx));
-            })
-        });
-        Section::new(title)
-            .subtitle(subtitle)
-            .child(ButtonRow::new().buttons(rows))
-    }
-
     /// What keeps alerts from working.
     fn problem(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let config = self.shared.config(cx);
@@ -567,27 +545,23 @@ impl AlertsView {
             // "New Alert" is, in the toolbar, next to "Undo".
             let alone = self.state.read(cx).removed.is_none();
             let add = if alone { add.primary() } else { add };
+            let state = self.state.clone();
+            let change = Button::new("change", "Change It First").on_click(move |_, _, cx| {
+                let draft = Draft::filled(0, draft::most_useful(), Step::Details);
+                state.update(cx, |s, cx| s.open(draft, cx));
+            });
             return Some(
                 column(size::S8)
                     .items_start()
                     .child(Note::new(note, Tone::Negative))
                     .child(Note::new(offer, Tone::Normal))
-                    .child(add)
+                    .child(ButtonRow::new().button(add).button(change))
                     .into_any_element(),
             );
         }
         let intel = |r: &Rule| matches!(r.when, When::Intel(_));
-        if config.alerts.active().any(intel) && config.intel.channels.is_empty() {
-            let choose = Button::new("choose", "Choose Intel Channels")
-                .on_click(|_, _, cx| show_screen("Intel", cx));
-            let note = "Alerts about intel need the chat channels where it's reported.";
-            return Some(
-                column(size::S8)
-                    .items_start()
-                    .child(Note::new(note, Tone::Negative))
-                    .child(choose)
-                    .into_any_element(),
-            );
+        if config.alerts.active().any(intel) {
+            return needs_channels(&self.shared, cx);
         }
         None
     }
@@ -600,31 +574,18 @@ impl Render for AlertsView {
             let start = div().size_full().track_focus(&self.start);
             return start.child(editor.clone());
         }
-        let picking = self.state.read(cx).page == Page::New;
         let alerts = &self.shared.config(cx).alerts;
         let some = !alerts.rules.is_empty();
         let all_off = some && alerts.active().next().is_none();
-        let show = |page: Page| {
-            let state = self.state.clone();
-            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
-                state.update(cx, |s, cx| s.show(page.clone(), cx));
-            }
-        };
         let removed = self.state.read(cx).removed.is_some();
         let trouble = self.state.read(cx).trouble.clone();
         let toolbar = intel_rows::toolbar()
             .px(size::S24)
-            .when(picking, |d| {
-                d.child(Button::new("back", "Cancel").on_click(show(Page::Rules)))
-            })
-            .when(!picking, |d| {
-                d.child(
-                    Button::new("new", "New Alert")
-                        .primary()
-                        .on_click(show(Page::New)),
-                )
-            })
-            .when(removed && !picking, |d| {
+            .child(Button::new("new", "New Alert").primary().on_click({
+                let state = self.state.clone();
+                move |_, _, cx| state.update(cx, |s, cx| s.open(Draft::blank(0), cx))
+            }))
+            .when(removed, |d| {
                 let state = self.state.clone();
                 d.child(Note::new("Alert removed.", Tone::Secondary)).child(
                     Button::new("undo", "Undo").on_click(move |_, _, cx| {
@@ -633,32 +594,20 @@ impl Render for AlertsView {
                 )
             });
         // Here, for the checkbox just cleared to stay under the pointer.
-        let toolbar = toolbar.when(all_off && !picking, |d| {
+        let toolbar = toolbar.when(all_off, |d| {
             d.child(Note::new(
                 "No alert is on: nothing here will notify you.",
                 Tone::Negative,
             ))
         });
         let toolbar = toolbar.children(trouble.map(|t| Note::new(t, Tone::Negative)));
-        let body = if picking {
-            column(size::SECTION_GAP)
-                .px(size::S24)
-                .py(size::S16)
-                .child(self.start_from(
-                    "New Alert",
-                    "Pick what should set it off. You can change everything about it.",
-                    cx,
-                ))
-                .into_any_element()
-        } else {
-            self.rules(window, cx)
-        };
+        let body = self.rules(window, cx);
         div()
             .track_focus(&self.start)
             .flex()
             .flex_col()
             .size_full()
-            .when(some || removed || picking, |d| {
+            .when(some || removed, |d| {
                 d.child(toolbar)
                     .child(div().flex_none().h(size::LINE).bg(color(t.divider)))
             })

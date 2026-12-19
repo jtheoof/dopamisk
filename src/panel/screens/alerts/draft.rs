@@ -23,6 +23,35 @@ impl Kind {
             Kind::Chat => "Somebody Writes",
         }
     }
+
+    /// What it is, for who hasn't made one yet.
+    pub fn says(self) -> &'static str {
+        match self {
+            Kind::Intel => "Pilots, ships or a gate camp, near you or near a system.",
+            Kind::Game => "You're attacked, decloaked or invited to a conversation.",
+            Kind::Chat => "A message from somebody, or with a word you choose.",
+        }
+    }
+}
+
+/// The steps a new alert is made in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Step {
+    Kind,
+    Details,
+    Does,
+}
+
+impl Step {
+    pub const ALL: [Step; 3] = [Step::Kind, Step::Details, Step::Does];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Step::Kind => "What Sets It Off",
+            Step::Details => "Details",
+            Step::Does => "What to Do",
+        }
+    }
 }
 
 /// What's chosen for each kind is kept, to go back and forth.
@@ -32,44 +61,139 @@ pub struct Draft {
     pub id: usize,
     /// The rule it changes; none for a new one.
     pub original: Option<Rule>,
-    pub kind: Kind,
+    /// Where a new one is at. A change has it all on one page.
+    step: Step,
+    /// None until it's picked.
+    kind: Option<Kind>,
     pub intel: Intel,
     pub game: Game,
     pub chat: Chat,
     /// What it does; what sets it off is above.
     rule: Rule,
-    /// What it started as.
-    start: Rule,
+    /// The sound was picked, so it no longer follows what sets it off.
+    own_sound: bool,
+    /// What was chosen when it was opened.
+    start: Option<Chosen>,
 }
 
+type Chosen = (Intel, Game, Chat, Rule);
+
 impl Draft {
-    pub fn of(id: usize, rule: Rule, original: Option<Rule>) -> Self {
-        let mut draft = Draft {
-            id,
-            original,
-            kind: Kind::Intel,
-            intel: Intel {
-                of: vec![Reported::Pilots],
-                ..Default::default()
-            },
-            game: Game::default(),
-            chat: Chat::default(),
-            start: rule.clone(),
-            rule: rule.clone(),
-        };
-        match rule.when {
-            When::Intel(intel) => (draft.kind, draft.intel) = (Kind::Intel, intel),
-            When::Game(game) => (draft.kind, draft.game) = (Kind::Game, game),
-            When::Chat(chat) => (draft.kind, draft.chat) = (Kind::Chat, chat),
-        }
-        // As it's written when nothing is changed.
-        draft.start = draft.rule();
+    /// To change `rule`.
+    pub fn change(id: usize, rule: Rule) -> Self {
+        let mut draft = Draft::filled(id, rule.clone(), Step::Details);
+        draft.original = Some(rule);
+        draft.own_sound = true;
+        draft.start = Some(draft.chosen());
         draft
     }
 
-    /// Whether there's something to lose.
+    /// A new one, of no kind yet.
+    pub fn blank(id: usize) -> Self {
+        let mut draft = Draft::filled(id, most_useful(), Step::Kind);
+        draft.kind = None;
+        draft
+    }
+
+    /// A new one that starts as `rule`, at `step`.
+    pub fn filled(id: usize, rule: Rule, step: Step) -> Self {
+        let mut draft = Draft {
+            id,
+            original: None,
+            step,
+            kind: None,
+            intel: hostiles(Near::AnyCharacter, 5),
+            game: Game::default(),
+            chat: Chat::default(),
+            start: None,
+            own_sound: false,
+            rule: rule.clone(),
+        };
+        let kind = match rule.when {
+            When::Intel(intel) => {
+                draft.intel = intel;
+                Kind::Intel
+            }
+            When::Game(game) => {
+                draft.game = game;
+                Kind::Game
+            }
+            When::Chat(chat) => {
+                draft.chat = chat;
+                Kind::Chat
+            }
+        };
+        draft.kind = Some(kind);
+        draft.start = Some(draft.chosen());
+        draft
+    }
+
+    fn chosen(&self) -> Chosen {
+        let mut does = self.rule.clone();
+        if !self.own_sound {
+            does.sound = None;
+        }
+        (
+            self.intel.clone(),
+            self.game.clone(),
+            self.chat.clone(),
+            does,
+        )
+    }
+
+    /// Whether there's something to lose. Picking a kind is nothing yet.
     pub fn is_changed(&self) -> bool {
-        self.rule() != self.start
+        Some(self.chosen()) != self.start
+    }
+
+    pub fn is_new(&self) -> bool {
+        self.original.is_none()
+    }
+
+    pub fn kind(&self) -> Option<Kind> {
+        self.kind
+    }
+
+    /// Make it of that kind, and go on to its details.
+    pub fn pick(&mut self, kind: Kind) {
+        self.kind = Some(kind);
+        self.step = Step::Details;
+        self.suit_sound();
+    }
+
+    pub fn step(&self) -> Step {
+        self.step
+    }
+
+    /// Whether `step` can be gone to: those before it are complete.
+    pub fn reaches(&self, step: Step) -> bool {
+        let before = Step::ALL.into_iter().filter(|s| *s < step);
+        before.into_iter().all(|s| self.lacks(s).is_none())
+    }
+
+    pub fn go_to(&mut self, step: Step) {
+        if self.reaches(step) {
+            self.step = step;
+        }
+    }
+
+    pub fn back(&mut self) {
+        self.step = match self.step {
+            Step::Kind | Step::Details => Step::Kind,
+            Step::Does => Step::Details,
+        };
+    }
+
+    /// The sound that suits what sets it off, unless one was picked.
+    pub fn suit_sound(&mut self) {
+        if !self.own_sound {
+            self.rule.sound = Some(Sound::BuiltIn(suits(&self.rule().when)));
+        }
+    }
+
+    pub fn set_sound(&mut self, sound: Option<Sound>) {
+        self.own_sound = true;
+        self.rule.sound = sound;
     }
 
     /// What it does.
@@ -83,7 +207,7 @@ impl Draft {
 
     /// The rule as it's written now.
     pub fn rule(&self) -> Rule {
-        let when = match self.kind {
+        let when = match self.kind.unwrap_or(Kind::Intel) {
             Kind::Intel => {
                 let mut intel = self.intel.clone();
                 if let Near::System(name) = &mut intel.near {
@@ -113,80 +237,69 @@ impl Draft {
         }
     }
 
-    /// Why it can't be saved, if so.
+    /// What keeps it from being saved, if anything.
     pub fn problem(&self) -> Option<&'static str> {
+        Step::ALL.into_iter().find_map(|step| self.lacks(step))
+    }
+
+    /// What `step` still needs, if anything.
+    pub fn lacks(&self, step: Step) -> Option<&'static str> {
         let rule = self.rule();
-        if let Some(problem) = rule.when.problem() {
-            return Some(problem);
-        }
-        if let Some(Sound::File(path)) = &rule.sound {
-            if !path.is_absolute() {
-                return Some("Choose a sound file, or type its whole path.");
+        match step {
+            Step::Kind => self.kind.is_none().then_some("Pick what sets it off."),
+            Step::Details => rule.when.problem(),
+            Step::Does => {
+                if let Some(Sound::File(path)) = &rule.sound {
+                    if !path.is_absolute() {
+                        return Some("Choose a file or type its whole path.");
+                    }
+                }
+                let does = rule.popup || rule.desktop || rule.sound.is_some();
+                (!does).then_some("Choose a notification or a sound.")
             }
         }
-        let does = rule.popup || rule.desktop || rule.sound.is_some();
-        (!does).then_some("Choose a notification or a sound.")
     }
 }
 
-const HOSTILES: [Reported; 3] = [Reported::Pilots, Reported::Ships, Reported::GateCamp];
+/// The sound for what sets an alert off: the more it matters, the louder.
+fn suits(when: &When) -> BuiltIn {
+    match when {
+        When::Intel(intel) => match intel.near {
+            Near::AnyCharacter | Near::Character(_) => BuiltIn::Warning,
+            Near::System(_) => BuiltIn::Pulse,
+        },
+        When::Game(game) => {
+            let sounds = game.of.iter().map(|happening| match happening {
+                Happening::Attacked | Happening::Scrambled => BuiltIn::Alarm,
+                Happening::Decloaked | Happening::InCombat => BuiltIn::Warning,
+                Happening::OutOfCharges | Happening::AsteroidDepleted => BuiltIn::Bell,
+                Happening::CombatOver | Happening::Invited => BuiltIn::Chime,
+            });
+            let loudness = |s: &BuiltIn| BuiltIn::ALL.iter().position(|b| b == s);
+            sounds.max_by_key(loudness).unwrap_or(BuiltIn::Chime)
+        }
+        When::Chat(_) => BuiltIn::Ping,
+    }
+}
 
-/// What there is to start from: the name, and the rule.
-pub fn presets() -> Vec<(&'static str, Rule)> {
-    use Happening::*;
-    let intel = |of: &[Reported], near: Near, to: u32, sound| {
-        let intel = Intel {
-            of: of.to_vec(),
-            near,
-            to,
-            ..Default::default()
-        };
-        Rule::new(When::Intel(intel), sound)
-    };
-    let game = |of: &[Happening], sound| {
-        let game = Game {
-            of: of.to_vec(),
-            ..Default::default()
-        };
-        Rule::new(When::Game(game), sound)
-    };
-    let system = Near::System(String::new());
-    vec![
-        (
-            "Hostiles near You",
-            intel(&HOSTILES, Near::AnyCharacter, 5, BuiltIn::Warning),
-        ),
-        (
-            "Hostiles near a System",
-            intel(&HOSTILES, system, 3, BuiltIn::Pulse),
-        ),
-        ("Under Attack", game(&[Attacked], BuiltIn::Alarm)),
-        ("Warp Scrambled", game(&[Scrambled], BuiltIn::Alarm)),
-        ("Decloaked", game(&[Decloaked], BuiltIn::Warning)),
-        ("Combat Over", game(&[CombatOver], BuiltIn::Chime)),
-        ("Out of Charges", game(&[OutOfCharges], BuiltIn::Bell)),
-        (
-            "Asteroid Depleted",
-            game(&[AsteroidDepleted], BuiltIn::Bell),
-        ),
-        ("Conversation Invite", game(&[Invited], BuiltIn::Chime)),
-        (
-            "Chat Message",
-            Rule::new(When::Chat(Chat::default()), BuiltIn::Ping),
-        ),
-    ]
+fn hostiles(near: Near, to: u32) -> Intel {
+    Intel {
+        of: vec![Reported::Pilots, Reported::Ships, Reported::GateCamp],
+        near,
+        to,
+        ..Default::default()
+    }
+}
+
+fn suited(when: When) -> Rule {
+    let sound = suits(&when);
+    Rule::new(when, sound)
 }
 
 /// What to start from for a system on the map: hostiles reported there,
 /// and only there.
 pub fn hostiles_in(system: &str) -> Rule {
-    let intel = Intel {
-        of: HOSTILES.to_vec(),
-        near: Near::System(system.into()),
-        to: 0,
-        ..Default::default()
-    };
-    Rule::new(When::Intel(intel), BuiltIn::Pulse)
+    suited(When::Intel(hostiles(Near::System(system.into()), 0)))
 }
 
 /// Keep `rule`, in the place of `original` if it's still there.
@@ -234,7 +347,7 @@ pub fn switch_group(settings: &mut AlertSettings, group: &str, on: bool) {
 
 /// The most useful alert there is, for who has none.
 pub fn most_useful() -> Rule {
-    presets().remove(0).1
+    suited(When::Intel(hostiles(Near::AnyCharacter, 5)))
 }
 
 /// A group is there as long as a rule is in it.
@@ -268,20 +381,11 @@ mod tests {
     }
 
     #[test]
-    fn a_preset_is_a_rule_or_lacks_one_thing() {
-        for (name, rule) in presets() {
-            let draft = Draft::of(0, rule.clone(), None);
-            assert_eq!(draft.rule(), rule, "{name}");
-            let unfinished = ["Hostiles near a System", "Chat Message"].contains(&name);
-            assert_eq!(draft.problem().is_some(), unfinished, "{name}");
-        }
-    }
-
-    #[test]
     fn an_alert_for_a_system_can_be_saved_as_it_is() {
-        let mut draft = Draft::of(0, hostiles_in("HED-GP"), None);
+        let mut draft = Draft::filled(0, hostiles_in("HED-GP"), Step::Does);
         assert_eq!(draft.problem(), None);
         assert!(!draft.is_changed());
+        assert_eq!(draft.rule(), hostiles_in("HED-GP"));
         assert_eq!(
             draft.rule().when.sentence(),
             "When any pilot, any ship or a gate camp is reported in HED-GP"
@@ -291,18 +395,69 @@ mod tests {
     }
 
     #[test]
-    fn a_draft_keeps_what_each_kind_chose() {
-        let mut draft = Draft::of(0, rule(3), None);
-        draft.kind = Kind::Game;
-        assert!(draft.problem().is_some());
+    fn a_step_is_reached_once_those_before_are_complete() {
+        let reached = |d: &Draft| Step::ALL.map(|s| d.reaches(s));
+        let mut draft = Draft::blank(0);
+        assert_eq!(reached(&draft), [true, false, false]);
+        assert!(draft.problem().is_some() && !draft.is_changed());
+        draft.go_to(Step::Does);
+        assert_eq!(draft.step(), Step::Kind);
+        // Hostiles near you are complete as they are.
+        draft.pick(Kind::Intel);
+        assert_eq!(draft.step(), Step::Details);
+        assert_eq!(reached(&draft), [true; 3]);
+        assert_eq!(draft.rule(), most_useful());
+        draft.pick(Kind::Chat);
+        assert_eq!(reached(&draft), [true, true, false]);
+        assert!(!draft.is_changed(), "only a kind is picked");
+        draft.chat.sender = Some("Ana Prime".into());
+        draft.go_to(Step::Does);
+        assert_eq!((draft.step(), draft.problem()), (Step::Does, None));
+        // What the last step lacks is no matter of the one before.
+        draft.set_sound(Some(Sound::File("horn.ogg".into())));
+        assert!(draft.lacks(Step::Does).is_some());
+        draft.back();
+        assert_eq!(draft.step(), Step::Details);
+        assert_eq!(draft.lacks(Step::Details), None);
+        assert!(draft.reaches(Step::Does));
+        draft.back();
+        draft.back();
+        assert_eq!(draft.step(), Step::Kind);
+    }
+
+    #[test]
+    fn going_back_for_another_kind_loses_neither() {
+        let mut draft = Draft::blank(0);
+        draft.pick(Kind::Intel);
+        draft.intel.near = Near::System("HED-GP".into());
+        draft.intel.pilots = vec!["Ana Prime".into()];
+        let intel = draft.rule();
+        draft.back();
+        draft.pick(Kind::Game);
+        draft.game.of = vec![Happening::Decloaked];
+        draft.game.decloaked_not_by = vec!["Stargate".into()];
+        let game = draft.rule();
+        assert_ne!(intel.when, game.when);
+        draft.back();
+        assert_eq!(draft.kind(), Some(Kind::Game), "marked as picked");
+        draft.pick(Kind::Intel);
+        assert_eq!(draft.rule().when, intel.when);
+        draft.back();
+        draft.pick(Kind::Game);
+        assert_eq!(draft.rule().when, game.when);
+    }
+
+    #[test]
+    fn what_is_of_no_use_is_not_kept() {
+        let mut draft = Draft::blank(0);
+        draft.pick(Kind::Game);
         draft.game.of = vec![Happening::Decloaked];
         draft.game.name = Some("Loki".into());
         let When::Game(game) = draft.rule().when else {
             panic!();
         };
-        assert_eq!(game.name, None, "of no use here");
-        draft.kind = Kind::Intel;
-        assert_eq!(draft.rule(), rule(3));
+        assert_eq!(game.name, None);
+        draft.pick(Kind::Intel);
         draft.intel.near = Near::System(" hed-gp".into());
         let When::Intel(intel) = draft.rule().when else {
             panic!();
@@ -310,10 +465,39 @@ mod tests {
         assert_eq!(intel.near, Near::System("HED-GP".into()));
         draft.does_mut().popup = false;
         assert_eq!(draft.problem(), None);
-        draft.does_mut().sound = None;
+        draft.set_sound(None);
         assert!(draft.problem().is_some());
-        draft.does_mut().sound = Some(Sound::File("horn.ogg".into()));
-        assert!(draft.problem().is_some());
+    }
+
+    #[test]
+    fn the_sound_follows_until_one_is_picked() {
+        let built_in = |d: &Draft| match d.does().sound {
+            Some(Sound::BuiltIn(sound)) => sound,
+            _ => panic!("not one of ours"),
+        };
+        let mut draft = Draft::blank(0);
+        draft.pick(Kind::Intel);
+        assert_eq!(built_in(&draft), BuiltIn::Warning);
+        draft.intel.near = Near::System("HED-GP".into());
+        draft.suit_sound();
+        assert_eq!(built_in(&draft), BuiltIn::Pulse);
+        draft.pick(Kind::Chat);
+        assert_eq!(built_in(&draft), BuiltIn::Ping);
+        draft.pick(Kind::Game);
+        // The loudest of them.
+        draft.game.of = vec![Happening::Scrambled, Happening::Invited];
+        draft.suit_sound();
+        assert_eq!(built_in(&draft), BuiltIn::Alarm);
+        draft.set_sound(Some(Sound::BuiltIn(BuiltIn::Bell)));
+        draft.pick(Kind::Chat);
+        assert_eq!(built_in(&draft), BuiltIn::Bell);
+        // A saved one keeps its own.
+        let mut saved = most_useful();
+        saved.sound = Some(Sound::BuiltIn(BuiltIn::Ping));
+        let mut draft = Draft::change(0, saved.clone());
+        draft.suit_sound();
+        assert_eq!(draft.rule(), saved);
+        assert!(!draft.is_changed());
     }
 
     #[test]
@@ -353,6 +537,7 @@ mod tests {
             panic!("it's about intel");
         };
         assert_eq!((&intel.near, intel.to), (&Near::AnyCharacter, 5));
+        assert_eq!(Draft::filled(0, rule, Step::Details).problem(), None);
     }
 
     #[test]
