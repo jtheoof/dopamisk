@@ -194,6 +194,14 @@ impl Draft {
         self.is_new || listed.is_some_and(as_it_was)
     }
 
+    /// Its source may have been paused, or resumed, since it was left.
+    fn catch_up(&mut self, sources: &[SourceSettings]) {
+        if let Some(listed) = sources.iter().find(|s| s.id == self.source.id) {
+            self.source.paused = listed.paused;
+            self.was.paused = listed.paused;
+        }
+    }
+
     /// The key that was typed, for its field, which shows dots.
     pub fn typed_key(&self) -> &str {
         self.key.as_ref().map_or("", Token::reveal)
@@ -651,6 +659,10 @@ impl Mining {
         }
         self.set_aside();
         self.sources.draft = self.sources.forms.reopen(form);
+        let sources = self.sources.listed(cx);
+        if let Some(draft) = &mut self.sources.draft {
+            draft.catch_up(sources);
+        }
         self.sync_sources(cx);
         cx.notify();
         true
@@ -1082,7 +1094,12 @@ mod tests {
         assert!(draft.fits(&[source("old", false)]));
         assert!(!draft.fits(&[source("newer", false)]) && !draft.fits(&[]));
         // Paused in the list meanwhile: that's no change of the form's.
-        assert!(draft.fits(&[source("old", true)]));
+        let paused = [source("old", true)];
+        assert!(draft.fits(&paused));
+        draft.catch_up(&paused);
+        assert!(draft.source.paused && draft.source.script == "mine");
+        draft.source.script = "old".into();
+        assert!(!draft.is_changed());
         draft.is_new = true;
         assert!(draft.fits(&[]));
     }
