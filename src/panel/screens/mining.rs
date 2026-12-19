@@ -7,8 +7,8 @@
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, App, Context, Entity, Focusable as _, IntoElement, Render, Subscription, Task,
-    WeakEntity, Window,
+    div, prelude::*, App, Context, Entity, Focusable as _, IntoElement, Render, ScrollHandle,
+    Subscription, Task, WeakEntity, Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_kit_assets::IconName;
@@ -20,9 +20,11 @@ use crate::mining::book::{count, Back, Report, Source, State};
 use crate::mining::columns::{Picks, Reading, Role};
 use crate::mining::settings::{SourceSettings, Way};
 use crate::mining::time::span;
+use crate::panel::history::{Arrival, Form, Place};
 use crate::panel::kit::{
-    column, icons, row, set_text, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, FormRow,
-    GroupHeader, InputEvent, InputState, Link, Note, Radios, Section, Spinner, TextInput, Tone,
+    column, icons, row, set_text, unsaved_line, Button, ButtonRow, Checkbox, Choice, Choices,
+    Dropdown, FormRow, GroupHeader, InputEvent, InputState, Link, Note, Radios, Section, Spinner,
+    TextInput, Tone,
 };
 use crate::panel::mining::sources::{Draft, Found, Trouble};
 use crate::panel::mining::{in_words, Mining};
@@ -43,6 +45,23 @@ const WAYS: [(Way, &str); 2] = [(Way::Page, "Web Page"), (Way::Json, "Data Addre
 
 pub struct MiningSources {
     shared: Shared,
+    at: At,
+}
+
+/// Where one is in the screen: the list of websites, or the form for one.
+#[derive(Clone, PartialEq)]
+enum At {
+    Websites,
+    Form(Form<Draft>),
+}
+
+impl At {
+    fn now(mining: &Mining) -> Self {
+        match mining.sources.draft {
+            Some(_) => At::Form(mining.sources.forms.open().clone()),
+            None => At::Websites,
+        }
+    }
 }
 
 impl Screen for MiningSources {
@@ -51,10 +70,33 @@ impl Screen for MiningSources {
     const FILLS: bool = true;
     type View = MiningSourcesView;
 
-    fn new(shared: &Shared, _cx: &mut Context<Self>) -> Self {
+    fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
+        // It notifies for much more than that.
+        cx.observe(&shared.mining, |this, mining, cx| {
+            let at = At::now(mining.read(cx));
+            if at != this.at {
+                this.at = at;
+                cx.notify();
+            }
+        })
+        .detach();
         MiningSources {
             shared: shared.clone(),
+            at: At::Websites,
         }
+    }
+
+    fn place(&self, cx: &App) -> Place {
+        Place::new(At::now(self.shared.mining.read(cx)))
+    }
+
+    fn go(&mut self, to: &Place, cx: &mut Context<Self>) -> Arrival {
+        self.shared.mining.update(cx, |m, cx| match to.get() {
+            Some(At::Form(form)) if m.reopen(form, cx) => Arrival::There,
+            Some(At::Form(_)) => Arrival::Gone,
+            _ if m.leave_draft(cx) => Arrival::There,
+            _ => Arrival::NotNow,
+        })
     }
 
     fn view(
@@ -88,6 +130,10 @@ pub struct MiningSourcesView {
     system: Entity<InputState>,
     /// The draft the fields are filled from.
     draft: Option<String>,
+    /// The last form there was, and how far it and the list are.
+    form: Option<String>,
+    form_scroll: ScrollHandle,
+    scroll: ScrollHandle,
     _subs: Vec<Subscription>,
     _ages: Task<()>,
 }
@@ -166,6 +212,9 @@ impl MiningSourcesView {
             columns_open: None,
             system,
             draft: None,
+            form: None,
+            form_scroll: ScrollHandle::new(),
+            scroll: ScrollHandle::new(),
             _subs: subs,
             _ages: ages,
         };
@@ -177,14 +226,19 @@ impl MiningSourcesView {
         let mining = self.shared.mining.read(cx);
         let draft = mining.sources.draft.as_ref();
         let source = draft.map(|d| d.source.clone()).unwrap_or_default();
+        let key = draft.map(|d| d.typed_key().to_string());
         let reading = draft.and_then(reading).cloned();
         let id = draft.map(|d| d.source.id.clone());
         if self.draft != id {
+            if id.is_some() && self.form != id {
+                self.form.clone_from(&id);
+                self.form_scroll = ScrollHandle::new();
+                self.columns_open = None;
+            }
             self.draft = id;
-            self.columns_open = None;
             set_text(&self.name, &source.name, window, cx);
             set_text(&self.address, &source.address, window, cx);
-            set_text(&self.key, "", window, cx);
+            set_text(&self.key, &key.unwrap_or_default(), window, cx);
         }
         if let Some(reading) = &reading {
             for (role, choices) in Role::ALL.into_iter().zip(&mut self.columns) {
@@ -404,9 +458,18 @@ impl MiningSourcesView {
             .size_full()
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(div().size_full().child(form).overflow_y_scrollbar()),
+                    .child(
+                        div()
+                            .id("website")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.form_scroll)
+                            .child(form),
+                    )
+                    .vertical_scrollbar(&self.form_scroll),
             )
             .child(div().flex_none().h(size::LINE).bg(color(t.divider)))
             .child(
@@ -734,15 +797,37 @@ impl Render for MiningSourcesView {
         if let Some(draft) = &self.shared.mining.read(cx).sources.draft {
             return self.setting_up(draft, window, cx);
         }
+        let unsaved = self.shared.mining.read(cx).unsaved(cx).map(|form| {
+            let mining = self.shared.mining.clone();
+            let is_new = form.left(|d| d.is_new) == Some(true);
+            unsaved_line("a website", is_new, move |cx| {
+                mining.update(cx, |m, cx| m.reopen(&form, cx));
+            })
+        });
         let screen = column(size::SECTION_GAP)
             .px(size::S24)
             .py(size::S16)
             .children(self.asking(cx))
             .child(self.websites(window, cx))
             .child(self.copied(window, cx));
-        div()
+        let list = div()
+            .id("websites")
             .size_full()
-            .child(div().size_full().child(screen).overflow_y_scrollbar())
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(screen);
+        let list = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(list)
+            .vertical_scrollbar(&self.scroll);
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .children(unsaved)
+            .child(list)
     }
 }
 
