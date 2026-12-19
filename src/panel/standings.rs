@@ -1,0 +1,355 @@
+//! Who is with my characters, for the screens: `crate::standings`, kept on
+//! the UI thread for as long as the app runs, and asking EVE for it. The
+//! asking is done on other threads; screens observe the entity.
+//!
+//! Nothing is asked before there's somebody to tell apart: an intel channel
+//! to read, or a pilot spoken of.
+
+use std::collections::{BTreeSet, HashSet};
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{prelude::*, App, Context, Entity, Subscription};
+
+use super::intel::{Intel, News};
+use super::logins::Logins;
+use super::store::Store;
+use crate::eve_api::Api;
+use crate::eve_login::{Known, Use};
+use crate::eve_settings::accounts::Accounts;
+use crate::intel::positions::now;
+use crate::intel::read::Kind;
+use crate::standings::{self, load};
+
+/// How often it's looked whether there's something to ask. A timer that ends
+/// then would be late after the computer slept.
+const TICK: Duration = Duration::from_secs(10);
+/// After EVE didn't answer, in seconds.
+const RETRY: i64 = 60;
+const HOUR: i64 = 3600;
+/// How often contacts are asked for. ESI has new ones every 5 minutes.
+const CONTACTS: i64 = 15 * 60;
+/// How often it's asked again who the pilots spoken of fly for: all those
+/// who are due at once, not one by one.
+const AGAIN: i64 = 10 * 60;
+
+/// Something asked now and then, and at once when the question changes.
+struct Job<Q> {
+    asked: Option<Q>,
+    running: bool,
+    /// When to ask again, in Unix time.
+    next: i64,
+}
+
+impl<Q> Default for Job<Q> {
+    fn default() -> Self {
+        Job {
+            asked: None,
+            running: false,
+            next: 0,
+        }
+    }
+}
+
+impl<Q: PartialEq> Job<Q> {
+    /// Whether to ask this now.
+    fn begin(&mut self, question: &Q, now: i64) -> bool
+    where
+        Q: Clone,
+    {
+        let due = self.asked.as_ref() != Some(question) || now >= self.next;
+        if self.running || !due {
+            return false;
+        }
+        self.running = true;
+        self.asked = Some(question.clone());
+        true
+    }
+
+    fn end(&mut self, answered: bool, every: i64, now: i64) {
+        self.running = false;
+        self.next = now + if answered { every } else { RETRY };
+    }
+}
+
+/// Which characters are mine.
+#[derive(Clone, PartialEq)]
+struct Names {
+    names: BTreeSet<String>,
+    logged_in: Vec<u64>,
+    main: Option<String>,
+}
+
+/// Whose contacts there are to ask for: those logged in, and who they and
+/// the others fly for.
+type Whose = (Vec<u64>, Vec<(u64, u64, Option<u64>)>);
+
+pub struct Standings {
+    known: Rc<standings::Standings>,
+    store: Entity<Store>,
+    intel: Entity<Intel>,
+    logins: Entity<Logins>,
+    mine: Job<Names>,
+    /// The main character, as it was last found.
+    main: Option<load::Main>,
+    contacts: Job<Whose>,
+    /// Pilots being asked about.
+    asking: HashSet<u64>,
+    /// When to ask about those EVE didn't answer for, and about all.
+    retry: i64,
+    again: i64,
+    /// The keyring was looked in.
+    looked: bool,
+    _subs: Vec<Subscription>,
+}
+
+impl Standings {
+    pub fn start(
+        store: &Entity<Store>,
+        intel: &Entity<Intel>,
+        logins: &Entity<Logins>,
+        cx: &mut App,
+    ) -> Entity<Standings> {
+        cx.new(|cx| {
+            cx.spawn(async move |this, cx| loop {
+                if this.update(cx, |s: &mut Self, cx| s.tick(cx)).is_err() {
+                    break;
+                }
+                cx.background_executor().timer(TICK).await;
+            })
+            .detach();
+            Standings {
+                known: Rc::default(),
+                store: store.clone(),
+                intel: intel.clone(),
+                logins: logins.clone(),
+                mine: Job::default(),
+                main: None,
+                contacts: Job::default(),
+                asking: HashSet::new(),
+                retry: 0,
+                again: now() + AGAIN,
+                looked: false,
+                _subs: vec![
+                    cx.observe(store, |s: &mut Self, _, cx| s.ask(cx)),
+                    cx.observe(intel, |s, _, cx| s.ask(cx)),
+                    cx.observe(logins, |s, _, cx| s.logins_changed(cx)),
+                    cx.subscribe(intel, |s, _, news: &News, cx| s.came(news, cx)),
+                ],
+            }
+        })
+    }
+
+    /// What's known now.
+    #[allow(dead_code)] // Until something shows it.
+    pub fn known(&self) -> Rc<standings::Standings> {
+        self.known.clone()
+    }
+
+    /// Change what's known, with whether that's news.
+    fn change(
+        &mut self,
+        change: impl FnOnce(&mut standings::Standings) -> bool,
+        cx: &mut Context<Self>,
+    ) {
+        if change(Rc::make_mut(&mut self.known)) {
+            cx.notify();
+        }
+    }
+
+    fn came(&mut self, news: &News, cx: &mut Context<Self>) {
+        let tokens = news.heard.iter().flat_map(|h| &h.report.tokens);
+        let pilots: Vec<u64> = tokens
+            .filter_map(|t| match t.kind {
+                Some(Kind::Pilot(id)) => Some(id),
+                _ => None,
+            })
+            .collect();
+        let now = now();
+        self.change(
+            |known| {
+                known.speak_of(pilots, now);
+                let mut is_news = false;
+                // zKillboard says who they fly for.
+                for kill in &news.kills {
+                    let all = kill.attackers.iter().chain(&kill.victim);
+                    is_news |= known.learn(all.filter_map(|p| p.who()), kill.time);
+                }
+                is_news
+            },
+            cx,
+        );
+        self.ask_pilots(false, cx);
+        self.ask(cx);
+    }
+
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        let now = now();
+        if now >= self.again {
+            self.again = now + AGAIN;
+            Rc::make_mut(&mut self.known).forget_old(now);
+            self.ask_pilots(true, cx);
+        } else if now >= self.retry {
+            self.ask_pilots(false, cx);
+        }
+        self.ask(cx);
+    }
+
+    /// Ask who pilots fly for: those not known, or also those who may fly
+    /// for another by now.
+    fn ask_pilots(&mut self, also_old: bool, cx: &mut Context<Self>) {
+        let mut pilots = self.known.unknown(now(), also_old);
+        pilots.retain(|id| !self.asking.contains(id));
+        if pilots.is_empty() {
+            return;
+        }
+        self.asking.extend(&pilots);
+        let asked = cx.background_spawn(async move {
+            let who = Api::shared().affiliations(&pilots);
+            (pilots, who)
+        });
+        cx.spawn(async move |this, cx| {
+            let (pilots, who) = asked.await;
+            let _ = this.update(cx, |s, cx| {
+                let now = now();
+                for id in &pilots {
+                    s.asking.remove(id);
+                }
+                if who.len() < pilots.len() {
+                    s.retry = now + RETRY;
+                }
+                s.change(|known| known.learn(who.into_values(), now), cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Ask about my characters, and for their contacts, if it's time.
+    fn ask(&mut self, cx: &mut Context<Self>) {
+        let has_channels = !self.store.read(cx).config().intel.channels.is_empty();
+        if !has_channels && !self.known.is_used() {
+            return;
+        }
+        if !self.looked {
+            self.looked = true;
+            self.logins.update(cx, |l, cx| l.look(cx));
+        }
+        self.ask_mine(cx);
+        self.ask_contacts(cx);
+    }
+
+    /// Those logged in, and those of them who allowed their contacts. None
+    /// if the keyring doesn't say, or not yet.
+    fn logged_in(&self, cx: &App) -> Option<(Vec<u64>, Vec<u64>)> {
+        let Known::Read(logins) = &self.logins.read(cx).known else {
+            return None;
+        };
+        let able = logins.iter().filter(|l| l.allows(Use::Contacts));
+        Some((
+            logins.iter().map(|l| l.id).collect(),
+            able.map(|l| l.id).collect(),
+        ))
+    }
+
+    fn logins_changed(&mut self, cx: &mut Context<Self>) {
+        self.drop_logged_out(cx);
+        self.ask(cx);
+    }
+
+    /// The contacts of who logged out go at once.
+    fn drop_logged_out(&mut self, cx: &mut Context<Self>) {
+        let Some((_, able)) = self.logged_in(cx) else {
+            return;
+        };
+        let kept = load::keep_only(self.known.contacts(), self.known.mine(), &able);
+        if kept.len() < self.known.contacts().len() {
+            self.change(|known| known.set_contacts(kept), cx);
+        }
+    }
+
+    fn ask_mine(&mut self, cx: &mut Context<Self>) {
+        let config = self.store.read(cx).config();
+        let mut names: BTreeSet<String> = config.characters.iter().cloned().collect();
+        names.extend(config.main_character.clone());
+        let positions = &self.intel.read(cx).positions;
+        names.extend(positions.iter().map(|(name, _)| name.clone()));
+        let question = Names {
+            names,
+            logged_in: self.logged_in(cx).map(|(all, _)| all).unwrap_or_default(),
+            main: config.main_character.clone(),
+        };
+        if !self.mine.begin(&question, now()) {
+            return;
+        }
+        let accounts = self.store.read(cx).accounts_path();
+        let main = question.main.clone().unwrap_or_default();
+        let asked = cx.background_spawn(async move {
+            let mut names = question.names;
+            let accounts = Accounts::load_from(&accounts).unwrap_or_default();
+            names.extend(accounts.list.into_iter().flat_map(|a| a.characters));
+            let names: Vec<String> = names.into_iter().collect();
+            load::mine(&names, &question.logged_in, question.main.as_deref())
+        });
+        cx.spawn(async move |this, cx| {
+            let mine = asked.await;
+            let _ = this.update(cx, |s, cx| {
+                s.mine.end(mine.complete, HOUR, now());
+                let mine = mine.or_last(s.known.mine(), s.main.as_ref(), &main);
+                s.main = mine.main.map(|id| (main, id));
+                s.change(|known| known.set_mine(mine.all, mine.main), cx);
+                // It may be another question by now.
+                s.ask(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn ask_contacts(&mut self, cx: &mut Context<Self>) {
+        let Some((_, able)) = self.logged_in(cx) else {
+            return;
+        };
+        let mine = self.known.mine().to_vec();
+        if able.is_empty() || mine.is_empty() {
+            return;
+        }
+        let who = mine.iter().map(|m| (m.pilot, m.corporation, m.alliance));
+        let question = (able.clone(), who.collect());
+        if !self.contacts.begin(&question, now()) {
+            return;
+        }
+        let before = self.known.contacts().clone();
+        let asked =
+            cx.background_spawn(async move { load::contacts(&load::Esi, &mine, &able, &before) });
+        cx.spawn(async move |this, cx| {
+            let (contacts, complete) = asked.await;
+            let _ = this.update(cx, |s, cx| {
+                s.contacts.end(complete, CONTACTS, now());
+                s.change(|known| known.set_contacts(contacts), cx);
+                // Somebody may have logged out meanwhile.
+                s.drop_logged_out(cx);
+                s.ask(cx);
+            });
+        })
+        .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asks_now_and_then_and_when_the_question_changes() {
+        let mut job = Job::default();
+        assert!(job.begin(&1, 100));
+        assert!(!job.begin(&1, 100) && !job.begin(&2, 100), "one at a time");
+        job.end(true, HOUR, 101);
+        assert!(!job.begin(&1, 200));
+        assert!(job.begin(&2, 200));
+        job.end(false, HOUR, 201);
+        assert!(!job.begin(&2, 202));
+        assert!(job.begin(&2, 201 + RETRY));
+        job.end(true, HOUR, 300);
+        assert!(job.begin(&2, 300 + HOUR));
+    }
+}
