@@ -159,6 +159,8 @@ pub mod size {
     pub const MAP_COLORS: Pixels = px(230.);
     pub const MAP_SHIP: Pixels = px(250.);
     pub const MAP_NUMBER: Pixels = px(110.);
+    /// Around a system's dot that's hollow.
+    pub const MAP_RING: Pixels = px(1.5);
     /// A colour in a legend.
     pub const SWATCH: Pixels = px(10.);
     /// A ship in it, as big as on the map.

@@ -4,6 +4,7 @@
 //! - `chart`: what's shown (all of New Eden, a region, or the systems
 //!   around one), where, and the camera over it.
 //! - `colors`: what systems are coloured by, and the legends.
+//! - `mining`: the sites to mine, and the colours for them.
 //! - `status`: jumps, kills and sovereignty, from EVE's public API.
 //! - `jump_range`: where a ship with a jump drive can go.
 //! - `intel`: the intel, system by system.
@@ -17,6 +18,7 @@ pub mod colors;
 pub mod history;
 pub mod intel;
 pub mod jump_range;
+pub mod mining;
 pub mod popup;
 pub mod search;
 pub mod ships;

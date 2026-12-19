@@ -34,12 +34,14 @@ use crate::intel::positions::now;
 use crate::intel::range::{self, Range};
 use crate::intel::state::Known;
 use crate::map::chart::{Camera, Chart, Kind};
-use crate::map::colors::{Inputs, Mode, Painted};
+use crate::map::colors::{Hollow, Inputs, Mode, Painted};
 use crate::map::history::History;
 use crate::map::intel::{self, Layer, NEW};
 use crate::map::jump_range::{self, Ship};
+use crate::map::mining::Sites;
 use crate::map::popup::contains;
 use crate::map::status::{Status, Timer};
+use crate::mining::settings::Filter;
 use crate::panel::intel::{AskedFor, News, Told};
 use crate::panel::kit::icons;
 use crate::panel::motion;
@@ -124,6 +126,8 @@ pub struct Map {
     /// Kept: it takes longest to make.
     new_eden: Rc<Chart>,
     reach: Rc<Reach>,
+    /// Sites to mine.
+    sites: Rc<Sites>,
     painted: Rc<Painted>,
     known: Rc<Known>,
     intel: Rc<Layer>,
@@ -164,6 +168,13 @@ impl Screen for Map {
                 map.asked_for(asked, cx)
             }),
             cx.observe(&shared.store, |map, _, cx| map.configured(cx)),
+            cx.observe(&shared.mining, |map, mining, cx| {
+                let sites = mining.read(cx).sites.clone();
+                if !Rc::ptr_eq(&sites, &map.sites) {
+                    map.sites = sites;
+                    map.changed(cx);
+                }
+            }),
             // More about the pilots shown.
             cx.observe(&shared.pilots, |_, _, cx| cx.notify()),
         ];
@@ -184,9 +195,11 @@ impl Screen for Map {
             chart: new_eden.clone(),
             new_eden,
             reach: Rc::default(),
+            sites: shared.mining.read(cx).sites.clone(),
             painted: Rc::new(Painted {
                 systems: Vec::new(),
                 legend: Vec::new(),
+                hollow: Hollow::default(),
             }),
             known: Rc::default(),
             intel: Rc::default(),
@@ -217,16 +230,22 @@ impl Screen for Map {
 
     fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.ticking = visible.then(|| {
-            cx.spawn(async move |this, cx| loop {
-                cx.background_executor().timer(TICK).await;
-                let there = this.update(cx, |map, cx| {
-                    map.ask_status(cx);
-                    if !map.intel.is_empty() {
-                        cx.notify();
+            cx.spawn(async move |this, cx| {
+                let mut minute = 0;
+                loop {
+                    cx.background_executor().timer(TICK).await;
+                    let there = this.update(cx, |map, cx| {
+                        map.ask_status(cx);
+                        // When sites are back is said in minutes.
+                        let sites = map.mode == Mode::Mining && !map.sites.is_empty();
+                        let next = now() / 60 != std::mem::replace(&mut minute, now() / 60);
+                        if !map.intel.is_empty() || (sites && next) {
+                            cx.notify();
+                        }
+                    });
+                    if there.is_err() {
+                        break;
                     }
-                });
-                if there.is_err() {
-                    break;
                 }
             })
         });
@@ -707,6 +726,13 @@ impl Map {
         cx.notify();
     }
 
+    /// Which sites the Mining colours are about.
+    fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
+        self.settings.sites = filter;
+        self.shared.edit(cx, move |c| c.map.sites = filter);
+        self.changed(cx);
+    }
+
     fn set_intel(&mut self, which: MapIntel, cx: &mut Context<Self>) {
         self.settings.intel = which;
         self.shared.edit(cx, move |c| c.map.intel = which);
@@ -794,6 +820,8 @@ impl Map {
                 .as_ref()
                 .as_ref()
                 .map(|(from, reach)| (*from, reach)),
+            sites: &self.sites,
+            filter: self.settings.sites,
         }
     }
 

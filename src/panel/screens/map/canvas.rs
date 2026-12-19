@@ -21,7 +21,7 @@ use crate::map::chart::{Camera, Chart, Crosses, Kind, Stub};
 use crate::map::colors::{self, security_color, Painted};
 use crate::map::intel::{Age, Intel, Layer};
 pub use crate::map::popup::{Area, XY};
-use crate::panel::theme::{color, text};
+use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::{Rgb, Tokens};
 
 /// How far apart neighbours have to be, in pixels, for the names that
@@ -90,7 +90,10 @@ pub struct Scene {
     pub data: &'static Universe,
     pub chart: Rc<Chart>,
     pub painted: Rc<Painted>,
-    pub notes: Box<dyn Fn(usize) -> Option<String>>,
+    /// What's said of a system by its name, a line each.
+    pub notes: Box<dyn Fn(usize) -> Vec<String>>,
+    /// They're said from afar too, of the system pointed at.
+    pub notes_afar: bool,
     pub intel: Rc<Layer>,
     pub now: i64,
     /// The systems with a popup, which says their names, and where the
@@ -367,6 +370,24 @@ fn disc(at: XY, r: f32, ink: Hsla, window: &mut Window) {
     window.paint_quad(fill(around(at, r), ink).corner_radii(px(r)));
 }
 
+/// Like a disc, but what's behind it is all there is in it. From so far
+/// that a ring has no room it's as quiet as a system with nothing to say:
+/// a dimmer `ink` would say something else.
+fn hollow(at: XY, r: f32, ink: Hsla, quiet: Hsla, background: Hsla, window: &mut Window) {
+    if r < 2.0 {
+        disc(at, r, quiet, window);
+        return;
+    }
+    disc(at, r, background, window);
+    ring(
+        at,
+        r,
+        if r > 3.0 { size::MAP_RING.into() } else { 1.0 },
+        ink,
+        window,
+    );
+}
+
 fn ring(at: XY, r: f32, width: f32, ink: Hsla, window: &mut Window) {
     let ring = fill(around(at, r), gpui::transparent_black())
         .corner_radii(px(r))
@@ -561,8 +582,33 @@ impl Scene {
         match self.painted.systems.get(system).copied().flatten() {
             Some(c) => color(Rgb(c)),
             // Nothing to say: there, but quiet.
-            None => color(self.tokens.map_system).opacity(0.6),
+            None => self.quiet(),
         }
+    }
+
+    fn quiet(&self) -> Hsla {
+        color(self.tokens.map_system).opacity(0.6)
+    }
+
+    /// The dot of a system, `r` in radius.
+    fn dot(&self, system: usize, at: XY, r: f32, window: &mut Window) {
+        let ink = self.system_color(system);
+        if self.painted.hollow.systems.contains(&system) {
+            let background = color(self.tokens.map_background);
+            hollow(at, r, ink, self.quiet(), background, window);
+        } else if r > 2.0 {
+            disc(at, r, ink, window);
+        } else {
+            // Too small to tell a square from a disc, at a fifth of the
+            // quads.
+            window.paint_quad(fill(around(at, r), ink));
+        }
+    }
+
+    /// Whether the colour of a system must not be dimmed by a name over it:
+    /// a dimmer one says something else.
+    fn speaks(&self, system: usize) -> bool {
+        self.notes_afar && self.painted.systems[system].is_some()
     }
 
     /// The colours of a gate between two systems, `strength` of them: the
@@ -689,16 +735,10 @@ impl Scene {
                 disc(*at, glow_radius(r), ink, window);
             }
             for &n in &seen {
-                let (at, ink) = (places[n], self.system_color(chart.nodes[n].system));
-                // Too small to tell a square from a disc, at a fifth of
-                // the quads.
-                match r > 2.0 {
-                    true => disc(at, r, ink, window),
-                    false => window.paint_quad(fill(around(at, r), ink)),
-                }
+                self.dot(chart.nodes[n].system, places[n], r, window);
             }
             for &(_, end, system) in &stubs {
-                disc(end, r * 0.7, self.system_color(system), window);
+                self.dot(system, end, r * 0.7, window);
             }
             for (intel, at) in &intel {
                 let width = if intel.is_fresh(self.now) { 2.0 } else { 1.0 };
@@ -716,6 +756,12 @@ impl Scene {
                     _ => background.opacity(0.7),
                 };
                 label.paint_plate(plate, window);
+            }
+            for &n in &seen {
+                let system = chart.nodes[n].system;
+                if self.speaks(system) {
+                    self.dot(system, places[n], r, window);
+                }
             }
         });
         window.paint_layer(|window| {
@@ -866,8 +912,8 @@ impl Scene {
                     }
                 }
             }
-            if gap >= NOTES {
-                if let Some(note) = (self.notes)(system) {
+            if gap >= NOTES || (shown && self.notes_afar) {
+                for note in (self.notes)(system) {
                     say(note.into(), t.text_secondary, shaped);
                 }
             }
@@ -917,14 +963,30 @@ impl Scene {
                 .iter()
                 .for_each(|(_, end, _)| taken.add(disc(*end, r)));
         }
+        // Of these from afar too, unless names of regions need the room:
+        // those are the names there then.
+        for &n in seen.iter().filter(|_| gap < NAMES && regions.is_empty()) {
+            if self.speaks(self.chart.nodes[n].system) {
+                let (x, y) = places[n];
+                taken.add(((x - r, y - r), (x + r, y + r)));
+            }
+        }
         labels.retain_mut(|(at, label)| label.place(*at, r, &mut taken));
         let mut labels: Vec<Label> = labels.into_iter().map(|(_, label)| label).collect();
         // From afar, the regions instead of the systems: off the intel if
-        // there's room near, as its ring would be cut.
+        // there's room near, as its ring would be cut, and off what
+        // `speaks`.
         let mut rings = Taken::default();
         for &n in seen.iter().filter(|_| gap < NAMES) {
-            if self.intel.contains_key(&self.chart.nodes[n].system) {
-                let ((x, y), r) = (places[n], glow_radius(r) + INTEL_GAP);
+            let system = self.chart.nodes[n].system;
+            let reported = self.intel.contains_key(&system);
+            if reported || self.speaks(system) {
+                let around = if reported {
+                    glow_radius(r) + INTEL_GAP
+                } else {
+                    r
+                };
+                let ((x, y), r) = (places[n], around);
                 rings.add(((x - r, y - r), (x + r, y + r)));
             }
         }
