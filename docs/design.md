@@ -686,17 +686,20 @@ top right, where the toolbar is.
 left is counted in `positive`, at the bottom, with how many aren't shown:
 "3 (47 filtered) Items". The totals after it are in `text-secondary`.
 
-**Filters.** The player's own, as EVE's "My filters", in a strip under the
-toolbar. A funnel in the toolbar shows or hides it, with how many are on over
-its corner, whether the strip is shown or not: its tooltip names them. Each
-is a checkbox and a `⋮` with Edit and Remove, for a pencil and a cross on
-each would be in the way of what's clicked all the time; a right click and
-the Menu key open it as well, and its tooltip has the conditions in words.
-By name, wrapping, four lines at most, or two in a window under 560 px high:
-more scroll, with a scrollbar. A name too long for the window is cut off, and
-then first in the tooltip. New Filter is at the right, with a `?` on what several at once show. Nothing is
-hidden by a filter that isn't said: the count is green, and its tooltip has
-the names.
+**Filters.** The player's own, as EVE's "My filters", in a strip under
+the toolbar. A funnel in the toolbar shows or hides it, with how many
+are on over its corner, whether the strip is shown or not: its tooltip
+names them. Each is a checkbox and a `⋮` with Edit and Remove, for a
+pencil and a cross on each would be in the way of what's clicked all the
+time; a right click and the Menu key open it as well, and its tooltip
+has the conditions in words. By name, wrapping, four lines at most, or
+two in a window under 560 px high: more scroll, with a scrollbar. A name
+too long for the window is cut off, and then first in the tooltip. New
+Filter is at the right, with a `?` on what several at once show. Nothing
+is hidden by a filter that isn't said, which counts most when the window
+opens with some on: which are on is kept with the filters, unlike what's
+in Search and whose assets are shown. The count is green, and its
+tooltip has the names.
 
 **Filter editor.** In the strip's place. A line per condition, dropdowns from
 the general to the particular: what's compared ("Group"), how ("Is", left

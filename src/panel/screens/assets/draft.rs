@@ -79,6 +79,8 @@ impl Draft {
         Filter {
             name: self.name.trim().into(),
             matches: self.matches,
+            // A new one is made to be used; else it's as it was.
+            on: self.original.as_ref().is_none_or(|o| o.on),
             conditions,
         }
     }
@@ -199,6 +201,19 @@ mod tests {
         assert!(draft.is_changed() && draft.problem(&settings).is_none());
         draft.name = "Ships".into();
         assert!(draft.problem(&settings).is_some());
+    }
+
+    #[test]
+    fn a_new_one_is_on_and_another_stays_as_it_was() {
+        assert!(Draft::default().filter().on);
+        for on in [true, false] {
+            let mut ships = named("Ships");
+            ships.on = on;
+            let mut draft = Draft::change(&ships);
+            assert!(!draft.is_changed());
+            draft.name = "Hulls".into();
+            assert_eq!(draft.filter().on, on);
+        }
     }
 
     #[test]
