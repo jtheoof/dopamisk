@@ -10,6 +10,7 @@ use gpui_kit_assets::IconName;
 
 use crate::eve_data;
 use crate::feed::entry::{Entry, Kind, Mood, Said, What};
+use crate::intel::state::Found;
 use crate::map::intel::NEW;
 use crate::notifications::card::{card, Card};
 use crate::notifications::Notification;
@@ -48,7 +49,7 @@ pub struct State {
 
 /// Whether the details say all of the second line.
 fn says_it_below(entry: &Entry) -> bool {
-    !matches!(entry.kind(), Kind::Own | Kind::Threat)
+    entry.kind() != Kind::Own
 }
 
 /// How high an entry is while it's closed.
@@ -118,7 +119,7 @@ pub fn head(
     }
     // The others are too faint on a row that's picked.
     let ink = |ink| if state.picked { t.text } else { ink };
-    let warning = entry.is_danger().then(|| {
+    let warning = entry.is_danger(look.who).then(|| {
         let sign = Icon::new(icons::ALERT).size(size::ICON);
         sign.flex_none().text_color(color(t.warning))
     });
@@ -156,16 +157,20 @@ pub fn head(
                 .flex()
                 .child(
                     div()
-                        .min_w_0()
+                        .map(|d| match friendly {
+                            // Rather cut than how many hostiles there are.
+                            Some(_) => d.flex_none(),
+                            None => d.min_w_0(),
+                        })
                         .map(|d| inked(d, ink(said_ink), t))
                         .child(Truncated::new("said", said)),
                 )
                 .children(friendly.map(|friendly| {
                     let comma = inked(div().flex_none(), ink(t.text_secondary), t);
-                    let count = inked(div().flex_none(), ink(t.friend), t);
-                    (div().flex().flex_none())
+                    let count = inked(div().min_w_0(), ink(t.friend), t);
+                    (div().flex().min_w_0())
                         .child(comma.mr(size::S4).child(","))
-                        .child(count.child(friendly))
+                        .child(count.child(Truncated::new("friendly", friendly)))
                 })),
         )
         .children(bell(&entry.alerts, t))
@@ -244,13 +249,17 @@ pub fn drawn<'a>(
     stats: impl Fn(u64) -> Option<&'a crate::pilots::stats::Stats>,
 ) -> (Notification, Option<(usize, Card)>) {
     let mut note = entry.details();
-    if matches!(entry.what, What::Threat(_)) || note.own.is_some() {
-        // Both lines say it already.
-        note.text.clear();
-    }
     let card = entry
         .system
         .and_then(|s| Some((s, card(&note, true, who, stats)?)));
+    // Both lines say it already, but for who they are and who flies what.
+    let says_more = match entry.what {
+        What::Threat(_) => note.found.iter().any(|f| !matches!(f, Found::Others(_))),
+        _ => note.own.is_none(),
+    };
+    if !says_more {
+        note.text.clear();
+    }
     (note, card)
 }
 
@@ -264,6 +273,7 @@ pub fn below(
     cx: &mut App,
 ) -> Div {
     let (note, card) = drawn(entry, look.who, |id| look.known.stats(id));
+    let has_rows = card.is_some();
     let rows = card.map(|(system, card)| {
         let rows = intel_card::rows(&card.popup, system, look, window, cx).0;
         // Their icons are in line with the words above.
@@ -285,7 +295,7 @@ pub fn below(
                 .gap(size::S8)
                 .pl(WORDS)
                 .pt(size::S4)
-                .child(details(&note, true, window, cx))
+                .child(details(&note, has_rows, window, cx))
                 .children(actions(&note, edit, shared, cx)),
         )
 }

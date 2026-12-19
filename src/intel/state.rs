@@ -91,7 +91,7 @@ impl Found {
         self.with_pilots() || matches!(self, Found::Spike | Found::GateCamp)
     }
 
-    fn is_pilot(&self) -> bool {
+    pub fn is_pilot(&self) -> bool {
         matches!(self, Found::Pilot { .. })
     }
 
