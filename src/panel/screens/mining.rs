@@ -301,7 +301,7 @@ impl MiningSourcesView {
             .children(left.into_values().map(|why| Note::new(why, Tone::Negative)))
             .child(rows);
         section.action(
-            Button::new("add-website", "Add Website").on_click(self.on(|m, cx| m.set_up(None, cx))),
+            Button::new("new-website", "New Website").on_click(self.on(|m, cx| m.set_up(None, cx))),
         )
     }
 
@@ -316,18 +316,17 @@ impl MiningSourcesView {
         let locked = locked.is_some_and(|(t, _)| matches!(t, Trouble::Key(_)));
         let paused = source.paused;
         let button = |what: &str| (gpui::ElementId::Name(format!("{what}-{id}").into()), &name);
-        let (set_up, pause, remove) = (id.clone(), id.clone(), id.clone());
+        let (edit, pause, remove) = (id.clone(), id.clone(), id.clone());
         let label = if paused { "Resume" } else { "Pause" };
         let buttons = ButtonRow::new()
-            .button(
-                Button::new(button("set-up").0, "Set Up")
-                    .accessibility_label(format!("Set Up {name}"))
-                    .on_click(self.on(move |m, cx| m.set_up(Some(&set_up), cx))),
-            )
             .button(
                 Button::new(button("pause").0, label)
                     .accessibility_label(format!("{label} {name}"))
                     .on_click(self.on(move |m, cx| m.pause(&pause, !paused, cx))),
+            )
+            .button(
+                Button::icon_only(button("edit").0, icons::EDIT, format!("Edit {name}"))
+                    .on_click(self.on(move |m, cx| m.set_up(Some(&edit), cx))),
             )
             .button(
                 Button::icon_only(button("remove").0, icons::REMOVE, format!("Remove {name}"))
@@ -375,8 +374,8 @@ impl MiningSourcesView {
     fn setting_up(&self, draft: &Draft, window: &Window, cx: &App) -> gpui::Div {
         let t = tokens(window, cx);
         let title = match draft.is_new {
-            true => "Add a Website".to_string(),
-            false => format!("Set Up {}", draft.source.name),
+            true => "New Website".to_string(),
+            false => format!("Edit {}", draft.source.name),
         };
         let mining = self.shared.mining.clone();
         let way = draft.source.way;
@@ -439,7 +438,8 @@ impl MiningSourcesView {
         // is open.
         let changing =
             draft.busy.is_none() && self.shared.mining.read(cx).sources.is_changing_keys();
-        let save = Button::new("save-website", "Save")
+        let save = if draft.is_new { "Add Website" } else { "Save" };
+        let save = Button::new("save-website", save)
             .primary()
             .tall()
             .disabled(!draft.can_be_saved() || draft.busy_shown || changing)
@@ -507,7 +507,7 @@ impl MiningSourcesView {
             .label("Violentmonkey")
             .tip("violentmonkey.github.io");
         vec![
-            GroupHeader::new("In your browser").into_any_element(),
+            GroupHeader::new("In Your Browser").into_any_element(),
             step(
                 1,
                 "Add an extension that runs userscripts, if you have none.",
@@ -988,7 +988,7 @@ fn how_it_does(
         return vec![(waits.into(), Tone::Secondary)];
     };
     if source.way == Way::Page && now - heard > QUIET {
-        let tip = "Open the page to update it. If that changes nothing, set it up again.";
+        let tip = "Open the page to update it. If that changes nothing, press Edit and follow its steps again.";
         return vec![(join(&has, tip), Tone::Normal)];
     }
     vec![(has, Tone::Secondary)]
@@ -1011,7 +1011,7 @@ mod tests {
             "17 sites in 9 systems, 3m ago."
         );
         assert!(says(&page, None, None).starts_with("Nothing yet: open"));
-        assert!(says(&page, Some(-90_000), None).contains("set it up again"));
+        assert!(says(&page, Some(-90_000), None).contains("press Edit"));
         let stopped = "Stopped 1m ago. No table.|On the map: 17 sites in 9 systems, 3m ago.";
         assert_eq!(says(&page, Some(9_820), Some("No table.")), stopped);
         let lines = how_it_does(&page, (17, 9), Some(9_820), None, true, 10_000);
