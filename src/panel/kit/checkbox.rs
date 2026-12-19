@@ -22,6 +22,7 @@ type OnChange = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub struct Checkbox {
     id: ElementId,
     label: Option<SharedString>,
+    truncate: bool,
     icon: Option<Icon>,
     accessibility_label: Option<SharedString>,
     checked: bool,
@@ -35,6 +36,7 @@ impl Checkbox {
         Checkbox {
             id: id.into(),
             label: None,
+            truncate: false,
             icon: None,
             accessibility_label: None,
             checked: false,
@@ -47,6 +49,12 @@ impl Checkbox {
     /// The label right of the box, in Title Case.
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// Cut the label off where there's no room for it.
+    pub fn truncate(mut self) -> Self {
+        self.truncate = true;
         self
     }
 
@@ -157,6 +165,7 @@ impl RenderOnce for Checkbox {
             base = base.accessibility_label(label.clone()).child(
                 div()
                     .text_size(text::BODY)
+                    .when(self.truncate, |d| d.min_w_0().truncate())
                     .text_color(color(if disabled {
                         t.text_disabled_label
                     } else {
@@ -172,6 +181,7 @@ impl RenderOnce for Checkbox {
             base = base.on_change(move |state, _, w, cx| f(state == CheckboxState::Checked, w, cx));
         }
         // Hug the box and label, not the column's width.
+        let base = base.when(self.truncate, |c| c.min_w_0());
         div().flex().child(base)
     }
 }
