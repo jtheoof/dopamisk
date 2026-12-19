@@ -440,9 +440,18 @@ impl Api {
     }
 
     /// A picture from EVE's image server: `path` as in its documentation.
+    /// Nothing in it: the server has none.
     pub fn image(&self, path: &str) -> Option<Vec<u8>> {
-        let answer = self.send(self.client.get(format!("{IMAGES}/{path}")))?;
-        Some(answer.bytes().ok()?.to_vec())
+        let answer = self.answer(self.client.get(format!("{IMAGES}/{path}")))?;
+        match answer.status().as_u16() {
+            200 => Some(answer.bytes().ok()?.to_vec()),
+            // It doesn't know the ID, or has no such picture of it.
+            400 | 404 => Some(Vec::new()),
+            status => {
+                eprintln!("{IMAGES} answered {status}");
+                None
+            }
+        }
     }
 
     /// How long nothing is asked, as the servers said to slow down: what's

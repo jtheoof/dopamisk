@@ -34,9 +34,8 @@ pub struct Wanted {
     /// Who these fly for.
     pub pilots: Vec<u64>,
     pub groups: Vec<GroupId>,
-    pub pictures: Vec<Picture>,
-    /// How many pixels a side the pictures are drawn.
-    pub side: u32,
+    /// Each with how many pixels a side it's drawn.
+    pub pictures: Vec<(Picture, u32)>,
 }
 
 /// None: no answer.
@@ -44,7 +43,8 @@ pub enum Learnt {
     Record(u64, Option<Stats>),
     FliesFor(Vec<(u64, Option<Affiliation>)>),
     Group(GroupId, Option<Group>),
-    Picture(Picture, Option<Pixels>),
+    /// None as well if the server has no such picture.
+    Picture(Picture, u32, Option<Pixels>),
 }
 
 pub struct Lookup(Arc<Inner>);
@@ -62,7 +62,7 @@ struct Queue {
     records: HashSet<u64>,
     pilots: HashSet<u64>,
     groups: HashSet<GroupId>,
-    pictures: HashSet<Picture>,
+    pictures: HashSet<(Picture, u32)>,
     allowance: Allowance,
 }
 
@@ -142,13 +142,16 @@ impl Queue {
         Some(Job::Group(group))
     }
 
-    fn next_picture(&mut self) -> Option<Job> {
-        if self.wanted.pictures.is_empty() {
+    /// `kept`: those on disk, which don't wait for what's asked for.
+    fn next_picture(&mut self, kept: impl Fn(Picture) -> bool) -> Option<Job> {
+        let wanted = &mut self.wanted.pictures;
+        if wanted.is_empty() {
             return None;
         }
-        let picture = self.wanted.pictures.remove(0);
-        self.pictures.insert(picture);
-        Some(Job::Picture(picture, self.wanted.side))
+        let at = wanted.iter().position(|&(p, _)| kept(p)).unwrap_or(0);
+        let (picture, side) = wanted.remove(at);
+        self.pictures.insert((picture, side));
+        Some(Job::Picture(picture, side))
     }
 
     fn done(&mut self, learnt: &Learnt) {
@@ -164,8 +167,8 @@ impl Queue {
             Learnt::Group(id, _) => {
                 self.groups.remove(id);
             }
-            Learnt::Picture(picture, _) => {
-                self.pictures.remove(picture);
+            Learnt::Picture(picture, side, _) => {
+                self.pictures.remove(&(*picture, *side));
             }
         }
     }
@@ -252,7 +255,9 @@ impl Inner {
                     Learnt::FliesFor(pilots.into_iter().map(each).collect())
                 }
                 Job::Group(id) => Learnt::Group(id, Groups::shared().get(id, &ask)),
-                Job::Picture(picture, side) => Learnt::Picture(picture, picture.load(side, &ask)),
+                Job::Picture(picture, side) => {
+                    Learnt::Picture(picture, side, picture.load(side, &ask))
+                }
             };
             unsaved = true;
             self.queue.lock().unwrap().done(&learnt);
@@ -275,7 +280,7 @@ impl Inner {
                     memory.stats(id, super::now()).is_some()
                 }),
                 Does::People => queue.next_person(),
-                Does::Pictures => queue.next_picture(),
+                Does::Pictures => queue.next_picture(Picture::is_kept),
             };
             if job.is_some() || !wait {
                 return job;
@@ -352,6 +357,26 @@ mod tests {
         queue.done(&Learnt::Record(1, None));
         queue.want(want(&[1]));
         assert_eq!(record(queue.next_record(now, |_| false)), Some(1));
+    }
+
+    #[test]
+    fn pictures_on_disk_come_first() {
+        let mut queue = Queue::default();
+        let wanted = |ids: &[u32]| Wanted {
+            pictures: ids.iter().map(|id| (Picture::Item(*id), 32)).collect(),
+            ..Default::default()
+        };
+        let next = |queue: &mut Queue| match queue.next_picture(|p| p == Picture::Item(3)) {
+            Some(Job::Picture(Picture::Item(id), 32)) => Some(id),
+            _ => None,
+        };
+        queue.want(wanted(&[1, 2, 3]));
+        assert_eq!(next(&mut queue), Some(3));
+        assert_eq!(next(&mut queue), Some(1));
+        // Scrolled on: 2 isn't asked for any more, 1 still is.
+        queue.want(wanted(&[1, 4]));
+        assert_eq!(next(&mut queue), Some(4));
+        assert_eq!(next(&mut queue), None);
     }
 
     #[test]

@@ -26,7 +26,7 @@ const RETRY: Duration = Duration::from_secs(60);
 const UNASKED: usize = 8;
 const ASKED: usize = 20;
 /// The most pictures kept once they aren't shown.
-const PICTURES: usize = 300;
+const PICTURES: usize = 600;
 
 struct Answer<T> {
     /// None: none came.
@@ -80,10 +80,12 @@ pub enum Viewer {
 
 /// What to look up now for one of them, and the pictures it has on
 /// screen.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Missing {
     wanted: Wanted,
-    shown: Vec<Picture>,
+    shown: Vec<(Picture, u32)>,
+    /// How many pixels a side its pictures have.
+    side: u32,
 }
 
 /// What zKillboard says of a pilot.
@@ -99,12 +101,9 @@ pub struct Known {
     records: Answers<u64, Stats>,
     flies_for: Answers<u64, Affiliation>,
     groups: Answers<GroupId, Group>,
-    pictures: Answers<Picture, Arc<RenderImage>>,
+    pictures: Answers<(Picture, u32), Arc<RenderImage>>,
     /// Those who show any now.
     viewers: BTreeMap<Viewer, Missing>,
-    /// How many pixels a side the pictures have: what the sharpest screen
-    /// one of them was on needs.
-    side: u32,
     /// From the first time on: its allowance must last, whoever comes and
     /// goes, and with nothing wanted it sleeps.
     lookup: Option<(Lookup, Task<()>)>,
@@ -154,12 +153,12 @@ impl Known {
                 }
             }
             Learnt::Group(id, group) => self.groups.keep(id, group),
-            Learnt::Picture(picture, pixels) => {
+            Learnt::Picture(picture, side, pixels) => {
                 let drawn = pixels.and_then(|p| {
                     let picture = image::RgbaImage::from_raw(p.side, p.side, p.bytes)?;
                     Some(Arc::new(RenderImage::new([image::Frame::new(picture)])))
                 });
-                self.pictures.keep(picture, drawn);
+                self.pictures.keep((picture, side), drawn);
             }
         }
     }
@@ -192,8 +191,10 @@ impl Known {
         self.groups.get(id)
     }
 
-    pub fn picture(&self, picture: Picture) -> Option<Arc<RenderImage>> {
-        self.pictures.get(picture).cloned()
+    /// As big as `viewer` draws them.
+    pub fn picture(&self, viewer: Viewer, picture: Picture) -> Option<Arc<RenderImage>> {
+        let side = self.viewers.get(&viewer)?.side;
+        self.pictures.get((picture, side)).cloned()
     }
 
     /// What's missing of the popups that `viewer` shows, each with whether
@@ -208,10 +209,7 @@ impl Known {
         side: u32,
     ) -> Option<Missing> {
         let now = Instant::now();
-        let mut wanted = Wanted {
-            side,
-            ..Default::default()
-        };
+        let mut wanted = Wanted::default();
         fn add<T: PartialEq>(to: &mut Vec<T>, what: T) {
             if !to.contains(&what) {
                 to.push(what);
@@ -233,12 +231,12 @@ impl Known {
                     add(&mut wanted.pilots, id);
                 }
                 if settings.pictures {
-                    add(&mut wanted.pictures, Picture::Pilot(id));
+                    add(&mut wanted.pictures, (Picture::Pilot(id), side));
                 }
                 let Some(flag) = self.flag(id) else { continue };
                 add(&mut wanted.groups, flag);
                 if settings.pictures {
-                    add(&mut wanted.pictures, logo(flag));
+                    add(&mut wanted.pictures, (logo(flag), side));
                 }
                 // Its name is in the tooltip only.
                 if let (true, Some(flies_for)) = (asked, self.flies_for.get(id)) {
@@ -252,7 +250,7 @@ impl Known {
                 if let (What::Ship { ship, .. } | What::Lost { ship, .. }, true) =
                     (&row.what, settings.pictures)
                 {
-                    add(&mut wanted.pictures, Picture::Ship(*ship));
+                    add(&mut wanted.pictures, (Picture::Item(*ship), side));
                 }
             }
         }
@@ -263,11 +261,20 @@ impl Known {
         }
         wanted.unasked.retain(|id| !wanted.records.contains(id));
         wanted.groups.retain(|id| self.groups.is_due(id, now));
-        let sharper = side > self.side;
+        self.but_what_is_known(viewer, wanted, side)
+    }
+
+    /// `wanted` has all the pictures shown.
+    fn but_what_is_known(&self, viewer: Viewer, mut wanted: Wanted, side: u32) -> Option<Missing> {
+        let now = Instant::now();
         let shown = wanted.pictures.clone();
-        (wanted.pictures).retain(|p| sharper || self.pictures.is_due(p, now));
-        let before = self.viewers.get(&viewer).map(|v| &v.wanted);
-        (before != Some(&wanted)).then_some(Missing { wanted, shown })
+        (wanted.pictures).retain(|p| self.pictures.is_due(p, now));
+        let missing = Missing {
+            wanted,
+            shown,
+            side,
+        };
+        (self.viewers.get(&viewer) != Some(&missing)).then_some(missing)
     }
 
     /// Have it looked up for `viewer`, instead of what was before.
@@ -276,21 +283,19 @@ impl Known {
         let Some(now) = self.viewers.get_mut(&viewer) else {
             return;
         };
+        // Those there already are drawn at this size from now on.
+        if now.side != missing.side {
+            cx.notify();
+        }
         *now = missing;
-        let sharper = now.wanted.side > self.side;
-        self.side = self.side.max(now.wanted.side);
-        if sharper || self.pictures.0.len() > PICTURES {
-            let shown = |p: &Picture| self.viewers.values().any(|v| v.shown.contains(p));
-            let gone = |p: &Picture, _: &mut _| sharper || !shown(p);
+        if self.pictures.0.len() > PICTURES {
+            let shown = |p: &(Picture, u32)| self.viewers.values().any(|v| v.shown.contains(p));
+            let gone = |p: &(Picture, u32), _: &mut _| !shown(p);
             for (_, old) in self.pictures.0.extract_if(gone) {
                 if let Some(picture) = old.what {
                     cx.drop_image(picture, None);
                 }
             }
-        }
-        if sharper {
-            // The others want theirs anew.
-            cx.notify();
         }
         self.ask();
     }
@@ -311,10 +316,7 @@ impl Known {
                 }
             }
         }
-        let mut all = Wanted {
-            side: self.side,
-            ..Default::default()
-        };
+        let mut all = Wanted::default();
         for Missing { wanted, .. } in self.viewers.values() {
             let record = |id: &u64| self.records.is_due(id, now);
             add(&mut all.records, &wanted.records, record);
@@ -363,7 +365,7 @@ mod tests {
     #[test]
     fn a_pilot_is_asked_about_once() {
         let mut known = Known::default();
-        let shows = |records: &[u64], unasked: &[u64], pictures: &[Picture]| Missing {
+        let shows = |records: &[u64], unasked: &[u64], pictures: &[(Picture, u32)]| Missing {
             wanted: Wanted {
                 records: records.to_vec(),
                 unasked: unasked.to_vec(),
@@ -371,8 +373,9 @@ mod tests {
                 ..Default::default()
             },
             shown: pictures.to_vec(),
+            side: 20,
         };
-        let portrait = Picture::Pilot(1);
+        let portrait = (Picture::Pilot(1), 20);
         (known.viewers).insert(Viewer::Map, shows(&[2], &[1, 3], &[portrait]));
         (known.viewers).insert(Viewer::Notifications, shows(&[], &[1, 2], &[portrait]));
         let all = known.all_wanted();

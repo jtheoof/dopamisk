@@ -4,7 +4,7 @@
 use super::ask::Asker;
 use image::imageops::FilterType;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 /// What's asked for, in pixels a side: the server has 32, 64, 128...
 const SIDE: u32 = 64;
@@ -13,13 +13,18 @@ const DAY: Duration = Duration::from_secs(24 * 3600);
 const PORTRAIT_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 /// How long a file is kept.
 const AGE: Duration = Duration::from_secs(30 * 24 * 3600);
+/// How many times one is asked for.
+const TRIES: usize = 2;
+/// Not again if it took this long to hear nothing: others wait.
+const SLOW: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Picture {
     Pilot(u64),
     Corporation(u64),
     Alliance(u64),
-    Ship(u32),
+    /// A ship or any other item, by its type.
+    Item(u32),
 }
 
 /// A square of pixels, four bytes each: blue, green, red, opacity.
@@ -35,7 +40,7 @@ impl Picture {
             Picture::Pilot(id) => format!("characters/{id}/portrait"),
             Picture::Corporation(id) => format!("corporations/{id}/logo"),
             Picture::Alliance(id) => format!("alliances/{id}/logo"),
-            Picture::Ship(id) => format!("types/{id}/icon"),
+            Picture::Item(id) => format!("types/{id}/icon"),
         };
         format!("{path}?size={SIDE}")
     }
@@ -45,30 +50,53 @@ impl Picture {
             Picture::Pilot(id) => format!("pilot-{id}"),
             Picture::Corporation(id) => format!("corporation-{id}"),
             Picture::Alliance(id) => format!("alliance-{id}"),
-            Picture::Ship(id) => format!("ship-{id}"),
+            Picture::Item(id) => format!("item-{id}"),
         })
     }
 
-    /// The picture, `side` pixels a side. None: no answer.
-    pub fn load(self, side: u32, ask: &Asker) -> Option<Pixels> {
-        let file = self.file(&folder());
+    /// Whether it's on disk, and still good.
+    pub fn is_kept(self) -> bool {
+        self.is_fresh(&self.file(&folder()))
+    }
+
+    fn is_fresh(self, file: &Path) -> bool {
         let portrait = matches!(self, Picture::Pilot(_));
         let good_for = if portrait { PORTRAIT_AGE } else { AGE };
+        age(file).is_some_and(|age| age < good_for)
+    }
+
+    /// The picture, `side` pixels a side. None: no answer, or there's none.
+    pub fn load(self, side: u32, ask: &Asker) -> Option<Pixels> {
+        let file = self.file(&folder());
         let kept = || std::fs::read(&file).ok();
-        let fresh = age(&file).is_some_and(|age| age < good_for);
-        let fresh = fresh.then(kept).flatten();
-        if let Some(pixels) = fresh.and_then(|bytes| pixels(&bytes, side)) {
-            return Some(pixels);
+        if let Some(bytes) = self.is_fresh(&file).then(kept).flatten() {
+            // An empty file: the server has none.
+            if bytes.is_empty() {
+                return None;
+            }
+            if let Some(pixels) = pixels(&bytes, side) {
+                return Some(pixels);
+            }
         }
-        let Some(bytes) = ask.insist(|| ask.api.image(&self.path())) else {
+        // Not waiting for the servers to be ready again: those on disk can
+        // be shown meanwhile.
+        let began = Instant::now();
+        let may = || {
+            let slow = began.elapsed() > SLOW;
+            !slow && !ask.is_stopped() && ask.api.quiet_for().is_none()
+        };
+        let mut answers = (0..TRIES).map_while(|_| may().then(|| ask.api.image(&self.path())));
+        let Some(bytes) = answers.find_map(|answer| answer) else {
             // An old one beats none.
             return pixels(&kept()?, side);
         };
-        let pixels = pixels(&bytes, side)?;
-        if let Err(e) = keep(&file, &bytes) {
-            eprintln!("Couldn't keep a picture: {e}");
+        let pixels = pixels(&bytes, side);
+        if pixels.is_some() || bytes.is_empty() {
+            if let Err(e) = keep(&file, &bytes) {
+                eprintln!("Couldn't keep a picture: {e}");
+            }
         }
-        Some(pixels)
+        pixels
     }
 }
 
@@ -131,6 +159,6 @@ mod tests {
     #[test]
     fn asks_by_id_only() {
         assert_eq!(Picture::Pilot(7).path(), "characters/7/portrait?size=64");
-        assert_eq!(Picture::Ship(22456).path(), "types/22456/icon?size=64");
+        assert_eq!(Picture::Item(22456).path(), "types/22456/icon?size=64");
     }
 }

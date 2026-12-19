@@ -709,6 +709,7 @@ impl Map {
                 now: now(),
                 data: self.data,
                 known,
+                viewer: Viewer::Map,
                 tags: self.settings.tags,
                 pictures: self.settings.pictures,
                 ages: true,

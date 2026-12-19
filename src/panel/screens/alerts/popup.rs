@@ -674,6 +674,7 @@ impl PopupView {
                 now: positions::now(),
                 data: eve_data::universe(),
                 known,
+                viewer: Viewer::Notifications,
                 tags,
                 pictures,
                 // They were all said at once.
