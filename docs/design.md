@@ -302,20 +302,40 @@ Ours are thinner, so the dim ones are a little stronger. On New Eden,
 gates between regions are solid at 35%: they cross everything. A gate
 shorter than 20 px has the one colour halfway.
 
-**Sovereignty**: the client gives each alliance a colour. ESI doesn't
-have it, and it isn't in the logo: Solyaris Chtonium's is silver and navy,
-on a green disc. We have those we measured, by the alliance's ID
-(`MEASURED`), and for the others twelve colours of our own, leaving out
-those that could be taken for a measured one. The smallest, and the
-factions besides the four empires, share one grey, whatever the legend
-has beside it. To add one: in the client's
-map, colour the stars by sovereignty, take a picture, and pick the disc
-behind the logo, near the middle of the window, where nothing is dimmed.
+**Sovereignty**: the client has a list of eleven colours and gives each
+alliance and faction the one at its ID modulo 11 (`HOLDERS`). Seven
+factions have a colour of their own instead (`FACTIONS`). ESI has none of
+this. Neighbours can share a colour, as in the client: the names tell them
+apart, and the legend has those of one colour together, under one swatch.
 
-| Alliance | ID | Colour |
-|---|---|---|
-| Solyaris Chtonium | 1042504553 | `#6dc367` |
-| Test Alliance Please Ignore | 498125261 | `#df6d3c` |
+| ID % 11 | Colour | | Faction | ID | Colour |
+|---|---|---|---|---|---|
+| 0 | `#006d32` | | Caldari State | 500001 | `#00b5cb` |
+| 1 | `#159b4c` | | Minmatar Republic | 500002 | `#eb3843` |
+| 2 | `#6dc367` | | Amarr Empire | 500003 | `#debf12` |
+| 3 | `#e83163` | | Gallente Federation | 500004 | `#43b566` |
+| 4 | `#b1d672` | | CONCORD Assembly | 500006 | `#c8c5a7` |
+| 5 | `#da685e` | | Guristas Pirates | 500010 | `#d74400` |
+| 6 | `#cddb8c` | | Angel Cartel | 500011 | `#e1cfab` |
+| 7 | `#e4723f` | | | | |
+| 8 | `#e2ad61` | | | | |
+| 9 | `#e6d48f` | | | | |
+| 10 | `#e2e2b7` | | | | |
+
+It was found from a picture of the client's whole map, coloured by
+sovereignty (December 2026): our 2D positions were fitted to it, and each
+system's colour read and set beside who holds it. 64 of the 68 alliances
+follow the rule; the other four hold 1 to 4 systems, too small there to
+read. Places 0, 2 and 7 were measured on the discs close up. The others
+are the lines of the whole map, which are darker, brought to the discs'
+brightness by those three, so they may be a little off.
+
+To check it after a patch: in the client's map, colour the stars by
+sovereignty, zoom in on a few holders, and pick the disc behind the logo,
+near the middle of the window, where nothing is dimmed. If one is wrong,
+look at others with the same remainder: when they're wrong too, that
+place in the list has changed; when colours no longer go with the
+remainder, the list's length has.
 
 ## Typography
 

@@ -1084,12 +1084,13 @@ impl MapView {
             self.legend_at.set(None);
             return None;
         }
+        // Holders may share a colour: it's there once, with all of them.
+        let mut last = None;
         let systems = column(size::S2)
-            .children(
-                entries
-                    .drain(..)
-                    .map(|(ink, label)| entry(swatch(ink), label)),
-            )
+            .children(entries.drain(..).map(|(ink, label)| {
+                let again = last.replace(ink) == Some(ink);
+                entry(swatch(ink).when(again, |d| d.invisible()), label)
+            }))
             .children(missing.map(|said| div().text_color(color(t.text_secondary)).child(said)))
             .when(colors && !intel.is_empty(), |d| d.child(div().h(size::S4)))
             .children(

@@ -29,7 +29,7 @@ pub enum Holder {
 }
 
 impl Holder {
-    fn id(self) -> u64 {
+    pub fn id(self) -> u64 {
         match self {
             Holder::Faction(id) | Holder::Alliance(id) => id,
         }
