@@ -1,6 +1,6 @@
 # Mining sources
 
-The map can show where there's something to mine: **Colors → Mining**. EVE's
+The map can show where there's something to mine: **Colours → Mining**. EVE's
 API doesn't say which ore and ice sites are where, so Dopamisk takes them
 from what you can see yourself:
 

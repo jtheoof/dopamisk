@@ -2,7 +2,7 @@
 //! rows are in `panel::screens::intel_card`, what they say in
 //! `crate::intel::popup`.
 
-use gpui::{div, prelude::*, App, Div, Pixels, SharedString, Stateful, Window};
+use gpui::{div, prelude::*, App, Div, Pixels, Role, SharedString, Stateful, Window};
 use gpui_component::Icon;
 
 use crate::clock::ago;
@@ -77,7 +77,7 @@ pub fn popup(
                 .flex()
                 .flex_none()
                 .child(title(head, look).flex_1().min_w_0())
-                .child(cross(look.t, close)),
+                .child(cross(&look.data.systems[head.system].name, look.t, close)),
         )
         .child(summary(head, popup, look))
         .when(!popup.rows.is_empty(), |d| {
@@ -113,9 +113,11 @@ fn title(head: &Head, look: &Look) -> Stateful<Div> {
 }
 
 /// Closes the popup. Not a button of the kit: those are bigger than a row.
-fn cross(t: &Tokens, close: impl Fn(&mut Window, &mut App) + 'static) -> Stateful<Div> {
+fn cross(name: &str, t: &Tokens, close: impl Fn(&mut Window, &mut App) + 'static) -> Stateful<Div> {
     div()
         .id("close")
+        .role(Role::Button)
+        .aria_label(format!("Close {name}"))
         .flex()
         .flex_none()
         .items_center()

@@ -420,7 +420,7 @@ pub fn system(
         let show = move |_: &mut App| {
             panel_bridge::request(UiRequest::ShowOnMap(Some(eve_id)));
         };
-        (Link::to(("system", id), name, show).tip("Show on the map")).into_any_element()
+        (Link::to(("system", id), name, show).tip("Show on Map")).into_any_element()
     } else {
         text(name)
     };

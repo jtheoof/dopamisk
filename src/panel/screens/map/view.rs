@@ -429,8 +429,8 @@ impl MapView {
         let levels = choices((0..=5).rev(), |l| format!("Level {l}").into());
         self.level.set(levels, Some(&level), window, cx);
         let counts = choices(1..=MOST_JUMPS, |n| match n {
-            1 => "1 jump".into(),
-            n => format!("{n} jumps").into(),
+            1 => "1 Jump".into(),
+            n => format!("{n} Jumps").into(),
         });
         self.jumps.set(counts, Some(&jumps), window, cx);
         self.from.show(from, name(from), window, cx);
@@ -907,10 +907,10 @@ impl MapView {
         };
         let state = self.state.clone();
         row()
-            .child(label("Colors").w(size::OPTIONS_LABEL))
+            .child(label("Colours").w(size::OPTIONS_LABEL))
             .child(
                 wide(size::MAP_COLORS)
-                    .child(Dropdown::new(&self.mode).accessibility_label("Colors")),
+                    .child(Dropdown::new(&self.mode).accessibility_label("Colours")),
             )
             .when(map.mode == Mode::JumpRange, |d| {
                 let level =
@@ -1517,7 +1517,7 @@ impl MapView {
         let alone = map.shared.status.read(cx).one_window;
         let system_id = s.id;
         let notify = (!alone).then(|| {
-            Button::new("notify", "Notify Me About This")
+            Button::new("notify", "New Alert")
                 .icon(icons::ALERTS)
                 .tip("Start an alert for hostiles reported in this system")
                 .on_click(move |_, _, _| {
