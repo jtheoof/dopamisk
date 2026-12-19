@@ -13,19 +13,6 @@ pub struct Rgb(pub u32);
 pub const WHITE: Rgb = Rgb(0xffffff);
 pub const BLACK: Rgb = Rgb(0x000000);
 
-/// What's behind the sign of a flag (`kit::flag`): EVE's colours, those it
-/// starts with, the same in all themes.
-pub mod flags {
-    use super::Rgb;
-
-    pub const CORPORATION: Rgb = Rgb(0x197d1a);
-    pub const ALLIANCE: Rgb = Rgb(0x05247e);
-    pub const GOOD: Rgb = Rgb(0x2b65c5);
-    pub const NEUTRAL: Rgb = Rgb(0x88630b);
-    pub const BAD: Rgb = Rgb(0x88380d);
-    pub const TERRIBLE: Rgb = Rgb(0x680b0d);
-}
-
 impl Rgb {
     pub fn channels(self) -> [u8; 3] {
         [(self.0 >> 16) as u8, (self.0 >> 8) as u8, self.0 as u8]
@@ -61,7 +48,6 @@ impl Rgb {
     }
 
     /// WCAG contrast ratio between two colours, 1 to 21.
-    #[cfg(test)]
     pub fn contrast(self, other: Rgb) -> f32 {
         let (a, b) = (self.luminance(), other.luminance());
         (a.max(b) + 0.05) / (a.min(b) + 0.05)

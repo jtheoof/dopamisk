@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime};
 use gpui::{px, App, AppContext as _, Entity, Global, Hsla, SharedString, Window};
 use gpui_component::Theme as KitTheme;
 
+use super::eve_flags::Flags;
 use super::eve_theme::{self, EveTheme, Source};
 use super::store::Store;
 use super::tokens::{Rgb, Tokens};
@@ -287,6 +288,11 @@ pub fn tokens(window: &Window, cx: &App) -> Tokens {
     }
 }
 
+/// The colours of the flags before pilots' names.
+pub fn flags(cx: &App) -> &Flags {
+    &cx.global::<Theme>().eve.flags
+}
+
 /// The font family to draw with.
 pub fn font(cx: &App) -> SharedString {
     cx.global::<Theme>().font.clone()
@@ -307,7 +313,7 @@ pub fn init(font: SharedString, store: &Entity<Store>, cx: &mut App) {
     watch(store.clone(), source, &config, cx);
 }
 
-/// Look for a change of main character or settings folder (find the
+/// Look for a change of main character, accounts or settings folder (find the
 /// files again) and for a change of the files (read them again).
 fn watch(
     store: Entity<Store>,
@@ -315,20 +321,23 @@ fn watch(
     config: &crate::config::Config,
     cx: &mut App,
 ) {
-    type Key = (Option<String>, Option<PathBuf>);
-    let mut key: Key = (
-        config.main_character.clone(),
-        config.eve_settings_dir.clone(),
-    );
+    type Key = (Option<String>, Option<PathBuf>, Option<SystemTime>);
+    let accounts = store.read(cx).accounts_path();
+    // Which account the main is on may be found out later.
+    let key_of = move |config: &crate::config::Config| -> Key {
+        (
+            config.main_character.clone(),
+            config.eve_settings_dir.clone(),
+            std::fs::metadata(&accounts).and_then(|m| m.modified()).ok(),
+        )
+    };
+    let mut key = key_of(config);
     let mut stamp: Vec<Option<SystemTime>> = source.as_ref().map(Source::stamp).unwrap_or_default();
     let mut source = source;
     cx.spawn(async move |cx| loop {
         cx.background_executor().timer(POLL).await;
         let config = cx.update(|cx| store.read(cx).config().clone());
-        let now: Key = (
-            config.main_character.clone(),
-            config.eve_settings_dir.clone(),
-        );
+        let now = key_of(&config);
         if now != key {
             key = now;
             let found = cx

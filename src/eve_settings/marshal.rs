@@ -596,6 +596,36 @@ pub(crate) mod test_util {
         Node::Dict(items)
     }
 
+    pub fn seq(items: Vec<Node>) -> Node {
+        Node::Seq { op: 0x14, items }
+    }
+
+    pub fn ids(ids: &[i32]) -> Node {
+        seq(ids.iter().map(|&n| i(n)).collect())
+    }
+
+    /// "flag", as EVE writes it: from its table.
+    pub fn flag() -> Node {
+        Node::Raw {
+            bytes: vec![0x11, 29],
+            key: None,
+        }
+    }
+
+    pub fn rgba([r, g, b]: [f64; 3]) -> Node {
+        seq(vec![f(r), f(g), f(b), f(1.0)])
+    }
+
+    /// An account's settings: the flags that are on, if it says so, and
+    /// those with a colour of their own.
+    pub fn overview_file(on: Option<&[i32]>, colours: Vec<(i32, Node)>) -> Vec<u8> {
+        let colours = colours.into_iter();
+        let colours = colours.map(|(state, c)| (seq(vec![flag(), i(state)]), c));
+        let mut overview = vec![(s("stateColors"), setting(dict(colours.collect())))];
+        overview.extend(on.map(|on| (s("flagStates2"), setting(ids(on)))));
+        dump(&dict(vec![(s("overview"), dict(overview))]))
+    }
+
     /// A setting: (FILETIME, value).
     pub fn setting(v: Node) -> Node {
         let mut bytes = vec![0x03];
