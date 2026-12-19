@@ -103,6 +103,8 @@ pub struct Seen {
 pub struct Said {
     /// How many, or what there is when nobody said.
     pub first: String,
+    /// How many are friendly, beside how many hostiles there are.
+    pub friendly: Option<String>,
     /// The rest, what matters the most first.
     pub rest: Vec<String>,
     pub mood: Mood,
@@ -113,6 +115,8 @@ pub struct Said {
 pub enum Mood {
     #[default]
     Plain,
+    /// How many hostiles there are.
+    Hostiles,
     /// Nobody's there but friends.
     Friends,
     /// A friend lost something.
@@ -123,6 +127,7 @@ impl Said {
     fn new(first: impl Into<String>, rest: Vec<String>) -> Said {
         Said {
             first: first.into(),
+            friendly: None,
             rest,
             mood: Mood::Plain,
         }
@@ -199,21 +204,21 @@ impl Entry {
             What::Intel(i) if self.kind() == Kind::Kill => killed(&i.found, data, types, who),
             What::Intel(i) => {
                 let (crowd, mut rest) = intel::Intel::summary(&i.found, data, types, who);
-                let first = match (i.clear, crowd.said(), crowd.friendly()) {
-                    (true, ..) => "Reported clear".into(),
-                    (_, Some(hostiles), Some(friends)) if crowd.hostiles > 0 => {
-                        format!("{hostiles}, {friends}")
-                    }
-                    (_, Some(count), _) => count,
-                    (_, None, _) if !rest.is_empty() => {
+                let first = match (i.clear, crowd.said()) {
+                    (true, _) => "Reported clear".into(),
+                    (_, Some(count)) => count,
+                    (_, None) if !rest.is_empty() => {
                         // A camp, before the friends seen there.
                         let other = |said: &String| !said.ends_with("(friendly)");
                         rest.remove(rest.iter().position(other).unwrap_or(0))
                     }
-                    (_, None, _) => "Intel".into(),
+                    (_, None) => "Intel".into(),
                 };
                 let mut said = Said::new(first, rest);
-                if !i.clear && crowd.is_friends() {
+                if !i.clear && crowd.hostiles > 0 {
+                    said.mood = Mood::Hostiles;
+                    said.friendly = crowd.friendly();
+                } else if !i.clear && crowd.is_friends() {
                     said.mood = Mood::Friends;
                 }
                 said
@@ -558,12 +563,14 @@ mod tests {
             (said, entry.only_friends(&who))
         };
         let (both, only) = said(true, vec![pilot(FRIEND), pilot(FOE)]);
-        assert_eq!(both.first, "1 hostile, 1 friendly");
+        assert_eq!(both.first, "1 hostile");
+        assert_eq!(both.friendly.as_deref(), Some("1 friendly"));
         assert_eq!(both.rest, ["Pilot 20, Pilot 10 (friendly)"]);
-        assert!(both.mood == Mood::Plain && !only);
+        assert!(both.mood == Mood::Hostiles && !only);
         let (friends, only) = said(true, vec![pilot(FRIEND)]);
         assert_eq!(friends.first, "Only friends");
         assert!(friends.mood == Mood::Friends && only);
+        assert_eq!(friends.friendly, None, "said already");
         let (loss, only) = said(false, vec![kill(1, FRIEND), pilot(FOE)]);
         assert_eq!(loss.first, "Loss: Loki");
         assert!(loss.mood == Mood::Loss && !only);
