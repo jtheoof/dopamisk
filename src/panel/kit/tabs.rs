@@ -2,7 +2,8 @@
 //! `text-strong` over a 1 px `tab-underline`, the others in
 //! `text-secondary`; no boxes. A tab that can be closed has a `×` at its
 //! right end. A press selects, as in the sidebar: there's nothing to take
-//! back. More than fit scroll sideways.
+//! back. More than fit scroll sideways. Those that lead nowhere yet, the
+//! later steps of a form, are in `text-disabled` and can't be reached.
 //!
 //! One stop for the Tab key: Left and Right move between the tabs, Enter
 //! or Space selects, Delete closes. Behaviour from gpui-base's tabs.
@@ -28,6 +29,7 @@ pub struct Tabs {
     on_select: Option<OnTab>,
     on_close: Option<OnTab>,
     closable_from: usize,
+    disabled_from: usize,
 }
 
 impl Tabs {
@@ -43,6 +45,7 @@ impl Tabs {
             on_select: None,
             on_close: None,
             closable_from: 0,
+            disabled_from: usize::MAX,
         }
     }
 
@@ -67,6 +70,12 @@ impl Tabs {
         self.closable_from = index;
         self
     }
+
+    /// The tab `index` and those after it can't be selected yet.
+    pub fn disabled_from(mut self, index: usize) -> Self {
+        self.disabled_from = index;
+        self
+    }
 }
 
 impl RenderOnce for Tabs {
@@ -88,12 +97,14 @@ impl RenderOnce for Tabs {
         }
         let tabs = self.labels.iter().enumerate().map(|(i, label)| {
             let selected = i == self.selected;
-            let select = self.on_select.clone();
-            let press = self.on_select.clone();
+            let disabled = i >= self.disabled_from;
+            let select = self.on_select.clone().filter(|_| !disabled);
+            let press = select.clone();
             let close = self.on_close.clone().filter(|_| i >= self.closable_from);
             let close_key = close.clone();
             gpui_base::Tab::new(id("tab", i))
                 .selected(selected)
+                .disabled(disabled)
                 .set_position(i + 1, count)
                 .accessibility_label(label.clone())
                 .relative()
@@ -101,15 +112,17 @@ impl RenderOnce for Tabs {
                 .h(size::TAB)
                 .whitespace_nowrap()
                 .text_size(text::BODY)
-                .text_color(color(if selected {
-                    t.text_strong
-                } else {
-                    t.text_secondary
+                .text_color(color(match (selected, disabled) {
+                    (true, _) => t.text_strong,
+                    (false, true) => t.text_disabled,
+                    (false, false) => t.text_secondary,
                 }))
                 .border_1()
                 .border_color(gpui::transparent_black())
-                .cursor_pointer()
-                .hover(|s| s.text_color(color(t.text_strong)))
+                .when(!disabled, |d| {
+                    d.cursor_pointer()
+                        .hover(|s| s.text_color(color(t.text_strong)))
+                })
                 .when(ring, |d| {
                     d.focus_visible(|s| s.border_color(color(t.border_primary)))
                 })

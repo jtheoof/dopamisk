@@ -63,6 +63,9 @@ pub mod size {
     /// The smallest the window gets.
     pub const WINDOW_MIN_W: Pixels = px(560.);
     pub const WINDOW_MIN_H: Pixels = px(420.);
+    /// Under this height, a form keeps only its steps and its buttons in
+    /// place.
+    pub const SHORT: Pixels = px(560.);
     /// The smallest a feature's window gets.
     pub const FEATURE_MIN_W: Pixels = px(320.);
     pub const FEATURE_MIN_H: Pixels = px(200.);
