@@ -168,7 +168,7 @@ impl IntelView {
         let standings = shared.standings.read(cx);
         let read = (standings.read(), standings.is_incomplete());
         let (says, tone) = contacts(&shared.logins.read(cx).known, read, has_channels);
-        let link = Link::to("eve-logins", "EVE Logins on the Characters screen", |cx| {
+        let link = Link::to("eve-logins", "Log In on Characters", |cx| {
             show_screen("Characters", cx)
         });
         Section::new("Friends and Hostiles")
