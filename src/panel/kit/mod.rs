@@ -35,6 +35,7 @@ mod beta;
 mod button;
 mod checkbox;
 mod dropdown;
+mod flag;
 pub mod frame;
 mod input;
 mod key_recorder;
@@ -54,6 +55,7 @@ pub use beta::Beta;
 pub use button::{Button, ButtonRow};
 pub use checkbox::Checkbox;
 pub use dropdown::{Choice, Choices, Dropdown, Group};
+pub use flag::flag;
 pub use frame::Cut;
 pub use input::{commit_typing, set_text, StepAction, TextInput};
 pub use key_recorder::{keystroke_code, modifier_items, KeyRecorder};
@@ -162,6 +164,23 @@ pub mod icons {
         gpui_component::Icon::empty().path(super::assets::CARET_RIGHT)
     }
 
+    /// The signs in the flags of who's a friend, as in the client.
+    pub fn flag_star() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::FLAG_STAR)
+    }
+
+    pub fn flag_plus() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::FLAG_PLUS)
+    }
+
+    pub fn flag_equal() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::FLAG_EQUAL)
+    }
+
+    pub fn flag_minus() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::FLAG_MINUS)
+    }
+
     /// The caret pointing up: a table's column sorted smallest first.
     pub fn caret_up() -> gpui_component::Icon {
         gpui_component::Icon::empty().path(super::assets::CARET_UP)
@@ -229,6 +248,18 @@ pub mod assets {
     pub const FIT: &str = "icons/dopamisk/fit.svg";
     const FIT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M2 7V2h5M13 2h5v5M18 13v5h-5M7 18H2v-5" fill="none" stroke="currentColor" stroke-width="2"/></svg>"#;
 
+    pub const FLAG_STAR: &str = "icons/dopamisk/flag-star.svg";
+    const FLAG_STAR_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M5 .8l1.300 2.800 3 .4-2.200 2.100.5 3L5 7.700 2.400 9.100l.5-3L.7 4l3-.4z" fill="currentColor"/></svg>"#;
+
+    pub const FLAG_PLUS: &str = "icons/dopamisk/flag-plus.svg";
+    const FLAG_PLUS_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M4 1.500h2V4h2.500v2H6v2.500H4V6H1.500V4H4z" fill="currentColor"/></svg>"#;
+
+    pub const FLAG_EQUAL: &str = "icons/dopamisk/flag-equal.svg";
+    const FLAG_EQUAL_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M1.500 2.500h7v1.800h-7zM1.500 5.700h7v1.800h-7z" fill="currentColor"/></svg>"#;
+
+    pub const FLAG_MINUS: &str = "icons/dopamisk/flag-minus.svg";
+    const FLAG_MINUS_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M1.500 4h7v2h-7z" fill="currentColor"/></svg>"#;
+
     pub struct Assets;
 
     impl AssetSource for Assets {
@@ -247,6 +278,18 @@ pub mod assets {
             }
             if path == FIT {
                 return Ok(Some(Cow::Borrowed(FIT_SVG)));
+            }
+            if path == FLAG_STAR {
+                return Ok(Some(Cow::Borrowed(FLAG_STAR_SVG)));
+            }
+            if path == FLAG_PLUS {
+                return Ok(Some(Cow::Borrowed(FLAG_PLUS_SVG)));
+            }
+            if path == FLAG_EQUAL {
+                return Ok(Some(Cow::Borrowed(FLAG_EQUAL_SVG)));
+            }
+            if path == FLAG_MINUS {
+                return Ok(Some(Cow::Borrowed(FLAG_MINUS_SVG)));
             }
             if path == HISTORY {
                 return Ok(Some(Cow::Borrowed(HISTORY_SVG)));

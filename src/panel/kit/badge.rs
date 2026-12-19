@@ -44,7 +44,7 @@ impl RenderOnce for Badge {
 
 /// The same colour, lighter by no more than it takes to be seen on our
 /// surfaces, about 3:1 on the lightest of them.
-fn edge(fill: Rgb) -> Rgb {
+pub(super) fn edge(fill: Rgb) -> Rgb {
     const SEEN: f32 = 0.16;
     let channels = fill.channels().map(u32::from);
     let most = channels.into_iter().max().unwrap_or(0).max(1);
