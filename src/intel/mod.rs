@@ -7,6 +7,7 @@
 //! - `state` keeps what's known of each system.
 //! - `popup`: what's said of a system, for whoever shows it.
 //! - `positions` tells where my characters are.
+//! - `range`: how near intel is to count.
 //! - `follow` does it all on a thread, for `panel::intel`.
 
 pub mod chat_log;
@@ -14,5 +15,6 @@ pub mod follow;
 pub mod kills;
 pub mod popup;
 pub mod positions;
+pub mod range;
 pub mod read;
 pub mod state;

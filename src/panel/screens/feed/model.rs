@@ -2,11 +2,12 @@
 //! short enough for a line or two however many were on a kill.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use crate::clock::ago;
-use crate::config::{IntelFeed, Near};
+use crate::config::IntelFeed;
 use crate::eve_data::{self, universe::Space};
+use crate::intel::range::Range;
 use crate::intel::state::{Dated, Found, Known};
 use crate::panel::screens::intel_rows::ship_name;
 
@@ -83,14 +84,15 @@ pub struct Asked<'a> {
     /// Lowercase.
     pub term: &'a str,
     pub jumps: &'a HashMap<usize, u32>,
-    /// The regions that count, by ID, where it's regions that do.
-    pub regions: &'a HashSet<u32>,
+    pub range: &'a Range,
 }
 
 /// The rows to show, in order.
 pub fn rows(known: &Known, asked: &Asked) -> Vec<Row> {
     let mut rows: Vec<Row> = (known.iter())
-        .filter(|(&system, _)| is_near(system, asked) && in_space(system, asked.options))
+        .filter(|(&system, _)| {
+            asked.range.has(system, asked.jumps) && in_space(system, asked.options)
+        })
         .filter_map(|(&system, known)| {
             let shown: Vec<&Dated> = (known.iter())
                 .filter(|d| is_shown(&d.found, asked.options))
@@ -114,17 +116,6 @@ pub fn rows(known: &Known, asked: &Asked) -> Vec<Row> {
         rows.sort_by_key(|row| (Reverse(row.time()), far(row)));
     }
     rows
-}
-
-fn is_near(system: usize, asked: &Asked) -> bool {
-    match asked.options.near {
-        Near::Everywhere => true,
-        Near::Regions | Near::Map => {
-            let region = eve_data::universe().systems[system].region;
-            asked.regions.contains(&region)
-        }
-        Near::Jumps => (asked.jumps.get(&system)).is_some_and(|&n| n <= asked.options.jumps),
-    }
 }
 
 fn in_space(system: usize, options: &IntelFeed) -> bool {
@@ -304,6 +295,7 @@ impl Row {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{Config, Near};
 
     fn at(time: i64, found: Found) -> Dated {
         Dated {
@@ -339,12 +331,14 @@ mod tests {
 
     fn names(known: &Known, options: &IntelFeed, term: &str) -> Vec<String> {
         let universe = eve_data::universe();
-        let regions = HashSet::from([universe.systems[system("Jita")].region]);
+        let mut config = Config::build_default(1920, 1080);
+        config.intel.feed = options.clone();
+        let range = Range::new(&config, &[("Scout".into(), system("Jita"))]);
         let asked = Asked {
             options,
             term,
             jumps: &universe.jumps([system("Jita")], u32::MAX),
-            regions: &regions,
+            range: &range,
         };
         let rows = rows(known, &asked);
         (rows.iter())
