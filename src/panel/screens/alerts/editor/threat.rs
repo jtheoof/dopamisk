@@ -1,17 +1,16 @@
 //! The details of an alert for threats: what's watched, and where that is
 //! in the EVE window, with the same box as the Threats screen's.
 
-use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Window};
 
 use super::super::draft::{already, Draft};
-use super::super::popup::Popups;
 use super::super::Alerts;
 use super::Editor;
 use crate::local_scan::{self, Watch};
 use crate::panel::app::show_screen;
-use crate::panel::kit::{column, row, Beta, Checkbox, HelpIcon, Link, Note, Section, Tone};
+use crate::panel::kit::{column, row, HelpIcon, Link, Note, Section, Tone};
 use crate::panel::screens::threats::{self, model};
-use crate::panel::screens::{Screen, Shared};
+use crate::panel::screens::Screen;
 use crate::panel::theme::{size, text};
 
 /// The most clients listed under what's watched.
@@ -151,36 +150,13 @@ impl Editor {
             let buttons = threats::region_buttons(shared, watch, title, &self.focuses, cx);
             out.push(buttons.into_any_element());
         }
-        out.push(names(&self.state, d, watch, &self.shared, cx));
+        // Saved with the alert: they're sent to others' servers.
+        let (i, state) = (index(watch), self.state.clone());
+        let set = move |on, cx: &mut App| {
+            state.update(cx, |s, cx| s.change(|d| d.names[i] = on, cx));
+        };
+        let names = threats::names_row(&self.shared, watch, d.names[i], set, Vec::new(), cx);
+        out.push(names.into_any_element());
         out
     }
-}
-
-/// Whether who they are is looked up. It's saved with the alert: they're
-/// sent to others' servers.
-fn names(state: &Entity<Alerts>, d: &Draft, watch: Watch, shared: &Shared, cx: &App) -> AnyElement {
-    let i = index(watch);
-    let cards = Popups::supported(cx) != Some(false);
-    let state = state.clone();
-    let check = Checkbox::new(("names", i))
-        .label("Look Up Who They Are")
-        .checked(d.names[i] && cards)
-        .disabled(!cards)
-        .on_change(move |on, _, cx| {
-            state.update(cx, |s, cx| s.change(|d| d.names[i] = on, cx));
-        });
-    let help = HelpIcon::new(("names-help", i), threats::NAMES_HELP);
-    let on_none = (!cards).then(|| {
-        let why = "Dopamisk can't show its own notifications on this desktop, so it can't add \
-                   names.";
-        Note::new(why, Tone::Secondary).dense()
-    });
-    let unnamed = shared.regions.read(cx).seen.unnamed[i];
-    let unnamed = unnamed.filter(|_| cards && model::settings(shared.config(cx), watch).names);
-    let unnamed = unnamed.map(|why| Note::new(SharedString::from(why), Tone::Negative).dense());
-    column(size::S4)
-        .child(row().child(check).child(Beta).child(help))
-        .children(on_none)
-        .children(unnamed)
-        .into_any_element()
 }

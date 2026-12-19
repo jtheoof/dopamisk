@@ -307,8 +307,8 @@ impl AlertsView {
         let section = Section::new("Notifications");
         if layer::screens(cx).read(cx).supported() == Some(false) {
             return section.child(Note::new(
-                "Dopamisk can't show its own on this desktop, so desktop notifications are sent \
-                 instead.",
+                "They can't show over the game on this desktop, so desktop notifications are \
+                 sent instead.",
                 Tone::Secondary,
             ));
         }

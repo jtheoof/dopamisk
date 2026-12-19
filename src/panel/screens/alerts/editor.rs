@@ -784,7 +784,9 @@ impl Editor {
         // Where ours can't be shown, the desktop's is sent in its place.
         let on_desktop = trying.desktop || (trying.popup && Popups::supported(cx) == Some(false));
         let looked_up = |w: &Watch| d.names[threat::index(*w)];
-        let unnamed = !trying.popup && d.watches().iter().any(looked_up);
+        let unnamed = !trying.popup
+            && Popups::supported(cx) != Some(false)
+            && d.watches().iter().any(looked_up);
         // The others are about what's said, not who is still there.
         let silences = !d.watches().is_empty() && trying.repeat_secs > 0;
         let state_of = self.state.clone();
@@ -805,10 +807,11 @@ impl Editor {
                 d.does_mut().popup = on
             }))
             .when(unnamed, |s| {
-                s.child(Note::new(
-                    "Who they are only shows in Dopamisk's notification.",
-                    Tone::Secondary,
-                ))
+                s.child(
+                    div().pl(size::S24).child(
+                        Note::new("Turn this on to see who they are.", Tone::Secondary).dense(),
+                    ),
+                )
             })
             .child(
                 self.flag("Send a Desktop Notification", d.does().desktop, |d, on| {

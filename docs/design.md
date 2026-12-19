@@ -556,6 +556,8 @@ mark in `primary`. Label right of it in `text`, on a 28 px row.
 Unchecked: the empty black square. Hover: `hover` behind the box and
 the label. Disabled: the mark in primary 45% (`primary-disabled`), the
 label in `text-disabled-label`, the box unchanged.
+A line on what it does, if its label can't say it, is under the label:
+`text-secondary`, 24 px in.
 
 **Radio button.** Same as the checkbox, but round: 16 px circle,
 black fill, 1 px `checkbox-border`. Selected: a 6 px `primary` dot in
@@ -611,7 +613,9 @@ focus ring along its edge. It leads to a web page or to something in
 Dopamisk, and has a tooltip where its words don't say which.
 
 **Notification.** Dopamisk's own, over the game; the desktop's is always
-called a "desktop notification". A card in `surface-popup` with a 1 px
+called a "desktop notification". To the player ours is just the
+"notification", never "Dopamisk's": that sounds like a second system of
+alerts. A card in `surface-popup` with a 1 px
 `border-popup`, its bottom-right corner cut, and a 2 px `warning` bar
 at its left. The title in `text-strong`, where it is and what was said in
 `text`, three lines at most. A cross at its top right, 24 px wide,
