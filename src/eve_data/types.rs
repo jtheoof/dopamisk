@@ -165,6 +165,17 @@ impl Types {
             .get(&group.or_else(|| self.unnamed.get(&id).copied())?)
     }
 
+    /// The names of all categories, each with those of its groups.
+    pub fn kinds(&self) -> std::collections::BTreeMap<&str, std::collections::BTreeSet<&str>> {
+        let mut kinds = std::collections::BTreeMap::<_, std::collections::BTreeSet<_>>::new();
+        for group in self.types.values().map(|t| &self.groups[&t.group]) {
+            if let Some(category) = self.category_name(group.category) {
+                kinds.entry(category).or_default().insert(&*group.name);
+            }
+        }
+        kinds
+    }
+
     pub fn category_name(&self, id: u32) -> Option<&str> {
         self.categories.get(&id).map(String::as_str)
     }
@@ -221,6 +232,13 @@ mod tests {
 
     fn ship(name: &str) -> Option<&'static str> {
         types().ship(name).map(|t| t.name.as_str())
+    }
+
+    #[test]
+    fn groups_under_their_category() {
+        let kinds = types().kinds();
+        assert!(kinds["Ship"].contains("Frigate") && kinds["Asteroid"].contains("Ice"));
+        assert!(kinds.len() > 20 && !kinds["Ship"].contains("Ice"));
     }
 
     #[test]
