@@ -70,8 +70,12 @@ use crate::text_render::{self, Antialias, TextFont, TextMask};
 /// Height of the title strip above the box.
 const STRIP_H: i32 = 24;
 /// The strip is at least this wide, even over a narrow box.
-const STRIP_MIN_W: i32 = 340;
-const BUTTON_W: i32 = 64;
+const STRIP_MIN_W: i32 = 450;
+const BUTTON_W: i32 = 120;
+const BUTTON_PAD: i32 = 8;
+/// As the panel calls them.
+const APPLY: &str = "Apply Region";
+const CLOSE: &str = "Close the Box";
 /// Pointer this close to an edge (inside or out) resizes.
 const EDGE: i32 = 6;
 const MIN_SIZE: i32 = 8;
@@ -814,9 +818,23 @@ impl Picker {
         };
         text(canvas, &self.font, &status, 8, 2, apply.x - strip.x - 12);
         let (ax, ay, _, _) = local(&apply);
-        text(canvas, &self.font, "Apply", ax + 10, ay, BUTTON_W - 12);
+        text(
+            canvas,
+            &self.font,
+            APPLY,
+            ax + BUTTON_PAD,
+            ay,
+            BUTTON_W - BUTTON_PAD,
+        );
         let (cx, cy, _, _) = local(&cancel);
-        text(canvas, &self.font, "Close", cx + 10, cy, BUTTON_W - 8);
+        text(
+            canvas,
+            &self.font,
+            CLOSE,
+            cx + BUTTON_PAD,
+            cy,
+            BUTTON_W - BUTTON_PAD,
+        );
 
         // The box: a faint tint inside a 2 px border.
         let bw = self.rect.w;
@@ -1142,6 +1160,15 @@ mod tests {
         let half_out = Rect { x: 990, ..b };
         assert_eq!(region_for(&half_out, &WIN).unwrap().width, 20);
         assert!(region_for(&Rect { x: 0, ..b }, &WIN).is_none());
+    }
+
+    #[test]
+    fn names_fit_their_buttons() {
+        let font = TextFont::bundled();
+        for name in [APPLY, CLOSE] {
+            let mask = text_render::rasterize(&font, name, TEXT_EM, Antialias::Grayscale);
+            assert!(mask.width as i32 <= BUTTON_W - 2 * BUTTON_PAD, "{name}");
+        }
     }
 
     #[test]
