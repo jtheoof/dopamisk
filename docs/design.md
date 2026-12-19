@@ -1030,8 +1030,8 @@ The popup over a system with intel, ours as well:
   asked for it fades by when that was. If none can open, the option says
   why in `negative`, with a link to Alerts. The map alone (`dopamisk map`
   without Dopamisk) has no alerts: the option says that, and there's no
-  Notify Me About This.
-- **Notify Me About This**, on a line of its own below the details'
+  New Alert.
+- **New Alert**, with a bell, on a line of its own below the details'
   other buttons, starts an alert for that system in Alerts. Nothing is
   saved until the player does, and an alert being edited isn't lost.
 - On a row pointed at, dim and coloured text turns to `text`: the
