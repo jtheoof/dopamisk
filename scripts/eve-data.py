@@ -42,9 +42,9 @@ SITES_OUT = ASSETS / "sites.json"
 SCALE = 1e13
 # Metres in a light year, as EVE counts jump range.
 LIGHT_YEAR = 9.4607304725808e15
-# Types by category. Those nobody names in chat or sees on a d-scan are
-# left out, which keeps the file to a third.
-SKIPPED = {"SKINs", "Blueprint", "Personalization", "Special Edition Assets", "Expert Systems"}
+# Types by category. Those nobody names in chat, sees on a d-scan or looks
+# for among their assets are left out, which keeps the file to a half.
+SKIPPED = {"SKINs", "Personalization", "Special Edition Assets", "Expert Systems"}
 # Not published, but on a d-scan: wrecks, beacons, NPCs.
 ON_SCAN = {"Celestial", "Entity"}
 # Archetypes of dungeons to mine in: ore anomalies, hidden belts, ice belts.
@@ -94,6 +94,21 @@ def flat(position):
 
 
 def build_types(tables, source):
+def number(n):
+    """Without the .0 of a whole one."""
+    return int(n) if n == int(n) else n
+
+
+def size(t, is_ship):
+    """The volume in m3, then what it is when packaged if that's another,
+    and the mass in kg for ships."""
+    volume = number(t.get("volume", 0))
+    packaged = number(t.get("packagedVolume", volume))
+    if is_ship:
+        return [volume, packaged, round(t.get("mass", 0))]
+    return [volume] if packaged == volume else [volume, packaged]
+
+
     categories = {c["categoryID"]: c["name"]["en"] for c in tables["categories"]}
     groups = {g["groupID"]: g for g in tables["groups"]}
     category = lambda t: categories[groups[t["groupID"]]["categoryID"]]
@@ -107,10 +122,11 @@ def build_types(tables, source):
         "categories": sorted([i, n] for i, n in categories.items() if i in used_categories),
         # [groupID, name, categoryID]
         "groups": sorted([i, groups[i]["name"]["en"], groups[i]["categoryID"]] for i in used),
-        # [typeID, name, groupID], and the mass in kg for ships
+        # [typeID, name, groupID, volume], the volume when packaged if it's
+        # another, and the mass in kg for ships
         "types": sorted(
             [t["typeID"], t["name"]["en"], t["groupID"]]
-            + ([round(t.get("mass", 0))] if category(t) == "Ship" else [])
+            + size(t, category(t) == "Ship")
             for t in named
         ),
         # [name, typeID]: ships in EVE's other languages, where it differs
