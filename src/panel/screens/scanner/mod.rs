@@ -22,6 +22,7 @@ use gpui_kit_assets::IconName;
 use super::{Screen, Shared};
 use crate::clock::LocalTime;
 use crate::config::{Config, ScannerSettings};
+use crate::panel::history::{Arrival, Place};
 use crate::panel::kit::icons;
 use crate::panel_bridge::{self, UiRequest};
 use crate::pilots;
@@ -75,6 +76,14 @@ pub enum Status {
     Done(&'static str),
     /// Stays until something else is done.
     Problem(String),
+}
+
+/// Where one is in the window: the options, or a scan by its ID, if there's
+/// any.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum At {
+    Options,
+    Scan(Option<u64>),
 }
 
 pub struct Scan {
@@ -161,6 +170,32 @@ impl Screen for Scanner {
             s.held = false;
         });
         ScannerView::new(state, shared, window, cx)
+    }
+
+    fn place(&self, _: &App) -> Place {
+        Place::new(match self.options {
+            true => At::Options,
+            false => At::Scan(self.scan().map(|scan| scan.id)),
+        })
+    }
+
+    fn go(&mut self, to: &Place, cx: &mut Context<Self>) -> Arrival {
+        let there = match to.get() {
+            Some(At::Scan(Some(id))) => self.scans.iter().position(|s| s.id == *id),
+            Some(At::Scan(None)) if self.scans.is_empty() => Some(0),
+            Some(At::Scan(None)) => None,
+            _ => {
+                if !self.options {
+                    self.toggle_options(cx);
+                }
+                return Arrival::There;
+            }
+        };
+        let Some(index) = there else {
+            return Arrival::Gone;
+        };
+        self.select(index, cx);
+        Arrival::There
     }
 }
 
