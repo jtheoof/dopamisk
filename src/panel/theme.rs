@@ -158,6 +158,16 @@ pub mod size {
     pub const ASSET_OWNER: Pixels = px(130.);
     pub const ASSET_VOLUME: Pixels = px(130.);
     pub const ASSET_VALUE: Pixels = px(160.);
+    /// The form of a filter: what's compared, how, a whole condition, and how
+    /// wide it has to be for its name and its buttons on one line.
+    pub const FILTER_WHAT: Pixels = px(200.);
+    pub const FILTER_HOW: Pixels = px(160.);
+    pub const FILTER_FORM: Pixels = px(960.);
+    pub const FILTER_WIDE: Pixels = px(900.);
+    /// A number as it was understood, beside its field.
+    pub const FILTER_AMOUNT: Pixels = px(160.);
+    /// With less, the filters have New Filter under them.
+    pub const FILTER_STRIP: Pixels = px(240.);
     pub const ROW_MENU: Pixels = px(24.);
     /// How far Left and Right scroll a table sideways.
     pub const COLUMN_STEP: Pixels = px(80.);

@@ -131,6 +131,8 @@ pub mod icons {
     pub const DESTINATION: IconName = IconName::MapPin;
     pub const PIN: IconName = IconName::Pin;
     pub const HIDE: IconName = IconName::EyeOff;
+    /// The player's filters.
+    pub const FILTER: IconName = IconName::Funnel;
     pub const RELOAD: IconName = IconName::RotateCw;
     /// Close all that's open in a list.
     pub const CLOSE_ALL: IconName = IconName::FoldVertical;
@@ -230,7 +232,8 @@ pub mod assets {
             Pin,
             EyeOff,
             RotateCw,
-            FoldVertical
+            FoldVertical,
+            Funnel
         ]
     );
 
