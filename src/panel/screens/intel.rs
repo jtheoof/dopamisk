@@ -174,11 +174,11 @@ impl IntelView {
         Section::new("Friends and Hostiles")
             .subtitle("Your corporation, alliance and good contacts are friends.")
             .help(
-                "Pilots have the flag EVE shows for them. A green star is your corporation, \
-                 and a blue one your alliance. A blue plus is good standing, an orange or red \
-                 minus bad standing, and an amber equals sign none at all. Whoever has no flag \
-                 isn't known, and counts as hostile. With several characters, your main one \
-                 goes first.",
+                "Pilots have the flag EVE shows for them, in the colours of your main \
+                 character's overview. A star is your corporation or your alliance, a plus is \
+                 good standing, a minus bad standing, and an equals sign none at all. Whoever \
+                 has no flag isn't known, and counts as hostile. With several characters, your \
+                 main one goes first.",
             )
             .child(Note::new(says, tone))
             .child(div().flex().text_size(text::BODY).child(link))

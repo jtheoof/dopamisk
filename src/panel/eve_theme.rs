@@ -8,14 +8,19 @@
 //!   `{version, themes: [{id: <uuid>, name, tint, accent, focus, <4th>}]}`,
 //!   colours as `#AARRGGBB` strings.
 //!
+//!   The colours of its overview's flags are there too: see
+//!   `super::eve_flags`.
+//!
 //! Photon is the fallback whenever something is missing or unreadable.
 //! Finding the files (`locate`) reads the game logs for character names,
-//! so it's done once per main; reading them (`read`) is cheap, and
+//! so it's done when the main, the folder or the known accounts change;
+//! reading them (`read`) is cheap, and
 //! `Source::stamp` tells when to read again.
 
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use super::eve_flags::Flags;
 use super::tokens::{preset_by_id, Rgb, Seeds, PHOTON};
 use crate::config::Config;
 use crate::eve_settings::accounts::Accounts;
@@ -30,6 +35,8 @@ pub struct EveTheme {
     pub seeds: Seeds,
     /// EVE's "Only tint active window's background".
     pub only_tint_active: bool,
+    /// Its overview's, for our own flags.
+    pub flags: Flags,
 }
 
 impl Default for EveTheme {
@@ -38,6 +45,7 @@ impl Default for EveTheme {
             name: PHOTON.name.to_string(),
             seeds: PHOTON.seeds,
             only_tint_active: false,
+            flags: Flags::default(),
         }
     }
 }
@@ -62,7 +70,8 @@ impl Source {
 }
 
 /// Find the main character's settings files. Slow (it reads the game
-/// logs for names): call it off the UI thread, once per main and folder.
+/// logs for names): call it off the UI thread, and only when the
+/// main, the folder or the known accounts change.
 pub fn locate(config: &Config) -> Result<Source, String> {
     let main = config
         .main_character
@@ -103,13 +112,16 @@ pub fn locate(config: &Config) -> Result<Source, String> {
     })
 }
 
-/// The theme in `source`'s files; Photon for what can't be read.
+/// The theme in `source`'s files; Photon and EVE's own flags for what can't
+/// be read.
 pub fn read(source: &Source) -> EveTheme {
-    let Ok(data) = std::fs::read(&source.char_file) else {
-        return EveTheme::default();
-    };
-    let Ok(choice) = character_choice(&data) else {
-        return EveTheme::default();
+    let flags = Flags::read(&source.user_files);
+    let choice = std::fs::read(&source.char_file).ok();
+    let Some(choice) = choice.and_then(|data| character_choice(&data).ok()) else {
+        return EveTheme {
+            flags,
+            ..EveTheme::default()
+        };
     };
     let only_tint_active = choice.only_tint_active.unwrap_or(false);
     let (name, seeds) = match choice.theme_id.as_deref() {
@@ -127,6 +139,7 @@ pub fn read(source: &Source) -> EveTheme {
         name,
         seeds,
         only_tint_active,
+        flags,
     }
 }
 

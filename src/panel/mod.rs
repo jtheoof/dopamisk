@@ -82,6 +82,7 @@
 mod app;
 mod chrome;
 mod dock;
+mod eve_flags;
 mod eve_notifications;
 mod eve_theme;
 mod happened;

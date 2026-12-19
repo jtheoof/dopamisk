@@ -41,7 +41,8 @@ from screenshots of the live client and cross-checked with Rift
    subtitle. Longer explanations go in a tooltip or a `?` icon.
 5. **Theme-driven.** Every colour derives from four theme colours, as
    in EVE's colour themes, so a theme change recolours everything.
-   The one exception is pilots' tags, in zKillboard's colours.
+   The exceptions are pilots' tags, in zKillboard's colours, and their
+   flags, in those of the main's overview.
 6. **Snappy.** The window answers in the next frame, as the game does:
    no fades, no delays, no waiting. See Responsiveness.
 
@@ -141,6 +142,8 @@ against a backup:
   its `id`, not a dict keyed by UUID. The 4th colour sits under an
   interned key. Colours are `#AARRGGBB` strings (`#ff88c0d0`).
   Dopamisk's reader also accepts a dict keyed by UUID.
+- **Flags:** `core_user_<account id>.dat`, group `overview`, keys
+  `stateColors` and `flagStates2`: see Friends and Hostiles.
 - **Presets:** their colours aren't in the settings files, so Dopamisk
   ships the table above.
 - **Fallback:** Photon, when the main isn't set, the file can't be read,
@@ -196,7 +199,7 @@ Measured on the Nord theme. "Mix" means the seed blended over the
 surface at that opacity, which is how the client derives them. Every
 token lives in one theme module. No colour literal anywhere else, but
 for zKillboard's colours in `src/pilots/tags.rs` (see Pilots' Tags), EVE's
-flags in `src/panel/tokens.rs` (see Friends and Hostiles) and
+flags in `src/eve_settings/overview.rs` (see Friends and Hostiles) and
 the map's in `src/map/colors.rs`.
 
 ### Surfaces
@@ -940,7 +943,16 @@ good standing with me, my corporation or my alliance.
 - **The flag is EVE's**, in its colours and with its sign, before the
   name: a star, a plus, an equals sign or a minus. 12 px, in a place of
   14 px, with a lighter edge as the dark ones are lost on our surfaces.
-  The sign tells it without the colour.
+  The sign tells it without the colour: the plus, the equals sign and the
+  minus are on whole pixels, and white has at least 3 to 1 on the colour.
+  It isn't text, so it needs no 4.5, which EVE's yellow misses.
+- **Its colours are those of the main's overview**, read from EVE's
+  settings as the theme is, at the 75% the client draws them with. One
+  that's off, grey or black there has EVE's own colour, as here a flag is
+  always to be seen; no standing, which EVE itself has in grey, is yellow.
+  All flags have EVE's own colours without a main, if its settings can't be
+  found or read, and if it isn't known which account it's on and the
+  accounts differ.
 - **Nobody is a friend for lack of knowing.** Somebody we know nothing of
   has no flag, and counts as hostile. So do "+5", and a ship nobody said
   whose it is: with friends there it has a grey `?`, and its tooltip says

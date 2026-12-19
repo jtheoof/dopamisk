@@ -14,9 +14,6 @@
 //! EVE's own colours are in the client's code only, so they're here as well
 //! ([`State::colour`]): measured in the client in November 2026.
 
-// Local Threats and our own flags are to use it.
-#![allow(dead_code)]
-
 use super::marshal::{self, Key, Node};
 
 /// Where "flag" is in EVE's string table.
@@ -29,7 +26,7 @@ pub type Colour = [u8; 3];
 // Those EVE has to pick from, but for black and a dark turquoise.
 const RED: Colour = [191, 0, 0];
 const ORANGE: Colour = [255, 89, 0];
-const YELLOW: Colour = [255, 179, 0];
+pub const YELLOW: Colour = [255, 179, 0];
 const GREEN: Colour = [26, 153, 26];
 const BLUE: Colour = [51, 128, 255];
 const DARK_BLUE: Colour = [0, 38, 153];
@@ -211,6 +208,7 @@ impl Colortags {
     }
 
     /// In EVE's order.
+    #[allow(dead_code)] // Local Threats is to look for them all.
     pub fn iter(&self) -> impl Iterator<Item = &Colortag> {
         self.0.iter()
     }
@@ -267,28 +265,8 @@ fn colour(node: &Node) -> Option<Colour> {
 
 #[cfg(test)]
 mod tests {
-    use super::marshal::test_util::{dict, f, i, s, setting};
+    use super::marshal::test_util::{dict, f, flag, i, ids, rgba, s, seq, setting};
     use super::*;
-
-    fn seq(items: Vec<Node>) -> Node {
-        Node::Seq { op: 0x14, items }
-    }
-
-    fn ids(ids: &[i32]) -> Node {
-        seq(ids.iter().map(|&n| i(n)).collect())
-    }
-
-    /// The flag's surface, as EVE writes it.
-    fn flag() -> Node {
-        Node::Raw {
-            bytes: vec![0x11, FLAG],
-            key: None,
-        }
-    }
-
-    fn rgba(r: f64, g: f64, b: f64) -> Node {
-        seq(vec![f(r), f(g), f(b), f(1.0)])
-    }
 
     fn file(settings: Vec<(&str, Node)>) -> Vec<u8> {
         let settings = settings.into_iter().map(|(k, v)| (s(k), setting(v)));
@@ -307,8 +285,8 @@ mod tests {
             (
                 "stateColors",
                 dict(vec![
-                    (seq(vec![flag(), i(48)]), rgba(1.0, 0.7, 0.0)),
-                    (seq(vec![s("background"), i(13)]), rgba(0.0, 0.0, 0.0)),
+                    (seq(vec![flag(), i(48)]), rgba([1.0, 0.7, 0.0])),
+                    (seq(vec![s("background"), i(13)]), rgba([0.0, 0.0, 0.0])),
                 ]),
             ),
         ]);
@@ -346,10 +324,10 @@ mod tests {
     fn what_is_missing_or_odd_is_as_eve_starts() {
         let odd = dict(vec![
             (seq(vec![flag(), i(13)]), seq(vec![f(0.5)])),
-            (seq(vec![flag()]), rgba(0.0, 0.0, 0.0)),
-            (i(13), rgba(0.0, 0.0, 0.0)),
+            (seq(vec![flag()]), rgba([0.0, 0.0, 0.0])),
+            (i(13), rgba([0.0, 0.0, 0.0])),
             // A state there isn't yet, and one as text.
-            (seq(vec![flag(), i(200)]), rgba(0.0, 0.0, 0.0)),
+            (seq(vec![flag(), i(200)]), rgba([0.0, 0.0, 0.0])),
             (
                 seq(vec![s("flag"), i(50)]),
                 seq(vec![i(1), i(0), i(0), i(1)]),

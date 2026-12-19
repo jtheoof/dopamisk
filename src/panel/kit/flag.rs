@@ -2,23 +2,12 @@
 
 use super::badge::edge;
 use super::icons;
-use crate::panel::theme::{color, size};
-use crate::panel::tokens::{flags, Rgb, WHITE};
+use crate::panel::theme::{self, color, size};
+use crate::panel::tokens::WHITE;
 use crate::standings::Flag;
 use gpui::prelude::*;
-use gpui::{div, Div};
+use gpui::{div, App, Div, Window};
 use gpui_component::Icon;
-
-fn fill(flag: Flag) -> Rgb {
-    match flag {
-        Flag::Mine | Flag::Corporation => flags::CORPORATION,
-        Flag::Alliance | Flag::Excellent => flags::ALLIANCE,
-        Flag::Good => flags::GOOD,
-        Flag::Neutral => flags::NEUTRAL,
-        Flag::Bad => flags::BAD,
-        Flag::Terrible => flags::TERRIBLE,
-    }
-}
 
 fn sign(flag: Flag) -> Icon {
     match flag {
@@ -37,8 +26,16 @@ pub fn flag(flag: Option<Flag>) -> Div {
         .items_center()
         .justify_center()
         .size(size::ICON);
-    place.children(flag.map(|flag| {
-        let fill = fill(flag);
+    place.children(flag.map(Square))
+}
+
+/// Its colours are the theme's, which is only known when it's drawn.
+#[derive(IntoElement)]
+struct Square(Flag);
+
+impl RenderOnce for Square {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let fill = theme::flags(cx).fill(self.0);
         div()
             .flex()
             .items_center()
@@ -47,13 +44,14 @@ pub fn flag(flag: Option<Flag>) -> Div {
             .border_1()
             .border_color(color(edge(fill)))
             .bg(color(fill))
-            .child(sign(flag).size_full().text_color(color(WHITE)))
-    }))
+            .child(sign(self.0).size_full().text_color(color(WHITE)))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panel::eve_flags::Flags;
     use crate::panel::tokens::{Tokens, PRESETS};
 
     #[test]
@@ -69,8 +67,7 @@ mod tests {
             Bad,
             Terrible,
         ] {
-            let fill = fill(flag);
-            assert!(fill.contrast(WHITE) >= 4.5, "{flag:?}");
+            let fill = Flags::default().fill(flag);
             for preset in &PRESETS {
                 let t = Tokens::tinted(&preset.seeds);
                 for on in [t.surface, t.surface_popup, t.map_background] {
