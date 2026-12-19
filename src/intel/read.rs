@@ -3,7 +3,7 @@
 //!
 //! Nothing marks them in the log, and words can be several things, so
 //! every way to split the message is tried and the best one kept, as Rift
-//! does: "3x Sabre N2IS" is three Sabres in N2IS-B. What the game does
+//! does: "3x Sabre HED" is three Sabres in HED-GP. What the game does
 //! leave is two spaces after a link.
 
 use crate::eve_api::{is_pilot_name, Activity, Pilot};
@@ -433,7 +433,7 @@ impl Reader<'_> {
         way[at].link = false;
     }
 
-    /// "N2IS-B gate", "ansi N2IS-B"
+    /// "HED-GP gate", "ansi HED-GP"
     fn join_gate(&self, way: &mut Vec<Part>) {
         let [.., a, b] = &way[..] else {
             return;
@@ -452,7 +452,7 @@ impl Reader<'_> {
         self.replace(way, 2, Kind::Gate { to, ansiblex });
     }
 
-    /// "jumped N2IS-B", "going to the N2IS-B gate"
+    /// "jumped HED-GP", "going to the HED-GP gate"
     fn join_movement(&self, way: &mut Vec<Part>) {
         let verb = |part: &Part| {
             let text = self.part_text(part).to_lowercase();
@@ -703,7 +703,7 @@ mod tests {
             ("jumped", Inactive),
             ("Sabre", Inactive),
             ("Drake Navy", Dormant),
-            ("N2IS", Inactive),
+            ("HED", Inactive),
             ("Zo'e de-Lune Xqz", Inactive),
             ("at gate", Dormant),
         ]
@@ -723,7 +723,7 @@ mod tests {
 
     /// A message as read: its words, with what's known of them.
     fn said(text: &str) -> String {
-        let tokens = read(text, &["Deklein".into()], &names());
+        let tokens = read(text, &["Catch".into()], &names());
         let system = |i: usize| universe().systems[i].name.as_str();
         let show = |t: &Token| {
             let text = &t.text;
@@ -759,39 +759,39 @@ mod tests {
     #[test]
     fn reads_intel() {
         for (text, read) in [
-            ("N2IS-B  clr", "[N2IS-B] Clear"),
-            ("n2is nv", "[N2IS-B] NoVisual"),
+            ("HED-GP  clr", "[HED-GP] Clear"),
+            ("hed nv", "[HED-GP] NoVisual"),
             (
-                "N2IS-B  Ana Prime  Sabre*",
-                "[N2IS-B] <Ana Prime> {1 Sabre}",
+                "HED-GP  Ana Prime  Sabre*",
+                "[HED-GP] <Ana Prime> {1 Sabre}",
             ),
-            ("Ana Prime N2IS sabre", "<Ana Prime> [N2IS-B] {1 Sabre}"),
-            ("Ana Prime  Bob  +3 N2IS-B", "<Ana Prime> <Bob> +3 [N2IS-B]"),
-            ("3x Sabre N2IS-B", "{3 Sabre} [N2IS-B]"),
-            ("2 sabres on N2IS-B gate", "{2 Sabre} on Gate(N2IS-B)"),
-            ("kiki x2 n2is", "{2 Kikimora} [N2IS-B]"),
+            ("Ana Prime HED sabre", "<Ana Prime> [HED-GP] {1 Sabre}"),
+            ("Ana Prime  Bob  +3 HED-GP", "<Ana Prime> <Bob> +3 [HED-GP]"),
+            ("3x Sabre HED-GP", "{3 Sabre} [HED-GP]"),
+            ("2 sabres on HED-GP gate", "{2 Sabre} on Gate(HED-GP)"),
+            ("kiki x2 hed", "{2 Kikimora} [HED-GP]"),
             ("Sabre* *2 Loki*", "{2 Sabre} {1 Loki}"),
             (
                 "drake navy and navy drake",
                 "{1 Drake Navy Issue} and {1 Drake Navy Issue}",
             ),
-            ("12 hostiles 3T7-M8", "=12 [3T7-M8]"),
-            ("3t7 10+", "[3T7-M8] +10"),
-            ("gate camp n2is, bubbles", "GateCamp [N2IS-B] Bubbles"),
-            ("Bob jumped N2IS-B", "<Bob> To(N2IS-B)"),
-            ("Bob going to N2IS-B gate", "<Bob> To(N2IS-B)"),
-            ("Bob took the ansi N2IS-B", "<Bob> took the Ansi(N2IS-B)"),
-            ("N2IS-B  status?", "[N2IS-B] Status?"),
+            ("12 hostiles 36N-HZ", "=12 [36N-HZ]"),
+            ("36n 10+", "[36N-HZ] +10"),
+            ("gate camp hed, bubbles", "GateCamp [HED-GP] Bubbles"),
+            ("Bob jumped HED-GP", "<Bob> To(HED-GP)"),
+            ("Bob going to HED-GP gate", "<Bob> To(HED-GP)"),
+            ("Bob took the ansi HED-GP", "<Bob> took the Ansi(HED-GP)"),
+            ("HED-GP  status?", "[HED-GP] Status?"),
             ("clr?", "Status?"),
             ("loc ?", "Location?"),
             (
-                "Kill: Zo'e de-Lune Xqz (Sabre) in N2IS-B",
-                "Kill(Zo'e de-Lune Xqz, Sabre) in [N2IS-B]",
+                "Kill: Zo'e de-Lune Xqz (Sabre) in HED-GP",
+                "Kill(Zo'e de-Lune Xqz, Sabre) in [HED-GP]",
             ),
-            ("https://example.com/a N2IS-B", "Url [N2IS-B]"),
+            ("https://example.com/a HED-GP", "Url [HED-GP]"),
             ("J105934 wh", "[J105934] Wormhole"),
-            ("сlr n2is", "Clear [N2IS-B]"),
-            ("N2IS-B*  Bob (剑齿虎级)", "[N2IS-B] <Bob> {1 Sabre}"),
+            ("сlr hed", "Clear [HED-GP]"),
+            ("HED-GP*  Bob (剑齿虎级)", "[HED-GP] <Bob> {1 Sabre}"),
         ] {
             assert_eq!(said(text), read, "{text}");
         }
@@ -809,14 +809,14 @@ mod tests {
             assert_eq!(said(text), text);
         }
         // The name of an item, and of a pilot nobody has seen for long.
-        assert_eq!(said("N2IS-B at gate"), "[N2IS-B] at gate");
+        assert_eq!(said("HED-GP at gate"), "[HED-GP] at gate");
         // But a name of plain words is one when linked or written so.
-        assert_eq!(said("Moon Child  N2IS-B"), "<Moon Child> [N2IS-B]");
+        assert_eq!(said("Moon Child  HED-GP"), "<Moon Child> [HED-GP]");
     }
 
     #[test]
     fn every_word_is_kept() {
-        for text in ["", " ", "a  b", "N2IS-B  ", "  x", "Ana Prime   Bob"] {
+        for text in ["", " ", "a  b", "HED-GP  ", "  x", "Ana Prime   Bob"] {
             let tokens = read(text, &[], &names());
             let words: Vec<&str> = tokens.iter().map(|t| t.text.as_str()).collect();
             assert_eq!(words.join(" "), text);
@@ -825,9 +825,9 @@ mod tests {
 
     #[test]
     fn asks_about_few_names() {
-        let names = possible_names("Ana Prime  is at the gate in N2IS-B");
+        let names = possible_names("Ana Prime  is at the gate in HED-GP");
         assert!(names.contains(&"Ana Prime".to_string()));
-        assert!(names.contains(&"N2IS-B".to_string()));
+        assert!(names.contains(&"HED-GP".to_string()));
         assert!(!names.contains(&"gate".to_string()));
         assert!(!names.contains(&"at the gate".to_string()));
         // Across the end of a link there's no name.

@@ -358,7 +358,7 @@ mod tests {
     fn a_channel_is_added_once() {
         let mut c = Config::build_default(1920, 1080);
         add_channel(&mut c, "some intel");
-        c.intel.channels[0].region = Some("Deklein".into());
+        c.intel.channels[0].region = Some("Catch".into());
         add_channel(&mut c, "some intel");
         assert_eq!(c.intel.channels.len(), 1);
         assert!(c.intel.channels[0].region.is_some());

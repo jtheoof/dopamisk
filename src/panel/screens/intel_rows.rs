@@ -330,7 +330,7 @@ fn marked(mark: Hsla, icon: IconName, color: Hsla, words: AnyElement) -> Div {
         .child(words)
 }
 
-/// "N2IS-B 3 j", and its region with `region`: a system, with what's
+/// "HED-GP 3 j", and its region with `region`: a system, with what's
 /// said around its name. A click shows it on the map, if it's on it.
 /// `id` is its own in its row.
 pub fn system(

@@ -379,8 +379,8 @@ mod tests {
 
     #[test]
     fn finds_what_is_meant() {
-        let h = heard("n2is 剑齿虎级 and friends");
-        for term in ["n2is-b", "sabre", "friends", "scout", ""] {
+        let h = heard("hed 剑齿虎级 and friends");
+        for term in ["hed-gp", "sabre", "friends", "scout", ""] {
             assert!(matches(&h, term), "{term}");
         }
         assert!(!matches(&h, "loki"));

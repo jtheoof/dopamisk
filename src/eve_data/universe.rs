@@ -99,7 +99,7 @@ pub struct Universe {
     /// Indices into `systems`, each pair once.
     pub gates: Vec<(usize, usize)>,
     by_name: HashMap<String, usize>,
-    /// The first 2 to 4 letters of names like N2IS-B, lowercase, to the
+    /// The first 2 to 4 letters of names like HED-GP, lowercase, to the
     /// systems that start so.
     by_start: HashMap<String, Vec<usize>>,
     /// Per system, those a gate leads to.
@@ -170,7 +170,7 @@ impl Universe {
     }
 
     /// The system a player means: its name in any case, with 0 and O
-    /// mixed up, or the first 2 to 4 letters of one like N2IS-B. One that
+    /// mixed up, or the first 2 to 4 letters of one like HED-GP. One that
     /// could be several is the only one in `regions` (names), or none.
     pub fn find_said(&self, said: &str, regions: &[String]) -> Option<usize> {
         self.find_start(said, regions)
@@ -304,8 +304,8 @@ mod tests {
         let data = data();
         assert_eq!(region_of(&data, "Jita"), "The Forge");
         assert_eq!(region_of(&data, "Amarr"), "Domain");
-        assert_eq!(region_of(&data, "N2IS-B"), "Deklein");
-        assert_eq!(region_of(&data, "n2is-b"), "Deklein");
+        assert_eq!(region_of(&data, "HED-GP"), "Catch");
+        assert_eq!(region_of(&data, "hed-gp"), "Catch");
         let jita = data.find("Jita").unwrap();
         let perimeter = data.find("Perimeter").unwrap();
         assert!(data
@@ -319,18 +319,18 @@ mod tests {
     #[test]
     fn schematic_layout_keeps_neighbours_close() {
         // position2D is a schematic layout: gates inside a region are short
-        // compared with the region. Deklein's 3T7-M8 and N2IS-B are
+        // compared with the region. Catch's SV5-8N and HED-GP are
         // neighbours on CCP's map.
         let data = data();
-        let a = &data.systems[data.find("3T7-M8").unwrap()];
-        let b = &data.systems[data.find("N2IS-B").unwrap()];
-        let deklein: Vec<&System> = data
+        let a = &data.systems[data.find("SV5-8N").unwrap()];
+        let b = &data.systems[data.find("HED-GP").unwrap()];
+        let catch: Vec<&System> = data
             .systems
             .iter()
             .filter(|s| s.region == a.region)
             .collect();
-        let width = deklein.iter().map(|s| s.xy().0).fold(f32::MIN, f32::max)
-            - deklein.iter().map(|s| s.xy().0).fold(f32::MAX, f32::min);
+        let width = catch.iter().map(|s| s.xy().0).fold(f32::MIN, f32::max)
+            - catch.iter().map(|s| s.xy().0).fold(f32::MAX, f32::min);
         let gate = (a.xy().0 - b.xy().0).hypot(a.xy().1 - b.xy().1);
         assert!(gate < width / 4.0, "gate {gate}, region {width}");
     }
@@ -343,9 +343,9 @@ mod tests {
             data.find_said(said, &regions)
                 .map(|i| data.systems[i].name.as_str())
         };
-        assert_eq!(name("n2is-b", &[]), Some("N2IS-B"));
-        assert_eq!(name("N2IS", &[]), Some("N2IS-B"));
-        assert_eq!(name("3T7", &["Deklein"]), Some("3T7-M8"));
+        assert_eq!(name("hed-gp", &[]), Some("HED-GP"));
+        assert_eq!(name("HED", &[]), Some("HED-GP"));
+        assert_eq!(name("36N", &["Catch"]), Some("36N-HZ"));
         // An O for the zero; but O-VWPB is there as well as 0-VWPB.
         assert_eq!(name("O-3VW8", &[]), Some("0-3VW8"));
         assert_eq!(name("O-VWPB", &[]), Some("O-VWPB"));

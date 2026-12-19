@@ -82,7 +82,7 @@ mod tests {
         for dock in ["station_id", "structure_id"] {
             let docked = read(&format!(r#"{{"solar_system_id": {jita}, "{dock}": 1}}"#));
             assert!(docked.is_docked(at("Jita")), "{dock}");
-            assert!(!docked.is_docked(at("N2IS-B")), "gone since");
+            assert!(!docked.is_docked(at("HED-GP")), "gone since");
         }
     }
 }

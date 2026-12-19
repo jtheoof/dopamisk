@@ -368,12 +368,12 @@ mod tests {
     #[test]
     fn grayscale_and_subpixel_masks_have_ink() {
         let font = TextFont::bundled();
-        let gray = rasterize(&font, "Ryncke", 14.0, Antialias::Grayscale);
+        let gray = rasterize(&font, "Ana", 14.0, Antialias::Grayscale);
         assert!(!gray.subpixel);
         assert_eq!(gray.data.len(), gray.width * gray.height);
         assert!(gray.data.iter().any(|&a| a > 200), "no solid stems");
 
-        let rgb = rasterize(&font, "Ryncke", 14.0, Antialias::SubpixelRgb);
+        let rgb = rasterize(&font, "Ana", 14.0, Antialias::SubpixelRgb);
         assert!(rgb.subpixel);
         assert_eq!(rgb.data.len(), rgb.width * rgb.height * 3);
         // Subpixel coverage differs between channels somewhere.

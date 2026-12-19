@@ -116,7 +116,7 @@ measurements can be trusted.
 Dopamisk uses one theme for its whole UI: the main character's. It
 reads it from the EVE settings files, which Dopamisk already parses
 (`src/eve_settings/marshal.rs`), and recolours itself when they change.
-Found on 2026-12-17 by switching Ryncke from Nord to Photon and diffing
+Found on 2026-12-17 by switching a character from Nord to Photon and diffing
 against a backup:
 
 - **Which theme:** `core_char_<character id>.dat`, group `ui`, key

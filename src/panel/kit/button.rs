@@ -123,7 +123,7 @@ impl Button {
     }
 
     /// What a screen reader says, when the label alone isn't clear
-    /// ("Remove Moona Rockaya" for a chip showing the name).
+    /// ("Remove Mira Testpilot" for a chip showing the name).
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessibility_label = Some(label.into());
         self

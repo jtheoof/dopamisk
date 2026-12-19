@@ -246,19 +246,19 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("dopamisk-follow-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let lines = "[ 2026.12.18 10:00:00 ] EVE System > Channel MOTD: N2IS-B clr\n\
-                     [ 2026.12.18 10:00:01 ] Scout > 3T7  +3\n";
+        let lines = "[ 2026.12.18 10:00:00 ] EVE System > Channel MOTD: HED-GP clr\n\
+                     [ 2026.12.18 10:00:01 ] Scout > 36N  +3\n";
         log(&dir, "some intel", 1, lines);
         log(&dir, "some intel", 2, lines);
         log(
             &dir,
             "Corp",
             1,
-            "[ 2026.12.18 10:00:02 ] Scout > N2IS-B  +5\n",
+            "[ 2026.12.18 10:00:02 ] Scout > HED-GP  +5\n",
         );
         let channel = IntelChannel {
             name: "some intel".into(),
-            region: Some("Deklein".into()),
+            region: Some("Catch".into()),
         };
         let settings = Settings {
             intel: IntelSettings {
@@ -273,7 +273,7 @@ mod tests {
         let now = 1_797_588_060;
         let nobody = |_: &[String]| read::Names::new();
         let update = follower.poll(now, &[], nobody);
-        let system = eve_data::universe().find("3T7-M8").unwrap();
+        let system = eve_data::universe().find("36N-HZ").unwrap();
         assert_eq!(update.heard.len(), 1, "once, not the topic nor the corp");
         assert_eq!(update.heard[0].system, Some(system));
         let known = update.known.unwrap();

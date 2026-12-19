@@ -279,12 +279,12 @@ mod tests {
 
     #[test]
     fn an_alert_for_a_system_can_be_saved_as_it_is() {
-        let mut draft = Draft::of(0, hostiles_in("N2IS-B"), None);
+        let mut draft = Draft::of(0, hostiles_in("HED-GP"), None);
         assert_eq!(draft.problem(), None);
         assert!(!draft.is_changed());
         assert_eq!(
             draft.rule().when.sentence(),
-            "When any pilot, any ship or a gate camp is reported in N2IS-B"
+            "When any pilot, any ship or a gate camp is reported in HED-GP"
         );
         draft.intel.to = 2;
         assert!(draft.is_changed());
@@ -303,11 +303,11 @@ mod tests {
         assert_eq!(game.name, None, "of no use here");
         draft.kind = Kind::Intel;
         assert_eq!(draft.rule(), rule(3));
-        draft.intel.near = Near::System(" n2is-b".into());
+        draft.intel.near = Near::System(" hed-gp".into());
         let When::Intel(intel) = draft.rule().when else {
             panic!();
         };
-        assert_eq!(intel.near, Near::System("N2IS-B".into()));
+        assert_eq!(intel.near, Near::System("HED-GP".into()));
         draft.does_mut().popup = false;
         assert_eq!(draft.problem(), None);
         draft.does_mut().sound = None;

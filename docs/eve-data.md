@@ -96,7 +96,7 @@ root:
    still covers known space (counts), that every system's region and
    every gate's ends exist, that IDs, names and positions are unique,
    and that a few landmarks hold (Jita in The Forge, the Jita–Perimeter
-   gate, N2IS-B in Deklein, short gates inside a region). If CCP really
+   gate, HED-GP in Catch, short gates inside a region). If CCP really
    renamed or moved a landmark, update the test and say so in the
    commit.
 

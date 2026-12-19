@@ -91,11 +91,11 @@ mod tests {
         ];
         let mut config = Config::build_default(1920, 1080);
         config.main_character = Some("Main".into());
-        config.map.regions = vec!["Deklein".into()];
+        config.map.regions = vec!["Catch".into()];
         let mut has = |near| {
             config.intel.feed.near = near;
             let range = Range::new(&config, &alts);
-            ["Perimeter", "Amarr", "VFK-IV"].map(|name| range.has(system(name), &jumps))
+            ["Perimeter", "Amarr", "HED-GP"].map(|name| range.has(system(name), &jumps))
         };
         assert_eq!(has(Near::Jumps), [true, false, false]);
         assert_eq!(has(Near::Regions), [true, true, false]);

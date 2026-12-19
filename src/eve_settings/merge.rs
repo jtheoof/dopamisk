@@ -684,7 +684,11 @@ mod tests {
                     (s("34"), setting(i(intel))),
                     (
                         s("34_names"),
-                        setting(s(if intel == 0 { "wc.Dek" } else { "wc.Vale" })),
+                        setting(s(if intel == 0 {
+                            "north.intel"
+                        } else {
+                            "south.intel"
+                        })),
                     ),
                     (s("ChatWindowStack"), setting(i(chat))),
                     (s("overviewTabs"), setting(i(overview))),

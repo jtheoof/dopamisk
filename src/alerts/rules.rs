@@ -653,7 +653,7 @@ impl When {
 }
 
 impl Intel {
-    /// "within 5 jumps of N2IS-B".
+    /// "within 5 jumps of HED-GP".
     fn place_words(&self) -> String {
         let who = match &self.near {
             Near::AnyCharacter if self.undocked => "your undocked characters",
@@ -729,7 +729,7 @@ mod tests {
     #[test]
     fn intel_reads_as_a_sentence() {
         use Reported::*;
-        let system = || Near::System("N2IS-B".into());
+        let system = || Near::System("HED-GP".into());
         let mut named = intel(&[], system(), 0, 0);
         named.pilots = vec!["Ana Prime".into()];
         named.ship_classes = vec!["Interdictor".into()];
@@ -760,15 +760,15 @@ mod tests {
             ),
             (
                 intel(&[Pilots, Wormhole, Skyhook], system(), 3, 5),
-                "When any pilot, a wormhole or a skyhook is reported 3 to 5 jumps from N2IS-B",
+                "When any pilot, a wormhole or a skyhook is reported 3 to 5 jumps from HED-GP",
             ),
             (
                 intel(&[Ships], system(), 2, 2),
-                "When any ship is reported 2 jumps from N2IS-B",
+                "When any ship is reported 2 jumps from HED-GP",
             ),
             (
                 named,
-                "When Ana Prime or any Interdictor is reported in N2IS-B",
+                "When Ana Prime or any Interdictor is reported in HED-GP",
             ),
         ] {
             assert_eq!(When::Intel(intel).sentence(), says);
@@ -838,7 +838,7 @@ mod tests {
         assert!(problem(intel(&[Reported::Ess], Near::AnyCharacter, 6, 5)).is_some());
         assert!(problem(intel(&[Reported::Ess], near("Nowhere"), 0, 5)).is_some());
         assert!(problem(intel(&[Reported::Ess], near(""), 0, 5)).is_some());
-        assert_eq!(problem(intel(&[Reported::Ess], near("n2is-b"), 0, 5)), None);
+        assert_eq!(problem(intel(&[Reported::Ess], near("hed-gp"), 0, 5)), None);
         assert!(When::Chat(Chat::default()).problem().is_some());
         assert!(When::Game(Game::default()).problem().is_some());
     }
@@ -886,7 +886,7 @@ mod tests {
     #[test]
     fn a_config_is_written_and_read() {
         let mut settings = AlertSettings::default();
-        let mut classes = intel(&[Reported::GateCamp], Near::System("N2IS-B".into()), 1, 3);
+        let mut classes = intel(&[Reported::GateCamp], Near::System("HED-GP".into()), 1, 3);
         classes.ship_classes = vec!["Interdictor".into()];
         // Not there unless it's on: an older Dopamisk's is left as it was.
         let text = toml::to_string(&classes).unwrap();
@@ -917,7 +917,7 @@ mod tests {
             [[rules]]
             popup = true
             sound = "alarm"
-            when = { what = "intel", of = ["pilots"], near = { system = "N2IS-B" }, to = 3 }
+            when = { what = "intel", of = ["pilots"], near = { system = "HED-GP" }, to = 3 }
             [[rules]]
             when = { what = "game", of = ["scrambled", "out-of-charges"] }
         "#;

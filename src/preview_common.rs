@@ -260,7 +260,7 @@ mod tests {
 
     #[test]
     fn eve_clients_and_the_panel_keep_previews_up() {
-        assert!(focus_keeps_previews(Some("EVE - Ryncke")));
+        assert!(focus_keeps_previews(Some("EVE - Ana")));
         assert!(focus_keeps_previews(Some(PANEL_TITLE)));
         assert!(focus_keeps_previews(Some("Dopamisk - Intel Feed")));
         assert!(!focus_keeps_previews(Some("Dopamisk — Mozilla Firefox")));
