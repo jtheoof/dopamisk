@@ -144,7 +144,7 @@ impl Panel {
             store: store.clone(),
             live,
             status,
-            mining: Mining::start(&intel, matches!(mode, Mode::Window(_)), cx),
+            mining: Mining::start(&store, &intel, matches!(mode, Mode::Window(_)), cx),
             intel,
             logins: Logins::new(cx),
             pilots: cx.new(|_| Known::default()),
