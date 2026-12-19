@@ -27,11 +27,14 @@ use self::draft::{Draft, Kind, Step};
 use self::popup::Popups;
 use super::{Screen, Shared};
 use crate::alerts::docked::docked;
-use crate::alerts::engine::{Alert, Engine};
+use crate::alerts::engine::{self, Alert, Engine};
 use crate::alerts::rules::{AlertSettings, Rule, Sound, When};
 use crate::alerts::sound;
 use crate::alerts::watch::{self, Wanted};
 use crate::eve_login::Logins;
+use crate::eve_notifications::examples;
+use crate::eve_notifications::kinds::Group;
+use crate::eve_notifications::message::Message;
 #[cfg(unix)]
 use crate::feed::Threat;
 use crate::intel::positions::now;
@@ -44,16 +47,20 @@ use crate::local_scan::Watch;
 use crate::notifications::sighted;
 use crate::notifications::{Notification, Origin};
 use crate::notify::Urgency;
+use crate::panel::eve_notifications as eve;
 use crate::panel::history::{Arrival, Form, Forms, Place};
 use crate::panel::intel::{AskedFor, Intel, News, Told};
 use crate::panel::kit::icons;
 use crate::panel::layer;
 use crate::panel::theme::size;
 use crate::panel_bridge::UiRequest;
+use crate::standings::Standings;
 pub use view::AlertsView;
 
 /// How often to see whether a fight is over, while one is waited for.
 const TICK: Duration = Duration::from_secs(1);
+/// How long ago an example happened, in seconds: they're all told late.
+const EXAMPLE_AGE: i64 = 8 * 60;
 
 pub struct Alerts {
     shared: Shared,
@@ -258,8 +265,34 @@ impl Alerts {
             }
         })
         .detach();
+        cx.subscribe(&self.shared.eve, |this, _, event: &eve::Event, cx| {
+            this.notified(event, cx);
+        })
+        .detach();
         #[cfg(unix)]
         self.watch_sightings(cx);
+    }
+
+    /// EVE notified my characters of something. The Feed has it already.
+    fn notified(&mut self, event: &eve::Event, cx: &mut Context<Self>) {
+        match event {
+            eve::Event::Came(news) => {
+                self.engine.positions = (*self.shared.intel.read(cx).positions).clone();
+                let told = self.engine.notified(news, now());
+                let happened = self.shared.happened.clone();
+                happened.update(cx, |h, cx| {
+                    told.asked.iter().for_each(|asked| h.asked_eve(asked, cx));
+                });
+                for alert in &told.alerts {
+                    self.alert(alert, cx);
+                }
+            }
+            eve::Event::LoggedOut(gone) => {
+                self.popups.update(cx, |p, cx| p.logged_out(gone, cx));
+            }
+            // The Feed says it.
+            eve::Event::Silent => {}
+        }
     }
 
     /// Keep in the Feed what the threat watch alerts about, and show it if
@@ -480,9 +513,19 @@ impl Alerts {
     }
 
     fn alert(&mut self, alert: &Alert, cx: &mut Context<Self>) {
+        self.alert_by(alert, Popups::show, cx);
+    }
+
+    /// `show`: how it comes among the notifications that are there.
+    fn alert_by(
+        &mut self,
+        alert: &Alert,
+        show: fn(&mut Popups, &Alert, &mut Context<Popups>),
+        cx: &mut Context<Self>,
+    ) {
         let popup = alert.popup && Popups::supported(cx) == Some(true);
         if popup {
-            self.popups.update(cx, |p, cx| p.show(alert, cx));
+            self.popups.update(cx, |p, cx| show(p, alert, cx));
         }
         if alert.desktop || (alert.popup && !popup) {
             popup::send_to_desktop(alert);
@@ -557,18 +600,54 @@ impl Alerts {
 
     /// Do what `rule` does, as if it had happened.
     fn try_rule(&mut self, rule: &Rule, cx: &mut Context<Self>) {
-        let alert = Alert {
-            note: Notification {
+        // What EVE notifies of is seldom there to wait for: one that's made
+        // up shows what it looks like.
+        let example = match &rule.when {
+            When::Eve(eve) => {
+                let of = eve.of.first().copied().unwrap_or(Group::Attacked);
+                examples::of(of, now() - EXAMPLE_AGE)
+            }
+            _ => None,
+        };
+        let note = match example {
+            Some(example) => {
+                let title = format!("Example: {}", example.within_title());
+                let note = engine::eve::note(&Rc::new(example), &Standings::default(), &[]);
+                Notification { title, ..note }
+            }
+            None => Notification {
                 title: "Alerts look like this".into(),
                 ..Notification::new(now(), Origin::Game, rule.when.sentence())
             },
+        };
+        self.try_with(note, rule, cx);
+    }
+
+    /// Show one that EVE has told, with what the rule in the form does.
+    fn show_again(&mut self, message: &Rc<Message>, cx: &mut Context<Self>) {
+        let Page::Form(draft) = &self.page else {
+            return;
+        };
+        let rule = draft.rule();
+        let who = self.shared.standings.read(cx).known();
+        let positions = self.shared.intel.read(cx).positions.clone();
+        let note = Notification {
+            title: format!("Shown again: {}", message.within_title()),
+            ..engine::eve::note(message, &who, &positions)
+        };
+        self.try_with(note, &rule, cx);
+    }
+
+    fn try_with(&mut self, note: Notification, rule: &Rule, cx: &mut Context<Self>) {
+        let alert = Alert {
+            note,
             repeats: false,
             popup: rule.popup,
             desktop: rule.desktop,
             urgency: rule.urgency,
             sound: None,
         };
-        self.alert(&alert, cx);
+        self.alert_by(&alert, Popups::show_tried, cx);
         self.trouble = None;
         if let Some(sound) = &rule.sound {
             self.try_sound(sound, cx);
@@ -600,6 +679,12 @@ impl Alerts {
         self.shared.regions.update(cx, |regions, cx| {
             regions.shown(Self::TITLE, shows.then_some(watches), cx);
         });
+        let details = |d: &Draft| !d.is_new() || d.step() == Step::Details;
+        let lists = match &self.page {
+            Page::Form(d) => self.visible && d.kind() == Some(Kind::Eve) && details(d),
+            Page::Rules => false,
+        };
+        self.shared.eve.update(cx, |eve, cx| eve.show(lists, cx));
     }
 
     /// The watchers whose details are in sight, with what sets where they
@@ -771,7 +856,7 @@ impl Alerts {
                 // It was about the step left.
                 self.trouble = None;
             }
-            let shown = |d: &Draft| (d.step(), d.watches().to_vec());
+            let shown = |d: &Draft| (d.step(), d.kind(), d.watches().to_vec());
             if shown(draft) != shown(&before) {
                 self.look(cx);
             }

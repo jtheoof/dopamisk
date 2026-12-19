@@ -8,8 +8,6 @@
 //! What happened before Dopamisk started, or too long ago, is no news.
 //! EVE's notifications are late by nature: see `eve`.
 
-// Told of them next.
-#[allow(dead_code)]
 pub mod eve;
 
 use super::game_log::{Event, Happened};

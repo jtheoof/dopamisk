@@ -3,6 +3,7 @@
 //! draft in the state at once, and the sentence above the buttons says what
 //! it means: there it moves nothing when it takes another line.
 
+mod eve;
 mod threat;
 
 use std::path::PathBuf;
@@ -135,6 +136,7 @@ impl Editor {
                 this.sync(window, cx)
             }),
             cx.observe(&shared.logins, |_, _, cx| cx.notify()),
+            cx.observe(&shared.eve, |_, _, cx| cx.notify()),
             cx.observe_in(&shared.regions, window, |this, _, window, cx| {
                 this.regions_changed(window, cx)
             }),
@@ -513,14 +515,19 @@ impl Editor {
     }
 
     /// The fields of its kind.
-    fn details(&self, d: &Draft, narrow: bool, cx: &Context<Self>) -> Vec<AnyElement> {
+    fn details(
+        &self,
+        d: &Draft,
+        narrow: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
         match d.kind() {
             Some(Kind::Intel) => self.intel(d, narrow, cx),
             Some(Kind::Game) => self.game(d, narrow),
             Some(Kind::Chat) => self.chat(d, narrow),
             Some(Kind::Threat) => self.threat(d, cx),
-            // Its fields come with the asking.
-            Some(Kind::Eve) => Vec::new(),
+            Some(Kind::Eve) => self.eve(d, window, cx),
             None => Vec::new(),
         }
     }
@@ -800,6 +807,7 @@ impl Editor {
         Section::new("What to Do")
             .action(try_it)
             .children(self.cant_go_off(d, cx))
+            .children(self.eve_cant_go_off(d, cx))
             .children(self.rows_start(d))
             .child(self.flag("Show a Notification", d.does().popup, |d, on| {
                 d.does_mut().popup = on
@@ -839,6 +847,14 @@ impl Editor {
                 ))
             })
             .child(line("Don't Repeat For", narrow).child(filling(Dropdown::new(&self.pause))))
+            .when(
+                d.kind() == Some(Kind::Eve) && d.does().repeat_secs > 0,
+                |s| {
+                    let says = "For more of the same about the same thing, such as a structure. \
+                         Anything else is told at once.";
+                    s.child(Note::new(says, Tone::Secondary))
+                },
+            )
             .when(silences, |s| {
                 let says = "Those who come meanwhile are only in the Feed.";
                 s.child(Note::new(says, Tone::Secondary))
@@ -1050,7 +1066,7 @@ impl Render for Editor {
         let says = !new || step > Step::Kind;
         let parts = match step {
             _ if !new => {
-                let mut parts = self.details(&d, narrow, cx);
+                let mut parts = self.details(&d, narrow, window, cx);
                 parts.push(self.does(&d, narrow, cx));
                 parts
             }
@@ -1061,7 +1077,7 @@ impl Render for Editor {
                     .chain(kinds)
                     .collect()
             }
-            Step::Details => self.details(&d, narrow, cx),
+            Step::Details => self.details(&d, narrow, window, cx),
             Step::Does => vec![self.does(&d, narrow, cx)],
         };
         let parts = parts.into_iter().map(|part| div().flex_none().child(part));

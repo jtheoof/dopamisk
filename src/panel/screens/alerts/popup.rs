@@ -11,7 +11,7 @@
 //! still isn't enough room.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::pin::pin;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -32,6 +32,7 @@ use crate::alerts::rules::{PopupSettings, Spot};
 use crate::clock::ago;
 use crate::eve_data;
 use crate::eve_monitor;
+use crate::eve_notifications::book::without;
 use crate::intel::popup::Popup;
 use crate::intel::positions;
 use crate::local_scan::Watch;
@@ -90,6 +91,9 @@ pub struct Popups {
     shared: Shared,
     /// The oldest first.
     cards: Vec<Card>,
+    /// What EVE notified of that has no room yet: what's late already
+    /// doesn't put away what isn't.
+    waiting: VecDeque<Alert>,
     next_id: usize,
     told: HashMap<About, Said>,
     /// The card showing its details: it stays until it's closed.
@@ -151,6 +155,7 @@ impl Popups {
         Popups {
             shared: shared.clone(),
             cards: Vec::new(),
+            waiting: VecDeque::new(),
             next_id: 0,
             told: HashMap::new(),
             open: None,
@@ -178,8 +183,42 @@ impl Popups {
         self.add(alert, true, None, cx);
     }
 
-    pub fn show(&mut self, alert: &Alert, cx: &mut Context<Self>) {
+    /// Somebody wants to see it now.
+    pub fn show_tried(&mut self, alert: &Alert, cx: &mut Context<Self>) {
         self.add(alert, false, None, cx);
+    }
+
+    pub fn show(&mut self, alert: &Alert, cx: &mut Context<Self>) {
+        if alert.note.origin == Origin::Eve && self.cards.len() >= CARDS {
+            self.waiting.push_back(alert.clone());
+            return;
+        }
+        self.add(alert, false, None, cx);
+    }
+
+    /// Show those that wait, as far as there's room now.
+    fn show_waiting(&mut self, cx: &mut Context<Self>) {
+        while self.cards.len() < CARDS {
+            let Some(alert) = self.waiting.pop_front() else {
+                return;
+            };
+            self.add(&alert, false, None, cx);
+        }
+    }
+
+    /// These characters logged out: what EVE notified only them of goes.
+    pub fn logged_out(&mut self, gone: &HashSet<u64>, cx: &mut Context<Self>) {
+        let stays = |note: &mut Notification| {
+            let any = !note.eve.is_empty();
+            without(&mut note.eve, gone, |m| m);
+            !any || !note.eve.is_empty()
+        };
+        self.waiting.retain_mut(|alert| stays(&mut alert.note));
+        self.cards.retain_mut(|card| stays(&mut card.alert.note));
+        let there = |id: &mut usize| !self.cards.iter().any(|c| c.id == *id);
+        self.open.take_if(there);
+        // The rest is as when one's time is over.
+        cx.notify();
     }
 
     /// Show it on the card about the same, if there's one. `news` counts
@@ -342,6 +381,7 @@ impl Popups {
             let now = Instant::now();
             let open = self.open;
             self.cards.retain(|c| c.until > now || open == Some(c.id));
+            self.show_waiting(cx);
         }
         let open = self.cards.iter().find(|c| self.open == Some(c.id));
         let age = open.map(|c| ago(positions::now() - c.alert.note.time));
@@ -370,6 +410,7 @@ impl Popups {
         self.seen(id, cx);
         self.cards.retain(|c| c.id != id);
         self.open.take_if(|open| *open == id);
+        self.show_waiting(cx);
         self.look_up(cx);
         if self.cards.is_empty() {
             self.close(cx);
@@ -496,6 +537,9 @@ impl Popups {
                 said.dismissed = true;
             }
         }
+        for alert in self.waiting.drain(..).filter(|a| !a.desktop) {
+            send_to_desktop(&alert);
+        }
         for card in self.cards.drain(..) {
             if card.sample {
                 let trouble = format!(
@@ -515,11 +559,8 @@ impl Popups {
 
 pub fn send_to_desktop(alert: &Alert) {
     let note = &alert.note;
-    notify::send(
-        &note.title,
-        &note.lines(positions::now()).join("\n"),
-        alert.urgency,
-    );
+    let lines = note.lines(positions::now()).join("\n");
+    notify::send(&note.title, &lines, alert.urgency);
 }
 
 fn anchor(spot: Spot) -> Anchor {

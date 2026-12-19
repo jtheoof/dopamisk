@@ -702,7 +702,8 @@ Dopamisk, and has a tooltip where its words don't say which.
 **Notification.** Dopamisk's own, over the game; the desktop's is always
 called a "desktop notification". To the player ours is just the
 "notification", never "Dopamisk's": that sounds like a second system of
-alerts. A card in `surface-popup` with a 1 px
+alerts. What EVE tells a character is always "EVE's": "EVE notification",
+"EVE notifies you". A card in `surface-popup` with a 1 px
 `border-popup`, its bottom-right corner cut, and a 2 px `warning` bar
 at its left. The title in `text-strong`, where it is and what was said in
 `text`, three lines at most. A cross at its top right, 24 px wide,
@@ -742,6 +743,16 @@ more than cards that keep still. There's one card for each system's Local, and o
 which then starts its time anew. Those who weren't there before come
 first; nothing more marks them. On grid they're "pilots", as they may be
 friends.
+
+About what EVE notifies of, it's words: what happened to what, and in
+which system, is the title ("Attacked: Astrahus in HED-GP"). How long ago
+comes first under it, before how far it is, as it's minutes old when it
+comes; from two days on it's in days. These come several at once: three
+cards at most, the last of which counts the rest ("5 more from EVE"), with
+one sound. They never put another card away, but wait until there's room. The one
+that counts isn't a look at the rest: they stay new in the Feed.
+One that Try It shows comes at once, and says so in its title: "Example:" if it's made up,
+"Shown again:" if it was real.
 
 **Tree.** Chevron, folder icon, label. Children indented 16 px.
 
@@ -1098,8 +1109,8 @@ tab has that number: "History (2)".
   Its words say the kind too ("Kill: Sabre", "Dallan Roe said"), never the
   icon alone. What's cut off is in a tooltip, and there's none when
   nothing is.
-- **What EVE notifies of** has the mail icon, and "EVE" in place of a
-  system if it's about none. The `warning` icon is for a structure of the
+- **What EVE notifies of** has the mail icon, and the corporation's name or
+  "EVE" in place of a system if it's about none. The `warning` icon is for a structure of the
   player's in danger, too. It's listed with any choice but "Only My
   Alerts", where an alert has to ask for it: it's the player's own,
   however far. If EVE can't be asked for some character, the options say

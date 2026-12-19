@@ -176,6 +176,8 @@ pub mod size {
     pub const FEED_DOCK_H: Pixels = px(560.);
     /// Where an entry's words begin, after its age and icon.
     pub const FEED_WORDS: Pixels = px(58.);
+    /// One of what EVE told last, in the form for an alert: two lines.
+    pub const LATEST_ROW: Pixels = px(44.);
     /// The same over the map. With the map at its narrowest
     /// useful, 720, a popup still fits beside it.
     pub const MAP_HISTORY: Pixels = px(320.);

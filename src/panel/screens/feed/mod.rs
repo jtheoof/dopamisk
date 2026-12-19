@@ -23,6 +23,7 @@ use crate::feed::News;
 use crate::panel::history::{self, Arrival};
 use crate::panel::kit::{icons, InputState, Tabs};
 use crate::panel::theme::size;
+use crate::panel_bridge::UiRequest;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -73,6 +74,16 @@ impl Screen for Feed {
 
     fn icon() -> Icon {
         icons::history()
+    }
+
+    fn request(&mut self, request: &UiRequest, cx: &mut Context<Self>) {
+        if *request == UiRequest::ShowHistory {
+            self.open(Tab::History, cx);
+        }
+    }
+
+    fn opens_for(request: &UiRequest) -> bool {
+        *request == UiRequest::ShowHistory
     }
 
     fn news(&self, cx: &gpui::App) -> News {
