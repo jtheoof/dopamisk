@@ -43,6 +43,8 @@ pub enum Found {
     Pilot {
         id: u64,
         name: String,
+        /// What they fly, when that's known. It's also among the ships.
+        ship: Option<u32>,
     },
     /// So many pilots nobody named.
     Others(u32),
@@ -92,6 +94,14 @@ impl Found {
         matches!(self, Found::Pilot { .. })
     }
 
+    /// What this pilot flies, if it's one and that's known.
+    pub fn flown(&self) -> Option<u32> {
+        match self {
+            Found::Pilot { ship, .. } => *ship,
+            _ => None,
+        }
+    }
+
     fn is_ship(&self) -> bool {
         matches!(self, Found::Ship { .. })
     }
@@ -134,6 +144,7 @@ impl Sense {
                 Kind::Pilot(id) => Found::Pilot {
                     id: *id,
                     name: text.clone(),
+                    ship: None,
                 },
                 Kind::Ship { ship, count } => Found::Ship {
                     ship: *ship,
@@ -180,6 +191,7 @@ impl Sense {
         if others > 0 {
             sense.found.push(Found::Others(others));
         }
+        pair(&mut sense.found);
         sense
     }
 
@@ -217,8 +229,10 @@ impl Sense {
             if replaces {
                 merged.found.retain(|f| !f.same(found));
             }
-            if !merged.found.contains(found) {
-                merged.found.push(found.clone());
+            match merged.found.iter_mut().find(|f| f.same(found)) {
+                Some(Found::Pilot { ship, .. }) => *ship = found.flown().or(*ship),
+                Some(there) if there == found => {}
+                _ => merged.found.push(found.clone()),
             }
         }
         for &system in &self.systems {
@@ -231,10 +245,33 @@ impl Sense {
                 merged.kills.push(victim.clone());
             }
         }
+        pair(&mut merged.found);
         merged.questions = self.questions.clone();
         merged.moved_to = self.moved_to.or(before.moved_to);
         merged.clear = self.clear;
         merged
+    }
+}
+
+/// With one pilot named, one ship and nobody else, it's theirs.
+fn pair(found: &mut [Found]) {
+    let mut pilots = found.iter().filter(|f| f.is_pilot());
+    let one_pilot = pilots.next().is_some() && pilots.next().is_none();
+    let mut ships = found.iter().filter_map(|f| match f {
+        Found::Ship { ship, count } => Some((*ship, *count)),
+        _ => None,
+    });
+    let Some((theirs, 0..=1)) = ships.next() else {
+        return;
+    };
+    let others = found.iter().any(|f| matches!(f, Found::Others(_)));
+    if !one_pilot || ships.next().is_some() || others {
+        return;
+    }
+    for found in found {
+        if let Found::Pilot { ship, .. } = found {
+            *ship = Some(theirs);
+        }
     }
 }
 
@@ -276,13 +313,34 @@ pub fn merge(known: &mut Vec<Dated>, time: i64, replace: bool, found: &[Found]) 
         known.retain(|d| !d.found.with_pilots());
     }
     for found in found {
-        known.retain(|d| !d.found.same(found));
+        let mut found = found.clone();
+        let last = known.iter().position(|d| d.found.same(&found));
+        let last = last.map(|i| known.remove(i).found);
+        // They're still in what they flew, if nobody says otherwise.
+        if let (Found::Pilot { ship, .. }, Some(last)) = (&mut found, last) {
+            *ship = ship.or(last.flown());
+        }
         known.push(Dated {
             time,
-            found: found.clone(),
+            found,
             cleared: None,
         });
     }
+}
+
+/// Take one ship of this type away from what's `known` of a system.
+fn take_ship(known: &mut Vec<Dated>, ship: u32) -> Option<Dated> {
+    let is = |f: &Found| matches!(f, Found::Ship { ship: s, .. } if *s == ship);
+    let i = known.iter().position(|d| is(&d.found))?;
+    let mut one = known[i].clone();
+    match (&mut known[i].found, &mut one.found) {
+        (Found::Ship { count: left, .. }, Found::Ship { count, .. }) if *left > 1 => {
+            *left -= 1;
+            *count = 1;
+        }
+        _ => _ = known.remove(i),
+    }
+    Some(one)
 }
 
 #[derive(Debug, Default)]
@@ -333,6 +391,7 @@ impl State {
         let attackers = kill.attackers.iter().map(|p| Found::Pilot {
             id: p.id,
             name: p.name.clone(),
+            ship: p.ship,
         });
         let seen_since = |f: &Found| {
             let mut all = self.known.values().flatten();
@@ -367,7 +426,8 @@ impl State {
             let moved: Vec<Found> =
                 (sense.found.iter().filter(|f| f.with_pilots()).cloned()).collect();
             if let Some(known) = self.known.get_mut(&at) {
-                known.retain(|d| !moved.contains(&d.found));
+                let moved = |f: &Found| moved.iter().any(|m| m == f || f.is_pilot() && m.same(f));
+                known.retain(|d| !moved(&d.found));
             }
             self.add(time, to, true, &moved);
             self.leave_others(to, &moved);
@@ -390,21 +450,42 @@ impl State {
         merge(self.known.entry(at).or_default(), time, replace, found);
     }
 
-    /// The pilots `found` in `to` have left every other system. If they
-    /// were all of those there, they took the ships seen there along.
+    /// The pilots `found` in `to` have left every other system, each in
+    /// what they fly. If they were all of those there, they took the other
+    /// ships seen there along.
     fn leave_others(&mut self, to: usize, found: &[Found]) {
         let moved = |d: &Dated| d.found.is_pilot() && found.iter().any(|f| f.same(&d.found));
         let mut ships: Vec<Dated> = Vec::new();
+        let mut flown: Vec<(Found, Dated)> = Vec::new();
         for (_, known) in self.known.iter_mut().filter(|(at, _)| **at != to) {
             let pilots = known.iter().filter(|d| d.found.is_pilot()).count();
-            let left = known.iter().filter(|d| moved(d)).count();
-            known.retain(|d| !moved(d));
+            let gone: Vec<Found> = known
+                .extract_if(.., |d| moved(d))
+                .map(|d| d.found)
+                .collect();
+            let left = gone.len();
+            for pilot in gone {
+                if let Some(ship) = pilot.flown().and_then(|s| take_ship(known, s)) {
+                    flown.push((pilot, ship));
+                }
+            }
             let there = known.iter().filter(|d| d.found.is_ship()).count();
             if left > 0 && left == pilots && there <= pilots {
                 ships.extend(known.extract_if(.., |d| d.found.is_ship()));
             }
         }
         let known = self.known.entry(to).or_default();
+        for (pilot, theirs) in flown {
+            let there = known.iter_mut().find(|d| d.found.same(&pilot));
+            // They may be in another now.
+            if let Some(Found::Pilot {
+                ship: ship @ None, ..
+            }) = there.map(|d| &mut d.found)
+            {
+                *ship = pilot.flown();
+                ships.push(theirs);
+            }
+        }
         for ship in ships {
             if !known.iter().any(|d| d.found.same(&ship.found)) {
                 known.push(ship);
@@ -582,6 +663,56 @@ mod tests {
     }
 
     #[test]
+    fn knows_who_flies_what() {
+        let mut chat = Chat::default();
+        let flown = |chat: &Chat, at: &str| -> Vec<String> {
+            let known = chat.state.known().get(&universe().find(at).unwrap());
+            let ship = |d: &Dated| Some(types().get(d.found.flown()?)?.name.clone());
+            known.into_iter().flatten().filter_map(ship).collect()
+        };
+        chat.say(0, "Scout", "HED-GP  Ana  Sabre");
+        assert_eq!(flown(&chat, "HED-GP"), ["Sabre"]);
+        // Said again without it: she's still in it.
+        chat.say(10, "Scout", "Ana bubbles");
+        assert_eq!(flown(&chat, "HED-GP"), ["Sabre"]);
+        // She takes hers along, and nobody else's.
+        let sabre = types().ship("Sabre").unwrap().id;
+        let bob = Found::Pilot {
+            id: 99,
+            name: "Bob Two".into(),
+            ship: None,
+        };
+        let two = Found::Ship {
+            ship: sabre,
+            count: 2,
+        };
+        let hed = universe().find("HED-GP").unwrap();
+        chat.state.add(20, hed, false, &[bob, two]);
+        chat.say(30, "Scout", "SV5-8N  Ana");
+        assert_eq!(chat.at("HED-GP"), "Bubbles, Bob Two, 1 Sabre");
+        assert_eq!(chat.at("SV5-8N"), "Ana, 1 Sabre");
+        assert_eq!(flown(&chat, "SV5-8N"), ["Sabre"]);
+        // In another one, the last isn't there any more.
+        chat.say(40, "Scout", "HED-GP  Ana  Loki");
+        assert_eq!(flown(&chat, "HED-GP"), ["Loki"]);
+        assert_eq!(chat.at("SV5-8N"), "");
+        assert_eq!(chat.at("HED-GP"), "Bubbles, Ana, 1 Loki");
+
+        // It could be anybody's.
+        for said in ["Ana  Bob  Sabre", "Ana  Sabre  +1", "Ana  Sabre  Loki"] {
+            let mut chat = Chat::default();
+            chat.say(0, "Scout", &format!("HED-GP  {said}"));
+            assert!(flown(&chat, "HED-GP").is_empty(), "{said}");
+        }
+        // Asked for, and answered.
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "HED-GP  Ana");
+        chat.say(10, "Asker", "Ana  shiptype?");
+        chat.say(20, "Scout", "sabre");
+        assert_eq!(flown(&chat, "HED-GP"), ["Sabre"]);
+    }
+
+    #[test]
     fn clear_and_killed() {
         let mut chat = Chat::default();
         chat.say(0, "Scout", "HED-GP  Ana  Sabre gate camp wh");
@@ -627,7 +758,7 @@ mod tests {
             types().ship("Sabre").unwrap().id,
             types().ship("Loki").unwrap().id,
         );
-        let kill = Kill {
+        let mut kill = Kill {
             id: 7,
             time: 100,
             system: at("HED-GP"),
@@ -636,6 +767,8 @@ mod tests {
             attackers: vec![pilot(0, "Ana"), pilot(1, "Bob")],
             ships: vec![(sabre, 2)],
         };
+        // Bob's isn't known, as if it were a capsule.
+        kill.attackers[0].ship = Some(sabre);
         let lost = format!("Kill {{ id: 7, lost: {loki}, victim: Some(\"Cyd\") }}");
 
         let mut chat = Chat::default();
@@ -643,6 +776,8 @@ mod tests {
         chat.state.kill(&kill);
         assert_eq!(chat.at("SV5-8N"), "");
         assert_eq!(chat.at("HED-GP"), format!("Ana, Bob, 2 Sabre, {lost}"));
+        let known = &chat.state.known()[&at("HED-GP")];
+        assert_eq!(known[0].found.flown(), Some(sabre));
         // Nothing new the second time.
         chat.state.kill(&kill);
         assert_eq!(chat.at("HED-GP"), format!("Ana, Bob, 2 Sabre, {lost}"));

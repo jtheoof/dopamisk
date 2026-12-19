@@ -68,6 +68,7 @@ pub fn note(report: &Report) -> Notification {
     let pilot = |s: &Sighting| Found::Pilot {
         id: s.pilot,
         name: s.name.clone(),
+        ship: s.ship,
     };
     let mut found: Vec<Found> = seen.iter().map(pilot).collect();
     if report.others > 0 {

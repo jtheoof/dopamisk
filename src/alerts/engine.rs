@@ -606,6 +606,7 @@ fn seen(kill: &Kill) -> Vec<Found> {
     let pilots = kill.attackers.iter().map(|p| Found::Pilot {
         id: p.id,
         name: p.name.clone(),
+        ship: p.ship,
     });
     let ships = (kill.ships.iter()).map(|&(ship, count)| Found::Ship { ship, count });
     pilots.chain(ships).collect()
