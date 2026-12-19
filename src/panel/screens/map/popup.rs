@@ -159,7 +159,8 @@ fn summary(head: &Head, popup: &Popup, look: &Look) -> Div {
         .children(aside.map(|(said, ink): (SharedString, _)| {
             div()
                 .min_w_0()
-                .ml(size::S4)
+                // Apart from how many are friendly.
+                .ml(size::S8)
                 .truncate()
                 .text_right()
                 .text_color(color(ink))

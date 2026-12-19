@@ -205,11 +205,15 @@ impl Entry {
                         format!("{hostiles}, {friends}")
                     }
                     (_, Some(count), _) => count,
-                    (_, None, _) if !rest.is_empty() => rest.remove(0),
+                    (_, None, _) if !rest.is_empty() => {
+                        // A camp, before the friends seen there.
+                        let other = |said: &String| !said.ends_with("(friendly)");
+                        rest.remove(rest.iter().position(other).unwrap_or(0))
+                    }
                     (_, None, _) => "Intel".into(),
                 };
                 let mut said = Said::new(first, rest);
-                if !i.clear && crowd.hostiles == 0 && crowd.friends > 0 {
+                if !i.clear && crowd.is_friends() {
                     said.mood = Mood::Friends;
                 }
                 said

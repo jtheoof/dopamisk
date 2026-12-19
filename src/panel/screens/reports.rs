@@ -351,7 +351,7 @@ fn say(
             let verb = token.text.split_whitespace().next().unwrap_or_default();
             system(*to, (&format!("{verb} "), ""))
         }
-        Some(Kind::Pilot(id)) => known_pilot(*id, text, strong, who, t),
+        Some(Kind::Pilot(id)) => known_pilot(*id, text, true, who, t),
         Some(Kind::Ship { ship, count }) => {
             let name = ship_name(*ship).unwrap_or(&token.text);
             ships(name, *count, strong, t)

@@ -984,7 +984,7 @@ impl Scene {
             // when nobody counted.
             let (what, rest) = match (intel.clear, intel.crowd.said(), &intel.lines[..]) {
                 (true, ..) => ("Clear".to_string(), &[][..]),
-                (_, Some(_), lines) if intel.crowd.hostiles == 0 && !intel.only_friends => {
+                (_, None, lines) if intel.crowd.friends > 0 => {
                     // A camp, with nobody seen but friends.
                     let camp = lines.iter().find(|l| !l.ends_with("(friendly)"));
                     (camp.cloned().unwrap_or_else(|| "Intel".into()), lines)

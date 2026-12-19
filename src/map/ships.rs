@@ -233,7 +233,7 @@ mod tests {
         let found = ships(said);
         let crowd = Crowd {
             hostiles: count,
-            friends: 0,
+            ..Crowd::default()
         };
         let who = Standings::default();
         let drawn = around(&found.iter().collect::<Vec<_>>(), crowd, types(), &who);

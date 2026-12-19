@@ -10,6 +10,8 @@ use crate::intel::state::Found;
 pub struct Crowd {
     pub hostiles: u32,
     pub friends: u32,
+    /// There's more to look out for: a camp, bubbles, a friend's loss.
+    pub alarm: bool,
 }
 
 /// Whose the ships of one type are.
@@ -27,6 +29,7 @@ pub struct Whose {
 impl Standings {
     pub fn crowd<'a>(&self, there: impl Iterator<Item = &'a Found> + Clone) -> Crowd {
         let (mut pilots, mut ships, mut friends) = (0, 0, 0);
+        let mut alarm = false;
         for found in there.clone() {
             match found {
                 Found::Pilot { id, .. } if self.is_friend(*id) => friends += 1,
@@ -36,13 +39,18 @@ impl Standings {
                     let count = (*count).max(1);
                     ships += count - self.whose(there.clone(), *ship, count).friends;
                 }
-                _ => {}
+                Found::Kill { victim, .. } => {
+                    alarm |= victim.as_ref().is_some_and(|(id, _)| self.is_friend(*id));
+                }
+                Found::Gate { .. } | Found::NoVisual => {}
+                _ => alarm = true,
             }
         }
         Crowd {
             // The same ones, told twice.
             hostiles: pilots.max(ships),
             friends,
+            alarm,
         }
     }
 
@@ -85,14 +93,7 @@ impl Standings {
 
     /// Only friends are there, and nothing else to look out for.
     pub fn only_friends<'a>(&self, there: impl Iterator<Item = &'a Found> + Clone) -> bool {
-        use Found::*;
-        let quiet = |f: &Found| match f {
-            Kill { victim, .. } => !victim.as_ref().is_some_and(|(id, _)| self.is_friend(*id)),
-            Pilot { .. } | Others(_) | Ship { .. } | Gate { .. } | NoVisual => true,
-            _ => false,
-        };
-        let crowd = self.crowd(there.clone());
-        crowd.friends > 0 && crowd.hostiles == 0 && { there }.all(quiet)
+        self.crowd(there).is_friends()
     }
 
     /// Those `found` without the friends and their ships, but for what `asked`
@@ -113,11 +114,16 @@ impl Standings {
 }
 
 impl Crowd {
-    /// "Only friends", "3 hostiles"; nothing when nobody's there.
+    /// Only friends, and nothing else to look out for.
+    pub fn is_friends(&self) -> bool {
+        self.friends > 0 && self.hostiles == 0 && !self.alarm
+    }
+
+    /// "Only friends", "3 hostiles"; nothing when nobody's there, or only
+    /// friends with something to look out for: that's to be said then.
     pub fn said(&self) -> Option<String> {
         match (self.hostiles, self.friends) {
-            (0, 0) => None,
-            (0, _) => Some("Only friends".into()),
+            (0, _) => self.is_friends().then(|| "Only friends".into()),
             (1, _) => Some("1 hostile".into()),
             (n, _) => Some(format!("{n} hostiles")),
         }
@@ -225,7 +231,12 @@ mod tests {
                 victim: Some((FRIEND, "Tess".into())),
             },
         ] {
-            assert!(!only(&[friend(), vec![more]].concat()));
+            let found = [friend(), vec![more]].concat();
+            assert!(!only(&found));
+            assert_ne!(
+                who.crowd(found.iter()).said().as_deref(),
+                Some("Only friends")
+            );
         }
     }
 
