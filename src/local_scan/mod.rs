@@ -21,6 +21,8 @@
 //! - `alerts` turns the threat counts into one notification per system,
 //!   and a new one when more threats show up; `grid_alerts` does the
 //!   same for each client's overview entries.
+//! - `who` reads the names next to the flags, and the pilots and ships of
+//!   the overview, from the same crops.
 //! - `picker` is the box the user drags over a client's Local member
 //!   list, or its overview, to set a region (the panel's Threats tab
 //!   opens it). While it is open that watcher looks at the box instead,
@@ -41,6 +43,9 @@ pub mod overview;
 #[cfg(unix)]
 pub mod picker;
 pub mod systems;
+#[cfg(unix)]
+#[allow(dead_code)] // The watchers don't use it yet.
+pub mod who;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
