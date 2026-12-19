@@ -95,6 +95,7 @@ pub mod icons {
     pub const SYSTEM: IconName = IconName::Orbit;
     pub const PILOT: IconName = IconName::User;
     pub const SHIP: IconName = IconName::Rocket;
+    pub const MINING: IconName = IconName::Pickaxe;
     pub const SCANNER: IconName = IconName::Radar;
     pub const PASTE: IconName = IconName::ClipboardPaste;
     pub const COPY_IMAGE: IconName = IconName::Image;
@@ -157,6 +158,7 @@ pub mod assets {
             Settings,
             Orbit,
             Rocket,
+            Pickaxe,
             Radar,
             ClipboardPaste,
             Image,
