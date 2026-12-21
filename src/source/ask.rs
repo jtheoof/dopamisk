@@ -5,7 +5,8 @@ use crate::eve_api::careful_client;
 use crate::eve_login::Token;
 use reqwest::header::{ETAG, IF_NONE_MATCH, RETRY_AFTER};
 use reqwest::{StatusCode, Url};
-use std::io::Read as _;
+use std::io::Read;
+use std::time::{Duration, Instant};
 
 /// Why there's nothing from an address.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +76,31 @@ pub struct Answer {
     pub etag: Option<String>,
 }
 
+/// An answer that isn't over by then never will be.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// All of it, or what came until there's more than `longest`.
+fn read_all(mut from: impl Read, longest: u64, patience: Duration) -> Result<String, Trouble> {
+    let until = Instant::now() + patience;
+    let (mut all, mut some) = (Vec::new(), [0; 8192]);
+    loop {
+        let n = match from.read(&mut some) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => 0,
+            Err(_) => return Err(Trouble::NoAnswer),
+        };
+        all.extend_from_slice(&some[..n]);
+        if all.len() as u64 > longest {
+            return Err(Trouble::TooLong);
+        }
+        if Instant::now() > until {
+            return Err(Trouble::NoAnswer);
+        }
+    }
+    String::from_utf8(all).map_err(|_| Trouble::NotJson)
+}
+
 /// Why it didn't, and how long it wants to be left alone, in seconds, if it
 /// says.
 #[derive(Debug, Clone, PartialEq)]
@@ -126,17 +152,11 @@ pub fn ask(
         });
     }
     let etag = header(ETAG);
-    let mut text = String::new();
-    let read = answer.take(longest + 1).read_to_string(&mut text);
-    match read {
-        Ok(_) if text.len() as u64 > longest => Err(failed(Trouble::TooLong)),
-        Ok(_) => Ok(Answer {
-            text: Some(text),
-            etag,
-        }),
-        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Err(failed(Trouble::NotJson)),
-        Err(_) => Err(failed(Trouble::NoAnswer)),
-    }
+    let text = read_all(answer, longest, PATIENCE).map_err(failed)?;
+    Ok(Answer {
+        text: Some(text),
+        etag,
+    })
 }
 
 #[cfg(test)]
@@ -169,6 +189,23 @@ mod tests {
         }
         assert_eq!(format.open(r#"{"dopamisk_test":2}"#), Err(Trouble::Newer));
         assert!(format.open(r#"{"dopamisk_test":1}"#).is_ok());
+    }
+
+    #[test]
+    fn one_that_never_ends_is_given_up() {
+        struct Drip;
+        impl Read for Drip {
+            fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
+                std::thread::sleep(Duration::from_millis(5));
+                to[0] = b' ';
+                Ok(1)
+            }
+        }
+        let patience = Duration::from_millis(50);
+        assert_eq!(read_all(Drip, LONGEST, patience), Err(Trouble::NoAnswer));
+        assert_eq!(read_all(Drip, 3, patience), Err(Trouble::TooLong));
+        assert_eq!(read_all(&b"[]"[..], 2, patience), Ok("[]".into()));
+        assert_eq!(read_all(&[0xff][..], 2, patience), Err(Trouble::NotJson));
     }
 
     /// A site that gives `answer`, and what it was asked.
