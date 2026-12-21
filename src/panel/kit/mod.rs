@@ -113,6 +113,8 @@ pub mod icons {
     pub const GEAR: IconName = IconName::Settings;
     /// Before words that ask for attention.
     pub const ALERT: IconName = IconName::TriangleAlert;
+    /// A system reported clear.
+    pub const CLEAR: IconName = IconName::Check;
     /// What intel is about, next to its name.
     pub const SYSTEM: IconName = IconName::Orbit;
     pub const PILOT: IconName = IconName::User;

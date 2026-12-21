@@ -491,6 +491,15 @@ pub fn alert(words: impl Into<SharedString>, t: &Tokens) -> AnyElement {
     marked(mark, icons::ALERT, color(t.text_strong), text(words)).into_any_element()
 }
 
+/// How a system is told to be clear, whatever word it was.
+pub const CLEAR: &str = "Clear";
+
+/// "✓ Clear".
+pub fn clear(t: &Tokens) -> AnyElement {
+    let ink = color(t.positive);
+    marked(ink, icons::CLEAR, ink, text(CLEAR)).into_any_element()
+}
+
 pub fn ship_name(ship: u32) -> Option<&'static str> {
     eve_data::types().get(ship).map(|t| t.name.as_str())
 }

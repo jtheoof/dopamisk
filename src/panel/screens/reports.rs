@@ -183,7 +183,7 @@ impl intel_rows::Row for Heard {
 }
 
 /// Whether a message has `term` (lowercase), as written or in what it
-/// means: a shortened system's name, a ship's.
+/// means: a shortened system's name, a ship's, "clr".
 fn matches(heard: &Heard, term: &str) -> bool {
     if term.is_empty() {
         return true;
@@ -198,6 +198,7 @@ fn matches(heard: &Heard, term: &str) -> bool {
                 has(&eve_data::universe().systems[*i].name)
             }
             Some(Kind::Ship { ship, .. }) => ship_name(*ship).is_some_and(has),
+            Some(Kind::Keyword(Keyword::Clear)) => has(intel_rows::CLEAR),
             _ => false,
         })
 }
@@ -357,7 +358,7 @@ fn say(
             ships(name, *count, strong, t)
         }
         Some(Kind::Count { .. }) => part(strong, text).into_any_element(),
-        Some(Kind::Keyword(Keyword::Clear)) => part(color(t.positive), text).into_any_element(),
+        Some(Kind::Keyword(Keyword::Clear)) => intel_rows::clear(t),
         Some(Kind::Keyword(Keyword::NoVisual)) => part(aside, text).into_any_element(),
         Some(Kind::Keyword(_)) => alert(text, t),
         Some(Kind::Question(_)) => part(strong, text).into_any_element(),
@@ -390,6 +391,8 @@ mod tests {
             assert!(matches(&h, term), "{term}");
         }
         assert!(!matches(&h, "loki"));
+        let h = heard("hed clr");
+        assert!(matches(&h, "clr") && matches(&h, "clear"));
     }
 
     #[test]
