@@ -63,7 +63,7 @@ const OPTIONS: [(&str, [Choose; 3]); 2] = [
         ],
     ),
     (
-        "In",
+        "Where",
         [
             (
                 "Known Space",
