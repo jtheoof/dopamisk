@@ -41,7 +41,7 @@ impl Binding {
         match self {
             Binding::Forward => "Forward",
             Binding::Backward => "Backward",
-            Binding::TogglePreviews => "Toggle Previews",
+            Binding::TogglePreviews => "Show or Hide Previews",
             Binding::ToggleThreats => "Pause Threat Watch",
         }
     }
@@ -303,10 +303,10 @@ impl Render for HotkeysView {
                 Section::new("Toggle Keys")
                     .subtitle("One key to hide the previews, or to pause the threat watch.")
                     .help(
-                        "Toggle Previews shows or hides every preview. Pause Threat Watch \
-                         stops and restarts both threat watchers (Local and the overview), \
-                         with a desktop notification each time; restarting Dopamisk resumes them. \
-                         Both work with keyboard cycling off.",
+                        "Show or Hide Previews hides every preview, or shows them again. Pause \
+                         Threat Watch stops and restarts both threat watchers (Local and the \
+                         overview), with a desktop notification each time; restarting Dopamisk \
+                         resumes them. Both work with keyboard cycling off.",
                     )
                     .child(self.binding_row(Binding::TogglePreviews, &config))
                     .child(self.binding_row(Binding::ToggleThreats, &config)),

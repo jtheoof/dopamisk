@@ -714,7 +714,7 @@ impl DisplayView {
             .subtitle("A live thumbnail of each EVE client.")
             .child(self.checkbox(
                 "show-previews",
-                "Show Preview Windows",
+                "Show Previews",
                 config.show_previews,
                 Display::set_show_previews,
             ))
