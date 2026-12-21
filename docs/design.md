@@ -607,6 +607,7 @@ taken:
 | Reload | reads or asks again for what's shown, with the turning arrow | next to what it reloads |
 | Close … ("Close V-3YG7") | puts away a window, a tab or a panel; one a Show … button opened is put away by Hide … ("Hide Feed") | its cross, at its top right (on a tab, at its right end); a box opened by a button: where that button was ("Close the Box") |
 | Dismiss | puts away a message once read | its cross, or after the message |
+| Clear | empties a field, or an optional key binding | its `×`, at its right end, with the tooltip "Clear" |
 
 **Key binding.** A button showing the bound key ("F1", "Tab"), or
 "None" when there's none. At least as wide as a number field, and
@@ -617,8 +618,8 @@ pressed is bound, Tab and Enter included. Esc, pressing it again,
 clicking elsewhere or moving focus away cancels. The modifier is a
 dropdown before it (None, Shift, Ctrl, Alt, Super). Where a binding is
 optional, a `×` inside it, at its right end, clears it (spoken "Clear
-<name>"), as in a search field; no separate Clear button. Held down,
-only the `×` is filled with `pressed`.
+<name>", with the tooltip "Clear"), and looks as a search field's does;
+no separate Clear button. Holding it down doesn't press the binding.
 
 **Checkbox.** 16 px square, black fill, 1 px `checkbox-border`, check
 mark in `primary`. Label right of it in `text`, on a 28 px row.
@@ -1352,7 +1353,8 @@ late feels sluggish even when nothing is slow.
   change something on screen straight away (a slider, which follows the
   pointer once pressed, doesn't react to hover). A control that acts on
   release shows `pressed` from the moment the button goes down; an icon
-  with no frame, as a search field's `×`, steps back to `text` instead. In
+  with no frame, as the `×` that clears a field, steps back to `text`
+  instead. In
   gpui, a hover style only repaints in time on an element with an id.
 - **Act on press when there's nothing to take back**: a sidebar
   item, an icon of the dock. Buttons and checkboxes act on release, so a
