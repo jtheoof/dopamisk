@@ -520,11 +520,6 @@ pub fn pilot_name(
 }
 
 /// "3 × Sabre".
-pub fn ships(name: &str, count: u32, ink: Hsla, t: &Tokens) -> AnyElement {
-    let said = text(so_many(name, count));
-    marked(color(t.text_secondary), icons::SHIP, ink, said).into_any_element()
-}
-
 pub fn so_many(name: &str, count: u32) -> String {
     match count {
         1 => name.to_string(),

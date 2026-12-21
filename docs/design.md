@@ -788,7 +788,8 @@ always has.
 4 px above and below and a `divider` between them. What a message is
 about stands out in the text without boxes: a 14 px icon in
 `text-secondary` before a name in `text-strong`, `primary` for systems.
-In Intel Reports a ship has its picture there, and a pilot their portrait
+In Intel Reports and the Feed's Now a ship has its picture there, and a
+pilot their portrait
 and the logos of their corporation and alliance, 2 px apart, then the flag,
 the name, and both tickers in `text-secondary`, a size smaller. They're
 28 px and make their lines as high, or 20 px in a compact row, which stays
@@ -802,7 +803,9 @@ Before a ship's picture is the symbol of its class, the map's, 16 px in
 `text-strong` as its name, and its tooltip says the class in words. A class
 players don't know has none. The symbol is always there, and so is the
 tooltip. Pictures are an option: without them the symbol alone is before the
-name, and nothing for a class that has none.
+name, and nothing for a class that has none. In Now both are in the name's
+colour: a friend's, or `text-secondary` once they're gone. A ship that was
+lost has them before its link.
 Words that ask for attention have a `warning` icon before them: they
 aren't in `warning` themselves, which isn't readable in every theme.
 "clr" and "clear" are "Clear" after a check, both in `positive`.

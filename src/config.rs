@@ -533,6 +533,8 @@ pub struct IntelFeed {
     /// The nearest system first, not the last reported.
     pub nearest_first: bool,
     pub compact: bool,
+    /// Ships, portraits, logos and tickers, from EVE's servers.
+    pub pictures: bool,
     pub show_region: bool,
     /// Pilots, their ships and where in the system they are.
     pub show_pilots: bool,
@@ -565,6 +567,7 @@ impl Default for IntelFeed {
             jumps: 9,
             nearest_first: false,
             compact: false,
+            pictures: true,
             show_region: false,
             show_pilots: true,
             show_kills: true,

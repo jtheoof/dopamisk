@@ -10,6 +10,7 @@ use crate::eve_data::{self, universe::Space};
 use crate::intel::range::Range;
 use crate::intel::state::{Dated, Found, Known};
 use crate::panel::screens::intel_rows::ship_name;
+use crate::pilots::pictures::Picture;
 use crate::standings::Standings;
 
 /// The most of each shown in a row: the rest is counted.
@@ -291,6 +292,25 @@ impl Row {
         self.groups.iter().map(|g| g.time).max().unwrap_or(0)
     }
 
+    /// The pilots and ships it shows, for their pictures.
+    pub fn named(&self) -> Vec<Picture> {
+        let crowd = |crowd: &Crowd| -> Vec<Picture> {
+            let pilots = crowd.pilots.iter().map(|(id, _)| Picture::Pilot(*id));
+            let ships = crowd.ships.iter().map(|(ship, ..)| Picture::Item(*ship));
+            pilots.chain(ships).collect()
+        };
+        let named = self.groups.iter().flat_map(|group| match &group.what {
+            What::There(there) => crowd(there),
+            What::Clear(gone) => crowd(gone),
+            What::Kills(kills) => {
+                let lost = kills.last.iter().map(|kill| kill.lost);
+                let ships = lost.filter(|lost| ship_name(*lost).is_some());
+                ships.map(Picture::Item).collect()
+            }
+        });
+        named.collect()
+    }
+
     /// Whether a group says how old it is, being older than its row.
     pub fn is_older(&self, group: &Group) -> bool {
         self.time() - group.time >= TOGETHER
@@ -448,6 +468,25 @@ mod tests {
         assert_eq!(crowd.more_ships, 4);
         let last: Vec<u64> = kills.last.iter().map(|k| k.id).collect();
         assert_eq!((last, kills.more), (vec![19, 18, 17], 17));
+    }
+
+    #[test]
+    fn only_what_is_shown_needs_a_picture() {
+        let mut known: Vec<Dated> = (0..9).map(|i| at(1000, pilot(i))).collect();
+        known.extend([at(1000, ship("Sabre", 2)), at(1000, Found::Spike)]);
+        known.extend([at(1000, kill(1))]);
+        let row = Row {
+            system: 0,
+            jumps: None,
+            groups: groups(&known.iter().collect::<Vec<_>>(), &Standings::default()),
+        };
+        let item = |name| Picture::Item(eve_data::types().ship(name).unwrap().id);
+        let mut named = row.named();
+        named.sort_by_key(|p| format!("{p:?}"));
+        let mut want: Vec<Picture> = (0..3).map(Picture::Pilot).collect();
+        want.extend([item("Sabre"), item("Drake")]);
+        want.sort_by_key(|p| format!("{p:?}"));
+        assert_eq!(named, want);
     }
 
     #[test]

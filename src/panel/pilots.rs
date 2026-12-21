@@ -79,6 +79,8 @@ pub enum Viewer {
     Notifications,
     Map,
     Reports,
+    /// The Feed's first tab.
+    Now,
     Assets,
     /// The Feed's list, wherever it's shown.
     MapFeed,
