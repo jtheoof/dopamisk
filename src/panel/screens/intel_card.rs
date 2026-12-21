@@ -1,5 +1,5 @@
 //! Draws the rows that say what's in a system with intel (docs/design.md,
-//! Map): in the map's popup, its details and its history, and on a
+//! Map): in the map's popup and its card, the Feed, and on a
 //! notification's card. What they say is in `crate::intel::popup`.
 
 use std::panic::Location;
@@ -420,7 +420,7 @@ pub fn open(ev: &ClickEvent, url: &str, cx: &mut App) {
 /// Open a page by a click, or by the keyboard where that can get there,
 /// and whether that is what's on it now. `said` is what a screen reader
 /// says of it.
-fn link_to(
+pub fn link_to(
     page: Page,
     said: impl Into<SharedString>,
     element: Div,

@@ -86,6 +86,9 @@ pub struct Lens {
     /// A system to bring to the middle when next drawn, and how far left
     /// and up of it, in pixels, for what covers the map.
     look: Option<(usize, (f32, f32))>,
+    /// Whether the map moves if the card of the system picked has no room:
+    /// it does once it's picked, and not back at a place as it was.
+    settle: Option<bool>,
     origin: (f32, f32),
     size: (f32, f32),
     /// Where the names that open a region are in the window.
@@ -295,7 +298,7 @@ impl Screen for Map {
         self.pick(at.picked, cx);
         self.work_out();
         let mut lens = self.lens.borrow_mut();
-        lens.look = None;
+        (lens.look, lens.settle) = (None, Some(false));
         match at.camera {
             Some(camera) => lens.cameras.insert(self.chart.kind, camera),
             // It fitted the window.
@@ -624,12 +627,14 @@ impl Map {
     }
 
     fn pick(&mut self, system: Option<usize>, cx: &mut Context<Self>) {
+        self.lens.borrow_mut().settle = Some(system.is_some());
+        // Again: its card may have been out of sight.
+        cx.notify();
         if self.picked != system {
-            // Its popup said as much as the details.
+            // Its popup said as much as the card.
             let before = self.picked;
             self.picked = system;
             self.close_popups(before, cx);
-            cx.notify();
         }
     }
 
@@ -702,6 +707,7 @@ impl Map {
             crowd: heard.map(|i| i.crowd).unwrap_or_default(),
             time: heard.map_or(0, |i| i.time),
             clear: heard.is_some_and(|i| i.clear),
+            heard: heard.is_some(),
             alerts: self.alerts_of(system, cx),
             holder: holder.map(|h| h.clone().into()),
             jumps: intel.jumps.get(&system).copied(),
@@ -739,7 +745,7 @@ impl Map {
                 pictures: self.settings.pictures,
                 ages: true,
                 links: true,
-                // The details.
+                // The card.
                 all: keys,
                 keys,
             };

@@ -1,34 +1,72 @@
-//! The details of the system picked: its intel, what's known of it, and
-//! where to go from it.
+//! The card of the system picked (docs/design.md, Map): its intel as its
+//! popup has it, what else is known of it, and where to go from it. It's
+//! beside its system, and goes along when the map moves.
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, Context, Div, Window};
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, Stateful, Window};
 use gpui_component::scroll::ScrollableElement as _;
 
-use super::{glow, MapView};
+use super::MapView;
 use crate::clock::ago;
 use crate::intel::popup::{Most, Popup};
 use crate::intel::positions::now;
 use crate::map::chart::Kind;
-use crate::map::colors::{age_color, rounded_security, security_color, Mode};
+use crate::map::colors::Mode;
 use crate::map::mining;
+use crate::map::popup::{contains, make_room, place, Area, Room, Spot, XY};
 use crate::mining::book::{Now, Site, Source};
 use crate::mining::time::span;
-use crate::panel::kit::{column, frame, icons, Button, ButtonRow, HelpIcon, Truncated};
+use crate::panel::kit::{frame, icons, Button, ButtonRow, Truncated};
 use crate::panel::screens::intel_card;
-use crate::panel::screens::map::{Map, Tab};
+use crate::panel::screens::map::popup::{self, rule, RULE};
+use crate::panel::screens::map::{canvas, Map, Tab};
 use crate::panel::theme::{color, size, text};
-use crate::panel::tokens::{Rgb, Tokens};
+use crate::panel::tokens::Tokens;
 use crate::panel_bridge::{self, UiRequest};
 
-/// The most sites to mine in the details: a website could list any number.
+/// The most sites to mine in the card: a website could list any number.
 const SITES: usize = 40;
 const IN_CARD: Most = Most {
     pilots: 20,
     ships: 10,
     lost: 5,
 };
+/// The most rows of intel to see at once, and the fewest where there's
+/// little room: the rest is scrolled to.
+const ROWS: usize = 12;
+const FEW_ROWS: usize = 3;
+/// The same of sites, in pixels.
+const FEW_SITES: f32 = 88.0;
+
+/// Where the card is, from the map's corner.
+#[derive(Clone, Copy)]
+pub(super) struct Card {
+    pub system: usize,
+    pub area: Area,
+    /// None in a corner, as there's no room by its system.
+    spot: Option<Spot>,
+}
+
+/// What it has to find room in.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct In {
+    listing: bool,
+    size: XY,
+    kind: Kind,
+}
+
+fn rows_high(rows: usize) -> f32 {
+    rows as f32 * f32::from(size::POPUP_ROW)
+}
+
+/// How high so many sites are: two lines each.
+fn sites_high(sites: usize) -> f32 {
+    let (line, gap) = (f32::from(size::MAP_FACT), f32::from(size::S8));
+    let more = if sites > SITES { line + gap } else { 0.0 };
+    let shown = sites.min(SITES) as f32;
+    shown * (2.0 * line + gap) - gap + more
+}
 
 /// For what starts with a small letter after a site's name on the map, and
 /// is alone here.
@@ -38,13 +76,19 @@ fn capital(said: &str) -> String {
     first.unwrap_or_default() + chars.as_str()
 }
 
+/// A part of the card, after a line.
+fn ruled(part: Div, t: &Tokens) -> [Div; 2] {
+    [rule(t), part]
+}
+
 impl MapView {
     /// All the intel of the system picked.
-    pub(super) fn details(&self, cx: &gpui::App) -> Option<(usize, Rc<Popup>)> {
+    pub(super) fn details(&self, window: &Window, cx: &gpui::App) -> Option<(usize, Rc<Popup>)> {
         let map = self.state.read(cx);
         let picked = map.picked?;
         let found = map.known.get(&picked).filter(|f| !f.is_empty())?;
-        let held = self.over_rows || self.row.is_some();
+        let keys = window.last_input_was_keyboard();
+        let held = self.over_card || (keys && self.card_focus.contains_focused(window, cx));
         let before = self.details.as_ref().filter(|(s, _)| held && *s == picked);
         Some(before.cloned().unwrap_or_else(|| {
             let known = map.shared.pilots.read(cx);
@@ -56,109 +100,252 @@ impl MapView {
         }))
     }
 
-    /// The same, drawn.
+    /// What's known of a system besides its intel: words for it, and what.
+    fn facts(&self, system: usize, cx: &gpui::App) -> Vec<(&'static str, String)> {
+        let map = self.state.read(cx);
+        let s = &map.data.systems[system];
+        let mut facts = Vec::new();
+        if let Some(region) = map.data.region(s.region) {
+            facts.push(("Region", region.name.clone()));
+        }
+        if let Some(home) = map.home.filter(|&h| h != system && map.is_on_map(h)) {
+            let far = map.data.systems[home].light_years(s);
+            facts.push(("Distance", format!("{far:.2} ly")));
+        }
+        if let Some(activity) = &map.status.activity {
+            let a = activity.get(&system).copied().unwrap_or_default();
+            facts.push(("Jumps, Last Hour", a.jumps.to_string()));
+            facts.push(("Ships Destroyed", a.ships.to_string()));
+            facts.push(("Pods Destroyed", a.pods.to_string()));
+            facts.push(("NPC Kills", a.npc_kills.to_string()));
+        }
+        facts
+    }
+
+    /// The sites to mine in a system, while that's what the map is about.
+    fn sites_of<'a>(&self, system: usize, cx: &'a gpui::App) -> Option<&'a Vec<Site>> {
+        let map = self.state.read(cx);
+        let sites = map.sites.get(&system).filter(|s| !s.is_empty());
+        sites.filter(|_| map.mode == Mode::Mining)
+    }
+
+    /// How high the intel's rows and the sites are, and all of the card;
+    /// and that at least.
+    fn heights(&self, system: usize, cx: &gpui::App) -> (f32, f32, f32, f32) {
+        let rows = self.details.as_ref().map_or(0, |(_, d)| d.rows.len());
+        let sites = self
+            .sites_of(system, cx)
+            .map_or(0.0, |s| sites_high(s.len()));
+        let sites = sites.min(size::PREVIEW_MAX.into());
+        let shown = rows_high(rows.min(ROWS));
+        let fact = f32::from(size::MAP_FACT);
+        let facts = self.facts(system, cx).len() as f32 * fact;
+        let alone = self.state.read(cx).shared.status.read(cx).one_window;
+        let buttons = if alone { 1.0 } else { 2.0 };
+        let ruled = [shown > 0.0, sites > 0.0, true];
+        let rules = ruled.iter().filter(|r| **r).count() as f32;
+        let rest = f32::from(size::S4 * 3. + size::LINE * 2.)
+            + rows_high(2)
+            + rules * RULE
+            // Off the line below.
+            + if sites > 0.0 { f32::from(size::S4) } else { 0.0 }
+            + facts
+            + buttons * f32::from(size::FORM_ROW);
+        let least = rest + shown.min(rows_high(FEW_ROWS)) + sites.min(FEW_SITES);
+        (shown, sites, rest + shown + sites, least)
+    }
+
+    /// Where the card goes: beside its system, over neither the list nor
+    /// the buttons, and where it was if it still can. The map moves for it
+    /// when it's picked, or if what there is of the map is another; not when
+    /// the map is dragged, which takes the card along.
+    pub(super) fn put_card(&mut self, cx: &gpui::App) -> Option<Card> {
+        let map = self.state.read(cx);
+        let listing = map.listing;
+        let picked = map.picked?;
+        let mut lens = map.lens.borrow_mut();
+        lens.go(&map.chart);
+        let (w, h) = lens.size;
+        if w <= 0.0 {
+            return None;
+        }
+        let kind = map.chart.kind;
+        let size = (w, h);
+        let last = self.card_in.replace(In {
+            listing,
+            size,
+            kind,
+        });
+        // The list going leaves more of it.
+        let other =
+            last.is_some_and(|l| (listing && !l.listing) || l.size != size || l.kind != kind);
+        let asked = lens.settle.take();
+        let node = map.chart.node(picked)?;
+        let mut camera = lens.camera(&map.chart);
+        let gap = camera.gap(&map.chart);
+        let on_chart = map.chart.nodes[node].at;
+        let at = camera.to_screen(on_chart, w, h);
+        let seen = contains(((0.0, 0.0), (w, h)), at);
+        let settle = asked.unwrap_or(other && seen);
+        let ships = map.settings.ships_around
+            && (map.intel.get(&picked)).is_some_and(|i| !i.ships.is_empty());
+        let aside = canvas::aside(gap, ships);
+        let wide = f32::from(size::MAP_CARD).min(w);
+        let (_, _, natural, least) = self.heights(picked, cx);
+        let (natural, least) = (natural.min(h), least.min(h));
+        let step = f32::from(size::POPUP_ROW);
+        let steps = ((natural - least) / step).ceil().max(0.0) as usize;
+        let heights = (0..=steps).map(|i| (natural - i as f32 * step).max(least));
+
+        // All of the list's side, as it gets longer; else what it has now.
+        let side = self.beside(cx).map(|wide| ((w - wide, 0.0), (w, h)));
+        let buttons = self.buttons_at.get();
+        let off: Vec<Area> = side.into_iter().chain(buttons).collect();
+        let list = self.covered(size, cx);
+        let near: Vec<Area> = list.into_iter().chain(buttons).collect();
+        let only_list: Vec<Area> = list.into_iter().collect();
+        // What it had better not cover either.
+        let soft = self.popups.iter().filter(|p| p.system != picked);
+        let soft = soft.map(|p| p.area).chain(self.legend_at.get());
+        let clear: Vec<Area> = off.iter().copied().chain(soft).collect();
+        let mine = map.shared.intel.read(cx);
+        let matter = (map.intel.keys()).chain(mine.positions.iter().map(|(_, s)| s));
+        let matter = matter.filter(|s| **s != picked).filter_map(|&s| {
+            let node = map.chart.node(s)?;
+            Some(camera.to_screen(map.chart.nodes[node].at, w, h))
+        });
+        let matter: Vec<XY> = matter.collect();
+        let room = |taken| Room {
+            size,
+            taken,
+            systems: &matter,
+        };
+        let card = |(spot, area)| Card {
+            system: picked,
+            area,
+            spot: Some(spot),
+        };
+
+        // Where it was, or its popup.
+        let popup = self.popups.iter().find(|p| p.system == picked);
+        let old = self.card.filter(|c| c.system == picked);
+        let before = match old {
+            Some(card) => card.spot,
+            None => popup.map(|p| p.spot),
+        };
+        let covers = |at| only_list.iter().any(|&area| contains(area, at));
+        let there = seen && !covers(at);
+        let as_it_is = |high: f32| {
+            let tries = [&clear, &off, &near, &only_list];
+            // Once there it stays, whatever that covers.
+            let tries = tries.into_iter().skip(old.is_some().into());
+            let mut tries = tries.map(|taken| place(at, aside, (wide, high), before, &room(taken)));
+            tries.find_map(|found| found)
+        };
+        if let Some(found) = as_it_is(natural).filter(|_| there) {
+            return Some(card(found));
+        }
+        if settle {
+            let reach = canvas::clearance(gap, ships);
+            let go = |high: f32| make_room(at, aside, (wide, high), reach, &room(&off));
+            if let Some((to, found)) = heights.clone().find_map(go) {
+                camera.centre.0 += (at.0 - to.0) / camera.scale;
+                camera.centre.1 += (at.1 - to.1) / camera.scale;
+                lens.cameras.insert(kind, camera);
+                return Some(card(found));
+            }
+        }
+        if !there {
+            return None;
+        }
+        if let Some(found) = heights.skip(1).find_map(as_it_is) {
+            return Some(card(found));
+        }
+        // No room by its system: in the corner furthest from it, beside the
+        // list if it can.
+        let free = self.beside(cx).map_or(w, |beside| w - beside);
+        let free = if free >= wide { free } else { w };
+        let x = if at.0 > free / 2.0 { 0.0 } else { free - wide };
+        let y = if at.1 > h / 2.0 { 0.0 } else { h - natural };
+        Some(Card {
+            system: picked,
+            area: ((x, y), (x + wide, y + natural)),
+            spot: None,
+        })
+    }
+
+    /// The first lines, and the rows of the intel.
     fn heard(
         &mut self,
         system: usize,
-        details: &Popup,
         t: &Tokens,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (Div, Div) {
-        let (head, rows, row) = self.state.update(cx, |map, cx| {
+    ) -> (Stateful<Div>, Div, Vec<AnyElement>) {
+        let details = self.details.as_ref().map(|(_, details)| details.clone());
+        let (title, summary, rows, row) = self.state.update(cx, |map, cx| {
+            let mut head = map.head(system, cx);
+            if let (false, Some(details)) = (head.heard, &details) {
+                // All there was is over.
+                (head.heard, head.clear, head.time) = (true, true, details.time);
+            }
             map.with_look(t, true, cx, |look, cx| {
-                // As it is now, also while the rows are kept in their places.
-                let (count, said, ink) = match map.intel.get(&system) {
-                    Some(intel) if !intel.clear => {
-                        let when = ago(look.now - intel.time);
-                        let count = intel_card::count(intel.crowd, t).map(|c| c.into_any_element());
-                        let count = count.unwrap_or_else(|| "Intel".into_any_element());
-                        let ink = match intel.only_friends {
-                            true => t.friend,
-                            false => Rgb(age_color(intel.age(look.now))),
-                        };
-                        (Some(count), format!(", {when} ago"), ink)
-                    }
-                    other => {
-                        let time = other.map_or(details.time, |i| i.time);
-                        let when = ago(look.now - time);
-                        (None, format!("Reported clear {when} ago"), t.positive)
-                    }
-                };
-                let friends = map.intel.get(&system).filter(|i| !i.clear);
-                let friends = friends.and_then(|i| intel_card::friendly(i.crowd, t));
-                let fresh = (map.intel.get(&system)).is_some_and(|i| i.is_fresh(look.now));
-                let worst = intel_card::worst(&details.pilots, look).filter(|_| map.settings.tags);
-                let head = div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(size::S8)
-                    .px(size::S12)
-                    .text_size(text::BODY)
-                    .child(glow(color(ink), fresh))
-                    .child(div().flex().children(count).child(said))
-                    .children(worst)
-                    .children(
-                        intel_card::which_alerts(&map.alerts_of(system, cx))
-                            .map(|which| HelpIcon::new("alerted", which).icon(icons::ALERTS)),
-                    )
-                    // Last: they may come later, and nothing moves.
-                    .children(friends.map(|f| f.ml_auto()));
-                let (rows, row) = intel_card::rows(details, system, look, window, cx);
-                (head, rows, row)
+                let pilots = details.as_ref().map_or(&[][..], |d| &d.pilots);
+                let title = popup::title(&head, look, window, cx);
+                let summary = popup::summary(&head, pilots, look);
+                let rows =
+                    (details.as_ref()).map(|d| intel_card::rows(d, system, look, window, cx));
+                let (rows, row) = rows.unwrap_or_default();
+                (title, summary, rows, row)
             })
         });
         if let Some(row) = row.filter(|_| row != self.row) {
             self.rows.scroll_to_item(row);
         }
         self.row = row;
-        // Only these scroll: what's around them is always there.
-        let rows = div()
-            .id("details-rows")
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.rows)
-            .on_hover(cx.listener(|view, over: &bool, _, cx| {
-                view.over_rows = *over;
-                cx.notify();
-            }))
-            .children(rows);
-        let rows = div()
-            .relative()
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .child(rows)
-            .vertical_scrollbar(&self.rows);
-        (head, rows)
+        (title, summary, rows)
     }
 
     /// What's known of the system picked, and where to go from it.
     pub(super) fn card(
         &mut self,
-        details: Option<&Popup>,
         t: &Tokens,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let picked = self.state.read(cx).picked?;
-        if self.sites_of.replace(picked) != Some(picked) {
+    ) -> Option<Stateful<Div>> {
+        let Card { system, area, .. } = self.card?;
+        if self.sites_of.replace(system) != Some(system) {
             self.sites_scroll.set_offset(gpui::Point::default());
+            self.rows.set_offset(gpui::Point::default());
         }
-        let heard = details.map(|details| self.heard(picked, details, t, window, cx));
-        let (heard, rows) = heard.unzip();
-        let map = self.state.read(cx);
-        let s = &map.data.systems[picked];
-        let region = map.data.region(s.region).map_or("", |r| r.name.as_str());
-        let security = rounded_security(s.security);
-        let fact = |label: &'static str, value: String| {
+        let (rows_high, sites_high, ..) = self.heights(system, cx);
+        let (title, summary, rows) = self.heard(system, t, window, cx);
+        // Only these scroll: what's around them is always there.
+        let rows = (!rows.is_empty()).then(|| {
+            let rows = div()
+                .id("details-rows")
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.rows)
+                .children(rows);
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .h(px(rows_high))
+                .child(rows)
+                .vertical_scrollbar(&self.rows)
+        });
+        let facts = self.facts(system, cx).into_iter().map(|(label, value)| {
             div()
                 .flex()
+                .items_center()
                 .justify_between()
                 .gap(size::S8)
+                .h(size::MAP_FACT)
                 .child(
                     div()
                         .flex_none()
@@ -166,34 +353,76 @@ impl MapView {
                         .child(label),
                 )
                 .child(div().min_w_0().child(Truncated::new(label, value)))
-        };
-        let mut facts = Vec::new();
-        if let Some(away) = map.shared.intel.read(cx).jumps.get(&picked) {
-            facts.push(fact("Jumps Away", away.to_string()));
-        }
-        if let Some(home) = map.home.filter(|&h| h != picked && map.is_on_map(h)) {
-            let far = map.data.systems[home].light_years(s);
-            facts.push(fact("Distance", format!("{far:.2} ly")));
-        }
-        if let Some(activity) = &map.status.activity {
-            let a = activity.get(&picked).copied().unwrap_or_default();
-            facts.push(fact("Jumps, Last Hour", a.jumps.to_string()));
-            facts.push(fact("Ships Destroyed", a.ships.to_string()));
-            facts.push(fact("Pods Destroyed", a.pods.to_string()));
-            facts.push(fact("NPC Kills", a.npc_kills.to_string()));
-        }
-        if let Some(holder) = map.status.holders.as_ref().and_then(|h| h.get(&picked)) {
-            if let Some(name) = map.status.names.get(holder) {
-                facts.push(fact("Held By", name.clone()));
-            }
-        }
-        let sites = map.sites.get(&picked).filter(|_| map.mode == Mode::Mining);
-        let sited = sites.is_some();
-        let sites = sites.map(|sites| self.sites(sites, t, window, cx));
+        });
+        let facts: Vec<Div> = facts.collect();
+        let sites = self.sites_of(system, cx);
+        let sites = sites.map(|sites| {
+            let sites = self.sites(sites, t, window, cx);
+            sites.h(px(sites_high)).mb(size::S4)
+        });
+        let name = self.state.read(cx).data.systems[system].name.clone();
+        let close = Button::icon_only("unpick", icons::REMOVE, format!("Close {name}"))
+            .bare()
+            .small()
+            .tip("Close (Esc)")
+            .on_click(cx.listener(|view, _, window, cx| view.unpick(window, cx)));
+        let dragged = self.drag.as_ref().is_some_and(|d| !d.is_click());
+        let ((x, y), (right, bottom)) = area;
+        let card = div()
+            .id(("card", system))
+            .on_hover(cx.listener(|view, over: &bool, _, cx| {
+                view.over_card = *over;
+                cx.notify();
+            }))
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(right - x))
+            .h(px(bottom - y))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .py(size::S4)
+            .track_focus(&self.card_focus)
+            // The map is dragged under the pointer, whatever comes by.
+            .when(!dragged, |d| d.occlude())
+            .bg(color(t.surface_popup))
+            .border_1()
+            .border_color(color(t.border_popup))
+            .text_size(text::DETAIL)
+            .text_color(color(t.text))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .child(title.flex_1().min_w_0())
+                    // Its focus ring has room.
+                    .child(div().flex_none().mr(size::S4).child(close)),
+            )
+            .child(summary)
+            .children(rows.map(|rows| ruled(rows, t)).into_iter().flatten())
+            .children(sites.map(|sites| ruled(sites, t)).into_iter().flatten())
+            .child(rule(t))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .px(size::S8)
+                    .children(facts),
+            )
+            .child(self.ways(system, cx));
+        Some(card)
+    }
+
+    /// Where to go from a system.
+    fn ways(&self, system: usize, cx: &gpui::App) -> Div {
+        let map = self.state.read(cx);
+        let s = &map.data.systems[system];
         let go = |f: fn(&mut Map, usize, &mut Context<Map>)| {
             let state = self.state.clone();
             move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
-                state.update(cx, |map, cx| f(map, picked, cx))
+                state.update(cx, |map, cx| f(map, system, cx))
             }
         };
         let mut buttons = ButtonRow::new();
@@ -206,12 +435,11 @@ impl MapView {
                 },
             )));
         }
-        if map.chart.kind
-            != (Kind::Nearby {
-                centre: picked,
-                jumps: map.settings.nearby_jumps,
-            })
-        {
+        let around = Kind::Nearby {
+            centre: system,
+            jumps: map.settings.nearby_jumps,
+        };
+        if map.chart.kind != around {
             buttons = buttons.button(Button::new("nearby", "Nearby").on_click(go(
                 |map, system, cx| {
                     map.open(Tab::Nearby, cx);
@@ -236,72 +464,18 @@ impl MapView {
                     panel_bridge::request(UiRequest::NewAlertFor(system_id));
                 })
         });
-        let card = column(size::S8)
-            // As tall as there's room for.
-            .min_h_0()
-            .w(size::MAP_CARD)
-            .py(size::S12)
-            .track_focus(&self.card_focus)
-            .occlude()
-            .bg(color(t.surface_popup))
-            .border_1()
-            .border_color(color(t.border_field))
-            .text_size(text::DETAIL)
-            .text_color(color(t.text))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_none()
-                    .gap(size::S8)
-                    .px(size::S12)
-                    .text_size(text::BODY)
-                    .child(div().text_color(color(t.text_strong)).child(s.name.clone()))
-                    .child(
-                        div()
-                            .text_color(color(Rgb(security_color(s.security))))
-                            .child(format!("{security:.1}")),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_color(color(t.text_secondary))
-                            .child(Truncated::new("card-region", region.to_string())),
-                    )
-                    .child(
-                        Button::icon_only("unpick", icons::REMOVE, "Close Details")
-                            .on_click(cx.listener(|view, _, window, cx| view.unpick(window, cx))),
-                    ),
-            )
-            .children(heard)
-            .children(rows)
-            .children(sites)
-            .child(
-                column(size::S2)
-                    .flex_none()
-                    .px(size::S12)
-                    .when(sited, |d| d.pt(size::S8))
-                    .children(facts),
-            )
-            .child(
-                column(size::S8)
-                    .flex_none()
-                    .px(size::S12)
-                    .child(buttons)
-                    .children(notify.map(|b| ButtonRow::new().button(b))),
-            );
-        Some(card)
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .pt(size::S4)
+            .px(size::S8)
+            .child(buttons)
+            .children(notify.map(|b| ButtonRow::new().button(b)))
     }
 
     /// All the sites of a system, with who told of each and when.
-    fn sites(
-        &self,
-        sites: &[Site],
-        t: &Tokens,
-        window: &Window,
-        cx: &gpui::App,
-    ) -> impl IntoElement {
+    fn sites(&self, sites: &[Site], t: &Tokens, window: &Window, cx: &gpui::App) -> Div {
         let map = self.state.read(cx);
         let sources = &map.shared.config(cx).mining.sources;
         let now = now();
@@ -321,7 +495,8 @@ impl MapView {
         };
         let more = sites.len().saturating_sub(SITES);
         let more = (more > 0).then(|| {
-            let said = div().text_color(color(t.text_secondary));
+            let said = div().flex_none().h(size::MAP_FACT);
+            let said = said.text_color(color(t.text_secondary));
             said.child(format!("+{more} more"))
         });
         let rows = sites.iter().take(SITES).enumerate().map(|(i, site)| {
@@ -330,10 +505,13 @@ impl MapView {
                 _ => t.text,
             };
             let state = capital(&mining::state(site, now));
-            column(size::S2)
+            div()
+                .flex_none()
+                .line_height(size::MAP_FACT)
                 .child(
                     div()
                         .flex()
+                        .h(size::MAP_FACT)
                         .justify_between()
                         .gap(size::S8)
                         .child(
@@ -347,6 +525,7 @@ impl MapView {
                 .child(
                     div()
                         .min_w_0()
+                        .h(size::MAP_FACT)
                         .text_color(color(t.text_secondary))
                         .child(Truncated::new(("site-source", i), said(site))),
                 )
@@ -378,7 +557,7 @@ impl MapView {
             .flex_col()
             .min_h_0()
             .gap(size::S8)
-            .px(size::S12)
+            .px(size::S8)
             .overflow_y_scroll()
             .track_scroll(&self.sites_scroll)
             .children(rows)
@@ -389,7 +568,6 @@ impl MapView {
             .flex()
             .flex_col()
             .min_h_0()
-            .max_h(size::PREVIEW_MAX)
             .child(list)
             .vertical_scrollbar(&self.sites_scroll)
             .when(ring, |d| d.child(frame::edge_ring(color(t.border_primary))))

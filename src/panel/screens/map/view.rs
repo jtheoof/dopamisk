@@ -1,6 +1,6 @@
 //! The map's window: the tabs and the search, what systems are coloured
-//! by, the chart, and over it the popups, the legend and the system
-//! picked.
+//! by, the chart, and over it the popups, the legend and the card of the
+//! system picked (`card`).
 //!
 //! Drag or the arrows move the map, the wheel or + and - zoom, Space or 0
 //! shows all of it, Enter where the main is, F follows them, Escape closes
@@ -14,10 +14,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    deferred, div, prelude::*, px, relative, AnyElement, Context, CursorStyle, Div, Entity,
-    FocusHandle, Focusable as _, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StyleRefinement, Task,
-    WeakEntity, Window,
+    deferred, div, prelude::*, px, AnyElement, Context, CursorStyle, Div, Entity, FocusHandle,
+    Focusable as _, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StyleRefinement, Task, WeakEntity,
+    Window,
 };
 
 use super::canvas::{self, Hit, Linked, OnTop, Scene, Shaped, REACH};
@@ -48,6 +48,7 @@ use crate::panel::screens::intel_rows::options_button;
 use crate::panel::screens::ship_symbols as symbols;
 use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::{Rgb, Tokens};
+use card::Card;
 
 /// A press that moves less than this is a click, in pixels.
 const CLICK: f32 = 4.0;
@@ -58,13 +59,10 @@ const ZOOM: f32 = 1.25;
 const WHEEL: f32 = 250.0;
 const KEYS: &str = "Drag or the arrow keys move the map, the wheel or + and - zoom, \
     Space or 0 shows all of it. Enter shows where your main is, F follows them, Ctrl+F searches, Esc closes the popups, then a \
-    system's details, then the Feed. \
-    Click a system for its details, or a region's name to open it.";
+    system's card, then the Feed. \
+    Click a system for its card, or a region's name to open it.";
 /// The most the search lists.
 const RESULTS: usize = 10;
-/// How far from the details a system picked is moved, if it was under
-/// them: its name has room.
-const CLEAR_OF: f32 = 120.0;
 /// The most popups that open by themselves, the nearest to my characters
 /// first, and the most rows in one.
 const POPUPS: usize = 2;
@@ -88,36 +86,18 @@ struct Open {
     left: f32,
 }
 
-/// The details of the system picked.
-#[derive(Clone, Copy, PartialEq)]
-struct Card {
-    system: usize,
-    at_left: bool,
-    /// The list was there when it was settled.
-    listing: bool,
-}
-
 /// A colour of the legend.
 fn swatch(ink: gpui::Hsla) -> Div {
     div().flex_none().size(size::SWATCH).rounded_full().bg(ink)
 }
 
-/// Intel in the legend and the details: a glow in a ring, wide while it's
-/// fresh, as on the map. A disc is what systems are coloured by.
+/// Intel in the legend: a glow in a ring, wide while it's fresh, as on the
+/// map. A disc is what systems are coloured by.
 fn glow(ink: gpui::Hsla, fresh: bool) -> Div {
     let glow = swatch(ink.opacity(0.35)).border_color(ink);
     match fresh {
         true => glow.border_2(),
         false => glow.border_1(),
-    }
-}
-
-/// How far from the middle the middle of what's left is, beside something
-/// so wide.
-fn to_the_left(wide: f32, at_left: bool) -> f32 {
-    match at_left {
-        true => -wide / 2.0,
-        false => wide / 2.0,
     }
 }
 
@@ -247,26 +227,28 @@ pub struct MapView {
     /// Where the system pointed at was drawn, from the map's corner.
     system_at: XY,
     options_open: bool,
-    /// The intel in the details of the last frame, and whether its rows
-    /// stay in their places: the pointer or the keyboard is on them.
+    /// The intel in the card of the last frame. It stays as it is while the
+    /// pointer or the keyboard is on the card: nothing moves under them.
     details: Option<(usize, Rc<Popup>)>,
-    over_rows: bool,
+    over_card: bool,
     /// The row the keyboard is on.
     row: Option<usize>,
     rows: ScrollHandle,
     card: Option<Card>,
+    /// What there was room for it in, in the last frame.
+    card_in: Option<card::In>,
     /// What happened lately, while it's listed.
     list: Option<(Entity<FeedList>, gpui::Subscription)>,
     /// The keyboard goes to the choice of what's listed with the next
     /// frame.
     to_choice: bool,
-    /// The sites to mine in the details, and the system they're of.
+    /// The sites to mine in the card, and the system they're of.
     sites_scroll: ScrollHandle,
     sites_focus: FocusHandle,
     sites_of: Option<usize>,
     /// Where the list was drawn, from the map's corner.
     list_at: Rc<Cell<Option<Area>>>,
-    /// What the keyboard is on inside the details.
+    /// What the keyboard is on inside the card.
     card_focus: FocusHandle,
     /// Where the legend was drawn, from the map's corner.
     legend_at: Rc<Cell<Option<Area>>>,
@@ -354,10 +336,11 @@ impl MapView {
             system_at: (0.0, 0.0),
             options_open: false,
             details: None,
-            over_rows: false,
+            over_card: false,
             row: None,
             rows: ScrollHandle::new(),
             card: None,
+            card_in: None,
             list: None,
             to_choice: false,
             sites_scroll: ScrollHandle::new(),
@@ -532,12 +515,14 @@ impl MapView {
         cx.stop_propagation();
     }
 
-    /// Close the popups that opened by themselves; without any, the
-    /// details; without those, the list.
+    /// Close the popups that opened by themselves; without any, the card;
+    /// without that, the list.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let map = self.state.read(cx);
         let by_itself = |system: &usize| map.opens_popup(*system, now(), cx);
         let (picked, listing) = (map.picked.is_some(), map.listing);
+        // One out of sight goes last.
+        let picked = picked && (self.card.is_some() || !listing);
         if self.popups.iter().any(|p| by_itself(&p.system)) {
             // Those out of sight too, or under the list.
             let new = map.intel.keys().copied().filter(by_itself).collect();
@@ -576,21 +561,20 @@ impl MapView {
         cx.stop_propagation();
     }
 
-    /// Show all of the chart, beside the details and the list.
+    /// Show all of the chart, beside the list.
     fn fit(&mut self, cx: &mut Context<Self>) {
         let beside = self.beside(cx);
         let fit = |_, chart: &Chart, (w, h): (f32, f32)| {
-            let (wide, at_left) = beside?;
+            let wide = beside?;
             let fit = Camera::fit(chart, w - wide, h);
-            Some(fit.aside((to_the_left(wide, at_left), 0.0)))
+            Some(fit.aside((wide / 2.0, 0.0)))
         };
         self.look(fit, cx);
     }
 
     /// Show where the main is, in the middle of what nothing covers.
     fn focus_main(&mut self, cx: &mut Context<Self>) {
-        let beside = self.beside(cx);
-        let left = beside.map_or(0.0, |(wide, at_left)| to_the_left(wide, at_left));
+        let left = self.beside(cx).unwrap_or(0.0) / 2.0;
         let (w, h) = self.state.read(cx).lens.borrow().size;
         // Above the legend if it's there.
         let legend = self.legend_at.get().filter(|((_, top), (right, _))| {
@@ -601,8 +585,7 @@ impl MapView {
         (self.state).update(cx, |map, cx| map.focus_main((left, up), cx));
     }
 
-    /// Close the details. The keyboard goes back to the map if it was on
-    /// them.
+    /// Close the card. The keyboard goes back to the map if it was on it.
     fn unpick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.card_focus.contains_focused(window, cx) {
             window.focus(&self.focus, cx);
@@ -1166,16 +1149,12 @@ impl MapView {
             let ink = color(t.text_secondary);
             div().text_color(ink).child(format!("+{left} more"))
         });
-        let (beside, at_right) = self.beside(cx).unwrap_or_default();
+        let beside = self.beside(cx).unwrap_or_default();
         let buttons = size::MAP_BUTTONS + size::S8;
         let room = map.lens.borrow().size.0 - beside - f32::from(size::S8 * 2. + buttons);
         let list = div()
             .absolute()
-            .map(|d| match at_right {
-                // The buttons are in the corner.
-                true => d.right(size::S8 + buttons),
-                false => d.left(size::S8),
-            })
+            .left(size::S8)
             .bottom(size::S8)
             // One column above the other where there's no room for both.
             .max_w(px(room.max(0.0)))
@@ -1197,7 +1176,7 @@ impl MapView {
     }
 
     /// Where the main is, and all of the chart: at the bottom right, left
-    /// of the details or the list.
+    /// of the list.
     fn buttons(&self, t: &Tokens, cx: &mut Context<Self>) -> Div {
         let lost = self.state.read(cx).lost(cx);
         let label = "Focus Current Location";
@@ -1224,8 +1203,8 @@ impl MapView {
             .tip("Fit to Window (Space or 0)")
             .on_click(press(Self::fit));
         let right = match self.beside(cx) {
-            Some((wide, false)) => px(wide),
-            _ => size::S8,
+            Some(wide) => px(wide),
+            None => size::S8,
         };
         div()
             .absolute()
@@ -1243,63 +1222,16 @@ impl MapView {
             .child(self.measured(&self.buttons_at, cx))
     }
 
-    /// Which side the details are on: the right, unless the system picked
-    /// is there; always the right below the list. It's settled when it's
-    /// picked. If they'd be over it all the same, the map moves.
-    fn card_side(&self, cx: &gpui::App) -> Option<Card> {
-        let map = self.state.read(cx);
-        let (picked, listing) = (map.picked?, map.listing);
-        let same = |c: &Card| c.system == picked && (c.listing || !listing);
-        if let Some(card) = self.card.filter(same) {
-            return Some(card);
-        }
-        let mut lens = map.lens.borrow_mut();
-        lens.go(&map.chart);
-        let (w, h) = lens.size;
-        let wide = f32::from(size::MAP_CARD + size::S8 * 2.);
-        let mut at_left = false;
-        if let Some(node) = map.chart.node(picked).filter(|_| w > 0.0) {
-            let at = map.chart.nodes[node].at;
-            let mut camera = lens.camera(&map.chart);
-            let (x, _) = camera.to_screen(at, w, h);
-            let under = x > w - wide - REACH;
-            at_left = under && !listing && x > wide + REACH;
-            if under && !at_left && w > wide {
-                let free = w - wide;
-                let x = free - CLEAR_OF.min(free / 2.0);
-                camera.centre.0 = at.0 + (w / 2.0 - x) / camera.scale;
-                lens.cameras.insert(map.chart.kind, camera);
-            }
-        }
-        Some(Card {
-            system: picked,
-            at_left,
-            listing,
-        })
-    }
-
-    /// What the details and the list take of the map's width, and whether
-    /// it's at the left.
-    fn beside(&self, cx: &gpui::App) -> Option<(f32, bool)> {
+    /// What the list takes of the map's width, at the right.
+    fn beside(&self, cx: &gpui::App) -> Option<f32> {
         let listing = self.state.read(cx).listing;
-        let wide = match (self.card, listing) {
-            (Some(_), _) => size::MAP_CARD,
-            (None, true) => size::MAP_HISTORY,
-            (None, false) => return None,
-        };
-        let at_left = self.card.is_some_and(|card| card.at_left);
-        Some((f32::from(wide + size::S8 * 2.), at_left))
+        listing.then(|| f32::from(size::MAP_HISTORY + size::S8 * 2.))
     }
 
-    /// Where the details or the list are: nothing that says something
-    /// goes under them. The details have their side of the map for
-    /// themselves.
+    /// Where the list is: nothing that says something goes under it.
     fn covered(&self, (w, h): XY, cx: &gpui::App) -> Option<Area> {
-        let (wide, at_left) = self.beside(cx)?;
-        let left = if at_left { 0.0 } else { w - wide };
-        let side = ((left, 0.0), (left + wide, h));
-        let list = self.list_at.get().filter(|_| self.card.is_none());
-        Some(list.unwrap_or(side))
+        let side = ((w - self.beside(cx)?, 0.0), (w, h));
+        Some(self.list_at.get().unwrap_or(side))
     }
 
     /// The button that lists what happened lately, with what's new in it.
@@ -1350,9 +1282,10 @@ impl MapView {
             let node = map.chart.node(system)?;
             Some(camera.to_screen(map.chart.nodes[node].at, w, h))
         };
-        // The list, and the details of the system picked: no popup for
-        // that one.
-        let card = self.covered((w, h), cx);
+        // The list, and the card of the system picked: no popup for that
+        // one.
+        let mut covered: Vec<Area> = self.covered((w, h), cx).into_iter().collect();
+        covered.extend(self.card.map(|card| card.area));
         let fits = |system: &usize| Some(*system) != map.picked && map.intel.contains_key(system);
         let pointed = self.hovered.filter(fits);
         let jumps = &map.shared.intel.read(cx).jumps;
@@ -1365,7 +1298,7 @@ impl MapView {
                 .filter(|(system, _)| map.opens_popup(**system, now, cx) && fits(system));
             let in_sight = |system| {
                 let seen = |p| contains(((0.0, 0.0), (w, h)), p);
-                at(system).is_some_and(|p| seen(p) && !card.is_some_and(|c| contains(c, p)))
+                at(system).is_some_and(|p| seen(p) && !covered.iter().any(|&c| contains(c, p)))
             };
             new = (theirs.map(|(s, intel)| (near(s), -intel.time, *s)))
                 .filter(|&(_, _, system)| in_sight(system))
@@ -1402,7 +1335,7 @@ impl MapView {
             map.settings.ships_around
                 && (map.intel.get(&system)).is_some_and(|i| !i.ships.is_empty())
         };
-        let marked = systems.iter().copied().chain(map.picked);
+        let marked = systems.iter().copied().chain(self.card.map(|c| c.system));
         let marks: Vec<(usize, Area)> = marked
             .filter_map(|s| around(s, canvas::clearance(gap, has_ships(s))))
             .collect();
@@ -1442,7 +1375,8 @@ impl MapView {
             true
         };
         for system in systems {
-            let mut taken: Vec<Area> = open.iter().map(|p| p.area).chain(card).collect();
+            let mut taken: Vec<Area> = open.iter().map(|p| p.area).collect();
+            taken.extend(&covered);
             let is_pointed = Some(system) == pointed;
             if !is_pointed {
                 let others = keep.iter().chain(&marks).filter(|(s, _)| *s != system);
@@ -1465,7 +1399,8 @@ impl MapView {
             if is_pointed && !done {
                 // What's asked for goes over what isn't.
                 let mut alone = Vec::new();
-                let beside: Vec<Area> = card.into_iter().chain(self.buttons_at.get()).collect();
+                let beside = covered.iter().copied().chain(self.buttons_at.get());
+                let beside: Vec<Area> = beside.collect();
                 if add(system, &room(&beside), &mut alone) || add(system, &room(&[]), &mut alone) {
                     let over = alone[0].area;
                     open.retain(|p| !crate::map::popup::overlaps(p.area, over));
@@ -1575,12 +1510,9 @@ impl MapView {
             notes_afar: mode == Mode::Mining,
             intel: map.intel.clone(),
             now,
-            linked: (self.popups.iter())
-                .map(|p| Linked {
-                    system: p.system,
-                    area: p.area,
-                    left: p.left,
-                })
+            linked: (self.card.iter().map(|c| (c.system, c.area, 1.0)))
+                .chain(self.popups.iter().map(|p| (p.system, p.area, p.left)))
+                .map(|(system, area, left)| Linked { system, area, left })
                 .collect(),
             beside: (self.covered(map.lens.borrow().size, cx).into_iter())
                 .chain(self.buttons_at.get())
@@ -1606,12 +1538,15 @@ impl MapView {
     /// popups.
     fn under(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(window, cx);
-        self.card = self.card_side(cx);
+        self.details = self.details(window, cx);
+        self.card = self.put_card(cx);
+        if self.card.is_none() {
+            self.over_card = false;
+        }
         (self.popups, self.left_out) = self.open_popups(cx);
         self.draw_soon(cx);
-        self.details = self.details(cx);
         if self.details.is_none() {
-            (self.over_rows, self.row) = (false, None);
+            self.row = None;
         }
         let details = self.details.as_ref().map(|(_, details)| details.clone());
         self.look_up_pilots(details.as_deref(), window, cx);
@@ -1636,32 +1571,24 @@ impl MapView {
         .into_any_element()
     }
 
-    /// The names that matter most, the legend, the popups and the details.
+    /// The names that matter most, the legend, the popups and the card.
     fn over(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(window, cx);
-        let details = self.details.as_ref().map(|(_, details)| details.clone());
         let list = self.happened(&t, cx);
         let legend = self.legend(&t, cx);
         let buttons = self.buttons(&t, cx);
         let popups = self.popups(&t, window, cx);
-        let card = self.card(details.as_deref(), &t, window, cx);
-        let at_left = self.card.is_some_and(|card| card.at_left);
-        let both = list.is_some() && card.is_some();
-        let beside = (list.is_some() || card.is_some()).then(|| {
-            // The details have what the list leaves them.
-            let list = list.map(|d| d.when(both, |d| d.flex_none().max_h(relative(0.4))));
+        let card = self.card(&t, window, cx);
+        let list = list.map(|list| {
             div()
                 .absolute()
                 .top_0()
-                .map(|d| if at_left { d.left_0() } else { d.right_0() })
+                .right_0()
                 .h_full()
                 .flex()
                 .flex_col()
-                .items_end()
-                .gap(size::S8)
                 .p(size::S8)
-                .children(list)
-                .children(card)
+                .child(list)
         });
         let map = self.state.read(cx);
         let lost = map.tab == Tab::Nearby && map.centre().is_none();
@@ -1680,7 +1607,8 @@ impl MapView {
             .children(legend)
             .child(buttons)
             .children(popups)
-            .children(beside)
+            .children(card)
+            .children(list)
             .when(lost, |d| {
                 let said = "Type a system above, or log a character in, to see what's around it.";
                 d.child(

@@ -389,7 +389,7 @@ Pointing at a system, from afar too, says all its sites with whole names, 12
 and then "+5 more", in the same two colours, unless intel has a popup there.
 That's over the other names, which stay where they are, starts where the
 short one was, stays in the window and drops nothing. A system that's picked
-keeps the short one: its details have the rest, each with who told of it and
+keeps the short one: its card has the rest, each with who told of it and
 when.
 
 In the legend the rings are "Upgrade installed" if that's so of all those
@@ -590,7 +590,7 @@ taken:
 | Switch … Off ("Switch Filters Off") | switches off all that are on, and removes none | under the line that says nothing is left to show |
 | Undo | takes back the last thing done | after the line that says it was done |
 | Reload | reads or asks again for what's shown, with the turning arrow | next to what it reloads |
-| Close … ("Close Details") | puts away a window, a tab or a panel; one a Show … button opened is put away by Hide … ("Hide Feed") | its cross, at its top right (on a tab, at its right end); a box opened by a button: where that button was ("Close the Box") |
+| Close … ("Close V-3YG7") | puts away a window, a tab or a panel; one a Show … button opened is put away by Hide … ("Hide Feed") | its cross, at its top right (on a tab, at its right end); a box opened by a button: where that button was ("Close the Box") |
 | Dismiss | puts away a message once read | its cross, or after the message |
 
 **Key binding.** A button showing the bound key ("F1", "Tab"), or
@@ -991,9 +991,9 @@ good standing with me, my corporation or my alliance.
 ## Pilots' Tags
 
 What zKillboard tags a pilot with, in the Scanner, the map's popup, its
-details and the Feed, by its own rules and never ours: who
-clicks on a pilot finds the same there. One table in the code has them,
-with where they're from (`src/pilots/tags.rs`).
+card and the Feed, by its own rules and never ours: who clicks on a
+pilot finds the same there. One table in the code has them, with where
+they're from (`src/pilots/tags.rs`).
 
 - **White on zKillboard's colour, the same in every theme**: it's a code
   people know, not a part of the theme. 18 px high, with a 1 px edge in
@@ -1033,27 +1033,27 @@ so intel is told by its shape: the glow is in a ring, 2 px wide until
 it's five minutes old and 1 px after, with 2 px of nothing around it that
 cuts gates off. Friends alone have none: a ring asks to look out. From afar, where systems touch, the rings go over all of
 them, the last reported on top, and the names of regions move off them if
-there's room near. In the legend and the details intel is such a ring, and
-what systems are coloured by a disc.
+there's room near. In the legend intel is such a ring, and what systems
+are coloured by a disc.
 
 **What something on the map is about is marked by corners**, as the
 client marks what's selected: those of a square around the system, off
-its rings and its ships, and a line from there to the popup, 14 px long.
-The side it leaves from is drawn whole, or it would look like a gate. So
-nobody has to guess which of the systems with intel it is. The system
-picked has them 2 px wide in `text-strong`, one with a popup 1 px in
-`text`, fading along with it. Each has an edge of the background, to be
-told from gates. Rings stay what they are: intel, my characters, and the
-thin one of a system pointed at that has no popup.
+its rings and its ships, and a line from there to the popup or the card,
+14 px long. The side it leaves from is drawn whole, or it would look
+like a gate. So nobody has to guess which of the systems with intel it
+is. The system picked has them 2 px wide in `text-strong`, one with a
+popup 1 px in `text`, fading along with it. Each has an edge of the
+background, to be told from gates. Rings stay what they are: intel, my
+characters, and the thin one of a system pointed at that has no popup.
 
-**Focus Current Location** and **Fit to Window** are at the bottom right,
-as in the client: bare icons, 20 px in `text-secondary`, with `hover`
-behind them and `text-strong` when pointed at. They're ours: a dot in a
-ring with four ticks, and four corners. They stand left of the details
-and the list, and popups and names keep off them; the legend leaves them
-room. They show things in what the list, the details and the legend leave
-free. Enter and Space do the same while the map itself has the keyboard;
-a button or a checkbox that has it takes them. With nobody's location
+**Focus Current Location** and **Fit to Window** are at the bottom
+right, as in the client: bare icons, 20 px in `text-secondary`, with
+`hover` behind them and `text-strong` when pointed at. They're ours: a
+dot in a ring with four ticks, and four corners. They stand left of the
+list, and the card, popups and names keep off them; the legend leaves
+them room. They show things in what the list and the legend leave free.
+Enter and Space do the same while the map itself has the keyboard; a
+button or a checkbox that has it takes them. With nobody's location
 known, the first is disabled and its tooltip says why.
 
 The popup over a system with intel, ours as well:
@@ -1061,7 +1061,7 @@ The popup over a system with intel, ours as well:
 - **Light**: `surface-popup`, a 1 px border, 24 px rows. Two lines say
   which system, who holds it, how many are there, the worst tag and how
   far it is; then the worst pilots, and the ships. What's left out is
-  counted ("+12 more") and is in the system's details. An age is written
+  counted ("+12 more") and is in the system's card. An age is written
   once for the rows that share it.
 - **Tags are zKillboard's**, in its colours: see Pilots' Tags. Two to a
   pilot at most. The system's own says how many have it, "2 × Cyno", also
@@ -1082,17 +1082,13 @@ The popup over a system with intel, ours as well:
   fades over its last ten seconds, a step each second, with no countdown:
   pointing at it keeps it. The × at its top right is as big as a row,
   24 px; Escape, wherever the focus is, closes all that opened by
-  themselves, then the details, then the list below. A popup that was closed opens by itself
+  themselves, then the card, then the list below. A popup that was closed opens by itself
   again only for newer intel, and none takes its place. Two at most open
   by themselves.
-- **The system picked has its details instead**, at the right, or at the
-  left if it would be under them: the same rows, as many as there are up
-  to a limit, scrolling between the count above and the facts below.
-  They can be reached with Tab. Rows stay put here as well; how many and
-  how long ago is always as it is now.
+- **The system picked has its card instead**: see below.
 - **A small bell marks what an alert asks for**, 14 px in `text-strong`
   after the count and the tag, with the alert's sentence in its tooltip: in the popup, the
-  details and the list below. It's there as well when the alert was
+  card and the list below. It's there as well when the alert was
   pausing and said nothing. The map shows all intel; alerts decide what
   interrupts.
 - **Which open by themselves** is what the list below has: there's one
@@ -1105,26 +1101,51 @@ The popup over a system with intel, ours as well:
   why in `negative`, with a link to Alerts. The map alone (`dopamisk map`
   without Dopamisk) has no alerts: the option says that, and there's no
   New Alert.
-- **New Alert**, with a bell, on a line of its own below the details'
+- **New Alert**, with a bell, on a line of its own below the card's
   other buttons, starts an alert for that system in Alerts. Nothing is
   saved until the player does, and an alert being edited isn't lost.
 - On a row pointed at, dim and coloured text turns to `text`: the
   coloured ones don't have enough contrast on `hover`.
+
+The card of the system picked, one at a time:
+
+- **The popup, with all there is**: the same width, first lines and
+  rows, as many rows as there are up to a limit. Twelve show, and the
+  others scroll between the count above and the facts below, 20 px lines
+  with what it is in `text-secondary` and the value at the right:
+  region, distance, jumps, ships and pods destroyed and NPC kills. Who
+  holds it is in the title, in full in its tooltip, and the jumps away
+  are in the line with the count, which also says how long ago the last
+  report was. Then where to go from there. Without intel it says "No
+  recent intel" in `text-secondary`.
+- **It stays**: it doesn't fade, and goes along when the map is dragged
+  or zoomed, on the same side as long as it can. ×, Escape, or a click
+  elsewhere on the map closes it. Out of sight with its system, it's
+  back with it, and Escape closes the list before it.
+- **It's beside its system**, on the side with room, over neither the
+  system, the list nor the two buttons; also off popups, the legend, my
+  characters and other intel if it can. If there's no room the map
+  moves, no further than it takes to show both. That's when a system is
+  picked, the list opens or the window changes size: never while the
+  player moves the map or goes back to a place, when it shows fewer rows
+  instead, three at least. In a window too small for all that it's in
+  the corner furthest from its system.
+- **Tab reaches** its title, ×, rows and buttons. Nothing in it moves
+  while the pointer or the keyboard is on it; how many, and how long
+  ago, is always as it is now.
 
 The **Feed** (see below) is listed over the map by the button at the
 window's top right. The map itself shows all intel, whatever is chosen
 there.
 
 - **Where things go**: the list is at the right, 320 px wide and as high
-  as its entries, and what's known of the system picked is below it, with
-  the list at two fifths of the height at most. Popups and the legend keep
-  to what's left. In a window of 720 px that's 384 px, enough for a popup,
-  or 324 px beside the details. The map stays as it is when the list
-  opens, and names keep off it; if a system picked would be under its
-  details, the map moves as far as it takes to show it. Without the list
-  the details are at the right, or at the left if the system is there.
-- **Pressing an entry** picks its system. One without a system, or whose
-  system isn't on the map, opens in place.
+  as its entries. The card, popups and the legend keep to what's left: in
+  a window of 720 px that's 384 px, enough for a popup or the card. The
+  map stays as it is when the list opens, unless a system picked and its
+  card need room; names keep off the list.
+- **Pressing an entry** picks its system: its card opens beside it, and
+  the map moves there if it's out of sight or there's no room. One
+  without a system, or whose system isn't on the map, opens in place.
 
 Ships reported are small symbols around their system, their classes told
 apart by shape and not by colour. Friends' are in `friend`, with a small

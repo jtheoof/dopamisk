@@ -462,8 +462,7 @@ impl FeedList {
             self.open = (self.open != Some(id)).then_some(id);
             self.back = window.focused(cx);
         }
-        // Its details, or the map's, leave it less room: in sight again once
-        // that's drawn.
+        // Its details leave it less room: in sight again once that's drawn.
         let list = cx.entity();
         window.on_next_frame(move |window, cx| {
             list.update(cx, |_, cx| cx.notify());
@@ -836,8 +835,7 @@ impl Render for FeedList {
         if !window.is_window_hovered() {
             self.let_go(cx);
         }
-        // Over the map it's no higher than it has to be, and gives way to
-        // the details below it.
+        // Over the map it's no higher than it has to be.
         let over_map = self.place == Place::Map;
         let high = (over_map && !self.rows.is_empty()).then(|| {
             let same = self.blank.is_some() && self.same_height;
