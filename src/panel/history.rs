@@ -445,7 +445,7 @@ impl Walk {
             panel.update(cx, |p, cx| {
                 let arrival = screen_of(p, of, stop.screen).go(&stop.place, cx);
                 if let (Of::Panel, Arrival::There) = (of, arrival) {
-                    p.select(stop.screen, cx);
+                    p.pick(stop.screen, cx);
                 }
                 arrival
             })

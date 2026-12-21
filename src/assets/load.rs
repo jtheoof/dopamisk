@@ -113,6 +113,9 @@ pub enum Sort {
 #[serde(default)]
 pub struct Choices {
     pub sort: Sort,
+    /// Whose to show, and who jumps are counted from, by name.
+    pub owner: Option<String>,
+    pub from: Option<String>,
     /// Places, by their ID.
     pub pinned: BTreeSet<u64>,
     pub hidden: BTreeSet<u64>,
@@ -265,6 +268,11 @@ impl Disk {
                     eprintln!("Couldn't delete a character's assets: {e}");
                 }
             }
+        }
+        let mut choices = self.choices();
+        let there = |name: &String| self.holdings().iter().any(|h| h.name == *name);
+        if choices.owner.take_if(|owner| !there(owner)).is_some() {
+            self.write("choices", &choices);
         }
         if let Some(names) = self.read::<Names>("names") {
             let mut left = names.clone();
@@ -714,6 +722,7 @@ pub mod tests {
         let choices = Choices {
             sort: Sort::Value,
             pinned: BTreeSet::from([JITA]),
+            owner: Some("Ana".into()),
             ..Choices::default()
         };
         disk.keep_choices(&choices);
@@ -751,8 +760,14 @@ pub mod tests {
         ana.items.retain(|i| i.at != FORT);
         disk.write("1", &ana);
         std::fs::write(dir.join("2.0.tmp"), "half of it").unwrap();
-        disk.keep_choices(&Choices::default());
+        disk.keep_choices(&Choices {
+            sort: Sort::Value,
+            owner: Some("Ben".into()),
+            ..Choices::default()
+        });
         disk.keep_only(&[1]);
+        let left = disk.choices();
+        assert_eq!((left.sort, left.owner), (Sort::Value, None));
         let left = ["1.json", "choices.json", "names.json", "prices.json"];
         assert_eq!(names(&dir), left);
         let known = disk.kept().names;

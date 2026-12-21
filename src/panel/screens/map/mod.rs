@@ -58,6 +58,52 @@ pub enum Tab {
     Region(u32),
 }
 
+/// The first two in the config, where a region is its name.
+const NEW_EDEN: &str = "new-eden";
+const NEARBY: &str = "nearby";
+
+impl Tab {
+    /// `region`: the one so called, if there is one.
+    fn from_key(key: &str, region: Option<u32>) -> Tab {
+        match (key, region) {
+            (NEARBY, _) => Tab::Nearby,
+            (_, Some(region)) => Tab::Region(region),
+            _ => Tab::NewEden,
+        }
+    }
+}
+
+/// How the map is left, as the config has it.
+#[derive(Clone)]
+struct LeftAs {
+    tab: Option<String>,
+    follow: bool,
+    around: Option<String>,
+    from: Option<String>,
+    feed_open: bool,
+}
+
+impl LeftAs {
+    /// Write what isn't as `before`, and nothing else.
+    fn put_changes(&self, before: &LeftAs, to: &mut MapSettings) {
+        if self.tab != before.tab {
+            to.tab = self.tab.clone();
+        }
+        if self.follow != before.follow {
+            to.follow = self.follow;
+        }
+        if self.around != before.around {
+            to.around = self.around.clone();
+        }
+        if self.from != before.from {
+            to.from = self.from.clone();
+        }
+        if self.feed_open != before.feed_open {
+            to.feed_open = self.feed_open;
+        }
+    }
+}
+
 /// Where one is on the map.
 #[derive(Debug, Clone, Copy)]
 struct At {
@@ -180,6 +226,21 @@ impl Screen for Map {
         let data = eve_data::universe();
         let settings = shared.config(cx).map.clone();
         let id = |name: &String| data.regions.iter().find(|r| r.name == *name).map(|r| r.id);
+        let system = |name: &Option<String>| {
+            let name = name.as_ref()?;
+            data.systems.iter().position(|s| s.name == *name)
+        };
+        let mut regions: Vec<u32> = settings.regions.iter().filter_map(id).collect();
+        let tab = settings.tab.as_ref();
+        let tab = tab.map_or(Tab::NewEden, |tab| Tab::from_key(tab, id(tab)));
+        // One that following had opened.
+        let followed = match tab {
+            Tab::Region(region) if !regions.contains(&region) => {
+                regions.push(region);
+                Some(region)
+            }
+            _ => None,
+        };
         let new_eden = Rc::new(Chart::new(data, Kind::NewEden));
         let subs = vec![
             cx.observe(&shared.intel, |map, _, cx| map.heard(cx)),
@@ -206,14 +267,13 @@ impl Screen for Map {
             data,
             mode: Mode::from_key(&settings.colors).unwrap_or(Mode::Security),
             ship: Ship::from_key(&settings.ship).unwrap_or(Ship::Capital),
-            tab: Tab::NewEden,
-            regions: settings.regions.iter().filter_map(id).collect(),
-            settings,
-            followed: None,
-            follow: true,
+            tab,
+            regions,
+            followed,
+            follow: settings.follow,
             led: 0,
-            around: None,
-            from: None,
+            around: system(&settings.around),
+            from: system(&settings.from),
             picked: None,
             home: None,
             chart: new_eden.clone(),
@@ -230,7 +290,8 @@ impl Screen for Map {
             intel: Rc::default(),
             closed: HashMap::new(),
             turned: HashMap::new(),
-            listing: false,
+            listing: settings.feed_open,
+            settings,
             status: Rc::default(),
             timer: Timer::default(),
             lens: Rc::default(),
@@ -285,16 +346,18 @@ impl Screen for Map {
         if !self.tabs().contains(&at.tab) {
             return Arrival::Gone;
         }
-        if at.tab != self.tab {
-            // Not to a region that my main has left.
-            let home = self.home.map(|h| Tab::Region(self.region_of(h)));
-            let away = matches!(at.tab, Tab::Region(_)) && home != Some(at.tab);
-            self.follow = (self.follow || at.follow) && !away;
-        }
-        self.tab = at.tab;
-        if at.tab == Tab::Nearby {
-            self.around = at.around;
-        }
+        self.by_hand(cx, |map, _| {
+            if at.tab != map.tab {
+                // Not to a region that my main has left.
+                let home = map.home.map(|h| Tab::Region(map.region_of(h)));
+                let away = matches!(at.tab, Tab::Region(_)) && home != Some(at.tab);
+                map.follow = (map.follow || at.follow) && !away;
+            }
+            map.tab = at.tab;
+            if at.tab == Tab::Nearby {
+                map.around = at.around;
+            }
+        });
         self.pick(at.picked, cx);
         self.work_out();
         let mut lens = self.lens.borrow_mut();
@@ -360,8 +423,9 @@ impl Screen for Map {
             self.follow = false;
         }
         match at {
-            None => self.set_follow(true, cx),
-            Some(id) if self.data.region(*id).is_some() => self.open(Tab::Region(*id), cx),
+            // As it was left.
+            None => {}
+            Some(id) if self.data.region(*id).is_some() => self.turn_to(Tab::Region(*id), cx),
             Some(id) => {
                 if let Some(system) = self.data.systems.iter().position(|s| s.id == *id) {
                     self.show(system, cx);
@@ -463,13 +527,18 @@ impl Map {
         if self.sees(system) {
             self.pick(Some(system), cx);
         } else {
-            self.show(system, cx);
+            self.find(system, cx);
         }
+    }
+
+    /// [`Self::show`] a system the player chose here.
+    fn find(&mut self, system: usize, cx: &mut Context<Self>) {
+        self.by_hand(cx, |map, cx| map.show(system, cx));
     }
 
     /// List what happened lately, or put the list away.
     fn list(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.listing = on;
+        self.by_hand(cx, |map, _| map.listing = on);
         cx.notify();
     }
 
@@ -483,7 +552,8 @@ impl Map {
         self.home = home;
         if self.follow {
             let before = self.tab;
-            self.go_home(first);
+            // Unless it's as they left it.
+            self.go_home(first && self.settings.tab.is_none());
             if self.tab != before {
                 self.led += 1;
             }
@@ -541,24 +611,35 @@ impl Map {
             return;
         };
         if self.chart.node(home).is_none() {
-            self.go_home(true);
+            self.by_hand(cx, |map, _| map.go_home(true));
         }
         self.lens.borrow_mut().look = Some((home, aside));
         self.changed(cx);
     }
 
     fn set_follow(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.follow = on;
-        if on {
-            self.home = self.main(cx).map(|(_, system)| system);
-            self.go_home(true);
-        }
+        self.by_hand(cx, |map, cx| {
+            map.follow = on;
+            if on {
+                map.home = map.main(cx).map(|(_, system)| system);
+                map.go_home(true);
+            } else {
+                // The region it opened stays, as those opened by hand.
+                map.followed = None;
+                map.save_regions(cx);
+            }
+        });
         self.changed(cx);
+    }
+
+    /// [`Self::turn_to`] the tab the player chose.
+    fn open(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.by_hand(cx, |map, cx| map.turn_to(tab, cx));
     }
 
     /// Show a tab, opening a region's. Another region than the main's
     /// stops following.
-    fn open(&mut self, tab: Tab, cx: &mut Context<Self>) {
+    fn turn_to(&mut self, tab: Tab, cx: &mut Context<Self>) {
         if let Tab::Region(region) = tab {
             if !self.regions.contains(&region) {
                 self.regions.push(region);
@@ -582,12 +663,14 @@ impl Map {
         };
         self.regions.remove(at);
         self.followed = self.followed.filter(|&r| r != region);
-        if self.tab == Tab::Region(region) {
-            // Its neighbour; New Eden when there's none.
-            let next = self.regions.get(at).or(self.regions.last());
-            self.tab = next.map_or(Tab::NewEden, |&r| Tab::Region(r));
-            self.follow = false;
-        }
+        self.by_hand(cx, |map, _| {
+            if map.tab == Tab::Region(region) {
+                // Its neighbour; New Eden when there's none.
+                let next = map.regions.get(at).or(map.regions.last());
+                map.tab = next.map_or(Tab::NewEden, |&r| Tab::Region(r));
+                map.follow = false;
+            }
+        });
         self.lens.borrow_mut().cameras.remove(&Kind::Region(region));
         self.save_regions(cx);
         self.changed(cx);
@@ -602,6 +685,38 @@ impl Map {
         if names != self.settings.regions {
             self.settings.regions = names.clone();
             self.shared.edit(cx, move |c| c.map.regions = names.clone());
+        }
+    }
+
+    /// Do what the player asked for here, and have what it changed there
+    /// next time. Only that: a link or a command may have led elsewhere
+    /// before, and it wasn't them.
+    fn by_hand(&mut self, cx: &mut Context<Self>, act: impl FnOnce(&mut Self, &mut Context<Self>)) {
+        let before = self.left_as();
+        act(self, cx);
+        let now = self.left_as();
+        let mut kept = self.settings.clone();
+        now.put_changes(&before, &mut kept);
+        if kept == self.settings {
+            return;
+        }
+        self.settings = kept;
+        self.shared
+            .edit(cx, move |c| now.put_changes(&before, &mut c.map));
+    }
+
+    fn left_as(&self) -> LeftAs {
+        let name = |system: Option<usize>| system.map(|s| self.data.systems[s].name.clone());
+        LeftAs {
+            tab: match self.tab {
+                Tab::NewEden => Some(NEW_EDEN.into()),
+                Tab::Nearby => Some(NEARBY.into()),
+                Tab::Region(id) => self.data.region(id).map(|r| r.name.clone()),
+            },
+            follow: self.follow,
+            around: name(self.around),
+            from: name(self.from),
+            feed_open: self.listing,
         }
     }
 
@@ -769,13 +884,13 @@ impl Map {
 
     /// Show the systems around one; None for around the main.
     fn set_around(&mut self, system: Option<usize>, cx: &mut Context<Self>) {
-        self.around = system;
+        self.by_hand(cx, |map, _| map.around = system);
         self.changed(cx);
     }
 
     /// Show how far one can jump from a system; None for from the main's.
     fn set_from(&mut self, system: Option<usize>, cx: &mut Context<Self>) {
-        self.from = system;
+        self.by_hand(cx, |map, _| map.from = system);
         self.changed(cx);
     }
 
@@ -880,3 +995,37 @@ impl Map {
 /// The most jumps around a system: a row past it would be too long to
 /// read.
 const MOST_JUMPS: u32 = 10;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_the_player_changed_is_kept() {
+        // A link led to Catch, away from the main.
+        let led = LeftAs {
+            tab: Some("Catch".into()),
+            follow: false,
+            around: None,
+            from: None,
+            feed_open: false,
+        };
+        let mut kept = MapSettings::default();
+        let listed = LeftAs {
+            feed_open: true,
+            ..led.clone()
+        };
+        listed.put_changes(&led, &mut kept);
+        assert!(kept.feed_open);
+        assert!(kept.follow && kept.tab.is_none(), "the link's");
+        let picked = LeftAs {
+            tab: Some(NEARBY.into()),
+            around: Some("Jita".into()),
+            ..listed.clone()
+        };
+        picked.put_changes(&listed, &mut kept);
+        assert_eq!(kept.tab.as_deref(), Some(NEARBY));
+        assert_eq!(kept.around.as_deref(), Some("Jita"));
+        assert!(kept.follow);
+    }
+}

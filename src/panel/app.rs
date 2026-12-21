@@ -165,6 +165,10 @@ impl Panel {
         };
         let screens = screens::all(&shared, cx);
         let features = screens::windows(&shared, cx);
+        let last = shared.config(cx).screen.as_ref();
+        let last = screens
+            .iter()
+            .position(|s| Some(s.title()) == last.map(|l| l.as_str()));
         let subs = vec![
             // "Keep running in the tray" may be switched on or off.
             // And the dock moved, or its screen unplugged.
@@ -182,7 +186,7 @@ impl Panel {
         Panel {
             shared,
             screens,
-            active: 0,
+            active: last.unwrap_or(0),
             features: features.into_iter().map(Feature::new).collect(),
             window: None,
             opening: false,
@@ -447,6 +451,15 @@ impl Panel {
         self.active = index;
         self.show_active(true, cx);
         cx.notify();
+    }
+
+    /// The same, by hand: it's there again the next time.
+    pub fn pick(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.select(index, cx);
+        let title = self.screens[self.active].title();
+        if self.shared.config(cx).screen.as_deref() != Some(title) {
+            (self.shared).edit(cx, move |c| c.screen = Some(title.into()));
+        }
     }
 
     fn show_active(&self, visible: bool, cx: &mut App) {

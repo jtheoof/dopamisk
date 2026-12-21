@@ -155,7 +155,6 @@ pub struct NowView {
     shared: Shared,
     search: Entity<InputState>,
     near: Choices<Choice<(Near, u32)>>,
-    options_open: bool,
     options: IntelFeed,
     /// What the rows were made from.
     known: Rc<Known>,
@@ -235,7 +234,6 @@ impl NowView {
             shared: shared.clone(),
             search: search.clone(),
             near,
-            options_open: false,
             options: shared.config(cx).intel.feed.clone(),
             known: Rc::default(),
             jumps: Rc::default(),
@@ -422,21 +420,16 @@ impl Render for NowView {
         self.scale = window.scale_factor();
         intel_pictures::look(self, cx);
         let t = tokens(window, cx);
-        let view = cx.entity();
+        let (shared, open) = (self.shared.clone(), self.options.options_open);
         let search = TextInput::new(&self.search).placeholder("Search").search();
         let near = Dropdown::new(&self.near).accessibility_label("How Near");
         let toolbar = intel_rows::toolbar()
             .child(intel_rows::field(search))
             .child(intel_rows::field(near))
-            .child(
-                intel_rows::options_button(self.options_open).on_click(move |_, _, cx| {
-                    view.update(cx, |v, cx| {
-                        v.options_open = !v.options_open;
-                        cx.notify();
-                    })
-                }),
-            );
-        let options = self.options_open.then(|| {
+            .child(intel_rows::options_button(open).on_click(move |_, _, cx| {
+                shared.edit(cx, move |c| c.intel.feed.options_open = !open)
+            }));
+        let options = open.then(|| {
             let lines = OPTIONS.iter().map(|(title, boxes)| {
                 let boxes = boxes.iter().map(|&(label, get, set)| {
                     let shared = self.shared.clone();

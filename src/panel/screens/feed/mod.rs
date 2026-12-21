@@ -19,17 +19,12 @@ use gpui_kit_assets::IconName;
 use self::list::{FeedList, Place};
 use self::now::{near_choices, NowView};
 use super::{Screen, Shared};
+use crate::config::FeedTab as Tab;
 use crate::feed::News;
 use crate::panel::history::{self, Arrival};
 use crate::panel::kit::{icons, Groups, InputState, Tabs};
 use crate::panel::theme::size;
 use crate::panel_bridge::UiRequest;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tab {
-    Now,
-    History,
-}
 
 const TABS: [Tab; 2] = [Tab::Now, Tab::History];
 
@@ -46,6 +41,14 @@ impl Feed {
             cx.notify();
         }
     }
+
+    /// The same, by hand: it's there again the next time.
+    fn pick(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.open(tab, cx);
+        if self.shared.config(cx).feed.tab != tab {
+            self.shared.edit(cx, move |c| c.feed.tab = tab);
+        }
+    }
 }
 
 impl Screen for Feed {
@@ -54,10 +57,10 @@ impl Screen for Feed {
     const DEFAULT_SIZE: (u32, u32) = (640, 480);
     type View = FeedView;
 
-    fn new(shared: &Shared, _cx: &mut Context<Self>) -> Self {
+    fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
         Feed {
             shared: shared.clone(),
-            tab: Tab::History,
+            tab: shared.config(cx).feed.tab,
         }
     }
 
@@ -74,7 +77,7 @@ impl Screen for Feed {
 
     fn go(&mut self, to: &history::Place, cx: &mut Context<Self>) -> Arrival {
         if let Some(&tab) = to.get() {
-            self.open(tab, cx);
+            self.pick(tab, cx);
         }
         Arrival::There
     }
@@ -177,7 +180,7 @@ impl Render for FeedView {
         let tabs = Tabs::new("feed", ["Now".to_string(), history])
             .selected(TABS.iter().position(|t| *t == self.tab).unwrap_or(0))
             .on_select(move |i, _, cx| {
-                state.update(cx, |feed, cx| feed.open(TABS[i], cx));
+                state.update(cx, |feed, cx| feed.pick(TABS[i], cx));
             });
         div()
             .flex()

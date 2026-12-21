@@ -4,6 +4,7 @@
 use super::parse::Entry;
 use crate::eve_data::types::SHIP;
 use crate::eve_data::{types, universe};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Categories and groups, as in the game's data.
@@ -47,7 +48,8 @@ impl Item {
 }
 
 /// Which items to show.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Filter {
     #[default]
     All,
@@ -121,6 +123,12 @@ impl DScan {
             .collect();
         let system = system(&items);
         DScan { items, system }
+    }
+
+    /// How many ships there are, on grid or not.
+    pub fn ships(&self) -> usize {
+        let is_ship = |i: &&Item| i.category == Some(SHIP);
+        self.items.iter().filter(is_ship).count()
     }
 
     /// The parts there's something in, most telling first.
@@ -378,6 +386,7 @@ mod tests {
         };
         assert_eq!(ships(Filter::OnGrid).all, 1);
         assert_eq!(ships(Filter::OffGrid).all, 2);
+        assert_eq!(scan.ships(), 3);
         assert!(!scan
             .sections(Filter::OnGrid)
             .iter()

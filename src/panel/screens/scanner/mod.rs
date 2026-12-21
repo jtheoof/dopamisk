@@ -350,7 +350,7 @@ impl Scanner {
             }
             Copied::DScan(entries) => {
                 let scan = DScan::new(entries.clone());
-                let filter = Filter::All;
+                let filter = self.settings(cx).grid;
                 Content::DScan {
                     sections: scan.sections(filter),
                     scan,
@@ -594,6 +594,8 @@ impl Scanner {
             *filter = to;
             *sections = scan.sections(to);
             cx.notify();
+            // The next one begins with it.
+            self.shared.edit(cx, move |c| c.scanner.grid = to);
         }
     }
 
