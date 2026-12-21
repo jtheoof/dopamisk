@@ -78,6 +78,7 @@ impl<K: Eq + Hash, T> Answers<K, T> {
 pub enum Viewer {
     Notifications,
     Map,
+    Reports,
     Assets,
     /// The Feed's list, wherever it's shown.
     MapFeed,
@@ -99,6 +100,12 @@ pub struct Missing {
     shown: Vec<(Picture, u32)>,
     /// How many pixels a side its pictures have.
     side: u32,
+}
+
+fn add<T: PartialEq>(to: &mut Vec<T>, what: T) {
+    if !to.contains(&what) {
+        to.push(what);
+    }
 }
 
 /// What there is of a picture.
@@ -125,6 +132,9 @@ pub struct Known {
     pictures: Answers<(Picture, u32), Arc<RenderImage>>,
     /// Those who show any now.
     viewers: BTreeMap<Viewer, Missing>,
+    /// How big their pictures were before, to show until those of the new
+    /// size are there.
+    sides_before: BTreeMap<Viewer, u32>,
     /// From the first time on: its allowance must last, whoever comes and
     /// goes, and with nothing wanted it sleeps.
     lookup: Option<(Lookup, Task<()>)>,
@@ -218,6 +228,23 @@ impl Known {
         Some(alliance.unwrap_or(GroupId::Corporation(flies_for.corporation)))
     }
 
+    /// The corporation a pilot flies for, and the alliance it's in.
+    pub fn flies_for(&self, pilot: u64) -> Option<(GroupId, Option<GroupId>)> {
+        let flies_for = self.flies_for.get(pilot)?;
+        let corporation = GroupId::Corporation(flies_for.corporation);
+        Some((corporation, flies_for.alliance.map(GroupId::Alliance)))
+    }
+
+    /// Whether all was answered about who a pilot flies for, if only that
+    /// it can't be had.
+    pub fn is_settled(&self, pilot: u64) -> bool {
+        let answered = |group: GroupId| self.groups.0.contains_key(&group);
+        match self.flies_for(pilot) {
+            Some((corporation, alliance)) => answered(corporation) && alliance.is_none_or(answered),
+            None => self.flies_for.0.contains_key(&pilot),
+        }
+    }
+
     pub fn corporation(&self, pilot: u64) -> Option<&Group> {
         let flies_for = self.flies_for.get(pilot)?;
         self.group(GroupId::Corporation(flies_for.corporation))
@@ -230,7 +257,13 @@ impl Known {
     /// As big as `viewer` draws them.
     pub fn picture(&self, viewer: Viewer, picture: Picture) -> Option<Arc<RenderImage>> {
         let side = self.viewers.get(&viewer)?.side;
-        self.pictures.get((picture, side)).cloned()
+        let before = || {
+            let side = *self.sides_before.get(&viewer)?;
+            self.pictures.get((picture, side))
+        };
+        (self.pictures.get((picture, side)))
+            .or_else(before)
+            .cloned()
     }
 
     pub fn drawn(&self, picture: Picture, side: u32) -> Drawn {
@@ -254,11 +287,6 @@ impl Known {
     ) -> Option<Missing> {
         let now = Instant::now();
         let mut wanted = Wanted::default();
-        fn add<T: PartialEq>(to: &mut Vec<T>, what: T) {
-            if !to.contains(&what) {
-                to.push(what);
-            }
-        }
         for &(popup, asked) in popups {
             let most = if asked { ASKED } else { UNASKED };
             let records = match asked {
@@ -308,6 +336,37 @@ impl Known {
         self.but_what_is_known(viewer, wanted, side)
     }
 
+    /// The same of pictures, the most wanted first, and for the pilots among
+    /// them also who they fly for: both logos and names.
+    pub fn missing_with_logos(
+        &self,
+        viewer: Viewer,
+        pictures: impl IntoIterator<Item = Picture>,
+        side: u32,
+    ) -> Option<Missing> {
+        let now = Instant::now();
+        let mut wanted = Wanted::default();
+        for picture in pictures {
+            add(&mut wanted.pictures, (picture, side));
+            let Picture::Pilot(id) = picture else {
+                continue;
+            };
+            if self.flies_for.is_due(&id, now) {
+                add(&mut wanted.pilots, id);
+            }
+            let Some((corporation, alliance)) = self.flies_for(id) else {
+                continue;
+            };
+            for group in std::iter::once(corporation).chain(alliance) {
+                if self.groups.is_due(&group, now) {
+                    add(&mut wanted.groups, group);
+                }
+                add(&mut wanted.pictures, (logo(group), side));
+            }
+        }
+        self.but_what_is_known(viewer, wanted, side)
+    }
+
     /// The same of pictures alone, the most wanted first.
     pub fn missing_pictures(
         &self,
@@ -342,6 +401,7 @@ impl Known {
         };
         // Those there already are drawn at this size from now on.
         if now.side != missing.side {
+            self.sides_before.insert(viewer, now.side);
             cx.notify();
         }
         *now = missing;
@@ -502,6 +562,62 @@ mod tests {
         assert!(matches!(known.drawn(rifter.0, 32), Drawn::Nothing));
         assert!(matches!(known.drawn(rifter.0, 64), Drawn::Waiting));
         assert_eq!(known.all_wanted().pictures, [shared]);
+    }
+
+    #[test]
+    fn logos_are_wanted_once_it_is_known_whose() {
+        let mut known = Known::default();
+        let named = [Picture::Pilot(1), Picture::Item(587), Picture::Pilot(1)];
+        let wanted = |known: &Known| {
+            let missing = known.missing_with_logos(Viewer::Reports, named, 28);
+            missing.unwrap().wanted
+        };
+        let first = wanted(&known);
+        assert_eq!((first.pilots, first.groups.len()), (vec![1], 0));
+        assert_eq!(first.pictures, [(named[0], 28), (named[1], 28)]);
+        let flies_for = Affiliation {
+            pilot: 1,
+            corporation: 70,
+            alliance: Some(80),
+            faction: None,
+        };
+        known.take(Learnt::FliesFor(vec![(1, Some(flies_for))]));
+        let then = wanted(&known);
+        let both = [GroupId::Corporation(70), GroupId::Alliance(80)];
+        assert!(then.pilots.is_empty() && then.records.is_empty());
+        assert_eq!(then.groups, both);
+        for group in both {
+            assert!(then.pictures.contains(&(logo(group), 28)));
+        }
+        // No answer settles it as well.
+        known.take(Learnt::Group(both[1], None));
+        assert!(!known.is_settled(1) && !known.is_settled(2));
+        known.take(Learnt::Group(both[0], None));
+        known.take(Learnt::FliesFor(vec![(2, None)]));
+        assert!(known.is_settled(1) && known.is_settled(2));
+    }
+
+    #[test]
+    fn pictures_stay_while_those_of_another_size_come() {
+        let mut known = Known::default();
+        let (rifter, viewer) = (Picture::Item(587), Viewer::Reports);
+        let sized = |side| Missing {
+            side,
+            ..Missing::default()
+        };
+        let pixels = |side: u32| crate::pilots::pictures::Pixels {
+            side,
+            bytes: vec![0; (side * side * 4) as usize],
+        };
+        known.viewers.insert(viewer, sized(28));
+        known.take(Learnt::Picture(rifter, 28, Some(pixels(28))));
+        let big = known.picture(viewer, rifter).unwrap();
+        known.viewers.insert(viewer, sized(20));
+        assert!(known.picture(viewer, rifter).is_none());
+        known.sides_before.insert(viewer, 28);
+        assert!(Arc::ptr_eq(&known.picture(viewer, rifter).unwrap(), &big));
+        known.take(Learnt::Picture(rifter, 20, Some(pixels(20))));
+        assert!(!Arc::ptr_eq(&known.picture(viewer, rifter).unwrap(), &big));
     }
 
     #[test]
