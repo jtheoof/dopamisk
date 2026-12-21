@@ -448,13 +448,19 @@ impl SyncView {
             Ok(m) => Note::new(m.clone(), Tone::Positive),
             Err(e) => Note::new(e.clone(), Tone::Negative),
         };
-        let mut r = ButtonRow::new();
-        if let Some(u) = undo {
-            // Undo writes too: not while a client runs.
-            let can = s.clients == 0 && !s.busy_shown;
-            r = r.button(self.button(id, "Undo", can.then_some(u)));
-        }
-        Some(r.trailing(line).into_any_element())
+        // Undo, after the line that says what it takes back. It writes
+        // too: not while a client runs.
+        let can = s.clients == 0 && !s.busy_shown;
+        let undo = undo.map(|u| ButtonRow::new().button(self.button(id, "Undo", can.then_some(u))));
+        let row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(size::S8)
+            .min_h(size::FORM_ROW)
+            .child(line)
+            .children(undo);
+        Some(row.into_any_element())
     }
 
     fn job(s: &model::SyncTab, msg: SyncMsg) -> Option<SyncMsg> {
