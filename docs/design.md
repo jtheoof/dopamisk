@@ -577,7 +577,7 @@ taken:
 | Add … ("Add Alert") | puts what was made, typed or picked in the list | the form's last button, or right of the field |
 | Edit | opens the form of one that's there | in a row, the pencil |
 | Remove | takes one out of its list | in a row, the cross, last; on a chip, the chip itself |
-| Apply … ("Apply Region") | puts into effect what was set outside a form, and says what unless the section's title does | where the button that started it was |
+| Apply … ("Apply Region", "Apply Graphics") | puts into effect what was set outside a form, and always says what | where the button that started it was |
 | Go Back to It | opens a form again that was left with changes | after the line over the list that says so |
 | Save, Cancel | keep or drop the changes of a form | under the form, Save last and primary |
 | Undo | takes back the last thing done | after the line that says it was done |
