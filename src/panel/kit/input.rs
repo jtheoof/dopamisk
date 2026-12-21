@@ -20,6 +20,7 @@ use gpui_component::input::{AnyInputState, Input, InputEvent, InputState};
 use gpui_component::{Icon, IconName, Sizable, WindowExt as _};
 
 use super::frame::{self, Cut};
+use super::Tip as _;
 use crate::panel::theme::{color, kit_size, size, text, tokens};
 
 pub use gpui_component::input::StepAction;
@@ -231,10 +232,13 @@ impl RenderOnce for TextInput {
                             .h_full()
                             .cursor_pointer()
                             .text_color(color(t.text_secondary))
+                            // As EVE's: no fill, the field's frame stays
+                            // whole. Held down, a step back.
                             .hover(|s| s.text_color(color(t.text_strong)))
-                            .active(|s| s.bg(color(t.pressed)))
+                            .active(|s| s.text_color(color(t.text)))
                             .role(Role::Button)
                             .aria_label("Clear Search")
+                            .tip("Clear")
                             .child(Icon::new(IconName::Close).size(size::ICON))
                             .on_click(move |_, w, cx| clear(&click, w, cx)),
                     )

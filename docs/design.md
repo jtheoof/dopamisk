@@ -644,9 +644,11 @@ second, pixels). Disabled: the handle at primary 45% and the label in
 **Text input.** Like the dropdown frame, the text at body size, centred
 in it. Placeholder in `text-secondary`, sentence case with a capital
 first ("Found automatically", "Pick a backup"). A search field has a magnifier on the left and a
-clear `×` once it has text. The placeholder turns from
-`text-secondary` to `text` under the pointer, to stay readable on
-`hover`. Number inputs get a small up/down spinner;
+clear `×` once it has text, as EVE's: no fill, pressed or not, so the
+frame stays whole; the icon in `text-secondary`, `text-strong` under the
+pointer and `text` held down, with the tooltip "Clear". The placeholder
+turns from `text-secondary` to `text` under the pointer, to stay readable
+on `hover`. Number inputs get a small up/down spinner;
 holding an arrow keeps stepping, as holding the key does.
 
 **Context menu.** `surface-menu` with a 1 px `border-popup`, items at
@@ -1349,7 +1351,8 @@ late feels sluggish even when nothing is slow.
 - **Every input answers at once.** Hover, press, focus and typing each
   change something on screen straight away (a slider, which follows the
   pointer once pressed, doesn't react to hover). A control that acts on
-  release shows `pressed` from the moment the button goes down. In
+  release shows `pressed` from the moment the button goes down; an icon
+  with no frame, as a search field's `×`, steps back to `text` instead. In
   gpui, a hover style only repaints in time on an element with an id.
 - **Act on press when there's nothing to take back**: a sidebar
   item, an icon of the dock. Buttons and checkboxes act on release, so a
