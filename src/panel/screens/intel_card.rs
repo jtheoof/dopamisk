@@ -6,8 +6,8 @@ use std::panic::Location;
 use std::rc::Rc;
 
 use gpui::{
-    div, img, prelude::*, AnyElement, App, ClickEvent, Div, ElementId, Hsla, SharedString,
-    Stateful, StyleRefinement, Window,
+    div, prelude::*, AnyElement, App, ClickEvent, Div, ElementId, Hsla, SharedString, Stateful,
+    StyleRefinement, Window,
 };
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
@@ -16,7 +16,7 @@ use crate::clock::ago;
 use crate::eve_data::{self, universe::Universe};
 use crate::intel::popup::{self, Popup, Row, What};
 use crate::map::colors::{rounded_security, security_color};
-use crate::panel::kit::{flag, frame, icons, Badge, Tip as _};
+use crate::panel::kit::{self, flag, frame, icons, Badge, Tip as _};
 use crate::panel::pilots::{logo, Known, Record, Viewer};
 use crate::panel::theme::{color, size};
 use crate::panel::tokens::{Rgb, Tokens};
@@ -594,12 +594,7 @@ fn tinted(text: Stateful<Div>, ink: Hsla, plain: Hsla, window: &Window) -> State
 }
 
 fn square() -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(size::POPUP_PICTURE)
+    kit::square(size::POPUP_PICTURE)
 }
 
 /// A picture, or an icon where it goes: nothing moves when it comes.
@@ -607,11 +602,7 @@ fn picture(what: Option<Picture>, instead: IconName, look: &Look) -> AnyElement 
     let there = what.filter(|_| look.pictures);
     let there = there.and_then(|p| look.known.picture(look.viewer, p));
     let ink = color(look.t.text_secondary);
-    match there {
-        Some(picture) => square().child(img(picture).size(size::POPUP_PICTURE)),
-        None => square().child(Icon::new(instead).size(size::ICON).text_color(ink)),
-    }
-    .into_any_element()
+    kit::picture(there, size::POPUP_PICTURE, instead, ink).into_any_element()
 }
 
 /// All that's known of a pilot, for the tooltip.

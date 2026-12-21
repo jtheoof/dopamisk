@@ -42,6 +42,7 @@ mod key_recorder;
 mod layout;
 mod link;
 mod menu;
+mod picture;
 mod radio;
 mod side_buttons;
 mod slider;
@@ -65,6 +66,7 @@ pub use layout::{
 };
 pub use link::Link;
 pub use menu::{content_size, ContextMenu, MenuItem};
+pub use picture::{picture, square};
 pub use radio::Radios;
 pub use side_buttons::{side_buttons, takes_input};
 pub use slider::Slider;
