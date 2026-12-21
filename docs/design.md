@@ -735,7 +735,10 @@ the 14 px icon in it. Who a pilot flies for comes in one step, and may move
 what's after it: the tickers take room, and an alliance they turn out not
 to have gives its place up, as holes in a sentence look broken. So does a
 flag, if there's nothing to know it by.
-Without pictures, an option, it's the icons alone.
+Before a ship's picture is the symbol of its class, the map's, 16 px in
+`text-strong` as its name, and its tooltip says the class in words. A class
+players don't know has none. Both are options: without pictures the symbol
+is where the icon was, and without either it's the icon. The tooltip stays.
 Words that ask for attention have a `warning` icon before them: they
 aren't in `warning` themselves, which isn't readable in every theme.
 "clr" and "clear" are "Clear" after a check, both in `positive`.

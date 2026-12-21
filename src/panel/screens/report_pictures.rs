@@ -1,14 +1,18 @@
 //! Pilots and ships with their pictures in Intel Reports' messages: a ship
-//! as EVE draws it, a pilot's portrait, who they fly for, and which of it
-//! to look up. Without pictures they're as in the Feed (`intel_rows`).
+//! as EVE draws it after its class's symbol, a pilot's portrait, who they
+//! fly for, and which of it to look up. Without any of it they're as in the
+//! Feed (`intel_rows`).
 
-use gpui::{div, prelude::*, AnyElement, Div, Pixels};
+use gpui::{div, prelude::*, AnyElement, Div, Pixels, Svg};
 use gpui_kit_assets::IconName;
 
 use super::intel_rows::{part, pilot_name, so_many};
+use super::ship_symbols;
 use crate::config::IntelReports;
+use crate::eve_data;
 use crate::intel::follow::Heard;
 use crate::intel::read::Kind;
+use crate::map::ships::Class;
 use crate::panel::kit::{self, flag, icons, Tip as _};
 use crate::panel::pilots::{logo, Known, Viewer};
 use crate::panel::theme::{color, size, text};
@@ -35,6 +39,29 @@ pub fn named(heard: &Heard) -> impl Iterator<Item = Picture> + '_ {
     })
 }
 
+/// The class of a ship, if it has one that players know.
+pub fn class_of(ship: u32) -> Option<Class> {
+    let class = Class::of(ship, eve_data::types());
+    // That one's symbol is for a ship nobody named.
+    (class != Class::Unknown).then_some(class)
+}
+
+fn symbol(class: Class, t: &Tokens) -> Svg {
+    ship_symbols::drawn(ship_symbols::of(class), color(t.text_strong))
+}
+
+/// A ship after its class's symbol, without a picture.
+pub fn classed(class: Class, name: &str, count: u32, t: &Tokens) -> AnyElement {
+    div()
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap(size::S4)
+        .child(symbol(class, t))
+        .child(part(color(t.text_strong), so_many(name, count)))
+        .into_any_element()
+}
+
 /// What the pictures are drawn from.
 pub struct Pictures<'a> {
     pub known: &'a Known,
@@ -44,9 +71,10 @@ pub struct Pictures<'a> {
 }
 
 impl Pictures<'_> {
-    pub fn ship(&self, id: u32, name: &str, count: u32) -> AnyElement {
+    pub fn ship(&self, id: u32, name: &str, count: u32, class: Option<Class>) -> AnyElement {
         let name = part(color(self.t.text_strong), so_many(name, count));
         self.line()
+            .children(class.map(|class| symbol(class, self.t)))
             .child(self.picture(Picture::Item(id), icons::SHIP))
             .child(name)
             .into_any_element()
@@ -118,5 +146,21 @@ impl Pictures<'_> {
                 .into_any_element(),
             None => picture.into_any_element(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ship_nobody_can_place_has_no_class() {
+        let types = eve_data::types();
+        let label = |ship| class_of(ship).map(ship_symbols::label);
+        let ship = |name| types.ship(name).unwrap().id;
+        assert_eq!(label(ship("Sabre")), Some("Destroyer"));
+        assert_eq!(label(ship("Iteron Mark V")), Some("Hauler"));
+        let yacht = types.any_ship_of("Special Edition Yachts").unwrap();
+        assert_eq!(label(yacht), None);
     }
 }
