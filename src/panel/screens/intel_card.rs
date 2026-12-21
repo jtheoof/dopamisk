@@ -6,8 +6,8 @@ use std::panic::Location;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, ClickEvent, Div, ElementId, Hsla, SharedString, Stateful,
-    StyleRefinement, Window,
+    div, prelude::*, AnyElement, App, ClickEvent, Div, ElementId, Hsla, Role, SharedString,
+    Stateful, StyleRefinement, Window,
 };
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
@@ -393,7 +393,7 @@ fn row(
     let Some(page) = link else {
         return (line.into_any_element(), false);
     };
-    let (line, focused) = link_to(page, line, look, window, cx);
+    let (line, focused) = link_to(page, tip.clone(), line, look, window, cx);
     let line = line
         .cursor_pointer()
         .hover(|s| s.bg(color(t.hover)))
@@ -418,9 +418,11 @@ pub fn open(ev: &ClickEvent, url: &str, cx: &mut App) {
 }
 
 /// Open a page by a click, or by the keyboard where that can get there,
-/// and whether that is what's on it now.
+/// and whether that is what's on it now. `said` is what a screen reader
+/// says of it.
 fn link_to(
     page: Page,
+    said: impl Into<SharedString>,
     element: Div,
     look: &Look,
     window: &mut Window,
@@ -437,6 +439,8 @@ fn link_to(
     let key = url.clone();
     let link = element
         .id(id)
+        .role(Role::Link)
+        .aria_label(said)
         .relative()
         .when_some(focus, |d, focus| {
             d.track_focus(&focus).on_key_down(move |ev, _, cx| {
@@ -507,13 +511,14 @@ fn flag_of(pilot: u64, look: &Look, window: &mut Window, cx: &mut App) -> (AnyEl
         GroupId::Corporation(id) => Page::Corporation(id),
         GroupId::Alliance(id) => Page::Alliance(id),
     };
+    let said = format!("{} on zKillboard", group.name);
     // Of this row: others may fly for the same.
     let (link, focused) = window.with_id(("flag", pilot), |window| {
-        link_to(page, flag_box, look, window, cx)
+        link_to(page, said.clone(), flag_box, look, window, cx)
     });
     let link = tinted(link, ink, plain, window)
         .hover(|s| s.text_color(color(t.text_strong)).underline())
-        .tip(format!("{} on zKillboard", group.name));
+        .tip(said);
     let link = div().id(("flag", pilot)).flex_none().child(link);
     (link.into_any_element(), focused)
 }
