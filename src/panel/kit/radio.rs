@@ -6,10 +6,11 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, App, Axis, IntoElement, RenderOnce, SharedString, Window};
+use gpui::{div, prelude::*, App, Axis, Div, IntoElement, RenderOnce, SharedString, Window};
 
 use super::frame::{self, Cut, KeyPress};
 use crate::panel::theme::{color, size, text, tokens};
+use crate::panel::tokens::Tokens;
 
 type OnSelect = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -60,6 +61,27 @@ impl Radios {
         self.on_select = Some(Rc::new(f));
         self
     }
+}
+
+/// The circle, with its dot if it's the one chosen.
+pub fn mark(checked: bool, disabled: bool, t: &Tokens) -> Div {
+    let ink = if disabled {
+        t.primary_disabled
+    } else {
+        t.primary
+    };
+    let dot = div().size(size::RADIO_DOT).rounded_full().bg(color(ink));
+    div()
+        .flex_none()
+        .size(size::CHECKBOX)
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(color(t.checkbox_fill))
+        .border_1()
+        .border_color(color(t.checkbox_border))
+        .children(checked.then_some(dot))
 }
 
 impl RenderOnce for Radios {
@@ -122,27 +144,7 @@ impl RenderOnce for Radios {
                             }
                         })
                     })
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(size::CHECKBOX)
-                            .rounded_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(color(t.checkbox_fill))
-                            .border_1()
-                            .border_color(color(t.checkbox_border))
-                            .when(checked, |d| {
-                                d.child(div().size(size::RADIO_DOT).rounded_full().bg(color(
-                                    if disabled {
-                                        t.primary_disabled
-                                    } else {
-                                        t.primary
-                                    },
-                                )))
-                            }),
-                    )
+                    .child(mark(checked, disabled, &t))
                     .child(
                         div()
                             .text_size(text::BODY)

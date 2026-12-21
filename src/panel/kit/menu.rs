@@ -1,14 +1,14 @@
 //! Context menu (docs/design.md, Context menu): items of 22 px in groups,
-//! with a column for icons and checkboxes, and submenus one level deep. It
-//! opens at the pointer, at a row for the keyboard, or under a window's
-//! `⋮`, and stays inside the window.
+//! with a column for icons, checkboxes and radio buttons, and submenus one
+//! level deep. It opens at the pointer, at a row for the keyboard, or under
+//! a window's `⋮`, and stays inside the window.
 //!
 //! The view keeps a [`ContextMenu`] entity, draws it as its last child, and
 //! calls [`ContextMenu::open`] from a right click and from the row's `⋮`
 //! button. A click beside it, Escape, or leaving the window closes it. The
 //! arrows move in it, Right opens a submenu, Left leaves it, Enter and Space
 //! pick once they come up, as a button's do: held down they'd do it again.
-//! A checkbox leaves it open.
+//! A checkbox and a radio button leave it open.
 
 use std::rc::Rc;
 
@@ -19,7 +19,7 @@ use gpui::{
 };
 use gpui_component::{window_paddings, Icon};
 
-use super::{checkbox, frame, icons};
+use super::{checkbox, frame, icons, radio};
 use crate::panel::theme::{self, color, size, text, tokens};
 use crate::panel::tokens::Tokens;
 
@@ -29,6 +29,8 @@ type Switch = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 #[derive(Clone)]
 pub struct MenuItem {
     label: SharedString,
+    /// What a screen reader says first: what's chosen with it.
+    of: Option<SharedString>,
     icon: Option<Icon>,
     does: Does,
 }
@@ -40,6 +42,8 @@ enum Does {
     Pick(Pick),
     /// Whether it's checked, and what to call with the new value.
     Check(bool, Switch),
+    /// Whether it's the one chosen of those in its group.
+    Choose(bool, Pick),
     Open(Vec<MenuItem>),
 }
 
@@ -51,6 +55,7 @@ impl MenuItem {
     ) -> Self {
         MenuItem {
             label: label.into(),
+            of: None,
             icon: None,
             does: Does::Pick(Rc::new(pick)),
         }
@@ -64,8 +69,25 @@ impl MenuItem {
     ) -> Self {
         MenuItem {
             label: label.into(),
+            of: None,
             icon: None,
             does: Does::Check(on, Rc::new(switch)),
+        }
+    }
+
+    /// A radio button, one of those in its group, which leaves the menu
+    /// open. `of` is what they choose, for screen readers.
+    pub fn radio(
+        of: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        on: bool,
+        pick: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        MenuItem {
+            label: label.into(),
+            of: Some(of.into()),
+            icon: None,
+            does: Does::Choose(on, Rc::new(pick)),
         }
     }
 
@@ -83,6 +105,7 @@ impl MenuItem {
     pub fn submenu(label: impl Into<SharedString>, items: Vec<MenuItem>) -> Self {
         MenuItem {
             label: label.into(),
+            of: None,
             icon: None,
             does: Does::Open(items),
         }
@@ -109,7 +132,7 @@ impl MenuItem {
 
     fn height(&self) -> Pixels {
         match self.does {
-            Does::Check(..) => size::MENU_CHECK,
+            Does::Check(..) | Does::Choose(..) => size::MENU_CHECK,
             _ => size::MENU_ITEM,
         }
     }
@@ -143,19 +166,40 @@ impl Open {
         self.groups.iter().flatten().collect()
     }
 
-    /// Check an item, or uncheck it: the new value, and what to call with it.
-    fn switch(&mut self, item: usize, in_sub: bool) -> Option<(bool, Switch)> {
-        let of = self.sub.filter(|_| in_sub).map(|(of, _)| of);
-        let top = self.groups.iter_mut().flatten().nth(of.unwrap_or(item))?;
-        let item = match (&mut top.does, of) {
-            (Does::Open(items), Some(_)) => items.get_mut(item)?,
-            _ => top,
+    /// Check an item, uncheck it, or choose it over the others of its group:
+    /// what to call then, if that changes something.
+    fn switch(&mut self, item: usize, in_sub: bool) -> Option<Pick> {
+        let mut at = item;
+        let group = match self.sub.filter(|_| in_sub) {
+            Some((of, _)) => match &mut self.groups.iter_mut().flatten().nth(of)?.does {
+                Does::Open(items) => items,
+                _ => return None,
+            },
+            None => self.groups.iter_mut().find(|group| {
+                let here = at < group.len();
+                if !here {
+                    at -= group.len();
+                }
+                here
+            })?,
         };
-        let Does::Check(on, switch) = &mut item.does else {
-            return None;
-        };
-        *on = !*on;
-        Some((*on, switch.clone()))
+        match &mut group.get_mut(at)?.does {
+            Does::Check(on, switch) => {
+                *on = !*on;
+                let (on, switch) = (*on, switch.clone());
+                Some(Rc::new(move |window, cx| switch(on, window, cx)))
+            }
+            Does::Choose(false, pick) => {
+                let pick = pick.clone();
+                for (i, item) in group.iter_mut().enumerate() {
+                    if let Does::Choose(on, _) = &mut item.does {
+                        *on = i == at;
+                    }
+                }
+                Some(pick)
+            }
+            _ => None,
+        }
     }
 
     /// Where the menu is, and the submenu that's open.
@@ -296,9 +340,9 @@ impl ContextMenu {
                 // It may want to change the view this is being called from.
                 window.defer(cx, move |window, cx| pick(window, cx));
             }
-            Some(Does::Check(..)) => {
-                if let Some((on, switch)) = open.switch(item, in_sub) {
-                    window.defer(cx, move |window, cx| switch(on, window, cx));
+            Some(Does::Check(..) | Does::Choose(..)) => {
+                if let Some(pick) = open.switch(item, in_sub) {
+                    window.defer(cx, move |window, cx| pick(window, cx));
                     cx.notify();
                 }
             }
@@ -477,13 +521,19 @@ impl ContextMenu {
             let sub_lit = open.sub.is_some_and(|(_, lit)| lit.is_some());
             open.held && lit && sub_lit == in_sub
         });
-        let checked = match item.does {
-            Does::Check(on, _) => Some(on),
-            _ => None,
+        let (role, checked) = match item.does {
+            Does::Check(on, _) => (Role::MenuItemCheckBox, Some(on)),
+            Does::Choose(on, _) => (Role::MenuItemRadio, Some(on)),
+            _ => (Role::MenuItem, None),
         };
-        let icon = match checked {
-            Some(on) => Some(checkbox::mark(on, false, t).into_any_element()),
-            None => (item.icon.clone()).map(|i| i.size(size::ICON).into_any_element()),
+        let icon = match item.does {
+            Does::Check(on, _) => Some(checkbox::mark(on, false, t).into_any_element()),
+            Does::Choose(on, _) => Some(radio::mark(on, false, t).into_any_element()),
+            _ => (item.icon.clone()).map(|i| i.size(size::ICON).into_any_element()),
+        };
+        let said = match &item.of {
+            Some(of) => format!("{of}: {}", item.label).into(),
+            None => item.label.clone(),
         };
         let icon = div()
             .flex()
@@ -493,14 +543,11 @@ impl ContextMenu {
             .children(icon);
         div()
             .id((if in_sub { "submenu-item" } else { "menu-item" }, index))
-            .role(match checked {
-                Some(_) => Role::MenuItemCheckBox,
-                None => Role::MenuItem,
-            })
+            .role(role)
             .when_some(checked, |d, on| {
                 d.aria_toggled(if on { Toggled::True } else { Toggled::False })
             })
-            .aria_label(item.label.clone())
+            .aria_label(said)
             .flex()
             .flex_none()
             .items_center()
@@ -750,7 +797,7 @@ mod tests {
     }
 
     #[test]
-    fn a_checkbox_is_switched_in_the_menu() {
+    fn checkboxes_and_radio_buttons_are_switched_in_the_menu() {
         let check = |label: &str, on| MenuItem::check(label.to_string(), on, |_, _, _| {});
         let mut open = Open {
             groups: vec![
@@ -769,17 +816,30 @@ mod tests {
             came_from: point(px(0.), px(0.)),
             before: None,
         };
-        let mut switch = |item, in_sub| open.switch(item, in_sub).map(|(on, _)| on);
-        assert_eq!(switch(0, false), None);
-        assert_eq!(
-            [switch(1, false), switch(1, false)],
-            [Some(true), Some(false)]
-        );
-        assert_eq!(
-            [switch(0, true), switch(0, true)],
-            [Some(false), Some(true)]
-        );
-        assert_eq!((switch(2, false), switch(9, false)), (None, None));
+        fn on(item: &MenuItem) -> bool {
+            matches!(item.does, Does::Check(true, _) | Does::Choose(true, _))
+        }
+        let changes = |open: &mut Open, item, in_sub| {
+            let changed = open.switch(item, in_sub).is_some();
+            let top = open.items().iter().any(|i| on(i));
+            let sub = open.items()[2].inside().iter().any(on);
+            (changed, top, sub)
+        };
+        assert_eq!(changes(&mut open, 0, false), (false, false, true));
+        assert_eq!(changes(&mut open, 1, false), (true, true, true));
+        assert_eq!(changes(&mut open, 1, false), (true, false, true));
+        assert_eq!(changes(&mut open, 0, true), (true, false, false));
+        assert_eq!(changes(&mut open, 9, false), (false, false, false));
+        // Only the others of its group give way, and one stays chosen.
+        let radio = |label: &str, on| MenuItem::radio("Order", label.to_string(), on, |_, _| {});
+        open.groups = vec![
+            vec![radio("a", true), radio("b", false)],
+            vec![radio("c", true), check("d", true)],
+        ];
+        open.sub = None;
+        assert!(open.switch(1, false).is_some() && open.switch(1, false).is_none());
+        let now: Vec<bool> = open.items().iter().map(|i| on(i)).collect();
+        assert_eq!(now, [false, true, true, true]);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::path::Path;
 use super::literals::files;
 
 /// What makes a control, and which argument is its label.
-const MAKERS: [(&str, usize); 14] = [
+const MAKERS: [(&str, usize); 15] = [
     ("Button::new(", 1),
     ("Choice::new(", 1),
     ("Button::icon_only(", 2),
@@ -23,6 +23,7 @@ const MAKERS: [(&str, usize); 14] = [
     ("MenuItem::new(", 0),
     ("MenuItem::submenu(", 0),
     ("MenuItem::check(", 0),
+    ("MenuItem::radio(", 1),
     (" item(", 0),
 ];
 
