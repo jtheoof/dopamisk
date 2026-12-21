@@ -1,19 +1,24 @@
 //! One action, one name (docs/design.md): this test reads the labels of the
-//! panel's buttons, links, choices and menu items, and of the tray's menu,
-//! and fails on another word for an action that has a name, and on one that
-//! isn't in Title Case. Only labels written where the control is made are
-//! seen.
+//! panel's buttons, links, checkboxes, choices and menu items, and of the
+//! tray's menu, and fails on another word for an action that has a name,
+//! and on one that isn't in Title Case. Only labels written where the
+//! control is made are seen.
 
 use std::path::Path;
 
 use super::literals::files;
 
 /// What makes a control, and which argument is its label.
-const MAKERS: [(&str, usize); 8] = [
+const MAKERS: [(&str, usize); 13] = [
     ("Button::new(", 1),
     ("Choice::new(", 1),
     ("Button::icon_only(", 2),
+    (".label(", 0),
+    ("self.apply_row(", 2),
     ("self.button(", 1),
+    ("self.checkbox(", 1),
+    ("self.flag(", 0),
+    ("self.option(", 1),
     ("Link::to(", 1),
     ("MenuItem::new(", 0),
     ("MenuItem::submenu(", 0),
@@ -142,11 +147,25 @@ fn the_check_catches_names() {
         Button::new(("a", 1), "Delete It").tip("no label");
         Button::icon_only(id(x), icons::EDIT, format!("Edit {name}"));
         Link::to("b", "Show on the map", |cx| go("elsewhere", cx));
+        Checkbox::new("own").label("Leave Out Your Own Characters");
+        self.apply_row(s, "apply", "Apply", ready, msg);
+        Button::new("retry", "Retry");
+        Choice::new(Some(gone), format!("{gone} (not there)"));
         MenuItem::new(label, act)"#;
-    let labels = labels(code);
-    assert_eq!(labels, ["Delete It", "Edit {name}", "Show on the map"]);
+    let mut labels = labels(code);
+    labels.sort();
+    let want = [
+        "Apply",
+        "Delete It",
+        "Edit {name}",
+        "Leave Out Your Own Characters",
+        "Retry",
+        "Show on the map",
+        "{gone} (not there)",
+    ];
+    assert_eq!(labels, want);
     let wrong: Vec<bool> = labels.iter().map(|l| wrong(l).is_some()).collect();
-    assert_eq!(wrong, [true, false, true]);
+    assert_eq!(wrong, [true, true, false, true, true, true, false]);
     assert!(super::wording::wrong("Add").is_some());
     assert!(super::wording::wrong("Add Channel").is_none());
     assert!(super::wording::wrong("Any of Your Characters").is_some());
