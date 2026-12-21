@@ -396,6 +396,8 @@ pub struct IntelReports {
     pub compact: bool,
     /// Ships, portraits, logos and tickers, from EVE's servers.
     pub pictures: bool,
+    /// The symbol of each ship's class, as on the map.
+    pub ship_classes: bool,
     pub show_reporter: bool,
     pub show_channel: bool,
     pub show_region: bool,
@@ -407,6 +409,7 @@ impl Default for IntelReports {
             newest_last: false,
             compact: false,
             pictures: true,
+            ship_classes: true,
             show_reporter: false,
             show_channel: false,
             show_region: false,
@@ -1232,10 +1235,10 @@ mod tests {
         let old = old.replace("[intel]\nexpire_secs = 300\n", "");
         assert!(!old.contains("[intel"));
         assert_eq!(Config::parse(&old).unwrap().intel, IntelSettings::default());
-        // One from before there were pictures.
+        // One from before there were pictures and classes.
         let some = format!("{old}\n[intel.reports]\ncompact = true\n");
         let reports = Config::parse(&some).unwrap().intel.reports;
-        assert!(reports.compact && reports.pictures);
+        assert!(reports.compact && reports.pictures && reports.ship_classes);
     }
 
     #[test]
