@@ -62,7 +62,7 @@ pub use input::{commit_typing, set_text, StepAction, TextInput};
 pub use key_recorder::{keystroke_code, modifier_items, KeyRecorder};
 pub use layout::{
     column, row, tooltip_box, unsaved_line, FormRow, GroupHeader, HelpIcon, Note, Section, Tip,
-    Tone, Truncated,
+    TipAbove, Tone, Truncated,
 };
 pub use link::Link;
 pub use menu::{content_size, ContextMenu, Groups, MenuItem};

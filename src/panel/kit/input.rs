@@ -20,7 +20,7 @@ use gpui_component::input::{AnyInputState, Input, InputEvent, InputState};
 use gpui_component::{Icon, IconName, Sizable, WindowExt as _};
 
 use super::frame::{self, Cut};
-use super::Tip as _;
+use super::TipAbove as _;
 use crate::panel::theme::{color, kit_size, size, text, tokens};
 
 pub use gpui_component::input::StepAction;
@@ -238,7 +238,7 @@ impl RenderOnce for TextInput {
                             .active(|s| s.text_color(color(t.text)))
                             .role(Role::Button)
                             .aria_label("Clear Search")
-                            .tip("Clear")
+                            .tip_above("Clear")
                             .child(Icon::new(IconName::Close).size(size::ICON))
                             .on_click(move |_, w, cx| clear(&click, w, cx)),
                     )
