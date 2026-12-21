@@ -8,9 +8,10 @@ use gpui::{canvas, fill, point, prelude::*, px, Bounds, Context, Entity, Pixels,
 use gpui::{Task, TransformationMatrix};
 
 use super::canvas::{self as chart, XY};
-use super::{symbols, Map};
+use super::Map;
 use crate::intel::positions::now;
 use crate::map::ships::{turning, Orbits, Ship};
+use crate::panel::screens::ship_symbols as symbols;
 use crate::panel::theme::{color, tokens};
 
 /// A symbol's side.

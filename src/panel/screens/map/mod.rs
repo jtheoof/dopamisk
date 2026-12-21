@@ -13,7 +13,6 @@
 mod canvas;
 mod popup;
 mod ships;
-mod symbols;
 mod view;
 
 use std::cell::RefCell;
