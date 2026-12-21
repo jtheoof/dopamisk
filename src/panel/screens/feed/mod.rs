@@ -21,7 +21,7 @@ use self::now::{near_choices, NowView};
 use super::{Screen, Shared};
 use crate::feed::News;
 use crate::panel::history::{self, Arrival};
-use crate::panel::kit::{icons, InputState, Tabs};
+use crate::panel::kit::{icons, Groups, InputState, Tabs};
 use crate::panel::theme::size;
 use crate::panel_bridge::UiRequest;
 
@@ -58,6 +58,13 @@ impl Screen for Feed {
         Feed {
             shared: shared.clone(),
             tab: Tab::History,
+        }
+    }
+
+    fn menu(&self, cx: &App) -> Groups {
+        match self.tab {
+            Tab::Now => now::menu(&self.shared, cx),
+            Tab::History => Groups::new(),
         }
     }
 
