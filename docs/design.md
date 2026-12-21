@@ -1243,8 +1243,8 @@ text).
   - `src/panel/tokens.rs` checks the contrast of each text token on
     each surface it's used on, in every preset and Nord, focused and
     unfocused.
-  - `src/panel/wording.rs` fails on a button, link, choice or menu item
-    that isn't in Title Case, that says Your, or that has another word
+  - `src/panel/wording.rs` fails on a button, link, checkbox, choice or
+    menu item that isn't in Title Case, that says Your, or that has another word
     for an action named in "One action, one name". It only sees labels
     written where the control is made.
 - **Judgement, by the `ui-reviewer` agent:** given a diff and a
