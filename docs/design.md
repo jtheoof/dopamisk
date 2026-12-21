@@ -94,6 +94,8 @@ the menu behind a window's `⋮`.
 | `105838` | Fleet's: groups of actions and checkboxes, the dangerous one last |
 | `105848` | Overview's: two actions with icons |
 | `105902` | Drones': a checkbox, and radio buttons under "View Mode" |
+| `115635`, `115641` | Compare Tool: the filter by the list, which says "Filter Active", then `⋮` with radio buttons that have no heading |
+| `115659`, `115707` | The market: the filters behind a button next to the search, then `⋮` with extras of the window |
 
 Not covered yet: a focused button, progress bars, notifications (ours
 are described under Components).
@@ -676,12 +678,17 @@ ours: EVE's own menus differ in it after the first.
    for later, first and last of the group as in EVE. Its "always above
    fullscreen views" and "Light Background" mean nothing for a window of
    the desktop, and are left out.
-2. **The window's own settings**: checkboxes, then radio buttons under a
-   heading that says what they choose ("View Mode"), then submenus. A
-   checkbox or a radio button leaves the menu open, as one often sets
-   several and sees them change behind it. Where there are many, they're in
-   groups under headings: as big as the items, in `text-secondary`, as the
-   chat's ("Channel Settings"), not at header size as the Drones' one is.
+2. **The window's own settings**: what's for the whole list first, such as
+   its order, then checkboxes for the parts of its rows, then submenus. Two
+   to four choices are radio buttons, in a group of their own ("Newest
+   First", "Newest Last"): a checkbox would name only one of them. The
+   default is on top. A checkbox or a radio button leaves the menu open, as
+   one often sets several and sees them change behind it.
+   A group has a heading only if its items don't say what they're about, as
+   "Icons" and "List" under EVE's "View Mode"; "Newest First" does, and only
+   screen readers hear "Order" before it. A heading is as big as the items,
+   in `text-secondary`, as the chat's ("Channel Settings"), not at header
+   size as the Drones' one is.
 3. **Actions** on what's in the window, with an icon if there's one for it
    elsewhere.
 4. **A dangerous one**, alone and last, with the `warning` icon ("Leave
@@ -689,15 +696,19 @@ ours: EVE's own menus differ in it after the first.
 
 A group with nothing in it is left out, and its divider with it.
 
-How a window looks goes in `⋮`, and so do the parts its rows have (pictures,
-the region, the channel) and an order that's only on or off ("Newest Last").
-What it shows stays in its toolbar: the search, the channel or the range
-picked, the filters, and also an order picked among several, as in Assets.
-The options button there is for filters alone, and a window without any has
-none; the map and the Intel Scanner still have all of their options behind
-that one. A setting is in one of the two, never both. In a window with tabs
-`⋮` has what the open one can do, and is left out with a tab that can do
-nothing.
+**In `⋮`, or next to the list?** `⋮` is for the window itself: its frame and
+layout, what its rows are made of (pictures, the region, the channel), what
+it does by itself, and actions on all of it. What's listed is chosen next to
+the list: the search, the channel or the range, the filters. The test: if it
+can make a row go away, it isn't in `⋮`. A filter that leaves something out
+says so while its options are closed, as EVE's "Filter Active" and the count
+over the funnel in Assets; the Feed's options button doesn't yet.
+
+An order with two choices is in `⋮`, which is ours: EVE sorts next to the
+list. One with more is a dropdown in the toolbar, as in Assets. The map and
+the Intel Scanner still have all of their options behind one button. A
+setting is in one place, never both. In a window with tabs `⋮` has what the
+open one can do, and is left out with a tab that can do nothing.
 
 **Tooltip.** `surface-tooltip`, title in `text`, details in
 `text-secondary`, 8–12 px padding, no border. It shows at once, with
