@@ -79,14 +79,22 @@ impl Screen for Reports {
         let compact = MenuItem::compact_mode(options.compact, switch(|o, on| o.compact = on));
         let parts =
             OPTIONS.map(|(label, get, set)| MenuItem::check(label, get(options), switch(set)));
-        vec![vec![compact], parts.into()]
+        let order = |last: bool| {
+            let set = switch(|o, last| o.newest_last = last);
+            move |window: &mut Window, cx: &mut App| set(last, window, cx)
+        };
+        let last = options.newest_last;
+        let orders = vec![
+            MenuItem::radio("Order", "Newest First", !last, order(false)),
+            MenuItem::radio("Order", "Newest Last", last, order(true)),
+        ];
+        vec![vec![compact], orders, parts.into()]
     }
 }
 
-/// What can be chosen of the messages' looks, as checkboxes.
+/// The parts of a message that can be left out.
 #[allow(clippy::type_complexity)]
-const OPTIONS: [(&str, fn(&IntelReports) -> bool, fn(&mut IntelReports, bool)); 5] = [
-    ("Newest Last", |o| o.newest_last, |o, on| o.newest_last = on),
+const OPTIONS: [(&str, fn(&IntelReports) -> bool, fn(&mut IntelReports, bool)); 4] = [
     ("Pictures", |o| o.pictures, |o, on| o.pictures = on),
     (
         "Reporter",
