@@ -6,19 +6,20 @@
 //! The view keeps a [`ContextMenu`] entity, draws it as its last child, and
 //! calls [`ContextMenu::open`] from a right click and from the row's `⋮`
 //! button. A click beside it, Escape, or leaving the window closes it. The
-//! arrows move in it, Right opens a submenu, Left leaves it, Enter picks.
+//! arrows move in it, Right opens a submenu, Left leaves it, Enter and Space
+//! pick once they come up, as a button's do: held down they'd do it again.
 //! A checkbox leaves it open.
 
 use std::rc::Rc;
 
 use gpui::{
     anchored, deferred, div, point, prelude::*, size as area, AnyElement, App, Bounds, Context,
-    FocusHandle, IntoElement, KeyDownEvent, MouseMoveEvent, Pixels, Point, Render, Role,
-    SharedString, Size, Subscription, Toggled, Window,
+    FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, MouseMoveEvent, Pixels, Point, Render,
+    Role, SharedString, Size, Subscription, Toggled, Window,
 };
 use gpui_component::{window_paddings, Icon};
 
-use super::{checkbox, icons};
+use super::{checkbox, frame, icons};
 use crate::panel::theme::{self, color, size, text, tokens};
 use crate::panel::tokens::Tokens;
 
@@ -129,6 +130,8 @@ struct Open {
     lit: Option<usize>,
     /// The submenu that's open, by its item, and what's lit in it.
     sub: Option<(usize, Option<usize>)>,
+    /// Enter or Space went down in it, and hasn't come up.
+    held: bool,
     /// Where the pointer was a few pixels ago: which way it goes.
     came_from: Point<Pixels>,
     /// What had the keyboard.
@@ -252,6 +255,7 @@ impl ContextMenu {
             slides,
             lit: None,
             sub: None,
+            held: false,
             came_from: at,
             before,
         };
@@ -351,6 +355,10 @@ impl ContextMenu {
         let Some(open) = &mut self.open else { return };
         // Nothing under the menu hears of any key.
         cx.stop_propagation();
+        let presses = frame::is_press(ev);
+        if !presses || !ev.is_held {
+            open.held = presses;
+        }
         let items = open.items();
         let inside = open.sub.and_then(|(of, _)| items.get(of));
         let inside: Vec<&MenuItem> = inside.map_or(&[][..], |i| i.inside()).iter().collect();
@@ -377,23 +385,35 @@ impl ContextMenu {
                 }
             }
             "left" => open.sub = None,
-            "enter" | "space" => {
-                return match (open.sub, open.lit) {
-                    (Some((_, Some(lit))), _) => self.pick(lit, true, window, cx),
-                    (_, Some(lit)) if !items[lit].inside().is_empty() => {
-                        let inside: Vec<&MenuItem> = items[lit].inside().iter().collect();
-                        open.sub = Some((lit, step(&inside, None, true)));
-                        cx.notify();
-                    }
-                    (_, Some(lit)) => self.pick(lit, false, window, cx),
-                    _ => {}
-                }
-            }
             "escape" if open.sub.is_some_and(|(_, lit)| lit.is_some()) => open.sub = None,
             "escape" | "tab" => return self.close(window, cx),
-            _ => return,
+            // What's lit shows that it's pressed.
+            _ => {}
         }
         cx.notify();
+    }
+
+    fn key_up(&mut self, ev: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = &mut self.open else { return };
+        cx.stop_propagation();
+        // Not an arrow that's let go of later.
+        let ours = matches!(ev.keystroke.key.as_str(), "enter" | "space");
+        if !ours || !std::mem::take(&mut open.held) {
+            return;
+        }
+        cx.notify();
+        match (open.sub, open.lit) {
+            (Some((_, Some(lit))), _) => self.pick(lit, true, window, cx),
+            (_, Some(lit)) => {
+                let items = open.items();
+                let inside: Vec<&MenuItem> = items[lit].inside().iter().collect();
+                match inside.is_empty() {
+                    true => self.pick(lit, false, window, cx),
+                    false => open.sub = Some((lit, step(&inside, None, true))),
+                }
+            }
+            _ => {}
+        }
     }
 
     /// A box of items, at `at`. `first`: the count of those before it is 0.
@@ -452,6 +472,11 @@ impl ContextMenu {
     ) -> AnyElement {
         let disabled = matches!(item.does, Does::Nothing);
         let opens = !item.inside().is_empty();
+        // By the keyboard, which is in the submenu once something is lit there.
+        let held = self.open.as_ref().is_some_and(|open| {
+            let sub_lit = open.sub.is_some_and(|(_, lit)| lit.is_some());
+            open.held && lit && sub_lit == in_sub
+        });
         let checked = match item.does {
             Does::Check(on, _) => Some(on),
             _ => None,
@@ -484,7 +509,8 @@ impl ContextMenu {
             .whitespace_nowrap()
             .when(disabled, |d| d.text_color(color(t.text_disabled_label)))
             .when(lit && !disabled, |d| {
-                d.bg(color(t.hover)).text_color(color(t.text_strong))
+                d.bg(color(if held { t.pressed } else { t.hover }))
+                    .text_color(color(t.text_strong))
             })
             .on_mouse_move(cx.listener(move |menu, ev: &MouseMoveEvent, window, cx| {
                 menu.point(index, in_sub, ev.position, window, cx);
@@ -642,6 +668,7 @@ impl Render for ContextMenu {
             .id("menu-around")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .on_key_up(cx.listener(Self::key_up))
             .relative()
             .w(room.width)
             .h(room.height)
@@ -738,6 +765,7 @@ mod tests {
             slides: false,
             lit: None,
             sub: Some((2, None)),
+            held: false,
             came_from: point(px(0.), px(0.)),
             before: None,
         };
