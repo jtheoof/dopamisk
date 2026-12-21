@@ -1,11 +1,23 @@
-//! The symbols of ships around a system: drawn by us, with the outlines
+//! The symbols of ships, by their class: drawn by us, with the outlines
 //! EVE's overview has, so that a player knows them at once. None needs its
 //! colour to be told.
 
+use gpui::{svg, Hsla, Styled as _, Svg};
+
 use crate::map::ships::{Class, Ship};
+use crate::panel::theme::size;
 use crate::panel::tokens::{Rgb, Tokens};
 
-/// What it stands for, in the legend.
+/// A symbol as an element, in words and in the legend.
+pub fn drawn((_, data): (&'static str, &'static [u8]), ink: Hsla) -> Svg {
+    svg()
+        .data(data)
+        .flex_none()
+        .size(size::SHIP)
+        .text_color(ink)
+}
+
+/// What it stands for, in the legend and in tooltips.
 pub fn label(class: Class) -> &'static str {
     match class {
         Class::Titan => "Titan",

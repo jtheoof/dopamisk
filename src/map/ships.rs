@@ -38,7 +38,7 @@ pub enum Class {
 
 impl Class {
     /// Of a ship, by its group in the game's data.
-    fn of(ship: u32, types: &Types) -> Class {
+    pub fn of(ship: u32, types: &Types) -> Class {
         let group = types.group_of(ship).map_or("", |g| g.name.as_str());
         match group {
             "Titan" => Class::Titan,

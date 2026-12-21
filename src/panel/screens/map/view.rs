@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    deferred, div, prelude::*, px, relative, svg, AnyElement, Context, CursorStyle, Div, Entity,
+    deferred, div, prelude::*, px, relative, AnyElement, Context, CursorStyle, Div, Entity,
     FocusHandle, Focusable as _, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StyleRefinement, Task,
     WeakEntity, Window,
@@ -23,7 +23,6 @@ use gpui_component::scroll::ScrollableElement as _;
 use super::canvas::{self, Hit, OnTop, Scene, Shaped, REACH};
 use super::popup;
 use super::ships::Ships;
-use super::symbols;
 use super::{Map, Shared, Tab, MOST_JUMPS};
 use crate::clock::ago;
 use crate::config::MapSettings;
@@ -51,6 +50,7 @@ use crate::panel::pilots::Viewer;
 use crate::panel::screens::feed::list::{self, FeedList, Place};
 use crate::panel::screens::intel_card;
 use crate::panel::screens::intel_rows::options_button;
+use crate::panel::screens::ship_symbols as symbols;
 use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::{Rgb, Tokens};
 use crate::panel_bridge::{self, UiRequest};
@@ -1142,18 +1142,15 @@ impl MapView {
                     .map(|(glow, label)| entry(glow, label.into())),
             );
         let symbol = |ship: ships::Ship, label: &'static str| {
-            let drawn = |data, ink| {
-                let symbol = svg().data(data).absolute().size(size::SHIP);
-                symbol.text_color(color(ink))
-            };
+            let drawn = |symbol, ink| symbols::drawn(symbol, color(ink)).absolute();
             let symbol = div()
                 .relative()
                 .flex_none()
                 .size(size::SHIP)
-                .child(drawn(symbols::of(ship.class).1, symbols::ink(ship, t)))
+                .child(drawn(symbols::of(ship.class), symbols::ink(ship, t)))
                 .when(ship.friend, |d| {
-                    d.child(drawn(symbols::PLUS_EDGE.1, t.map_background))
-                        .child(drawn(symbols::PLUS.1, t.friend))
+                    d.child(drawn(symbols::PLUS_EDGE, t.map_background))
+                        .child(drawn(symbols::PLUS, t.friend))
                 });
             div()
                 .flex()

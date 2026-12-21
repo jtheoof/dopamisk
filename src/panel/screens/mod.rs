@@ -17,6 +17,7 @@ mod mining;
 mod report_pictures;
 mod reports;
 mod scanner;
+mod ship_symbols;
 mod sync;
 mod threats;
 
