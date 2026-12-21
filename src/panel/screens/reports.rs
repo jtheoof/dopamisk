@@ -19,6 +19,7 @@ use gpui_kit_assets::IconName;
 
 use super::intel_pictures::{self, line, Pictured, Pictures};
 use super::intel_rows::{self, alert, known_pilot, part, ship_name, system, Rows};
+use super::intel_search::{Flying, STILL_ASKING};
 use super::{Screen, Shared};
 use crate::clock::LocalTime;
 use crate::config::IntelReports;
@@ -109,6 +110,10 @@ pub struct ReportsView {
     heard: Rc<Vec<Rc<Heard>>>,
     /// The messages that match, in the order shown.
     shown: Rows<Heard>,
+    /// Who flies for what's searched for, and how many corporations and
+    /// alliances were known then.
+    flying: Flying,
+    answered: usize,
     /// While it looks which rows are in sight, for their pictures.
     looking: Option<Task<()>>,
     /// Pixels to a logical one, when last drawn.
@@ -138,16 +143,29 @@ impl ReportsView {
                     this.update(window, cx)
                 }
             }),
-            // Who turned out to be a friend.
-            cx.observe(&shared.standings, |_, _, cx| cx.notify()),
-            // More about the pilots shown.
-            cx.observe(&shared.pilots, |this, _, cx| {
-                if this.options.pictures {
+            // Who turned out to be a friend, or to fly for what's searched
+            // for.
+            cx.observe_in(&shared.standings, window, |this, _, window, cx| match this
+                .term(cx)
+                .is_empty()
+            {
+                true => cx.notify(),
+                false => this.update(window, cx),
+            }),
+            // More about the pilots shown, or searched for.
+            cx.observe_in(&shared.pilots, window, |this, known, window, cx| {
+                let more = known.read(cx).answered() != this.answered;
+                if more && !this.term(cx).is_empty() {
+                    this.update(window, cx);
+                } else if this.options.pictures {
                     cx.notify();
                 }
             }),
             cx.on_release(|this, cx| {
-                (this.shared.pilots).update(cx, |known, _| known.close(Viewer::Reports));
+                this.shared.pilots.update(cx, |known, _| {
+                    known.close(Viewer::Reports);
+                    known.close(Viewer::ReportsSearch);
+                });
             }),
             cx.observe_in(&shared.store, window, |this, _, window, cx| {
                 this.update(window, cx)
@@ -161,6 +179,8 @@ impl ReportsView {
             channels,
             shown: Rows::new(options.newest_last, cx),
             options,
+            flying: Flying::default(),
+            answered: 0,
             heard: Rc::default(),
             looking: None,
             scale: window.scale_factor(),
@@ -168,6 +188,11 @@ impl ReportsView {
         };
         view.update(window, cx);
         view
+    }
+
+    /// What's searched for.
+    fn term(&self, cx: &App) -> String {
+        self.search.read(cx).value().trim().to_lowercase()
     }
 
     /// Show the messages as they are now, with what's chosen.
@@ -182,13 +207,17 @@ impl ReportsView {
         choices.extend((names.into_iter()).map(|n| Choice::new(Some(n.clone()), n)));
         self.channels.set(choices, Some(&self.channel), window, cx);
 
-        let term = self.search.read(cx).value().trim().to_lowercase();
+        let term = self.term(cx);
         let heard = self.shared.intel.read(cx).heard.clone();
         let mut shown: Vec<Rc<Heard>> = (heard.iter())
             .filter(|h| self.channel.as_ref().is_none_or(|c| *c == h.report.channel))
-            .filter(|h| matches(h, &term))
             .cloned()
             .collect();
+        // The last of them first: they're looked at first.
+        let pilots = shown.iter().rev().flat_map(|h| pilots(h));
+        self.flying = Flying::find(Viewer::ReportsSearch, &term, pilots, &self.shared, cx);
+        self.answered = self.shared.pilots.read(cx).answered();
+        shown.retain(|h| matches(h, &term, &self.flying));
         if !options.newest_last {
             shown.reverse();
         }
@@ -249,9 +278,18 @@ impl intel_rows::Row for Heard {
     }
 }
 
+/// The pilots a message names.
+fn pilots(heard: &Heard) -> impl Iterator<Item = u64> + '_ {
+    heard.report.tokens.iter().filter_map(|t| match t.kind {
+        Some(Kind::Pilot(id)) => Some(id),
+        _ => None,
+    })
+}
+
 /// Whether a message has `term` (lowercase), as written or in what it
-/// means: a shortened system's name, a ship's, "clr".
-fn matches(heard: &Heard, term: &str) -> bool {
+/// means: a shortened system's name, a ship's, "clr", or who its pilots fly
+/// for.
+fn matches(heard: &Heard, term: &str, flying: &Flying) -> bool {
     if term.is_empty() {
         return true;
     }
@@ -265,6 +303,7 @@ fn matches(heard: &Heard, term: &str) -> bool {
                 has(&eve_data::universe().systems[*i].name)
             }
             Some(Kind::Ship { ship, .. }) => ship_name(*ship).is_some_and(has),
+            Some(Kind::Pilot(id)) => flying.has(*id),
             Some(Kind::Keyword(Keyword::Clear)) => has(intel_rows::CLEAR),
             _ => false,
         })
@@ -305,7 +344,11 @@ impl ReportsView {
             });
         }
         if self.shown.is_empty() {
-            return intel_rows::instead("No message matches.", None);
+            let note = match self.flying.waits {
+                true => STILL_ASKING,
+                false => "No message matches.",
+            };
+            return intel_rows::instead(note, None);
         }
         let intel = self.shared.intel.read(cx);
         let (jumps, alerted) = (intel.jumps.clone(), intel.alerted());
@@ -433,11 +476,16 @@ impl Drawing<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::eve_api::{Activity, Pilot};
     use crate::intel::read::{read, Names};
     use crate::intel::state::Report;
 
     fn heard(text: &str) -> Rc<Heard> {
-        let tokens = read(text, &[], &Names::new());
+        said(text, &Names::new())
+    }
+
+    fn said(text: &str, names: &Names) -> Rc<Heard> {
+        let tokens = read(text, &[], names);
         let report = Report::new(0, "intel".into(), "Some Scout".into(), tokens);
         Rc::new(Heard {
             sense: report.sense.clone(),
@@ -450,11 +498,26 @@ mod tests {
     fn finds_what_is_meant() {
         let h = heard("hed 剑齿虎级 and friends");
         for term in ["hed-gp", "sabre", "friends", "scout", ""] {
-            assert!(matches(&h, term), "{term}");
+            assert!(matches(&h, term, &Flying::default()), "{term}");
         }
-        assert!(!matches(&h, "loki"));
+        assert!(!matches(&h, "loki", &Flying::default()));
         let h = heard("hed clr");
-        assert!(matches(&h, "clr") && matches(&h, "clear"));
+        let finds = |term| matches(&h, term, &Flying::default());
+        assert!(finds("clr") && finds("clear"));
+    }
+
+    #[test]
+    fn finds_who_the_pilots_fly_for() {
+        let ana = Pilot {
+            id: 7,
+            name: "Ana Prime".into(),
+            activity: Activity::Active,
+        };
+        let names = Names::from([(ana.name.clone(), Some(ana))]);
+        let h = said("HED-GP  Ana Prime", &names);
+        assert_eq!(pilots(&h).collect::<Vec<_>>(), [7]);
+        assert!(matches(&h, "federation", &Flying::of([7])));
+        assert!(!matches(&h, "federation", &Flying::of([8])));
     }
 
     #[test]

@@ -156,6 +156,11 @@ impl Standings {
         })
     }
 
+    /// Who a pilot spoken of flies for, once that's known.
+    pub fn flies_for(&self, pilot: u64) -> Option<Affiliation> {
+        self.pilots.get(&pilot)?.who.map(|(who, _)| who)
+    }
+
     /// Whether it's known who they fly for: if they have no standing then,
     /// none is on its way.
     pub fn is_looked_up(&self, pilot: u64) -> bool {

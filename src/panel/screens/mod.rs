@@ -12,6 +12,7 @@ mod intel;
 mod intel_card;
 mod intel_pictures;
 mod intel_rows;
+mod intel_search;
 mod logins;
 mod map;
 mod mining;

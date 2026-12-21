@@ -86,6 +86,9 @@ pub enum Viewer {
     MapFeed,
     DockFeed,
     Feed,
+    /// What's searched for there, after all that's in sight.
+    ReportsSearch,
+    NowSearch,
 }
 
 /// Pictures came while [`Viewer::Assets`] shows any. Those who observe
@@ -240,9 +243,10 @@ impl Known {
     /// Whether all was answered about who a pilot flies for, if only that
     /// it can't be had.
     pub fn is_settled(&self, pilot: u64) -> bool {
-        let answered = |group: GroupId| self.groups.0.contains_key(&group);
         match self.flies_for(pilot) {
-            Some((corporation, alliance)) => answered(corporation) && alliance.is_none_or(answered),
+            Some((corporation, alliance)) => {
+                self.is_answered(corporation) && alliance.is_none_or(|a| self.is_answered(a))
+            }
             None => self.flies_for.0.contains_key(&pilot),
         }
     }
@@ -254,6 +258,17 @@ impl Known {
 
     pub fn group(&self, id: GroupId) -> Option<&Group> {
         self.groups.get(id)
+    }
+
+    /// Whether that was answered, if only that it can't be had.
+    pub fn is_answered(&self, id: GroupId) -> bool {
+        self.groups.0.contains_key(&id)
+    }
+
+    /// How many corporations and alliances were: another number says that
+    /// there may be news.
+    pub fn answered(&self) -> usize {
+        self.groups.0.len()
     }
 
     /// As big as `viewer` draws them.
@@ -367,6 +382,20 @@ impl Known {
             }
         }
         self.but_what_is_known(viewer, wanted, side)
+    }
+
+    /// The same of the names of corporations and alliances alone, the most
+    /// wanted first.
+    pub fn missing_groups(
+        &self,
+        viewer: Viewer,
+        groups: impl IntoIterator<Item = GroupId>,
+    ) -> Option<Missing> {
+        let now = Instant::now();
+        let mut wanted = Wanted::default();
+        let due = |id: &GroupId| self.groups.is_due(id, now);
+        wanted.groups = groups.into_iter().filter(due).collect();
+        self.but_what_is_known(viewer, wanted, 0)
     }
 
     /// The same of pictures alone, the most wanted first.
@@ -597,6 +626,20 @@ mod tests {
         known.take(Learnt::Group(both[0], None));
         known.take(Learnt::FliesFor(vec![(2, None)]));
         assert!(known.is_settled(1) && known.is_settled(2));
+    }
+
+    #[test]
+    fn names_that_are_known_are_not_asked_for() {
+        let mut known = Known::default();
+        let all = [GroupId::Alliance(80), GroupId::Corporation(70)];
+        let wanted = |known: &Known| {
+            let missing = known.missing_groups(Viewer::ReportsSearch, all);
+            missing.map(|m| m.wanted.groups).unwrap_or_default()
+        };
+        assert_eq!(wanted(&known), all);
+        known.take(Learnt::Group(all[0], None));
+        assert!(known.is_answered(all[0]) && !known.is_answered(all[1]));
+        assert_eq!((wanted(&known), known.answered()), (vec![all[1]], 1));
     }
 
     #[test]
