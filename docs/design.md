@@ -789,8 +789,9 @@ to have gives its place up, as holes in a sentence look broken. So does a
 flag, if there's nothing to know it by.
 Before a ship's picture is the symbol of its class, the map's, 16 px in
 `text-strong` as its name, and its tooltip says the class in words. A class
-players don't know has none. Both are options: without pictures the symbol
-is where the icon was, and without either it's the icon. The tooltip stays.
+players don't know has none. The symbol is always there, and so is the
+tooltip. Pictures are an option: without them the symbol alone is before the
+name, and nothing for a class that has none.
 Words that ask for attention have a `warning` icon before them: they
 aren't in `warning` themselves, which isn't readable in every theme.
 "clr" and "clear" are "Clear" after a check, both in `positive`.
