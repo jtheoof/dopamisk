@@ -4,9 +4,7 @@
 //! One that's being set up is a [`Draft`]: nothing of it is kept, nor on the
 //! map, before it's saved.
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::collections::HashMap;
 
 use futures::channel::mpsc;
 use futures::StreamExt as _;
@@ -20,13 +18,16 @@ use crate::intel::positions::now;
 use crate::mining::book::{Report, Source};
 use crate::mining::columns::{read, read_best, Missing, Picks, Reading, Role};
 use crate::mining::feed::{self, Told};
-use crate::mining::keys;
 use crate::mining::listen::{new_key, Door, Listener, Sent, PORT};
 use crate::mining::script::script;
-use crate::mining::settings::{address, BadAddress, SourceSettings, Way};
+use crate::mining::settings::{SourceSettings, Way};
 use crate::mining::table::Table;
 use crate::panel::history::{Form, Forms};
+use crate::panel::sources::{self, Keeper, KeepsKeys, Setup, Silent};
 use crate::panel::store::Store;
+use crate::source::address::{self, BadAddress};
+use crate::source::ask;
+use crate::source::keys::{self, Keys};
 
 /// Why a source told nothing the last time.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,7 +35,7 @@ pub enum Trouble {
     /// The page has no table at all.
     NoTable,
     Table(Missing),
-    Feed(feed::Trouble),
+    Feed(ask::Trouble),
     Key(keys::Trouble),
 }
 
@@ -80,9 +81,6 @@ pub struct Stopped {
 }
 
 impl EventEmitter<Stopped> for Mining {}
-
-/// Waiting is said after so long: many answers come sooner.
-const BUSY_AFTER: Duration = Duration::from_millis(150);
 
 /// What came of a draft so far.
 #[derive(Debug, Clone, PartialEq)]
@@ -132,26 +130,17 @@ pub struct Draft {
     /// As it was when the form was opened.
     was: SourceSettings,
     pub is_new: bool,
-    /// Where its key in the keyring is for, if it may have one.
-    kept: Option<String>,
-    /// What was typed. None: the one in the keyring, if there is one.
-    key: Option<Token>,
+    /// Its key, and what the form waits for.
+    pub setup: Setup,
     pub found: Found,
     heard: i64,
     /// The script was copied for this draft.
     pub copied: bool,
-    /// What it waits for: its address to answer, or its key to be kept.
-    pub busy: Option<&'static str>,
-    /// For long enough to say so.
-    pub busy_shown: bool,
-    /// Changes with what would make an answer that's on its way wrong. No two
-    /// drafts have the same.
-    turn: u32,
 }
 
-fn next_turn() -> u32 {
-    static TURN: AtomicU32 = AtomicU32::new(0);
-    TURN.fetch_add(1, Ordering::Relaxed)
+/// Where a source is. A JSON address may have a key.
+fn address(text: &str, way: Way, local: bool) -> Result<reqwest::Url, BadAddress> {
+    address::address(text, way == Way::Json, local)
 }
 
 impl Draft {
@@ -159,17 +148,9 @@ impl Draft {
         address(&self.source.address, self.source.way, fake_eve().is_some())
     }
 
-    /// Whether the keyring may have its key: not for another website.
-    pub fn may_have_key(&self) -> bool {
-        let site = self.address().ok().map(|url| site(&url));
-        site.is_some() && site == self.kept
-    }
-
     /// What it's called if it has no name.
     pub fn default_name(&self) -> String {
-        let url = self.address().ok();
-        let host = url.as_ref().and_then(|u| u.host_str()).unwrap_or_default();
-        host.trim_start_matches("www.").to_string()
+        address::default_name(self.address().ok().as_ref())
     }
 
     pub fn can_be_saved(&self) -> bool {
@@ -177,7 +158,7 @@ impl Draft {
     }
 
     fn is_changed(&self) -> bool {
-        self.source != self.was || self.key.is_some()
+        self.source != self.was || self.setup.key().is_some()
     }
 
     /// Whether saving it undoes nothing: its source is as it was when the
@@ -202,20 +183,9 @@ impl Draft {
         }
     }
 
-    /// The key that was typed, for its field, which shows dots.
-    pub fn typed_key(&self) -> &str {
-        self.key.as_ref().map_or("", Token::reveal)
-    }
-
     fn start_over(&mut self) {
         self.found = Found::Nothing;
-        self.end();
-    }
-
-    fn end(&mut self) {
-        self.turn = next_turn();
-        self.busy = None;
-        self.busy_shown = false;
+        self.setup.end();
     }
 }
 
@@ -225,11 +195,7 @@ pub struct Sources {
     listener: Option<Listener>,
     /// Pages can't be heard.
     pub deaf: Option<String>,
-    /// Why a key couldn't be deleted, by the ID of its source.
-    pub left: BTreeMap<String, String>,
-    /// Changes to the keyring that aren't done. No source is saved until
-    /// they are: one could undo the other.
-    changing: usize,
+    pub keeper: Keeper,
     send: mpsc::UnboundedSender<Sent>,
     pub draft: Option<Draft>,
     /// Those left by going back.
@@ -255,16 +221,11 @@ impl Sources {
             doing: HashMap::new(),
             listener: None,
             deaf: None,
-            left: BTreeMap::new(),
-            changing: 0,
+            keeper: Keeper::default(),
             send,
             draft: None,
             forms: Forms::default(),
         }
-    }
-
-    pub fn is_changing_keys(&self) -> bool {
-        self.changing > 0
     }
 
     pub fn doing(&self, id: &str) -> Option<&Doing> {
@@ -311,10 +272,10 @@ impl Sources {
     /// What the draft waited for since `turn`, also if its form was left.
     fn answer(&mut self, turn: u32, change: impl FnOnce(&mut Draft)) {
         match &mut self.draft {
-            Some(draft) if draft.turn == turn => change(draft),
+            Some(draft) if draft.setup.turn() == turn => change(draft),
             _ => {
                 let left = self.forms.unsaved();
-                let left = left.filter(|form| form.left(|d| d.turn == turn) == Some(true));
+                let left = left.filter(|form| form.left(|d| d.setup.turn() == turn) == Some(true));
                 left.map(|form| form.change(change));
             }
         }
@@ -326,6 +287,18 @@ impl Sources {
         let form = self.forms.unsaved()?;
         let has = form.left(|d| d.copied && d.source.id == id);
         (has == Some(true)).then(|| form.clone())
+    }
+}
+
+impl KeepsKeys for Mining {
+    const KEYS: Keys = feed::KEYS;
+
+    fn keeper(&mut self) -> &mut Keeper {
+        &mut self.sources.keeper
+    }
+
+    fn change_waiting(&mut self, turn: u32, change: impl FnOnce(&mut Setup)) {
+        self.sources.answer(turn, |draft| change(&mut draft.setup));
     }
 }
 
@@ -551,21 +524,15 @@ impl Mining {
 
     /// Let the user unlock the keyring, then ask again.
     pub fn unlock_keys(&mut self, cx: &mut Context<Self>) {
-        let unlocked = cx.background_spawn(async { keys::unlock() });
-        cx.spawn(async move |this, cx| {
-            if unlocked.await.is_err() {
-                return;
-            }
-            let _ = this.update(cx, |m, cx| {
-                for doing in m.sources.doing.values_mut() {
-                    if matches!(doing.trouble, Some((Trouble::Key(_), _))) {
-                        doing.due = 0;
-                    }
+        let again = |m: &mut Self, cx: &mut Context<Self>| {
+            for doing in m.sources.doing.values_mut() {
+                if matches!(doing.trouble, Some((Trouble::Key(_), _))) {
+                    doing.due = 0;
                 }
-                m.ask_due(cx);
-            });
-        })
-        .detach();
+            }
+            m.ask_due(cx);
+        };
+        self.unlock(again, cx);
     }
 
     /// Begin a new source, or set `id` up again: with the changes that wait,
@@ -595,7 +562,7 @@ impl Mining {
         };
         let kept = (source.way == Way::Json && !is_new).then(|| {
             let url = address(&source.address, Way::Json, fake_eve().is_some());
-            url.map(|url| site(&url)).unwrap_or_default()
+            url.map(|url| address::site(&url)).unwrap_or_default()
         });
         self.set_aside();
         self.sources.forms.begin();
@@ -603,14 +570,10 @@ impl Mining {
             was: source.clone(),
             source,
             is_new,
-            kept,
-            key: None,
+            setup: Setup::new(kept),
             found,
             heard,
             copied: false,
-            busy: None,
-            busy_shown: false,
-            turn: next_turn(),
         });
         self.sync_sources(cx);
     }
@@ -622,7 +585,7 @@ impl Mining {
         if let Some(mut draft) = self.sources.draft.take() {
             let has_changes = draft.is_changed();
             if !has_changes {
-                draft.end();
+                draft.setup.end();
             }
             self.sources.forms.leave(draft, has_changes);
         }
@@ -634,8 +597,8 @@ impl Mining {
             .sources
             .draft
             .as_ref()
-            .is_some_and(|d| d.busy.is_some());
-        if busy && self.sources.is_changing_keys() {
+            .is_some_and(|d| d.setup.busy.is_some());
+        if busy && self.sources.keeper.is_changing() {
             return false;
         }
         self.set_aside();
@@ -687,7 +650,7 @@ impl Mining {
                 // Another one waits no more, nor for anything: its script
                 // isn't let in either.
                 let left = self.sources.forms.unsaved();
-                left.map(|form| form.change(Draft::end));
+                left.map(|form| form.change(|d| d.setup.end()));
                 if self.sources.forms.changed() {
                     self.sync_sources(cx);
                 }
@@ -726,9 +689,8 @@ impl Mining {
     }
 
     pub fn draft_key(&mut self, key: String, cx: &mut Context<Self>) {
-        let key = key.trim().to_string();
         self.with_draft(cx, |d| {
-            d.key = (!key.is_empty()).then(|| Token::new(key));
+            d.setup.type_key(&key);
             d.start_over();
         });
     }
@@ -779,23 +741,15 @@ impl Mining {
         self.sync_sources(cx);
     }
 
-    /// The draft waits for something, which is said if it takes a while.
-    /// What was there before stays until then.
+    /// The draft waits for something. What was there before stays until then.
     fn begin(&mut self, what: &'static str, cx: &mut Context<Self>) -> u32 {
         let Some(draft) = &mut self.sources.draft else {
             return 0;
         };
-        draft.end();
-        draft.busy = Some(what);
-        let turn = draft.turn;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(BUSY_AFTER).await;
-            let _ = this.update(cx, |m, cx| {
-                m.sources.answer(turn, |draft| draft.busy_shown = true);
-                cx.notify();
-            });
-        })
-        .detach();
+        draft.setup.end();
+        draft.setup.busy = Some(what);
+        let turn = draft.setup.turn();
+        self.say_busy(turn, cx);
         turn
     }
 
@@ -805,17 +759,17 @@ impl Mining {
             return;
         };
         let Ok(url) = draft.address() else { return };
-        if draft.busy.is_some() {
+        if draft.setup.busy.is_some() {
             return;
         }
-        let (id, key) = (draft.source.id.clone(), draft.key.clone());
+        let (id, key) = (draft.source.id.clone(), draft.setup.key());
         let turn = self.begin("Asking the website…", cx);
         let asked = cx.background_spawn(async move { ask(&id, &url, key, None) });
         cx.spawn(async move |this, cx| {
             let asked = asked.await;
             let _ = this.update(cx, |m, cx| {
                 m.sources.answer(turn, |draft| {
-                    draft.end();
+                    draft.setup.end();
                     draft.heard = now();
                     draft.found = match asked.said {
                         Ok(told) => Found::Feed(told),
@@ -831,11 +785,11 @@ impl Mining {
 
     /// Keep the draft, and put its sites on the map.
     pub fn save_draft(&mut self, cx: &mut Context<Self>) {
-        if self.sources.is_changing_keys() {
+        if self.sources.keeper.is_changing() {
             return;
         }
         let draft = self.sources.draft.as_mut();
-        let ready = |d: &&mut Draft| d.busy.is_none() && d.can_be_saved();
+        let ready = |d: &&mut Draft| d.setup.busy.is_none() && d.can_be_saved();
         let Some(draft) = draft.filter(ready) else {
             return;
         };
@@ -845,37 +799,31 @@ impl Mining {
             name => name.to_string(),
         };
         draft.source.name = name.clone();
-        let Some(key) = draft.key.clone().filter(|_| draft.source.way == Way::Json) else {
+        let Some(key) = draft.setup.key().filter(|_| draft.source.way == Way::Json) else {
             self.keep_draft(cx);
             return;
         };
         let id = draft.source.id.clone();
         let turn = self.begin("Keeping the key in the keyring…", cx);
         let of = id.clone();
-        self.sources.changing += 1;
-        let kept = cx.background_spawn(async move { keys::write(&of, &site(&url), &name, &key) });
-        cx.spawn(async move |this, cx| {
-            let kept = kept.await;
-            let _ = this.update(cx, |m, cx| {
-                m.sources.changing -= 1;
-                let draft = m.sources.draft.as_mut();
-                let Some(draft) = draft.filter(|d| d.turn == turn) else {
-                    // It was given up meanwhile, and so is its key.
-                    let source = m.sources.find(&id, cx);
-                    m.keep_keys(&id, source.as_ref(), cx);
-                    return;
-                };
-                draft.end();
-                match kept {
-                    Ok(()) => m.keep_draft(cx),
-                    Err(e) => {
-                        draft.found = Found::Trouble(Trouble::Key(e));
-                        cx.notify();
-                    }
+        let then = move |m: &mut Self, kept: Result<(), _>, cx: &mut Context<Self>| {
+            let draft = m.sources.draft.as_mut();
+            let Some(draft) = draft.filter(|d| d.setup.turn() == turn) else {
+                // It was given up meanwhile, and so is its key.
+                let source = m.sources.find(&id, cx);
+                m.keep_keys(&id, source.as_ref(), cx);
+                return;
+            };
+            draft.setup.end();
+            match kept {
+                Ok(()) => m.keep_draft(cx),
+                Err(e) => {
+                    draft.found = Found::Trouble(Trouble::Key(e));
+                    cx.notify();
                 }
-            });
-        })
-        .detach();
+            }
+        };
+        self.keep_key(&of, &url, name, key, then, cx);
         cx.notify();
     }
 
@@ -915,38 +863,7 @@ impl Mining {
         let name = source.map(|s| s.name.clone());
         let at = source.filter(|s| s.way == Way::Json);
         let at = at.and_then(|s| address(&s.address, s.way, fake_eve().is_some()).ok());
-        self.drop_keys(id, name.unwrap_or_default(), at.map(|url| site(&url)), cx);
-    }
-
-    /// Delete the keys of a source, but for the one for `site`.
-    fn drop_keys(&mut self, id: &str, name: String, site: Option<String>, cx: &mut Context<Self>) {
-        let id = id.to_string();
-        let of = id.clone();
-        self.sources.changing += 1;
-        let gone = cx.background_spawn(async move { keys::keep_only(&of, site.as_deref()) });
-        cx.spawn(async move |this, cx| {
-            let gone = gone.await;
-            let _ = this.update(cx, |m, cx| {
-                m.sources.changing -= 1;
-                match gone {
-                    Ok(()) => {
-                        m.sources.left.remove(&id);
-                    }
-                    // Nor any key, as far as anyone can tell.
-                    Err(keys::Trouble::NoKeyring) => {}
-                    Err(why) => {
-                        let why = format!(
-                            "A key is still in the keyring, as \u{201C}{}\u{201D}: delete it \
-                             there. {why}",
-                            keys::label(&name)
-                        );
-                        m.sources.left.insert(id, why);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.drop_keys(id, name.unwrap_or_default(), at.as_ref(), cx);
     }
 
     pub fn pause(&mut self, id: &str, paused: bool, cx: &mut Context<Self>) {
@@ -1010,11 +927,6 @@ struct Asked {
     last: Option<(String, String)>,
 }
 
-/// What a key is for: another address there may have it too.
-fn site(url: &reqwest::Url) -> String {
-    url.origin().ascii_serialization()
-}
-
 /// Ask an address for its sites, with `typed` or the key in the keyring.
 fn ask(
     id: &str,
@@ -1023,13 +935,15 @@ fn ask(
     last: Option<(String, String)>,
 ) -> Asked {
     let said = (|| {
-        let key = match typed {
-            Some(key) => Some(key),
-            None => keys::read(id, &site(url)).map_err(|e| (Trouble::Key(e), feed::EVERY))?,
-        };
         let etag = last.as_ref().map(|(etag, _)| etag.as_str());
-        let answer = feed::ask(url, key.as_ref(), etag)
-            .map_err(|failed| (Trouble::Feed(failed.trouble), failed.wait))?;
+        let answer = sources::ask(feed::KEYS, id, url, typed, etag, feed::LONGEST);
+        let answer = answer.map_err(|silent| match silent {
+            Silent::Address(failed) => {
+                let wait = feed::wait(&failed);
+                (Trouble::Feed(failed.trouble), wait)
+            }
+            Silent::Key(e) => (Trouble::Key(e), feed::EVERY),
+        })?;
         let text = answer.text.or_else(|| last.clone().map(|(_, text)| text));
         let text = text.unwrap_or_default();
         let told = feed::read(&text, now()).map_err(|e| (Trouble::Feed(e), feed::EVERY))?;
@@ -1082,14 +996,10 @@ mod tests {
             source: source("mine", false),
             was: source("old", false),
             is_new: false,
-            kept: None,
-            key: None,
+            setup: Setup::new(None),
             found: Found::Nothing,
             heard: 0,
             copied: true,
-            busy: None,
-            busy_shown: false,
-            turn: 0,
         };
         assert!(draft.fits(&[source("old", false)]));
         assert!(!draft.fits(&[source("newer", false)]) && !draft.fits(&[]));
