@@ -8,13 +8,15 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, App, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString, Window,
+    div, prelude::*, App, Div, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString,
+    Window,
 };
 use gpui_base::CheckboxState;
 use gpui_component::{Icon, IconName};
 
 use super::frame::{self, Cut, KeyPress};
 use crate::panel::theme::{color, size, text, tokens};
+use crate::panel::tokens::Tokens;
 
 type OnChange = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
@@ -94,6 +96,28 @@ impl Checkbox {
     }
 }
 
+/// The box, with its mark if it's checked.
+pub fn mark(checked: bool, disabled: bool, t: &Tokens) -> Div {
+    let ink = if disabled {
+        t.primary_disabled
+    } else {
+        t.primary
+    };
+    let check = Icon::new(IconName::Check)
+        .size(size::CHECK_MARK)
+        .text_color(color(ink));
+    div()
+        .flex_none()
+        .size(size::CHECKBOX)
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(color(t.checkbox_fill))
+        .border_1()
+        .border_color(color(t.checkbox_border))
+        .children(checked.then_some(check))
+}
+
 impl RenderOnce for Checkbox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(window, cx);
@@ -106,11 +130,6 @@ impl RenderOnce for Checkbox {
         let ring = frame::shows_ring(&focus, window);
         let keys = KeyPress::new(&self.id, &focus, window, cx);
         let disabled = self.disabled;
-        let mark = if disabled {
-            t.primary_disabled
-        } else {
-            t.primary
-        };
         let mut base = gpui_base::Checkbox::new(self.id)
             .track_focus(&focus)
             .checked(self.checked)
@@ -132,24 +151,7 @@ impl RenderOnce for Checkbox {
                 )
                 .when(keys.down, |c| c.bg(color(t.pressed)))
             })
-            .child(
-                div()
-                    .flex_none()
-                    .size(size::CHECKBOX)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(color(t.checkbox_fill))
-                    .border_1()
-                    .border_color(color(t.checkbox_border))
-                    .when(self.checked, |d| {
-                        d.child(
-                            Icon::new(IconName::Check)
-                                .size(size::CHECK_MARK)
-                                .text_color(color(mark)),
-                        )
-                    }),
-            )
+            .child(mark(self.checked, disabled, &t))
             .when(ring, |c| {
                 c.child(frame::focus_ring(Cut::None, color(t.border_primary)))
             });

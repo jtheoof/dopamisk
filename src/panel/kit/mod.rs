@@ -140,7 +140,7 @@ pub mod icons {
     pub const RELOAD: IconName = IconName::RotateCw;
     /// Close all that's open in a list.
     pub const CLOSE_ALL: IconName = IconName::FoldVertical;
-    /// Opens a row's menu.
+    /// Opens a row's menu, or a window's.
     pub const MENU: IconName = IconName::EllipsisVertical;
     /// Of an item that opens a submenu.
     pub const SUBMENU: IconName = IconName::ChevronRight;
