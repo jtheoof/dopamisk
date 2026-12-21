@@ -581,6 +581,7 @@ taken:
 | Go Back to It | opens a form again that was left with changes | after the line over the list that says so |
 | Save, Cancel | keep or drop the changes of a form | under the form, Save last and primary |
 | Undo | takes back the last thing done | after the line that says it was done |
+| Reload | reads or asks again for what's shown, with the turning arrow | next to what it reloads |
 
 **Key binding.** A button showing the bound key ("F1", "Tab"), or
 "None" when there's none. At least as wide as a number field, and

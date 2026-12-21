@@ -499,7 +499,11 @@ impl SyncView {
                 .child(
                     ButtonRow::new()
                         .button(self.button("dir-auto", "Find Automatically", auto))
-                        .button(self.button("rescan", "Rescan", Self::job(s, SyncMsg::Rescan))),
+                        .button(
+                            self.button("rescan", "Reload", Self::job(s, SyncMsg::Rescan))
+                                .icon(icons::RELOAD)
+                                .tip("Look in the settings folder again"),
+                        ),
                 ),
         );
         sec = sec.child(match &s.scan {
