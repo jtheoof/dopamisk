@@ -28,7 +28,8 @@ use crate::intel::range::{label, Range};
 use crate::intel::state::{Found, Known};
 use crate::map::intel::friendly;
 use crate::panel::kit::{
-    flag, Button, Checkbox, Choice, Choices, Dropdown, InputEvent, InputState, Link, TextInput,
+    flag, Button, Checkbox, Choice, Choices, Dropdown, Groups, InputEvent, InputState, Link,
+    MenuItem, TextInput,
 };
 use crate::panel::screens::intel_rows::{
     self, alert, known_pilot, part, pilot, ship_name, ships, system, Pointer, Rows,
@@ -47,8 +48,8 @@ type Get = fn(&IntelFeed) -> bool;
 type Set = fn(&mut IntelFeed, bool);
 type Choose = (&'static str, Get, Set);
 
-/// The options, as checkboxes, a line each.
-const OPTIONS: [(&str, [Choose; 3]); 3] = [
+/// What's shown, as checkboxes, a line each.
+const OPTIONS: [(&str, [Choose; 3]); 2] = [
     (
         "Show",
         [
@@ -81,19 +82,29 @@ const OPTIONS: [(&str, [Choose; 3]); 3] = [
             ),
         ],
     ),
-    (
-        "Rows",
-        [
-            (
-                "Nearest First",
-                |o| o.nearest_first,
-                |o, on| o.nearest_first = on,
-            ),
-            ("Compact", |o| o.compact, |o, on| o.compact = on),
-            ("Region", |o| o.show_region, |o, on| o.show_region = on),
-        ],
-    ),
 ];
+
+/// How the rows look, in the window's menu.
+const LOOKS: [Choose; 2] = [
+    (
+        "Nearest First",
+        |o| o.nearest_first,
+        |o, on| o.nearest_first = on,
+    ),
+    ("Region", |o| o.show_region, |o, on| o.show_region = on),
+];
+
+/// What the window's menu has while this tab is open.
+pub fn menu(shared: &Shared, cx: &App) -> Groups {
+    let options = &shared.config(cx).intel.feed;
+    let switch = |set: Set| {
+        let shared = shared.clone();
+        move |on, _: &mut Window, cx: &mut App| shared.edit(cx, move |c| set(&mut c.intel.feed, on))
+    };
+    let compact = MenuItem::compact_mode(options.compact, switch(|o, on| o.compact = on));
+    let looks = LOOKS.map(|(label, get, set)| MenuItem::check(label, get(options), switch(set)));
+    vec![vec![compact], looks.into()]
+}
 
 /// The choices of jumps, the farthest first.
 const JUMPS: [u32; 4] = [9, 7, 5, 3];
