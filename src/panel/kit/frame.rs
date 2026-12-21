@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use gpui::{
     canvas, div, fill, point, prelude::*, App, Bounds, Context, ElementId, Entity, FocusHandle,
-    Hsla, IntoElement, KeyDownEvent, MouseButton, PathBuilder, Pixels, RenderOnce, Window,
+    HitboxBehavior, Hsla, IntoElement, KeyDownEvent, MouseButton, PathBuilder, Pixels, RenderOnce,
+    Window,
 };
 
 use crate::panel::theme::size;
@@ -166,11 +167,16 @@ impl RenderOnce for Backdrop {
             .on_mouse_up_out(MouseButton::Left, move |_, _, cx| up_out(cx))
             .child(
                 canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, _| {
+                    // To know whether the pointer is on the control, and
+                    // not on a menu or a popup over it.
+                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    move |bounds, hitbox, window, _| {
                         // gpui keeps the pointer's last place once it left.
+                        // On it, and nothing that takes the mouse over
+                        // it: not `is_hovered`, false after any key, as
+                        // the fill stays while one types in a field.
                         let hovered =
-                            window.is_window_hovered() && bounds.contains(&window.mouse_position());
+                            window.is_window_hovered() && hitbox.should_handle_scroll(window);
                         let rest = if hovered { hover.or(inside) } else { inside };
                         paint(bounds, cut, fill.or(rest), border, window);
                     },
