@@ -85,7 +85,7 @@ fn wrong(label: &str) -> Option<String> {
     if let Some((_, name)) = TAKEN.iter().find(|(word, _)| label.starts_with(word)) {
         return Some(format!("that's called {name}"));
     }
-    if ["Add", "New"].contains(&label) {
+    if ["Add", "Apply", "New"].contains(&label) {
         return Some("it doesn't say what".into());
     }
     let small = |(i, word): (usize, &str)| {

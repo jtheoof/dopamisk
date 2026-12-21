@@ -414,17 +414,18 @@ impl SyncView {
         }
     }
 
-    /// Apply, disabled while a client runs (with a way to close them),
-    /// or while there is nothing to apply.
+    /// Apply Settings or Apply Graphics, disabled while a client runs
+    /// (with a way to close them), or while there is nothing to apply.
     fn apply_row(
         &self,
         s: &model::SyncTab,
         id: &'static str,
+        label: &'static str,
         ready: bool,
         apply: SyncMsg,
     ) -> AnyElement {
         let can = ready && s.clients == 0 && !s.busy_shown;
-        let mut r = ButtonRow::new().button(self.button(id, "Apply", can.then_some(apply)));
+        let mut r = ButtonRow::new().button(self.button(id, label, can.then_some(apply)));
         if s.clients > 0 {
             r = r
                 .button(self.button((id, 1usize), "Stop EVE Clients", Some(SyncMsg::StopClients)))
@@ -633,7 +634,7 @@ impl SyncView {
                 sec = sec.child(plan_view(scan, plan, window, cx));
             }
         }
-        sec = sec.child(self.apply_row(s, "apply", ready, SyncMsg::Apply));
+        sec = sec.child(self.apply_row(s, "apply", "Apply Settings", ready, SyncMsg::Apply));
         sec.children(self.result_row(
             s,
             "undo",
@@ -727,7 +728,7 @@ impl SyncView {
                 }
             }
         }
-        sec = sec.child(self.apply_row(s, "gfx-apply", ready, SyncMsg::GfxApply));
+        sec = sec.child(self.apply_row(s, "gfx-apply", "Apply Graphics", ready, SyncMsg::GfxApply));
         sec.children(self.result_row(
             s,
             "gfx-undo",
@@ -741,9 +742,10 @@ impl SyncView {
         let mut sec = Section::new("Backups")
             .subtitle("Made before every write here.")
             .help(format!(
-                "Before every Apply, Restore or Undo here, and every sync after Stop EVE \
-                 Clients, the settings of every character and account in every profile \
-                 (the main's too) are backed up, graphics included, in {}. Restore puts \
+                "Before every Apply Settings, Apply Graphics, Restore or Undo here, and \
+                 every sync after Stop EVE Clients, the settings of every character and \
+                 account in every profile (the main's too) are backed up, graphics \
+                 included, in {}. Restore puts \
                  every file back as it was then; Undo after it goes back to before the \
                  restore. Older backups are removed when a new one is made.",
                 home_relative(&backup::root())
