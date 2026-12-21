@@ -147,9 +147,14 @@ pub mod size {
     /// A context menu: an item, the column of the icons before them, the
     /// room around them all, and above and below the line between groups.
     pub const MENU_ITEM: Pixels = px(22.);
+    /// One with a checkbox.
+    pub const MENU_CHECK: Pixels = px(24.);
     pub const MENU_ICONS: Pixels = px(34.);
     pub const MENU_PAD: Pixels = px(7.);
     pub const MENU_LINE: Pixels = px(6.);
+    /// Where a window's menu begins: from the middle of its `⋮`.
+    pub const WINDOW_MENU_LEFT: Pixels = px(10.);
+    pub const WINDOW_MENU_DOWN: Pixels = px(12.);
     /// The Assets window: a row with a picture, and the picture.
     pub const ASSET_ROW: Pixels = px(42.);
     pub const ASSET_PICTURE: Pixels = px(32.);

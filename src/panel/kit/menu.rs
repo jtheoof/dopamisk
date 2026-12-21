@@ -1,26 +1,29 @@
 //! Context menu (docs/design.md, Context menu): items of 22 px in groups,
-//! with a column for icons, and submenus one level deep. It opens at the
-//! pointer, or at a row for the keyboard, and stays inside the window.
+//! with a column for icons and checkboxes, and submenus one level deep. It
+//! opens at the pointer, at a row for the keyboard, or under a window's
+//! `⋮`, and stays inside the window.
 //!
 //! The view keeps a [`ContextMenu`] entity, draws it as its last child, and
 //! calls [`ContextMenu::open`] from a right click and from the row's `⋮`
 //! button. A click beside it, Escape, or leaving the window closes it. The
 //! arrows move in it, Right opens a submenu, Left leaves it, Enter picks.
+//! A checkbox leaves it open.
 
 use std::rc::Rc;
 
 use gpui::{
     anchored, deferred, div, point, prelude::*, size as area, AnyElement, App, Bounds, Context,
     FocusHandle, IntoElement, KeyDownEvent, MouseMoveEvent, Pixels, Point, Render, Role,
-    SharedString, Size, Subscription, Window,
+    SharedString, Size, Subscription, Toggled, Window,
 };
 use gpui_component::{window_paddings, Icon};
 
-use super::icons;
+use super::{checkbox, icons};
 use crate::panel::theme::{self, color, size, text, tokens};
 use crate::panel::tokens::Tokens;
 
 type Pick = Rc<dyn Fn(&mut Window, &mut App)>;
+type Switch = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub struct MenuItem {
@@ -34,6 +37,8 @@ enum Does {
     /// Nothing now: it's shown as disabled.
     Nothing,
     Pick(Pick),
+    /// Whether it's checked, and what to call with the new value.
+    Check(bool, Switch),
     Open(Vec<MenuItem>),
 }
 
@@ -47,6 +52,19 @@ impl MenuItem {
             label: label.into(),
             icon: None,
             does: Does::Pick(Rc::new(pick)),
+        }
+    }
+
+    /// A checkbox, which leaves the menu open. `switch` gets the new value.
+    pub fn check(
+        label: impl Into<SharedString>,
+        on: bool,
+        switch: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        MenuItem {
+            label: label.into(),
+            icon: None,
+            does: Does::Check(on, Rc::new(switch)),
         }
     }
 
@@ -77,10 +95,17 @@ impl MenuItem {
             _ => &[],
         }
     }
+
+    fn height(&self) -> Pixels {
+        match self.does {
+            Does::Check(..) => size::MENU_CHECK,
+            _ => size::MENU_ITEM,
+        }
+    }
 }
 
 /// A menu's groups, with a line between them.
-type Groups = Vec<Vec<MenuItem>>;
+pub type Groups = Vec<Vec<MenuItem>>;
 
 struct Open {
     groups: Groups,
@@ -88,6 +113,8 @@ struct Open {
     /// How much higher it ends when it goes up from there: not over the row
     /// it's for.
     row: Pixels,
+    /// With no room at its right it moves left, not to the other side.
+    slides: bool,
     /// The item pointed at, or chosen with the keys, counted over all groups.
     lit: Option<usize>,
     /// The submenu that's open, by its item, and what's lit in it.
@@ -103,18 +130,33 @@ impl Open {
         self.groups.iter().flatten().collect()
     }
 
+    /// Check an item, or uncheck it: the new value, and what to call with it.
+    fn switch(&mut self, item: usize, in_sub: bool) -> Option<(bool, Switch)> {
+        let of = self.sub.filter(|_| in_sub).map(|(of, _)| of);
+        let top = self.groups.iter_mut().flatten().nth(of.unwrap_or(item))?;
+        let item = match (&mut top.does, of) {
+            (Does::Open(items), Some(_)) => items.get_mut(item)?,
+            _ => top,
+        };
+        let Does::Check(on, switch) = &mut item.does else {
+            return None;
+        };
+        *on = !*on;
+        Some((*on, switch.clone()))
+    }
+
     /// Where the menu is, and the submenu that's open.
     fn places(&self, window: &Window, cx: &App) -> (Bounds<Pixels>, Option<Bounds<Pixels>>) {
         // Not over the shadow around the window.
         let around = window_paddings(window);
         let corner = point(around.left, around.top);
         let room = content_size(window);
-        let menu = fit(
-            self.at - corner,
-            self.row,
-            measure(&self.groups, window, cx),
-            room,
-        );
+        let menu = measure(&self.groups, window, cx);
+        let mut at = self.at - corner;
+        if self.slides {
+            at.x = at.x.min(room.width - menu.width);
+        }
+        let menu = fit(at, self.row, menu, room);
         let sub = self.sub.and_then(|(of, _)| {
             let inside = [self.items().get(of)?.inside().to_vec()];
             let item = top_of(&self.groups, of, menu);
@@ -158,6 +200,33 @@ impl ContextMenu {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show(groups, at, by_key, false, window, cx);
+    }
+
+    /// Open a window's menu, from its `⋮` with its middle at `middle`.
+    /// `by_key`: with its first item lit.
+    pub fn open_for_window(
+        &mut self,
+        groups: Groups,
+        middle: Point<Pixels>,
+        by_key: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = middle + point(-size::WINDOW_MENU_LEFT, size::WINDOW_MENU_DOWN);
+        let by_key = by_key.then_some(Pixels::ZERO);
+        self.show(groups, at, by_key, true, window, cx);
+    }
+
+    fn show(
+        &mut self,
+        groups: Groups,
+        at: Point<Pixels>,
+        by_key: Option<Pixels>,
+        slides: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let groups: Groups = groups.into_iter().filter(|g| !g.is_empty()).collect();
         if groups.is_empty() {
             return;
@@ -170,6 +239,7 @@ impl ContextMenu {
             groups,
             at,
             row: by_key.unwrap_or_default(),
+            slides,
             lit: None,
             sub: None,
             came_from: at,
@@ -211,6 +281,12 @@ impl ContextMenu {
                 self.close(window, cx);
                 // It may want to change the view this is being called from.
                 window.defer(cx, move |window, cx| pick(window, cx));
+            }
+            Some(Does::Check(..)) => {
+                if let Some((on, switch)) = open.switch(item, in_sub) {
+                    window.defer(cx, move |window, cx| switch(on, window, cx));
+                    cx.notify();
+                }
             }
             Some(Does::Open(_)) => {
                 open.sub = Some((item, None));
@@ -366,7 +442,14 @@ impl ContextMenu {
     ) -> AnyElement {
         let disabled = matches!(item.does, Does::Nothing);
         let opens = !item.inside().is_empty();
-        let icon = item.icon.clone().map(|i| i.size(size::ICON));
+        let checked = match item.does {
+            Does::Check(on, _) => Some(on),
+            _ => None,
+        };
+        let icon = match checked {
+            Some(on) => Some(checkbox::mark(on, false, t).into_any_element()),
+            None => (item.icon.clone()).map(|i| i.size(size::ICON).into_any_element()),
+        };
         let icon = div()
             .flex()
             .flex_none()
@@ -375,12 +458,18 @@ impl ContextMenu {
             .children(icon);
         div()
             .id((if in_sub { "submenu-item" } else { "menu-item" }, index))
-            .role(Role::MenuItem)
+            .role(match checked {
+                Some(_) => Role::MenuItemCheckBox,
+                None => Role::MenuItem,
+            })
+            .when_some(checked, |d, on| {
+                d.aria_toggled(if on { Toggled::True } else { Toggled::False })
+            })
             .aria_label(item.label.clone())
             .flex()
             .flex_none()
             .items_center()
-            .h(size::MENU_ITEM)
+            .h(item.height())
             .pr(size::S8)
             .whitespace_nowrap()
             .when(disabled, |d| d.text_color(color(t.text_disabled_label)))
@@ -441,13 +530,13 @@ fn measure(groups: &[Vec<MenuItem>], window: &Window, cx: &App) -> Size<Pixels> 
         let line = shape.shape_line(item.label.clone(), text::BODY, &[run], None);
         widest.max(line.width)
     });
-    let items = groups.iter().flatten().count() as f32;
+    let items = (groups.iter().flatten()).fold(Pixels::ZERO, |all, i| all + i.height());
     let lines = groups.len().saturating_sub(1) as f32;
     let around = (size::MENU_PAD + size::LINE) * 2.;
     area(
         // The icons of both sides, and a little more for rounding.
         (widest + size::MENU_ICONS * 2.).ceil(),
-        size::MENU_ITEM * items + (size::MENU_LINE * 2. + size::LINE) * lines + around,
+        items + (size::MENU_LINE * 2. + size::LINE) * lines + around,
     )
 }
 
@@ -511,19 +600,17 @@ fn leads_to(from: Point<Pixels>, at: Point<Pixels>, menu: Bounds<Pixels>) -> boo
 /// The top of an item in a menu at `menu`.
 fn top_of(groups: &[Vec<MenuItem>], item: usize, menu: Bounds<Pixels>) -> Pixels {
     let mut before = item;
-    let mut lines = 0.;
+    let mut top = menu.top() + size::LINE + size::MENU_PAD;
     for group in groups {
+        let above = group.iter().take(before);
+        top = above.fold(top, |top, item| top + item.height());
         if before < group.len() {
             break;
         }
         before -= group.len();
-        lines += 1.;
+        top += size::MENU_LINE * 2. + size::LINE;
     }
-    menu.top()
-        + size::LINE
-        + size::MENU_PAD
-        + size::MENU_ITEM * item as f32
-        + (size::MENU_LINE * 2. + size::LINE) * lines
+    top
 }
 
 impl Render for ContextMenu {
@@ -626,6 +713,38 @@ mod tests {
     }
 
     #[test]
+    fn a_checkbox_is_switched_in_the_menu() {
+        let check = |label: &str, on| MenuItem::check(label.to_string(), on, |_, _, _| {});
+        let mut open = Open {
+            groups: vec![
+                vec![item("a")],
+                vec![
+                    check("b", false),
+                    MenuItem::submenu("c", vec![check("d", true)]),
+                ],
+            ],
+            at: point(px(0.), px(0.)),
+            row: px(0.),
+            slides: false,
+            lit: None,
+            sub: Some((2, None)),
+            came_from: point(px(0.), px(0.)),
+            before: None,
+        };
+        let mut switch = |item, in_sub| open.switch(item, in_sub).map(|(on, _)| on);
+        assert_eq!(switch(0, false), None);
+        assert_eq!(
+            [switch(1, false), switch(1, false)],
+            [Some(true), Some(false)]
+        );
+        assert_eq!(
+            [switch(0, true), switch(0, true)],
+            [Some(false), Some(true)]
+        );
+        assert_eq!((switch(2, false), switch(9, false)), (None, None));
+    }
+
+    #[test]
     fn items_are_where_they_are_drawn() {
         let groups = vec![vec![item("a"), item("b")], vec![item("c")]];
         let menu = Bounds::new(point(px(0.), px(0.)), area(px(100.), px(100.)));
@@ -635,6 +754,12 @@ mod tests {
         assert_eq!(
             top_of(&groups, 2, menu),
             first + size::MENU_ITEM * 2. + line
+        );
+        let check = || MenuItem::check("d", true, |_, _, _| {});
+        let groups = vec![vec![item("a")], vec![check(), check(), item("e")]];
+        assert_eq!(
+            top_of(&groups, 3, menu),
+            first + size::MENU_ITEM + line + size::MENU_CHECK * 2.
         );
     }
 }
