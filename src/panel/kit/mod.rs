@@ -65,7 +65,7 @@ pub use layout::{
     Tone, Truncated,
 };
 pub use link::Link;
-pub use menu::{content_size, ContextMenu, MenuItem};
+pub use menu::{content_size, ContextMenu, Groups, MenuItem};
 pub use picture::{picture, square};
 pub use radio::Radios;
 pub use side_buttons::{side_buttons, takes_input};

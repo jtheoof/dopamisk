@@ -5,12 +5,14 @@
 //! Dopamisk draws its own decorations (the title bar, a hairline border,
 //! resize edges), on every desktop, as the client does.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use gpui::{
-    div, img, prelude::*, AnyView, App, Context, CursorStyle, Decorations, Div, Entity, Image,
-    ImageFormat, IntoElement, MouseButton, Render, ResizeEdge, ScrollHandle, SharedString, Tiling,
-    Window, WindowBounds,
+    canvas, div, img, prelude::*, AnyView, App, Bounds, ClickEvent, Context, CursorStyle,
+    Decorations, Div, Entity, Image, ImageFormat, IntoElement, MouseButton, Render, ResizeEdge,
+    ScrollHandle, SharedString, Tiling, Window, WindowBounds,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
@@ -18,7 +20,7 @@ use gpui_component::Icon;
 use super::app::Panel;
 use super::history::{Of, Walk};
 use super::kit::frame::KeyPress;
-use super::kit::{frame, icons, Button, Cut, Note, Tone};
+use super::kit::{frame, icons, Button, ContextMenu, Cut, Groups, Note, Tip as _, Tone};
 use super::theme::{color, font, size, text, tokens};
 use super::tokens::Tokens;
 use crate::feed::News;
@@ -236,7 +238,7 @@ impl Render for Chrome {
                 window.remove_window();
             }
         };
-        let bar = title_bar("Dopamisk", TitleIcon::Logo, close, window, cx);
+        let bar = title_bar("Dopamisk", TitleIcon::Logo, None, close, window, cx);
         window_frame(window, cx)
             .child(bar)
             .child(div().flex().flex_1().min_h_0().child(nav).child(body))
@@ -300,13 +302,21 @@ pub enum TitleIcon {
     Glyph(Box<Icon>),
 }
 
+/// What a window's `⋮` opens. The window draws `menu` as its last child.
+pub struct WindowMenu {
+    pub menu: Entity<ContextMenu>,
+    /// What's in it, as it is when it's opened.
+    pub items: Box<dyn Fn(&App) -> Groups>,
+}
+
 /// The title bar: an icon and the window's title at title size. Dragging it
 /// moves the window (right-click opens the desktop's window menu), and
-/// its right end has minimize and close: Dopamisk draws its own
-/// decorations everywhere, as the client does.
+/// its right end has the window's own menu if it has one, minimize and
+/// close: Dopamisk draws its own decorations everywhere, as the client does.
 pub fn title_bar(
     title: &'static str,
     icon: TitleIcon,
+    menu: Option<WindowMenu>,
     close: impl Fn(&mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
@@ -338,31 +348,70 @@ pub fn title_bar(
                 .text_color(color(t.text_strong))
                 .child(title),
         )
+        .children(menu.map(|menu| menu_button(menu, window, cx)))
         .child(title_button(
             "minimize",
             "Minimize",
             Icon::new(icons::MINIMIZE),
+            false,
             window,
             cx,
-            |window, _| window.minimize_window(),
+            |_, window, _| window.minimize_window(),
         ))
         .child(title_button(
             "close",
             "Close",
             Icon::new(icons::CLOSE),
+            false,
             window,
             cx,
-            close,
+            move |_, window, cx| close(window, cx),
         ))
 }
 
+/// The `⋮`. While its menu is open that hears a press on it first, and
+/// closes.
+fn menu_button(of: WindowMenu, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    let WindowMenu { menu, items } = of;
+    let lit = menu.read(cx).is_open();
+    // Where it's drawn, for the menu to open there.
+    let place = Rc::new(Cell::new(Bounds::default()));
+    let drawn = place.clone();
+    let button = title_button(
+        "window-menu",
+        "Window Menu",
+        Icon::new(icons::MENU),
+        lit,
+        window,
+        cx,
+        move |ev, window, cx| {
+            let by_key = matches!(ev, ClickEvent::Keyboard(_));
+            let (items, middle) = (items(cx), place.get().center());
+            menu.update(cx, |menu, cx| {
+                menu.open_for_window(items, middle, by_key, window, cx)
+            });
+        },
+    );
+    let measure = canvas(move |bounds, _, _| drawn.set(bounds), |_, _, _, _| {});
+    div()
+        .id("window-menu-around")
+        .relative()
+        .flex_none()
+        .h_full()
+        .tip("Window Menu")
+        .child(measure.absolute().inset_0())
+        .child(button)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn title_button(
     id: &'static str,
     label: &'static str,
     icon: Icon,
+    lit: bool,
     window: &mut Window,
     cx: &mut App,
-    action: impl Fn(&mut Window, &mut App) + 'static,
+    action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let t = tokens(window, cx);
     let focus = window
@@ -380,7 +429,8 @@ fn title_button(
         .justify_center()
         .w(size::TITLE_BUTTON)
         .h_full()
-        .text_color(color(t.text_secondary))
+        .text_color(color(if lit { t.text_strong } else { t.text_secondary }))
+        .when(lit, |b| b.bg(color(t.selected)))
         // gpui keeps the pointer's last place once it left.
         .when(window.is_window_hovered(), |b| {
             b.hover(|s| s.bg(color(t.hover)).text_color(color(t.text_strong)))
@@ -394,7 +444,7 @@ fn title_button(
             b.child(frame::focus_ring(Cut::None, color(t.border_primary)))
         })
         .child(Icon::new(icon).size(size::ICON))
-        .on_click(move |_, window, cx| action(window, cx))
+        .on_click(move |ev, window, cx| action(ev, window, cx))
 }
 
 /// Thin strips along the window's free edges and corners that resize it.

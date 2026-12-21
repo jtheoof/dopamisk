@@ -10,9 +10,9 @@ use gpui::{
 use gpui_component::Root;
 
 use super::app::Panel;
-use super::chrome::{self, TitleIcon};
+use super::chrome::{self, TitleIcon, WindowMenu};
 use super::history::{Of, Walk};
-use super::kit;
+use super::kit::{self, ContextMenu};
 use super::screens::AnyScreen;
 use super::theme;
 use crate::preview_common::WINDOW_TITLE_PREFIX;
@@ -154,6 +154,7 @@ struct Frame {
     index: usize,
     view: AnyView,
     walk: Entity<Walk>,
+    menu: Entity<ContextMenu>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -176,7 +177,19 @@ impl Frame {
             weak.update(cx, |p, cx| p.close_feature(index, window, cx))
                 .is_err()
         });
+        let menu = cx.new(|cx| ContextMenu::new(window, cx));
+        let frame = cx.weak_entity();
+        let changed = move |cx: &mut App| {
+            let _ = frame.update(cx, |_, cx| cx.notify());
+        };
+        let screen = panel.update(cx, |p, cx| {
+            p.features[index].screen.observe(Box::new(changed), cx)
+        });
         let subs = vec![
+            // Its menu may have other items, or none.
+            screen,
+            // The `⋮` is lit while it's open.
+            cx.observe(&menu, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, |frame, _, cx| {
                 cx.notify();
                 // The dock shows which window has the focus.
@@ -198,6 +211,7 @@ impl Frame {
             index,
             view,
             walk,
+            menu,
             _subs: subs,
         }
     }
@@ -214,11 +228,24 @@ impl Render for Frame {
                 window.remove_window();
             }
         };
-        let bar = chrome::title_bar(title, icon, close, window, cx);
+        let (panel, has_menu) = (self.panel.clone(), !screen.menu(cx).is_empty());
+        if !has_menu && self.menu.read(cx).is_open() {
+            // Its tab was left meanwhile.
+            let menu = self.menu.clone();
+            window.defer(cx, move |window, cx| {
+                menu.update(cx, |m, cx| m.close(window, cx))
+            });
+        }
+        let menu = has_menu.then(|| WindowMenu {
+            menu: self.menu.clone(),
+            items: Box::new(move |cx| panel.read(cx).features[index].screen.menu(cx)),
+        });
+        let bar = chrome::title_bar(title, icon, menu, close, window, cx);
         chrome::window_frame(window, cx)
             .child(bar)
             .child(self.walk.clone())
             .child(gpui::div().flex_1().min_h_0().child(self.view.clone()))
             .children(chrome::resize_handles(window))
+            .child(self.menu.clone())
     }
 }

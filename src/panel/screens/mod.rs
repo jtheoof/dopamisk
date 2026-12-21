@@ -31,6 +31,7 @@ use super::eve_notifications::EveNotifications;
 use super::happened::Happened;
 use super::history::{Arrival, Place};
 use super::intel::Intel;
+use super::kit::Groups;
 use super::logins::Logins;
 use super::mining::Mining;
 use super::pilots::Known;
@@ -119,6 +120,13 @@ pub trait Screen: Sized + 'static {
     /// draws it again when `shared.happened` changes.
     fn news(&self, _cx: &App) -> News {
         News::default()
+    }
+
+    /// What's in the menu behind its window's `⋮`, for a feature: how the
+    /// window looks first (docs/design.md, Window menu). There's no `⋮`
+    /// without anything. The window looks again when the screen notifies.
+    fn menu(&self, _cx: &App) -> Groups {
+        Groups::new()
     }
 
     /// Where one is in it, to go back to, if it has more than one place. A
@@ -232,6 +240,7 @@ pub trait AnyScreen {
     fn request(&self, request: &UiRequest, cx: &mut App);
     fn opens_for(&self, request: &UiRequest) -> bool;
     fn busy(&self, cx: &App) -> Option<&'static str>;
+    fn menu(&self, cx: &App) -> Groups;
     fn place(&self, cx: &App) -> Place;
     fn go(&self, to: &Place, cx: &mut App) -> Arrival;
     fn left(&self, last: &Place, cx: &App) -> Place;
@@ -284,6 +293,10 @@ impl<S: Screen> AnyScreen for Entity<S> {
 
     fn busy(&self, cx: &App) -> Option<&'static str> {
         self.read(cx).busy()
+    }
+
+    fn menu(&self, cx: &App) -> Groups {
+        self.read(cx).menu(cx)
     }
 
     fn place(&self, cx: &App) -> Place {
