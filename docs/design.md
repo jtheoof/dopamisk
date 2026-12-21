@@ -586,7 +586,7 @@ taken:
 | Save, Cancel | keep or drop the changes of a form | under the form, Save last and primary |
 | Undo | takes back the last thing done | after the line that says it was done |
 | Reload | reads or asks again for what's shown, with the turning arrow | next to what it reloads |
-| Close … ("Close Details") | puts away a window, a tab or a panel | its cross, at its top right |
+| Close … ("Close Details") | puts away a window, a tab or a panel; one a Show … button opened is put away by Hide … ("Hide Feed") | its cross, at its top right (on a tab, at its right end); a box opened by a button: where that button was ("Close the Box") |
 | Dismiss | puts away a message once read | its cross, or after the message |
 
 **Key binding.** A button showing the bound key ("F1", "Tab"), or
@@ -719,7 +719,7 @@ dismisses it: `selected` under the pointer, for the card has `hover`
 already. It stays while the pointer is on it. A click shows its
 details in place: all that was said, then a line each for the rest, the
 label in `text-secondary`, and buttons for what can be done. It then
-stays until it's closed, while the other cards are cut down to a title
+stays until it's dismissed, while the other cards are cut down to a title
 and a line. The intel report it's about has the same bar.
 
 About intel or a kill, it's drawn as the map's popup (see Map), with the
