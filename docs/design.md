@@ -1036,6 +1036,16 @@ them, the last reported on top, and the names of regions move off them if
 there's room near. In the legend and the details intel is such a ring, and
 what systems are coloured by a disc.
 
+**What something on the map is about is marked by corners**, as the
+client marks what's selected: those of a square around the system, off
+its rings and its ships, and a line from there to the popup, 14 px long.
+The side it leaves from is drawn whole, or it would look like a gate. So
+nobody has to guess which of the systems with intel it is. The system
+picked has them 2 px wide in `text-strong`, one with a popup 1 px in
+`text`, fading along with it. Each has an edge of the background, to be
+told from gates. Rings stay what they are: intel, my characters, and the
+thin one of a system pointed at that has no popup.
+
 **Focus Current Location** and **Fit to Window** are at the bottom right,
 as in the client: bare icons, 20 px in `text-secondary`, with `hover`
 behind them and `text-strong` when pointed at. They're ours: a dot in a
@@ -1064,9 +1074,10 @@ The popup over a system with intel, ours as well:
   place before they come, with an icon until then, and the rows stay put
   while the pointer is on them.
 - **It hides nothing that matters.** Never its own system, nor another
-  popup; one that opens by itself also keeps off my characters and other
-  new intel and the legend, and stays a label when there's no room. It's
-  narrower when no pilot is named.
+  popup; one that opens by itself also keeps off my characters, other
+  new intel, the corners around another's system and the legend, and
+  stays a label when there's no room. It's narrower when no pilot is
+  named.
 - **It goes by itself and can be sent away.** One that opened by itself
   fades over its last ten seconds, a step each second, with no countdown:
   pointing at it keeps it. The × at its top right is as big as a row,
