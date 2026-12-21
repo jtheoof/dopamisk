@@ -238,9 +238,10 @@ impl HelpIcon {
 impl RenderOnce for HelpIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(window, cx);
-        let focus = window
+        let (focus, at) = window
             .use_keyed_state(self.id.clone(), cx, |_, cx| {
-                cx.focus_handle().tab_stop(true)
+                let at: DrawnAt = Rc::default();
+                (cx.focus_handle().tab_stop(true), at)
             })
             .read(cx)
             .clone();
@@ -259,21 +260,17 @@ impl RenderOnce for HelpIcon {
             }))
             .hover(|s| s.text_color(color(t.text_strong)))
             .child(Icon::new(self.icon.unwrap_or(super::icons::HELP)).size(size::ICON))
+            .child(where_drawn(at.clone()))
             .when(ring, |d| {
                 // Focused from the keyboard: the ring, and the
-                // explanation without waiting for a hover.
+                // explanation without waiting for a hover, where the
+                // hover's would be (and instead of it).
                 d.child(frame::focus_ring(Cut::None, color(t.border_primary)))
-                    .child(
-                        div().absolute().top(relative(1.)).left_0().child(deferred(
-                            anchored().snap_to_window_with_margin(size::S8).child(
-                                div()
-                                    .pt(size::S8)
-                                    .child(tooltip_box(text.clone(), window, cx)),
-                            ),
-                        )),
-                    )
+                    .when_some(at.get(), |d, of| {
+                        d.child(deferred(tip_by(of, text.clone(), window, cx)))
+                    })
             })
-            .tip(text)
+            .when(!ring, |d| d.tip(text))
     }
 }
 
@@ -349,41 +346,35 @@ impl RenderOnce for Truncated {
 }
 
 /// `.tip(text)` on any element with an id: the panel's tooltip, shown
-/// at once. Use it rather than gpui's `.tooltip()`, which waits 500 ms.
-pub trait Tip: StatefulInteractiveElement {
+/// at once. Use it rather than gpui's `.tooltip()`, which waits 500 ms
+/// and puts it at the pointer, where it may cover what it's about.
+pub trait Tip: StatefulInteractiveElement + ParentElement {
     fn tip(self, text: impl Into<SharedString>) -> Self {
-        self.tooltip(tooltip(text.into(), None))
+        let of = Rc::new(Cell::new(None));
+        self.child(where_drawn(of.clone()))
+            .tooltip(tooltip(text.into(), of))
             .tooltip_show_delay(Duration::ZERO)
     }
 }
 
-impl<E: StatefulInteractiveElement> Tip for E {}
+impl<E: StatefulInteractiveElement + ParentElement> Tip for E {}
 
-/// `.tip_above(text)`: the tooltip above the element, centred on it
-/// (below it when there's no room above), never over it nor where the
-/// pointer happens to be.
-pub trait TipAbove: StatefulInteractiveElement + ParentElement {
-    fn tip_above(self, text: impl Into<SharedString>) -> Self {
-        let of = Rc::new(Cell::new(None));
-        let at = of.clone();
-        // Where the element is drawn, for its tooltip to be put next to it.
-        self.child(
-            canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {})
-                .absolute()
-                .inset_0(),
-        )
-        .tooltip(tooltip(text.into(), Some(of)))
-        .tooltip_show_delay(Duration::ZERO)
-    }
+/// Where an element was drawn last, for its tooltip to go by it.
+type DrawnAt = Rc<Cell<Option<Bounds<Pixels>>>>;
+
+/// A child of the element that keeps where it's drawn in `at`: the
+/// part in sight, if it's scrolled half out.
+fn where_drawn(at: DrawnAt) -> impl IntoElement {
+    canvas(
+        move |bounds, window, _| at.set(Some(bounds.intersect(&window.content_mask().bounds))),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
 }
 
-impl<E: StatefulInteractiveElement + ParentElement> TipAbove for E {}
-
 /// A tooltip: `surface-tooltip`, the text in `text`, no border.
-fn tooltip(
-    text: SharedString,
-    of: Option<Rc<Cell<Option<Bounds<Pixels>>>>>,
-) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+fn tooltip(text: SharedString, of: DrawnAt) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |_, cx| {
         let (text, of) = (text.clone(), of.clone());
         cx.new(|_| Tooltip { text, of }).into()
@@ -392,29 +383,54 @@ fn tooltip(
 
 struct Tooltip {
     text: SharedString,
-    /// Where its element was drawn, when it goes next to it.
-    of: Option<Rc<Cell<Option<Bounds<Pixels>>>>>,
+    of: DrawnAt,
 }
 
 impl Render for Tooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tip = tooltip_box(self.text.clone(), window, cx);
-        match self.of.as_ref().and_then(|of| of.get()) {
-            Some(of) => tip_by(of, tip).into_any_element(),
-            None => tip.into_any_element(),
+        match self.of.get() {
+            Some(of) => tip_by(of, self.text.clone(), window, cx).into_any_element(),
+            // Not drawn yet: where gpui puts it.
+            None => tooltip_box(self.text.clone(), window, cx).into_any_element(),
         }
     }
 }
 
-/// Puts `tip` above `of`, centred on it, or below it when there's no
-/// room above: never over it.
-fn tip_by(of: Bounds<Pixels>, tip: Div) -> Anchored {
+/// A tooltip by the element drawn at `of`, never over it: 8 px above
+/// it, or below it when there's no room above. Centred on it, or where
+/// it starts when it's wider than the tooltip (a line of text, a cell).
+fn tip_by(of: Bounds<Pixels>, text: SharedString, window: &Window, cx: &App) -> Anchored {
+    let (on, by) = match of.size.width > tip_width(&text, window, cx) {
+        true => (Anchor::TopLeft, Anchor::BottomLeft),
+        false => (Anchor::TopCenter, Anchor::BottomCenter),
+    };
     anchored()
-        .attach(of, Anchor::TopCenter)
-        .anchor(Anchor::BottomCenter)
+        .attach(of, on)
+        .anchor(by)
         .offset(point(Pixels::ZERO, -size::S8))
         .snap_to_window_with_margin(size::S8)
-        .child(tip)
+        .child(tooltip_box(text, window, cx))
+}
+
+/// How wide `tooltip_box` draws `text`.
+fn tip_width(text: &str, window: &Window, cx: &App) -> Pixels {
+    let mut style = window.text_style();
+    style.font_family = crate::panel::theme::font(cx);
+    style.font_size = text::BODY.into();
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    let widest = text
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let run = style.to_run(line.len());
+            let line = SharedString::from(line.to_string());
+            window
+                .text_system()
+                .shape_line(line, font_size, &[run], None)
+                .width
+        })
+        .fold(Pixels::ZERO, Pixels::max);
+    (widest + size::S12 * 2.).min(size::TOOLTIP_MAX)
 }
 
 /// What a tooltip is drawn as, for one that isn't `.tip`'s.
