@@ -181,7 +181,9 @@ pub mod size {
     /// system picked.
     pub const MAP_SEARCH: Pixels = px(180.);
     pub const MAP_RESULTS: Pixels = px(260.);
-    pub const MAP_CARD: Pixels = px(380.);
+    /// As wide as a popup; a line of what's known of its system.
+    pub const MAP_CARD: Pixels = MAP_POPUP;
+    pub const MAP_FACT: Pixels = px(20.);
     /// The two buttons over it.
     pub const MAP_BUTTONS: Pixels = px(72.);
     /// Beside the dock, the list of what happened lately. It keeps its

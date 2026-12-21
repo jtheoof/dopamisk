@@ -1,6 +1,7 @@
-//! Where the popup by a system with intel goes, what links it to that, and
-//! when it fades. What it says is in `crate::intel::popup`, how it's drawn
-//! in `panel::screens::map::popup`.
+//! Where the popup by a system with intel goes, and the card of the one
+//! picked, what links them to their system, and when a popup fades. What
+//! they say is in `crate::intel::popup`, how they're drawn in
+//! `panel::screens::map`.
 
 use crate::map::intel::NEW;
 
@@ -127,8 +128,63 @@ pub fn place(
     .min_by_key(covered)
 }
 
+/// Where the system at `at` has to go for a card of `size` to have room by
+/// it, and where the card is then: the nearest there is, or the nearest
+/// where it covers no system that matters, as those go along. It's `reach`
+/// from the edges and from what's taken. None if there's no room wherever
+/// it goes.
+pub fn make_room(
+    at: XY,
+    aside: f32,
+    size: XY,
+    reach: f32,
+    room: &Room,
+) -> Option<(XY, (Spot, Area))> {
+    // By each edge, of the window and of what's taken: the system, or the
+    // card and then the system. A pixel more, for what rounding takes.
+    let along = |at: f32, size: f32, end: f32, edges: &dyn Fn(&Area) -> (f32, f32)| {
+        let (mut before, mut after) = (vec![end], vec![0.0]);
+        for area in room.taken {
+            let (from, to) = edges(area);
+            before.push(from);
+            after.push(to);
+        }
+        let mut places = vec![at];
+        for past in [reach, aside + size] {
+            places.extend(before.iter().map(|edge| edge - past - 1.0));
+            places.extend(after.iter().map(|edge| edge + past + 1.0));
+        }
+        places
+    };
+    let xs = along(at.0, size.0, room.size.0, &|(a, b)| (a.0, b.0));
+    let ys = along(at.1, size.1, room.size.1, &|(a, b)| (a.1, b.1));
+    let fits = |(x, y): XY| {
+        let itself = ((x - reach, y - reach), (x + reach, y + reach));
+        let inside = x >= reach && y >= reach;
+        let inside = inside && x + reach <= room.size.0 && y + reach <= room.size.1;
+        if !inside || room.taken.iter().any(|&t| overlaps(itself, t)) {
+            return None;
+        }
+        let (dx, dy) = (x - at.0, y - at.1);
+        let systems = room.systems.iter().map(|s| (s.0 + dx, s.1 + dy));
+        let systems: Vec<XY> = systems.collect();
+        let there = Room {
+            systems: &systems,
+            ..*room
+        };
+        let found = place((x, y), aside, size, None, &there)?;
+        let covers = systems.iter().any(|&s| contains(found.1, s));
+        Some((covers, dx.hypot(dy), (x, y), found))
+    };
+    let places = xs.iter().flat_map(|&x| ys.iter().map(move |&y| (x, y)));
+    places
+        .filter_map(fits)
+        .min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)))
+        .map(|(_, _, at, found)| (at, found))
+}
+
 /// The line that links the system at `at`, from `half` off its middle, to
-/// its popup: none if they touch.
+/// its popup or card: none if they touch.
 pub fn leader(at: XY, half: f32, (a, b): Area) -> Option<(XY, XY)> {
     let to = (at.0.clamp(a.0, b.0), at.1.clamp(a.1, b.1));
     let (dx, dy) = (to.0 - at.0, to.1 - at.1);
@@ -224,6 +280,53 @@ mod tests {
         // Out of sight, or in too small a window.
         assert_eq!(put((-5.0, 400.0), None, &free), None);
         assert_eq!(place((5.0, 5.0), 20.0, (1001.0, 10.0), None, &free), None);
+    }
+
+    #[test]
+    fn the_map_moves_no_further_than_it_takes() {
+        let (size, aside, reach) = ((300.0, 200.0), 20.0, 12.0);
+        // A list at the right.
+        let taken = [((700.0, 0.0), (1000.0, 800.0))];
+        let room = Room {
+            size: (1000.0, 800.0),
+            taken: &taken,
+            systems: &[],
+        };
+        let go = |at| make_room(at, aside, size, reach, &room).map(|(at, _)| at);
+        // There's room already.
+        assert_eq!(go((350.0, 400.0)), Some((350.0, 400.0)));
+        // Under the list, and out of sight: only as far as past the edge.
+        assert_eq!(go((800.0, 400.0)), Some((687.0, 400.0)));
+        assert_eq!(go((-50.0, 900.0)), Some((13.0, 787.0)));
+        for x in [-300.0, 5.0, 340.0, 699.0, 1300.0] {
+            for y in [-300.0, 5.0, 400.0, 795.0, 1300.0] {
+                let there = make_room((x, y), aside, size, reach, &room);
+                let (at, (_, area)) = there.unwrap();
+                assert!(!overlaps(area, taken[0]) && !contains(area, at));
+                assert!(!contains(taken[0], at));
+            }
+        }
+        // As wide as what's left: above or below its system.
+        let wide = (690.0, 200.0);
+        let (at, _) = make_room((350.0, 400.0), aside, wide, reach, &room).unwrap();
+        assert_eq!(at, (350.0, 400.0));
+        // Off the systems that matter, which go along: here only left of
+        // its own, where there's no room yet.
+        let systems = [
+            (400.0, 300.0),
+            (400.0, 450.0),
+            (310.0, 300.0),
+            (310.0, 500.0),
+        ];
+        let crowded = Room {
+            systems: &systems,
+            ..room
+        };
+        let (at, (spot, _)) = make_room((300.0, 400.0), aside, size, reach, &crowded).unwrap();
+        assert_eq!((at, spot.0), ((321.0, 400.0), Side::Left));
+        // Too big, wherever it goes.
+        let big = (690.0, 790.0);
+        assert_eq!(make_room((350.0, 400.0), aside, big, reach, &room), None);
     }
 
     #[test]
