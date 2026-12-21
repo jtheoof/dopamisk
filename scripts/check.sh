@@ -9,6 +9,11 @@
 #   clippy linux    cargo clippy --all-targets -D warnings
 #   tests           cargo test --locked
 #
+# and one check that CI can't do:
+#
+#   private names   the names in this computer's Dopamisk config, in what
+#                   the commits add, with scripts/private-names.py
+#
 # Usage:
 #   scripts/check.sh            # base is origin/master
 #   scripts/check.sh <base>     # commits are checked from <base>..HEAD
@@ -54,6 +59,22 @@ elif ! git rev-parse --verify --quiet "$base" >/dev/null; then
     skip commits "no such base: $base"
 else
     step commits committed "$base..HEAD"
+fi
+
+# Its first line sums it up, and the others show even when it passes: they
+# may list pictures to look at. Without a Dopamisk config there's nothing
+# to look for, which isn't worth the warning.
+if ! python3 -c 'import tomllib' 2>/dev/null; then
+    printf 'skip  private names: needs Python 3.11 or later\n'
+else
+    python3 scripts/private-names.py "$base" >"$log" 2>&1
+    case $? in
+    0) result=ok ;;
+    3) result=skip ;;
+    *) result=FAIL failed=1 ;;
+    esac
+    printf '%-5s private names: ' "$result"
+    sed '2,$s/^/      /' "$log"
 fi
 
 step fmt cargo fmt --check
