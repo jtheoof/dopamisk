@@ -736,7 +736,14 @@ All Channels"; "1 ship on grid, 49 more off grid".
 
 **Tooltip.** `surface-tooltip`, title in `text`, details in
 `text-secondary`, 8–12 px padding, no border. It shows at once, with
-no delay.
+no delay. It never covers what it's about: it's placed by the element,
+not by the pointer, 8 px above it, and stays put while the pointer
+moves over it (`150325`). It's centred on it, or, on an element wider
+than itself (a line of text, a cell, a field), starts where the element
+does. With no room above, as at the window's top, it's below, as far.
+It keeps 8 px from the window's sides, and goes by the part in sight of
+an element that's scrolled half out. The `?`'s, from the keyboard, is
+placed the same way; the dock's is beside the bar, level with its item.
 
 **List and table.** 22–24 px rows, column headers in `text-secondary`
 with a small sort caret, hover `hover`, selection `selected`. Rows may be

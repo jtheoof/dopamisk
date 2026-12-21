@@ -23,7 +23,7 @@ use gpui_component::select::SelectItem;
 use gpui_component::Icon;
 
 use super::frame::{self, Cut, KeyPress};
-use super::{icons, TipAbove as _};
+use super::{icons, Tip as _};
 use crate::keys::{self, ModifierChoice, MODIFIER_CHOICES};
 use crate::panel::theme::{color, size, text, tokens};
 
@@ -391,7 +391,7 @@ impl RenderOnce for KeyRecorder {
                         // while held down.
                         .hover(|s| s.text_color(color(t.text_strong)))
                         .active(|s| s.text_color(color(t.text)))
-                        .tip_above("Clear")
+                        .tip("Clear")
                         .map(|b| clear_keys.listen(b))
                         .when(clear_keys.down, |b| b.text_color(color(t.text)))
                         .child(Icon::new(icons::REMOVE).size(size::ICON))
