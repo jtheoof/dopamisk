@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, IntoElement, MouseMoveEvent, Render,
+    div, prelude::*, AnyElement, App, Context, Entity, IntoElement, MouseMoveEvent, Pixels, Render,
     SharedString, Subscription, Task, Window,
 };
 
@@ -31,8 +31,10 @@ use crate::panel::kit::{
     flag, Button, Checkbox, Choice, Choices, Dropdown, Groups, InputEvent, InputState, Link,
     MenuItem, TextInput,
 };
+use crate::panel::pilots::{Known as KnownPilots, Viewer};
+use crate::panel::screens::intel_pictures::{self, marked, Pictured, Pictures};
 use crate::panel::screens::intel_rows::{
-    self, alert, known_pilot, part, pilot, ship_name, ships, system, Pointer, Rows,
+    self, alert, known_pilot, part, pilot, ship_name, system, Pointer, Rows,
 };
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, size, text, tokens};
@@ -101,9 +103,19 @@ pub fn menu(shared: &Shared, cx: &App) -> Groups {
         MenuItem::radio("Order", "Newest First", !nearest, order(false)),
         MenuItem::radio("Order", "Nearest First", nearest, order(true)),
     ];
-    let region = switch(|o, on| o.show_region = on);
-    let region = MenuItem::check("Region", options.show_region, region);
-    vec![vec![compact], orders, vec![region]]
+    let parts = vec![
+        MenuItem::check(
+            "Pictures",
+            options.pictures,
+            switch(|o, on| o.pictures = on),
+        ),
+        MenuItem::check(
+            "Region",
+            options.show_region,
+            switch(|o, on| o.show_region = on),
+        ),
+    ];
+    vec![vec![compact], orders, parts]
 }
 
 /// The choices of jumps, the farthest first.
@@ -156,6 +168,10 @@ pub struct NowView {
     /// The ages in sight, as drawn last.
     ages: Vec<String>,
     pointer: Pointer,
+    /// While it looks which rows are in sight, for their pictures.
+    looking: Option<Task<()>>,
+    /// Pixels to a logical one, when last drawn.
+    scale: f32,
     _tick: Task<()>,
     _subs: Vec<Subscription>,
 }
@@ -181,6 +197,15 @@ impl NowView {
             cx.observe(&shared.intel, |this, _, cx| this.heard(cx)),
             // Who turned out to be a friend goes last.
             cx.observe(&shared.standings, |this, _, cx| this.sorted(cx)),
+            // More about the pilots shown.
+            cx.observe(&shared.pilots, |this, _, cx| {
+                if this.options.pictures {
+                    cx.notify();
+                }
+            }),
+            cx.on_release(|this, cx| {
+                (this.shared.pilots).update(cx, |known, _| known.close(Viewer::Now));
+            }),
             cx.observe_in(&shared.store, window, |this, _, window, cx| {
                 this.configured(window, cx)
             }),
@@ -209,6 +234,8 @@ impl NowView {
             farther: 0,
             ages: Vec::new(),
             pointer: Pointer::default(),
+            looking: None,
+            scale: window.scale_factor(),
             _tick: tick,
             _subs: subs,
         };
@@ -305,7 +332,8 @@ impl NowView {
             self.farther = model::rows(&self.known, &Asked { range, ..asked }).len();
         }
         self.by_system = rows.iter().map(|r| (r.system, r.clone())).collect();
-        let height = intel_rows::row_height(self.options.compact, size::MESSAGE_LINE);
+        let line = intel_pictures::line(side(&self.options));
+        let height = intel_rows::row_height(self.options.compact, line);
         if self.rows.set(rows, height, self.pointer.at) || self.rows.is_empty() {
             cx.notify();
         }
@@ -325,6 +353,33 @@ impl NowView {
     }
 }
 
+impl Pictured for NowView {
+    fn looking(&mut self) -> &mut Option<Task<()>> {
+        &mut self.looking
+    }
+
+    fn drawn(&self) -> Vec<usize> {
+        self.rows.drawn()
+    }
+
+    fn want_pictures(&self, cx: &mut Context<Self>) {
+        let (rows, side) = (&self.rows, side(&self.options));
+        intel_pictures::want(
+            Viewer::Now,
+            rows,
+            Row::named,
+            side,
+            self.scale,
+            &self.shared,
+            cx,
+        );
+    }
+}
+
+fn side(options: &IntelFeed) -> Option<Pixels> {
+    intel_pictures::side(options.pictures, options.compact)
+}
+
 impl intel_rows::Row for Row {
     fn key(row: &Rc<Self>) -> usize {
         row.system
@@ -333,6 +388,8 @@ impl intel_rows::Row for Row {
 
 impl Render for NowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.scale = window.scale_factor();
+        intel_pictures::look(self, cx);
         let t = tokens(window, cx);
         let view = cx.entity();
         let search = TextInput::new(&self.search).placeholder("Search").search();
@@ -399,8 +456,11 @@ impl NowView {
         }
         let options = self.options.clone();
         let who = self.shared.standings.read(cx).known();
+        let known = self.shared.pilots.clone();
         let draw = move |row: &Rc<Row>, window: &mut Window, cx: &mut App| {
-            line(row, &options, now(), &who, &tokens(window, cx))
+            let t = &tokens(window, cx);
+            let look = Look::new(&options, known.read(cx), &who, t);
+            line(row, &options, now(), &look)
         };
         self.rows
             .element("systems", draw, window, cx)
@@ -449,8 +509,29 @@ fn in_words(secs: i64) -> String {
     format!("{n} {unit}{s}")
 }
 
+/// What the rows' pilots and ships are drawn from.
+struct Look<'a> {
+    who: &'a Standings,
+    pictures: Option<Pictures<'a>>,
+    t: &'a Tokens,
+}
+
+impl<'a> Look<'a> {
+    fn new(options: &IntelFeed, known: &'a KnownPilots, who: &'a Standings, t: &'a Tokens) -> Self {
+        let pictures = side(options).map(|side| Pictures {
+            known,
+            who,
+            viewer: Viewer::Now,
+            side,
+            t,
+        });
+        Look { who, pictures, t }
+    }
+}
+
 /// A system: how long ago, where, and what's there.
-fn line(row: &Rc<Row>, options: &IntelFeed, now: i64, who: &Standings, t: &Tokens) -> AnyElement {
+fn line(row: &Rc<Row>, options: &IntelFeed, now: i64, look: &Look) -> AnyElement {
+    let t = look.t;
     let aside = color(t.text_secondary);
     let age = now - row.time();
     let ink = if age < FRESH {
@@ -474,12 +555,12 @@ fn line(row: &Rc<Row>, options: &IntelFeed, now: i64, who: &Standings, t: &Token
     for group in &row.groups {
         let begins = words.len();
         match &group.what {
-            What::There(there) => crowd(there, true, who, t, &mut words),
+            What::There(there) => crowd(there, true, look, &mut words),
             What::Clear(gone) => {
                 words.push(part(color(t.positive), "Clear of").into_any_element());
-                crowd(gone, false, who, t, &mut words);
+                crowd(gone, false, look, &mut words);
             }
-            What::Kills(lost) => kills(lost, row.system, who, t, &mut words),
+            What::Kills(lost) => kills(lost, row.system, look, &mut words),
         }
         if row.is_older(group) && begins < words.len() {
             // How old it is, in one piece with the first of it, and
@@ -493,19 +574,24 @@ fn line(row: &Rc<Row>, options: &IntelFeed, now: i64, who: &Standings, t: &Token
             words.insert(begins - 1, before.into_any_element());
         }
     }
-    let line = size::MESSAGE_LINE;
+    // Without any picture its lines are those of a text.
+    let side = side(options).filter(|_| !row.named().is_empty());
+    let line = intel_pictures::line(side);
     intel_rows::row(row.system, options.compact, line, when, words, t)
 }
 
 /// Add who and what is there, or was, to a row's words.
-fn crowd(crowd: &Crowd, there: bool, who: &Standings, t: &Tokens, words: &mut Vec<AnyElement>) {
+fn crowd(crowd: &Crowd, there: bool, look: &Look, words: &mut Vec<AnyElement>) {
+    let (t, pictures) = (look.t, look.pictures.as_ref());
     let ink = color(if there {
         t.text_strong
     } else {
         t.text_secondary
     });
-    let names = crowd.pilots.iter().cloned();
-    words.extend(names.map(|(id, name)| known_pilot(id, name, there, who, t)));
+    words.extend(crowd.pilots.iter().map(|(id, name)| match pictures {
+        Some(pictures) => pictures.pilot(*id, name, there),
+        None => known_pilot(*id, name.clone(), there, look.who, t),
+    }));
     match (crowd.more_pilots, crowd.pilots.is_empty()) {
         (0, _) => {}
         (n, false) => words.push(part(ink, format!("+{n}")).into_any_element()),
@@ -518,7 +604,8 @@ fn crowd(crowd: &Crowd, there: bool, who: &Standings, t: &Tokens, words: &mut Ve
             true => color(t.friend),
             false => ink,
         };
-        words.push(ships(&name, count, ink, t));
+        let id = ("ship", words.len());
+        words.push(intel_pictures::ship(id, ship, &name, count, ink, pictures).into_any_element());
     }
     match crowd.more_ships {
         0 => {}
@@ -545,7 +632,8 @@ fn crowd(crowd: &Crowd, there: bool, who: &Standings, t: &Tokens, words: &mut Ve
 }
 
 /// Add the kills, each leading to its page, to a row's words.
-fn kills(kills: &Kills, at: usize, who: &Standings, t: &Tokens, words: &mut Vec<AnyElement>) {
+fn kills(kills: &Kills, at: usize, look: &Look, words: &mut Vec<AnyElement>) {
+    let (who, t) = (look.who, look.t);
     let one = kills.last.len() + kills.more == 1;
     let flag_of = |kill: &model::Lost| who.of(kill.victim.as_ref()?.0).map(|s| s.flag);
     let ours = |kill: &model::Lost| flag_of(kill).is_some_and(|f| f.is_friend());
@@ -570,10 +658,16 @@ fn kills(kills: &Kills, at: usize, who: &Standings, t: &Tokens, words: &mut Vec<
         let url = format!("https://zkillboard.com/kill/{}/", kill.id);
         let link = Link::new(("kill", kill.id), url).label(lost).tip(tip);
         let comma = (i < last).then_some(",");
+        // What has no name of its own is any of its kind.
+        let mark = ship_name(kill.lost).map(|_| {
+            let (id, ink) = (("lost", kill.id), color(t.text_strong));
+            marked(id, kill.lost, ink, look.pictures.as_ref())
+        });
         // Among others, whose it was.
         let whose = flag_of(kill).filter(|f| f.is_friend());
         let link = (div().flex().items_center())
             .children(whose.map(|f| flag(Some(f)).mr(size::S4)))
+            .children(mark.map(|mark| mark.mr(size::S4)))
             .child(link)
             .children(comma);
         // In one piece with the title, or that may end a line alone.
