@@ -36,6 +36,7 @@ use crate::panel::screens::intel_pictures::{self, marked, Pictured, Pictures};
 use crate::panel::screens::intel_rows::{
     self, alert, known_pilot, part, pilot, ship_name, system, Pointer, Rows,
 };
+use crate::panel::screens::intel_search::{Flying, STILL_ASKING};
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::Tokens;
@@ -163,6 +164,10 @@ pub struct NowView {
     rows: Rows<Row>,
     /// Those in the list, by system.
     by_system: HashMap<usize, Rc<Row>>,
+    /// Who flies for what's searched for, and how many corporations and
+    /// alliances were known then.
+    flying: Flying,
+    answered: usize,
     /// With no rows, how many there are farther away.
     farther: usize,
     /// The ages in sight, as drawn last.
@@ -197,14 +202,20 @@ impl NowView {
             cx.observe(&shared.intel, |this, _, cx| this.heard(cx)),
             // Who turned out to be a friend goes last.
             cx.observe(&shared.standings, |this, _, cx| this.sorted(cx)),
-            // More about the pilots shown.
-            cx.observe(&shared.pilots, |this, _, cx| {
-                if this.options.pictures {
+            // More about the pilots shown, or searched for.
+            cx.observe(&shared.pilots, |this, known, cx| {
+                let more = known.read(cx).answered() != this.answered;
+                if more && !this.term(cx).is_empty() {
+                    this.sorted(cx);
+                } else if this.options.pictures {
                     cx.notify();
                 }
             }),
             cx.on_release(|this, cx| {
-                (this.shared.pilots).update(cx, |known, _| known.close(Viewer::Now));
+                this.shared.pilots.update(cx, |known, _| {
+                    known.close(Viewer::Now);
+                    known.close(Viewer::NowSearch);
+                });
             }),
             cx.observe_in(&shared.store, window, |this, _, window, cx| {
                 this.configured(window, cx)
@@ -231,6 +242,8 @@ impl NowView {
             range: Range::default(),
             rows: Rows::new(false, cx),
             by_system: HashMap::new(),
+            flying: Flying::default(),
+            answered: 0,
             farther: 0,
             ages: Vec::new(),
             pointer: Pointer::default(),
@@ -305,21 +318,32 @@ impl NowView {
         )
     }
 
+    /// What's searched for.
+    fn term(&self, cx: &App) -> String {
+        self.search.read(cx).value().trim().to_lowercase()
+    }
+
     /// Show what's known now.
     fn update(&mut self, cx: &mut Context<Self>) {
         self.pointer.waiting = None;
         self.range = self.range(cx);
         let intel = self.shared.intel.read(cx);
         (self.known, self.jumps) = (intel.known.clone(), intel.jumps.clone());
-        let term = self.search.read(cx).value().trim().to_lowercase();
+        let term = self.term(cx);
         let who = self.shared.standings.read(cx).known();
-        let asked = Asked {
+        let everywhere = Range::everywhere();
+        let mut asked = Asked {
             who: &who,
             options: &self.options,
             term: &term,
+            flying: &Flying::default(),
             jumps: &self.jumps,
             range: &self.range,
         };
+        let pilots = model::pilots(&self.known, &asked);
+        self.flying = Flying::find(Viewer::NowSearch, &term, pilots, &self.shared, cx);
+        self.answered = self.shared.pilots.read(cx).answered();
+        asked.flying = &self.flying;
         let rows: Vec<Rc<Row>> = (model::rows(&self.known, &asked).into_iter())
             .map(|row| match self.by_system.get(&row.system) {
                 Some(old) if **old == row => old.clone(),
@@ -328,8 +352,15 @@ impl NowView {
             .collect();
         self.farther = 0;
         if rows.is_empty() && self.options.near != Near::Everywhere {
-            let range = &Range::everywhere();
-            self.farther = model::rows(&self.known, &Asked { range, ..asked }).len();
+            asked.range = &everywhere;
+            // Names out there aren't asked for: there may be a thousand.
+            let pilots = match term.is_empty() {
+                true => Vec::new(),
+                false => model::pilots(&self.known, &asked).into_iter().collect(),
+            };
+            let flying = Flying::known(&term, pilots, &self.shared, cx);
+            asked.flying = &flying;
+            self.farther = model::rows(&self.known, &asked).len();
         }
         self.by_system = rows.iter().map(|r| (r.system, r.clone())).collect();
         let line = intel_pictures::line(side(&self.options));
@@ -487,14 +518,22 @@ impl NowView {
             let note = format!("No intel in the last {}.", in_words(secs));
             return intel_rows::instead(note, None);
         }
-        if self.farther == 0 {
+        let searched = !self.term(cx).is_empty();
+        if self.farther == 0 && self.flying.waits {
+            return intel_rows::instead(STILL_ASKING, None);
+        }
+        if self.farther == 0 && (!searched || self.options.near == Near::Everywhere) {
             return intel_rows::instead("No system matches.", None);
         }
-        let why = intel_rows::nothing_near(self.options.near, &self.shared, cx);
-        let more = intel_rows::elsewhere(self.farther);
         let shared = self.shared.clone();
         let all = Button::new("everywhere", "Show All of New Eden")
             .on_click(move |_, _, cx| set_near(&shared, (Near::Everywhere, 0), cx));
+        if self.farther == 0 {
+            // Not everyone's corporation is known out there.
+            return intel_rows::instead("No system in this range matches.", Some(all));
+        }
+        let why = intel_rows::nothing_near(self.options.near, &self.shared, cx);
+        let more = intel_rows::elsewhere(self.farther);
         intel_rows::instead(format!("{why} {more}"), Some(all))
     }
 }

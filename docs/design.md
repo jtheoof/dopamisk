@@ -816,6 +816,10 @@ the rest of its row says so before it ("3m ago:"), and what's gone is in
 Kills are links after "Kill:", or a `negative` "Loss:" if it was a
 friend's. A long list names a few and
 counts the rest ("+5 ships").
+Search finds what was meant too: a ship by its name in another language, and
+pilots by who they fly for, from the start of a word of the corporation's or
+the alliance's name, or its ticker. While names are asked for, an empty list
+says so instead of "No message matches."
 
 **Link.** In `primary`, underlined under the pointer. A tab stop, the
 focus ring along its edge. It leads to a web page or to something in

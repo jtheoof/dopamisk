@@ -10,6 +10,7 @@ use crate::eve_data::{self, universe::Space};
 use crate::intel::range::Range;
 use crate::intel::state::{Dated, Found, Known};
 use crate::panel::screens::intel_rows::ship_name;
+use crate::panel::screens::intel_search::Flying;
 use crate::pilots::pictures::Picture;
 use crate::standings::Standings;
 
@@ -87,6 +88,8 @@ pub struct Asked<'a> {
     pub options: &'a IntelFeed,
     /// Lowercase.
     pub term: &'a str,
+    /// Who flies for it.
+    pub flying: &'a Flying,
     pub jumps: &'a HashMap<usize, u32>,
     pub range: &'a Range,
     pub who: &'a Standings,
@@ -94,15 +97,9 @@ pub struct Asked<'a> {
 
 /// The rows to show, in order.
 pub fn rows(known: &Known, asked: &Asked) -> Vec<Row> {
-    let mut rows: Vec<Row> = (known.iter())
-        .filter(|(&system, _)| {
-            asked.range.has(system, asked.jumps) && in_space(system, asked.options)
-        })
-        .filter_map(|(&system, known)| {
-            let shown: Vec<&Dated> = (known.iter())
-                .filter(|d| is_shown(&d.found, asked.options))
-                .collect();
-            if !matches(system, &shown, asked.term) {
+    let mut rows: Vec<Row> = searched(known, asked)
+        .filter_map(|(system, shown)| {
+            if !matches(system, &shown, asked) {
                 return None;
             }
             let groups = groups(&shown, asked.who);
@@ -121,6 +118,34 @@ pub fn rows(known: &Known, asked: &Asked) -> Vec<Row> {
         rows.sort_by_key(|row| (Reverse(row.time()), far(row)));
     }
     rows
+}
+
+/// What's known of each system that's asked for, whatever is searched for.
+fn searched<'a>(
+    known: &'a Known,
+    asked: &'a Asked,
+) -> impl Iterator<Item = (usize, Vec<&'a Dated>)> {
+    let there = known.iter().filter(|(&system, _)| {
+        asked.range.has(system, asked.jumps) && in_space(system, asked.options)
+    });
+    there.map(|(&system, known)| {
+        let shown = known.iter().filter(|d| is_shown(&d.found, asked.options));
+        (system, shown.collect())
+    })
+}
+
+/// The pilots among it, the last seen first.
+pub fn pilots(known: &Known, asked: &Asked) -> Vec<u64> {
+    let all = searched(known, asked).flat_map(|(_, shown)| shown);
+    let mut pilots: Vec<(i64, u64)> = all
+        .filter_map(|d| match &d.found {
+            Found::Pilot { id, .. } => Some((d.time, *id)),
+            Found::Kill { victim, .. } => Some((d.time, victim.as_ref()?.0)),
+            _ => None,
+        })
+        .collect();
+    pilots.sort_unstable_by_key(|(time, _)| Reverse(*time));
+    pilots.into_iter().map(|(_, id)| id).collect()
 }
 
 fn in_space(system: usize, options: &IntelFeed) -> bool {
@@ -164,7 +189,8 @@ pub fn lost_name(lost: u32) -> &'static str {
     ship_name(lost).or_else(group).unwrap_or("Unknown")
 }
 
-fn matches(system: usize, known: &[&Dated], term: &str) -> bool {
+fn matches(system: usize, known: &[&Dated], asked: &Asked) -> bool {
+    let (term, flying) = (asked.term, asked.flying);
     if term.is_empty() {
         return true;
     }
@@ -177,13 +203,15 @@ fn matches(system: usize, known: &[&Dated], term: &str) -> bool {
             (d.cleared.is_some() && has("clear"))
                 || word(&d.found).is_some_and(has)
                 || match &d.found {
-                    Found::Pilot { name, .. } => has(name),
+                    Found::Pilot { id, name, .. } => has(name) || flying.has(*id),
                     Found::Ship { ship, .. } => ship_name(*ship).is_some_and(has),
                     Found::Gate { to, .. } => has(&universe.systems[*to].name),
                     Found::Kill { lost, victim, .. } => {
                         has("kill")
                             || has(lost_name(*lost))
-                            || victim.as_ref().is_some_and(|v| has(&v.1))
+                            || victim
+                                .as_ref()
+                                .is_some_and(|v| has(&v.1) || flying.has(v.0))
                     }
                     _ => false,
                 }
@@ -371,6 +399,7 @@ mod tests {
             who: &Standings::default(),
             options,
             term,
+            flying: &Flying::of([1, 9].into_iter().filter(|_| term == "federation")),
             jumps: &universe.jumps([system("Jita")], u32::MAX),
             range: &range,
         };
@@ -417,6 +446,8 @@ mod tests {
         ] {
             assert_eq!(names(&known, &all, term), [found], "{term}");
         }
+        // A pilot who flies for it, and one who did when they died.
+        assert_eq!(names(&known, &all, "federation"), ["Perimeter", "J105443"]);
         let only = |set: fn(&mut IntelFeed)| {
             let mut options = all.clone();
             (options.show_pilots, options.show_kills, options.show_other) = (false, false, false);
