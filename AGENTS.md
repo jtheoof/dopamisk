@@ -100,6 +100,12 @@ A check whose tool isn't installed is skipped, with a hint on how to get
 it and a warning at the end: install it and run the script again before
 pushing.
 
+The repository is public: make up every player, corporation, alliance and
+channel, and look at your pictures. The script also looks for the names
+in your own Dopamisk config, if you have one (characters, accounts,
+channels, alert pilots, mining sources), but not for places: see
+`scripts/private-names.py`.
+
 `./run-tests.sh` also runs the integration tests, which need a display
 (see the comment at the top of that script). They open real windows and
 send keyboard and mouse input through uinput, so on your own desktop
