@@ -1,7 +1,7 @@
 //! Pilots and ships with their pictures in Intel Reports' messages: a ship
 //! as EVE draws it after its class's symbol, a pilot's portrait, who they
-//! fly for, and which of it to look up. Without any of it they're as in the
-//! Feed (`intel_rows`).
+//! fly for, and which of it to look up. Without pictures a ship still has
+//! the symbol, and a pilot is as in the Feed (`intel_rows`).
 
 use gpui::{div, prelude::*, AnyElement, Div, Pixels, Svg};
 use gpui_kit_assets::IconName;
@@ -50,14 +50,14 @@ fn symbol(class: Class, t: &Tokens) -> Svg {
     ship_symbols::drawn(ship_symbols::of(class), color(t.text_strong))
 }
 
-/// A ship after its class's symbol, without a picture.
-pub fn classed(class: Class, name: &str, count: u32, t: &Tokens) -> AnyElement {
+/// A ship after its class's symbol, if it has one, without a picture.
+pub fn classed(class: Option<Class>, name: &str, count: u32, t: &Tokens) -> AnyElement {
     div()
         .flex()
         .min_w_0()
         .items_center()
         .gap(size::S4)
-        .child(symbol(class, t))
+        .children(class.map(|class| symbol(class, t)))
         .child(part(color(t.text_strong), so_many(name, count)))
         .into_any_element()
 }

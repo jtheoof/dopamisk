@@ -18,7 +18,7 @@ use gpui::{
 };
 use gpui_kit_assets::IconName;
 
-use super::intel_rows::{self, alert, known_pilot, part, ship_name, ships, system, Rows};
+use super::intel_rows::{self, alert, known_pilot, part, ship_name, system, Rows};
 use super::report_pictures::{self, class_of, classed, named, Pictures};
 use super::ship_symbols;
 use super::{Screen, Shared};
@@ -85,14 +85,9 @@ impl Screen for Reports {
 
 /// What can be chosen of the messages' looks, as checkboxes.
 #[allow(clippy::type_complexity)]
-const OPTIONS: [(&str, fn(&IntelReports) -> bool, fn(&mut IntelReports, bool)); 6] = [
+const OPTIONS: [(&str, fn(&IntelReports) -> bool, fn(&mut IntelReports, bool)); 5] = [
     ("Newest Last", |o| o.newest_last, |o, on| o.newest_last = on),
     ("Pictures", |o| o.pictures, |o, on| o.pictures = on),
-    (
-        "Ship Classes",
-        |o| o.ship_classes,
-        |o, on| o.ship_classes = on,
-    ),
     (
         "Reporter",
         |o| o.show_reporter,
@@ -437,11 +432,9 @@ impl Drawing<'_> {
             Some(Kind::Ship { ship, count }) => {
                 let name = ship_name(*ship).unwrap_or(&token.text);
                 let class = class_of(*ship);
-                let symbol = class.filter(|_| self.options.ship_classes);
-                let drawn = match (self.pictures(), symbol) {
-                    (Some(pictures), _) => pictures.ship(*ship, name, *count, symbol),
-                    (None, Some(class)) => classed(class, name, *count, t),
-                    (None, None) => ships(name, *count, strong, t),
+                let drawn = match self.pictures() {
+                    Some(pictures) => pictures.ship(*ship, name, *count, class),
+                    None => classed(class, name, *count, t),
                 };
                 match class {
                     Some(class) => (div().id(("ship", id)).min_w_0().child(drawn))
