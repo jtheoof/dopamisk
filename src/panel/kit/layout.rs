@@ -1,11 +1,14 @@
 //! Layout pieces (docs/design.md, Section, Form row, Help, Tooltip) and
 //! text in the type scale.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    anchored, canvas, deferred, div, prelude::*, relative, AnyElement, AnyView, App, Context, Div,
-    ElementId, IntoElement, ParentElement, Render, RenderOnce, SharedString, Window,
+    anchored, canvas, deferred, div, point, prelude::*, px, relative, Anchor, Anchored, AnyElement,
+    AnyView, App, Bounds, Context, Div, ElementId, IntoElement, ParentElement, Pixels, Render,
+    RenderOnce, SharedString, Window,
 };
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
@@ -349,29 +352,69 @@ impl RenderOnce for Truncated {
 /// at once. Use it rather than gpui's `.tooltip()`, which waits 500 ms.
 pub trait Tip: StatefulInteractiveElement {
     fn tip(self, text: impl Into<SharedString>) -> Self {
-        self.tooltip(tooltip(text.into()))
+        self.tooltip(tooltip(text.into(), None))
             .tooltip_show_delay(Duration::ZERO)
     }
 }
 
 impl<E: StatefulInteractiveElement> Tip for E {}
 
+/// `.tip_above(text)`: the tooltip above the element, centred on it
+/// (below it when there's no room above), never over it nor where the
+/// pointer happens to be.
+pub trait TipAbove: StatefulInteractiveElement + ParentElement {
+    fn tip_above(self, text: impl Into<SharedString>) -> Self {
+        let of = Rc::new(Cell::new(None));
+        let at = of.clone();
+        // Where the element is drawn, for its tooltip to be put next to it.
+        self.child(
+            canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {})
+                .absolute()
+                .inset_0(),
+        )
+        .tooltip(tooltip(text.into(), Some(of)))
+        .tooltip_show_delay(Duration::ZERO)
+    }
+}
+
+impl<E: StatefulInteractiveElement + ParentElement> TipAbove for E {}
+
 /// A tooltip: `surface-tooltip`, the text in `text`, no border.
-fn tooltip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+fn tooltip(
+    text: SharedString,
+    of: Option<Rc<Cell<Option<Bounds<Pixels>>>>>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |_, cx| {
-        let text = text.clone();
-        cx.new(|_| Tooltip { text }).into()
+        let (text, of) = (text.clone(), of.clone());
+        cx.new(|_| Tooltip { text, of }).into()
     }
 }
 
 struct Tooltip {
     text: SharedString,
+    /// Where its element was drawn, when it goes next to it.
+    of: Option<Rc<Cell<Option<Bounds<Pixels>>>>>,
 }
 
 impl Render for Tooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        tooltip_box(self.text.clone(), window, cx)
+        let tip = tooltip_box(self.text.clone(), window, cx);
+        match self.of.as_ref().and_then(|of| of.get()) {
+            Some(of) => tip_by(of, tip).into_any_element(),
+            None => tip.into_any_element(),
+        }
     }
+}
+
+/// Puts `tip` above `of`, centred on it, or below it when there's no
+/// room above: never over it.
+fn tip_by(of: Bounds<Pixels>, tip: Div) -> Anchored {
+    anchored()
+        .attach(of, Anchor::TopCenter)
+        .anchor(Anchor::BottomCenter)
+        .offset(point(Pixels::ZERO, -size::S8))
+        .snap_to_window_with_margin(size::S8)
+        .child(tip)
 }
 
 /// What a tooltip is drawn as, for one that isn't `.tip`'s.
