@@ -397,6 +397,20 @@ impl SyncView {
     }
 }
 
+/// A line, then the buttons that act on what it says: wrapped under it
+/// when the window is narrow.
+fn after(line: Note, buttons: Option<ButtonRow>) -> AnyElement {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(size::S8)
+        .min_h(size::FORM_ROW)
+        .child(line)
+        .children(buttons)
+        .into_any_element()
+}
+
 /// Drawing: reads the state, builds kit widgets. Nothing here changes
 /// state; clicks send messages to `Sync`.
 impl SyncView {
@@ -452,15 +466,7 @@ impl SyncView {
         // too: not while a client runs.
         let can = s.clients == 0 && !s.busy_shown;
         let undo = undo.map(|u| ButtonRow::new().button(self.button(id, "Undo", can.then_some(u))));
-        let row = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(size::S8)
-            .min_h(size::FORM_ROW)
-            .child(line)
-            .children(undo);
-        Some(row.into_any_element())
+        Some(after(line, undo))
     }
 
     fn job(s: &model::SyncTab, msg: SyncMsg) -> Option<SyncMsg> {
@@ -943,11 +949,15 @@ impl SyncView {
             DetectState::Settling(..) | DetectState::Reading => {
                 Note::new("Client closed. Reading what it saved…", Tone::Normal).into_any_element()
             }
-            DetectState::Failed(e) => ButtonRow::new()
-                .button(start())
-                .button(self.button("detect-ok", "Dismiss", Some(SyncMsg::DetectCancel)))
-                .trailing(Note::new(e.clone(), Tone::Negative))
-                .into_any_element(),
+            // Dismiss, after the message it puts away.
+            DetectState::Failed(e) => after(
+                Note::new(e.clone(), Tone::Negative),
+                Some(ButtonRow::new().button(start()).button(self.button(
+                    "detect-ok",
+                    "Dismiss",
+                    Some(SyncMsg::DetectCancel),
+                ))),
+            ),
             DetectState::Found(d) => {
                 let show = |p: &std::path::Path| s.layout().map(|l| l.show(p)).unwrap_or_default();
                 let save = match s.accounts.get(d.account) {
