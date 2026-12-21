@@ -755,7 +755,7 @@ impl AssetsView {
         };
         let toggle_says = if is_open { "Collapse" } else { "Expand" };
         let pin_says = if pinned { "Unpin" } else { "Pin" };
-        let hide_says = if hidden { "Stop Hiding" } else { "Hide" };
+        let hide_says = if hidden { "Unhide" } else { "Hide" };
         let groups = vec![
             vec![set.icon(icons::DESTINATION), add, clear],
             vec![MenuItem::new(toggle_says, toggle)],
