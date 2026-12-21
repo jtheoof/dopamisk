@@ -84,6 +84,17 @@ And of 2026-12-19, named `swappy-screenshot-20261219-*.png`, with Photon:
 | `103116`, `103127` | Inventory with "My filters", then with one ticked: the filtered count |
 | `103540` | "Item filter", where one of them is edited |
 
+And of 2026-12-21, named `swappy-screenshot-20261221-*.png`, with Photon:
+the menu behind a window's `⋮`.
+
+| File suffix | Shows |
+|---|---|
+| `105812` | A chat channel's: its title, settings under two grey headings, submenus, checkboxes |
+| `105826` | Locations': only how the window looks |
+| `105838` | Fleet's: groups of actions and checkboxes, the dangerous one last |
+| `105848` | Overview's: two actions with icons |
+| `105902` | Drones': a checkbox, and radio buttons under "View Mode" |
+
 Not covered yet: a focused button, progress bars, notifications (ours
 are described under Components).
 EVE has no toggle switches: use checkboxes.
@@ -445,6 +456,8 @@ shown, or else "Could be there".
 | List row (overview, wallet) | 22–24 |
 | Dropdown list item | 32 |
 | Context menu item | 22, its label 34 in, 7 above the first and under the last |
+| Checkbox or radio button in a menu | 24, the box in the icons' column |
+| Heading in a menu | 34 |
 | Context menu separator | 13 with the room around it, 7 in from both sides |
 | Band of a place (assets) | 24, against the next one |
 | Item under it, with a picture | 42, the picture 32 |
@@ -477,8 +490,8 @@ it moves the window, right-clicking it opens the desktop's window
 menu, `—` minimizes and `×` closes (to the tray when "keep running in
 the tray" is on; refused while a write is under way). A 1 px
 `border-field` hairline goes round the window where it isn't tiled,
-and its edges resize it. `⋮` is left out until there's a menu to put
-behind it.
+and its edges resize it. `⋮` is left out where there's nothing to put
+behind it (see Window menu).
 
 Features open in windows of their own from the sidebar, below its
 screens and a divider: the same header, with the feature's icon, and no
@@ -646,6 +659,45 @@ what's done in the game first (Set Destination, Add Waypoint), then the
 row itself (Expand, Collapse), then what's kept (Pin, Hide). An item that
 can be for several characters has a submenu: all of them first, then
 each by name.
+
+**Window menu.** What `⋮` in the header opens, left of `—` and `×`: a
+context menu for the window itself, with the same looks and keys. Its top
+left corner is at the `⋮`'s, 10 px left of the glyph's middle and 12 under
+it, or as far left, and in a very low window up, as it takes to stay in the
+window. The `⋮` stays lit
+while it's open, and pressing it again closes it. Only the `⋮` opens it, or
+Enter and Space on it: a right click on the header is for the desktop's
+menu. It has these groups, with a divider between them. The order is
+ours: EVE's own menus differ in it after the first.
+
+1. **How the window looks**, each with an icon, worded by what a click does,
+   as EVE does: "Enable Compact Mode", then "Disable Compact Mode". That's
+   the only one we have. "Lock Window Size and Position" and "Collapse" are
+   for later, first and last of the group as in EVE. Its "always above
+   fullscreen views" and "Light Background" mean nothing for a window of
+   the desktop, and are left out.
+2. **The window's own settings**: checkboxes, then radio buttons under a
+   heading that says what they choose ("View Mode"), then submenus. A
+   checkbox or a radio button leaves the menu open, as one often sets
+   several and sees them change behind it. Where there are many, they're in
+   groups under headings: as big as the items, in `text-secondary`, as the
+   chat's ("Channel Settings"), not at header size as the Drones' one is.
+3. **Actions** on what's in the window, with an icon if there's one for it
+   elsewhere.
+4. **A dangerous one**, alone and last, with the `warning` icon ("Leave
+   Fleet").
+
+A group with nothing in it is left out, and its divider with it.
+
+How a window looks goes in `⋮`, and so do the parts its rows have (pictures,
+the region, the channel) and an order that's only on or off ("Newest Last").
+What it shows stays in its toolbar: the search, the channel or the range
+picked, the filters, and also an order picked among several, as in Assets.
+The options button there is for filters alone, and a window without any has
+none; the map and the Intel Scanner still have all of their options behind
+that one. A setting is in one of the two, never both. In a window with tabs
+`⋮` has what the open one can do, and is left out with a tab that can do
+nothing.
 
 **Tooltip.** `surface-tooltip`, title in `text`, details in
 `text-secondary`, 8–12 px padding, no border. It shows at once, with
@@ -1349,7 +1401,9 @@ text).
   the whole UI (2026-12-17).
 - Dopamisk follows "Only tint active window's background"; it ignores
   "Match theme to active ship" (2026-12-17).
-- No compact mode for now (2026-12-17).
+- Compact mode is for the windows with lists of messages, Intel Reports and
+  the Feed's Now, each on its own, from the window menu (2026-12-21).
+  Before that there was to be none (2026-12-17).
 - From the first review of the gpui panel (2026-12-17): `text-muted`
   merged into `text-secondary`; `negative` at `#ff5056`; sidebar and
   label column at 200, with a stacked form row; no text shadow;
@@ -1368,3 +1422,7 @@ text).
    the eight switches EVE saved the file once, so only the last ID
    (SOE) was kept: switch to one preset, wait until the file changes,
    read it, then the next.
+3. The colour of a heading in a menu, when the first one is made:
+   `text-secondary` on `surface-menu` is 4.48 in Nord, just under 4.5.
+4. The size of a menu's items: in the client their capitals are 10 px,
+   which is our detail size. Ours are at body size, 11 px.
