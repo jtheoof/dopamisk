@@ -68,6 +68,16 @@ impl MenuItem {
         }
     }
 
+    /// What makes a window's rows smaller, or as they were. `switch` gets
+    /// the new value.
+    pub fn compact_mode(on: bool, switch: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        let (label, icon) = match on {
+            true => ("Disable Compact Mode", icons::NOT_COMPACT),
+            false => ("Enable Compact Mode", icons::COMPACT),
+        };
+        MenuItem::new(label, move |window, cx| switch(!on, window, cx)).icon(icon)
+    }
+
     /// One that opens others beside it.
     pub fn submenu(label: impl Into<SharedString>, items: Vec<MenuItem>) -> Self {
         MenuItem {

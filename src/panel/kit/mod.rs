@@ -142,6 +142,9 @@ pub mod icons {
     pub const CLOSE_ALL: IconName = IconName::FoldVertical;
     /// Opens a row's menu, or a window's.
     pub const MENU: IconName = IconName::EllipsisVertical;
+    /// A window's compact mode, to switch it on and off.
+    pub const COMPACT: IconName = IconName::Shrink;
+    pub const NOT_COMPACT: IconName = IconName::Expand;
     /// Of an item that opens a submenu.
     pub const SUBMENU: IconName = IconName::ChevronRight;
 
@@ -230,6 +233,8 @@ pub mod assets {
             Pencil,
             EllipsisVertical,
             ChevronRight,
+            Shrink,
+            Expand,
             Boxes,
             Box,
             MapPin,
