@@ -586,6 +586,8 @@ taken:
 | Save, Cancel | keep or drop the changes of a form | under the form, Save last and primary |
 | Undo | takes back the last thing done | after the line that says it was done |
 | Reload | reads or asks again for what's shown, with the turning arrow | next to what it reloads |
+| Close … ("Close Details") | puts away a window, a tab or a panel | its cross, at its top right |
+| Dismiss | puts away a message once read | its cross, or after the message |
 
 **Key binding.** A button showing the bound key ("F1", "Tab"), or
 "None" when there's none. At least as wide as a number field, and
