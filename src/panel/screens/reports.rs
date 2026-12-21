@@ -2,10 +2,11 @@
 //! the systems, pilots, ships and the rest standing out, and how far
 //! each system is from the nearest character.
 //!
-//! [`Reports`] (the state) only changes how they're shown, in the
-//! config: the messages are in `shared.intel`. [`ReportsView`] holds the
-//! search, the channel to show and the list (`intel_rows`), and has the
-//! pictures of what's in sight looked up (`report_pictures`).
+//! [`Reports`] (the state) only has the window's menu, which changes how
+//! they're shown, in the config: the messages are in `shared.intel`.
+//! [`ReportsView`] holds the search, the channel to show and the list
+//! (`intel_rows`), and has the pictures of what's in sight looked up
+//! (`report_pictures`).
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -28,7 +29,8 @@ use crate::intel::follow::Heard;
 use crate::intel::read::{Keyword, Kind, Token};
 use crate::panel::intel::is_alerted;
 use crate::panel::kit::{
-    icons, Checkbox, Choice, Choices, Dropdown, InputEvent, InputState, Link, TextInput, Tip as _,
+    icons, Choice, Choices, Dropdown, Groups, InputEvent, InputState, Link, MenuItem, TextInput,
+    Tip as _,
 };
 use crate::panel::pilots::{Known, Viewer};
 use crate::panel::theme::{color, size, tokens};
@@ -58,26 +60,33 @@ impl Screen for Reports {
     }
 
     fn view(
-        state: Entity<Self>,
+        _state: Entity<Self>,
         shared: &Shared,
         window: &mut Window,
         cx: &mut Context<ReportsView>,
     ) -> ReportsView {
-        ReportsView::new(state, shared, window, cx)
+        ReportsView::new(shared, window, cx)
+    }
+
+    fn menu(&self, cx: &App) -> Groups {
+        let options = &self.shared.config(cx).intel.reports;
+        let switch = |set: fn(&mut IntelReports, bool)| {
+            let shared = self.shared.clone();
+            move |on, _: &mut Window, cx: &mut App| {
+                shared.edit(cx, move |c| set(&mut c.intel.reports, on))
+            }
+        };
+        let compact = MenuItem::compact_mode(options.compact, switch(|o, on| o.compact = on));
+        let parts =
+            OPTIONS.map(|(label, get, set)| MenuItem::check(label, get(options), switch(set)));
+        vec![vec![compact], parts.into()]
     }
 }
 
-impl Reports {
-    fn set(&mut self, set: fn(&mut IntelReports, bool), on: bool, cx: &mut Context<Self>) {
-        self.shared.edit(cx, move |c| set(&mut c.intel.reports, on));
-    }
-}
-
-/// The options, as checkboxes.
+/// What can be chosen of the messages' looks, as checkboxes.
 #[allow(clippy::type_complexity)]
-const OPTIONS: [(&str, fn(&IntelReports) -> bool, fn(&mut IntelReports, bool)); 7] = [
+const OPTIONS: [(&str, fn(&IntelReports) -> bool, fn(&mut IntelReports, bool)); 6] = [
     ("Newest Last", |o| o.newest_last, |o, on| o.newest_last = on),
-    ("Compact", |o| o.compact, |o, on| o.compact = on),
     ("Pictures", |o| o.pictures, |o, on| o.pictures = on),
     (
         "Ship Classes",
@@ -94,13 +103,11 @@ const OPTIONS: [(&str, fn(&IntelReports) -> bool, fn(&mut IntelReports, bool)); 
 ];
 
 pub struct ReportsView {
-    state: Entity<Reports>,
     shared: Shared,
     search: Entity<InputState>,
     /// The channel to show alone.
     channel: Option<String>,
     channels: Choices<Choice<Option<String>>>,
-    options_open: bool,
     options: IntelReports,
     /// All the messages, as of the last update.
     heard: Rc<Vec<Rc<Heard>>>,
@@ -114,12 +121,7 @@ pub struct ReportsView {
 }
 
 impl ReportsView {
-    fn new(
-        state: Entity<Reports>,
-        shared: &Shared,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    fn new(shared: &Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx));
         let (channels, pick) = Choices::new(window, cx, |this: &mut Self, channel, window, cx| {
             this.channel = channel;
@@ -157,12 +159,10 @@ impl ReportsView {
         ];
         let options = shared.config(cx).intel.reports.clone();
         let mut view = ReportsView {
-            state,
             shared: shared.clone(),
             search,
             channel: None,
             channels,
-            options_open: false,
             shown: Rows::new(options.newest_last, cx),
             options,
             heard: Rc::default(),
@@ -305,43 +305,16 @@ impl Render for ReportsView {
         self.scale = window.scale_factor();
         self.look(cx);
         let t = tokens(window, cx);
-        let view = cx.entity();
         let search = TextInput::new(&self.search).placeholder("Search").search();
         let channel = Dropdown::new(&self.channels).accessibility_label("Channel");
         let toolbar = intel_rows::toolbar()
             .child(intel_rows::field(search))
-            .child(intel_rows::field(channel))
-            .child(
-                intel_rows::options_button(self.options_open).on_click(move |_, _, cx| {
-                    view.update(cx, |v, cx| {
-                        v.options_open = !v.options_open;
-                        cx.notify();
-                    })
-                }),
-            );
-        let options = self.options_open.then(|| {
-            let boxes = OPTIONS.iter().map(|&(label, get, set)| {
-                let state = self.state.clone();
-                Checkbox::new(label)
-                    .label(label)
-                    .checked(get(&self.options))
-                    .on_change(move |on, _, cx| state.update(cx, |s, cx| s.set(set, on, cx)))
-            });
-            div()
-                .flex()
-                .flex_none()
-                .flex_wrap()
-                .gap_x(size::S16)
-                .px(size::S12)
-                .pb(size::S8)
-                .children(boxes)
-        });
+            .child(intel_rows::field(channel));
         div()
             .flex()
             .flex_col()
             .size_full()
             .child(toolbar)
-            .children(options)
             .child(div().flex_none().h(size::LINE).bg(color(t.divider)))
             .child(self.body(window, cx))
     }
