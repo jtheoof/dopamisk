@@ -82,8 +82,17 @@ don't send requests.
    notifications that read markup, D-Bus, file names, URLs, regular
    expressions, and indexing that panics.
 9. **Privacy.** Requests to others that say more than they need: who the
-   user is, their characters, their channels. Names or IDs of real
-   players in code, tests or fixtures.
+   user is, their characters, their channels.
+   The repository is public: look for what seems to be the name or ID of
+   a real player, corporation, alliance or chat channel, or the place
+   where somebody lives, in code, tests, fixtures, docs, commit messages
+   (`git log origin/master..HEAD`) and pictures (open each one added).
+   Names should be made up, and places well known ones. You can't know
+   for sure, so ask about those that don't look it. Say where a name is
+   without repeating it. `scripts/check.sh` only finds the names in the
+   user's own Dopamisk config (characters, accounts, channels, alert
+   pilots, mining sources): corporations, alliances and places, and
+   everybody else's names, are left to you.
 10. **Dependencies.** A new crate that sees secrets: whether it's needed,
     known and maintained, and which of its features are on.
 
