@@ -156,9 +156,15 @@ impl Standings {
         })
     }
 
+    /// Whether it's known who they fly for: if they have no standing then,
+    /// none is on its way.
+    pub fn is_looked_up(&self, pilot: u64) -> bool {
+        self.pilots.get(&pilot).is_some_and(|s| s.who.is_some())
+    }
+
     /// Why there's no standing of a pilot, in words.
     pub fn unknown_because(&self, pilot: u64) -> &'static str {
-        match self.pilots.get(&pilot).is_some_and(|s| s.who.is_some()) {
+        match self.is_looked_up(pilot) {
             false => "Standing not known yet",
             true => self.no_standing(),
         }
