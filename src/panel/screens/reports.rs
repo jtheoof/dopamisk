@@ -6,11 +6,10 @@
 //! they're shown, in the config: the messages are in `shared.intel`.
 //! [`ReportsView`] holds the search, the channel to show and the list
 //! (`intel_rows`), and has the pictures of what's in sight looked up
-//! (`report_pictures`).
+//! (`intel_pictures`).
 
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, IntoElement, Pixels, Render, SharedString,
@@ -18,9 +17,8 @@ use gpui::{
 };
 use gpui_kit_assets::IconName;
 
+use super::intel_pictures::{self, line, Pictured, Pictures};
 use super::intel_rows::{self, alert, known_pilot, part, ship_name, system, Rows};
-use super::report_pictures::{self, class_of, classed, named, Pictures};
-use super::ship_symbols;
 use super::{Screen, Shared};
 use crate::clock::LocalTime;
 use crate::config::IntelReports;
@@ -35,13 +33,8 @@ use crate::panel::kit::{
 use crate::panel::pilots::{Known, Viewer};
 use crate::panel::theme::{color, size, tokens};
 use crate::panel::tokens::Tokens;
+use crate::pilots::pictures::Picture;
 use crate::standings::Standings;
-
-/// How often it looks where the list is while it scrolls. Pictures are
-/// asked for where half of the rows stayed since: not for what flies by.
-const SETTLES: Duration = Duration::from_millis(100);
-/// Rows beyond those in sight, on either side, that get their pictures.
-const AHEAD: usize = 10;
 
 pub struct Reports {
     shared: Shared,
@@ -204,70 +197,50 @@ impl ReportsView {
         if options != self.options {
             self.shown.remeasure();
         }
-        let line = line(report_pictures::side(&options));
+        let line = line(side(&options));
         (self.shown).set(shown, intel_rows::row_height(options.compact, line), None);
         self.heard = heard;
         self.options = options;
         cx.notify();
     }
+}
 
-    /// Have the pictures of what's in sight looked up: at once, then each
-    /// time the list settles, until it rests.
-    fn look(&mut self, cx: &mut Context<Self>) {
-        if self.looking.is_some() {
-            return;
-        }
-        self.looking = Some(cx.spawn(async move |this, cx| {
-            // This runs once the rows are drawn.
-            let mut before: Option<Vec<usize>> = None;
-            loop {
-                let rests = this.update(cx, |view, cx| {
-                    let now = view.shown.drawn();
-                    if before.as_ref().is_none_or(|b| stayed(b, &now)) {
-                        view.want_pictures(cx);
-                    }
-                    let rests = before.as_ref() == Some(&now);
-                    before = Some(now);
-                    if rests {
-                        view.looking = None;
-                    }
-                    rests
-                });
-                if rests.unwrap_or(true) {
-                    break;
-                }
-                cx.background_executor().timer(SETTLES).await;
-            }
-        }));
+impl Pictured for ReportsView {
+    fn looking(&mut self) -> &mut Option<Task<()>> {
+        &mut self.looking
     }
 
-    /// Those of the rows in sight, then of some around them.
+    fn drawn(&self) -> Vec<usize> {
+        self.shown.drawn()
+    }
+
     fn want_pictures(&self, cx: &mut Context<Self>) {
-        let side = report_pictures::side(&self.options);
-        self.shared.pilots.update(cx, |known, cx| {
-            let Some(side) = side else {
-                return known.close(Viewer::Reports);
-            };
-            let side = (f32::from(side) * self.scale).round() as u32;
-            let pictures = self.shown.around(AHEAD).flat_map(|heard| named(heard));
-            let missing = known.missing_with_logos(Viewer::Reports, pictures, side);
-            if let Some(missing) = missing {
-                known.open(Viewer::Reports, cx);
-                known.want(Viewer::Reports, missing, cx);
-            }
-        });
+        let (rows, side) = (&self.shown, side(&self.options));
+        intel_pictures::want(
+            Viewer::Reports,
+            rows,
+            named,
+            side,
+            self.scale,
+            &self.shared,
+            cx,
+        );
     }
 }
 
-/// Whether at least half of the rows drawn now, by their places, were before.
-fn stayed(before: &[usize], now: &[usize]) -> bool {
-    let both = now.iter().filter(|i| before.contains(i)).count();
-    both * 2 >= now.len()
+fn side(options: &IntelReports) -> Option<Pixels> {
+    intel_pictures::side(options.pictures, options.compact)
 }
 
-/// How high a line with pictures so big is.
-fn line(picture: Option<Pixels>) -> Pixels {
-    picture.unwrap_or_default().max(size::MESSAGE_LINE)
+/// The pilots and ships a message names.
+fn named(heard: &Heard) -> Vec<Picture> {
+    let kinds = heard.report.tokens.iter().filter_map(|t| t.kind.as_ref());
+    let named = kinds.filter_map(|kind| match kind {
+        Kind::Pilot(id) => Some(Picture::Pilot(*id)),
+        Kind::Ship { ship, .. } => Some(Picture::Item(*ship)),
+        _ => None,
+    });
+    named.collect()
 }
 
 impl intel_rows::Row for Heard {
@@ -306,7 +279,7 @@ pub fn clock(time: i64) -> String {
 impl Render for ReportsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.scale = window.scale_factor();
-        self.look(cx);
+        intel_pictures::look(self, cx);
         let t = tokens(window, cx);
         let search = TextInput::new(&self.search).placeholder("Search").search();
         let channel = Dropdown::new(&self.channels).accessibility_label("Channel");
@@ -394,7 +367,7 @@ impl Drawing<'_> {
         let when = aside(clock(report.time)).flex_none();
         let key = intel_rows::Row::key(heard);
         // Without any picture its lines are those of a text.
-        let side = report_pictures::side(options).filter(|_| named(heard).next().is_some());
+        let side = side(options).filter(|_| !named(heard).is_empty());
         intel_rows::row(key, options.compact, line(side), when, words, self.t)
     }
 
@@ -403,7 +376,8 @@ impl Drawing<'_> {
         Some(Pictures {
             known: self.known,
             who: self.who,
-            side: report_pictures::side(self.options)?,
+            viewer: Viewer::Reports,
+            side: side(self.options)?,
             t: self.t,
         })
     }
@@ -434,22 +408,15 @@ impl Drawing<'_> {
                 system(*to, (&format!("{verb} "), ""))
             }
             Some(Kind::Pilot(id)) => match self.pictures() {
-                Some(pictures) => pictures.pilot(*id, &token.text),
+                Some(pictures) => pictures.pilot(*id, &token.text, true),
                 None => known_pilot(*id, text, true, self.who, t),
             },
             Some(Kind::Ship { ship, count }) => {
                 let name = ship_name(*ship).unwrap_or(&token.text);
-                let class = class_of(*ship);
-                let drawn = match self.pictures() {
-                    Some(pictures) => pictures.ship(*ship, name, *count, class),
-                    None => classed(class, name, *count, t),
-                };
-                match class {
-                    Some(class) => (div().id(("ship", id)).min_w_0().child(drawn))
-                        .tip(ship_symbols::label(class))
-                        .into_any_element(),
-                    None => drawn,
-                }
+                let pictures = self.pictures();
+                let id = ("ship", id);
+                intel_pictures::ship(id, *ship, name, *count, strong, pictures.as_ref())
+                    .into_any_element()
             }
             Some(Kind::Count { .. }) => part(strong, text).into_any_element(),
             Some(Kind::Keyword(Keyword::Clear)) => intel_rows::clear(t),
@@ -488,12 +455,6 @@ mod tests {
         assert!(!matches(&h, "loki"));
         let h = heard("hed clr");
         assert!(matches(&h, "clr") && matches(&h, "clear"));
-    }
-
-    #[test]
-    fn pictures_wait_for_the_list_to_settle() {
-        assert!(stayed(&[1, 2, 3, 4], &[3, 4, 5, 6]));
-        assert!(!stayed(&[1, 2, 3, 4], &[4, 5, 6, 7]));
     }
 
     #[test]
