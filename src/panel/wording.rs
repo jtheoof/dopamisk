@@ -19,13 +19,16 @@ const MAKERS: [(&str, usize); 7] = [
 ];
 
 /// How a label doesn't begin, and the name that the action has.
-const TAKEN: [(&str, &str); 9] = [
+const TAKEN: [(&str, &str); 12] = [
     ("Close Feed", "Hide Feed"),
     ("Configure", "Edit"),
     ("Create", "New … or Add …"),
     ("Delete", "Remove"),
     ("Modify", "Edit"),
     ("Notify Me", "New Alert"),
+    ("Refresh", "Reload"),
+    ("Rescan", "Reload"),
+    ("Retry", "Reload"),
     ("Revert", "Undo"),
     ("Show One", "Try It"),
     ("Test", "Try It"),

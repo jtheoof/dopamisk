@@ -398,7 +398,12 @@ impl ScannerView {
                                 .min_w_0()
                                 .child(Truncated::new("failed", failed)),
                         )
-                        .child(Button::new("retry", "Retry").on_click(retry)),
+                        .child(
+                            Button::new("retry", "Reload")
+                                .icon(icons::RELOAD)
+                                .tip("Ask EVE again about those without an answer")
+                                .on_click(retry),
+                        ),
                 )
             })
             .child(
