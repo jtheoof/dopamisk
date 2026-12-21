@@ -420,8 +420,8 @@ shown, or else "Could be there".
 
 | Role | Size | Cap height | Colour | Seen in |
 |---|---|---|---|---|
-| detail | 14 | 10 | `text` | form labels ("Display Mode"), dense rows |
-| body | 15 | 11 | `text` | values, list rows, tabs, menus, tooltips |
+| detail | 14 | 10 | `text` | form labels ("Display Mode"), dense rows, menu items |
+| body | 15 | 11 | `text` | values, list rows, tabs, tooltips |
 | subtitle | 15 | 11 | `text-secondary` | one-line section help |
 | header | 20 | 14 | `text-strong` | section headers ("Graphic Content Settings"), sidebar nav |
 | title | 24 | 17 | `text-strong` | window title ("Settings") |
@@ -650,7 +650,7 @@ clear `×` once it has text. The placeholder turns from
 holding an arrow keeps stepping, as holding the key does.
 
 **Context menu.** `surface-menu` with a 1 px `border-popup`, items at
-body size 22 px high, an optional icon column on the left, `›` for
+detail size 22 px high, an optional icon column on the left, `›` for
 submenus, separators as 1 px `divider`. The item under the pointer, or
 chosen with the arrow keys, is on `hover`. A dangerous item carries a
 `warning` icon. It opens at the pointer, with a right click; what has one
@@ -1416,6 +1416,8 @@ text).
 - Compact mode is for the windows with lists of messages, Intel Reports and
   the Feed's Now, each on its own, from the window menu (2026-12-21).
   Before that there was to be none (2026-12-17).
+- Menu items are at detail size: their capitals are 10 px, as in the client
+  (2026-12-21).
 - From the first review of the gpui panel (2026-12-17): `text-muted`
   merged into `text-secondary`; `negative` at `#ff5056`; sidebar and
   label column at 200, with a stacked form row; no text shadow;
@@ -1436,5 +1438,3 @@ text).
    read it, then the next.
 3. The colour of a heading in a menu, when the first one is made:
    `text-secondary` on `surface-menu` is 4.48 in Nord, just under 4.5.
-4. The size of a menu's items: in the client their capitals are 10 px,
-   which is our detail size. Ours are at body size, 11 px.

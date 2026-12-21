@@ -497,7 +497,7 @@ impl ContextMenu {
             .bg(color(t.surface_menu))
             .border_1()
             .border_color(color(t.border_popup))
-            .text_size(text::BODY)
+            .text_size(text::DETAIL)
             .text_color(color(t.text))
             // A press between two items isn't one beside the menu.
             .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
@@ -610,7 +610,7 @@ fn measure(groups: &[Vec<MenuItem>], window: &Window, cx: &App) -> Size<Pixels> 
     let widest = groups.iter().flatten().fold(Pixels::ZERO, |widest, item| {
         let run = style.to_run(item.label.len());
         let shape = window.text_system();
-        let line = shape.shape_line(item.label.clone(), text::BODY, &[run], None);
+        let line = shape.shape_line(item.label.clone(), text::DETAIL, &[run], None);
         widest.max(line.width)
     });
     let items = (groups.iter().flatten()).fold(Pixels::ZERO, |all, i| all + i.height());

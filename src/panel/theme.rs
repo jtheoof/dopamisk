@@ -22,9 +22,9 @@ const POLL: Duration = Duration::from_secs(2);
 /// capitals stand as tall as the client's in EVE Sans Neue.
 pub mod text {
     use gpui::{px, Pixels};
-    /// Form labels, dense rows.
+    /// Form labels, dense rows, menu items.
     pub const DETAIL: Pixels = px(14.);
-    /// Values, list rows, tabs, menus, tooltips.
+    /// Values, list rows, tabs, tooltips.
     pub const BODY: Pixels = px(15.);
     /// One-line section help.
     pub const SUBTITLE: Pixels = px(15.);
