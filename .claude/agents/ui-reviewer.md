@@ -139,20 +139,25 @@ from the screenshot and which from the code.
     - What if it's gone when one comes back: removed, closed, logged out?
 12. **Window menu** ("Window menu"): what `⋮` in a window's header opens.
     For each setting the change adds or moves, and each window it touches:
-    - Is it in the right place? How the window and its rows look (compact
-      mode, pictures, the parts of a row, an order that's on or off) goes
-      in `⋮`. What's shown (search, channel, range, filters) stays in the
-      toolbar, and so does an order picked among several. Flag a compact
-      mode or a display option behind an options button or in a toolbar, a
-      filter in `⋮`, and a setting that's in both. The document names the
-      windows that still have all of theirs behind the options button.
+    - Is it in the right place? `⋮` is for the window itself: compact
+      mode, the parts of a row, an order with two choices, what the window
+      does by itself, actions on all of it. What can make a row go away
+      (search, channel, range, filters) is next to the list, and so is an
+      order with more choices. Flag a compact mode or a display option
+      behind an options button or in a toolbar, a filter in `⋮`, and a
+      setting that's in both. The document names the windows that still
+      have all of theirs behind the options button.
+    - Does a filter that leaves something out say so while its options are
+      closed? The document names the one that doesn't yet.
     - Are the groups in order: how the window looks, its own settings,
       actions, a dangerous one alone at the end with the `warning` icon? Is
       there a divider between them, and none for a group that's empty?
     - In the first group, has each item an icon, and does it say what a
       click does ("Enable Compact Mode", then "Disable Compact Mode"), not
       a checkbox or a bare "Compact"? Are the settings of the second one
-      checkboxes and radio buttons that leave the menu open?
+      checkboxes and radio buttons that leave the menu open? Is a choice of
+      two radio buttons that name both, in a group of their own, with a
+      heading only if they don't say what they choose?
     - Is `⋮` left of `—` and `×`, left out when it would open nothing, lit
       while its menu is open, and does it work from the keyboard? Does a
       right click on the header still open the desktop's menu?
