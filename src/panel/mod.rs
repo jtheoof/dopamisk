@@ -99,6 +99,7 @@ mod motion;
 mod order;
 mod pilots;
 mod screens;
+mod sources;
 mod standings;
 mod store;
 mod theme;

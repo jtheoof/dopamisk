@@ -18,6 +18,7 @@ mod map;
 mod mining;
 mod scanner;
 mod ship_symbols;
+mod source_form;
 mod sync;
 mod threats;
 

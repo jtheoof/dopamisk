@@ -6,8 +6,8 @@
 //! - `copied`: what's on the clipboard, if it's about sites.
 //! - `listen`: where the script in the user's browser sends a page's tables;
 //!   `script` makes it.
-//! - `feed`: sites from a website that tells them as JSON; `keys` has the
-//!   keys of those.
+//! - `feed`: sites from a website that tells them as JSON, asked by
+//!   `crate::source`.
 //! - `settings`: what the user set up.
 //! - `table`: rows and columns out of a copied text; `html` out of a copied
 //!   piece of a page.
@@ -19,7 +19,6 @@ pub mod columns;
 pub mod copied;
 pub mod feed;
 pub mod html;
-pub mod keys;
 pub mod listen;
 pub mod script;
 pub mod settings;

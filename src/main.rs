@@ -37,6 +37,7 @@ mod pilots;
 mod preview_common;
 mod preview_positions;
 mod scanner;
+mod source;
 mod standings;
 mod sync_model;
 #[cfg(test)]

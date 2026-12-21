@@ -7,12 +7,12 @@
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, App, Context, Entity, Focusable as _, IntoElement, Render, ScrollHandle,
-    Subscription, Task, WeakEntity, Window,
+    div, prelude::*, App, Context, Entity, IntoElement, Render, ScrollHandle, Subscription, Task,
+    WeakEntity, Window,
 };
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_kit_assets::IconName;
 
+use super::source_form::{self, framed, Does, Listed};
 use super::{Screen, Shared};
 use crate::eve_data::universe;
 use crate::intel::positions::now;
@@ -23,13 +23,12 @@ use crate::mining::time::span;
 use crate::panel::history::{Arrival, Form, Place};
 use crate::panel::kit::{
     column, icons, row, set_text, unsaved_line, Button, ButtonRow, Checkbox, Choice, Choices,
-    Dropdown, FormRow, GroupHeader, InputEvent, InputState, Link, Note, Radios, Section, Spinner,
-    TextInput, Tone,
+    Dropdown, FormRow, GroupHeader, InputEvent, InputState, Link, Note, Radios, Section, TextInput,
+    Tone,
 };
 use crate::panel::mining::sources::{Draft, Found, Trouble};
 use crate::panel::mining::{in_words, Mining};
 use crate::panel::theme::{color, size, text, tokens};
-use crate::panel::tokens::Rgb;
 
 /// Runs the script in Firefox and in Chromium's family.
 const EXTENSION: &str = "https://violentmonkey.github.io/get-it/";
@@ -226,7 +225,7 @@ impl MiningSourcesView {
         let mining = self.shared.mining.read(cx);
         let draft = mining.sources.draft.as_ref();
         let source = draft.map(|d| d.source.clone()).unwrap_or_default();
-        let key = draft.map(|d| d.typed_key().to_string());
+        let key = draft.map(|d| d.setup.typed().to_string());
         let reading = draft.and_then(reading).cloned();
         let id = draft.map(|d| d.source.id.clone());
         if self.draft != id {
@@ -280,7 +279,7 @@ impl MiningSourcesView {
         let mining = self.shared.mining.read(cx);
         let sources = &self.shared.config(cx).mining.sources;
         let deaf = mining.sources.deaf.clone();
-        let left = mining.sources.left.clone();
+        let left = mining.sources.keeper.left.clone();
         let mut rows = framed(t.border_field, t.surface_sunken);
         if sources.is_empty() {
             rows = rows.child(Note::new("No websites yet.", Tone::Secondary));
@@ -306,57 +305,26 @@ impl MiningSourcesView {
     }
 
     fn website(&self, source: &SourceSettings, window: &Window, cx: &App) -> impl IntoElement {
-        let t = tokens(window, cx);
         let mining = self.shared.mining.read(cx);
-        let says = self.says(source, cx).into_iter();
-        let says = says.map(|(says, tone)| Note::new(says, tone).dense());
-        let (id, name) = (source.id.clone(), source.name.clone());
-        let doing = mining.sources.doing(&id);
-        let locked = doing.and_then(|d| d.trouble.as_ref());
-        let locked = locked.is_some_and(|(t, _)| matches!(t, Trouble::Key(_)));
+        let trouble = mining.sources.doing(&source.id);
+        let trouble = trouble.and_then(|d| d.trouble.as_ref());
+        let locked = trouble.is_some_and(|(t, _)| matches!(t, Trouble::Key(_)));
         let paused = source.paused;
-        let button = |what: &str| (gpui::ElementId::Name(format!("{what}-{id}").into()), &name);
-        let (edit, pause, remove) = (id.clone(), id.clone(), id.clone());
-        let label = if paused { "Resume" } else { "Pause" };
-        let buttons = ButtonRow::new()
-            .button(
-                Button::new(button("pause").0, label)
-                    .accessibility_label(format!("{label} {name}"))
-                    .on_click(self.on(move |m, cx| m.pause(&pause, !paused, cx))),
-            )
-            .button(
-                Button::icon_only(button("edit").0, icons::EDIT, format!("Edit {name}"))
-                    .on_click(self.on(move |m, cx| m.set_up(Some(&edit), cx))),
-            )
-            .button(
-                Button::icon_only(button("remove").0, icons::REMOVE, format!("Remove {name}"))
-                    .on_click(self.on(move |m, cx| m.remove_source(&remove, cx))),
-            );
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(size::S8)
-            .py(size::S4)
-            .min_h(size::FORM_ROW)
-            .child(
-                column(size::S2)
-                    .flex_1()
-                    .min_w(size::FIELD_MIN)
-                    .child(
-                        div()
-                            .text_size(text::DETAIL)
-                            .text_color(color(t.text_strong))
-                            .child(name.clone()),
-                    )
-                    .children(says)
-                    .when(locked, |c| {
-                        let unlock = Button::new(button("unlock").0, "Unlock Keyring")
-                            .on_click(self.on(Mining::unlock_keys));
-                        c.child(row().child(unlock))
-                    }),
-            )
-            .child(buttons)
+        let id = || source.id.clone();
+        let (edit, pause, remove) = (id(), id(), id());
+        let does = Does {
+            pause: Box::new(self.on(move |m, cx| m.pause(&pause, !paused, cx))),
+            edit: Box::new(self.on(move |m, cx| m.set_up(Some(&edit), cx))),
+            remove: Box::new(self.on(move |m, cx| m.remove_source(&remove, cx))),
+            unlock: locked.then(|| Box::new(self.on(Mining::unlock_keys)) as _),
+        };
+        let source = Listed {
+            id: &source.id,
+            name: &source.name,
+            paused,
+            says: self.says(source, cx),
+        };
+        source_form::listed(source, does, window, cx)
     }
 
     /// How a source is doing.
@@ -372,7 +340,6 @@ impl MiningSourcesView {
     }
 
     fn setting_up(&self, draft: &Draft, window: &Window, cx: &App) -> gpui::Div {
-        let t = tokens(window, cx);
         let title = match draft.is_new {
             true => "New Website".to_string(),
             false => format!("Edit {}", draft.source.name),
@@ -380,12 +347,8 @@ impl MiningSourcesView {
         let mining = self.shared.mining.clone();
         let way = draft.source.way;
         let address = draft.address();
-        let typed = !draft.source.address.trim().is_empty();
-        // Not while it's still being typed.
-        let typing = self.address.read(cx).focus_handle(cx).is_focused(window);
-        let host = draft.source.address.rsplit_once('.');
-        let typing = typing && host.is_none_or(|(_, end)| end.trim().len() < 2);
-        let bad = address.as_ref().err().filter(|_| typed && !typing);
+        let typed = &draft.source.address;
+        let bad = source_form::wrong(&self.address, typed, address.map(|_| ()), window, cx);
         let json = way == Way::Json;
         let deaf = self.shared.mining.read(cx).sources.deaf.clone();
         let section = Section::new(title)
@@ -404,26 +367,16 @@ impl MiningSourcesView {
                 let says = "For a website that offers one: ask whoever runs it.";
                 s.child(Note::new(says, Tone::Secondary))
             })
-            .child(
-                FormRow::new("Address").child(
-                    TextInput::new(&self.address)
-                        .accessibility_label("Address")
-                        .placeholder("https://"),
-                ),
-            )
-            .children(bad.map(|bad| Note::new(bad.to_string(), Tone::Negative)))
-            .child(
-                FormRow::new("Name").child(
-                    TextInput::new(&self.name)
-                        .accessibility_label("Name")
-                        .placeholder(match draft.default_name() {
-                            name if name.is_empty() => "As you call it".to_string(),
-                            name => name,
-                        }),
-                ),
-            );
+            .child(source_form::address_row(&self.address))
+            .children(bad)
+            .child(source_form::name_row(&self.name, draft.default_name()));
         let section = if json {
-            section.children(self.json_steps(draft))
+            section.child(source_form::key_row(
+                &self.key,
+                &draft.setup,
+                draft.address().ok().as_ref(),
+                self.on(Mining::check_address),
+            ))
         } else {
             // Done, once the page answered: that makes room for what it said.
             let done = draft.copied && draft.found.reports().is_some();
@@ -436,13 +389,13 @@ impl MiningSourcesView {
         };
         // Of a draft that was given up: not for long, or its keyring's prompt
         // is open.
-        let changing =
-            draft.busy.is_none() && self.shared.mining.read(cx).sources.is_changing_keys();
+        let changing = self.shared.mining.read(cx).sources.keeper.is_changing();
+        let changing = draft.setup.busy.is_none() && changing;
         let save = if draft.is_new { "Add Website" } else { "Save" };
         let save = Button::new("save-website", save)
             .primary()
             .tall()
-            .disabled(!draft.can_be_saved() || draft.busy_shown || changing)
+            .disabled(!draft.can_be_saved() || draft.setup.busy_shown || changing)
             .on_click(self.on(Mining::save_draft));
         let cancel = Button::new("cancel-website", "Cancel")
             .tall()
@@ -452,36 +405,9 @@ impl MiningSourcesView {
             .py(size::S16)
             .children(self.asking(cx))
             .child(section.child(self.found(draft, window, cx)));
-        // The buttons stay in sight, however long the form.
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .id("website")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.form_scroll)
-                            .child(form),
-                    )
-                    .vertical_scrollbar(&self.form_scroll),
-            )
-            .child(div().flex_none().h(size::LINE).bg(color(t.divider)))
-            .child(
-                row()
-                    .flex_none()
-                    .justify_end()
-                    .px(size::S12)
-                    .py(size::S8)
-                    .bg(color(t.surface_header))
-                    .child(ButtonRow::new().button(cancel).button(save)),
-            )
+        let form = source_form::scrolling("website", &self.form_scroll, form);
+        let buttons = ButtonRow::new().button(cancel).button(save);
+        source_form::over_buttons(form, buttons, window, cx)
     }
 
     fn page_steps(&self, draft: &Draft) -> Vec<gpui::AnyElement> {
@@ -529,42 +455,14 @@ impl MiningSourcesView {
         ]
     }
 
-    fn json_steps(&self, draft: &Draft) -> Vec<gpui::AnyElement> {
-        let placeholder = match draft.may_have_key() {
-            true => "The one in the keyring",
-            false => "If it needs one",
-        };
-        let check = Button::new("check-address", "Check")
-            .disabled(draft.address().is_err() || draft.busy_shown)
-            .on_click(self.on(Mining::check_address));
-        vec![FormRow::new("Key")
-            .child(
-                div().flex_1().min_w(size::FIELD_MIN).child(
-                    TextInput::new(&self.key)
-                        .accessibility_label("Key")
-                        .placeholder(placeholder),
-                ),
-            )
-            .child(check)
-            .into_any_element()]
-    }
-
     /// What the page or the address told so far.
     fn found(&self, draft: &Draft, window: &Window, cx: &App) -> gpui::AnyElement {
-        let spinning = |says: &'static str| {
-            let spinner = row().flex_nowrap().child(Spinner::new());
-            let says = Note::new(says, Tone::Normal);
-            spinner.child(says).into_any_element()
-        };
         let reports = draft.found.reports().unwrap_or_default();
-        let changing = self.shared.mining.read(cx).sources.is_changing_keys();
-        let busy = match draft.busy {
-            None if changing => Some(spinning("Waiting for the keyring…")),
-            busy => busy.filter(|_| draft.busy_shown).map(spinning),
-        };
+        let changing = self.shared.mining.read(cx).sources.keeper.is_changing();
+        let busy = source_form::waits(&draft.setup, changing);
         let found = match &draft.found {
             Found::Nothing if draft.source.way == Way::Page && draft.copied => {
-                spinning("Waiting for the page…")
+                source_form::spinning("Waiting for the page…").into_any_element()
             }
             Found::Nothing if draft.source.way == Way::Page && !draft.is_new => Note::new(
                 "Reload the page to see what it says. The script you have goes on working, \
@@ -811,18 +709,7 @@ impl Render for MiningSourcesView {
             .children(self.asking(cx))
             .child(self.websites(window, cx))
             .child(self.copied(window, cx));
-        let list = div()
-            .id("websites")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .child(screen);
-        let list = div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .child(list)
-            .vertical_scrollbar(&self.scroll);
+        let list = source_form::scrolling("websites", &self.scroll, screen);
         div()
             .flex()
             .flex_col()
@@ -830,17 +717,6 @@ impl Render for MiningSourcesView {
             .children(unsaved)
             .child(list)
     }
-}
-
-fn framed(border: Rgb, fill: Rgb) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .px(size::S8)
-        .py(size::S4)
-        .border_1()
-        .border_color(color(border))
-        .bg(color(fill))
 }
 
 fn reading(draft: &Draft) -> Option<&Reading> {
