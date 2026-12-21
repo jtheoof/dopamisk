@@ -988,12 +988,11 @@ impl MapView {
                     s.tags = on
                 }),
             )
-            .child(self.option(
-                "pictures",
-                "Portraits and Logos",
-                settings.pictures,
-                |s, on| s.pictures = on,
-            ))
+            .child(
+                self.option("pictures", "Pictures", settings.pictures, |s, on| {
+                    s.pictures = on
+                }),
+            )
             .child(self.option(
                 "ships",
                 "Ships Around Systems",

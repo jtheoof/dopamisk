@@ -495,7 +495,7 @@ pub struct MapSettings {
     pub sites: Filter,
     /// New intel opens its popup by itself.
     pub popups: bool,
-    /// Portraits and logos in the popups, from EVE's image server.
+    /// Portraits, logos and ships in the popups, from EVE's image server.
     pub pictures: bool,
     /// What zKillboard makes of the pilots: their tags, their danger.
     pub tags: bool,
