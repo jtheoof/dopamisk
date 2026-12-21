@@ -285,8 +285,8 @@ impl MapView {
             SystemField::new(window, cx, |v| &mut v.around, Map::set_around);
         let search = cx.new(|cx| InputState::new(window, cx));
         let typed = cx.subscribe_in(&search, window, |view, _, ev, window, cx| match ev {
-            // Emptied by its ×, it doesn't say so: what was found before
-            // is only good for what's there now.
+            // Emptied by a choice, it doesn't say so: what was found before is
+            // only good for what's there now.
             InputEvent::Change | InputEvent::Focus => view.look_up(cx),
             InputEvent::PressEnter { .. } if !view.typed(cx).is_empty() => {
                 if let Some(&found) = view.results.get(view.result) {

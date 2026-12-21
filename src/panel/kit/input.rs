@@ -217,7 +217,7 @@ impl RenderOnce for TextInput {
                     d.capture_key_down(move |ev, w, cx| {
                         if ev.keystroke.key == "escape" {
                             cx.stop_propagation();
-                            set_text(&key, "", w, cx);
+                            clear(&key, w, cx);
                         }
                     })
                     .child(
@@ -236,7 +236,7 @@ impl RenderOnce for TextInput {
                             .role(Role::Button)
                             .aria_label("Clear Search")
                             .child(Icon::new(IconName::Close).size(size::ICON))
-                            .on_click(move |_, w, cx| set_text(&click, "", w, cx)),
+                            .on_click(move |_, w, cx| clear(&click, w, cx)),
                     )
                 },
             )
@@ -289,6 +289,13 @@ pub fn commit_typing(window: &mut Window, cx: &mut App) {
         input.update(cx, |_, cx| cx.emit(InputEvent::Blur));
         window.blur(cx);
     }
+}
+
+/// Empty a search field, as if it had been typed: GPUI Kit tells nobody of a
+/// text that's set, and the list would stay as it was searched.
+fn clear(state: &Entity<InputState>, window: &mut Window, cx: &mut App) {
+    set_text(state, "", window, cx);
+    state.update(cx, |_, cx| cx.emit(InputEvent::Change));
 }
 
 /// Set an input's text if it isn't that already: setting it moves the
