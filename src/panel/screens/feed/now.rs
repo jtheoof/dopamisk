@@ -84,16 +84,6 @@ const OPTIONS: [(&str, [Choose; 3]); 2] = [
     ),
 ];
 
-/// How the rows look, in the window's menu.
-const LOOKS: [Choose; 2] = [
-    (
-        "Nearest First",
-        |o| o.nearest_first,
-        |o, on| o.nearest_first = on,
-    ),
-    ("Region", |o| o.show_region, |o, on| o.show_region = on),
-];
-
 /// What the window's menu has while this tab is open.
 pub fn menu(shared: &Shared, cx: &App) -> Groups {
     let options = &shared.config(cx).intel.feed;
@@ -102,8 +92,18 @@ pub fn menu(shared: &Shared, cx: &App) -> Groups {
         move |on, _: &mut Window, cx: &mut App| shared.edit(cx, move |c| set(&mut c.intel.feed, on))
     };
     let compact = MenuItem::compact_mode(options.compact, switch(|o, on| o.compact = on));
-    let looks = LOOKS.map(|(label, get, set)| MenuItem::check(label, get(options), switch(set)));
-    vec![vec![compact], looks.into()]
+    let order = |nearest: bool| {
+        let set = switch(|o, nearest| o.nearest_first = nearest);
+        move |window: &mut Window, cx: &mut App| set(nearest, window, cx)
+    };
+    let nearest = options.nearest_first;
+    let orders = vec![
+        MenuItem::radio("Order", "Newest First", !nearest, order(false)),
+        MenuItem::radio("Order", "Nearest First", nearest, order(true)),
+    ];
+    let region = switch(|o, on| o.show_region = on);
+    let region = MenuItem::check("Region", options.show_region, region);
+    vec![vec![compact], orders, vec![region]]
 }
 
 /// The choices of jumps, the farthest first.
