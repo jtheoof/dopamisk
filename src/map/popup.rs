@@ -1,6 +1,6 @@
-//! Where the popup over a system with intel goes, and when it fades. What
-//! it says is in `crate::intel::popup`, how it's drawn in
-//! `panel::screens::map::popup`.
+//! Where the popup by a system with intel goes, what links it to that, and
+//! when it fades. What it says is in `crate::intel::popup`, how it's drawn
+//! in `panel::screens::map::popup`.
 
 use crate::map::intel::NEW;
 
@@ -127,6 +127,20 @@ pub fn place(
     .min_by_key(covered)
 }
 
+/// The line that links the system at `at`, from `half` off its middle, to
+/// its popup: none if they touch.
+pub fn leader(at: XY, half: f32, (a, b): Area) -> Option<(XY, XY)> {
+    let to = (at.0.clamp(a.0, b.0), at.1.clamp(a.1, b.1));
+    let (dx, dy) = (to.0 - at.0, to.1 - at.1);
+    // The mark around a system is a square.
+    let far = dx.abs().max(dy.abs());
+    if far <= half {
+        return None;
+    }
+    let part = half / far;
+    Some(((at.0 + dx * part, at.1 + dy * part), to))
+}
+
 /// Whether the pointer is on its way from the system at `at` to its
 /// popup, or back: in the funnel from `reach` around the system to the
 /// whole side of the popup that faces it.
@@ -210,6 +224,17 @@ mod tests {
         // Out of sight, or in too small a window.
         assert_eq!(put((-5.0, 400.0), None, &free), None);
         assert_eq!(place((5.0, 5.0), 20.0, (1001.0, 10.0), None, &free), None);
+    }
+
+    #[test]
+    fn a_line_links_it_to_its_system() {
+        let right = ((520.0, 380.0), (820.0, 580.0));
+        let line = |at| leader(at, 14.0, right);
+        assert_eq!(line((490.0, 400.0)), Some(((504.0, 400.0), (520.0, 400.0))));
+        assert_eq!(line((600.0, 350.0)), Some(((600.0, 364.0), (600.0, 380.0))));
+        // Too near, or under it.
+        assert_eq!(line((510.0, 400.0)), None);
+        assert_eq!(line((600.0, 400.0)), None);
     }
 
     #[test]

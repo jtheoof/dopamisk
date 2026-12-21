@@ -20,6 +20,7 @@ use crate::eve_data::universe::Universe;
 use crate::map::chart::{Camera, Chart, Crosses, Kind, Stub};
 use crate::map::colors::{self, security_color, Note, Painted};
 use crate::map::intel::{Age, Intel, Layer};
+use crate::map::popup::{contains, leader};
 pub use crate::map::popup::{Area, XY};
 use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::{Rgb, Tokens};
@@ -61,6 +62,14 @@ const INTEL_GAP: f32 = 2.0;
 const SHIPS_AT: f32 = 8.0;
 /// From a system's glow to past its ships.
 const PAST_SHIPS: f32 = SHIPS_AT + ships::SIDE / 2.0 + 2.0;
+/// How long the line from a system's mark to its popup is; how much of the
+/// mark's half side a corner of it has, and at least; how wide its lines
+/// are, and those of the system picked.
+const LEADER: f32 = 14.0;
+const ARM: f32 = 0.5;
+const LEAST_ARM: f32 = 5.0;
+const MARK: f32 = 1.0;
+const PICKED_MARK: f32 = 2.0;
 /// A line of text, as much taller than its letters.
 const LEADING: f32 = 1.2;
 /// The most lines new intel shows by itself.
@@ -97,10 +106,9 @@ pub struct Scene {
     pub notes_afar: bool,
     pub intel: Rc<Layer>,
     pub now: i64,
-    /// The systems with a popup, which says their names, and where the
-    /// popups are, from the map's corner.
-    pub popups: Vec<(usize, Area)>,
-    /// What else names keep off: the details, the list and the buttons.
+    /// The systems with a popup or the card, which say their names.
+    pub linked: Vec<Linked>,
+    /// What else names keep off: the list and the buttons.
     pub beside: Vec<Area>,
     /// The map's corner in the window.
     pub origin: XY,
@@ -119,6 +127,75 @@ pub struct Scene {
     pub pressed: Option<Hit>,
     pub tokens: Tokens,
     pub font: SharedString,
+}
+
+/// A system and the popup or the card that's about it.
+pub struct Linked {
+    pub system: usize,
+    /// Where that is, from the map's corner.
+    pub area: Area,
+    /// How much of it is left to see.
+    pub left: f32,
+}
+
+/// What marks a system that something on the map is about: the corners of
+/// a square around it, and a line to its popup or card. Not a ring: those
+/// are intel, my characters, and what's pointed at.
+struct Mark {
+    at: XY,
+    /// Half its side.
+    half: f32,
+    width: f32,
+    ink: Hsla,
+    /// What's behind it, to tell it from gates.
+    edge: Hsla,
+    leader: Option<(XY, XY)>,
+}
+
+impl Mark {
+    fn paint(&self, window: &mut Window) {
+        let mut bars: Vec<Area> = Vec::new();
+        let (x, y) = self.at;
+        let (half, width) = (self.half, self.width);
+        let arm = (half * ARM).max(LEAST_ARM);
+        // From a corner along, and down, whichever corner it is.
+        let mut bar = |(ax, ay): XY, (bx, by): XY| {
+            bars.push(((ax.min(bx), ay.min(by)), (ax.max(bx), ay.max(by))));
+        };
+        for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+            let corner = (x + sx * half, y + sy * half);
+            bar(corner, (corner.0 - sx * arm, corner.1 - sy * width));
+            bar(corner, (corner.0 - sx * width, corner.1 - sy * arm));
+        }
+        if let Some((a, b)) = self.leader {
+            let w = width / 2.0;
+            // It's level or upright: along one of them only. The whole side
+            // it's from makes it one with the corners, and no gate.
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            if dx.abs() > dy.abs() {
+                let side = dx.signum();
+                bar((a.0, a.1 - w), (b.0, a.1 + w));
+                bar(
+                    (x + side * half, y - half),
+                    (x + side * (half - width), y + half),
+                );
+            } else {
+                let side = dy.signum();
+                bar((a.0 - w, a.1), (a.0 + w, b.1));
+                bar(
+                    (x - half, y + side * half),
+                    (x + half, y + side * (half - width)),
+                );
+            }
+        }
+        for &((ax, ay), (bx, by)) in &bars {
+            let out = Bounds::from_corners(pt((ax - 1.0, ay - 1.0)), pt((bx + 1.0, by + 1.0)));
+            window.paint_quad(fill(out, self.edge));
+        }
+        for &(a, b) in &bars {
+            window.paint_quad(fill(Bounds::from_corners(pt(a), pt(b)), self.ink));
+        }
+    }
 }
 
 /// What was made for this frame or the one before; the rest is dropped.
@@ -186,7 +263,8 @@ fn shape(
 }
 
 /// What goes over the ships: the names that matter, with what's said of
-/// their systems, and the rings around the systems pointed at and picked.
+/// their systems, the ring around the system pointed at, and the marks of
+/// those with a popup or the card.
 #[derive(Default)]
 pub struct OnTop {
     labels: Vec<Label>,
@@ -194,17 +272,22 @@ pub struct OnTop {
     pointed: Option<Label>,
     /// Those under the labels that a plate must not dim.
     dots: Vec<Dot>,
-    rings: Vec<(XY, f32, Hsla)>,
+    ring: Option<(XY, f32, Hsla)>,
+    marks: Vec<Mark>,
 }
 
 impl OnTop {
     pub fn paint(&self, t: &Tokens, window: &mut Window, cx: &mut App) {
         let background = color(t.map_background).opacity(PLATE);
         window.paint_layer(|window| {
-            for &(at, r, ink) in &self.rings {
+            if let Some((at, r, ink)) = self.ring {
                 ring(at, r, 1.0, ink, window);
             }
         });
+        // One over the other, as each has its own edge.
+        for mark in &self.marks {
+            window.paint_layer(|window| mark.paint(window));
+        }
         window.paint_layer(|window| {
             for label in &self.labels {
                 label.paint_plate(background, window);
@@ -354,8 +437,9 @@ impl Label {
     }
 
     /// Put it by a system of radius `r` where nothing is yet, shorter if it
-    /// has to be; false if there's no room.
-    fn place(&mut self, (x, y): XY, r: f32, taken: &mut Taken) -> bool {
+    /// has to be; false if there's no room. One that's always there goes
+    /// over others then, but not under what's in `beside` if it can.
+    fn place(&mut self, (x, y): XY, r: f32, taken: &mut Taken, beside: &Taken) -> bool {
         let spots = self.spots((x, y), r);
         for (spot, at) in spots.into_iter().enumerate() {
             (self.at, self.spot) = (at, spot);
@@ -369,9 +453,14 @@ impl Label {
             self.lines.truncate(less.max(self.least));
             self.together = 0;
             self.size = Self::size(&self.lines);
-            return self.place((x, y), r, taken);
+            return self.place((x, y), r, taken, beside);
         }
-        (self.at, self.spot) = (spots[0], 0);
+        let seen = |&spot: &usize| {
+            let ((x, y), (w, h)) = (spots[spot], self.size);
+            beside.is_free(((x, y), (x + w, y + h)))
+        };
+        self.spot = (0..spots.len()).find(seen).unwrap_or(0);
+        self.at = spots[self.spot];
         if self.always {
             taken.add(self.area());
         }
@@ -559,12 +648,18 @@ pub fn radius(gap: f32) -> f32 {
     (gap * RADIUS).clamp(RADII.0, RADII.1)
 }
 
-/// From the middle of a system to its popup: past the glow, and the ships
+/// From the middle of a system to its mark: past the glow, and the ships
 /// with `ships`.
 pub fn clearance(gap: f32, ships: bool) -> f32 {
     let ships = ships && gap >= CLOSE;
     let past = if ships { PAST_SHIPS } else { 0.0 };
     radius(gap).max(SMALLEST_RING / 2.0) + RING + 4.0 + past
+}
+
+/// From the middle of a system to its popup or card: there's a line from
+/// its mark to that.
+pub fn aside(gap: f32, ships: bool) -> f32 {
+    clearance(gap, ships) + LEADER
 }
 
 /// From the middle of a system to the middles of the ships around it.
@@ -843,14 +938,16 @@ impl Scene {
                 label.paint_text(window, cx);
             }
         });
-        let rings = self.rings(&places, r);
+        let ring = self.ring(&places, r);
+        let marks = self.marks(&places, origin, gap);
         (
             opens,
             OnTop {
                 dots: self.dots_under(over.iter().chain(&pointed), &places, &seen, r),
                 labels: over,
                 pointed,
-                rings,
+                ring,
+                marks,
             },
         )
     }
@@ -916,16 +1013,48 @@ impl Scene {
         }
     }
 
-    /// Around the systems pointed at and picked.
-    fn rings(&self, places: &[XY], r: f32) -> Vec<(XY, f32, Hsla)> {
+    /// Around the system pointed at.
+    fn ring(&self, places: &[XY], r: f32) -> Option<(XY, f32, Hsla)> {
+        let at = *places.get(self.hovered?)?;
+        // Its popup, or being picked, marks it already.
+        let system = self.chart.nodes[self.hovered?].system;
+        let marked = self.hovered == self.picked || self.linked.iter().any(|l| l.system == system);
         let size = (r + RING).max(SMALLEST_RING) + RING;
-        let shown = [
-            (self.hovered, self.tokens.text_secondary),
-            (self.picked, self.tokens.text_strong),
-        ];
-        let ring =
-            |(node, ink): (Option<usize>, Rgb)| Some((*places.get(node?)?, size, color(ink)));
-        shown.into_iter().filter_map(ring).collect()
+        (!marked).then(|| (at, size, color(self.tokens.text_secondary)))
+    }
+
+    /// Of the systems with a popup, then of the one picked, also while its
+    /// card has no room.
+    fn marks(&self, places: &[XY], (left, top): XY, gap: f32) -> Vec<Mark> {
+        let t = &self.tokens;
+        let link = |system: usize| self.linked.iter().find(|l| l.system == system);
+        let mark = |node: usize| {
+            let at = *places.get(node)?;
+            let system = self.chart.nodes[node].system;
+            let picked = Some(node) == self.picked;
+            let half = clearance(gap, self.room_for_ships(system, gap) > 0.0);
+            let link = link(system);
+            let seen = link.map_or(1.0, |l| l.left);
+            let (width, ink) = match picked {
+                true => (PICKED_MARK, t.text_strong),
+                false => (MARK, t.text),
+            };
+            let to = link.and_then(|l| {
+                let ((a, b), (c, d)) = l.area;
+                leader(at, half, ((a + left, b + top), (c + left, d + top)))
+            });
+            Some(Mark {
+                at,
+                half,
+                width,
+                ink: color(ink).opacity(seen),
+                edge: color(t.map_background).opacity(PLATE * seen),
+                leader: to,
+            })
+        };
+        let popups = self.linked.iter().filter_map(|l| self.chart.node(l.system));
+        let popups = popups.filter(|n| Some(*n) != self.picked);
+        popups.chain(self.picked).filter_map(mark).collect()
     }
 
     /// Who's in each system: the main, or the first, and how many more.
@@ -998,7 +1127,7 @@ impl Scene {
             let friends = intel.crowd.friendly().filter(|_| !intel.only_friends);
             said.extend(friends.map(|friends| (friends.into(), t.friend)));
             say_all(said, shaped);
-            // The details have the rest of the system picked.
+            // The card has the rest of the system picked.
             if (new || all) && !picked {
                 let more = rest.iter().filter(|line| **line != what);
                 for line in more.take(INTEL_LINES) {
@@ -1051,7 +1180,11 @@ impl Scene {
         let mut pointed = None;
         for &n in seen {
             let system = self.chart.nodes[n].system;
-            if self.popups.iter().any(|p| p.0 == system) {
+            // The popup says it. Of one that's under a popup, a name beside
+            // that would belong to nothing.
+            let (x, y) = (places[n].0 - self.origin.0, places[n].1 - self.origin.1);
+            let said = |l: &Linked| l.system == system || contains(l.area, (x, y));
+            if self.linked.iter().any(said) {
                 continue;
             }
             if Some(n) == self.hovered {
@@ -1086,12 +1219,26 @@ impl Scene {
         });
         let mut taken = Taken::default();
         let mut beside = Taken::default();
-        let popups = self.popups.iter().map(|p| p.1);
+        let popups = self.linked.iter().map(|l| l.area);
         for (a, b) in popups.chain(self.beside.iter().copied()) {
             let (x, y) = self.origin;
             let area = ((a.0 + x, a.1 + y), (b.0 + x, b.1 + y));
             taken.add(area);
             beside.add(area);
+        }
+        // The lines to the popups.
+        for mark in self.marks(places, self.origin, gap) {
+            let half = mark.half;
+            let ((ax, ay), (bx, by)) = mark.leader.unwrap_or((mark.at, mark.at));
+            let line = (
+                (ax.min(bx) - 2.0, ay.min(by) - 2.0),
+                (ax.max(bx) + 2.0, ay.max(by) + 2.0),
+            );
+            let (x, y) = mark.at;
+            for area in [line, ((x - half, y - half), (x + half, y + half))] {
+                taken.add(area);
+                beside.add(area);
+            }
         }
         if gap >= NAMES {
             let disc = |(x, y): XY, r: f32| ((x - r, y - r), (x + r, y + r));
@@ -1114,7 +1261,7 @@ impl Scene {
             }
         }
         labels.retain_mut(|(at, label)| {
-            let placed = label.place(*at, r, &mut taken);
+            let placed = label.place(*at, r, &mut taken, &beside);
             // The longer one is there instead.
             let is_pointed = pointed.as_ref().is_some_and(|(p, _)| p == at);
             if placed && is_pointed && label.region.is_none() {
@@ -1234,11 +1381,14 @@ mod tests {
     #[test]
     fn names_go_where_there_is_room() {
         let mut taken = Taken::default();
+        let beside = Taken::default();
         let mut label = |at: XY, always| {
             let mut label = Label::new(at, vec![], false);
             label.always = always;
             label.size = (80.0, 15.0);
-            label.place(at, 5.0, &mut taken).then_some(label.at)
+            label
+                .place(at, 5.0, &mut taken, &beside)
+                .then_some(label.at)
         };
         let first = label((100.0, 100.0), false).unwrap();
         assert!(first.0 > 100.0 && first.1 > 100.0);
@@ -1258,12 +1408,13 @@ mod tests {
     fn labels_are_shortened_before_they_cover_another() {
         // Room for a line and no more, all around.
         let line = line_height();
+        let beside = Taken::default();
         let mut taken = Taken::default();
         taken.add(((0.0, 103.0 + line), (300.0, 400.0)));
         taken.add(((0.0, 0.0), (300.0, 97.0 - line)));
         let mut label = Label::new((100.0, 100.0), vec![vec![], vec![], vec![]], true);
         label.least = 1;
-        assert!(label.place((100.0, 100.0), 5.0, &mut taken));
+        assert!(label.place((100.0, 100.0), 5.0, &mut taken, &beside));
         assert_eq!(label.lines.len(), 1);
         // What only makes sense together goes as one, with room for a third.
         let mut label = Label::new((100.0, 600.0), vec![vec![]; 4], true);
@@ -1271,8 +1422,25 @@ mod tests {
         let mut taken = Taken::default();
         taken.add(((0.0, 603.0 + 3.0 * line), (300.0, 900.0)));
         taken.add(((0.0, 0.0), (300.0, 597.0 - 3.0 * line)));
-        assert!(label.place((100.0, 600.0), 5.0, &mut taken));
+        assert!(label.place((100.0, 600.0), 5.0, &mut taken, &beside));
         assert_eq!(label.lines.len(), 2);
+    }
+
+    #[test]
+    fn labels_that_must_be_there_are_not_under_a_card() {
+        let everything = ((-500.0, -500.0), (500.0, 500.0));
+        let (mut taken, mut beside) = (Taken::default(), Taken::default());
+        taken.add(everything);
+        let mut label = Label::new((100.0, 100.0), vec![], true);
+        (label.always, label.size) = (true, (80.0, 15.0));
+        // A card at the right: left of its system, over whatever is there.
+        beside.add(((110.0, 0.0), (400.0, 300.0)));
+        assert!(label.place((100.0, 100.0), 5.0, &mut taken, &beside));
+        assert!(label.at.0 + 80.0 < 100.0);
+        // All of it is under something: where it is otherwise.
+        beside.add(everything);
+        assert!(label.place((100.0, 100.0), 5.0, &mut taken, &beside));
+        assert!(label.at.0 > 100.0);
     }
 
     #[test]

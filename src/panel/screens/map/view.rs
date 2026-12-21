@@ -20,7 +20,7 @@ use gpui::{
     WeakEntity, Window,
 };
 
-use super::canvas::{self, Hit, OnTop, Scene, Shaped, REACH};
+use super::canvas::{self, Hit, Linked, OnTop, Scene, Shaped, REACH};
 use super::popup;
 use super::ships::Ships;
 use super::{Map, Shared, Tab, MOST_JUMPS};
@@ -1389,12 +1389,22 @@ impl MapView {
         // What a popup nobody asked for never hides: what's going on
         // elsewhere, and my characters.
         let fresh = map.intel.iter().filter(|(_, i)| i.is_fresh(now));
+        let around = |s: usize, reach: f32| {
+            let (x, y) = at(s)?;
+            Some((s, ((x - reach, y - reach), (x + reach, y + reach))))
+        };
         let keep: Vec<(usize, Area)> = (fresh.map(|(s, _)| s))
             .chain(mine.positions.iter().map(|(_, s)| s))
-            .filter_map(|&s| {
-                let (x, y) = at(s)?;
-                Some((s, ((x - REACH, y - REACH), (x + REACH, y + REACH))))
-            })
+            .filter_map(|&s| around(s, REACH))
+            .collect();
+        // Nor what marks the others that have a popup, and the one picked.
+        let has_ships = |system: usize| {
+            map.settings.ships_around
+                && (map.intel.get(&system)).is_some_and(|i| !i.ships.is_empty())
+        };
+        let marked = systems.iter().copied().chain(map.picked);
+        let marks: Vec<(usize, Area)> = marked
+            .filter_map(|s| around(s, canvas::clearance(gap, has_ships(s))))
             .collect();
         let pilots = map.shared.pilots.read(cx);
         let who = map.shared.standings.read(cx).known();
@@ -1408,9 +1418,7 @@ impl MapView {
                 let stats = |id| pilots.stats(id);
                 Rc::new(Popup::new(found, IN_POPUP, types, &who, stats))
             });
-            let ships = map.settings.ships_around
-                && (map.intel.get(&system)).is_some_and(|i| !i.ships.is_empty());
-            let aside = canvas::clearance(gap, ships);
+            let aside = canvas::aside(gap, has_ships(system));
             let size = (popup::width(&popup).into(), popup::height(&popup).into());
             let Some((spot, area)) = place(at, aside, size, before.get(&system).copied(), room)
             else {
@@ -1437,7 +1445,7 @@ impl MapView {
             let mut taken: Vec<Area> = open.iter().map(|p| p.area).chain(card).collect();
             let is_pointed = Some(system) == pointed;
             if !is_pointed {
-                let others = keep.iter().filter(|(s, _)| *s != system);
+                let others = keep.iter().chain(&marks).filter(|(s, _)| *s != system);
                 taken.extend(others.map(|&(_, area)| area));
                 taken.extend(self.legend_at.get());
             }
@@ -1567,7 +1575,13 @@ impl MapView {
             notes_afar: mode == Mode::Mining,
             intel: map.intel.clone(),
             now,
-            popups: self.popups.iter().map(|p| (p.system, p.area)).collect(),
+            linked: (self.popups.iter())
+                .map(|p| Linked {
+                    system: p.system,
+                    area: p.area,
+                    left: p.left,
+                })
+                .collect(),
             beside: (self.covered(map.lens.borrow().size, cx).into_iter())
                 .chain(self.buttons_at.get())
                 .collect(),
