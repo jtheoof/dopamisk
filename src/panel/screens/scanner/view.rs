@@ -399,8 +399,8 @@ impl ScannerView {
                                 .child(Truncated::new("failed", failed)),
                         )
                         .child(
-                            Button::new("retry", "Reload")
-                                .icon(icons::RELOAD)
+                            // As Assets' Reload: the line keeps its room.
+                            Button::icon_only("retry", icons::RELOAD, "Reload")
                                 .tip("Ask EVE again about those without an answer")
                                 .on_click(retry),
                         ),
