@@ -294,7 +294,7 @@ impl NowView {
             self.farther = model::rows(&self.known, &Asked { range, ..asked }).len();
         }
         self.by_system = rows.iter().map(|r| (r.system, r.clone())).collect();
-        let height = intel_rows::row_height(self.options.compact);
+        let height = intel_rows::row_height(self.options.compact, size::MESSAGE_LINE);
         if self.rows.set(rows, height, self.pointer.at) || self.rows.is_empty() {
             cx.notify();
         }
@@ -482,7 +482,8 @@ fn line(row: &Rc<Row>, options: &IntelFeed, now: i64, who: &Standings, t: &Token
             words.insert(begins - 1, before.into_any_element());
         }
     }
-    intel_rows::row(row.system, options.compact, when, words, t)
+    let line = size::MESSAGE_LINE;
+    intel_rows::row(row.system, options.compact, line, when, words, t)
 }
 
 /// Add who and what is there, or was, to a row's words.

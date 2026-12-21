@@ -725,6 +725,17 @@ always has.
 4 px above and below and a `divider` between them. What a message is
 about stands out in the text without boxes: a 14 px icon in
 `text-secondary` before a name in `text-strong`, `primary` for systems.
+In Intel Reports a ship has its picture there, and a pilot their portrait
+and the logos of their corporation and alliance, 2 px apart, then the flag,
+the name, and both tickers in `text-secondary`, a size smaller. They're
+28 px and make their lines as high, or 20 px in a compact row, which stays
+24 px. Lines with them are 4 px apart where a message wraps, but for a
+compact row's. Nothing moves when a picture comes: its place is there, with
+the 14 px icon in it. Who a pilot flies for comes in one step, and may move
+what's after it: the tickers take room, and an alliance they turn out not
+to have gives its place up, as holes in a sentence look broken. So does a
+flag, if there's nothing to know it by.
+Without pictures, an option, it's the icons alone.
 Words that ask for attention have a `warning` icon before them: they
 aren't in `warning` themselves, which isn't readable in every theme.
 "clr" and "clear" are "Clear" after a check, both in `positive`.
@@ -965,12 +976,12 @@ good standing with me, my corporation or my alliance.
   (friendly)".
 - **Where it would be too much,** colour is left out: in the Scanner the
   flag alone tells. What's gone is grey, friends too. Reports show a
-  message as it was written: its pilots have their flags, and its ships
-  none.
+  message as it was written, but for "clr" and the tickers: its pilots have
+  their flags, and its ships none.
 - **Hostiles come first**, and tags and danger are theirs: a friend's are
   only in the details.
 - **Nothing moves when it's found out.** The flag has its place from the
-  start, and a card its height.
+  start, and a card its height. Reports are sentences: see Messages.
 - **Copy as Image shows none of it**, nor an order that would tell: who's
   a friend is the player's own business.
 

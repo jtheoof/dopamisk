@@ -49,6 +49,9 @@ pub mod size {
     pub const FORM_ROW: Pixels = px(40.);
     /// A line of a list of messages: a compact one's whole row.
     pub const MESSAGE_LINE: Pixels = px(24.);
+    /// A picture in a message, and in a compact row's, which stays as high.
+    pub const MESSAGE_PICTURE: Pixels = px(28.);
+    pub const MESSAGE_PICTURE_SMALL: Pixels = px(20.);
     /// How long ago, before what's known of a system: fits "23h 59m".
     pub const AGE: Pixels = px(60.);
     /// The words before a line of options.

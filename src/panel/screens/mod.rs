@@ -14,6 +14,7 @@ mod intel_rows;
 mod logins;
 mod map;
 mod mining;
+mod report_pictures;
 mod reports;
 mod scanner;
 mod sync;

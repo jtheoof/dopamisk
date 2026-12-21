@@ -2,6 +2,7 @@
 //! how a system, a pilot or a ship is drawn in one, the toolbar over it,
 //! and what's shown instead when there's no intel.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -42,6 +43,9 @@ pub trait Row: 'static {
 pub struct Rows<T> {
     rows: Rc<Vec<Rc<T>>>,
     list: ListState,
+    /// The places of those last drawn: the ones in sight, and those next to
+    /// them that weren't measured yet.
+    drawn: Rc<RefCell<Vec<usize>>>,
     newest_last: bool,
     hold_at_top: bool,
     /// It was at its top, and the row pointed at keeps it from there.
@@ -56,6 +60,7 @@ impl<T: Row> Rows<T> {
         Rows {
             rows: Rc::default(),
             list: new_list(newest_last),
+            drawn: Rc::default(),
             newest_last,
             hold_at_top: false,
             held: false,
@@ -201,6 +206,20 @@ impl<T: Row> Rows<T> {
             .map(|(_, row)| &**row)
     }
 
+    /// The places of the rows last drawn, in order.
+    pub fn drawn(&self) -> Vec<usize> {
+        let mut drawn = self.drawn.borrow().clone();
+        drawn.sort_unstable();
+        drawn.dedup();
+        drawn
+    }
+
+    /// The rows last drawn, then up to `ahead` after them, and before.
+    pub fn around(&self, ahead: usize) -> impl Iterator<Item = &Rc<T>> {
+        let places = around(self.drawn(), ahead);
+        places.into_iter().filter_map(|i| self.rows.get(i))
+    }
+
     /// The list, filling what's left of its window. Each row is drawn by
     /// `draw`.
     pub fn element<V: 'static>(
@@ -210,9 +229,13 @@ impl<T: Row> Rows<T> {
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> Stateful<Div> {
-        let rows = self.rows.clone();
+        let (rows, drawn) = (self.rows.clone(), self.drawn.clone());
+        drawn.borrow_mut().clear();
         let rows = list(self.list.clone(), move |i, window, cx| match rows.get(i) {
-            Some(row) => draw(row, window, cx),
+            Some(row) => {
+                drawn.borrow_mut().push(i);
+                draw(row, window, cx)
+            }
             None => div().into_any_element(),
         });
         let ring = frame::shows_ring(&self.focus, window);
@@ -326,10 +349,20 @@ fn staying(old: &[usize], new: &[usize]) -> Vec<(usize, usize)> {
     run
 }
 
-/// How high a row of one line is.
-pub fn row_height(compact: bool) -> Pixels {
+/// These places, then so many after the last, and before the first.
+fn around(places: Vec<usize>, ahead: usize) -> Vec<usize> {
+    let (Some(&first), Some(&last)) = (places.first(), places.last()) else {
+        return places;
+    };
+    let before = (first.saturating_sub(ahead)..first).rev();
+    let after = last + 1..=last + ahead;
+    places.into_iter().chain(after).chain(before).collect()
+}
+
+/// How high a row of one line, itself so high, is.
+pub fn row_height(compact: bool, line: Pixels) -> Pixels {
     let divider = if compact { Pixels::ZERO } else { size::LINE };
-    size::MESSAGE_LINE + padding(compact) * 2. + divider
+    line + padding(compact) * 2. + divider
 }
 
 /// Above and below a row.
@@ -341,10 +374,11 @@ fn padding(compact: bool) -> Pixels {
     }
 }
 
-/// A row: when, then words that wrap like a sentence's.
+/// A row: when, then words that wrap like a sentence's, in lines so high.
 pub fn row(
     key: usize,
     compact: bool,
+    line: Pixels,
     when: impl IntoElement,
     words: Vec<AnyElement>,
     t: &Tokens,
@@ -357,7 +391,7 @@ pub fn row(
         .gap(size::S12)
         .px(size::S12)
         .py(padding(compact))
-        .line_height(size::MESSAGE_LINE)
+        .line_height(line)
         .when(!compact, |d| d.border_b_1().border_color(color(t.divider)))
         .child(when)
         .child(
@@ -368,6 +402,8 @@ pub fn row(
                 .min_w_0()
                 .items_center()
                 .gap_x(size::S8)
+                // Lines as high as their pictures would touch.
+                .when(line > size::MESSAGE_LINE, |d| d.gap_y(size::S4))
                 .children(words),
         )
         .into_any_element()
@@ -444,6 +480,30 @@ pub fn known_pilot(
     who: &Standings,
     t: &Tokens,
 ) -> AnyElement {
+    let name = pilot_name(id, name, there, who, t);
+    let Some(standing) = who.of(id) else {
+        let mark = color(t.text_secondary);
+        return marked(mark, icons::PILOT, mark, name.into_any_element()).into_any_element();
+    };
+    div()
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap(size::S4)
+        .child(flag(Some(standing.flag)))
+        .child(name)
+        .into_any_element()
+}
+
+/// Their name alone, in a friend's colour if they are one. What they are to
+/// me is its tooltip.
+pub fn pilot_name(
+    id: u64,
+    name: impl Into<SharedString>,
+    there: bool,
+    who: &Standings,
+    t: &Tokens,
+) -> Stateful<Div> {
     let standing = who.of(id);
     let ink = color(match standing {
         _ if !there => t.text_secondary,
@@ -451,38 +511,25 @@ pub fn known_pilot(
         _ => t.text_strong,
     });
     let why = || who.unknown_because(id).to_string();
-    let name = div()
+    div()
         .id(("pilot", id))
         .min_w_0()
-        .tip(standing.map_or_else(why, sides::words))
-        .child(name.into());
-    let Some(standing) = standing else {
-        return marked(
-            color(t.text_secondary),
-            icons::PILOT,
-            ink,
-            name.into_any_element(),
-        )
-        .into_any_element();
-    };
-    div()
-        .flex()
-        .min_w_0()
-        .items_center()
-        .gap(size::S4)
         .text_color(ink)
-        .child(flag(Some(standing.flag)))
-        .child(name)
-        .into_any_element()
+        .tip(standing.map_or_else(why, sides::words))
+        .child(name.into())
 }
 
 /// "3 × Sabre".
 pub fn ships(name: &str, count: u32, ink: Hsla, t: &Tokens) -> AnyElement {
-    let said = match count {
+    let said = text(so_many(name, count));
+    marked(color(t.text_secondary), icons::SHIP, ink, said).into_any_element()
+}
+
+pub fn so_many(name: &str, count: u32) -> String {
+    match count {
         1 => name.to_string(),
         n => format!("{n} × {name}"),
-    };
-    marked(color(t.text_secondary), icons::SHIP, ink, text(said)).into_any_element()
+    }
 }
 
 /// Words that ask for attention.
@@ -618,6 +665,12 @@ mod tests {
         assert_eq!(top(2, -5.), (2, line * 5.));
         // Nothing more above.
         assert_eq!(top(1, 50.), (0, Pixels::ZERO));
+    }
+
+    #[test]
+    fn those_in_sight_come_first() {
+        assert_eq!(around(vec![2, 3], 3), [2, 3, 4, 5, 6, 1, 0]);
+        assert_eq!(around(vec![], 3), [] as [usize; 0]);
     }
 
     #[test]

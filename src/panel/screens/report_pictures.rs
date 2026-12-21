@@ -1,0 +1,122 @@
+//! Pilots and ships with their pictures in Intel Reports' messages: a ship
+//! as EVE draws it, a pilot's portrait, who they fly for, and which of it
+//! to look up. Without pictures they're as in the Feed (`intel_rows`).
+
+use gpui::{div, prelude::*, AnyElement, Div, Pixels};
+use gpui_kit_assets::IconName;
+
+use super::intel_rows::{part, pilot_name, so_many};
+use crate::config::IntelReports;
+use crate::intel::follow::Heard;
+use crate::intel::read::Kind;
+use crate::panel::kit::{self, flag, icons, Tip as _};
+use crate::panel::pilots::{logo, Known, Viewer};
+use crate::panel::theme::{color, size, text};
+use crate::panel::tokens::Tokens;
+use crate::pilots::groups::GroupId;
+use crate::pilots::pictures::Picture;
+use crate::standings::Standings;
+
+/// How big a picture is, if there are any.
+pub fn side(options: &IntelReports) -> Option<Pixels> {
+    options.pictures.then_some(match options.compact {
+        true => size::MESSAGE_PICTURE_SMALL,
+        false => size::MESSAGE_PICTURE,
+    })
+}
+
+/// The pilots and ships a message names.
+pub fn named(heard: &Heard) -> impl Iterator<Item = Picture> + '_ {
+    let kinds = heard.report.tokens.iter().filter_map(|t| t.kind.as_ref());
+    kinds.filter_map(|kind| match kind {
+        Kind::Pilot(id) => Some(Picture::Pilot(*id)),
+        Kind::Ship { ship, .. } => Some(Picture::Item(*ship)),
+        _ => None,
+    })
+}
+
+/// What the pictures are drawn from.
+pub struct Pictures<'a> {
+    pub known: &'a Known,
+    pub who: &'a Standings,
+    pub side: Pixels,
+    pub t: &'a Tokens,
+}
+
+impl Pictures<'_> {
+    pub fn ship(&self, id: u32, name: &str, count: u32) -> AnyElement {
+        let name = part(color(self.t.text_strong), so_many(name, count));
+        self.line()
+            .child(self.picture(Picture::Item(id), icons::SHIP))
+            .child(name)
+            .into_any_element()
+    }
+
+    /// Portrait, logos, flag, name and tickers. There's room for both logos
+    /// until all is known of who they fly for: then the tickers come and
+    /// what they don't have goes, in one step.
+    pub fn pilot(&self, id: u64, name: &str) -> AnyElement {
+        let settled = self.known.is_settled(id);
+        let (corporation, alliance) = match self.known.flies_for(id) {
+            Some((corporation, alliance)) => (Some(corporation), alliance),
+            None => (None, None),
+        };
+        let logos = [("corporation", corporation), ("alliance", alliance)];
+        let logos = (logos.into_iter())
+            .filter(|(_, group)| group.is_some() || !settled)
+            .map(|(of, group)| self.logo(of, id, group));
+        let pictures = div()
+            .flex()
+            .flex_none()
+            .gap(size::S2)
+            .child(self.picture(Picture::Pilot(id), icons::PILOT))
+            .children(logos);
+        let tickers = [corporation, alliance].into_iter().flatten();
+        let tickers = tickers.filter_map(|group| self.known.group(group));
+        let tickers: Vec<&str> = tickers.map(|g| g.ticker.as_str()).collect();
+        let standing = self.who.of(id);
+        let has_flag = standing.is_some() || !self.who.is_looked_up(id);
+        self.line()
+            // In a narrow window the name goes below, in one piece.
+            .flex_wrap()
+            .child(pictures)
+            .when(has_flag, |d| d.child(flag(standing.map(|s| s.flag))))
+            .child(pilot_name(id, name.to_string(), true, self.who, self.t))
+            .when(settled && !tickers.is_empty(), |d| {
+                let tickers = part(color(self.t.text_secondary), tickers.join(" "));
+                d.child(tickers.flex_none().text_size(text::DETAIL))
+            })
+            .into_any_element()
+    }
+
+    /// Farther from what's next than its parts are from each other.
+    fn line(&self) -> Div {
+        div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap(size::S4)
+            .mr(size::S4)
+    }
+
+    fn picture(&self, what: Picture, instead: IconName) -> Div {
+        let there = self.known.picture(Viewer::Reports, what);
+        kit::picture(there, self.side, instead, color(self.t.text_secondary))
+    }
+
+    /// Who `pilot` flies for, with the name as its tooltip, or an icon where
+    /// it goes until that's known.
+    fn logo(&self, of: &'static str, pilot: u64, group: Option<GroupId>) -> AnyElement {
+        let Some(group) = group else {
+            let ink = color(self.t.text_secondary);
+            return kit::picture(None, self.side, icons::CHARACTERS, ink).into_any_element();
+        };
+        let picture = self.picture(logo(group), icons::CHARACTERS);
+        match self.known.group(group) {
+            Some(known) => (picture.id((of, pilot)))
+                .tip(known.name.clone())
+                .into_any_element(),
+            None => picture.into_any_element(),
+        }
+    }
+}

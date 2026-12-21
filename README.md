@@ -314,7 +314,9 @@ To know, Dopamisk asks ESI for the IDs of your characters by their names, then w
 
 #### Intel Reports
 
-**Intel Reports**, at the bottom of the sidebar, opens in a window of its own: the last hour of the intel channels, with the systems, pilots, ships, camps and kills standing out, and how many jumps each system is from your nearest character. Search finds what was meant as well as what was written ("sabre" also finds it in Chinese), and the options show the reporter, the channel or the region, put the newest last, or make the rows compact. The times are EVE's.
+**Intel Reports**, at the bottom of the sidebar, opens in a window of its own: the last hour of the intel channels, with the systems, pilots, ships, camps and kills standing out, and how many jumps each system is from your nearest character. Ships have their picture, and pilots their portrait, with the logos and tickers of the corporation and alliance they fly for. Search finds what was meant as well as what was written ("sabre" also finds it in Chinese), and the options show the reporter, the channel or the region, put the newest last, make the rows compact, or leave out the pictures. The times are EVE's.
+
+For **Pictures**, on to begin with, Dopamisk asks about the pilots and ships in the messages you scroll to, by their IDs: ESI for who the pilots fly for, and EVE's image server for the pictures. With it off, this window asks for neither. The answers are kept as those for the [map](#map) are, which has an option of its own.
 
 #### Feed
 
@@ -359,7 +361,7 @@ To notice scans, Dopamisk looks at text as it's copied, on your computer only. A
 - The two buttons at the bottom right: **Focus Current Location** shows where your main is, without following them from then on, and **Fit to Window** shows everything.
 - Keys: arrows move, `+` and `-` zoom, `Space` or `0` shows everything, `Enter` shows where your main is, `F` follows, `Ctrl+F` searches, `Esc` closes the popups, then a system's details, then the Feed.
 
-While the map is open, Dopamisk asks about the pilots it shows, in popups and details, about those in the Feed while it's listed, and while a [notification](#alerts) about intel or a kill is on screen about those on it, and no others: zKillboard for their records, ESI for who they fly for, and EVE's image server for pictures. Only their IDs are sent, a few at a time, and for the Feed, notifications and popups you didn't open yourself no more than 30 records at once, then one every two minutes. The answers are kept in `scanner.json`, `groups.json` and `pictures/` in `~/.cache/dopamisk/`. With tags and danger switched off, zKillboard isn't asked for records; with portraits and logos off, no picture is fetched, for [Assets](#assets) neither.
+While the map is open, Dopamisk asks about the pilots it shows, in popups and details, about those in the Feed while it's listed, and while a [notification](#alerts) about intel or a kill is on screen about those on it, and no others ([Intel Reports](#intel-reports) asks for less, about its own): zKillboard for their records, ESI for who they fly for, and EVE's image server for pictures. Only their IDs are sent, a few at a time, and for the Feed, notifications and popups you didn't open yourself no more than 30 records at once, then one every two minutes. The answers are kept in `scanner.json`, `groups.json` and `pictures/` in `~/.cache/dopamisk/`. With tags and danger switched off, zKillboard isn't asked for records; with portraits and logos off, no picture is fetched for any of these, nor for [Assets](#assets); Intel Reports has an option of its own.
 
 #### Assets
 
