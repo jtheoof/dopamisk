@@ -247,6 +247,8 @@ impl Assets {
             if ids.is_empty() {
                 self.choices = Choices::default();
             }
+            let there = |name: &mut String| logins.iter().any(|l| l.name == *name);
+            self.choices.owner.take_if(|owner| !there(owner));
             cx.background_spawn(async move { Disk::shared().keep_only(&ids) })
                 .detach();
         }

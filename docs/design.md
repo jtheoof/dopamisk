@@ -710,6 +710,27 @@ the Intel Scanner still have all of their options behind one button. A
 setting is in one place, never both. In a window with tabs `⋮` has what the
 open one can do, and is left out with a tab that can do nothing.
 
+**What a window keeps.** A window opens as it was left, also after a restart:
+its size, its tab, what's set in `⋮`, the channel or the range, the filters,
+the order, the columns, and whether its options are shown. It's saved as it
+changes, with no button for it. A new setting is saved from the start. What
+isn't kept:
+
+- **The search text**, as in EVE: a window that opens with an old search on
+  looks empty for no reason. The Feed keeps it from one tab to the other.
+- **Where one was in what's shown**: how far it's scrolled, what's picked or
+  open, and the map's place and zoom, which last until Dopamisk stops.
+- **What wasn't chosen by hand**: a tab opened by a notification, a link or a
+  command lasts until Dopamisk stops. Back and Forward are by hand.
+- **The options of the Feed's list** over the map and beside the dock: there's
+  less room there, so they start closed.
+- **The window's place on the screen**: Wayland leaves it to the desktop.
+
+A choice that isn't there now, as a channel no longer read, counts as none
+until it's there again. One that leaves something out says so, as it may have
+been made days ago: "Nothing was reported in … in the last hour.", with "Show
+All Channels"; "1 ship on grid, 49 more off grid".
+
 **Tooltip.** `surface-tooltip`, title in `text`, details in
 `text-secondary`, 8–12 px padding, no border. It shows at once, with
 no delay.
@@ -763,9 +784,9 @@ two in a window under 560 px high: more scroll, with a scrollbar. A name
 too long for the window is cut off, and then first in the tooltip. New
 Filter is at the right, with a `?` on what several at once show. Nothing
 is hidden by a filter that isn't said, which counts most when the window
-opens with some on: which are on is kept with the filters, unlike what's
-in Search and whose assets are shown. The count is green, and its
-tooltip has the names.
+opens with some on: which are on is kept with the filters, and whose
+assets are shown is kept as well, but not what's in Search. The count is
+green, and its tooltip has the names.
 
 **Filter editor.** In the strip's place. A line per condition, dropdowns from
 the general to the particular: what's compared ("Group"), how ("Is", left

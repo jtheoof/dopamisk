@@ -56,7 +56,8 @@ pub struct AssetsView {
     pub(super) state: Entity<Assets>,
     pub(super) shared: Shared,
     search: Entity<InputState>,
-    /// Whose to show: everyone's if None.
+    /// Whose to show: everyone's if None. Who was chosen may have nothing
+    /// now, or not be read yet.
     owner: Option<String>,
     owners: Choices<Choice<Option<String>>>,
     /// Who jumps are counted from: the nearest if None.
@@ -244,14 +245,24 @@ impl AssetsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx));
-        let (owners, pick_owner) = Choices::new(window, cx, |this: &mut Self, owner, _, cx| {
-            this.owner = owner;
-            this.look(true, cx);
-        });
-        let (froms, pick_from) = Choices::new(window, cx, |this: &mut Self, from, _, cx| {
-            this.from = from;
-            this.sort(cx);
-        });
+        let (owners, pick_owner) = Choices::new(
+            window,
+            cx,
+            |this: &mut Self, owner: Option<String>, _, cx| {
+                this.owner = owner.clone();
+                (this.state).update(cx, |s, cx| s.choose(|c| c.owner = owner, cx));
+                this.look(true, cx);
+            },
+        );
+        let (froms, pick_from) = Choices::new(
+            window,
+            cx,
+            |this: &mut Self, from: Option<String>, _, cx| {
+                this.from = from.clone();
+                (this.state).update(cx, |s, cx| s.choose(|c| c.from = from, cx));
+                this.sort(cx);
+            },
+        );
         let (sorts, pick_sort) = Choices::new(window, cx, |this: &mut Self, sort, _, cx| {
             this.state
                 .update(cx, |s, cx| s.choose(|c| c.sort = sort, cx));
@@ -345,13 +356,10 @@ impl AssetsView {
         let sort = state.choices.sort;
         let owners = state.tree.owners.clone();
         let positions = self.shared.intel.read(cx).positions.clone();
-        if self.owner.as_ref().is_some_and(|o| !owners.contains(o)) {
-            self.owner = None;
-        }
-        let there = |from: &String| positions.iter().any(|(name, _)| name == from);
-        if self.from.as_ref().is_some_and(|from| !there(from)) {
-            self.from = None;
-        }
+        let owner = state.choices.owner.clone();
+        self.owner = owner.filter(|o| owners.contains(o));
+        let from = state.choices.from.clone();
+        self.from = from.filter(|from| positions.iter().any(|(name, _)| name == from));
         let named = |first: &'static str, before: &str, names: Vec<String>| {
             let mut choices = vec![Choice::new(None, first)];
             let name = |n: String| Choice::new(Some(n.clone()), format!("{before}{n}"));

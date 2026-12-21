@@ -450,7 +450,8 @@ impl ScannerView {
         let filters = [Filter::All, Filter::OnGrid, Filter::OffGrid];
         let state = self.state.clone();
         let ships = sections.iter().find(|s| s.title == "Ships");
-        let ships = match ships.map_or(0, |s| s.count.all) {
+        let shown = ships.map_or(0, |s| s.count.all);
+        let ships = match shown {
             1 => "1 ship".to_string(),
             n => format!("{} ships", thousands(n as u64)),
         };
@@ -459,9 +460,15 @@ impl ScannerView {
             Filter::OnGrid => " on grid",
             Filter::OffGrid => " off grid",
         };
+        // A fleet left out by the filter is said.
+        let more = match (filter, scan.ships() - shown) {
+            (Filter::All, _) | (_, 0) => String::new(),
+            (Filter::OnGrid, n) => format!(", {} more off grid", thousands(n as u64)),
+            (Filter::OffGrid, n) => format!(", {} more on grid", thousands(n as u64)),
+        };
         let what = match scan.system {
-            Some(system) => format!("{ships}{grid} in {system}"),
-            None => format!("{ships}{grid}"),
+            Some(system) => format!("{ships}{grid}{more} in {system}"),
+            None => format!("{ships}{grid}{more}"),
         };
         let bar = div()
             .flex()

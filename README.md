@@ -151,6 +151,10 @@ sudo evtest  # Select your mouse, then click buttons to see their codes
 - Check permissions: `ls -l /dev/input/event*`
 - Disable if needed: `enable_mouse_buttons = false` in config
 
+### Windows Open as You Left Them
+
+Each window keeps its size, its tab, its filters, its order and its options, also after a restart. The search text isn't kept, and the map keeps its place and zoom only until Dopamisk stops. Where a window opens on the screen is up to your desktop.
+
 ### Back and Forward
 
 `Alt+Left` and `Alt+Right` go back and forward in each of Dopamisk's windows: to the screen, tab, form or system on the map where you were. So do the mouse's side buttons, unless they switch your clients, as they do to begin with: untick Cycle on Mouse Side Buttons under Hotkeys (`enable_mouse_buttons = false`) to go back and forward with them. Keys that you made a hotkey stay one.

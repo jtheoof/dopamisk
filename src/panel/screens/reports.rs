@@ -28,8 +28,8 @@ use crate::intel::follow::Heard;
 use crate::intel::read::{Keyword, Kind, Token};
 use crate::panel::intel::is_alerted;
 use crate::panel::kit::{
-    icons, Choice, Choices, Dropdown, Groups, InputEvent, InputState, Link, MenuItem, TextInput,
-    Tip as _,
+    icons, Button, Choice, Choices, Dropdown, Groups, InputEvent, InputState, Link, MenuItem,
+    TextInput, Tip as _,
 };
 use crate::panel::pilots::{Known, Viewer};
 use crate::panel::theme::{color, size, tokens};
@@ -102,8 +102,6 @@ const OPTIONS: [(&str, fn(&IntelReports) -> bool, fn(&mut IntelReports, bool)); 
 pub struct ReportsView {
     shared: Shared,
     search: Entity<InputState>,
-    /// The channel to show alone.
-    channel: Option<String>,
     channels: Choices<Choice<Option<String>>>,
     options: IntelReports,
     /// All the messages, as of the last update.
@@ -124,10 +122,13 @@ pub struct ReportsView {
 impl ReportsView {
     fn new(shared: &Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx));
-        let (channels, pick) = Choices::new(window, cx, |this: &mut Self, channel, window, cx| {
-            this.channel = channel;
-            this.update(window, cx);
-        });
+        let (channels, pick) = Choices::new(
+            window,
+            cx,
+            |this: &mut Self, channel: Option<String>, _, cx| {
+                (this.shared).edit(cx, move |c| c.intel.reports.channel = channel.clone());
+            },
+        );
         let subs = vec![
             pick,
             cx.subscribe_in(&search, window, |this, _, ev: &InputEvent, window, cx| {
@@ -175,7 +176,6 @@ impl ReportsView {
         let mut view = ReportsView {
             shared: shared.clone(),
             search,
-            channel: None,
             channels,
             shown: Rows::new(options.newest_last, cx),
             options,
@@ -200,17 +200,16 @@ impl ReportsView {
         let config = &self.shared.config(cx).intel;
         let options = config.reports.clone();
         let names: Vec<String> = config.channels.iter().map(|c| c.name.clone()).collect();
-        if self.channel.as_ref().is_some_and(|c| !names.contains(c)) {
-            self.channel = None;
-        }
+        // One that isn't read any more may be again.
+        let channel = options.channel.clone().filter(|c| names.contains(c));
         let mut choices = vec![Choice::new(None, "All Channels")];
         choices.extend((names.into_iter()).map(|n| Choice::new(Some(n.clone()), n)));
-        self.channels.set(choices, Some(&self.channel), window, cx);
+        self.channels.set(choices, Some(&channel), window, cx);
 
         let term = self.term(cx);
         let heard = self.shared.intel.read(cx).heard.clone();
         let mut shown: Vec<Rc<Heard>> = (heard.iter())
-            .filter(|h| self.channel.as_ref().is_none_or(|c| *c == h.report.channel))
+            .filter(|h| channel.as_ref().is_none_or(|c| *c == h.report.channel))
             .cloned()
             .collect();
         // The last of them first: they're looked at first.
@@ -344,11 +343,23 @@ impl ReportsView {
             });
         }
         if self.shown.is_empty() {
-            let note = match self.flying.waits {
-                true => STILL_ASKING,
-                false => "No message matches.",
+            if self.flying.waits {
+                return intel_rows::instead(STILL_ASKING, None);
+            }
+            let config = &self.shared.config(cx).intel;
+            let read = |name: &&String| config.channels.iter().any(|c| c.name == **name);
+            let Some(channel) = self.options.channel.as_ref().filter(read) else {
+                return intel_rows::instead("No message matches.", None);
             };
-            return intel_rows::instead(note, None);
+            // It may have been chosen days ago.
+            let note = match self.search.read(cx).value().trim().is_empty() {
+                true => format!("Nothing was reported in {channel} in the last hour."),
+                false => format!("No message in {channel} matches."),
+            };
+            let shared = self.shared.clone();
+            let all = Button::new("all-channels", "Show All Channels")
+                .on_click(move |_, _, cx| shared.edit(cx, |c| c.intel.reports.channel = None));
+            return intel_rows::instead(note, Some(all));
         }
         let intel = self.shared.intel.read(cx);
         let (jumps, alerted) = (intel.jumps.clone(), intel.alerted());

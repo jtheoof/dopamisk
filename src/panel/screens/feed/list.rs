@@ -264,7 +264,8 @@ impl FeedList {
             shared: shared.clone(),
             place,
             which,
-            options_open: false,
+            // Beside the dock and over the map there's less room.
+            options_open: place == Place::Window && shared.config(cx).feed.options_open,
             rows: Rows::new(false, cx).hold_at_top(),
             high: Pixels::ZERO,
             blank: None,
@@ -569,7 +570,11 @@ impl FeedList {
             .child(Dropdown::new(&self.which).accessibility_label("Intel Listed"));
         intel_rows::toolbar().child(intel_rows::field(which)).child(
             options_button(self.options_open).on_click(cx.listener(|this, _, _, cx| {
-                this.options_open = !this.options_open;
+                let open = !this.options_open;
+                this.options_open = open;
+                if this.place == Place::Window {
+                    this.shared.edit(cx, move |c| c.feed.options_open = open);
+                }
                 cx.notify();
             })),
         )

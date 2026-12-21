@@ -2,6 +2,7 @@ use crate::alerts::rules::{AlertSettings, BuiltIn, Rule, Threat, When};
 use crate::assets::filter::AssetSettings;
 use crate::local_scan::Watch;
 use crate::mining::settings::{Filter, MiningSettings};
+use crate::scanner::dscan;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -239,6 +240,9 @@ pub struct Config {
     pub window_width: u32,
     #[serde(default = "default_window_height")]
     pub window_height: u32,
+    /// The screen of the settings window opened last, by its title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
     /// Font for preview title text (Linux, Wayland previews): a font file
     /// path, a fontconfig family name (e.g. "Noto Sans"), or
     /// `eve:<font>` to use a font from the local EVE install, e.g.
@@ -391,6 +395,9 @@ pub struct IntelSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IntelReports {
+    /// The channel shown alone, by its name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
     /// The newest at the bottom, as in the game's chat.
     pub newest_last: bool,
     pub compact: bool,
@@ -404,6 +411,7 @@ pub struct IntelReports {
 impl Default for IntelReports {
     fn default() -> Self {
         IntelReports {
+            channel: None,
             newest_last: false,
             compact: false,
             pictures: true,
@@ -437,6 +445,11 @@ impl Default for IntelSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FeedSettings {
+    /// The tab opened last.
+    pub tab: FeedTab,
+    /// The options are shown, in History.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub options_open: bool,
     /// Which intel and kills: the map opens popups for the same.
     pub intel: FeedIntel,
     pub show_intel: bool,
@@ -447,6 +460,14 @@ pub struct FeedSettings {
     pub show_eve: bool,
     /// What Dopamisk says of itself.
     pub show_dopamisk: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FeedTab {
+    Now,
+    #[default]
+    History,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -463,6 +484,8 @@ pub enum FeedIntel {
 impl Default for FeedSettings {
     fn default() -> Self {
         FeedSettings {
+            tab: FeedTab::History,
+            options_open: false,
             intel: FeedIntel::Near,
             show_intel: true,
             show_kills: true,
@@ -502,6 +525,23 @@ pub struct MapSettings {
     /// The ships reported, as symbols around the system.
     pub ships_around: bool,
     pub legend: bool,
+    /// The tab opened last: `new-eden`, `nearby`, or a region by its name.
+    /// Unset, it's the main character's region.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tab: Option<String>,
+    /// The map goes where the main character goes.
+    pub follow: bool,
+    /// The systems that Nearby is about, and that jumps are counted from, by
+    /// name. Unset, it's where the main character is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub around: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// The Feed is listed over it, and the options are shown.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub feed_open: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub options_open: bool,
 }
 
 impl Default for MapSettings {
@@ -518,6 +558,12 @@ impl Default for MapSettings {
             tags: true,
             ships_around: true,
             legend: true,
+            tab: None,
+            follow: true,
+            around: None,
+            from: None,
+            feed_open: false,
+            options_open: false,
         }
     }
 }
@@ -544,6 +590,9 @@ pub struct IntelFeed {
     pub show_known_space: bool,
     pub show_wormholes: bool,
     pub show_abyssal: bool,
+    /// The options are shown.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub options_open: bool,
 }
 
 /// How near intel is to count.
@@ -576,6 +625,7 @@ impl Default for IntelFeed {
             show_wormholes: true,
             // Nobody can follow them there.
             show_abyssal: false,
+            options_open: false,
         }
     }
 }
@@ -610,6 +660,8 @@ pub struct ScannerSettings {
     /// The column the pilots are sorted by.
     pub sort: String,
     pub largest_first: bool,
+    /// What's shown of a d-scan: `all`, `on-grid` or `off-grid`.
+    pub grid: dscan::Filter,
 }
 
 impl Default for ScannerSettings {
@@ -623,6 +675,7 @@ impl Default for ScannerSettings {
             columns: Vec::new(),
             sort: "standing".into(),
             largest_first: true,
+            grid: dscan::Filter::All,
         }
     }
 }
@@ -1062,6 +1115,7 @@ impl Config {
             character_hotkeys: HashMap::new(),
             window_width: default_window_width(),
             window_height: default_window_height(),
+            screen: None,
             preview_font: None,
             preview_font_size: default_preview_font_size(),
             preview_font_antialias: None,
@@ -1244,6 +1298,47 @@ mod tests {
         }
     }
 
+    /// Each window as it was left: what's in a file from before still counts.
+    #[test]
+    fn how_the_windows_were_left_is_kept() {
+        let mut c = Config::build_default(1920, 1080);
+        let old = toml::to_string_pretty(&c).unwrap();
+        for key in [
+            "\nscreen",
+            "options_open",
+            "feed_open",
+            "\naround",
+            "channel =",
+        ] {
+            assert!(!old.contains(key), "{key} is only written once it's set");
+        }
+        c.screen = Some("Alerts".into());
+        c.intel.reports.channel = Some("Some Intel".into());
+        c.intel.feed.options_open = true;
+        (c.feed.tab, c.feed.options_open) = (FeedTab::Now, true);
+        c.map = MapSettings {
+            tab: Some("Catch".into()),
+            follow: false,
+            around: Some("HED-GP".into()),
+            from: Some("Jita".into()),
+            feed_open: true,
+            options_open: true,
+            ..MapSettings::default()
+        };
+        c.scanner.grid = dscan::Filter::OnGrid;
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(text.contains("grid = \"on-grid\""));
+        let read = Config::parse(&text).unwrap();
+        assert_eq!((&read.screen, &read.intel), (&c.screen, &c.intel));
+        assert_eq!((&read.feed, &read.map), (&c.feed, &c.map));
+        assert_eq!(read.scanner, c.scanner);
+        let before = old
+            .replace("follow = true\n", "")
+            .replace("tab = \"history\"\n", "");
+        let read = Config::parse(&before).unwrap();
+        assert!(read.map.follow && read.feed.tab == FeedTab::History);
+    }
+
     #[test]
     fn intel_feed_is_kept_once_changed() {
         let mut c = Config::build_default(1920, 1080);
@@ -1282,6 +1377,7 @@ mod tests {
             panel_height: 40,
             window_width: 720,
             window_height: 680,
+            screen: None,
             preview_font: None,
             preview_font_size: 14.0,
             preview_font_antialias: None,
@@ -1350,6 +1446,7 @@ mod tests {
             panel_height: 0,
             window_width: 720,
             window_height: 680,
+            screen: None,
             preview_font: None,
             preview_font_size: 14.0,
             preview_font_antialias: None,
@@ -1417,6 +1514,7 @@ mod tests {
             panel_height: 0,
             window_width: 900,
             window_height: 800,
+            screen: None,
             preview_font: None,
             preview_font_size: 14.0,
             preview_font_antialias: None,

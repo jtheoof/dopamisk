@@ -226,7 +226,6 @@ pub struct MapView {
     pointer: Option<XY>,
     /// Where the system pointed at was drawn, from the map's corner.
     system_at: XY,
-    options_open: bool,
     /// The intel in the card of the last frame. It stays as it is while the
     /// pointer or the keyboard is on the card: nothing moves under them.
     details: Option<(usize, Rc<Popup>)>,
@@ -334,7 +333,6 @@ impl MapView {
             held: None,
             pointer: None,
             system_at: (0.0, 0.0),
-            options_open: false,
             details: None,
             over_card: false,
             row: None,
@@ -452,7 +450,7 @@ impl MapView {
         set_text(&self.search, "", window, cx);
         window.focus(&self.focus, cx);
         self.state.update(cx, |map, cx| match found {
-            Found::System(system) => map.show(system, cx),
+            Found::System(system) => map.find(system, cx),
             Found::Region(region) => map.open(Tab::Region(region), cx),
         });
         cx.notify();
@@ -842,6 +840,7 @@ impl MapView {
 
     fn options(&self, t: &Tokens, cx: &mut Context<Self>) -> Div {
         let map = self.state.read(cx);
+        let open = map.settings.options_open;
         let wide = |width: Pixels| div().flex_none().w(width);
         let label = |said: &'static str| {
             div()
@@ -916,9 +915,9 @@ impl MapView {
             )
             .child(HelpIcon::new("keys", KEYS))
             .child(
-                options_button(self.options_open).on_click(cx.listener(|view, _, _, cx| {
-                    view.options_open = !view.options_open;
-                    cx.notify();
+                options_button(open).on_click(cx.listener(move |view, _, _, cx| {
+                    let set: Set = |s, on| s.options_open = on;
+                    (view.state).update(cx, |map, cx| map.set_option(set, !open, cx));
                 })),
             )
     }
@@ -1688,7 +1687,9 @@ impl Render for MapView {
                     .child(self.list_button(&t, cx)),
             )
             .child(self.options(&t, cx))
-            .when(self.options_open, |d| d.child(self.intel_options(&t, cx)));
+            .when(self.state.read(cx).settings.options_open, |d| {
+                d.child(self.intel_options(&t, cx))
+            });
         div()
             .size_full()
             .flex()

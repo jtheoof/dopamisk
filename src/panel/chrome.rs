@@ -136,7 +136,7 @@ impl Render for Chrome {
                     } else {
                         Mark::None
                     };
-                    let select = |p: &mut Panel, i, cx: &mut Context<Panel>| p.select(i, cx);
+                    let select = |p: &mut Panel, i, cx: &mut Context<Panel>| p.pick(i, cx);
                     nav_item(
                         ("nav", i),
                         title,

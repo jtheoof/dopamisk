@@ -252,6 +252,7 @@ mod tests {
             sort: Sort::Name,
             pinned: BTreeSet::from([4]),
             hidden: BTreeSet::from([2, 3]),
+            ..Choices::default()
         };
         let jumps = HashMap::new();
         let mut opened = Opened::default();
