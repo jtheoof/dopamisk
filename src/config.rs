@@ -388,15 +388,30 @@ pub struct IntelSettings {
 }
 
 /// `[intel.reports]` table.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IntelReports {
     /// The newest at the bottom, as in the game's chat.
     pub newest_last: bool,
     pub compact: bool,
+    /// Ships, portraits, logos and tickers, from EVE's servers.
+    pub pictures: bool,
     pub show_reporter: bool,
     pub show_channel: bool,
     pub show_region: bool,
+}
+
+impl Default for IntelReports {
+    fn default() -> Self {
+        IntelReports {
+            newest_last: false,
+            compact: false,
+            pictures: true,
+            show_reporter: false,
+            show_channel: false,
+            show_region: false,
+        }
+    }
 }
 
 impl IntelReports {
@@ -1217,6 +1232,10 @@ mod tests {
         let old = old.replace("[intel]\nexpire_secs = 300\n", "");
         assert!(!old.contains("[intel"));
         assert_eq!(Config::parse(&old).unwrap().intel, IntelSettings::default());
+        // One from before there were pictures.
+        let some = format!("{old}\n[intel.reports]\ncompact = true\n");
+        let reports = Config::parse(&some).unwrap().intel.reports;
+        assert!(reports.compact && reports.pictures);
     }
 
     #[test]

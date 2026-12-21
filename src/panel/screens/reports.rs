@@ -4,18 +4,21 @@
 //!
 //! [`Reports`] (the state) only changes how they're shown, in the
 //! config: the messages are in `shared.intel`. [`ReportsView`] holds the
-//! search, the channel to show and the list (`intel_rows`).
+//! search, the channel to show and the list (`intel_rows`), and has the
+//! pictures of what's in sight looked up (`report_pictures`).
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, IntoElement, Render, SharedString,
-    Subscription, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, IntoElement, Pixels, Render, SharedString,
+    Subscription, Task, Window,
 };
 use gpui_kit_assets::IconName;
 
 use super::intel_rows::{self, alert, known_pilot, part, ship_name, ships, system, Rows};
+use super::report_pictures::{self, named, Pictures};
 use super::{Screen, Shared};
 use crate::clock::LocalTime;
 use crate::config::IntelReports;
@@ -26,9 +29,16 @@ use crate::panel::intel::is_alerted;
 use crate::panel::kit::{
     icons, Checkbox, Choice, Choices, Dropdown, InputEvent, InputState, Link, TextInput, Tip as _,
 };
+use crate::panel::pilots::{Known, Viewer};
 use crate::panel::theme::{color, size, tokens};
 use crate::panel::tokens::Tokens;
 use crate::standings::Standings;
+
+/// How often it looks where the list is while it scrolls. Pictures are
+/// asked for where half of the rows stayed since: not for what flies by.
+const SETTLES: Duration = Duration::from_millis(100);
+/// Rows beyond those in sight, on either side, that get their pictures.
+const AHEAD: usize = 10;
 
 pub struct Reports {
     shared: Shared,
@@ -64,9 +74,10 @@ impl Reports {
 
 /// The options, as checkboxes.
 #[allow(clippy::type_complexity)]
-const OPTIONS: [(&str, fn(&IntelReports) -> bool, fn(&mut IntelReports, bool)); 5] = [
+const OPTIONS: [(&str, fn(&IntelReports) -> bool, fn(&mut IntelReports, bool)); 6] = [
     ("Newest Last", |o| o.newest_last, |o, on| o.newest_last = on),
     ("Compact", |o| o.compact, |o, on| o.compact = on),
+    ("Pictures", |o| o.pictures, |o, on| o.pictures = on),
     (
         "Reporter",
         |o| o.show_reporter,
@@ -89,6 +100,10 @@ pub struct ReportsView {
     heard: Rc<Vec<Rc<Heard>>>,
     /// The messages that match, in the order shown.
     shown: Rows<Heard>,
+    /// While it looks which rows are in sight, for their pictures.
+    looking: Option<Task<()>>,
+    /// Pixels to a logical one, when last drawn.
+    scale: f32,
     _subs: Vec<Subscription>,
 }
 
@@ -121,6 +136,15 @@ impl ReportsView {
             }),
             // Who turned out to be a friend.
             cx.observe(&shared.standings, |_, _, cx| cx.notify()),
+            // More about the pilots shown.
+            cx.observe(&shared.pilots, |this, _, cx| {
+                if this.options.pictures {
+                    cx.notify();
+                }
+            }),
+            cx.on_release(|this, cx| {
+                (this.shared.pilots).update(cx, |known, _| known.close(Viewer::Reports));
+            }),
             cx.observe_in(&shared.store, window, |this, _, window, cx| {
                 this.update(window, cx)
             }),
@@ -136,6 +160,8 @@ impl ReportsView {
             shown: Rows::new(options.newest_last, cx),
             options,
             heard: Rc::default(),
+            looking: None,
+            scale: window.scale_factor(),
             _subs: subs,
         };
         view.update(window, cx);
@@ -169,11 +195,70 @@ impl ReportsView {
         if options != self.options {
             self.shown.remeasure();
         }
-        (self.shown).set(shown, intel_rows::row_height(options.compact), None);
+        let line = line(report_pictures::side(&options));
+        (self.shown).set(shown, intel_rows::row_height(options.compact, line), None);
         self.heard = heard;
         self.options = options;
         cx.notify();
     }
+
+    /// Have the pictures of what's in sight looked up: at once, then each
+    /// time the list settles, until it rests.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        if self.looking.is_some() {
+            return;
+        }
+        self.looking = Some(cx.spawn(async move |this, cx| {
+            // This runs once the rows are drawn.
+            let mut before: Option<Vec<usize>> = None;
+            loop {
+                let rests = this.update(cx, |view, cx| {
+                    let now = view.shown.drawn();
+                    if before.as_ref().is_none_or(|b| stayed(b, &now)) {
+                        view.want_pictures(cx);
+                    }
+                    let rests = before.as_ref() == Some(&now);
+                    before = Some(now);
+                    if rests {
+                        view.looking = None;
+                    }
+                    rests
+                });
+                if rests.unwrap_or(true) {
+                    break;
+                }
+                cx.background_executor().timer(SETTLES).await;
+            }
+        }));
+    }
+
+    /// Those of the rows in sight, then of some around them.
+    fn want_pictures(&self, cx: &mut Context<Self>) {
+        let side = report_pictures::side(&self.options);
+        self.shared.pilots.update(cx, |known, cx| {
+            let Some(side) = side else {
+                return known.close(Viewer::Reports);
+            };
+            let side = (f32::from(side) * self.scale).round() as u32;
+            let pictures = self.shown.around(AHEAD).flat_map(|heard| named(heard));
+            let missing = known.missing_with_logos(Viewer::Reports, pictures, side);
+            if let Some(missing) = missing {
+                known.open(Viewer::Reports, cx);
+                known.want(Viewer::Reports, missing, cx);
+            }
+        });
+    }
+}
+
+/// Whether at least half of the rows drawn now, by their places, were before.
+fn stayed(before: &[usize], now: &[usize]) -> bool {
+    let both = now.iter().filter(|i| before.contains(i)).count();
+    both * 2 >= now.len()
+}
+
+/// How high a line with pictures so big is.
+fn line(picture: Option<Pixels>) -> Pixels {
+    picture.unwrap_or_default().max(size::MESSAGE_LINE)
 }
 
 impl intel_rows::Row for Heard {
@@ -211,6 +296,8 @@ pub fn clock(time: i64) -> String {
 
 impl Render for ReportsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.scale = window.scale_factor();
+        self.look(cx);
         let t = tokens(window, cx);
         let view = cx.entity();
         let search = TextInput::new(&self.search).placeholder("Search").search();
@@ -269,9 +356,17 @@ impl ReportsView {
         let (jumps, alerted) = (intel.jumps.clone(), intel.alerted());
         let options = self.options.clone();
         let who = self.shared.standings.read(cx).known();
+        let known = self.shared.pilots.clone();
         let draw = move |heard: &Rc<Heard>, window: &mut Window, cx: &mut App| {
             let t = tokens(window, cx);
-            let row = row(heard, &options, &jumps, &who, &t);
+            let drawing = Drawing {
+                options: &options,
+                jumps: &jumps,
+                who: &who,
+                known: known.read(cx),
+                t: &t,
+            };
+            let row = drawing.row(heard);
             if !is_alerted(heard, &alerted) {
                 return row;
             }
@@ -290,82 +385,93 @@ impl ReportsView {
     }
 }
 
-/// A message: when, by whom and where if asked for, and what it says.
-fn row(
-    heard: &Rc<Heard>,
-    options: &IntelReports,
-    jumps: &HashMap<usize, u32>,
-    who: &Standings,
-    t: &Tokens,
-) -> AnyElement {
-    let report = &heard.report;
-    let aside = |text: String| part(color(t.text_secondary), text);
-    let mut words: Vec<AnyElement> = Vec::new();
-    if options.show_channel {
-        words.push(aside(format!("{} ›", report.channel)).into_any_element());
-    }
-    if options.show_reporter {
-        words.push(aside(format!("{}:", report.author)).into_any_element());
-    }
-    for token in &report.tokens {
-        say(token, options, jumps, who, t, &mut words);
-    }
-    let when = aside(clock(report.time)).flex_none();
-    let key = intel_rows::Row::key(heard);
-    intel_rows::row(key, options.compact, when, words, t)
+/// What the messages are drawn from.
+struct Drawing<'a> {
+    options: &'a IntelReports,
+    jumps: &'a HashMap<usize, u32>,
+    who: &'a Standings,
+    known: &'a Known,
+    t: &'a Tokens,
 }
 
-/// Add what some words say to a message's.
-fn say(
-    token: &Token,
-    options: &IntelReports,
-    jumps: &HashMap<usize, u32>,
-    who: &Standings,
-    t: &Tokens,
-    words: &mut Vec<AnyElement>,
-) {
-    let (strong, aside) = (color(t.text_strong), color(t.text_secondary));
-    let id = words.len();
-    let system = |i: usize, around: (&str, &str)| {
-        system(
-            id,
-            i,
-            around,
-            options.show_region,
-            jumps.get(&i).copied(),
-            t,
-        )
-    };
-    let text: SharedString = token.text.clone().into();
-    let element = match &token.kind {
-        None => {
-            // Word by word, to wrap like a sentence.
-            let plain = token.text.split_whitespace();
-            words.extend(plain.map(|w| div().child(w.to_string()).into_any_element()));
-            return;
+impl Drawing<'_> {
+    /// A message: when, by whom and where if asked for, and what it says.
+    fn row(&self, heard: &Rc<Heard>) -> AnyElement {
+        let (report, options) = (&heard.report, self.options);
+        let aside = |text: String| part(color(self.t.text_secondary), text);
+        let mut words: Vec<AnyElement> = Vec::new();
+        if options.show_channel {
+            words.push(aside(format!("{} ›", report.channel)).into_any_element());
         }
-        Some(Kind::System(i)) => system(*i, ("", "")),
-        Some(Kind::Gate { to, ansiblex }) => {
-            system(*to, ("", if *ansiblex { " Ansiblex" } else { " gate" }))
+        if options.show_reporter {
+            words.push(aside(format!("{}:", report.author)).into_any_element());
         }
-        Some(Kind::Movement { to }) => {
-            let verb = token.text.split_whitespace().next().unwrap_or_default();
-            system(*to, (&format!("{verb} "), ""))
+        for token in &report.tokens {
+            self.say(token, &mut words);
         }
-        Some(Kind::Pilot(id)) => known_pilot(*id, text, true, who, t),
-        Some(Kind::Ship { ship, count }) => {
-            let name = ship_name(*ship).unwrap_or(&token.text);
-            ships(name, *count, strong, t)
-        }
-        Some(Kind::Count { .. }) => part(strong, text).into_any_element(),
-        Some(Kind::Keyword(Keyword::Clear)) => intel_rows::clear(t),
-        Some(Kind::Keyword(Keyword::NoVisual)) => part(aside, text).into_any_element(),
-        Some(Kind::Keyword(_)) => alert(text, t),
-        Some(Kind::Question(_)) => part(strong, text).into_any_element(),
-        Some(Kind::Kill { .. }) => part(color(t.negative), text).into_any_element(),
-        Some(Kind::Url) => Link::new(("link", words.len()), text).into_any_element(),
-    };
-    words.push(element);
+        let when = aside(clock(report.time)).flex_none();
+        let key = intel_rows::Row::key(heard);
+        // Without any picture its lines are those of a text.
+        let side = report_pictures::side(options).filter(|_| named(heard).next().is_some());
+        intel_rows::row(key, options.compact, line(side), when, words, self.t)
+    }
+
+    /// Pilots and ships with their pictures, if they're to have some.
+    fn pictures(&self) -> Option<Pictures<'_>> {
+        Some(Pictures {
+            known: self.known,
+            who: self.who,
+            side: report_pictures::side(self.options)?,
+            t: self.t,
+        })
+    }
+
+    /// Add what some words say to a message's.
+    fn say(&self, token: &Token, words: &mut Vec<AnyElement>) {
+        let t = self.t;
+        let (strong, aside) = (color(t.text_strong), color(t.text_secondary));
+        let id = words.len();
+        let system = |i: usize, around: (&str, &str)| {
+            let jumps = self.jumps.get(&i).copied();
+            system(id, i, around, self.options.show_region, jumps, t)
+        };
+        let text: SharedString = token.text.clone().into();
+        let element = match &token.kind {
+            None => {
+                // Word by word, to wrap like a sentence.
+                let plain = token.text.split_whitespace();
+                words.extend(plain.map(|w| div().child(w.to_string()).into_any_element()));
+                return;
+            }
+            Some(Kind::System(i)) => system(*i, ("", "")),
+            Some(Kind::Gate { to, ansiblex }) => {
+                system(*to, ("", if *ansiblex { " Ansiblex" } else { " gate" }))
+            }
+            Some(Kind::Movement { to }) => {
+                let verb = token.text.split_whitespace().next().unwrap_or_default();
+                system(*to, (&format!("{verb} "), ""))
+            }
+            Some(Kind::Pilot(id)) => match self.pictures() {
+                Some(pictures) => pictures.pilot(*id, &token.text),
+                None => known_pilot(*id, text, true, self.who, t),
+            },
+            Some(Kind::Ship { ship, count }) => {
+                let name = ship_name(*ship).unwrap_or(&token.text);
+                match self.pictures() {
+                    Some(pictures) => pictures.ship(*ship, name, *count),
+                    None => ships(name, *count, strong, t),
+                }
+            }
+            Some(Kind::Count { .. }) => part(strong, text).into_any_element(),
+            Some(Kind::Keyword(Keyword::Clear)) => intel_rows::clear(t),
+            Some(Kind::Keyword(Keyword::NoVisual)) => part(aside, text).into_any_element(),
+            Some(Kind::Keyword(_)) => alert(text, t),
+            Some(Kind::Question(_)) => part(strong, text).into_any_element(),
+            Some(Kind::Kill { .. }) => part(color(t.negative), text).into_any_element(),
+            Some(Kind::Url) => Link::new(("link", words.len()), text).into_any_element(),
+        };
+        words.push(element);
+    }
 }
 
 #[cfg(test)]
@@ -393,6 +499,12 @@ mod tests {
         assert!(!matches(&h, "loki"));
         let h = heard("hed clr");
         assert!(matches(&h, "clr") && matches(&h, "clear"));
+    }
+
+    #[test]
+    fn pictures_wait_for_the_list_to_settle() {
+        assert!(stayed(&[1, 2, 3, 4], &[3, 4, 5, 6]));
+        assert!(!stayed(&[1, 2, 3, 4], &[4, 5, 6, 7]));
     }
 
     #[test]
