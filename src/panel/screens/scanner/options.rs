@@ -51,7 +51,7 @@ impl ScannerView {
             .subtitle("Pilots, corporations and alliances to hide from scans.")
             .child(
                 Checkbox::new("leave-out-own")
-                    .label("Leave Out Your Own Characters")
+                    .label("Leave Out My Own Characters")
                     .checked(settings.leave_out_own)
                     .on_change(self.change(|s, on, cx| s.set_leave_out_own(on, cx))),
             )

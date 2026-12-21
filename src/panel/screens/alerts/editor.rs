@@ -378,7 +378,7 @@ impl Editor {
         names.sort();
         names.dedup();
         let mut places = vec![
-            Choice::new(Place::AnyCharacter, "Any of Your Characters"),
+            Choice::new(Place::AnyCharacter, "Any of My Characters"),
             Choice::new(Place::System, "A System"),
         ];
         let name = |n: String| Choice::new(Place::Character(n.clone()), n);
@@ -829,7 +829,7 @@ impl Editor {
                 line("Sound", narrow)
                     .child(filling(Dropdown::new(&self.sound)))
                     .child(
-                        Button::new("pick", "Use Your Own File").on_click(
+                        Button::new("pick", "Use My Own File").on_click(
                             cx.listener(|this, _, window, cx| this.pick_file(window, cx)),
                         ),
                     ),
@@ -981,7 +981,7 @@ fn sounds(installed: &[Theme], chosen: &Played) -> Vec<Group<Choice<Played>>> {
             "General",
             vec![
                 Choice::new(Played::Nothing, "No Sound"),
-                Choice::new(Played::File, "Your Own File"),
+                Choice::new(Played::File, "My Own File"),
             ],
         ),
         Group::new("Dopamisk", ours.into()),

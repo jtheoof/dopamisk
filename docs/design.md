@@ -419,6 +419,10 @@ shown, or else "Could be there".
   Settings", "Copy Settings", "Stop EVE Clients"). Sentence case for
   subtitles, help, tooltips and messages ("These settings allow you to
   tweak performance and quality of the rendering").
+- **My and your:** what the player picks or does speaks as them
+  ("Only My Alerts", "Leave Out My Own Characters", "Use My Own
+  File"); what Dopamisk says, headers included, speaks to them ("Your
+  contacts aren't read yet.", "Your Alerts").
 - **Ellipsis:** none on a button, link or menu item, also when it leads
   to a form or a dialog ("New Alert"). "…" is for what's under way
   ("Press a key…") and for text that's cut off.
@@ -1237,10 +1241,10 @@ text).
   - `src/panel/tokens.rs` checks the contrast of each text token on
     each surface it's used on, in every preset and Nord, focused and
     unfocused.
-  - `src/panel/wording.rs` fails on a button, link or menu item that isn't
-    in Title Case, or that has another word for an action named in "One
-    action, one name". It only sees labels written where the control is
-    made.
+  - `src/panel/wording.rs` fails on a button, link, choice or menu item
+    that isn't in Title Case, that says Your, or that has another word
+    for an action named in "One action, one name". It only sees labels
+    written where the control is made.
 - **Judgement, by the `ui-reviewer` agent:** given a diff and a
   screenshot of the changed window, it compares against this document
   and the reference screenshots, and reports drift: density, hierarchy,

@@ -1,15 +1,17 @@
 //! One action, one name (docs/design.md): this test reads the labels of the
-//! panel's buttons, links and menu items, and of the tray's menu, and fails
-//! on another word for an action that has a name, and on one that isn't in
-//! Title Case. Only labels written where the control is made are seen.
+//! panel's buttons, links, choices and menu items, and of the tray's menu,
+//! and fails on another word for an action that has a name, and on one that
+//! isn't in Title Case. Only labels written where the control is made are
+//! seen.
 
 use std::path::Path;
 
 use super::literals::files;
 
 /// What makes a control, and which argument is its label.
-const MAKERS: [(&str, usize); 7] = [
+const MAKERS: [(&str, usize); 8] = [
     ("Button::new(", 1),
+    ("Choice::new(", 1),
     ("Button::icon_only(", 2),
     ("self.button(", 1),
     ("Link::to(", 1),
@@ -91,13 +93,18 @@ fn wrong(label: &str) -> Option<String> {
     if ["Add", "Apply", "New"].contains(&label) {
         return Some("it doesn't say what".into());
     }
+    if label.split_whitespace().any(|word| word == "Your") {
+        return Some("what the player picks says My".into());
+    }
     let small = |(i, word): (usize, &str)| {
         // One with a capital further on is a name: zKillboard.
         !word.contains(char::is_uppercase)
             && word.starts_with(char::is_lowercase)
             && (i == 0 || !SMALL.contains(&word))
     };
-    let small = label.split_whitespace().enumerate().any(small);
+    // A note in brackets is a sentence: "{gone} (not there)".
+    let words = label.split('(').next().unwrap_or(label);
+    let small = words.split_whitespace().enumerate().any(small);
     small.then(|| "it isn't in Title Case".into())
 }
 
@@ -142,5 +149,6 @@ fn the_check_catches_names() {
     assert_eq!(wrong, [true, false, true]);
     assert!(super::wording::wrong("Add").is_some());
     assert!(super::wording::wrong("Add Channel").is_none());
+    assert!(super::wording::wrong("Any of Your Characters").is_some());
     assert!(super::wording::wrong("Log In on Characters").is_none());
 }
