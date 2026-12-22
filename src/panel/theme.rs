@@ -125,6 +125,8 @@ pub mod size {
     /// How far outside a control its keyboard focus ring is drawn.
     pub const RING_OFFSET: Pixels = px(3.);
     pub const TOOLTIP_MAX: Pixels = px(420.);
+    /// How far a tooltip's triangle comes out of it: twice that at its base.
+    pub const TIP_ARROW: Pixels = px(6.);
     /// The slider: its track, the area taking clicks, its handle.
     pub const SLIDER_TRACK: Pixels = px(6.);
     pub const SLIDER_HIT: Pixels = px(16.);

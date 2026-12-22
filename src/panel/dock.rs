@@ -26,7 +26,7 @@ use gpui_component::Icon;
 
 use super::app::{Mode, Panel};
 use super::chrome::{over_corner, say_news};
-use super::kit::{icons, tooltip_box};
+use super::kit::{icons, tooltip_beside};
 use super::layer;
 use super::screens::feed::list::{self, FeedList, Place};
 use super::screens::feed::Feed;
@@ -395,7 +395,7 @@ impl Bar {
                 } else {
                     tip.left(beside)
                 };
-                b.child(tip.child(tooltip_box(name, window, cx).whitespace_nowrap()))
+                b.child(tip.child(tooltip_beside(name, right, window, cx)))
             })
             .on_hover(cx.listener(move |bar, on: &bool, _, cx| {
                 let over = match (*on, bar.over) {

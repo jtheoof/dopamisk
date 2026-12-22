@@ -745,7 +745,12 @@ does. With no room above, as at the window's top, it's below, as far.
 It keeps 8 px from the window's sides, and goes by the part in sight of
 an element that's scrolled half out. The `?`'s, from the keyboard, is
 placed the same way; the dock's is 8 px beside the bar, level with its
-item.
+item. In the gap, a triangle in `surface-tooltip`, 12 px at its base and
+6 px high, points at the element: at its middle, or 12 px from its start
+on one wider than the tooltip. It's on the tooltip's top edge when that's
+below, on its side for the dock's, and never past the tooltip's ends when
+a window's side pushed it. A tooltip with no room above or below, which
+has to lie over its element, has none.
 
 **List and table.** 22–24 px rows, column headers in `text-secondary`
 with a small sort caret, hover `hover`, selection `selected`. Rows may be
