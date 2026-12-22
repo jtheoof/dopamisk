@@ -518,6 +518,8 @@ pub struct MapSettings {
     pub sites: Filter,
     /// New intel opens its popup by itself.
     pub popups: bool,
+    /// For how long, in seconds.
+    pub popup_secs: u32,
     /// Portraits, logos and ships in the popups, from EVE's image server.
     pub pictures: bool,
     /// What zKillboard makes of the pilots: their tags, their danger.
@@ -554,6 +556,7 @@ impl Default for MapSettings {
             jump_calibration: 5,
             sites: Filter::All,
             popups: true,
+            popup_secs: 60,
             pictures: true,
             tags: true,
             ships_around: true,
@@ -1267,6 +1270,19 @@ mod tests {
         let some = Config::parse(&format!("{before}\n[scanner]\nsort = \"kills\"\n")).unwrap();
         assert_eq!(some.scanner.sort, "kills");
         assert!(some.scanner.watch_dscans);
+    }
+
+    #[test]
+    fn how_long_the_maps_popups_stay_is_kept() {
+        let mut c = Config::build_default(1920, 1080);
+        assert_eq!(c.map.popup_secs, 60);
+        c.map.popup_secs = 300;
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert_eq!(Config::parse(&text).unwrap().map, c.map);
+        // A file from before: a minute, as it was then.
+        let old = text.replace("popup_secs = 300\n", "");
+        assert_ne!(old, text);
+        assert_eq!(Config::parse(&old).unwrap().map, MapSettings::default());
     }
 
     #[test]

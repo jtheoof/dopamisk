@@ -55,6 +55,7 @@ use crate::panel::layer;
 use crate::panel::theme::size;
 use crate::panel_bridge::UiRequest;
 use crate::standings::Standings;
+pub use editor::durations;
 pub use view::AlertsView;
 
 /// How often to see whether a fight is over, while one is waited for.

@@ -31,7 +31,7 @@ use crate::map::chart::{Camera, Chart};
 use crate::map::colors::{age_color, notes, Inputs, Mode};
 use crate::map::intel::Age;
 use crate::map::jump_range::Ship;
-use crate::map::popup::{contains, left, on_the_way, place, steps_in, Area, Room, Spot, XY};
+use crate::map::popup::{contains, left, on_the_way, place, steps_in, Area, Room, Spot, STAYS, XY};
 use crate::map::search::{self, Found};
 use crate::map::ships::{self, Class};
 use crate::mining::settings::Filter;
@@ -43,6 +43,7 @@ use crate::panel::kit::{
     InputEvent, InputState, Link, Note, Tabs, TextInput, Tip as _, Tone,
 };
 use crate::panel::pilots::Viewer;
+use crate::panel::screens::alerts::durations;
 use crate::panel::screens::feed::list::{self, FeedList, Place};
 use crate::panel::screens::intel_rows::options_button;
 use crate::panel::screens::ship_symbols as symbols;
@@ -210,6 +211,8 @@ pub struct MapView {
     ship: Choices<Choice<Ship>>,
     level: Choices<Choice<u8>>,
     jumps: Choices<Choice<u32>>,
+    /// How long popups do.
+    stay: Choices<Choice<u32>>,
     from: SystemField,
     around: SystemField,
     /// A system.
@@ -282,6 +285,9 @@ impl MapView {
         let (jumps, pick_jumps) = Choices::new(window, cx, |view: &mut Self, jumps, _, cx| {
             (view.state).update(cx, |map, cx| map.set_nearby_jumps(jumps, cx))
         });
+        let (stay, pick_stay) = Choices::new(window, cx, |view: &mut Self, secs, _, cx| {
+            (view.state).update(cx, |map, cx| map.set_popup_secs(secs, cx))
+        });
         let (from, type_from) = SystemField::new(window, cx, |v| &mut v.from, Map::set_from);
         let (around, type_around) =
             SystemField::new(window, cx, |v| &mut v.around, Map::set_around);
@@ -326,6 +332,7 @@ impl MapView {
             filter,
             level,
             jumps,
+            stay,
             from,
             around,
             hovered: None,
@@ -358,6 +365,7 @@ impl MapView {
                 pick_filter,
                 pick_level,
                 pick_jumps,
+                pick_stay,
                 type_from,
                 type_around,
                 typed,
@@ -381,7 +389,7 @@ impl MapView {
         let (data, mode, ship) = (map.data, map.mode, map.ship);
         let (level, jumps) = (map.settings.jump_calibration, map.settings.nearby_jumps);
         let (from, around) = (map.from, map.around);
-        let filter = map.settings.sites;
+        let (filter, stay) = (map.settings.sites, map.settings.popup_secs);
         let name = |system: Option<usize>| system.map_or("", |s| data.systems[s].name.as_str());
         let modes = choices(Mode::ALL, |m| m.name().into());
         self.mode.set(modes, Some(&mode), window, cx);
@@ -396,6 +404,8 @@ impl MapView {
             n => format!("{n} Jumps").into(),
         });
         self.jumps.set(counts, Some(&jumps), window, cx);
+        self.stay
+            .set(durations(&STAYS, stay), Some(&stay), window, cx);
         self.from.show(from, name(from), window, cx);
         self.around.show(around, name(around), window, cx);
         self.sync_list(window, cx);
@@ -967,6 +977,30 @@ impl MapView {
                     }))
                 })
         });
+        let stay = row()
+            .flex_none()
+            .ml_auto()
+            .child(
+                div()
+                    .text_size(text::DETAIL)
+                    .text_color(color(match settings.popups {
+                        true => t.text_secondary,
+                        false => t.text_disabled_label,
+                    }))
+                    .child("Popups Stay"),
+            )
+            .child(
+                div()
+                    .id("stay")
+                    .flex_none()
+                    .w(size::MAP_NUMBER)
+                    .tip("For how long after the last report")
+                    .child(
+                        Dropdown::new(&self.stay)
+                            .disabled(!settings.popups)
+                            .accessibility_label("Popups Stay"),
+                    ),
+            );
         row()
             .child(label)
             .child(self.option(
@@ -994,6 +1028,7 @@ impl MapView {
                 settings.ships_around,
                 |s, on| s.ships_around = on,
             ))
+            .child(stay)
     }
 
     /// Keeps in `at` where its parent is drawn, from the map's corner.
@@ -1360,7 +1395,7 @@ impl MapView {
                 popup,
                 pointed,
                 left: match map.popup_since(system, now, cx) {
-                    Some(since) if !pointed => left(now - since),
+                    Some(since) if !pointed => left(now - since, map.popups_stay()),
                     _ => 1.0,
                 },
             });
@@ -1411,7 +1446,7 @@ impl MapView {
         let now = now();
         let fade = |p: &Open| {
             let since = map.popup_since(p.system, now, cx)?;
-            Some(steps_in(now - since))
+            Some(steps_in(now - since, map.popups_stay()))
         };
         let soon = self.popups.iter().filter_map(fade).min();
         self.soon = soon.map(|secs| {

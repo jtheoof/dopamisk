@@ -17,7 +17,7 @@ use crate::intel::follow::{Heard, HISTORY};
 use crate::intel::kills::Kill;
 use crate::intel::positions::now;
 use crate::intel::range::Range;
-use crate::map::intel::NEW;
+use crate::map::intel::kills_begin_within;
 use crate::notifications::Notification;
 
 /// Kills count as reported within so many jumps of my characters, if the
@@ -101,13 +101,14 @@ impl Happened {
             }
         }
         let jumps = self.intel.read(cx).jumps.clone();
+        let within = kills_begin_within(&self.store.read(cx).config().map);
         for kill in news.kills.iter() {
             let near = jumps.get(&kill.system).is_some_and(|&n| n <= NEAR)
                 || (self.history.range().near != Near::Everywhere
                     && self.history.is_near(kill.system));
-            // They're often known a minute or two late, when no popup
-            // opens for them either.
-            let counts = now - kill.time < NEW && near;
+            // They're often known a minute or two late: one that opens no
+            // popup any more isn't listed either.
+            let counts = now - kill.time < within && near;
             self.history.kill(kill, counts, now);
         }
         self.settled(cx);
