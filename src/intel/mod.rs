@@ -4,6 +4,7 @@
 //! - `chat_log` follows the chat channels' logs, all characters together.
 //! - `read` tells what each word of a message is.
 //! - `kills` follows the kills zKillboard gets.
+//! - `source` names where intel comes from.
 //! - `state` keeps what's known of each system.
 //! - `popup`: what's said of a system, for whoever shows it.
 //! - `positions` tells where my characters are.
@@ -17,4 +18,5 @@ pub mod popup;
 pub mod positions;
 pub mod range;
 pub mod read;
+pub mod source;
 pub mod state;

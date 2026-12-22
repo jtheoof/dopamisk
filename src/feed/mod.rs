@@ -25,6 +25,7 @@ use crate::eve_notifications::book::without;
 use crate::eve_notifications::message as eve;
 use crate::intel::kills::Kill;
 use crate::intel::range::Range;
+use crate::intel::source::{Mention, Source};
 use crate::intel::state::{merge, Found, Sense};
 use crate::map::intel::NEW;
 use crate::notifications::{reason, Notification, Origin};
@@ -651,7 +652,9 @@ impl Entry {
         let What::Intel(intel) = &mut self.what else {
             return;
         };
-        merge(&mut intel.found, time, replace, found);
+        // Without a message, it's a kill.
+        let by = (said.as_ref()).map_or(Source::ZKillboard, |m| Source::channel(&m.channel));
+        merge(&mut intel.found, &Mention::new(by, time), replace, found);
         // They may be read in another order than they were said.
         let last = intel.message.as_ref().map_or(i64::MIN, |m| m.time);
         if let Some(said) = said.filter(|m| m.time >= last) {
