@@ -61,7 +61,7 @@ pub use frame::Cut;
 pub use input::{commit_typing, set_text, StepAction, TextInput};
 pub use key_recorder::{keystroke_code, modifier_items, KeyRecorder};
 pub use layout::{
-    column, row, tooltip_box, unsaved_line, FormRow, GroupHeader, HelpIcon, Note, Section, Tip,
+    column, row, tooltip_beside, unsaved_line, FormRow, GroupHeader, HelpIcon, Note, Section, Tip,
     Tone, Truncated,
 };
 pub use link::Link;

@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use gpui::{
     anchored, canvas, deferred, div, point, prelude::*, px, relative, Anchor, Anchored, AnyElement,
-    AnyView, App, Bounds, Context, Div, ElementId, IntoElement, ParentElement, Pixels, Render,
-    RenderOnce, SharedString, Window,
+    AnyView, App, Bounds, Context, Div, ElementId, IntoElement, ParentElement, PathBuilder, Pixels,
+    Point, Render, RenderOnce, SharedString, Window,
 };
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
@@ -409,17 +409,90 @@ impl Render for Tooltip {
 /// A tooltip by the element drawn at `of`, never over it: 8 px above
 /// it, or below it when there's no room above. Centred on it, or where
 /// it starts when it's wider than the tooltip (a line of text, a cell).
+/// Its triangle, in the gap, points at it.
 fn tip_by(of: Bounds<Pixels>, text: SharedString, window: &Window, cx: &App) -> Anchored {
-    let (on, by) = match of.size.width > tip_width(&text, window, cx) {
-        true => (Anchor::TopLeft, Anchor::BottomLeft),
-        false => (Anchor::TopCenter, Anchor::BottomCenter),
+    let (on, by, aim) = match of.size.width > tip_width(&text, window, cx) {
+        // Where the text starts, in the tooltip and often in the element.
+        true => (Anchor::TopLeft, Anchor::BottomLeft, of.left() + size::S12),
+        false => (Anchor::TopCenter, Anchor::BottomCenter, of.center().x),
     };
     anchored()
         .attach(of, on)
         .anchor(by)
         .offset(point(Pixels::ZERO, -size::S8))
         .snap_to_window_with_margin(size::S8)
-        .child(tooltip_box(text, window, cx))
+        .child(tooltip_box(text, window, cx).child(arrow(
+            move |tip| arrow_by(tip, of, aim),
+            window,
+            cx,
+        )))
+}
+
+/// The edge of a tooltip its triangle is on, and where along it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Arrow {
+    Top(Pixels),
+    Bottom(Pixels),
+    Left(Pixels),
+    Right(Pixels),
+}
+
+/// The triangle of the tooltip drawn at `tip`, above or below `of`: at
+/// `aim` across, or as near as the tooltip reaches when a window's side
+/// pushed it off. None on a tooltip that had to go over `of`.
+fn arrow_by(tip: Bounds<Pixels>, of: Bounds<Pixels>, aim: Pixels) -> Option<Arrow> {
+    let half = size::TIP_ARROW;
+    let x = aim.round().min(tip.right() - half).max(tip.left() + half);
+    if tip.bottom() <= of.top() {
+        Some(Arrow::Bottom(x))
+    } else if tip.top() >= of.bottom() {
+        Some(Arrow::Top(x))
+    } else {
+        None
+    }
+}
+
+/// The corners of a triangle on the edge of `tip`: its base, a pixel
+/// inside so that no seam shows, and its point last.
+fn arrow_corners(tip: Bounds<Pixels>, arrow: Arrow) -> [Point<Pixels>; 5] {
+    let (deep, inside) = (size::TIP_ARROW, size::LINE);
+    // From the edge, `out` of the tooltip, and `along` it.
+    let at = |out: Pixels, along: Pixels| match arrow {
+        Arrow::Top(x) => point(x + along, tip.top() - out),
+        Arrow::Bottom(x) => point(x + along, tip.bottom() + out),
+        Arrow::Left(y) => point(tip.left() - out, y + along),
+        Arrow::Right(y) => point(tip.right() + out, y + along),
+    };
+    [
+        at(Pixels::ZERO, deep),
+        at(-inside, deep),
+        at(-inside, -deep),
+        at(Pixels::ZERO, -deep),
+        at(deep, Pixels::ZERO),
+    ]
+}
+
+/// The triangle of a tooltip, a child of its box: `on` says where from
+/// where the box is drawn.
+fn arrow(
+    on: impl Fn(Bounds<Pixels>) -> Option<Arrow> + 'static,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement {
+    let fill = color(tokens(window, cx).surface_tooltip);
+    canvas(
+        |_, _, _| {},
+        move |tip, _, window, _| {
+            let Some(arrow) = on(tip) else { return };
+            let mut path = PathBuilder::fill();
+            path.add_polygon(&arrow_corners(tip, arrow), true);
+            if let Ok(path) = path.build() {
+                window.paint_path(path, fill);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// How wide `tooltip_box` draws `text`.
@@ -443,11 +516,28 @@ fn tip_width(text: &str, window: &Window, cx: &App) -> Pixels {
     (widest + size::S12 * 2.).min(size::TOOLTIP_MAX)
 }
 
-/// What a tooltip is drawn as, for one that isn't `.tip`'s.
-pub fn tooltip_box(text: SharedString, window: &Window, cx: &App) -> Div {
+/// A tooltip beside what it's about, for one that isn't `.tip`'s: centred
+/// on it from top to bottom, with its triangle on that side. On the
+/// element's left when `on_left`.
+pub fn tooltip_beside(text: SharedString, on_left: bool, window: &Window, cx: &App) -> Div {
+    let on = move |tip: Bounds<Pixels>| {
+        let y = tip.center().y.round();
+        Some(match on_left {
+            true => Arrow::Right(y),
+            false => Arrow::Left(y),
+        })
+    };
+    tooltip_box(text, window, cx)
+        .whitespace_nowrap()
+        .child(arrow(on, window, cx))
+}
+
+/// What a tooltip is drawn as, but for its triangle.
+fn tooltip_box(text: SharedString, window: &Window, cx: &App) -> Div {
     let t = tokens(window, cx);
     div()
         .font_family(crate::panel::theme::font(cx))
+        .relative()
         .max_w(size::TOOLTIP_MAX)
         .px(size::S12)
         .py(size::S8)
@@ -546,4 +636,86 @@ pub fn column(gap: gpui::Pixels) -> Div {
 /// A row of controls, centred, 8 px apart, wrapping when narrow.
 pub fn row() -> Div {
     div().flex().flex_wrap().items_center().gap(size::S8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::size as sized;
+
+    fn at(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), sized(px(w), px(h)))
+    }
+
+    #[test]
+    fn a_tooltip_points_at_the_middle_of_a_small_element() {
+        let of = at(100., 100., 20., 20.);
+        let tip = at(60., 58., 100., 34.);
+        let arrow = arrow_by(tip, of, of.center().x);
+        assert_eq!(arrow, Some(Arrow::Bottom(px(110.))));
+    }
+
+    #[test]
+    fn a_tooltip_points_at_the_start_of_a_wide_element() {
+        let of = at(100., 100., 400., 20.);
+        let tip = at(100., 58., 80., 34.);
+        let arrow = arrow_by(tip, of, of.left() + size::S12);
+        assert_eq!(arrow, Some(Arrow::Bottom(px(112.))));
+    }
+
+    #[test]
+    fn a_tooltip_below_points_up() {
+        let of = at(100., 4., 20., 20.);
+        let tip = at(60., 32., 100., 34.);
+        let arrow = arrow_by(tip, of, of.center().x);
+        assert_eq!(arrow, Some(Arrow::Top(px(110.))));
+    }
+
+    #[test]
+    fn a_tooltip_pushed_off_a_side_still_points_at_its_element() {
+        // The window is 300 wide: the tooltip ends 8 px before.
+        let tip = at(192., 58., 100., 34.);
+        let of = at(270., 100., 20., 20.);
+        let arrow = arrow_by(tip, of, of.center().x);
+        assert_eq!(arrow, Some(Arrow::Bottom(px(280.))));
+        // Nearer the side than the tooltip reaches: its last 12 px.
+        let of = at(290., 100., 10., 20.);
+        let arrow = arrow_by(tip, of, of.center().x);
+        assert_eq!(arrow, Some(Arrow::Bottom(px(286.))));
+        // And on the left.
+        let (tip, of) = (at(8., 58., 100., 34.), at(0., 100., 10., 20.));
+        let arrow = arrow_by(tip, of, of.center().x);
+        assert_eq!(arrow, Some(Arrow::Bottom(px(14.))));
+    }
+
+    #[test]
+    fn a_tooltip_over_its_element_points_nowhere() {
+        let of = at(100., 10., 20., 80.);
+        let tip = at(60., 8., 100., 84.);
+        assert_eq!(arrow_by(tip, of, of.center().x), None);
+    }
+
+    #[test]
+    fn the_triangle_stays_in_the_gap() {
+        let tip = at(60., 58., 100., 34.);
+        let point_of = |arrow| arrow_corners(tip, arrow)[4];
+        let deep = size::TIP_ARROW;
+        assert!(deep < size::S8);
+        assert_eq!(
+            point_of(Arrow::Bottom(px(110.))),
+            point(px(110.), px(92.) + deep)
+        );
+        assert_eq!(
+            point_of(Arrow::Top(px(110.))),
+            point(px(110.), px(58.) - deep)
+        );
+        assert_eq!(
+            point_of(Arrow::Left(px(75.))),
+            point(px(60.) - deep, px(75.))
+        );
+        assert_eq!(
+            point_of(Arrow::Right(px(75.))),
+            point(px(160.) + deep, px(75.))
+        );
+    }
 }
