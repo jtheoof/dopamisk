@@ -3,6 +3,7 @@
 //! config store's timers, and the screens' states, which outlive the
 //! window.
 
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -26,7 +27,7 @@ use super::screens::{self, AnyScreen, Regions, Shared, Status};
 use super::standings::Standings;
 use super::store::Store;
 use super::waypoints::Waypoints;
-use super::windows::{raise, Feature};
+use super::windows::{raise, Feature, FeatureId};
 use super::{kit, layer, theme};
 use crate::config::{Config, LiveSettings};
 use crate::panel_bridge::{self, UiRequest};
@@ -91,7 +92,7 @@ pub fn show_screen(title: &'static str, cx: &mut App) {
     // The screen asking may be the panel's: not while it's updated.
     cx.defer(move |cx| {
         panel.update(cx, |panel, cx| {
-            if let Some(i) = panel.screens.iter().position(|s| s.title() == title) {
+            if let Some(i) = panel.screens.iter().position(|s| s.title(cx) == title) {
                 panel.select(i, cx);
             }
             panel.open_window(cx);
@@ -101,7 +102,7 @@ pub fn show_screen(title: &'static str, cx: &mut App) {
 
 pub struct Panel {
     pub shared: Shared,
-    pub screens: Vec<Box<dyn AnyScreen>>,
+    pub screens: Vec<Rc<dyn AnyScreen>>,
     /// The screen shown, an index in `screens`.
     pub active: usize,
     /// The features with windows of their own, in sidebar order.
@@ -168,7 +169,7 @@ impl Panel {
         let last = shared.config(cx).screen.as_ref();
         let last = screens
             .iter()
-            .position(|s| Some(s.title()) == last.map(|l| l.as_str()));
+            .position(|s| last.is_some_and(|l| *l == *s.title(cx)));
         let subs = vec![
             // "Keep running in the tray" may be switched on or off.
             // And the dock moved, or its screen unplugged.
@@ -187,7 +188,9 @@ impl Panel {
             shared,
             screens,
             active: last.unwrap_or(0),
-            features: features.into_iter().map(Feature::new).collect(),
+            features: (features.into_iter().enumerate())
+                .map(|(i, screen)| Feature::new(FeatureId(i), screen))
+                .collect(),
             window: None,
             opening: false,
             dock: Dock::default(),
@@ -237,9 +240,9 @@ impl Panel {
         match request {
             UiRequest::Open => self.open_window(cx),
             UiRequest::OpenFeature(title) => {
-                let is = |f: &Feature| f.screen.title() == title && !f.is_open();
-                if let Some(index) = self.features.iter().position(is) {
-                    self.open_feature(index, cx);
+                let is = |f: &Feature| f.screen.title(cx) == title && !f.is_open();
+                if let Some(id) = self.features.iter().find(|f| is(f)).map(|f| f.id) {
+                    self.open_feature(id, cx);
                 }
             }
             UiRequest::TogglePreviews => {
@@ -259,8 +262,8 @@ impl Panel {
                     screen.request(&other, cx);
                 }
                 let opens = |f: &Feature| f.screen.opens_for(&other);
-                if let Some(index) = self.features.iter().position(opens) {
-                    self.open_feature(index, cx);
+                if let Some(id) = self.features.iter().find(|f| opens(f)).map(|f| f.id) {
+                    self.open_feature(id, cx);
                 } else if let Some(index) = self.screens.iter().position(|s| s.opens_for(&other)) {
                     self.select(index, cx);
                     self.open_window(cx);
@@ -456,9 +459,9 @@ impl Panel {
     /// The same, by hand: it's there again the next time.
     pub fn pick(&mut self, index: usize, cx: &mut Context<Self>) {
         self.select(index, cx);
-        let title = self.screens[self.active].title();
-        if self.shared.config(cx).screen.as_deref() != Some(title) {
-            (self.shared).edit(cx, move |c| c.screen = Some(title.into()));
+        let title = self.screens[self.active].title(cx);
+        if self.shared.config(cx).screen.as_deref() != Some(&*title) {
+            (self.shared).edit(cx, move |c| c.screen = Some(title.to_string()));
         }
     }
 

@@ -20,7 +20,7 @@ use std::time::Duration;
 use gpui::layer_shell::Anchor;
 use gpui::{
     div, point, prelude::*, AnyWindowHandle, App, Bounds, ClickEvent, Context, Edges, Entity,
-    MouseButton, MouseDownEvent, Pixels, Window, WindowId, WindowKind,
+    MouseButton, MouseDownEvent, Pixels, SharedString, Window, WindowId, WindowKind,
 };
 use gpui_component::Icon;
 
@@ -32,6 +32,7 @@ use super::screens::feed::list::{self, FeedList, Place};
 use super::screens::feed::Feed;
 use super::screens::Screen as _;
 use super::theme::{color, font, size, tokens};
+use super::windows::FeatureId;
 use crate::config::DockSide;
 use crate::feed::News;
 
@@ -61,8 +62,7 @@ pub struct Dock {
 /// What an icon opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Entry {
-    /// An index in `Panel::features`.
-    Feature(usize),
+    Feature(FeatureId),
     /// Dopamisk's own window, with its screens.
     Settings,
     /// The Feed's list, beside the bar.
@@ -72,7 +72,7 @@ enum Entry {
 /// An icon of the bar.
 struct Item {
     entry: Entry,
-    title: &'static str,
+    title: SharedString,
     icon: Icon,
     news: News,
 }
@@ -195,7 +195,7 @@ impl Panel {
 
     fn window_of(&self, entry: Entry) -> Option<AnyWindowHandle> {
         match entry {
-            Entry::Feature(i) => self.features[i].window(),
+            Entry::Feature(i) => self.feature(i).and_then(|f| f.window()),
             Entry::Settings => self.window,
             Entry::Feed => None,
         }
@@ -331,9 +331,9 @@ impl Bar {
     ) {
         match ev {
             list::Event::Window => self.panel.update(cx, |panel, cx| {
-                let mut titles = panel.features.iter().map(|f| f.screen.title());
-                if let Some(i) = titles.position(|title| title == Feed::TITLE) {
-                    panel.open_feature(i, cx);
+                let feed = (panel.features.iter()).find(|f| f.screen.title(cx) == Feed::TITLE);
+                if let Some(id) = feed.map(|f| f.id) {
+                    panel.open_feature(id, cx);
                 }
             }),
             list::Event::Close => {}
@@ -365,7 +365,7 @@ impl Bar {
         // Once the pointer has left the dock, gpui still goes by where it
         // last was, and says that icon is under it.
         let hovered = window.is_window_hovered();
-        let name = say_news(title, news);
+        let name = say_news(&title, news);
         gpui_base::Button::new(title)
             .accessibility_label(name.clone())
             .selected(open)
@@ -428,10 +428,10 @@ impl Render for Bar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(window, cx);
         let right = self.side == DockSide::Right;
-        let item = |i: usize, title, icon, news| {
+        let item = |id, title: SharedString, icon, news| {
             let entry = match title == Feed::TITLE {
                 true => Entry::Feed,
-                false => Entry::Feature(i),
+                false => Entry::Feature(id),
             };
             Item {
                 entry,
@@ -440,10 +440,10 @@ impl Render for Bar {
                 news,
             }
         };
-        let features = self.panel.read(cx).features.iter().enumerate();
-        let features = features.map(|(i, f)| (i, &f.screen));
+        let features = self.panel.read(cx).features.iter();
+        let features = features.map(|f| (f.id, &f.screen));
         let (feed, features): (Vec<Item>, Vec<Item>) = features
-            .map(|(i, s)| item(i, s.title(), s.icon(), s.news(cx)))
+            .map(|(id, s)| item(id, s.title(cx), s.icon(), s.news(cx)))
             .partition(|item| item.entry == Entry::Feed);
         let line = div().flex_none().h(size::LINE).bg(color(t.divider));
         let mut bar = div()
@@ -470,7 +470,7 @@ impl Render for Bar {
         }
         let settings = Item {
             entry: Entry::Settings,
-            title: "Settings",
+            title: "Settings".into(),
             icon: Icon::new(icons::GEAR),
             news: News::default(),
         };

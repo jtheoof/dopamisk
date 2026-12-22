@@ -102,74 +102,70 @@ impl Render for Chrome {
         let t = tokens(window, cx);
         let panel = self.panel.read(cx);
         let active = panel.active;
-        let items: Vec<(&'static str, Icon)> = panel
+        let items: Vec<(SharedString, Icon)> = panel
             .screens
             .iter()
-            .map(|s| (s.title(), s.icon()))
+            .map(|s| (s.title(cx), s.icon()))
             .collect();
         let fills = panel.screens[active].fills();
         let update = panel.shared.status.read(cx).update.clone();
         let features: Vec<_> = panel
             .features
             .iter()
-            .map(|f| (&f.screen, f.is_open()))
-            .map(|(s, open)| (s.title(), s.icon(), s.news(cx), open))
+            .map(|f| (f.id, &f.screen, f.is_open()))
+            .map(|(id, s, open)| (id, s.title(cx), s.icon(), s.news(cx), open))
             .collect();
 
-        let nav =
-            div()
-                .id("sidebar")
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .gap(size::S4)
-                .w(size::SIDEBAR)
-                .h_full()
-                .p(size::NAV_INSET)
-                .bg(color(t.surface_raised))
-                .border_r_1()
-                .border_color(color(t.divider))
-                .children(items.into_iter().enumerate().map(|(i, (title, icon))| {
-                    let mark = if i == active {
-                        Mark::Selected
-                    } else {
-                        Mark::None
-                    };
-                    let select = |p: &mut Panel, i, cx: &mut Context<Panel>| p.pick(i, cx);
-                    nav_item(
-                        ("nav", i),
-                        title,
-                        icon,
-                        News::default(),
-                        mark,
-                        &self.panel,
-                        select,
-                        window,
-                        cx,
-                    )
-                }))
-                .when(!features.is_empty(), |nav| {
-                    nav.child(div().flex_none().h(size::LINE).bg(color(t.divider)))
-                })
-                .children(features.into_iter().enumerate().map(
-                    |(i, (title, icon, news, open))| {
-                        let mark = if open { Mark::Open } else { Mark::None };
-                        let open =
-                            |p: &mut Panel, i, cx: &mut Context<Panel>| p.open_feature(i, cx);
-                        nav_item(
-                            ("feature", i),
-                            title,
-                            icon,
-                            news,
-                            mark,
-                            &self.panel,
-                            open,
-                            window,
-                            cx,
-                        )
-                    },
-                ));
+        let nav = div()
+            .id("sidebar")
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(size::S4)
+            .w(size::SIDEBAR)
+            .h_full()
+            .p(size::NAV_INSET)
+            .bg(color(t.surface_raised))
+            .border_r_1()
+            .border_color(color(t.divider))
+            .children(items.into_iter().enumerate().map(|(i, (title, icon))| {
+                let mark = if i == active {
+                    Mark::Selected
+                } else {
+                    Mark::None
+                };
+                let select = move |p: &mut Panel, cx: &mut Context<Panel>| p.pick(i, cx);
+                nav_item(
+                    ("nav", i),
+                    title,
+                    icon,
+                    News::default(),
+                    mark,
+                    &self.panel,
+                    select,
+                    window,
+                    cx,
+                )
+            }))
+            .when(!features.is_empty(), |nav| {
+                nav.child(div().flex_none().h(size::LINE).bg(color(t.divider)))
+            })
+            .children(features.into_iter().map(|(id, title, icon, news, open)| {
+                let mark = if open { Mark::Open } else { Mark::None };
+                let open = move |p: &mut Panel, cx: &mut Context<Panel>| p.open_feature(id, cx);
+                nav_item(
+                    ("feature", id.0),
+                    title,
+                    icon,
+                    news,
+                    mark,
+                    &self.panel,
+                    open,
+                    window,
+                    cx,
+                )
+            }));
 
         let view = self.views[active].clone();
         let view = if fills {
@@ -238,7 +234,7 @@ impl Render for Chrome {
                 window.remove_window();
             }
         };
-        let bar = title_bar("Dopamisk", TitleIcon::Logo, None, close, window, cx);
+        let bar = title_bar("Dopamisk".into(), TitleIcon::Logo, None, close, window, cx);
         window_frame(window, cx)
             .child(bar)
             .child(div().flex().flex_1().min_h_0().child(nav).child(body))
@@ -314,7 +310,7 @@ pub struct WindowMenu {
 /// its right end has the window's own menu if it has one, minimize and
 /// close: Dopamisk draws its own decorations everywhere, as the client does.
 pub fn title_bar(
-    title: &'static str,
+    title: SharedString,
     icon: TitleIcon,
     menu: Option<WindowMenu>,
     close: impl Fn(&mut Window, &mut App) + 'static,
@@ -569,17 +565,18 @@ enum Mark {
 #[allow(clippy::too_many_arguments)]
 fn nav_item(
     id: (&'static str, usize),
-    title: &'static str,
+    title: SharedString,
     icon: Icon,
     news: News,
     mark: Mark,
     panel: &Entity<Panel>,
-    press: fn(&mut Panel, usize, &mut Context<Panel>),
+    press: impl Fn(&mut Panel, &mut Context<Panel>) + Clone + 'static,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
     let t = tokens(window, cx);
-    let (index, selected) = (id.1, mark == Mark::Selected);
+    let selected = mark == Mark::Selected;
+    let (on_press, on_key) = (press.clone(), press.clone());
     let focus = window
         .use_keyed_state(id, cx, |_, cx| cx.focus_handle())
         .read(cx)
@@ -589,7 +586,7 @@ fn nav_item(
     gpui_base::Button::new(id)
         .track_focus(&focus)
         .selected(selected)
-        .accessibility_label(say_news(title, news))
+        .accessibility_label(say_news(&title, news))
         .relative()
         .flex()
         .flex_none()
@@ -628,13 +625,13 @@ fn nav_item(
         // reader's.
         .capture_any_mouse_down(move |ev, _, cx| {
             if ev.button == MouseButton::Left {
-                pressed.update(cx, |p, cx| press(p, index, cx));
+                pressed.update(cx, |p, cx| on_press(p, cx));
             }
         })
         .on_key_down(move |ev, _, cx| {
             if frame::is_press(ev) {
-                key_pressed.update(cx, |p, cx| press(p, index, cx));
+                key_pressed.update(cx, |p, cx| on_key(p, cx));
             }
         })
-        .on_click(move |_, _, cx| panel.update(cx, |p, cx| press(p, index, cx)))
+        .on_click(move |_, _, cx| panel.update(cx, |p, cx| press(p, cx)))
 }
