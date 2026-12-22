@@ -362,6 +362,8 @@ struct Label {
 }
 
 const PIECE_GAP: f32 = 5.0;
+/// Between a name and another system's dot, from afar.
+const DOT_AIR: f32 = 2.0;
 /// How much of what's behind a name is hidden.
 const PLATE: f32 = 0.85;
 
@@ -390,9 +392,27 @@ impl Taken {
     }
 
     fn is_free(&self, area: Area) -> bool {
-        let (a, b) = area;
-        let clear = |(c, d): &Area| a.0 >= d.0 || b.0 <= c.0 || a.1 >= d.1 || b.1 <= c.1;
+        let clear = |there: &Area| !Self::meet(area, *there);
         Self::squares(area).all(|s| self.0.get(&s).is_none_or(|there| there.iter().all(clear)))
+    }
+
+    /// How many are in `area`.
+    fn count(&self, area: Area) -> usize {
+        let there = Self::squares(area).filter_map(|s| Some((s, self.0.get(&s)?)));
+        there
+            .map(|(square, there)| {
+                // One in two squares counts in the first they share.
+                let first = |b: &&Area| {
+                    let corner = (b.0 .0.max(area.0 .0), b.0 .1.max(area.0 .1));
+                    Self::meet(area, **b) && Self::squares((corner, corner)).next() == Some(square)
+                };
+                there.iter().filter(first).count()
+            })
+            .sum()
+    }
+
+    fn meet((a, b): Area, (c, d): Area) -> bool {
+        a.0 < d.0 && b.0 > c.0 && a.1 < d.1 && b.1 > c.1
     }
 }
 
@@ -428,8 +448,9 @@ impl Label {
         (self.at, (self.at.0 + self.size.0, self.at.1 + self.size.1))
     }
 
-    /// The spots by a system of radius `r`: right of it, left, under, over.
-    fn spots(&self, (x, y): XY, r: f32) -> [XY; 6] {
+    /// The spots by a system of radius `r`: right of it, left, under, over,
+    /// and level with it.
+    fn spots(&self, (x, y): XY, r: f32) -> [XY; 8] {
         let aside = r + RING + 3.0 + self.aside;
         let (w, h) = self.size;
         [
@@ -439,27 +460,50 @@ impl Label {
             (x - aside - w, y - h - 2.0),
             (x - w / 2.0, y + aside),
             (x - w / 2.0, y - aside - h),
+            (x + aside, y - h / 2.0),
+            (x - aside - w, y - h / 2.0),
         ]
     }
 
-    /// Put it by a system of radius `r` where nothing is yet, shorter if it
-    /// has to be; false if there's no room. One that's always there goes
-    /// over others then, but not under what's in `beside` if it can.
-    fn place(&mut self, (x, y): XY, r: f32, taken: &mut Taken, beside: &Taken) -> bool {
+    /// Put it by a system of radius `r` where nothing is yet, over as few
+    /// `dots` as it can, shorter if it has to be; false if there's
+    /// no room. One that's always there goes over others then, but not under
+    /// what's in `beside` if it can.
+    fn place(
+        &mut self,
+        (x, y): XY,
+        r: f32,
+        taken: &mut Taken,
+        dots: &Taken,
+        beside: &Taken,
+    ) -> bool {
         let spots = self.spots((x, y), r);
+        // How many dots it would be over, and where.
+        let mut best: Option<(usize, usize)> = None;
         for (spot, at) in spots.into_iter().enumerate() {
-            (self.at, self.spot) = (at, spot);
-            if taken.is_free(self.area()) {
-                taken.add(self.area());
-                return true;
+            self.at = at;
+            if !taken.is_free(self.area()) {
+                continue;
             }
+            let over = dots.count(self.area());
+            if best.is_none_or(|(least, _)| over < least) {
+                best = Some((over, spot));
+            }
+            if over == 0 {
+                break;
+            }
+        }
+        if let Some((_, spot)) = best {
+            (self.at, self.spot) = (spots[spot], spot);
+            taken.add(self.area());
+            return true;
         }
         if self.lines.len() > self.least {
             let less = self.lines.len() - self.together.max(1);
             self.lines.truncate(less.max(self.least));
             self.together = 0;
             self.size = Self::size(&self.lines);
-            return self.place((x, y), r, taken, beside);
+            return self.place((x, y), r, taken, dots, beside);
         }
         let seen = |&spot: &usize| {
             let ((x, y), (w, h)) = (spots[spot], self.size);
@@ -527,6 +571,11 @@ fn line_height() -> f32 {
 
 fn pt((x, y): XY) -> Point<Pixels> {
     point(px(x), px(y))
+}
+
+/// What a dot takes, `r` in radius.
+fn square((x, y): XY, r: f32) -> Area {
+    ((x - r, y - r), (x + r, y + r))
 }
 
 fn around((x, y): XY, r: f32) -> Bounds<Pixels> {
@@ -910,11 +959,21 @@ impl Scene {
         let end = |l: &Label| Some((l.region?, l.end?));
         let ends = labels.iter().filter_map(end).collect();
         let (over, under): (Vec<Label>, Vec<Label>) = labels.into_iter().partition(|l| l.on_top);
-        // Names of regions are over their systems, so is what dims those.
-        let names = under.iter().filter(|l| l.region.is_some());
+        let new_eden = chart.kind == Kind::NewEden;
+        let plate = |label: &Label| match (self.pressed, label.region == self.hovered_region) {
+            _ if label.region.is_none() => background.opacity(PLATE),
+            (Some(Hit::Region(region)), _) if Some(region) == label.region => color(t.pressed),
+            (_, true) => color(t.hover),
+            // From afar there are systems under them, not gates.
+            _ if new_eden => background.opacity(0.7),
+            _ => background.opacity(PLATE),
+        };
+        // Names of regions on New Eden are over their systems, so is what
+        // dims those.
+        let over_systems = |l: &&Label| new_eden && l.region.is_some();
         window.paint_layer(|window| {
-            for label in under.iter().filter(|l| l.region.is_none()) {
-                label.paint_plate(background.opacity(PLATE), window);
+            for label in under.iter().filter(|l| !over_systems(l)) {
+                label.paint_plate(plate(label), window);
             }
         });
         window.paint_layer(|window| {
@@ -946,17 +1005,8 @@ impl Scene {
             self.paint_rings(&places, &stubs, r, window);
         });
         window.paint_layer(|window| {
-            for label in names {
-                let plate = match (self.pressed, label.region == self.hovered_region) {
-                    (Some(Hit::Region(region)), _) if Some(region) == label.region => {
-                        color(t.pressed)
-                    }
-                    (_, true) => color(t.hover),
-                    // From afar there are systems under them, not gates.
-                    _ if chart.kind == Kind::NewEden => background.opacity(0.7),
-                    _ => background.opacity(PLATE),
-                };
-                label.paint_plate(plate, window);
+            for label in under.iter().filter(over_systems) {
+                label.paint_plate(plate(label), window);
             }
             for &n in &seen {
                 let system = chart.nodes[n].system;
@@ -1274,27 +1324,31 @@ impl Scene {
             }
         }
         if gap >= NAMES {
-            let disc = |(x, y): XY, r: f32| ((x - r, y - r), (x + r, y + r));
             for &n in seen {
                 let system = self.chart.nodes[n].system;
                 let ringed = pilots.contains_key(&system) || self.intel.contains_key(&system);
                 let around = if ringed { r + RING } else { r };
-                taken.add(disc(places[n], around + self.room_for_ships(system, gap)));
+                taken.add(square(places[n], around + self.room_for_ships(system, gap)));
             }
             stubs
                 .iter()
-                .for_each(|(_, end, _)| taken.add(disc(*end, r)));
+                .for_each(|(_, end, _)| taken.add(square(*end, r)));
         }
-        // Of these from afar too, unless names of regions need the room:
-        // those are the names there then.
+        // From afar too, unless names of regions need the room: those are
+        // the names there then. Off those that speak, and off the rest if
+        // there's room.
+        let mut dots = Taken::default();
         for &n in seen.iter().filter(|_| gap < NAMES && regions.is_empty()) {
-            if self.speaks(self.chart.nodes[n].system) {
-                let (x, y) = places[n];
-                taken.add(((x - r, y - r), (x + r, y + r)));
+            match self.speaks(self.chart.nodes[n].system) {
+                true => taken.add(square(places[n], r)),
+                false => dots.add(square(places[n], r + DOT_AIR)),
             }
         }
+        for &(_, end, _) in stubs.iter().filter(|_| gap < NAMES) {
+            dots.add(square(end, r + DOT_AIR));
+        }
         labels.retain_mut(|(at, label)| {
-            let placed = label.place(*at, r, &mut taken, &beside);
+            let placed = label.place(*at, r, &mut taken, &dots, &beside);
             // The longer one is there instead.
             let is_pointed = pointed.as_ref().is_some_and(|(p, _)| p == at);
             if placed && is_pointed && label.region.is_none() {
@@ -1420,7 +1474,7 @@ mod tests {
             label.always = always;
             label.size = (80.0, 15.0);
             label
-                .place(at, 5.0, &mut taken, &beside)
+                .place(at, 5.0, &mut taken, &beside, &beside)
                 .then_some(label.at)
         };
         let first = label((100.0, 100.0), false).unwrap();
@@ -1428,13 +1482,36 @@ mod tests {
         let mut places = vec![first];
         while let Some(at) = label((100.0, 100.0), false) {
             places.push(at);
-            assert!(places.len() < 9);
+            assert!(places.len() < 11);
         }
-        assert!((4..=6).contains(&places.len()));
+        assert!((4..=8).contains(&places.len()));
         assert!(places[1].1 < 100.0 && places[2].0 < 20.0);
         // Over them all, if it has to.
         assert_eq!(label((100.0, 100.0), true), Some(first));
         assert!(label((400.0, 100.0), false).is_some());
+    }
+
+    #[test]
+    fn names_keep_off_dots_if_they_can() {
+        let (none, mut dots) = (Taken::default(), Taken::default());
+        let place = |dots: &Taken| {
+            let mut label = Label::new((100.0, 100.0), vec![], false);
+            label.size = (80.0, 15.0);
+            let placed = label.place((100.0, 100.0), 5.0, &mut Taken::default(), dots, &none);
+            placed.then_some(label.at)
+        };
+        let usual = place(&dots).unwrap();
+        // A neighbour where it goes otherwise.
+        dots.add(((140.0, 105.0), (150.0, 115.0)));
+        let other = place(&dots).unwrap();
+        assert_ne!(other, usual);
+        assert!(dots.is_free((other, (other.0 + 80.0, other.1 + 15.0))));
+        // All around: where it covers the fewest, rather than no name.
+        dots.add(((0.0, 0.0), (300.0, 300.0)));
+        assert_eq!(place(&dots), Some(other));
+        // The big one is in many squares, and is still one.
+        assert_eq!(dots.count(((10.0, 10.0), (290.0, 290.0))), 2);
+        assert_eq!(dots.count(((10.0, 10.0), (90.0, 90.0))), 1);
     }
 
     #[test]
@@ -1481,9 +1558,11 @@ mod tests {
         let mut taken = Taken::default();
         taken.add(((0.0, 103.0 + line), (300.0, 400.0)));
         taken.add(((0.0, 0.0), (300.0, 97.0 - line)));
+        // And none level with it.
+        taken.add(((0.0, 98.0), (300.0, 102.0)));
         let mut label = Label::new((100.0, 100.0), vec![vec![], vec![], vec![]], true);
         label.least = 1;
-        assert!(label.place((100.0, 100.0), 5.0, &mut taken, &beside));
+        assert!(label.place((100.0, 100.0), 5.0, &mut taken, &Taken::default(), &beside));
         assert_eq!(label.lines.len(), 1);
         // What only makes sense together goes as one, with room for a third.
         let mut label = Label::new((100.0, 600.0), vec![vec![]; 4], true);
@@ -1491,7 +1570,8 @@ mod tests {
         let mut taken = Taken::default();
         taken.add(((0.0, 603.0 + 3.0 * line), (300.0, 900.0)));
         taken.add(((0.0, 0.0), (300.0, 597.0 - 3.0 * line)));
-        assert!(label.place((100.0, 600.0), 5.0, &mut taken, &beside));
+        taken.add(((0.0, 598.0), (300.0, 602.0)));
+        assert!(label.place((100.0, 600.0), 5.0, &mut taken, &Taken::default(), &beside));
         assert_eq!(label.lines.len(), 2);
     }
 
@@ -1504,11 +1584,11 @@ mod tests {
         (label.always, label.size) = (true, (80.0, 15.0));
         // A card at the right: left of its system, over whatever is there.
         beside.add(((110.0, 0.0), (400.0, 300.0)));
-        assert!(label.place((100.0, 100.0), 5.0, &mut taken, &beside));
+        assert!(label.place((100.0, 100.0), 5.0, &mut taken, &Taken::default(), &beside));
         assert!(label.at.0 + 80.0 < 100.0);
         // All of it is under something: where it is otherwise.
         beside.add(everything);
-        assert!(label.place((100.0, 100.0), 5.0, &mut taken, &beside));
+        assert!(label.place((100.0, 100.0), 5.0, &mut taken, &Taken::default(), &beside));
         assert!(label.at.0 > 100.0);
     }
 
