@@ -399,7 +399,7 @@ but for those over 50 characters, longer than any of the game's: they end in
 few of them would look like all.
 
 Pointing at a system, from afar too, says all its sites with whole names, 12
-and then "+5 more", in the same two colours, unless intel has a popup there.
+and then "+5 more", in the same two colours, unless intel has a card there.
 That's over the other names, which stay where they are, starts where the
 short one was, stays in the window and drops nothing. A system that's picked
 keeps the short one: its card has the rest, each with who told of it and
@@ -596,6 +596,7 @@ taken:
 | Try It | shows or plays one, as a notification or a sound would come | right of its section's title; in a row, the play icon |
 | Preview | says in a box what Apply would change | before Apply |
 | Previews ("Show Previews") | the live views of the EVE clients; never "preview windows" | Display, the tray menu and the hotkey |
+| Card ("Cards for New Intel", "Card Duration") | what the map shows beside a system about it: a short one, opened by itself for new intel or by pointing at the system, and a fuller one for the system picked; never "popup" | the map |
 | New … ("New Alert") | starts making one, in a form | the screen's toolbar, or right of its section's title; also next to the line that says there's none, or the strip it adds to |
 | Add … ("Add Alert") | puts what was made, typed or picked in the list | the form's last button, or right of the field |
 | Edit | opens the form of one that's there | in a row, the pencil; where the row is only a checkbox, in its menu |
@@ -878,8 +879,8 @@ label in `text-secondary`, and buttons for what can be done. It then
 stays until it's dismissed, while the other cards are cut down to a title
 and a line. The intel report it's about has the same bar.
 
-About intel or a kill, it's drawn as the map's popup (see Map), with the
-same rows, and smaller: read in a second, in a fight.
+About intel or a kill, it's drawn as the map's card for new intel (see Map),
+with the same rows, and smaller: read in a second, in a fight.
 
 - How far it is from which character faces the system's name, in
   `text-strong`: it's why it interrupts. Under it how many there are, then
@@ -1025,8 +1026,9 @@ EVE clients does only that, and so do the keys if they're a hotkey.
 - A **step** is going somewhere, whatever led there: another screen in
   the sidebar, a form that takes the whole room, a step of it, a tab, a
   system picked on the map. What one does in a place isn't one: ticks,
-  typing, sorting, filters, scrolling, zooming, popups, what opens in a
-  list. Nor is what moves by itself, such as the map following the main.
+  typing, sorting, filters, scrolling, zooming, cards that open by
+  themselves, what opens in a list. Nor is what moves by itself, such as the
+  map following the main.
 - Back returns to the place as it was: how far it was scrolled, what had
   the focus, what was typed in a form. Two start at their top instead: a
   step of a form (see Step by step), and the Feed's tabs, whose lists are
@@ -1101,10 +1103,10 @@ good standing with me, my corporation or my alliance.
 
 ## Pilots' Tags
 
-What zKillboard tags a pilot with, in the Scanner, the map's popup, its
-card and the Feed, by its own rules and never ours: who clicks on a
-pilot finds the same there. One table in the code has them, with where
-they're from (`src/pilots/tags.rs`).
+What zKillboard tags a pilot with, in the Scanner, the map's cards and the
+Feed, by its own rules and never ours: who clicks on a pilot finds the same
+there. One table in the code has them, with where they're from
+(`src/pilots/tags.rs`).
 
 - **White on zKillboard's colour, the same in every theme**: it's a code
   people know, not a part of the theme. 18 px high, with a 1 px edge in
@@ -1149,13 +1151,13 @@ are coloured by a disc.
 
 **What something on the map is about is marked by corners**, as the
 client marks what's selected: those of a square around the system, off
-its rings and its ships, and a line from there to the popup or the card,
-14 px long. The side it leaves from is drawn whole, or it would look
-like a gate. So nobody has to guess which of the systems with intel it
-is. The system picked has them 2 px wide in `text-strong`, one with a
-popup 1 px in `text`, fading along with it. Each has an edge of the
-background, to be told from gates. Rings stay what they are: intel, my
-characters, and the thin one of a system pointed at that has no popup.
+its rings and its ships, and a line from there to its card, 14 px long. The
+side it leaves from is drawn whole, or it would look like a gate. So nobody
+has to guess which of the systems with intel it is. The system picked has
+them 2 px wide in `text-strong`, one whose card opened by itself 1 px in
+`text`, fading along with it. Each has an edge of the background, to be told
+from gates. Rings stay what they are: intel, my characters, and the thin one
+of a system pointed at that has no card.
 
 **What the pointer is on**: a system's dot comes first, then a name, then
 a dot nearby, and what lights up is what a press picks. The end of a gate
@@ -1170,19 +1172,20 @@ dot, it goes where it covers the fewest, and those are over its plate.
 right, as in the client: bare icons, 20 px in `text-secondary`, with
 `hover` behind them and `text-strong` when pointed at. They're ours: a
 dot in a ring with four ticks, and four corners. They stand left of the
-list, and the card, popups and names keep off them; the legend leaves
-them room. They show things in what the list and the legend leave free.
-Enter and Space do the same while the map itself has the keyboard; a
-button or a checkbox that has it takes them. With nobody's location
-known, the first is disabled and its tooltip says why.
+list, and the cards and names keep off them; the legend leaves them room.
+They show things in what the list and the legend leave free. Enter and Space
+do the same while the map itself has the keyboard; a button or a checkbox
+that has it takes them. With nobody's location known, the first is disabled
+and its tooltip says why.
 
-The popup over a system with intel, ours as well:
+The card for new intel, which opens by itself or when its system is pointed
+at, ours as well:
 
 - **Light**: `surface-popup`, a 1 px border, 24 px rows. Two lines say
   which system, who holds it, how many are there, the worst tag and how
   far it is; then the worst pilots, and the ships. What's left out is
-  counted ("+12 more") and is in the system's card. An age is written
-  once for the rows that share it.
+  counted ("+12 more") and is in the card of the system picked. An age is
+  written once for the rows that share it.
 - **Tags are zKillboard's**, in its colours: see Pilots' Tags. Two to a
   pilot at most. The system's own says how many have it, "2 × Cyno", also
   when it's one: a pilot's never does. It's of hostiles only.
@@ -1194,65 +1197,65 @@ The popup over a system with intel, ours as well:
   place before they come, with an icon until then, and the rows stay put
   while the pointer is on them.
 - **It hides nothing that matters.** Never its own system, nor another
-  popup; one that opens by itself also keeps off my characters, other
-  new intel, the corners around another's system and the legend, and
-  stays a label when there's no room. It's narrower when no pilot is
-  named.
+  card; one that opens by itself also keeps off my characters, other new
+  intel, the corners around another's system and the legend, and stays a
+  label when there's no room. It's narrower when no pilot is named.
 - **It goes by itself and can be sent away.** One that opened by itself
   fades over its last ten seconds, a step each second, with no countdown:
   pointing at it keeps it. How long it stays after the last report is the
   player's choice, at the end of the options, a minute unless they
-  choose; it's disabled while popups are off. A kill known late is in the
-  Feed if its popup still opens. What's new elsewhere, for a minute,
-  doesn't change with it. The × at its top right is as big as a row,
-  24 px; Escape, wherever the focus is, closes all that opened by
-  themselves, then the card, then the list below. A popup that was closed opens by itself
-  again only for newer intel, and none takes its place. Two at most open
-  by themselves.
-- **The system picked has its card instead**: see below.
+  choose; it's disabled while these cards are off. A kill known late is in
+  the Feed if its card still opens. What's new elsewhere, for a minute,
+  doesn't change with it. The × at its top right is as big as a row, 24 px;
+  Escape, wherever the focus is, closes all that opened by themselves, then
+  the card of the system picked, then the list below. One that was closed
+  opens by itself again only for newer intel, and none takes its place. Two
+  at most open by themselves.
+- **The system picked has a fuller card instead**: see below.
 - **A small bell marks what an alert asks for**, 14 px in `text-strong`
-  after the count and the tag, with the alert's sentence in its tooltip: in the popup, the
-  card and the list below. It's there as well when the alert was
+  after the count and the tag, with the alert's sentence in its tooltip: on
+  both cards and in the list below. It's there as well when the alert was
   pausing and said nothing. The map shows all intel; alerts decide what
   interrupts.
 - **Which open by themselves** is what the list below has: there's one
   choice for both, and it's made there. Beside the option that switches
-  popups on is a link, "Which Intel", that opens the list and puts the
-  keyboard on the choice; what's chosen is in its tooltip. There are
-  16 px before the next option. One that opens because an alert
-  asked for it fades by when that was. If none can open, a warning sign
-  in `negative` follows, with why in its tooltip, and a link to Alerts. The map alone (`dopamisk map`
-  without Dopamisk) has no alerts: the option says that, and there's no
+  these cards on is a link, "Which Intel", that opens the list and puts the
+  keyboard on the choice; what's chosen is in its tooltip. There are 16 px
+  before the next option. One that opens because an alert asked for it fades
+  by when that was. If none can open, a warning sign in `negative` follows,
+  with why in its tooltip, and a link to Alerts. The map alone (`dopamisk
+  map` without Dopamisk) has no alerts: the option says that, and there's no
   New Alert.
-- **New Alert**, with a bell, on a line of its own below the card's
-  other buttons, starts an alert for that system in Alerts. Nothing is
-  saved until the player does, and an alert being edited isn't lost.
+- **New Alert**, with a bell, on a line of its own below the other
+  buttons of the picked system's card, starts an alert for that system in
+  Alerts. Nothing is saved until the player does, and an alert being
+  edited isn't lost.
 - On a row pointed at, dim and coloured text turns to `text`: the
   coloured ones don't have enough contrast on `hover`.
 
 The card of the system picked, one at a time:
 
-- **The popup, with all there is**: the same width, first lines and
-  rows, as many rows as there are up to a limit. Twelve show, and the
+- **The card for new intel, with all there is**: the same width, first lines
+  and rows, as many rows as there are up to a limit. Twelve show, and the
   others scroll between the count above and the facts below, 20 px lines
-  with what it is in `text-secondary` and the value at the right:
-  region, distance, jumps, ships and pods destroyed and NPC kills. Who
-  holds it is in the title, in full in its tooltip, and the jumps away
-  are in the line with the count, which also says how long ago the last
-  report was. Then where to go from there. Without intel it says "No
-  recent intel" in `text-secondary`.
+  with what it is in `text-secondary` and the value at the right: region,
+  distance, jumps, ships and pods destroyed and NPC kills. Who holds it is
+  in the title, in full in its tooltip, and the jumps away are in the line
+  with the count, which also says how long ago the last report was. Then
+  where to go from there. Without intel it says "No recent intel" in
+  `text-secondary`.
 - **It stays**: it doesn't fade, and goes along when the map is dragged
   or zoomed, on the same side as long as it can. ×, Escape, or a click
   elsewhere on the map closes it. Out of sight with its system, it's
   back with it, and Escape closes the list before it.
 - **It's beside its system**, on the side with room, over neither the
-  system, the list nor the two buttons; also off popups, the legend, my
-  characters and other intel if it can. If there's no room the map
-  moves, no further than it takes to show both. That's when a system is
-  picked, the list opens or the window changes size: never while the
-  player moves the map or goes back to a place, when it shows fewer rows
-  instead, three at least. In a window too small for all that it's in
-  the corner furthest from its system.
+  system, the list nor the two buttons; also off the other cards, the
+  legend, my characters and other intel if it can. If there's no room the
+  map moves, no further than it takes to show both. That's when a system is
+  picked, the list opens or the window changes size: never while the player
+  moves the map or goes back to a place, when it shows fewer rows instead,
+  three at least. In a window too small for all that it's in the corner
+  furthest from its system.
 - **Tab reaches** its title, ×, rows and buttons. Nothing in it moves
   while the pointer or the keyboard is on it; how many, and how long
   ago, is always as it is now.
@@ -1262,10 +1265,10 @@ window's top right. The map itself shows all intel, whatever is chosen
 there.
 
 - **Where things go**: the list is at the right, 320 px wide and as high
-  as its entries. The card, popups and the legend keep to what's left: in
-  a window of 720 px that's 384 px, enough for a popup or the card. The
-  map stays as it is when the list opens, unless a system picked and its
-  card need room; names keep off the list.
+  as its entries. The cards and the legend keep to what's left: in a window
+  of 720 px that's 384 px, enough for a card. The map stays as it is when
+  the list opens, unless a system picked and its card need room; names keep
+  off the list.
 - **Pressing an entry** picks its system: its card opens beside it, and
   the map moves there if it's out of sight or there's no room. One
   without a system, or whose system isn't on the map, opens in place.
@@ -1350,17 +1353,17 @@ tab has that number: "History (2)".
 - **Pressed, it opens in place**, one at a time: what its notification
   shows, with the same rows, details and buttons. Another press closes it,
   or Escape, and the keyboard is back on it; over the map too, before the
-  popups, while the keyboard is in the list. Rows wait for the pointer to
-  rest, as in the tab Now, and stay where they are under it or when the
-  list is scrolled, also when it's at its top: it goes back there once
-  the pointer leaves.
+  map's cards, while the keyboard is in the list. Rows wait for the pointer
+  to rest, as in the tab Now, and stay where they are under it or when the
+  list is scrolled, also when it's at its top: it goes back there once the
+  pointer leaves.
 - **What's listed** is one choice: "Only My Alerts", intel as near as
   chosen ("Intel Within 5 Jumps"), or "All Intel". The range is that of
-  the tab Now, and the map's popups follow the choice. Behind the options
-  button kinds can be left out, each with its icon. What an alert asked
-  for is always listed, and the options say so; but threats, which are all
-  from alerts, can be left out too. That a system is clear is listed with
-  what it clears.
+  the tab Now, and the map's cards for new intel follow the choice. Behind
+  the options button kinds can be left out, each with its icon. What an
+  alert asked for is always listed, and the options say so; but threats,
+  which are all from alerts, can be left out too. That a system is clear is
+  listed with what it clears.
 - **With nothing to list** it says why, how many systems there's other
   intel on, and offers "Show All Intel" if there is some. If no alert is
   on, "Open Alerts" comes first. "Show Threats" is last, if they're left
@@ -1391,7 +1394,8 @@ late feels sluggish even when nothing is slow.
   at once: no fade, slide or show delay, a toolkit's defaults included.
   Two things move, and both say something: the spinner, while a job
   runs, and the ships around a system with fresh intel on the map. One
-  thing fades, the map's popups, to say that they're about to go.
+  thing fades, the map's cards that opened by themselves, to say that
+  they're about to go.
 - **Nothing slow on the UI thread.** Writing files, reading more than a
   small one, scanning folders or processes, waiting for a reply from
   another process and decoding large images run in the background, and
@@ -1418,7 +1422,7 @@ focused or not. Dopamisk must be usable from the keyboard, so:
   focused, and none after a mouse click.
 - Text meant to be read keeps a contrast of at least 4.5 against its
   surface. `text-disabled` and decorative caps labels are exempt, and a
-  popup of the map in its last ten seconds: pointing at it brings it back.
+  card of the map in its last ten seconds: pointing at it brings it back.
   Thin borders don't count as text.
 - Meaning is never carried by colour alone: errors also say what's
   wrong, and statuses have words ("clear", "3 entries").

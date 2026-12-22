@@ -59,8 +59,8 @@ const ZOOM: f32 = 1.25;
 /// How far the wheel turns, in pixels, for the map to be e times bigger.
 const WHEEL: f32 = 250.0;
 const KEYS: &str = "Drag or the arrow keys move the map, the wheel or + and - zoom, \
-    Space or 0 shows all of it. Enter shows where your main is, F follows them, Ctrl+F searches, Esc closes the popups, then a \
-    system's card, then the Feed. \
+    Space or 0 shows all of it. Enter shows where your main is, F follows them, Ctrl+F searches, Esc closes the cards \
+    that opened by themselves, then the one of the system you picked, then the Feed. \
     Click a system for its card, or a region's name to open it.";
 const TAGS: &str = "What zKillboard says of the pilots.\n\
     Tags: what they're known for, such as Cyno, FC or Ganker.\n\
@@ -968,7 +968,7 @@ impl MapView {
         })
         .tip(format!("{chosen}, as in the Feed. Click to choose there."));
         let none = none.map(|(why, can_help)| {
-            let why = format!("{why}, so no popup opens by itself.");
+            let why = format!("{why}, so no card opens by itself.");
             row()
                 .child(HelpIcon::new("no-popups", why).problem())
                 .when(can_help, |d| {
@@ -987,28 +987,27 @@ impl MapView {
                         true => t.text_secondary,
                         false => t.text_disabled_label,
                     }))
-                    .child("Popups Stay"),
+                    .child("Card Duration"),
             )
             .child(
                 div()
                     .id("stay")
                     .flex_none()
                     .w(size::MAP_NUMBER)
-                    .tip("For how long after the last report")
+                    .tip("How long cards for new intel stay after the last report")
                     .child(
                         Dropdown::new(&self.stay)
                             .disabled(!settings.popups)
-                            .accessibility_label("Popups Stay"),
+                            .accessibility_label("Card Duration"),
                     ),
             );
         row()
             .child(label)
-            .child(self.option(
-                "popups",
-                "Popups for New Intel",
-                settings.popups,
-                |s, on| s.popups = on,
-            ))
+            .child(
+                self.option("popups", "Cards for New Intel", settings.popups, |s, on| {
+                    s.popups = on
+                }),
+            )
             // Apart from the options that aren't about popups.
             .child(row().mr(size::S8).child(which).children(none))
             .child(
