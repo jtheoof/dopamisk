@@ -126,7 +126,8 @@ impl Regions {
         cx.notify();
     }
 
-    /// The box closed: save its region, or nothing if it was only closed.
+    /// The box closed: save its region, or nothing if it was only closed, or
+    /// would lose the overview's tabs.
     pub fn picked(&mut self, watch: Watch, region: Option<ScanRegion>, cx: &mut Context<Self>) {
         self.picking = None;
         let Some(r) = region else {
@@ -138,9 +139,18 @@ impl Regions {
         let mut tabs: Option<Vec<OverviewTab>> = None;
         if watch == Watch::Grid {
             // The tabs the box had: set up from now on.
-            let strip = local_scan::shared().and_then(|s| s.take_set_up_tabs());
-            let saved = self.store.read(cx).config().grid_scan.tabs.clone();
-            let (merged, said) = model::grid_picked(&saved, &r, strip.as_deref());
+            let set_up = local_scan::shared().and_then(|s| s.take_set_up());
+            let (character, strip) = set_up.unzip();
+            let strip = strip.filter(|s| !s.is_empty());
+            let saved = &self.store.read(cx).config().grid_scan;
+            let docked = character.filter(|name| self.docked.get(name) == Some(&true));
+            if let Some(why) = model::refused(saved, &r, docked.as_deref()) {
+                self.note = Some((watch, Err(why)));
+                self.refresh(cx);
+                cx.notify();
+                return;
+            }
+            let (merged, said) = model::grid_picked(&saved.tabs, &r, strip.as_deref());
             if let (Some(_), Some(strip)) = (&merged, &strip) {
                 local_scan::save_tab_pictures(strip);
                 self.pictures.clear();

@@ -253,9 +253,9 @@ pub struct Shared {
     grid_status: Mutex<HashMap<String, GridStatus>>,
     /// While the picker is open: the strip each client showed in the box.
     picked_tabs: Mutex<HashMap<String, Strip>>,
-    /// The tabs the picker's box had when it was applied, for the panel
-    /// to save (`take_set_up_tabs`).
-    set_up: Mutex<Option<Vec<SeenTab>>>,
+    /// The character whose client the picker's box was over when it was
+    /// applied, and the tabs it had, for the panel to save (`take_set_up`).
+    set_up: Mutex<Option<(String, Vec<SeenTab>)>>,
     /// Set by a snapshot request; the grabber sends every client's
     /// whole frame with its next shot.
     snapshot: AtomicBool,
@@ -329,20 +329,21 @@ impl Shared {
         let strip = picked.remove(character);
         picked.clear();
         region.tab_line = None;
-        let mut n = 0;
-        match strip {
+        let tabs = match strip {
             Some((r, line, tabs)) if r == region && !tabs.is_empty() => {
                 region.tab_line = Some(line);
-                n = tabs.len();
-                *lock(&self.set_up) = Some(tabs);
+                tabs
             }
-            _ => *lock(&self.set_up) = None,
-        }
+            _ => Vec::new(),
+        };
+        let n = tabs.len();
+        *lock(&self.set_up) = Some((character.to_string(), tabs));
         (region, n)
     }
 
-    /// The tabs set up by the last Apply, once.
-    pub fn take_set_up_tabs(&self) -> Option<Vec<SeenTab>> {
+    /// Whose client the last Apply was over, and the tabs the box had (none
+    /// without a selected one), once.
+    pub fn take_set_up(&self) -> Option<(String, Vec<SeenTab>)> {
         lock(&self.set_up).take()
     }
 

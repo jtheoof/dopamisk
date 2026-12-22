@@ -383,6 +383,24 @@ pub fn settings_mut(config: &mut Config, watch: Watch) -> &mut ScanSettings {
     }
 }
 
+/// Why the box over the overview isn't saved, if so: without a selected tab
+/// in it, the tabs that are set up would be lost, and nothing would alert.
+/// `docked`: the character under it, if EVE says it's docked.
+pub fn refused(saved: &ScanSettings, region: &ScanRegion, docked: Option<&str>) -> Option<String> {
+    if region.tab_line.is_some() || !tabs_set_up(saved) {
+        return None;
+    }
+    Some(match docked {
+        Some(name) => format!(
+            "Nothing changed: {name} is docked, so there's no overview in the box. Undock, then \
+             press Change Region again."
+        ),
+        None => "Nothing changed: no overview tab is selected in the box. Undock if you're \
+                 docked, have the tabs in the box, then press Change Region again."
+            .into(),
+    })
+}
+
 /// The grid scan's region was applied: the tabs to save (`None`: leave
 /// them as they are) and what to say. `strip` is the tabs the picker's
 /// box had, when it had a selected tab.
@@ -662,6 +680,23 @@ mod tests {
         let (tabs, note) = grid_picked(&[], &region(Some(4)), None);
         assert!(tabs.is_none());
         assert!(note.is_err());
+    }
+
+    #[test]
+    fn a_box_without_a_tab_doesnt_replace_tabs_that_are_set_up() {
+        let mut saved = ScanSettings::default();
+        // Nothing to lose yet.
+        assert_eq!(refused(&saved, &region(None), None), None);
+        saved.region = Some(region(None));
+        assert_eq!(refused(&saved, &region(None), Some("Ana Prime")), None);
+
+        saved.region = Some(region(Some(4)));
+        saved.tabs = vec![tab(Some([0, 20]))];
+        assert_eq!(refused(&saved, &region(Some(9)), None), None);
+        let why = refused(&saved, &region(None), None).unwrap();
+        assert!(why.starts_with("Nothing changed: no overview tab is selected"));
+        let why = refused(&saved, &region(None), Some("Ana Prime")).unwrap();
+        assert!(why.starts_with("Nothing changed: Ana Prime is docked"));
     }
 
     fn rule(of: &[Watch]) -> Rule {
