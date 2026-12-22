@@ -10,7 +10,6 @@ use gpui::{
     Stateful, StyleRefinement, Window,
 };
 use gpui_component::Icon;
-use gpui_kit_assets::IconName;
 
 use crate::clock::ago;
 use crate::eve_data::{self, universe::Universe};
@@ -242,7 +241,7 @@ fn row(
                 _ => more(&[(*n, "more", "more"), (*friends, "friendly", "friendly")]),
             };
             let parts = vec![
-                icon(icons::PILOT, aside).into_any_element(),
+                icon(icons::portrait(), aside).into_any_element(),
                 words(said).into_any_element(),
             ];
             (None, "".into(), parts)
@@ -294,7 +293,7 @@ fn row(
                 n => format!("+{n} more ships"),
             };
             let parts = vec![
-                icon(icons::SHIP, aside).into_any_element(),
+                icon(icons::SHIP.into(), aside).into_any_element(),
                 words(said).into_any_element(),
             ];
             (None, "".into(), parts)
@@ -303,7 +302,7 @@ fn row(
             let what = if *ansiblex { "Ansiblex" } else { "gate" };
             let said = format!("On the {} {what}", look.data.systems[*to].name);
             let parts = vec![
-                icon(icons::SYSTEM, aside).into_any_element(),
+                icon(icons::SYSTEM.into(), aside).into_any_element(),
                 words(said).into_any_element(),
             ];
             (None, "".into(), parts)
@@ -471,7 +470,7 @@ fn pilot(id: u64, name: &str, look: &Look) -> Vec<AnyElement> {
         false => words.text_color(color(t.text_strong)).into_any_element(),
     };
     let mut parts = vec![
-        picture(Some(Picture::Pilot(id)), icons::PILOT, look),
+        picture(Some(Picture::Pilot(id)), icons::portrait(), look),
         flag(standing.map(|s| s.flag)).into_any_element(),
         words,
     ];
@@ -603,7 +602,7 @@ fn square() -> Div {
 }
 
 /// A picture, or an icon where it goes: nothing moves when it comes.
-fn picture(what: Option<Picture>, instead: IconName, look: &Look) -> AnyElement {
+fn picture(what: Option<Picture>, instead: impl Into<Icon>, look: &Look) -> AnyElement {
     let there = what.filter(|_| look.pictures);
     let there = there.and_then(|p| look.known.picture(look.viewer, p));
     let ink = color(look.t.text_secondary);

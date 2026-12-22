@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use gpui::{div, img, prelude::*, Div, Hsla, Pixels, RenderImage};
 use gpui_component::Icon;
-use gpui_kit_assets::IconName;
 
 use crate::panel::theme::size;
 
@@ -20,7 +19,12 @@ pub fn square(side: Pixels) -> Div {
 }
 
 /// A picture, or an icon where it goes.
-pub fn picture(there: Option<Arc<RenderImage>>, side: Pixels, instead: IconName, ink: Hsla) -> Div {
+pub fn picture(
+    there: Option<Arc<RenderImage>>,
+    side: Pixels,
+    instead: impl Into<Icon>,
+    ink: Hsla,
+) -> Div {
     match there {
         Some(picture) => square(side).child(img(picture).size(side)),
         None => square(side).child(Icon::new(instead).size(size::ICON).text_color(ink)),

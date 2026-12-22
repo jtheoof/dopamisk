@@ -14,7 +14,6 @@ use gpui::{
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
-use gpui_kit_assets::IconName;
 
 use super::Shared;
 use crate::config::Near;
@@ -419,7 +418,7 @@ fn text(text: impl Into<SharedString>) -> AnyElement {
 }
 
 /// Words after an icon.
-fn marked(mark: Hsla, icon: IconName, color: Hsla, words: AnyElement) -> Div {
+fn marked(mark: Hsla, icon: impl Into<Icon>, color: Hsla, words: AnyElement) -> Div {
     div()
         .flex()
         .min_w_0()
@@ -467,7 +466,7 @@ pub fn system(
 }
 
 pub fn pilot(name: impl Into<SharedString>, ink: Hsla, t: &Tokens) -> AnyElement {
-    marked(color(t.text_secondary), icons::PILOT, ink, text(name)).into_any_element()
+    marked(color(t.text_secondary), icons::portrait(), ink, text(name)).into_any_element()
 }
 
 /// A pilot by their ID, with a flag where the icon would be once it's known
@@ -483,7 +482,7 @@ pub fn known_pilot(
     let name = pilot_name(id, name, there, who, t);
     let Some(standing) = who.of(id) else {
         let mark = color(t.text_secondary);
-        return marked(mark, icons::PILOT, mark, name.into_any_element()).into_any_element();
+        return marked(mark, icons::portrait(), mark, name.into_any_element()).into_any_element();
     };
     div()
         .flex()

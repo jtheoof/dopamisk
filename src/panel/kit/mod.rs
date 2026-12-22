@@ -106,8 +106,6 @@ pub mod icons {
     pub const REPORTS: IconName = IconName::MessageSquareText;
     /// What EVE notifies of.
     pub const EVE: IconName = IconName::Mail;
-    /// Somebody was killed.
-    pub const KILL: IconName = IconName::Skull;
     /// Show it in a window of its own.
     pub const WINDOW: IconName = IconName::AppWindow;
     /// A window's options.
@@ -196,6 +194,21 @@ pub mod icons {
         gpui_component::Icon::empty().path(super::assets::FLAG_MINUS)
     }
 
+    /// zKillboard, and a kill it told of: after its mark.
+    pub fn zkillboard() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::ZKILLBOARD)
+    }
+
+    /// A pilot whose portrait isn't there: [`PILOT`] is one of my own.
+    pub fn portrait() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::PORTRAIT)
+    }
+
+    /// Dopamisk itself, where it says something: the pill, in one colour.
+    pub fn dopamisk() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::DOPAMISK)
+    }
+
     /// The caret pointing up: a table's column sorted smallest first.
     pub fn caret_up() -> gpui_component::Icon {
         gpui_component::Icon::empty().path(super::assets::CARET_UP)
@@ -221,7 +234,6 @@ pub mod assets {
             Radio,
             Mail,
             MessageSquareText,
-            Skull,
             AppWindow,
             SlidersHorizontal,
             Settings,
@@ -279,6 +291,15 @@ pub mod assets {
     pub const FLAG_MINUS: &str = "icons/dopamisk/flag-minus.svg";
     const FLAG_MINUS_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M1 4h8v2H1z" fill="currentColor"/></svg>"#;
 
+    pub const ZKILLBOARD: &str = "icons/dopamisk/zkillboard.svg";
+    const ZKILLBOARD_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M1.500 2.500h13M2.700 6h10.600L8 13.300z" fill="none" stroke="currentColor" stroke-width="1.600"/></svg>"#;
+
+    pub const PORTRAIT: &str = "icons/dopamisk/portrait.svg";
+    const PORTRAIT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M1.700 1.700h12.600v12.600H1.700z" fill="none" stroke="currentColor" stroke-width="1.400"/><circle cx="8" cy="6.300" r="2.400" fill="currentColor"/><path d="M3.500 14c0-2.700 1.800-4 4.500-4s4.500 1.300 4.500 4z" fill="currentColor"/></svg>"#;
+
+    pub const DOPAMISK: &str = "icons/dopamisk/dopamisk.svg";
+    const DOPAMISK_SVG: &[u8] = include_bytes!("../../../assets/icon-tray.svg");
+
     pub struct Assets;
 
     impl AssetSource for Assets {
@@ -309,6 +330,15 @@ pub mod assets {
             }
             if path == FLAG_MINUS {
                 return Ok(Some(Cow::Borrowed(FLAG_MINUS_SVG)));
+            }
+            if path == ZKILLBOARD {
+                return Ok(Some(Cow::Borrowed(ZKILLBOARD_SVG)));
+            }
+            if path == PORTRAIT {
+                return Ok(Some(Cow::Borrowed(PORTRAIT_SVG)));
+            }
+            if path == DOPAMISK {
+                return Ok(Some(Cow::Borrowed(DOPAMISK_SVG)));
             }
             if path == HISTORY {
                 return Ok(Some(Cow::Borrowed(HISTORY_SVG)));
