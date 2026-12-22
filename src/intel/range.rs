@@ -1,6 +1,5 @@
-//! How near intel is to count: the range chosen in the Feed. The
-//! map's history and its popups can follow it too, so this decides for all
-//! of them.
+//! How near intel is to count: the range chosen in an Intel window, or for
+//! the lists beside the dock and over the map, which the map's popups follow.
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,11 +16,17 @@ pub struct Range {
 }
 
 impl Range {
-    /// The feed's, with the characters where they are now.
+    /// The dock's and the map's lists', with the characters where they are
+    /// now.
     pub fn new(config: &Config, positions: &[(String, usize)]) -> Range {
+        let feed = &config.intel.feed;
+        Range::of(feed.near, feed.jumps, config, positions)
+    }
+
+    /// So near, or so many jumps away.
+    pub fn of(near: Near, jumps: u32, config: &Config, positions: &[(String, usize)]) -> Range {
         let universe = eve_data::universe();
         let region = |&(_, system): &(String, usize)| universe.systems[system].region;
-        let near = config.intel.feed.near;
         let regions = match near {
             Near::Jumps | Near::Everywhere | Near::Alerts => HashSet::new(),
             Near::Regions => positions.iter().map(region).collect(),
@@ -37,15 +42,8 @@ impl Range {
         };
         Range {
             near,
-            jumps: config.intel.feed.jumps,
+            jumps,
             regions,
-        }
-    }
-
-    pub fn everywhere() -> Range {
-        Range {
-            near: Near::Everywhere,
-            ..Range::default()
         }
     }
 

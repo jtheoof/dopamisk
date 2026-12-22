@@ -29,7 +29,7 @@ use super::chrome::{over_corner, say_news};
 use super::kit::{icons, tooltip_beside};
 use super::layer;
 use super::screens::feed::list::{self, FeedList, Place};
-use super::screens::feed::Feed;
+use super::screens::intel_window::IntelWindow;
 use super::screens::Screen as _;
 use super::theme::{color, font, size, tokens};
 use super::windows::FeatureId;
@@ -250,10 +250,13 @@ impl Bar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let happened = panel.read(cx).shared.happened.clone();
+        let shared = &panel.read(cx).shared;
+        let (happened, store) = (shared.happened.clone(), shared.store.clone());
         let subs = vec![
             cx.observe(&panel, |_, _, cx| cx.notify()),
             cx.observe(&happened, |_, _, cx| cx.notify()),
+            // What an Intel window shows, which its number goes by.
+            cx.observe(&store, |_, _, cx| cx.notify()),
             cx.observe_window_bounds(window, |bar, window, _| bar.keep_to_bar(window)),
         ];
         let mut bar = Bar {
@@ -331,7 +334,8 @@ impl Bar {
     ) {
         match ev {
             list::Event::Window => self.panel.update(cx, |panel, cx| {
-                let feed = (panel.features.iter()).find(|f| f.screen.title(cx) == Feed::TITLE);
+                let feed =
+                    (panel.features.iter()).find(|f| f.screen.title(cx) == IntelWindow::TITLE);
                 if let Some(id) = feed.map(|f| f.id) {
                     panel.open_feature(id, cx);
                 }
@@ -429,7 +433,7 @@ impl Render for Bar {
         let t = tokens(window, cx);
         let right = self.side == DockSide::Right;
         let item = |id, title: SharedString, icon, news| {
-            let entry = match title == Feed::TITLE {
+            let entry = match title == IntelWindow::TITLE {
                 true => Entry::Feed,
                 false => Entry::Feature(id),
             };

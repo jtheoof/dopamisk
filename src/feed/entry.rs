@@ -1,8 +1,10 @@
 //! An entry of the feed: one thing that happened, and how it's put into
 //! words.
 
+use crate::config::IntelKind;
 use crate::eve_data::{self, types::Types, universe::Universe};
 use crate::eve_notifications::message as eve;
+use crate::intel::source::Source;
 use crate::intel::state::{Dated, Found};
 use crate::map::intel::{self, friendly};
 use crate::notifications::{Notification, Origin};
@@ -64,6 +66,20 @@ pub struct Intel {
     /// The last message about it. None while it's only known from kills.
     pub message: Option<Message>,
     pub(super) found: Vec<Dated>,
+}
+
+impl Intel {
+    fn sources(&self) -> Vec<Source> {
+        let mut all: Vec<Source> = Vec::new();
+        let said = self.message.iter().map(|m| Source::channel(&m.channel));
+        let mentions = self.found.iter().flat_map(|d| &d.mentions);
+        for source in said.chain(mentions.map(|m| m.by.clone())) {
+            if !all.contains(&source) {
+                all.push(source);
+            }
+        }
+        all
+    }
 }
 
 /// Said by a stranger.
@@ -149,6 +165,44 @@ impl Entry {
     /// A system was said to be clear.
     pub fn is_clear(&self) -> bool {
         matches!(&self.what, What::Intel(i) if i.clear)
+    }
+
+    /// Who told of it.
+    pub fn sources(&self) -> Vec<Source> {
+        let kind = match &self.what {
+            What::Intel(intel) => return intel.sources(),
+            What::Note(note) => match note.origin {
+                Origin::Chat => IntelKind::OtherChats,
+                Origin::Eve => IntelKind::EveNotifications,
+                Origin::Intel => {
+                    let channel = note.channel.as_deref().map(Source::channel);
+                    return vec![channel.unwrap_or(Source::Kind(IntelKind::OtherChats))];
+                }
+                Origin::Kill => IntelKind::ZKillboard,
+                Origin::Game | Origin::Local | Origin::Grid => IntelKind::Threats,
+            },
+            What::Threat(_) => IntelKind::Threats,
+            What::Eve(_) => IntelKind::EveNotifications,
+            What::Dopamisk { .. } => IntelKind::Dopamisk,
+        };
+        vec![Source::Kind(kind)]
+    }
+
+    /// The same, of what those who are `shown` told, if they told any.
+    pub fn told_by(&self, shown: impl Fn(&Source) -> bool) -> Option<Entry> {
+        let sources = self.sources();
+        if !sources.iter().any(&shown) {
+            return None;
+        }
+        let mut entry = self.clone();
+        if let What::Intel(intel) = &mut entry.what {
+            intel
+                .found
+                .retain(|d| d.mentions.iter().any(|m| shown(&m.by)));
+            let hidden = |m: &mut Message| !shown(&Source::channel(&m.channel));
+            intel.message.take_if(hidden);
+        }
+        Some(entry)
     }
 
     /// It puts one of my characters, or a structure, in danger.

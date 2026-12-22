@@ -72,7 +72,7 @@ pub fn actions(
     }
     if note.eve.len() > 1 {
         // It only counts them.
-        let open = Button::new("feed", "Open Feed").on_click(|_, _, _| {
+        let open = Button::new("intel", "Open Intel").on_click(|_, _, _| {
             panel_bridge::request(UiRequest::ShowHistory);
         });
         buttons.push(open);

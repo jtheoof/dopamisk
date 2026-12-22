@@ -2,6 +2,7 @@
 //! as the app runs: one for all who show it. Screens observe the entity.
 
 use std::ops::Deref;
+use std::rc::Rc;
 
 use gpui::{prelude::*, App, Context, Entity, Subscription};
 
@@ -23,9 +24,14 @@ use crate::notifications::Notification;
 /// Kills count as reported within so many jumps of my characters, if the
 /// Feed doesn't say how near: they come from all of New Eden.
 const NEAR: u32 = 9;
+/// How many kills are kept.
+const KILLS: usize = 1000;
 
 pub struct Happened {
     history: History,
+    /// The kills near my characters in the last hour, and those an alert
+    /// asked for, in the order they came.
+    kills: Rc<Vec<Rc<Kill>>>,
     store: Entity<Store>,
     intel: Entity<Intel>,
     _subs: Vec<Subscription>,
@@ -52,6 +58,7 @@ impl Happened {
         cx.new(|cx| {
             let mut happened = Happened {
                 history: History::default(),
+                kills: Rc::default(),
                 store: store.clone(),
                 intel: intel.clone(),
                 _subs: vec![
@@ -84,7 +91,9 @@ impl Happened {
         let config = self.store.read(cx).config();
         let intel = self.intel.read(cx);
         let range = Range::new(config, &intel.positions);
-        (self.history).choose(&config.feed, range, &intel.jumps)
+        let windows = config.intel.windows.iter();
+        let windows = windows.map(|w| Range::of(w.near, w.jumps, config, &intel.positions));
+        (self.history).choose(&config.feed, range, windows.collect(), &intel.jumps)
     }
 
     /// Reports and kills came.
@@ -110,8 +119,27 @@ impl Happened {
             // popup any more isn't listed either.
             let counts = now - kill.time < within && near;
             self.history.kill(kill, counts, now);
+            if near || self.history.is_in_a_window(kill.system) {
+                self.keep_kill(kill);
+            }
         }
         self.settled(cx);
+    }
+
+    pub fn kills(&self) -> &Rc<Vec<Rc<Kill>>> {
+        &self.kills
+    }
+
+    fn keep_kill(&mut self, kill: &Kill) {
+        if self.kills.iter().any(|k| k.id == kill.id) {
+            return;
+        }
+        let kills = Rc::make_mut(&mut self.kills);
+        let since = now() - HISTORY;
+        kills.retain(|k| k.time >= since);
+        kills.push(Rc::new(kill.clone()));
+        let old = kills.len().saturating_sub(KILLS);
+        kills.drain(..old);
     }
 
     /// This kill, which came, counts wherever it is: the player sees its
@@ -133,6 +161,7 @@ impl Happened {
         if let Told::Kill(kill) = &asked.what {
             // Listed however old or far: an alert told of it.
             self.history.kill(kill, true, now());
+            self.keep_kill(kill);
         }
         (self.history).asked_for(system, time, asked.alerts.clone());
         self.settled(cx);

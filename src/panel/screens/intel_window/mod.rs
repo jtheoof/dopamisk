@@ -1,0 +1,1331 @@
+//! The Intel window (docs/design.md, Intel): all that's known and all that
+//! came in, from the intel channels, zKillboard, threats to my characters,
+//! EVE and Dopamisk, in a tab each.
+//!
+//! - `model`: what's listed, worked out from the window's own filters.
+//! - `crowds`: what one source says of a system, made short.
+//! - `systems` and `messages`: how a row of each tab is drawn.
+//! - `details`: what's below a system's row once it's open.
+//!
+//! What a window shows is its entry of `config.intel.windows`, by its number.
+//! What's in the lists is in `shared`.
+//!
+//! Rows come and go every few seconds. While the pointer moves over the list
+//! they wait, for a click to land on what was aimed at, and the one it rests
+//! on stays under it.
+
+mod crowds;
+mod details;
+pub mod messages;
+mod model;
+mod systems;
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    div, prelude::*, AnyElement, App, Context, Div, ElementId, Entity, IntoElement, KeyDownEvent,
+    MouseMoveEvent, Pixels, Render, SharedString, Stateful, Subscription, Task, Window,
+};
+use gpui_component::Icon;
+use gpui_kit_assets::IconName;
+
+use self::details::Details;
+use self::model::{Asked, Listed, Message, System, Told};
+use super::intel_pictures::{self, Pictured, Pictures};
+use super::intel_rows::{self, elsewhere, instead, nothing_near, part, Pointer, Rows};
+use super::intel_search::{Flying, STILL_ASKING};
+use super::{Screen, Shared};
+use crate::alerts::rules::{Rule, When};
+use crate::clock::ago;
+use crate::config::{IntelKind, IntelTab as Tab, IntelWindow as Filters, Near};
+use crate::eve_data;
+use crate::eve_login::Problem;
+use crate::feed::{Entry, News};
+use crate::intel::positions::now;
+use crate::intel::range::{label, Range};
+use crate::intel::source::Source;
+use crate::panel::app::show_screen;
+use crate::panel::eve_notifications::Lacks;
+use crate::panel::history::{Arrival, Place};
+use crate::panel::intel::Reading;
+use crate::panel::kit::{
+    content_size, icons, square, Button, CheckItem, CheckLine, CheckList, Checked, Choice, Choices,
+    Dropdown, Foot, Groups, InputEvent, InputState, MenuItem, Tabs, TextInput, Tip as _,
+};
+use crate::panel::pilots::{Known, Viewer};
+use crate::panel::theme::{color, size, text, tokens};
+use crate::panel::tokens::Tokens;
+use crate::panel_bridge::UiRequest;
+use crate::pilots::pictures::Picture;
+use crate::standings::Standings;
+
+/// How often the ages are looked at.
+const TICK: Duration = Duration::from_secs(1);
+const TABS: [Tab; 2] = [Tab::Systems, Tab::Messages];
+const SOURCES: &str = "Intel Sources";
+/// The choices of jumps.
+const JUMPS: [u32; 4] = [3, 5, 7, 9];
+
+/// What a window shows: its entry in the config.
+fn filters(shared: &Shared, number: u32, cx: &App) -> Filters {
+    let windows = &shared.config(cx).intel.windows;
+    let own = windows.iter().find(|w| w.number == number);
+    own.cloned().unwrap_or_else(|| Filters {
+        number,
+        ..Filters::default()
+    })
+}
+
+fn edit(shared: &Shared, number: u32, cx: &mut App, set: impl Fn(&mut Filters) + Send + 'static) {
+    shared.edit(cx, move |c| {
+        if let Some(own) = c.intel.windows.iter_mut().find(|w| w.number == number) {
+            set(own);
+        }
+    });
+}
+
+pub struct IntelWindow {
+    shared: Shared,
+    number: u32,
+    /// The one that's open, or was last.
+    tab: Tab,
+    /// The system Messages is about alone.
+    only: Option<usize>,
+}
+
+impl IntelWindow {
+    fn open(&mut self, tab: Tab, only: Option<usize>, cx: &mut Context<Self>) {
+        if (tab, only) != (self.tab, self.only) {
+            (self.tab, self.only) = (tab, only);
+            cx.notify();
+        }
+    }
+
+    /// The same, by hand: the tab is there again the next time.
+    fn pick(&mut self, tab: Tab, only: Option<usize>, cx: &mut Context<Self>) {
+        self.open(tab, only, cx);
+        if filters(&self.shared, self.number, cx).tab != tab {
+            edit(&self.shared, self.number, cx, move |w| w.tab = tab);
+        }
+    }
+}
+
+impl Screen for IntelWindow {
+    const TITLE: &'static str = "Intel";
+    const ICON: IconName = IconName::Rss;
+    const DEFAULT_SIZE: (u32, u32) = (640, 480);
+    type View = IntelWindowView;
+
+    fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
+        let number = 1;
+        IntelWindow {
+            shared: shared.clone(),
+            number,
+            tab: filters(shared, number, cx).tab,
+            only: None,
+        }
+    }
+
+    fn icon() -> Icon {
+        icons::history()
+    }
+
+    fn menu(&self, cx: &App) -> Groups {
+        let own = filters(&self.shared, self.number, cx);
+        let switch = |set: fn(&mut Filters, bool)| {
+            let (shared, number) = (self.shared.clone(), self.number);
+            move |on, _: &mut Window, cx: &mut App| edit(&shared, number, cx, move |w| set(w, on))
+        };
+        let order = |label, on: bool, value: bool, set: fn(&mut Filters, bool)| {
+            let set = switch(set);
+            let pick = move |window: &mut Window, cx: &mut App| set(value, window, cx);
+            MenuItem::radio("Order", label, on, pick)
+        };
+        let compact = MenuItem::compact_mode(own.compact, switch(|w, on| w.compact = on));
+        let orders = match self.tab {
+            Tab::Systems => {
+                let (nearest, set) = (own.nearest_first, |w: &mut Filters, on| {
+                    w.nearest_first = on
+                });
+                vec![
+                    order("Newest First", !nearest, false, set),
+                    order("Nearest First", nearest, true, set),
+                ]
+            }
+            Tab::Messages => {
+                let (last, set) = (own.newest_last, |w: &mut Filters, on| w.newest_last = on);
+                vec![
+                    order("Newest First", !last, false, set),
+                    order("Newest Last", last, true, set),
+                ]
+            }
+        };
+        let mut parts = vec![
+            MenuItem::check("Pictures", own.pictures, switch(|w, on| w.pictures = on)),
+            MenuItem::check(
+                "Region",
+                own.show_region,
+                switch(|w, on| w.show_region = on),
+            ),
+            MenuItem::check(
+                "Source Names",
+                own.show_sources,
+                switch(|w, on| w.show_sources = on),
+            ),
+        ];
+        if self.tab == Tab::Messages {
+            let set = switch(|w, on| w.show_reporter = on);
+            parts.push(MenuItem::check("Reporter", own.show_reporter, set));
+        }
+        vec![vec![compact], orders, parts]
+    }
+
+    fn place(&self, _: &App) -> Place {
+        Place::new((self.tab, self.only))
+    }
+
+    fn go(&mut self, to: &Place, cx: &mut Context<Self>) -> Arrival {
+        if let Some(&(tab, only)) = to.get() {
+            self.pick(tab, only, cx);
+        }
+        Arrival::There
+    }
+
+    fn request(&mut self, request: &UiRequest, cx: &mut Context<Self>) {
+        if *request == UiRequest::ShowHistory {
+            self.open(Tab::Systems, None, cx);
+        }
+    }
+
+    fn opens_for(request: &UiRequest) -> bool {
+        *request == UiRequest::ShowHistory
+    }
+
+    fn news(&self, cx: &App) -> News {
+        let own = filters(&self.shared, self.number, cx);
+        let (config, intel) = (self.shared.config(cx), self.shared.intel.read(cx));
+        let asked = Asked {
+            window: &own,
+            term: "",
+            flying: &Flying::default(),
+            jumps: &intel.jumps,
+            range: &Range::of(own.near, own.jumps, config, &intel.positions),
+            who: &self.shared.standings.read(cx).known(),
+            now: now(),
+            expires: i64::from(config.intel.expire_secs),
+        };
+        let happened = self.shared.happened.read(cx);
+        happened.news_of(happened.kept().iter().filter(|e| asked.lists(e)))
+    }
+
+    fn view(
+        state: Entity<Self>,
+        shared: &Shared,
+        window: &mut Window,
+        cx: &mut Context<IntelWindowView>,
+    ) -> IntelWindowView {
+        IntelWindowView::new(state, shared, window, cx)
+    }
+}
+
+/// A line of the first tab.
+enum Line {
+    /// What the systems after it are.
+    Earlier,
+    System(System),
+}
+
+impl intel_rows::Row for Line {
+    fn key(line: &Rc<Self>) -> usize {
+        match &**line {
+            Line::Earlier => usize::MAX,
+            Line::System(row) => row.system,
+        }
+    }
+}
+
+impl intel_rows::Row for Message {
+    fn key(message: &Rc<Self>) -> usize {
+        Message::key(message)
+    }
+}
+
+/// How much is listed, and how much isn't.
+#[derive(Default)]
+struct Counts {
+    rows: usize,
+    filtered: usize,
+    farther: usize,
+    /// Of those farther, how many have what's searched for.
+    found_farther: usize,
+    of: HashMap<Source, usize>,
+}
+
+impl Counts {
+    fn of<T>(listed: &Listed<T>) -> Self {
+        Counts {
+            rows: listed.rows.len(),
+            filtered: listed.filtered,
+            farther: listed.farther,
+            found_farther: listed.found_farther,
+            of: listed.counts.clone(),
+        }
+    }
+
+    /// "1 of 37 Messages", and why the others aren't listed, unless there
+    /// aren't any: the sources `left_out`, what's `searched` for, how near.
+    fn say(
+        &self,
+        tab: Tab,
+        own: &Filters,
+        left_out: bool,
+        searched: bool,
+    ) -> Option<(String, Option<String>)> {
+        let all = self.rows + self.filtered + self.farther;
+        let what = match (tab, all) {
+            (_, 0) => return None,
+            (Tab::Systems, 1) => "System",
+            (Tab::Systems, _) => "Systems",
+            (Tab::Messages, 1) => "Message",
+            (Tab::Messages, _) => "Messages",
+        };
+        if self.rows == all {
+            return Some((format!("{all} {what}"), None));
+        }
+        let by = match (left_out, searched) {
+            (true, false) => "Sources",
+            (false, true) => "Search",
+            _ => "Sources and Search",
+        };
+        let hidden = (self.filtered > 0).then(|| format!("{} hidden by {by}", self.filtered));
+        let far = self.farther;
+        let far = (far > 0).then(|| match (own.near, own.jumps) {
+            (Near::Jumps, 1) => format!("{far} farther than 1 jump"),
+            (Near::Jumps, n) => format!("{far} farther than {n} jumps"),
+            (Near::Regions, _) => format!("{far} outside your characters' regions"),
+            (Near::Map, _) => format!("{far} outside the regions open on the map"),
+            (Near::Alerts, _) => format!("{far} not from your alerts"),
+            // Nobody can follow them there.
+            (Near::Everywhere, _) => format!("{far} in the Abyss"),
+        });
+        let why: Vec<String> = hidden.into_iter().chain(far).collect();
+        Some((
+            format!("{} of {all} {what}", self.rows),
+            Some(why.join(", ")),
+        ))
+    }
+}
+
+pub struct IntelWindowView {
+    state: Entity<IntelWindow>,
+    shared: Shared,
+    number: u32,
+    tab: Tab,
+    only: Option<usize>,
+    own: Filters,
+    range: Range,
+    search: Entity<InputState>,
+    near: Choices<Choice<(Near, u32)>>,
+    sources: Entity<CheckList>,
+    /// Those in its list, in order.
+    listed: Vec<Source>,
+    systems: Rows<Line>,
+    column: systems::Column,
+    /// The rows changed since the column was fitted to them.
+    unfitted: bool,
+    messages: Rows<Message>,
+    /// Those in the lists, to keep the ones that say the same.
+    lines: HashMap<usize, Rc<Line>>,
+    said: HashMap<usize, Rc<Message>>,
+    counts: Counts,
+    /// What wasn't seen since the window opened, whether it was meanwhile.
+    unseen: HashSet<u64>,
+    /// New ones without a system, which Systems doesn't have.
+    elsewhere: usize,
+    /// The system whose row is open.
+    open: Option<usize>,
+    /// Who flies for what's searched for, and how many corporations and
+    /// alliances were known then.
+    flying: Flying,
+    answered: usize,
+    /// The ages in sight, as drawn last.
+    ages: Vec<String>,
+    pointer: Pointer,
+    /// While it looks which rows are in sight, for their pictures.
+    looking: Option<Task<()>>,
+    /// Pixels to a logical one, when last drawn.
+    scale: f32,
+    _tick: Task<()>,
+    _subs: Vec<Subscription>,
+}
+
+impl IntelWindowView {
+    fn new(
+        state: Entity<IntelWindow>,
+        shared: &Shared,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let number = state.read(cx).number;
+        let search = cx.new(|cx| InputState::new(window, cx));
+        let (near, pick) = Choices::new(window, cx, |this: &mut Self, near, _, cx| {
+            this.set_near(near, cx);
+        });
+        let sources = cx.new(|cx| CheckList::new("Sources", window, cx));
+        let subs = vec![
+            pick,
+            cx.subscribe(&sources, |this, _, ev: &Checked, cx| this.checked(*ev, cx)),
+            cx.subscribe(&search, |this, _, ev: &InputEvent, cx| {
+                if let InputEvent::Change = ev {
+                    this.go_to_top();
+                    this.update(cx);
+                }
+            }),
+            cx.observe(&state, |this, state, cx| {
+                let (tab, only) = (state.read(cx).tab, state.read(cx).only);
+                if (tab, only) != (this.tab, this.only) {
+                    (this.tab, this.only) = (tab, only);
+                    this.pointer = Pointer::default();
+                    this.column = systems::Column::default();
+                    this.update(cx);
+                    cx.notify();
+                }
+            }),
+            cx.observe(&shared.intel, |this, _, cx| this.changed(cx)),
+            cx.observe(&shared.happened, |this, _, cx| this.changed(cx)),
+            // Who turned out to be a friend goes last. Their flags show at
+            // once.
+            cx.observe(&shared.standings, |this, _, cx| {
+                this.changed(cx);
+                cx.notify();
+            }),
+            // More about the pilots shown, or searched for.
+            cx.observe(&shared.pilots, |this, known, cx| {
+                let more = known.read(cx).answered() != this.answered;
+                if more && !this.term(cx).is_empty() {
+                    this.changed(cx);
+                }
+                if this.own.pictures || this.open.is_some() {
+                    cx.notify();
+                }
+            }),
+            // Whose notifications EVE lets be read.
+            cx.observe(&shared.logins, |this, _, cx| this.show_sources(cx)),
+            cx.observe_in(&shared.store, window, |this, _, window, cx| {
+                this.configured(window, cx)
+            }),
+            cx.on_release(|this, cx| {
+                this.shared.pilots.update(cx, |known, _| {
+                    known.close(Viewer::Intel(this.number));
+                    known.close(Viewer::IntelOpen(this.number));
+                    known.close(Viewer::IntelSearch(this.number));
+                });
+            }),
+        ];
+        // The window's: no ticking without one.
+        let tick = cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(TICK).await;
+            let there = this.update(cx, |this: &mut Self, cx| this.tick(cx));
+            if there.is_err() {
+                break;
+            }
+        });
+        let own = filters(shared, number, cx);
+        let mut view = IntelWindowView {
+            tab: state.read(cx).tab,
+            only: state.read(cx).only,
+            state,
+            shared: shared.clone(),
+            number,
+            range: Range::default(),
+            search,
+            near,
+            sources,
+            listed: Vec::new(),
+            systems: Rows::new(false, cx),
+            column: systems::Column::default(),
+            unfitted: true,
+            messages: Rows::new(own.newest_last, cx),
+            own,
+            lines: HashMap::new(),
+            said: HashMap::new(),
+            counts: Counts::default(),
+            unseen: HashSet::new(),
+            elsewhere: 0,
+            open: None,
+            flying: Flying::default(),
+            answered: 0,
+            ages: Vec::new(),
+            pointer: Pointer::default(),
+            looking: None,
+            scale: window.scale_factor(),
+            _tick: tick,
+            _subs: subs,
+        };
+        view.show_near(window, cx);
+        view.update(cx);
+        view
+    }
+
+    fn set_near(&mut self, (near, jumps): (Near, u32), cx: &mut Context<Self>) {
+        edit(&self.shared, self.number, cx, move |w| {
+            w.near = near;
+            if near == Near::Jumps {
+                w.jumps = jumps;
+            }
+        });
+    }
+
+    fn show_near(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let choices = near_choices(&self.own).into_iter();
+        let choices = choices.map(|(near, jumps)| Choice::new((near, jumps), label(near, jumps)));
+        let choice = near_choice(&self.own);
+        (self.near).set(choices.collect(), Some(&choice), window, cx);
+    }
+
+    fn range(&self, cx: &App) -> Range {
+        let positions = &self.shared.intel.read(cx).positions;
+        let (near, jumps) = (self.own.near, self.own.jumps);
+        Range::of(near, jumps, self.shared.config(cx), positions)
+    }
+
+    fn configured(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let own = filters(&self.shared, self.number, cx);
+        if own != self.own {
+            let order = |w: &Filters| (w.nearest_first, w.near, w.jumps);
+            let other_order = order(&own) != order(&self.own);
+            self.own = own;
+            self.column = systems::Column::default();
+            if other_order {
+                self.go_to_top();
+            }
+            self.messages.set_newest_last(self.own.newest_last);
+            self.systems.remeasure();
+            self.messages.remeasure();
+            self.show_near(window, cx);
+            self.update(cx);
+            cx.notify();
+        } else if self.range != self.range(cx) || self.listed != self.all_sources(cx) {
+            // Opened on the map, or another channel chosen.
+            self.update(cx);
+        } else if self.counts.rows == 0 {
+            cx.notify();
+        }
+    }
+
+    fn go_to_top(&mut self) {
+        self.column = systems::Column::default();
+        self.systems.go_to_top();
+        // With the newest last it's the end that's looked at.
+        if !self.own.newest_last {
+            self.messages.go_to_top();
+        }
+        self.pointer = Pointer::default();
+    }
+
+    /// What's searched for.
+    fn term(&self, cx: &App) -> String {
+        self.search.read(cx).value().trim().to_lowercase()
+    }
+
+    /// Something came, or a character moved.
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        if self.counts.rows > 0 && self.pointer.holds(Instant::now()) {
+            self.pointer.waiting.get_or_insert_with(Instant::now);
+        } else {
+            self.update(cx);
+        }
+    }
+
+    /// Every source there is, whether it's shown or not.
+    fn all_sources(&self, cx: &App) -> Vec<Source> {
+        let channels = &self.shared.config(cx).intel.channels;
+        let channels = channels.iter().map(|c| Source::channel(&c.name));
+        let kinds = [
+            IntelKind::OtherChats,
+            IntelKind::ZKillboard,
+            IntelKind::Threats,
+            IntelKind::EveNotifications,
+            IntelKind::Dopamisk,
+        ];
+        channels.chain(kinds.map(Source::Kind)).collect()
+    }
+
+    /// Show what there is now.
+    fn update(&mut self, cx: &mut Context<Self>) {
+        self.pointer.waiting = None;
+        self.range = self.range(cx);
+        self.listed = self.all_sources(cx);
+        let term = self.term(cx);
+        let intel = self.shared.intel.read(cx);
+        let (known, jumps, heard) = (
+            intel.known.clone(),
+            intel.jumps.clone(),
+            intel.heard.clone(),
+        );
+        let who = self.shared.standings.read(cx).known();
+        let happened = self.shared.happened.read(cx);
+        let (entries, kills) = (happened.kept().to_vec(), happened.kills().clone());
+        let is_new = |id: &u64| happened.is_new(*id);
+        let there: HashSet<u64> = entries.iter().map(|e| e.id).collect();
+        self.unseen.retain(|id| there.contains(id));
+        self.unseen.extend(there.iter().copied().filter(is_new));
+
+        // Everyone's name that may be what's searched for.
+        let kinds = entries.iter().flat_map(|e| e.pilots().collect::<Vec<_>>());
+        let said = heard.iter().rev().flat_map(|h| model::pilots(h));
+        let killed = kills.iter().filter_map(|k| Some(k.victim.as_ref()?.id));
+        let pilots: Vec<u64> = match term.is_empty() {
+            true => Vec::new(),
+            false => kinds.chain(said).chain(killed).collect(),
+        };
+        let viewer = Viewer::IntelSearch(self.number);
+        self.flying = Flying::find(viewer, &term, pilots, &self.shared, cx);
+        self.answered = self.shared.pilots.read(cx).answered();
+
+        let happened = self.shared.happened.read(cx);
+        let alerts_for = |system, time| happened.alerts_for(system, time);
+        let told = Told {
+            known: &known,
+            entries: &entries,
+            heard: &heard,
+            kills: &kills,
+            alerts_for: &alerts_for,
+        };
+        let asked = Asked {
+            window: &self.own,
+            term: &term,
+            flying: &self.flying,
+            jumps: &jumps,
+            range: &self.range,
+            who: &who,
+            now: now(),
+            expires: i64::from(self.shared.config(cx).intel.expire_secs),
+        };
+        let elsewhere = (entries.iter())
+            .filter(|e| e.system.is_none() && happened.is_new(e.id) && asked.lists(e))
+            .count();
+        let changed = match self.tab {
+            Tab::Systems => {
+                let listed = model::systems(&told, &asked);
+                self.counts = Counts::of(&listed);
+                self.list_systems(listed.rows)
+            }
+            Tab::Messages => {
+                let listed = model::messages(&told, self.only, &asked);
+                self.counts = Counts::of(&listed);
+                self.list_messages(listed.rows)
+            }
+        };
+        self.elsewhere = elsewhere;
+        self.show_sources(cx);
+        // Also for the counts, which are drawn with the rest.
+        let _ = changed;
+        cx.notify();
+    }
+
+    fn list_systems(&mut self, rows: Vec<System>) -> bool {
+        self.open
+            .take_if(|open| !rows.iter().any(|r| r.system == *open));
+        let first = rows.iter().position(|r| !r.is_now());
+        let mut lines: Vec<Rc<Line>> = rows
+            .into_iter()
+            .map(|row| match self.lines.get(&row.system) {
+                Some(old) if matches!(&**old, Line::System(before) if *before == row) => {
+                    old.clone()
+                }
+                _ => Rc::new(Line::System(row)),
+            })
+            .collect();
+        if let Some(first) = first {
+            let title = self.lines.get(&usize::MAX).cloned();
+            lines.insert(first, title.unwrap_or_else(|| Rc::new(Line::Earlier)));
+        }
+        let key = |line: &Rc<Line>| <Line as intel_rows::Row>::key(line);
+        self.lines = lines.iter().map(|l| (key(l), l.clone())).collect();
+        self.unfitted = true;
+        let height = self.row_height();
+        self.systems.set(lines, height, self.pointer.at)
+    }
+
+    fn list_messages(&mut self, rows: Vec<Message>) -> bool {
+        let mut rows: Vec<Rc<Message>> = rows
+            .into_iter()
+            .map(|message| match self.said.get(&message.key()) {
+                Some(old) if old.is_same(&message) => old.clone(),
+                _ => Rc::new(message),
+            })
+            .collect();
+        self.said = rows.iter().map(|m| (m.key(), m.clone())).collect();
+        if !self.own.newest_last {
+            rows.reverse();
+        }
+        let height = self.row_height();
+        self.messages.set(rows, height, self.pointer.at)
+    }
+
+    /// Have the systems' column as wide as they need.
+    fn fit_column(&mut self, window: &Window, cx: &App) {
+        if !std::mem::take(&mut self.unfitted) {
+            return;
+        }
+        let region = self.own.show_region;
+        let places = self.lines.values().filter_map(|line| match &**line {
+            Line::System(row) => {
+                let width = systems::place_width(row, region, window, cx);
+                Some((row.system, width))
+            }
+            Line::Earlier => None,
+        });
+        // What's said wraps elsewhere then.
+        if self.column.fit(&places.collect::<Vec<_>>()) {
+            self.systems.remeasure();
+        }
+    }
+
+    fn row_height(&self) -> Pixels {
+        let side = intel_pictures::side(self.own.pictures, self.own.compact);
+        intel_rows::row_height(self.own.compact, intel_pictures::line(side))
+    }
+
+    /// The Sources field and its list.
+    fn show_sources(&mut self, cx: &mut Context<Self>) {
+        let line = |source: &Source, inset| {
+            CheckItem::Line(CheckLine {
+                label: source.name().to_string().into(),
+                icon: icon(source),
+                inset,
+                on: source.is_shown(&self.own),
+                count: self.counts.of.get(source).copied().unwrap_or_default(),
+            })
+        };
+        let is_chat =
+            |s: &&Source| matches!(s, Source::Channel(_) | Source::Kind(IntelKind::OtherChats));
+        let chats = Icon::new(icons::REPORTS);
+        let mut items = vec![CheckItem::Title("Chat Channels".into(), chats)];
+        items.extend(self.listed.iter().filter(is_chat).map(|s| line(s, true)));
+        let others = self.listed.iter().filter(|s| !is_chat(s));
+        items.extend(others.map(|s| line(s, false)));
+        let on = self.listed.iter().filter(|s| s.is_shown(&self.own)).count();
+        let says = match self.listed.len() {
+            all if all == on => "All Sources".to_string(),
+            all => format!("{on} of {all} Sources"),
+        };
+        // Nothing to say while they're not asked for.
+        let eve = Source::Kind(IntelKind::EveNotifications).is_shown(&self.own);
+        let lacks = Lacks::of(&self.shared.logins.read(cx).known).filter(|_| eve);
+        let lacks = lacks.map(|lacks| match lacks {
+            Lacks::Login => "EVE's notifications need a character logged in with EVE.".into(),
+            // What to do about it is where the link leads.
+            Lacks::Keyring(Problem::Locked) => {
+                "EVE's notifications can't be read: the keyring is locked.".into()
+            }
+            Lacks::Keyring(_) => "EVE's notifications can't be read without a keyring.".into(),
+            lacks => SharedString::from(lacks.says()),
+        });
+        let foot = Foot {
+            link: "Change on Intel Sources".into(),
+            notes: lacks.into_iter().collect(),
+        };
+        self.sources
+            .update(cx, |list, cx| list.set(says, items, foot, cx));
+    }
+
+    fn checked(&mut self, ev: Checked, cx: &mut Context<Self>) {
+        let all = self.listed.clone();
+        self.pointer = Pointer::default();
+        match ev {
+            Checked::Link => cx.defer(|cx| show_screen(SOURCES, cx)),
+            Checked::Switch(i, on) => {
+                let Some(source) = all.get(i).cloned() else {
+                    return;
+                };
+                edit(&self.shared, self.number, cx, move |w| source.show(w, on));
+            }
+            Checked::Only(only) => edit(&self.shared, self.number, cx, move |w| {
+                for (i, source) in all.iter().enumerate() {
+                    source.show(w, i == only);
+                }
+            }),
+        }
+    }
+
+    fn show_all_sources(&self, cx: &mut App) {
+        edit(&self.shared, self.number, cx, |w| {
+            w.left_out.clear();
+            w.left_out_channels.clear();
+        });
+    }
+
+    /// Whether something told of a system wasn't seen when the window opened,
+    /// or came since.
+    fn is_new(&self, system: usize, cx: &App) -> bool {
+        let kept = self.shared.happened.read(cx).kept().iter();
+        let mut here = kept.filter(|e| e.system == Some(system) && self.unseen.contains(&e.id));
+        here.any(|e| self.shows(e))
+    }
+
+    fn shows(&self, entry: &Entry) -> bool {
+        entry.sources().iter().any(|s| s.is_shown(&self.own))
+    }
+
+    /// The player looks at the list: they see what's in sight.
+    fn see_in_sight(&self, cx: &mut Context<Self>) {
+        match self.tab {
+            Tab::Systems => {
+                let systems = self.systems.in_sight().filter_map(|line| match line {
+                    Line::System(row) => Some(row.system),
+                    Line::Earlier => None,
+                });
+                let systems: HashSet<usize> = systems.collect();
+                self.see(|e| e.system.is_some_and(|s| systems.contains(&s)), cx);
+            }
+            Tab::Messages => self.see(|e| self.messages.in_sight().any(|m| m.tells(e)), cx),
+        }
+    }
+
+    /// The player saw what's shown of these.
+    fn see(&self, seen: impl Fn(&Entry) -> bool, cx: &mut Context<Self>) {
+        let happened = self.shared.happened.clone();
+        let ids: Vec<u64> = {
+            let happened = happened.read(cx);
+            let new = happened.kept().iter().filter(|e| happened.is_new(e.id));
+            new.filter(|e| self.shows(e) && seen(e))
+                .map(|e| e.id)
+                .collect()
+        };
+        if !ids.is_empty() {
+            happened.update(cx, |happened, cx| happened.see(ids, cx));
+        }
+    }
+
+    /// A system's row was pressed: open it, or close it.
+    fn press(&mut self, system: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = (self.open != Some(system)).then_some(system);
+        self.see(|e| e.system == Some(system), cx);
+        // In sight, all of it, once that's drawn.
+        let view = cx.entity();
+        window.on_next_frame(move |window, cx| {
+            view.update(cx, |_, cx| cx.notify());
+            window.on_next_frame(move |_, cx| {
+                view.update(cx, |view, cx| {
+                    view.systems.reveal(system);
+                    cx.notify();
+                });
+            });
+        });
+        cx.notify();
+    }
+
+    fn key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        let plain = !ev.keystroke.modifiers.modified();
+        if plain && ev.keystroke.key == "escape" && self.open.take().is_some() {
+            cx.stop_propagation();
+            cx.notify();
+        } else {
+            self.see_in_sight(cx);
+        }
+    }
+
+    /// Once a second: what's over goes, and it's drawn again if an age in
+    /// sight says otherwise.
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        if self.pointer.waiting.is_some() && !self.pointer.holds(Instant::now()) {
+            self.update(cx);
+        }
+        if self.tab == Tab::Messages {
+            return;
+        }
+        let now = now();
+        let times = self.systems.in_sight().filter_map(|line| match line {
+            Line::System(row) => Some(row.times()),
+            Line::Earlier => None,
+        });
+        let ages: Vec<String> = times.flatten().map(|time| ago(now - time)).collect();
+        if self.ages != ages {
+            self.ages = ages;
+            // What happened to my characters is over without a word.
+            self.changed(cx);
+            cx.notify();
+        }
+    }
+}
+
+/// How near, with a jumps of 0 where it doesn't count.
+fn near_choices(own: &Filters) -> Vec<(Near, u32)> {
+    let mut jumps = JUMPS.to_vec();
+    // Set to another by hand, in the file.
+    if own.near == Near::Jumps && !jumps.contains(&own.jumps) {
+        jumps.push(own.jumps);
+        jumps.sort_unstable();
+    }
+    let jumps = jumps.into_iter().map(|n| (Near::Jumps, n));
+    let regions = [Near::Regions, Near::Map, Near::Everywhere].map(|near| (near, 0));
+    let first = std::iter::once((Near::Alerts, 0));
+    first.chain(jumps).chain(regions).collect()
+}
+
+fn near_choice(own: &Filters) -> (Near, u32) {
+    match own.near {
+        Near::Jumps => (Near::Jumps, own.jumps),
+        near => (near, 0),
+    }
+}
+
+fn icon(source: &Source) -> Icon {
+    match source {
+        Source::Channel(_) | Source::Kind(IntelKind::OtherChats) => Icon::new(icons::REPORTS),
+        Source::Kind(IntelKind::ZKillboard) => icons::zkillboard(),
+        Source::Kind(IntelKind::Threats) => Icon::new(icons::THREATS),
+        Source::Kind(IntelKind::EveNotifications) => Icon::new(icons::EVE),
+        Source::Kind(IntelKind::Dopamisk) => icons::dopamisk(),
+    }
+}
+
+/// Where something is from, as an icon: `by` whom and how long ago is in its
+/// tooltip.
+fn source_mark(
+    id: impl Into<ElementId>,
+    from: &Source,
+    by: Option<&str>,
+    secs: Option<i64>,
+    t: &Tokens,
+) -> Stateful<Div> {
+    let who = match (from, by) {
+        (Source::Kind(IntelKind::EveNotifications), Some(by)) => format!("EVE notified {by}"),
+        (Source::Kind(IntelKind::Threats), Some(by)) => format!("Seen by {by}"),
+        (from, Some(by)) => format!("From {}, by {by}", from.name()),
+        (from, None) => format!("From {}", from.name()),
+    };
+    let tip = match secs {
+        Some(secs) => format!("{who}, {} ago", ago(secs)),
+        None => who,
+    };
+    square(size::ICON)
+        .id(id)
+        .text_color(color(t.text_secondary))
+        .tip(tip)
+        .child(icon(from).size(size::ICON))
+}
+
+/// What the rows are drawn from.
+#[derive(Clone, Copy)]
+pub struct Drawing<'a> {
+    window: &'a Filters,
+    known: &'a Known,
+    who: &'a Standings,
+    jumps: &'a HashMap<usize, u32>,
+    now: i64,
+    narrow: bool,
+    /// How wide the systems' column is.
+    place: Pixels,
+    t: &'a Tokens,
+}
+
+impl Drawing<'_> {
+    fn side(&self) -> Option<Pixels> {
+        intel_pictures::side(self.window.pictures, self.window.compact)
+    }
+
+    /// Whether the sources are named.
+    fn names(&self) -> bool {
+        self.window.show_sources && !self.narrow
+    }
+
+    /// Pilots and ships with their pictures, if they're to have some.
+    fn pictures(&self) -> Option<Pictures<'_>> {
+        Some(Pictures {
+            known: self.known,
+            who: self.who,
+            viewer: Viewer::Intel(self.window.number),
+            side: self.side()?,
+            t: self.t,
+        })
+    }
+}
+
+impl Pictured for IntelWindowView {
+    fn looking(&mut self) -> &mut Option<Task<()>> {
+        &mut self.looking
+    }
+
+    fn drawn(&self) -> Vec<usize> {
+        match self.tab {
+            Tab::Systems => self.systems.drawn(),
+            Tab::Messages => self.messages.drawn(),
+        }
+    }
+
+    fn want_pictures(&self, cx: &mut Context<Self>) {
+        let side = intel_pictures::side(self.own.pictures, self.own.compact);
+        let (viewer, scale, shared) = (Viewer::Intel(self.number), self.scale, &self.shared);
+        let named = |line: &Line| -> Vec<Picture> {
+            match line {
+                Line::System(row) => row.named(),
+                Line::Earlier => Vec::new(),
+            }
+        };
+        match self.tab {
+            Tab::Systems => {
+                intel_pictures::want(viewer, &self.systems, named, side, scale, shared, cx)
+            }
+            Tab::Messages => {
+                let rows = &self.messages;
+                intel_pictures::want(viewer, rows, Message::named, side, scale, shared, cx)
+            }
+        }
+    }
+}
+
+impl Render for IntelWindowView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.scale = window.scale_factor();
+        intel_pictures::look(self, cx);
+        let t = tokens(window, cx);
+        if let Some(details) = self.details(cx) {
+            details.look_up(&self.shared, window, cx);
+        }
+        // New ones in the other tab, for who only sees this one.
+        let messages = match (self.tab, self.elsewhere) {
+            (Tab::Systems, 1..) => format!("Messages ({})", self.elsewhere),
+            _ => "Messages".to_string(),
+        };
+        let state = self.state.clone();
+        let tabs = Tabs::new("intel", ["Systems".to_string(), messages])
+            .selected(TABS.iter().position(|tab| *tab == self.tab).unwrap_or(0))
+            .on_select(move |i, _, cx| {
+                state.update(cx, |s, cx| s.pick(TABS[i], None, cx));
+            });
+        let search = TextInput::new(&self.search).placeholder("Search").search();
+        let near = Dropdown::new(&self.near).accessibility_label("Which Intel");
+        let toolbar = intel_rows::toolbar()
+            .child(intel_rows::field(search))
+            .child(intel_rows::field(near))
+            .child(intel_rows::field(self.sources.clone()));
+        let line = || div().flex_none().h(size::LINE).bg(color(t.divider));
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .on_key_down(cx.listener(|this, ev, _, cx| this.key(ev, cx)))
+            .child(div().flex_none().px(size::S12).pt(size::S4).child(tabs))
+            .child(toolbar)
+            .children(self.chip(cx))
+            .child(line())
+            .child(self.body(window, cx))
+            .children(self.foot(&t, cx).map(|foot| {
+                (div().flex().flex_col().flex_none())
+                    .child(line())
+                    .child(foot)
+            }))
+    }
+}
+
+impl IntelWindowView {
+    fn details(&self, cx: &App) -> Option<Details> {
+        let open = self.open.filter(|_| self.tab == Tab::Systems)?;
+        match &**self.lines.get(&open)? {
+            Line::System(row) => Some(Details::of(row, &self.own, &self.shared, cx)),
+            Line::Earlier => None,
+        }
+    }
+
+    /// The system Messages is about alone, which a press takes away.
+    fn chip(&self, _: &mut Context<Self>) -> Option<Div> {
+        let only = self.only.filter(|_| self.tab == Tab::Messages)?;
+        let name = eve_data::universe().systems[only].name.clone();
+        let state = self.state.clone();
+        let all = Button::new("only", name)
+            .icon(icons::REMOVE)
+            .small()
+            .accessibility_label("Show Messages of Every System")
+            .tip("Show Messages of Every System")
+            .on_click(move |_, _, cx| {
+                state.update(cx, |s, cx| s.pick(Tab::Messages, None, cx));
+            });
+        let chip = div().flex().flex_none().px(size::S12).pb(size::S8);
+        Some(chip.child(all))
+    }
+
+    /// How many of all there are, and in its tooltip why the others aren't
+    /// listed.
+    fn foot(&self, t: &Tokens, cx: &App) -> Option<Div> {
+        let searched = !self.term(cx).is_empty();
+        let left_out = self.listed.iter().any(|s| !s.is_shown(&self.own));
+        let (said, why) = self.counts.say(self.tab, &self.own, left_out, searched)?;
+        let count = part(color(t.text_secondary), said.clone())
+            .id("count")
+            .role(gpui::Role::Label)
+            .aria_label(match &why {
+                Some(why) => format!("{said}: {why}"),
+                None => said.clone(),
+            })
+            .when_some(why, |d, why| d.tip(why));
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(size::CHECK_ROW)
+                .px(size::S12)
+                .text_size(text::DETAIL)
+                .child(count),
+        )
+    }
+
+    fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.counts.rows == 0 {
+            let nothing = div().flex_1().min_h_0().child(self.nothing(cx));
+            return nothing.into_any_element();
+        }
+        let view = cx.entity();
+        let narrow = content_size(window).width < size::INTEL_NARROW;
+        if self.tab == Tab::Systems && !narrow {
+            self.fit_column(window, cx);
+        }
+        let list = match self.tab {
+            Tab::Systems => {
+                let draw = move |line: &Rc<Line>, window: &mut Window, cx: &mut App| {
+                    draw_line(&view, line, narrow, window, cx)
+                };
+                self.systems.element("systems", draw, window, cx)
+            }
+            Tab::Messages => {
+                let draw = move |message: &Rc<Message>, window: &mut Window, cx: &mut App| {
+                    let t = tokens(window, cx);
+                    let this = view.read(cx);
+                    let shared = &this.shared;
+                    let who = shared.standings.read(cx).known();
+                    let new = message.entry().is_some_and(|id| this.unseen.contains(&id));
+                    let drawing = Drawing {
+                        window: &this.own,
+                        known: shared.pilots.read(cx),
+                        who: &who,
+                        jumps: &shared.intel.read(cx).jumps,
+                        now: now(),
+                        narrow,
+                        place: this.column.width,
+                        t: &t,
+                    };
+                    drawing.message(message, new)
+                };
+                self.messages.element("messages", draw, window, cx)
+            }
+        };
+        // Nothing to draw again for either.
+        list.on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+            this.pointer.moved = Some(Instant::now());
+            this.pointer.at = Some(ev.position.y);
+            this.see_in_sight(cx);
+        }))
+        .on_hover(cx.listener(|this, over: &bool, _, cx| {
+            if !over {
+                (this.pointer.moved, this.pointer.at) = (None, None);
+                if this.pointer.waiting.is_some() {
+                    this.update(cx);
+                }
+            }
+        }))
+        .into_any_element()
+    }
+
+    /// Why nothing is listed, and one button that helps.
+    fn nothing(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Counts {
+            filtered,
+            farther,
+            found_farther,
+            ..
+        } = self.counts;
+        let config = self.shared.config(cx);
+        let searched = !self.term(cx).is_empty();
+        let what = match self.tab {
+            Tab::Systems => "system",
+            Tab::Messages => "message",
+        };
+        let left_out = self.listed.iter().any(|s| !s.is_shown(&self.own));
+        let view = cx.entity();
+        let all_sources = || {
+            let view = view.clone();
+            Button::new("all-sources", "Show All Sources")
+                .on_click(move |_, _, cx| view.update(cx, |v, cx| v.show_all_sources(cx)))
+        };
+        let everywhere = || {
+            let view = view.clone();
+            Button::new("everywhere", "Show All of New Eden").on_click(move |_, _, cx| {
+                view.update(cx, |v, cx| v.set_near((Near::Everywhere, 0), cx))
+            })
+        };
+        if searched && self.flying.waits {
+            return instead(STILL_ASKING, None);
+        }
+        if searched && found_farther > 0 {
+            let note = match self.own.near {
+                Near::Alerts => format!("No {what} from your alerts matches."),
+                _ => format!("No {what} in this range matches."),
+            };
+            return instead(note, Some(everywhere()));
+        }
+        if filtered > 0 || (searched && farther > 0) {
+            return match (searched, left_out && filtered > 0) {
+                (true, false) => instead(format!("No {what} matches."), None),
+                (true, true) => instead(
+                    format!("No {what} from the sources you chose matches."),
+                    Some(all_sources()),
+                ),
+                (false, _) => {
+                    let s = if filtered == 1 { "" } else { "s" };
+                    let note = format!(
+                        "Nothing from the sources you chose. The others have {filtered} {what}{s}."
+                    );
+                    instead(note, Some(all_sources()))
+                }
+            };
+        }
+        if self.own.near == Near::Alerts {
+            let intel = |r: &Rule| matches!(r.when, When::Intel(_)) && r.when.problem().is_none();
+            if self.shared.status.read(cx).one_window {
+                return instead("Alerts need Dopamisk running.", Some(everywhere()));
+            }
+            if !config.alerts.active().any(intel) {
+                let open = Button::new("alerts", "Open Alerts")
+                    .on_click(|_, _, cx| show_screen("Alerts", cx));
+                return instead("No alert for intel is on.", Some(open));
+            }
+            return instead("Nothing from your alerts yet.", Some(everywhere()));
+        }
+        if farther > 0 {
+            let why = nothing_near(self.own.near, &self.shared, cx);
+            let more = match self.tab {
+                Tab::Systems => elsewhere(farther),
+                Tab::Messages => format!("{farther} came from farther away."),
+            };
+            return instead(format!("{why} {more}"), Some(everywhere()));
+        }
+        if config.intel.channels.is_empty() {
+            let choose = Button::new("choose", "Choose Intel Channels")
+                .on_click(|_, _, cx| show_screen(SOURCES, cx));
+            let note = "No intel channel is chosen, so nothing comes from chat or zKillboard.";
+            return instead(note, Some(choose));
+        }
+        match self.shared.intel.read(cx).reading {
+            Reading::Done => instead("Nothing was reported in the last hour.", None),
+            _ => intel_rows::no_intel(&self.shared, cx)
+                .unwrap_or_else(|| instead("Reading the chat logs…", None)),
+        }
+    }
+}
+
+/// A row of the first tab, drawn while the list is laid out.
+fn draw_line(
+    view: &Entity<IntelWindowView>,
+    line: &Rc<Line>,
+    narrow: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let t = tokens(window, cx);
+    let row = match &**line {
+        Line::Earlier => {
+            return div()
+                .flex()
+                .items_center()
+                .h(size::CHECK_ROW)
+                .px(size::S12)
+                .text_size(text::DETAIL)
+                .text_color(color(t.text_secondary))
+                .child("Earlier")
+                .into_any_element();
+        }
+        Line::System(row) => row,
+    };
+    let this = view.read(cx);
+    let (own, shared) = (this.own.clone(), this.shared.clone());
+    let state = systems::State {
+        new: this.is_new(row.system, cx),
+        open: this.open == Some(row.system),
+    };
+    let who = shared.standings.read(cx).known();
+    let jumps = shared.intel.read(cx).jumps.clone();
+    let details = state.open.then(|| this.details(cx)).flatten();
+    let (intel, place) = (this.state.clone(), this.column.width);
+    let (view, system) = (view.clone(), row.system);
+    let press = move |window: &mut Window, cx: &mut App| {
+        view.update(cx, |view, cx| view.press(system, window, cx));
+    };
+    shared.pilots.clone().update(cx, |known, cx| {
+        let drawing = Drawing {
+            window: &own,
+            known,
+            who: &who,
+            jumps: &jumps,
+            now: now(),
+            narrow,
+            place,
+            t: &t,
+        };
+        let messages = move |cx: &mut App| {
+            intel.update(cx, |s, cx| s.pick(Tab::Messages, Some(system), cx));
+        };
+        let below = details.map(|d| d.draw(&drawing, &shared, messages, window, cx));
+        systems::row(row, &state, &drawing, press, below, window, cx)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jumps_set_by_hand_can_be_chosen() {
+        let mut own = Filters::default();
+        let count = near_choices(&own).len();
+        own.jumps = 1;
+        let choices = near_choices(&own);
+        assert_eq!(choices.len(), count + 1);
+        assert_eq!(choices[1], near_choice(&own));
+        own.near = Near::Regions;
+        assert!(near_choices(&own).contains(&near_choice(&own)));
+    }
+
+    #[test]
+    fn says_how_many_of_all_are_listed_and_why() {
+        let say = |(rows, filtered, farther), near, left_out, searched| {
+            let counts = Counts {
+                rows,
+                filtered,
+                farther,
+                ..Counts::default()
+            };
+            let own = Filters {
+                near,
+                ..Filters::default()
+            };
+            let said = counts.say(Tab::Messages, &own, left_out, searched);
+            said.map(|(count, why)| (count, why.unwrap_or_default()))
+        };
+        let is = |count: &str, why: &str| Some((count.to_string(), why.to_string()));
+        assert_eq!(say((0, 0, 0), Near::Jumps, false, false), None);
+        assert_eq!(
+            say((37, 0, 0), Near::Jumps, false, false),
+            is("37 Messages", "")
+        );
+        assert_eq!(
+            say((1, 26, 10), Near::Jumps, true, true),
+            is(
+                "1 of 37 Messages",
+                "26 hidden by Sources and Search, 10 farther than 9 jumps"
+            )
+        );
+        assert_eq!(
+            say((0, 1, 0), Near::Regions, false, true),
+            is("0 of 1 Message", "1 hidden by Search")
+        );
+        assert_eq!(
+            say((2, 0, 3), Near::Alerts, true, false),
+            is("2 of 5 Messages", "3 not from your alerts")
+        );
+    }
+}

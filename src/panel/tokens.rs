@@ -228,6 +228,19 @@ pub struct Tokens {
 }
 
 impl Tokens {
+    /// For what's written on `hover` or `selected`: dim and coloured text
+    /// doesn't have enough contrast there.
+    pub fn on_fill(self) -> Tokens {
+        Tokens {
+            primary: self.text,
+            text_secondary: self.text,
+            positive: self.text,
+            negative: self.text,
+            friend: self.text,
+            ..self
+        }
+    }
+
     /// The tokens of a focused window (or of every window when "Only tint
     /// active window's background" is off).
     pub fn tinted(seeds: &Seeds) -> Tokens {
@@ -416,6 +429,10 @@ mod tests {
         need(("positive", t.positive), &plain);
         need(("negative", t.negative), &plain);
         need(("friend", t.friend), &plain);
+        let t = t.on_fill();
+        let fills = [("hover", t.hover), ("selected", t.selected)];
+        need(("primary on a fill", t.primary), &fills);
+        need(("text_secondary on a fill", t.text_secondary), &fills);
         assert!(failures.is_empty(), "{name}: {failures:#?}");
     }
 

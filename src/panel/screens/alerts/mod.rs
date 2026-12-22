@@ -171,7 +171,7 @@ impl Screen for Alerts {
                 self.edit_for(note.map(|n| n.because.clone()), cx);
             }
             UiRequest::EditAlertOf(id) => {
-                let entries = self.shared.happened.read(cx).entries().clone();
+                let entries = self.shared.happened.read(cx).kept();
                 let entry = entries.iter().find(|e| e.id == *id);
                 self.edit_for(entry.map(|e| e.alerts.clone()), cx);
             }
@@ -443,13 +443,11 @@ impl Alerts {
     }
 
     fn tell(&mut self, news: &News, cx: &mut Context<Self>) {
-        let intel = self.shared.intel.clone();
         let now = now();
         for heard in &news.heard {
             let alert = self.engine.heard(heard, now);
             self.say_asked_for(|| Told::Heard(heard.clone()), cx);
             if let Some(alert) = alert {
-                intel.update(cx, |intel, cx| intel.mark_alerted(heard, cx));
                 self.alert(&alert, cx);
             }
         }

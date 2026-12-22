@@ -72,6 +72,8 @@ impl Chrome {
             cx.observe(&panel, |_, _, cx| cx.notify()),
             cx.observe(&shared.status, |_, _, cx| cx.notify()),
             cx.observe(&shared.happened, |_, _, cx| cx.notify()),
+            // What an Intel window shows, which its number goes by.
+            cx.observe(&shared.store, |_, _, cx| cx.notify()),
             // Keep the window's size for next time.
             cx.observe_window_bounds(window, move |_, window, cx| {
                 let Some((w, h)) = floating_size(window) else {

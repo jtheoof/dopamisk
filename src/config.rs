@@ -444,7 +444,7 @@ pub enum IntelKind {
     #[serde(rename = "zkillboard")]
     ZKillboard,
     /// Local, the overview, and what happens to my characters.
-    MyCharacters,
+    Threats,
     EveNotifications,
     Dopamisk,
 }
@@ -1309,7 +1309,7 @@ impl Config {
         };
         let kinds = [
             (IntelKind::ZKillboard, history.show_kills && now.show_kills),
-            (IntelKind::MyCharacters, history.show_threats),
+            (IntelKind::Threats, history.show_threats),
             (IntelKind::EveNotifications, history.show_eve),
             (IntelKind::Dopamisk, history.show_dopamisk),
         ];

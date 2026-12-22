@@ -13,10 +13,10 @@ mod intel_card;
 mod intel_pictures;
 mod intel_rows;
 mod intel_search;
+pub mod intel_window;
 mod logins;
 mod map;
 mod mining;
-mod reports;
 mod scanner;
 mod ship_symbols;
 mod sync;
@@ -65,8 +65,7 @@ pub fn all(shared: &Shared, cx: &mut App) -> Vec<Rc<dyn AnyScreen>> {
 /// below the screens.
 pub fn windows(shared: &Shared, cx: &mut App) -> Vec<Rc<dyn AnyScreen>> {
     vec![
-        new::<reports::Reports>(shared, cx),
-        new::<feed::Feed>(shared, cx),
+        new::<intel_window::IntelWindow>(shared, cx),
         new::<scanner::Scanner>(shared, cx),
         new::<map::Map>(shared, cx),
         new::<assets::Assets>(shared, cx),

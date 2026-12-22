@@ -35,6 +35,8 @@ pub use entry::{Entry, Kind, Message, Threat, What};
 
 /// The most entries of a kind listed, and kept for each choice of what is.
 const MOST: usize = 50;
+/// How much of what alerts asked for is remembered.
+const ASKED: usize = 500;
 /// After this long without a word of a system, in seconds, what's said of
 /// it next is something else.
 const QUIET: i64 = 900;
@@ -50,6 +52,8 @@ pub struct History {
     /// system.
     range: Range,
     jumps: Rc<HashMap<usize, u32>>,
+    /// The ranges of the Intel windows: what's in one of them is kept too.
+    windows: Vec<Range>,
     /// How many entries there were.
     count: u64,
     /// Those with something in them that the player hasn't seen.
@@ -70,17 +74,46 @@ impl History {
         &self.listed
     }
 
+    /// All that's kept, the newest first, whatever is listed.
+    pub fn kept(&self) -> &[Rc<Entry>] {
+        &self.kept
+    }
+
+    /// Whether a system is in the range of one of the Intel windows.
+    pub fn is_in_a_window(&self, system: usize) -> bool {
+        (self.windows.iter()).any(|range| range.has(system, &self.jumps))
+    }
+
+    /// The sentences of the alerts that ask for what was told of `system` at
+    /// `time`.
+    pub fn alerts_for(&self, system: usize, time: i64) -> Vec<String> {
+        let mut all: Vec<String> = Vec::new();
+        for (at, when, alerts) in &self.asked_for {
+            if (*at, *when) == (system, time) {
+                for alert in alerts {
+                    if !all.contains(alert) {
+                        all.push(alert.clone());
+                    }
+                }
+            }
+        }
+        all
+    }
+
     /// Choose what's listed. Whether that's another choice or range than
     /// before, or a character moved.
     pub fn choose(
         &mut self,
         choice: &FeedSettings,
         range: Range,
+        windows: Vec<Range>,
         jumps: &Rc<HashMap<usize, u32>>,
     ) -> bool {
-        if *choice == self.choice && range == self.range && Rc::ptr_eq(jumps, &self.jumps) {
+        let same = *choice == self.choice && range == self.range && windows == self.windows;
+        if same && Rc::ptr_eq(jumps, &self.jumps) {
             return false;
         }
+        self.windows = windows;
         (self.choice, self.range, self.jumps) = (choice.clone(), range, jumps.clone());
         self.settle();
         true
@@ -120,6 +153,10 @@ impl History {
             };
             self.list(&all).into_iter().for_each(|i| keep[i] = true);
         }
+        let all = FeedSettings::default();
+        for range in &self.windows {
+            (self.list_near(&all, range).into_iter()).for_each(|i| keep[i] = true);
+        }
         let same = listed.len() == self.listed.len()
             && (listed.iter().zip(&*self.listed)).all(|(&i, e)| Rc::ptr_eq(&self.kept[i], e));
         if !same {
@@ -134,12 +171,16 @@ impl History {
 
     /// The places of those that a choice lists.
     fn list(&self, choice: &FeedSettings) -> Vec<usize> {
+        self.list_near(choice, &self.range)
+    }
+
+    fn list_near(&self, choice: &FeedSettings, range: &Range) -> Vec<usize> {
         // From the oldest: that a system is clear is listed with what
         // there was before.
         let mut systems = HashSet::new();
         let near = |system: usize| match choice.intel {
             FeedIntel::All => true,
-            FeedIntel::Near => self.is_near(system),
+            FeedIntel::Near => range.has(system, &self.jumps),
             FeedIntel::Alerts => false,
         };
         let mut list: Vec<usize> = (self.kept.iter().enumerate().rev())
@@ -203,8 +244,13 @@ impl History {
 
     /// How much of what's listed the player hasn't seen.
     pub fn news(&self) -> News {
+        self.news_of(self.listed.iter())
+    }
+
+    /// How much of these the player hasn't seen.
+    pub fn news_of<'a>(&self, entries: impl Iterator<Item = &'a Rc<Entry>>) -> News {
         let mut news = News::default();
-        for entry in self.listed.iter().filter(|e| self.is_new(e.id)) {
+        for entry in entries.filter(|e| self.is_new(e.id)) {
             match entry.alerted.is_some() || entry.kind() == Kind::Threat {
                 true => news.asked += 1,
                 false => news.others += 1,
@@ -243,7 +289,7 @@ impl History {
         // As notifications have them.
         let alerts = alerts.iter().map(|a| reason(a)).collect();
         self.asked_for.push_back((system, time, alerts));
-        if self.asked_for.len() > MOST {
+        if self.asked_for.len() > ASKED {
             self.asked_for.pop_front();
         }
         if let Some(id) = self.mark(system, time) {
@@ -653,7 +699,7 @@ impl Entry {
             return;
         };
         // Without a message, it's a kill.
-        let by = (said.as_ref()).map_or(Source::ZKillboard, |m| Source::channel(&m.channel));
+        let by = (said.as_ref()).map_or(Source::ZKILLBOARD, |m| Source::channel(&m.channel));
         merge(&mut intel.found, &Mention::new(by, time), replace, found);
         // They may be read in another order than they were said.
         let last = intel.message.as_ref().map_or(i64::MIN, |m| m.time);
@@ -732,7 +778,9 @@ mod tests {
             let mut range = Range::default();
             range.jumps = within;
             let jumps = (0..500).map(|i| (HERE + i, i as u32 * 5)).collect();
-            assert!(self.0.choose(&only(which), range, &Rc::new(jumps)));
+            assert!(self
+                .0
+                .choose(&only(which), range, Vec::new(), &Rc::new(jumps)));
         }
 
         fn systems(&self) -> Vec<usize> {
@@ -808,6 +856,16 @@ mod tests {
             (e.time, what.collect::<Vec<_>>().join("; "))
         };
         history.entries().iter().map(say).collect()
+    }
+
+    #[test]
+    fn says_which_alerts_asked_for_what_was_said() {
+        let mut history = Told::default();
+        history.asked_for(HERE, 100, vec!["Near".into(), "Titans".into()]);
+        history.asked_for(HERE, 100, vec!["Near".into()]);
+        assert_eq!(history.alerts_for(HERE, 100), ["Near", "Titans"]);
+        assert!(history.alerts_for(HERE, 101).is_empty());
+        assert!(history.alerts_for(HERE + 1, 100).is_empty());
     }
 
     #[test]
@@ -1003,7 +1061,9 @@ mod tests {
         assert_eq!(history.systems(), [3, 2, 1, 0]);
         // Nothing to list anew, to keep what's drawn.
         let (range, jumps) = (history.range.clone(), history.jumps.clone());
-        assert!(!history.0.choose(&only(FeedIntel::Near), range, &jumps));
+        assert!(!history
+            .0
+            .choose(&only(FeedIntel::Near), range, Vec::new(), &jumps));
     }
 
     #[test]
@@ -1189,10 +1249,10 @@ mod tests {
             ..only(FeedIntel::All)
         };
         let (range, jumps) = (history.range.clone(), history.jumps.clone());
-        assert!(history.0.choose(&choice, range.clone(), &jumps));
+        assert!(history.0.choose(&choice, range.clone(), Vec::new(), &jumps));
         assert_eq!(history.systems(), [1, 2]);
         // They're kept, for when they're wanted again.
-        (history.0).choose(&only(FeedIntel::All), range, &jumps);
+        (history.0).choose(&only(FeedIntel::All), range, Vec::new(), &jumps);
         assert_eq!(history.entries().len(), 4);
     }
 
@@ -1332,11 +1392,15 @@ mod tests {
             show_threats: false,
             ..only(FeedIntel::All)
         };
-        history.0.choose(&without, range.clone(), &jumps);
+        history
+            .0
+            .choose(&without, range.clone(), Vec::new(), &jumps);
         // Nor are they counted, or taken for intel elsewhere.
         assert!(history.entries().is_empty() && history.hides_threats());
         assert_eq!((history.unseen(), history.left_out()), (0, 0));
-        history.0.choose(&only(FeedIntel::All), range, &jumps);
+        history
+            .0
+            .choose(&only(FeedIntel::All), range, Vec::new(), &jumps);
         assert_eq!((history.entries().len(), history.unseen()), (1, 1));
     }
 

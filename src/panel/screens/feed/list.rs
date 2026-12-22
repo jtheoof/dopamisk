@@ -1,5 +1,4 @@
-//! The list of what happened lately (docs/design.md, Feed), in the Feed's
-//! window, beside the dock and over the map's side. Each time it's shown is
+//! The list of what happened lately (docs/design.md, Feed), beside the dock and over the map's side. Each time it's shown is
 //! a new [`FeedList`]: what's in it then has been seen, and what's new stays
 //! above the rest until it's shown again.
 //!
@@ -16,9 +15,8 @@ use gpui::{
 };
 
 use super::entry::{self, State};
-use super::near_choices;
 use crate::alerts::rules::{Rule, When};
-use crate::config::{Config, FeedIntel, FeedSettings, Near};
+use crate::config::{Config, FeedIntel, FeedSettings, IntelFeed, Near};
 use crate::eve_data;
 use crate::feed::{Entry, Kind};
 use crate::intel::popup::Popup;
@@ -48,7 +46,6 @@ const TAGGED: usize = 30;
 /// Where it's shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
-    Window,
     Dock,
     Map,
 }
@@ -123,6 +120,22 @@ fn picks(config: &Config) -> Vec<Choice<Pick>> {
 /// What's listed now, for what follows it.
 pub fn chosen(config: &Config) -> String {
     Pick::of(config).label()
+}
+
+/// The choices of jumps, the farthest first.
+const JUMPS: [u32; 4] = [9, 7, 5, 3];
+
+/// How near, with a jumps of 0 where it doesn't count.
+fn near_choices(options: &IntelFeed) -> Vec<(Near, u32)> {
+    let mut choices = vec![(Near::Everywhere, 0), (Near::Regions, 0), (Near::Map, 0)];
+    let mut jumps = JUMPS.to_vec();
+    // Set to another by hand, in the file.
+    if options.near == Near::Jumps && !jumps.contains(&options.jumps) {
+        jumps.push(options.jumps);
+        jumps.sort_by(|a, b| b.cmp(a));
+    }
+    choices.extend(jumps.into_iter().map(|n| (Near::Jumps, n)));
+    choices
 }
 
 type Get = fn(&FeedSettings) -> bool;
@@ -264,8 +277,7 @@ impl FeedList {
             shared: shared.clone(),
             place,
             which,
-            // Beside the dock and over the map there's less room.
-            options_open: place == Place::Window && shared.config(cx).feed.options_open,
+            options_open: false,
             rows: Rows::new(false, cx).hold_at_top(),
             high: Pixels::ZERO,
             blank: None,
@@ -498,7 +510,6 @@ fn says(line: &Line, entry: &Rc<Entry>) -> bool {
 
 fn viewer(place: Place) -> Viewer {
     match place {
-        Place::Window => Viewer::Feed,
         Place::Dock => Viewer::DockFeed,
         Place::Map => Viewer::MapFeed,
     }
@@ -519,11 +530,7 @@ pub fn no_alerts(shared: &Shared, cx: &App) -> Option<(&'static str, bool)> {
 }
 
 impl FeedList {
-    /// The title, where its window has none.
-    fn title(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<Div> {
-        if self.place == Place::Window {
-            return None;
-        }
+    fn title(&self, t: &Tokens, cx: &mut Context<Self>) -> Div {
         let dock = self.place == Place::Dock;
         let close = Button::icon_only("close", icons::REMOVE, "Hide Feed")
             .map(|b| if dock { b.bare() } else { b })
@@ -531,7 +538,7 @@ impl FeedList {
         let open = Button::icon_only("window", icons::WINDOW, "Open in a Window")
             .bare()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Window)));
-        let title = div()
+        div()
             .flex()
             .flex_none()
             .items_center()
@@ -550,8 +557,7 @@ impl FeedList {
             })
             .child(div().flex_1().child("Feed"))
             .when(dock, |d| d.child(open))
-            .child(close);
-        Some(title)
+            .child(close)
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
@@ -572,9 +578,6 @@ impl FeedList {
             options_button(self.options_open).on_click(cx.listener(|this, _, _, cx| {
                 let open = !this.options_open;
                 this.options_open = open;
-                if this.place == Place::Window {
-                    this.shared.edit(cx, move |c| c.feed.options_open = open);
-                }
                 cx.notify();
             })),
         )
@@ -872,7 +875,7 @@ impl Render for FeedList {
             .when(!over_map, |d| d.size_full())
             .min_h_0()
             .text_color(color(t.text))
-            .children(self.title(&t, cx))
+            .child(self.title(&t, cx))
             .child(self.toolbar(cx))
             .children(self.options(&t, cx))
             .child(div().flex_none().h(size::LINE).bg(color(t.divider)))
