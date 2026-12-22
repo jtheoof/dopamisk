@@ -910,7 +910,7 @@ pub fn needs_channels(shared: &Shared, cx: &App) -> Option<AnyElement> {
         return None;
     }
     let choose = Button::new("choose", "Choose Intel Channels")
-        .on_click(|_, _, cx| show_screen("Intel", cx));
+        .on_click(|_, _, cx| show_screen("Intel Sources", cx));
     let note = "Alerts about intel need the chat channels where it's reported.";
     let says = column(size::S8)
         .items_start()

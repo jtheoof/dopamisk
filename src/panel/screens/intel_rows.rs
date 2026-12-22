@@ -628,7 +628,7 @@ pub fn elsewhere(systems: usize) -> String {
 pub fn no_intel(shared: &Shared, cx: &App) -> Option<AnyElement> {
     if shared.config(cx).intel.channels.is_empty() {
         let choose = Button::new("choose", "Choose Intel Channels")
-            .on_click(|_, _, cx| crate::panel::app::show_screen("Intel", cx));
+            .on_click(|_, _, cx| crate::panel::app::show_screen("Intel Sources", cx));
         let note = "Choose the chat channels where intel is reported, and it shows here.";
         return Some(instead(note, Some(choose)));
     }

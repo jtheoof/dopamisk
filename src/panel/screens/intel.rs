@@ -80,7 +80,7 @@ fn add_channel(c: &mut Config, name: &str) {
 }
 
 impl Screen for Intel {
-    const TITLE: &'static str = "Intel";
+    const TITLE: &'static str = "Intel Sources";
     const ICON: IconName = icons::INTEL;
     type View = IntelView;
 

@@ -1297,6 +1297,10 @@ impl Config {
         if self.intel.windows.iter().any(|w| w.number == 1) {
             return;
         }
+        // The screen where the channels are chosen, before a window had its name.
+        if self.screen.as_deref() == Some("Intel") {
+            self.screen = Some("Intel Sources".into());
+        }
         let (now, reports, history) = (&self.intel.feed, &self.intel.reports, &self.feed);
         let near = match history.intel {
             FeedIntel::Alerts => Near::Alerts,
