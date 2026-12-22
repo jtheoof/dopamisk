@@ -1,5 +1,5 @@
 //! How near intel is to count: the range chosen in an Intel window, or for
-//! the lists beside the dock and over the map, which the map's popups follow.
+//! the list over the map, which its popups follow.
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,8 +16,7 @@ pub struct Range {
 }
 
 impl Range {
-    /// The dock's and the map's lists', with the characters where they are
-    /// now.
+    /// The map's list's, with the characters where they are now.
     pub fn new(config: &Config, positions: &[(String, usize)]) -> Range {
         let feed = &config.intel.feed;
         Range::of(feed.near, feed.jumps, config, positions)

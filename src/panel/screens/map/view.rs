@@ -44,7 +44,7 @@ use crate::panel::kit::{
 };
 use crate::panel::pilots::Viewer;
 use crate::panel::screens::alerts::durations;
-use crate::panel::screens::feed::list::{self, FeedList, Place};
+use crate::panel::screens::feed::list::{self, FeedList};
 use crate::panel::screens::intel_rows::options_button;
 use crate::panel::screens::ship_symbols as symbols;
 use crate::panel::theme::{color, font, size, text, tokens};
@@ -420,7 +420,7 @@ impl MapView {
             return;
         }
         let (list, _) = self.list.get_or_insert_with(|| {
-            let list = cx.new(|cx| FeedList::new(&shared, Place::Map, window, cx));
+            let list = cx.new(|cx| FeedList::new(&shared, window, cx));
             let sub = cx.subscribe_in(&list, window, Self::listed);
             (list, sub)
         });
@@ -441,8 +441,6 @@ impl MapView {
                 (self.state).update(cx, |map, cx| map.look_at(system, cx));
             }
             list::Event::Close => self.show_list(false, window, cx),
-            // The map's has no button for it.
-            list::Event::Window => {}
         }
     }
 
