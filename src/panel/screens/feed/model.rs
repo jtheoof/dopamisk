@@ -358,11 +358,7 @@ mod tests {
     use crate::config::{Config, Near};
 
     fn at(time: i64, found: Found) -> Dated {
-        Dated {
-            time,
-            found,
-            cleared: None,
-        }
+        Dated::new(time, found)
     }
 
     fn pilot(id: u64) -> Found {

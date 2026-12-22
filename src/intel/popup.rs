@@ -277,11 +277,7 @@ mod tests {
     };
 
     fn said(time: i64, found: Found) -> Dated {
-        Dated {
-            time,
-            found,
-            cleared: None,
-        }
+        Dated::new(time, found)
     }
 
     fn pilot(id: u64) -> Found {

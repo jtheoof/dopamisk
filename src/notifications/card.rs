@@ -45,11 +45,7 @@ pub fn card<'a>(
     if !drawn || note.system.is_none() || (note.found.is_empty() && says.is_none()) {
         return None;
     }
-    let dated = |found| Dated {
-        time: note.time,
-        found,
-        cleared: None,
-    };
+    let dated = |found| Dated::new(note.time, found);
     let found: Vec<Dated> = note.found.iter().cloned().map(dated).collect();
     let most = if all { IN_DETAILS } else { ON_CARD };
     let mut popup = Popup::with(&found, &note.asked, most, eve_data::types(), who, stats);

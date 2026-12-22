@@ -305,11 +305,7 @@ impl Threat {
     }
 
     fn said(&self, data: &Universe, types: &Types, who: &Standings) -> Said {
-        let dated = |found: &Found| Dated {
-            time: self.note.time,
-            found: found.clone(),
-            cleared: None,
-        };
+        let dated = |found: &Found| Dated::new(self.note.time, found.clone());
         let found: Vec<Dated> = self.note.found.iter().map(dated).collect();
         let (crowd, mut rest) = intel::Intel::summary(&found, data, types, who);
         rest.push(format!("Seen by {}'s client", self.character()));
@@ -685,11 +681,7 @@ mod tests {
                 channel: "test.intel".into(),
                 text: String::new(),
             });
-            let found = found.into_iter().map(|found| Dated {
-                time: 100,
-                found,
-                cleared: None,
-            });
+            let found = found.into_iter().map(|found| Dated::new(100, found));
             let intel = Intel {
                 clear: false,
                 message,
