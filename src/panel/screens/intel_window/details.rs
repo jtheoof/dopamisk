@@ -10,7 +10,7 @@ use gpui::{div, prelude::*, AnyElement, App, Div, Window};
 
 use super::messages::clock;
 use super::model::{self, Says, System};
-use super::{icon, Drawing};
+use super::Drawing;
 use crate::config::IntelWindow as Filters;
 use crate::eve_data;
 use crate::feed::entry::{lost_by, Entry, What};
@@ -24,7 +24,7 @@ use crate::notifications::{tidy, Notification, Origin};
 use crate::panel::kit::{icons, Button, ButtonRow, Link};
 use crate::panel::pilots::Viewer;
 use crate::panel::screens::intel_card::{self, Look};
-use crate::panel::screens::intel_rows::part;
+use crate::panel::screens::intel_rows::{part, source_icon};
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, size, text};
 use crate::panel_bridge::{self, UiRequest};
@@ -187,7 +187,7 @@ impl Details {
                 .gap(size::S8)
                 .h(size::POPUP_ROW)
                 .text_color(color(t.text_secondary))
-                .child(icon(from).size(size::ICON).flex_none())
+                .child(source_icon(from).size(size::ICON).flex_none())
                 .child(from.name().to_string());
             let lines = all.iter().map(|said| self.line(said, drawing));
             div().flex().flex_col().child(title).children(lines)

@@ -9,17 +9,19 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, list, prelude::*, AnyElement, App, Context, Div, FocusHandle, FollowMode, Hsla,
+    div, list, prelude::*, AnyElement, App, Context, Div, ElementId, FocusHandle, FollowMode, Hsla,
     KeyDownEvent, ListAlignment, ListOffset, ListState, Pixels, SharedString, Stateful, Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
 
 use super::Shared;
-use crate::config::Near;
+use crate::clock::ago;
+use crate::config::{IntelKind, Near};
 use crate::eve_data;
+use crate::intel::source::Source;
 use crate::panel::intel::Reading;
-use crate::panel::kit::{flag, frame, icons, Button, Link, Note, Tip as _, Tone};
+use crate::panel::kit::{flag, frame, icons, square, Button, Link, Note, Tip as _, Tone};
 use crate::panel::theme::{color, size, tokens};
 use crate::panel::tokens::Tokens;
 use crate::panel_bridge::{self, UiRequest};
@@ -605,6 +607,43 @@ pub fn no_intel(shared: &Shared, cx: &App) -> Option<AnyElement> {
         Reading::Done => return None,
     };
     Some(instead(note, None))
+}
+
+/// What a source looks like.
+pub fn source_icon(source: &Source) -> Icon {
+    match source {
+        Source::Channel(_) | Source::Kind(IntelKind::OtherChats) => Icon::new(icons::REPORTS),
+        Source::Kind(IntelKind::ZKillboard) => icons::zkillboard(),
+        Source::Kind(IntelKind::Threats) => Icon::new(icons::THREATS),
+        Source::Kind(IntelKind::EveNotifications) => Icon::new(icons::EVE),
+        Source::Kind(IntelKind::Dopamisk) => icons::dopamisk(),
+    }
+}
+
+/// Where something is from, as an icon: `by` whom and how long ago is in its
+/// tooltip.
+pub fn source_mark(
+    id: impl Into<ElementId>,
+    from: &Source,
+    by: Option<&str>,
+    secs: Option<i64>,
+    t: &Tokens,
+) -> Stateful<Div> {
+    let who = match (from, by) {
+        (Source::Kind(IntelKind::EveNotifications), Some(by)) => format!("EVE notified {by}"),
+        (Source::Kind(IntelKind::Threats), Some(by)) => format!("Seen by {by}"),
+        (from, Some(by)) => format!("From {}, by {by}", from.name()),
+        (from, None) => format!("From {}", from.name()),
+    };
+    let tip = match secs {
+        Some(secs) => format!("{who}, {} ago", ago(secs)),
+        None => who,
+    };
+    square(size::ICON)
+        .id(id)
+        .text_color(color(t.text_secondary))
+        .tip(tip)
+        .child(source_icon(from).size(size::ICON))
 }
 
 #[cfg(test)]

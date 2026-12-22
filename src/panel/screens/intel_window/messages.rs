@@ -5,7 +5,7 @@ use gpui::{div, prelude::*, AnyElement, SharedString};
 
 use super::model::{Message, Words};
 use super::systems::say_event;
-use super::{source_mark, Drawing};
+use super::Drawing;
 use crate::clock::LocalTime;
 use crate::eve_data;
 use crate::feed::entry::Entry;
@@ -15,7 +15,7 @@ use crate::panel::kit::{flag, Link};
 use crate::panel::screens::intel_card::bell;
 use crate::panel::screens::intel_pictures::{self, line, marked};
 use crate::panel::screens::intel_rows::{
-    self, alert, known_pilot, part, pilot_name, ship_name, system,
+    self, alert, known_pilot, part, pilot_name, ship_name, source_mark, system,
 };
 use crate::panel::theme::{color, size};
 

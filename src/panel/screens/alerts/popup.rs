@@ -45,6 +45,7 @@ use crate::panel::pilots::Viewer;
 use crate::panel::screens::intel_card::{
     self, alert, friendly, line, named, pilots, worst, Look, ROW,
 };
+use crate::panel::screens::intel_rows::source_mark;
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::Tokens;
@@ -801,8 +802,10 @@ impl PopupView {
             let count = count.or(says.map(|s| s.into_any_element()));
             let alerts = (!alerts.is_empty()).then(|| alert(alerts, &look));
             let summary = (count.is_some() || alerts.is_some()).then(|| {
+                let from = card.alert.note.source();
                 line()
                     .gap(size::S8)
+                    .child(source_mark("from", &from, None, None, &t))
                     .children(count)
                     .children(alerts)
                     // Last: they may come later, and nothing moves.

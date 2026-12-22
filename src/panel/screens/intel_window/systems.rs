@@ -9,7 +9,7 @@ use gpui_component::Icon;
 
 use super::crowds::{self, Crowd, Group, Kills, What};
 use super::model::{joined, Line, Part, Says, System};
-use super::{source_mark, Drawing};
+use super::Drawing;
 use crate::clock::ago;
 use crate::eve_data;
 use crate::feed::entry::{Mood, Said};
@@ -20,7 +20,7 @@ use crate::panel::kit::{flag, icons, Link, Truncated};
 use crate::panel::screens::intel_card::bell;
 use crate::panel::screens::intel_pictures::{self, marked};
 use crate::panel::screens::intel_rows::{
-    alert, known_pilot, padding, part, pilot, ship_name, so_many, system,
+    alert, known_pilot, padding, part, pilot, ship_name, so_many, source_mark, system,
 };
 use crate::panel::theme::{color, font, size, text};
 use crate::panel_bridge::{self, UiRequest};

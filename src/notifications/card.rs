@@ -125,7 +125,11 @@ fn cut(rows: &mut Vec<Row>, asked: &[Found], friends: &[u64], most: usize) {
     }
     if left != Left::default() {
         let what = What::More(left);
-        rows.push(Row { time, what });
+        rows.push(Row {
+            time,
+            from: None,
+            what,
+        });
     }
 }
 

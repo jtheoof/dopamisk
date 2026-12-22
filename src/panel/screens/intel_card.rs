@@ -14,9 +14,11 @@ use gpui_component::Icon;
 use crate::clock::ago;
 use crate::eve_data::{self, universe::Universe};
 use crate::intel::popup::{self, Popup, Row, What};
+use crate::intel::source::Source;
 use crate::map::colors::{rounded_security, security_color};
 use crate::panel::kit::{self, flag, frame, icons, Badge, Tip as _};
 use crate::panel::pilots::{logo, Known, Record, Viewer};
+use crate::panel::screens::intel_rows::source_mark;
 use crate::panel::theme::{color, size};
 use crate::panel::tokens::{Rgb, Tokens};
 use crate::pilots::groups::GroupId;
@@ -173,13 +175,18 @@ pub fn rows(
     cx: &mut App,
 ) -> (Vec<AnyElement>, Option<usize>) {
     let mut focused = None;
-    // The age once, for all that was said at the same time.
-    let mut above = String::new();
+    // The age and the source once, for all they said at the same time.
+    let mut above = (String::new(), None);
     let each = |(i, row): (usize, &Row)| {
         let when = age(look.now - row.time);
-        let said = if when == above { "" } else { &*when };
+        let same_age = when == above.0;
+        let from = row.from.as_ref();
+        let said = Said {
+            age: if same_age { "" } else { &when },
+            from: from.filter(|_| !same_age || row.from != above.1),
+        };
         let (drawn, has_focus) = self::row(i, row, said, system, look, window, cx);
-        above = when;
+        above = (when, row.from.clone());
         focused = focused.or(has_focus.then_some(i));
         drawn
     };
@@ -203,11 +210,17 @@ pub fn line() -> Div {
         .px(size::S8)
 }
 
+/// When a row was said and by whom, unless the one above says the same.
+struct Said<'a> {
+    age: &'a str,
+    from: Option<&'a Source>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn row(
     i: usize,
     row: &Row,
-    age: &str,
+    said: Said,
     system: usize,
     look: &Look,
     window: &mut Window,
@@ -381,9 +394,13 @@ fn row(
         .whitespace_nowrap()
         .text_right()
         .map(|d| inked(d, if fresh { t.text_strong } else { aside }, t))
-        .child(age.to_string());
+        .child(said.age.to_string());
+    let from = match said.from {
+        Some(from) => source_mark(("from", i), from, None, None, t).into_any_element(),
+        None => kit::square(size::ICON).into_any_element(),
+    };
     let line = (line().relative())
-        .when(look.ages, |d| d.child(when))
+        .when(look.ages, |d| d.child(when).child(from))
         .children(parts);
     if !look.links {
         return (line.into_any_element(), false);
