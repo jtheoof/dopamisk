@@ -180,7 +180,7 @@ impl GridView {
             GridView::NotSetUp => {
                 "tabs not set up: press Change Region with the tabs in the box".into()
             }
-            GridView::NoTab => "no selected tab in the box".into(),
+            GridView::NoTab => "no tab selected in the box".into(),
             GridView::UnknownTab => {
                 "a tab that wasn't set up: press Change Region to set the tabs up again".into()
             }

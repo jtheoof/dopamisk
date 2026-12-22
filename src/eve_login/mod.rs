@@ -50,7 +50,7 @@ const EARLY: Duration = Duration::from_secs(60);
 /// on EVE's page; only those here are asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Use {
-    /// Whether the character is docked, for the alerts.
+    /// Whether the character is docked, for the alerts and Threats.
     Docked,
     /// What the character has, and where.
     Assets,
@@ -106,7 +106,7 @@ impl Use {
     /// After "Used for", among others.
     pub fn words(self) -> &'static str {
         match self {
-            Use::Docked => "alerts (whether it's docked)",
+            Use::Docked => "alerts and Threats (whether it's docked)",
             Use::Assets => "assets",
             Use::Structures => "names of structures",
             Use::Waypoints => "setting destinations",
