@@ -270,7 +270,7 @@ the shadow optional anyway.
 | `control-fill` | `#2a3033` | primary 8%: secondary button |
 | `control-fill-neutral` | `#2a2728` | white 5%: dialog secondary button |
 | `primary-fill` | `#3f4e53` | primary 33%: primary button |
-| `primary-hover` | `#46585e` | primary 40%: primary button under the pointer |
+| `primary-hover` | `#46585e` | primary 40%: primary button under the pointer, an icon of the dock while it's dragged |
 | `selected-bar` | `#88c0d0` | primary 100%, 1 px, left edge of the selected nav item |
 | `tab-underline` | `#b0b0b0` | light grey, 1 px under the selected tab (not the accent) |
 
@@ -513,17 +513,43 @@ Sub-items are indented, at detail size.
 **Dock.** The sidebar as EVE's Neocom: a 48 px bar in `surface-raised`
 along an edge of a monitor, clear of the desktop's own bars, with a 1 px
 `border-field` on its inner side. Items are 44 px high with 4 px between
-them, a 24 px icon each, the features first, in the sidebar's order (Map,
-Intel, Intel Scanner, Assets), then a `divider` and "Settings". An open window has a 1 px `selected-bar` at the screen's
-edge; the one with the focus has the `selected` fill as well, and its
-icon in `text-strong`. Hover: `hover`. The name is in a tooltip beside
-the bar. Every icon is a window's: nothing opens beside the bar. Intel's
-has a number or a dot for what's new (see Intel). Pressing an item opens its window, brings it to the front, or
+them, a 24 px icon each, the features first, in the sidebar's order
+(Map, Intel, Intel Scanner, Assets, until the player changes it), then a
+`divider` and "Settings". An open window has a 1 px `selected-bar` at
+the screen's edge; the one with the focus has the `selected` fill as
+well, and its icon in `text-strong`. Hover: `hover`. The name is in a
+tooltip beside the bar. Every icon is a window's: no icon opens anything
+beside the bar. Intel's has a number or a dot for what's new (see
+Intel). Pressing an item opens its window, brings it to the front, or
 closes it if it has the focus. Tiled windows make room for the dock,
 unless that's turned off; it lies over the others, the full screen game
 included. It never takes the keyboard: the sidebar in the window keeps
 every entry, for use from the keyboard. Never having the focus, it stays
 neutral when only the active window is tinted.
+
+The features' icons are dragged along the bar to put them in another
+order, as the Neocom's; the sidebar follows, as there's one order
+everywhere. "Settings" stays last, as EVE's own menu stays first. A drag
+starts 4 px from where the button went down: the icon follows the
+pointer on `primary-hover`, never off the bar, and the others make room
+at once, leaving its place empty. Letting go puts it there. The right
+button puts it back: the dock has no keyboard, so there's no Escape. It
+also goes back while the pointer is more than the bar's width beside it,
+and stays there if it's let go of. So a feature's icon acts on release,
+and is on `pressed` until then, or `primary-hover` if its window has the
+focus, as `selected` looks much like `pressed`; Settings', and all of
+them while the dock is locked, act on press. In the sidebar Alt+Up and
+Alt+Down move the feature that has the keyboard, locked or not: the lock
+is for a hand that slips.
+
+A right click anywhere on the bar opens its context menu: "Lock Dock",
+then "Dock on the Left" and "Dock on the Right", then "Reset Order",
+disabled when there's nothing to reset. It's beside the bar, level with
+the pointer. A press anywhere else closes it, and so does the pointer
+leaving the monitor; it has no keys, as the dock has no keyboard. The
+icons' names don't show while it's open, as they'd be in the same place.
+Choosing the other side closes it, as the dock moves. There's no `⋮` in
+the bar: the `?` of Display's Dock section tells of the menu.
 
 **Tabs.** Text only. Selected: `text-strong` with a 1 px
 `tab-underline`. Others: `text-secondary`. No boxes around tabs. One that
@@ -1412,9 +1438,9 @@ late feels sluggish even when nothing is slow.
   with no frame, as the `×` that clears a field, steps back to `text`
   instead. In
   gpui, a hover style only repaints in time on an element with an id.
-- **Act on press when there's nothing to take back**: a sidebar
-  item, an icon of the dock. Buttons and checkboxes act on release, so a
-  press can be cancelled by moving off.
+- **Act on press when there's nothing to take back**: a sidebar item, an
+  icon of the dock that can't be dragged. Buttons and checkboxes act on
+  release, so a press can be cancelled by moving off.
 - **No decorative motion.** Lists, tooltips and screens appear and go
   at once: no fade, slide or show delay, a toolkit's defaults included.
   Two things move, and both say something: the spinner, while a job

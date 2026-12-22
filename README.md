@@ -235,11 +235,13 @@ While a login waits, for five minutes at most, Dopamisk listens on port 17865 of
 **Dock** (Display screen, off by default) adds a narrow bar of icons along the **Left** or **Right** edge of a monitor, like EVE's Neocom: one for each feature's window (Map, Intel, Intel Scanner, Assets), then one for Dopamisk's own window, with the settings.
 
 - Click an icon to open its window, to bring it to the front if it's open, or to close it if it already has the focus. If your focus follows the mouse, crossing the game on the way gives it the focus, so closing can take a second click. Open windows have a line at the edge of the screen, and an icon's name shows when the pointer is over it. [Intel](#intel)'s has a number on it for what's new from your alerts, or a dot for other news.
+- Drag an icon along the dock to put the features in the order you like: the sidebar in Dopamisk's window follows. A right click while you drag puts it back, and so does dropping it well away from the dock. Settings always stays last.
+- Right-click the dock for **Lock Dock**, which keeps the icons from being dragged, **Dock on the Left** or **Right**, and **Reset Order**.
 - **Keep Other Windows Clear of It** (on by default) makes tiled and maximized windows leave 48 px for the dock, EVE clients included. Turn it off and the dock lies over them, and nothing moves or changes size; it then also covers the side of an alert's notification on the same edge, unless the alerts' **Distance from the Side** is at least 48 px.
 - Full screen windows and previews never move for the dock: it lies over them, and over floating windows. On Sway, making room also shifts floating windows, stacked clients included, by a few pixels; their size stays the same. The dock never takes the keyboard.
 - **Dock Monitor** picks the monitor. While that one isn't connected, the dock is on the first one from the left, and it goes back when the monitor does.
 - While the dock is there, closing Dopamisk's window doesn't quit: use the tray's Quit or `dopamisk stop`.
-- With the keyboard, use the sidebar in Dopamisk's window: it keeps every entry.
+- With the keyboard, use the sidebar in Dopamisk's window: it keeps every entry, and **Alt+Up** and **Alt+Down** move a feature in it, and in the dock.
 
 It needs Hyprland, Sway or KDE Plasma on Wayland. On GNOME and X11 there's only the sidebar in the window. On Sway, windows can't show over a full screen one, so leave the game's full screen to see what you open on the same workspace.
 
@@ -248,6 +250,8 @@ It needs Hyprland, Sway or KDE Plasma on Wayland. On GNOME and X11 there's only 
 side = "right"     # "off" (default), "left" or "right"
 monitor = "DP-1"   # optional: the first from the left without it
 reserve = false    # lie over tiled and maximized windows (default: true, they make room)
+locked = true      # icons can't be dragged (default: false)
+order = ["intel", "map", "intel-scanner", "assets"]   # optional: features left out come last
 ```
 
 #### Settings sync
