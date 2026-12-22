@@ -61,6 +61,9 @@ const KEYS: &str = "Drag or the arrow keys move the map, the wheel or + and - zo
     Space or 0 shows all of it. Enter shows where your main is, F follows them, Ctrl+F searches, Esc closes the popups, then a \
     system's card, then the Feed. \
     Click a system for its card, or a region's name to open it.";
+const TAGS: &str = "What zKillboard says of the pilots.\n\
+    Tags: what they're known for, such as Cyno, FC or Ganker.\n\
+    Danger: its rating of them, from 0 (snuggly) to 100% (dangerous), red from 50%.";
 /// The most the search lists.
 const RESULTS: usize = 10;
 /// The most popups that open by themselves, the nearest to my characters
@@ -941,31 +944,23 @@ impl MapView {
             .text_size(text::DETAIL)
             .text_color(color(t.text_secondary))
             .child("Intel");
-        let chosen = list::chosen(self.state.read(cx).shared.config(cx));
-        let view = cx.weak_entity();
-        let follows = div()
-            .flex()
-            .items_center()
-            .gap(size::S4)
-            .text_size(text::DETAIL)
-            .text_color(color(match settings.popups {
-                true => t.text_secondary,
-                false => t.text_disabled_label,
-            }))
-            .child(format!("{chosen}, as in the"))
-            .child(Link::to("to-feed", "Feed", move |cx| {
-                let _ = view.update(cx, |view, cx| {
-                    view.to_choice = true;
-                    view.state.update(cx, |map, cx| map.list(true, cx));
-                    cx.notify();
-                });
-            }));
         let shared = &self.state.read(cx).shared;
+        let chosen = list::chosen(shared.config(cx));
         let none = list::no_alerts(shared, cx).filter(|_| settings.popups);
+        let view = cx.weak_entity();
+        // What there's a choice for is what the Feed lists.
+        let which = Link::to("to-feed", "Which Intel", move |cx| {
+            let _ = view.update(cx, |view, cx| {
+                view.to_choice = true;
+                view.state.update(cx, |map, cx| map.list(true, cx));
+                cx.notify();
+            });
+        })
+        .tip(format!("{chosen}, as in the Feed. Click to choose there."));
         let none = none.map(|(why, can_help)| {
-            let why = format!("{why}, so none opens by itself.");
+            let why = format!("{why}, so no popup opens by itself.");
             row()
-                .child(Note::new(why, Tone::Negative).dense())
+                .child(HelpIcon::new("no-popups", why).problem())
                 .when(can_help, |d| {
                     d.child(Link::to("to-alerts", "Open Alerts", |cx| {
                         show_screen("Alerts", cx)
@@ -981,12 +976,13 @@ impl MapView {
                 |s, on| s.popups = on,
             ))
             // Apart from the options that aren't about popups.
-            .child(div().mr(size::S8).child(follows))
+            .child(row().mr(size::S8).child(which).children(none))
             .child(
                 self.option("tags", "Tags and Danger", settings.tags, |s, on| {
                     s.tags = on
                 }),
             )
+            .child(div().mr(size::S8).child(HelpIcon::new("tags-help", TAGS)))
             .child(
                 self.option("pictures", "Pictures", settings.pictures, |s, on| {
                     s.pictures = on
@@ -998,8 +994,6 @@ impl MapView {
                 settings.ships_around,
                 |s, on| s.ships_around = on,
             ))
-            // Where it moves none of the others.
-            .children(none)
     }
 
     /// Keeps in `at` where its parent is drawn, from the map's corner.

@@ -1207,12 +1207,11 @@ The popup over a system with intel, ours as well:
   interrupts.
 - **Which open by themselves** is what the list below has: there's one
   choice for both, and it's made there. Beside the option that switches
-  popups on is what's chosen, in `text-secondary`, or
-  `text-disabled-label` while popups are off, with a link that opens the
-  list and puts the keyboard on the choice, and 16 px before the next
-  option. One that opens because an alert
-  asked for it fades by when that was. If none can open, the option says
-  why in `negative`, with a link to Alerts. The map alone (`dopamisk map`
+  popups on is a link, "Which Intel", that opens the list and puts the
+  keyboard on the choice; what's chosen is in its tooltip. There are
+  16 px before the next option. One that opens because an alert
+  asked for it fades by when that was. If none can open, a warning sign
+  in `negative` follows, with why in its tooltip, and a link to Alerts. The map alone (`dopamisk map`
   without Dopamisk) has no alerts: the option says that, and there's no
   New Alert.
 - **New Alert**, with a bell, on a line of its own below the card's
