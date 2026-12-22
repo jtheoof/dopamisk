@@ -170,7 +170,7 @@ pub fn run_action(
                 let mut live = live.lock().unwrap_or_else(|e| e.into_inner());
                 live.show_previews = !live.show_previews;
                 println!(
-                    "Preview windows toggled {} via hotkey",
+                    "Previews toggled {} via hotkey",
                     if live.show_previews { "on" } else { "off" }
                 );
             }

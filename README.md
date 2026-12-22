@@ -9,7 +9,7 @@ Your daily dose of ISK: a free EVE Online companion for Linux, Wayland first and
 ## Features
 
 - **Instant client cycling** with mouse buttons (forward/backward) or targeted switching (jump to client N)
-- **Live preview windows** per EVE client — XComposite + XRender
+- **Live previews** per EVE client — XComposite + XRender
 - **List display mode** — compact roster window as an alternative to per-client previews
 - **Config panel** styled after the EVE client, in your main character's colour theme, for character order, per-character jump hotkeys, preview sizing, and display mode
 - **Daemon architecture** for near-zero-latency window switching
@@ -199,7 +199,7 @@ sudo evtest /dev/input/eventX # Replace X with the correct event number i.e even
 
 ### Config Panel & Previews
 
-`dopamisk start` opens the config panel and spawns one preview window per running EVE client. The panel has eight screens: **Display** (display mode, preview windows, system tray), **Characters** (cycle order, per-character jump hotkeys, the main character, [EVE logins](#eve-logins)), **Hotkeys**, **Sync** (settings sync between characters, see below), **Threats** (where Local and the overview are in the EVE window, see below), **Intel** (the intel channels, see below), **Alerts** ([what to be told about](#alerts)) and **Mining** ([sites to mine](docs/mining-sources.md), for the map). Changes apply live and are saved on their own. The panel takes the EVE colour theme of the character ticked **Main** (Photon without one); the previews and the client list keep the `theme` of `config.toml`.
+`dopamisk start` opens the config panel and spawns one preview per running EVE client. The panel has eight screens: **Display** (display mode, previews, system tray), **Characters** (cycle order, per-character jump hotkeys, the main character, [EVE logins](#eve-logins)), **Hotkeys**, **Sync** (settings sync between characters, see below), **Threats** (where Local and the overview are in the EVE window, see below), **Intel** (the intel channels, see below), **Alerts** ([what to be told about](#alerts)) and **Mining** ([sites to mine](docs/mining-sources.md), for the map). Changes apply live and are saved on their own. The panel takes the EVE colour theme of the character ticked **Main** (Photon without one); the previews and the client list keep the `theme` of `config.toml`.
 
 Previews and the client list:
 - **Left-click-drag** to reposition; edges snap to adjacent windows
@@ -458,9 +458,9 @@ display_height = 1080
 panel_height = 0           # Set this if you have a taskbar/panel
 eve_width = 1037           # ~54% of display width
 eve_height = 1080
-show_previews = true       # Spawn preview windows (false = daemon-only)
-preview_width = 320        # Preview window width in px
-preview_height = 180       # Preview window height in px
+show_previews = true       # Spawn previews (false = daemon-only)
+preview_width = 320        # Preview width in px
+preview_height = 180       # Preview height in px
 display_mode = "Previews"  # "Previews" or "List"
 positions_locked = false   # Disable drag on previews + list
 enable_mouse_buttons = true
@@ -490,7 +490,7 @@ Dopamisk supports **Wayland** (compositor-dependent) and, on a best-effort basis
 - **Wayland - KDE Plasma** - Full support via wmctrl (XWayland)
 - **Wayland - Sway** - Full support via swaymsg
 - **Wayland - Hyprland** - Full support via hyprctl
-- **Wayland - GNOME** - Cycling + preview windows work (via XWayland/EWMH); auto-stack is disabled because Mutter blocks applications from positioning windows. GNOME-on-Xorg supports everything.
+- **Wayland - GNOME** - Cycling + previews work (via XWayland/EWMH); auto-stack is disabled because Mutter blocks applications from positioning windows. GNOME-on-Xorg supports everything.
 
 ### Dependencies
 
@@ -526,11 +526,11 @@ Dopamisk needs **libxkbcommon** (with its X11 part) to start, whichever command 
 - Mouse buttons (native evdev support, no external tools needed)
 - Window detection and cycling (all supported compositors)
 - Window stacking (KDE/Sway/Hyprland; not GNOME Wayland)
-- Preview windows (XComposite + XRender via XWayland)
+- Previews (XComposite + XRender via XWayland)
 - Auto-detection of display server and compositor
 
 **Limitations:**
-- GNOME (Wayland): auto-stacking is unavailable. Mutter does not let applications position windows, and there is no extension-free way around it. Client cycling and preview windows work normally via XWayland, and the Restack button is hidden on this session. GNOME-on-Xorg supports everything (including stacking), but note the GNOME Xorg session is being removed upstream (GNOME 49+/Fedora 43).
+- GNOME (Wayland): auto-stacking is unavailable. Mutter does not let applications position windows, and there is no extension-free way around it. Client cycling and previews work normally via XWayland, and the Restack button is hidden on this session. GNOME-on-Xorg supports everything (including stacking), but note the GNOME Xorg session is being removed upstream (GNOME 49+/Fedora 43).
 
 ## Building from Source
 
