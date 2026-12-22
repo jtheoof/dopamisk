@@ -513,13 +513,12 @@ Sub-items are indented, at detail size.
 **Dock.** The sidebar as EVE's Neocom: a 48 px bar in `surface-raised`
 along an edge of a monitor, clear of the desktop's own bars, with a 1 px
 `border-field` on its inner side. Items are 44 px high with 4 px between
-them, a 24 px icon each, the features first, then a `divider` and
-"Settings". An open window has a 1 px `selected-bar` at the screen's
+them, a 24 px icon each, the features first, in the sidebar's order (Map,
+Intel, Intel Scanner, Assets), then a `divider` and "Settings". An open window has a 1 px `selected-bar` at the screen's
 edge; the one with the focus has the `selected` fill as well, and its
 icon in `text-strong`. Hover: `hover`. The name is in a tooltip beside
-the bar. The Feed is apart, at the bottom, where EVE has what isn't a
-window: it opens a list beside the bar (see Feed), and has the
-`selected-bar` while that's open. Pressing an item opens its window, brings it to the front, or
+the bar. Every icon is a window's: nothing opens beside the bar. Intel's
+has a number or a dot for what's new (see Intel). Pressing an item opens its window, brings it to the front, or
 closes it if it has the focus. Tiled windows make room for the dock,
 unless that's turned off; it lies over the others, the full screen game
 included. It never takes the keyboard: the sidebar in the window keeps
@@ -607,7 +606,7 @@ taken:
 | Switch … Off ("Switch Filters Off") | switches off all that are on, and removes none | under the line that says nothing is left to show |
 | Undo | takes back the last thing done | after the line that says it was done |
 | Reload | reads or asks again for what's shown, with the turning arrow | next to what it reloads |
-| Close … ("Close V-3YG7") | puts away a window, a tab or a panel; one a Show … button opened is put away by Hide … ("Hide Feed") | its cross, at its top right (on a tab, at its right end); a box opened by a button: where that button was ("Close the Box") |
+| Close … ("Close V-3YG7") | puts away a window, a tab or a panel; one a Show … button opened is put away by Hide … ("Hide Intel List") | its cross, at its top right (on a tab, at its right end); a box opened by a button: where that button was ("Close the Box") |
 | Dismiss | puts away a message once read | its cross, or after the message |
 | Clear | empties a field, or an optional key binding | its `×`, at its right end, with the tooltip "Clear" |
 
@@ -707,7 +706,8 @@ it does by itself, and actions on all of it. What's listed is chosen next to
 the list: the search, the channel or the range, the filters. The test: if it
 can make a row go away, it isn't in `⋮`. A filter that leaves something out
 says so while its options are closed, as EVE's "Filter Active" and the count
-over the funnel in Assets; the Feed's options button doesn't yet.
+over the funnel in Assets, and as Intel's "6 of 7 Sources" and the count
+at its bottom.
 
 An order with two choices is in `⋮`, which is ours: EVE sorts next to the
 list. One with more is a dropdown in the toolbar, as in Assets. The map and
@@ -722,19 +722,17 @@ changes, with no button for it. A new setting is saved from the start. What
 isn't kept:
 
 - **The search text**, as in EVE: a window that opens with an old search on
-  looks empty for no reason. The Feed keeps it from one tab to the other.
+  looks empty for no reason. Intel keeps it from one tab to the other.
 - **Where one was in what's shown**: how far it's scrolled, what's picked or
   open, and the map's place and zoom, which last until Dopamisk stops.
 - **What wasn't chosen by hand**: a tab opened by a notification, a link or a
   command lasts until Dopamisk stops. Back and Forward are by hand.
-- **The options of the Feed's list** over the map and beside the dock: there's
-  less room there, so they start closed.
 - **The window's place on the screen**: Wayland leaves it to the desktop.
 
 A choice that isn't there now, as a channel no longer read, counts as none
 until it's there again. One that leaves something out says so, as it may have
-been made days ago: "Nothing was reported in … in the last hour.", with "Show
-All Channels"; "1 ship on grid, 49 more off grid".
+been made days ago: "Nothing from the sources you chose.", with "Show All
+Sources"; "1 ship on grid, 49 more off grid".
 
 **Tooltip.** `surface-tooltip`, title in `text`, details in
 `text-secondary`, 8–12 px padding, no border. It shows at once, with
@@ -791,6 +789,24 @@ top right, where the toolbar is.
 left is counted in `positive`, at the bottom, with how many aren't shown:
 "3 (47 filtered) Items". The totals after it are in `text-secondary`.
 
+In Intel, where most of what comes is far away and always left out, the
+count says how many of all are listed, in `text-secondary`: "5 of 49
+Systems". Why the others aren't is in its tooltip, without what's zero: "4
+hidden by Search, 34 farther than 9 jumps". With nothing left out it's "49
+Systems", with no tooltip.
+
+**A list of checkboxes** (Sources in Intel). A dropdown's field, which says
+"All Sources" or "5 of 7 Sources", opens a list of checkboxes, each with its
+icon, and at the right how many rows it has, or "3 filtered" in `positive`
+when it's off. Some are under a heading that's
+no checkbox ("Chat Channels"). It stays open while one ticks. The line
+pointed at, or with the keyboard on it, has **Only This**, which leaves out
+the others. What's new is ticked. Below a `divider`, a link leads to where
+the things are set up, with notes in `text-secondary`: where else the choice
+counts, and what can't be had, with why, a line each. It ends at the
+window's edge and scrolls, with a scrollbar. The arrows go through the lines
+and the link, and Right to Only This. A screen reader hears each.
+
 **Filters.** The player's own, as EVE's "My filters", in a strip under
 the toolbar. A funnel in the toolbar shows or hides it, with how many
 are on over its corner, whether the strip is shown or not: its tooltip
@@ -827,9 +843,8 @@ always has.
 4 px above and below and a `divider` between them. What a message is
 about stands out in the text without boxes: a 14 px icon in
 `text-secondary` before a name in `text-strong`, `primary` for systems.
-In Intel Reports and the Feed's Now a ship has its picture there, and a
-pilot their portrait
-and the logos of their corporation and alliance, 2 px apart, then the flag,
+In Intel a ship has its picture there, and a pilot their portrait and the
+logos of their corporation and alliance, 2 px apart, then the flag,
 the name, and both tickers in `text-secondary`, a size smaller. They're
 28 px and make their lines as high, or 20 px in a compact row, which stays
 24 px. Lines with them are 4 px apart where a message wraps, but for a
@@ -842,7 +857,7 @@ Before a ship's picture is the symbol of its class, the map's, 16 px in
 `text-strong` as its name, and its tooltip says the class in words. A class
 players don't know has none. The symbol is always there, and so is the
 tooltip. Pictures are an option: without them the symbol alone is before the
-name, and nothing for a class that has none. In Now both are in the name's
+name, and nothing for a class that has none. In Intel's Systems both are in the name's
 colour: a friend's, or `text-secondary` once they're gone. A ship that was
 lost has them before its link.
 Words that ask for attention have a `warning` icon before them: they
@@ -915,7 +930,7 @@ comes first under it, before how far it is, as it's minutes old when it
 comes; from two days on it's in days. These come several at once: three
 cards at most, the last of which counts the rest ("5 more from EVE"), with
 one sound. They never put another card away, but wait until there's room. The one
-that counts isn't a look at the rest: they stay new in the Feed.
+that counts isn't a look at the rest: they stay new in Intel.
 One that Try It shows comes at once, and says so in its title: "Example:" if it's made up,
 "Shown again:" if it was real.
 
@@ -1031,7 +1046,7 @@ EVE clients does only that, and so do the keys if they're a hotkey.
   map following the main.
 - Back returns to the place as it was: how far it was scrolled, what had
   the focus, what was typed in a form. Two start at their top instead: a
-  step of a form (see Step by step), and the Feed's tabs, whose lists are
+  step of a form (see Step by step), and Intel's tabs, whose lists are
   new each time.
 - Going somewhere new after Back drops what was ahead.
 - With nowhere to go, nothing happens. Back never closes a window, and
@@ -1055,10 +1070,10 @@ left, by Back as by anything else.
 | Window | Its places |
 |---|---|
 | Dopamisk | each screen; in Alerts the list, a form, the steps of a new one; in Mining the list and the form of a website |
-| Feed | Now, History |
 | Map | a tab with the system picked, or none; for Nearby also what it's around |
 | Intel Scanner | each scan, also one that opens by a copy; the options |
-| Assets, Intel Reports | one: nothing to go back to |
+| Intel | Systems, Messages, and the messages of one system |
+| Assets | one: nothing to go back to |
 
 The dock and the notifications aren't windows one goes around in.
 
@@ -1091,20 +1106,20 @@ good standing with me, my corporation or my alliance.
   instead. Where there's no flag, the words say it: "Tess Arkin
   (friendly)".
 - **Where it would be too much,** colour is left out: in the Scanner the
-  flag alone tells. What's gone is grey, friends too. Reports show a
+  flag alone tells. What's gone is grey, friends too. Messages show a
   message as it was written, but for "clr" and the tickers: its pilots have
   their flags, and its ships none.
 - **Hostiles come first**, and tags and danger are theirs: a friend's are
   only in the details.
 - **Nothing moves when it's found out.** The flag has its place from the
-  start, and a card its height. Reports are sentences: see Messages.
+  start, and a card its height. A message is a sentence: see Messages.
 - **Copy as Image shows none of it**, nor an order that would tell: who's
   a friend is the player's own business.
 
 ## Pilots' Tags
 
-What zKillboard tags a pilot with, in the Scanner, the map's cards and the
-Feed, by its own rules and never ours: who clicks on a pilot finds the same
+What zKillboard tags a pilot with, in the Scanner, the map's cards and
+Intel, by its own rules and never ours: who clicks on a pilot finds the same
 there. One table in the code has them, with where they're from
 (`src/pilots/tags.rs`).
 
@@ -1205,7 +1220,7 @@ at, ours as well:
   pointing at it keeps it. How long it stays after the last report is the
   player's choice, at the end of the options, a minute unless they
   choose; it's disabled while these cards are off. A kill known late is in
-  the Feed if its card still opens. What's new elsewhere, for a minute,
+  Intel if its card still opens. What's new elsewhere, for a minute,
   doesn't change with it. The × at its top right is as big as a row, 24 px;
   Escape, wherever the focus is, closes all that opened by themselves, then
   the card of the system picked, then the list below. One that was closed
@@ -1217,8 +1232,12 @@ at, ours as well:
   both cards and in the list below. It's there as well when the alert was
   pausing and said nothing. The map shows all intel; alerts decide what
   interrupts.
-- **Which open by themselves** is what the list below has: there's one
-  choice for both, and it's made there. Beside the option that switches
+- **Each row has the icon of who said it last**, 14 px after its age, with
+  the name in its tooltip: once, for rows that one source said at the same
+  time. An alert's card has that of what set it off, before the count.
+- **Which open by themselves** goes by how near the list below goes: there's
+  one choice for both, and it's made there. It doesn't go by the sources
+  chosen there. Beside the option that switches
   these cards on is a link, "Which Intel", that opens the list and puts the
   keyboard on the choice; what's chosen is in its tooltip. There are 16 px
   before the next option. One that opens because an alert asked for it fades
@@ -1260,18 +1279,26 @@ The card of the system picked, one at a time:
   while the pointer or the keyboard is on it; how many, and how long
   ago, is always as it is now.
 
-The **Feed** (see below) is listed over the map by the button at the
-window's top right. The map itself shows all intel, whatever is chosen
-there.
+**Intel** (see below) is listed over the map by the button at the window's
+top right, "Show Intel List". The map itself shows all intel, whatever is
+chosen there.
 
+- **It's the Intel window's own view**, with its two tabs and the same
+  choices: a change in either is one in both, and the Sources list says so
+  ("Also for the Intel window."). It has a `×` beside the tabs, no `⋮`, and
+  is laid out as in a narrow window, the search on a line of its own. Its
+  tab, and Show Messages, are steps for the map's Back.
 - **Where things go**: the list is at the right, 320 px wide and as high
-  as its entries. The cards and the legend keep to what's left: in a window
+  as its rows. The cards and the legend keep to what's left: in a window
   of 720 px that's 384 px, enough for a card. The map stays as it is when
   the list opens, unless a system picked and its card need room; names keep
   off the list.
-- **Pressing an entry** picks its system: its card opens beside it, and
-  the map moves there if it's out of sight or there's no room. One
-  without a system, or whose system isn't on the map, opens in place.
+- **Pressing a system's row** picks it: its card opens beside it, and
+  the map moves there if it's out of sight or there's no room. The row has
+  the `selected` fill as long. One whose system isn't on the map opens in
+  place.
+- **What's typed in its search** does nothing to the map, whose keys are
+  letters too.
 
 Ships reported are small symbols around their system, their classes told
 apart by shape and not by colour. Friends' are in `friend`, with a small
@@ -1297,83 +1324,81 @@ what moves may still be there. So that it stays worth it:
   else of the map, and none while nothing fresh is seen or the window
   isn't.
 
-## Feed
+## Intel
 
-What happened lately that concerns the player, the newest first: intel and
-kills, whatever an alert asked for, and what Dopamisk says of itself. A
-notification interrupts and goes; the Feed keeps what it said. It's one
-list in three places, the tab History of its window (beside Now, what's
-known of each system at this moment), beside the dock and over the map,
-with the same entries, choice and words. The window opens at the tab open
-last, or at History when its icon has a number; with Now open, the other
-tab has that number: "History (2)".
+All the intel there is, in one window: what the intel channels say, kills,
+what my own clients saw, what EVE notifies of and what Dopamisk says of
+itself. A notification interrupts and goes; Intel keeps what it said. It's
+one view in two places, its window and over the map (see Map), and two tabs
+over the same intel: **Systems**, where hostiles are, and **Messages**, what
+came in, word for word. The search, how near and the sources are over the
+tabs' lists and count for both. The window opens at the tab open last; from a
+notification, at Systems.
 
 - **Its icon** is our drawing of the one EVE has for its notifications, in
   the dock, the sidebar, its window and on the map's button.
+- **Every piece says where it's from**, by an icon of 14 px in
+  `text-secondary` before it, and its name: a speech bubble for chat, a bar
+  over a triangle for zKillboard, the shield of the Threats screen for
+  Threats, an envelope for EVE Notifications, Dopamisk's logo for its own.
+  Threats is Local, the overview and what happens to the player's own
+  characters: the words tell them apart. Under 480 px, or with Source Names
+  off, the icon is alone. Its tooltip has the name in any case, who and
+  when. A person is a pilot, never a source.
+- **A row for each system**, never two: a dot if it's new, how long ago,
+  right aligned, the system in `primary`, how far ("Here"), a bell if an
+  alert asked for it, then **a line for each source** with what it said.
+  What two said is on the line of who spoke last. A line older than its row
+  says so ("4m ago:"). The systems' column is as wide as the widest in it: it
+  grows at once, and shrinks only when the player changes what's listed or
+  most of what it was fitted to is gone.
+- **Clear counts for the whole system**, whoever said it, and is listed with
+  what it clears.
+- **Earlier** is a header above the systems that have been quiet for longer
+  than intel counts, in `text-secondary`: for an hour, a day for what EVE
+  notified of, as long as Dopamisk runs for what an alert asked for.
+- **Pressed, a row opens in place**, one at a time: what each source said,
+  word for word, the pilots with tags and danger, and Show on Map, Show
+  Messages, and New Alert, or Edit Alert if one asked for it. It doesn't go to
+  the map, which would put a window over the game for each look. Another
+  press closes it, or Escape. The system's name goes to the map. On a row
+  pointed at or picked, dim and coloured text turns to `text`, as on the
+  map's cards.
+- **Show Messages** goes to the other tab for that system alone, which a chip
+  over the list says, with a cross ("HED-GP ×"). It's a step for Back, not a
+  search.
+- **What's listed**: a source that's unticked is gone, also what an alert asked
+  for of it, and what's new doesn't count it: one rule is easier to trust, and
+  the notification came all the same. How near leaves out neither what an
+  alert asked for nor what EVE notifies of, which is the player's own; with
+  "Only My Alerts" an alert has to have asked. A message that names no system
+  is always there: how near it is can't be known.
 - **A number, or a dot.** On the icon's corner, 16 px high, in the map's
   dark colour on `primary`: how much of what alerts asked for is new, also
-  if the alert was pausing. Other news only has a dot, 6 px in `primary`:
-  a number that's always there says nothing. Neither moves anything as it
-  comes and goes, and tooltip and screen reader say it: "Feed, 3 from your
-  alerts", "Feed, other news". "Reported clear" is never new, nor are friends
-  alone, unless an alert asked for them.
-- **New, then Seen Before**, each under a group header, with neither if
-  nothing is new. What's in the list when it opens counts as seen from
-  then on, but stays under New until it's opened again. What comes
-  meanwhile goes on top of New, and has been seen once the pointer moves
-  over the list, a key is pressed in it, or its notification was clicked
-  or closed: the list may be open where nobody looks.
-- **An entry** is a line or two, with a `divider` between them: how long
-  ago, right aligned, a 14 px icon for its kind, where, in `text-strong`,
-  a `warning` icon if it's a danger to the player's own character, what, a
-  bell if an alert asked for it, and how far at the right, "Here" in
-  `primary`. Below, in `text-secondary`, who and what, and the worst tag.
-  Its words say the kind too ("Kill: Sabre", "Dallan Roe said"), never the
-  icon alone. What's cut off is in a tooltip, and there's none when
-  nothing is.
-- **What EVE notifies of** has the mail icon, and the corporation's name or
-  "EVE" in place of a system if it's about none. The `warning` icon is for a structure of the
-  player's in danger, too. It's listed with any choice but "Only My
-  Alerts", where an alert has to ask for it: it's the player's own,
-  however far. If EVE can't be asked for some character, the options say
-  so in `text-secondary`, as nobody may miss it; only an alert that can't
-  go off says it in `negative`.
-- **An entry is what goes on**, not a message: a system told of again
-  moves up, and after a quarter of an hour without a word the next report
-  is another entry. A chat alert about intel is the same entry as the
-  intel.
-- **Who was seen in Local or on the overview** is apart from what's said of
-  the system: it's what the player's own client showed. There's an entry
-  for each system's Local and each character's overview, only from alerts,
-  however they told of it. It starts with the count ("3 hostiles", "2
-  entries"), then says where ("In Local", "On Combat") on the second
-  line, as the first has no room for it over the map. Who they are comes
-  into it as it's read, which is nothing new to count. More of them are
-  the same entry; whoever comes once the others had left is another.
-- **Pressed, it opens in place**, one at a time: what its notification
-  shows, with the same rows, details and buttons. Another press closes it,
-  or Escape, and the keyboard is back on it; over the map too, before the
-  map's cards, while the keyboard is in the list. Rows wait for the pointer
-  to rest, as in the tab Now, and stay where they are under it or when the
-  list is scrolled, also when it's at its top: it goes back there once the
-  pointer leaves.
-- **What's listed** is one choice: "Only My Alerts", intel as near as
-  chosen ("Intel Within 5 Jumps"), or "All Intel". The range is that of
-  the tab Now, and the map's cards for new intel follow the choice. Behind
-  the options button kinds can be left out, each with its icon. What an
-  alert asked for is always listed, and the options say so; but threats,
-  which are all from alerts, can be left out too. That a system is clear is
-  listed with what it clears.
-- **With nothing to list** it says why, how many systems there's other
-  intel on, and offers "Show All Intel" if there is some. If no alert is
-  on, "Open Alerts" comes first. "Show Threats" is last, if they're left
-  out and it isn't the third, which wouldn't fit over the map.
-- **Beside the dock** it's 360 px wide and 560 high, or as high as there's
-  room, from its icon up, in `surface-popup` with a `border-popup`, and
-  keeps its height: its rows don't move as it fills. Its header is as high
-  as a window's, with a smaller title, "Open in a Window" and `×`. It stays until one of these
-  or its icon is pressed, never takes the keyboard, and notifications lie
-  over it.
+  if the alert was pausing, and threats. Other news only has a dot, 6 px in
+  `primary`: a number that's always there says nothing. Neither moves anything
+  as it comes and goes, and tooltip and screen reader say it: "Intel, 3 from
+  your alerts", "Intel, other news". It's of what the window would list, but
+  for its search. "Reported clear" is never new, nor are friends alone,
+  unless an alert asked for them.
+- **What's new has a dot** before its age, 6 px in `primary`. It's been seen
+  once the pointer moves over the list, a key is pressed in it, or its
+  notification was clicked or closed: the list may be open where nobody
+  looks. The dot goes when the list is opened again. In Systems, what's new
+  that names none is counted on the other tab: "Messages (1)".
+- **Who was seen in Local or on the overview** is what the player's own client
+  showed when an alert went off, however that told of it: "3 hostiles in
+  Local". Who they are comes into it as it's read, which is nothing new to
+  count.
+- **What EVE notifies of** has the `warning` icon for a structure of the
+  player's in danger. If EVE can't be asked for some character, the Sources
+  list says so in `text-secondary`, as nobody may miss it; only an alert that
+  can't go off says it in `negative`.
+- **Rows wait for the pointer to rest**, and stay where they are under it or
+  when the list is scrolled.
+- **With nothing to list** it says why, with one button that helps: "Show All
+  Sources", "Show All of New Eden", "Choose Intel Channels" or "Open Alerts". A
+  search that only matches what's farther away says that.
 
 ## Responsiveness
 
@@ -1478,8 +1503,8 @@ text).
   the whole UI (2026-12-17).
 - Dopamisk follows "Only tint active window's background"; it ignores
   "Match theme to active ship" (2026-12-17).
-- Compact mode is for the windows with lists of messages, Intel Reports and
-  the Feed's Now, each on its own, from the window menu (2026-12-21).
+- Compact mode is for the window with lists of messages, Intel, from the
+  window menu (2026-12-21).
   Before that there was to be none (2026-12-17).
 - Menu items are at detail size: their capitals are 10 px, as in the client
   (2026-12-21).
@@ -1493,6 +1518,13 @@ text).
   re-measured to 14 / 15 / 15 / 20 / 24. GPUI Kit's popups and
   scrollbars stay tinted when the window loses focus (they take the
   kit's theme, which follows the focused window's tokens).
+
+- One Intel window in place of Intel Reports and the Feed: they split one
+  subject by how each was built. One is enough: there are no more windows of
+  it, each with its own filters (2026-12-22).
+- zKillboard's icon is a bar over a triangle, drawn by us, and Local, the
+  overview and what happens to the player's characters are Threats, with the
+  shield (2026-12-22).
 
 ## Open questions
 
