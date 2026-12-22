@@ -23,7 +23,7 @@ impl Range {
         let region = |&(_, system): &(String, usize)| universe.systems[system].region;
         let near = config.intel.feed.near;
         let regions = match near {
-            Near::Jumps | Near::Everywhere => HashSet::new(),
+            Near::Jumps | Near::Everywhere | Near::Alerts => HashSet::new(),
             Near::Regions => positions.iter().map(region).collect(),
             Near::Map => {
                 // The map follows the main, or the first who's there.
@@ -54,6 +54,7 @@ impl Range {
     pub fn has(&self, system: usize, jumps: &HashMap<usize, u32>) -> bool {
         match self.near {
             Near::Everywhere => true,
+            Near::Alerts => false,
             Near::Regions | Near::Map => {
                 let region = eve_data::universe().systems[system].region;
                 self.regions.contains(&region)
@@ -66,6 +67,7 @@ impl Range {
 /// What a range is called.
 pub fn label(near: Near, jumps: u32) -> String {
     match (near, jumps) {
+        (Near::Alerts, _) => "Only My Alerts".into(),
         (Near::Everywhere, _) => "All of New Eden".into(),
         (Near::Regions, _) => "My Characters' Regions".into(),
         (Near::Map, _) => "Regions Open on the Map".into(),
