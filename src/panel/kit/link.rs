@@ -86,7 +86,11 @@ impl RenderOnce for Link {
             .text_color(color(t.primary))
             .hover(|s| s.underline())
             .active(|s| s.underline().text_color(color(t.text_strong)))
-            .on_click(move |_, _, cx| click(cx))
+            // Not for the row it's in as well.
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                click(cx)
+            })
             .on_key_down(move |ev, _, cx| {
                 if frame::is_press(ev) {
                     cx.stop_propagation();
