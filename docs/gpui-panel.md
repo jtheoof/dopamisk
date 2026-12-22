@@ -194,7 +194,7 @@ the panel at it, as "Edit Alert" on a notification does.
 
 ## Writing a feature with its own window
 
-Features such as Intel Reports open in a window of their own from the
+Features such as Intel open in a window of their own from the
 sidebar, as in EVE. One is a `Screen` as above, in its own folder under
 `src/panel/screens/`, listed in `screens::windows` instead of
 `screens::all`, and:
