@@ -459,7 +459,7 @@ impl PreviewManager {
 
     fn reconcile(&mut self) -> Result<()> {
         // Panel show/hide toggle. Drop all surfaces when the user
-        // unchecks "Show preview windows" so the manager goes truly
+        // unchecks "Show Previews" so the manager goes truly
         // dark (no override_redirect windows lingering, no XComposite
         // redirect on EVE surfaces). When the user re-checks it, set
         // needs_window_scan so reconcile_previews actually rebuilds —
