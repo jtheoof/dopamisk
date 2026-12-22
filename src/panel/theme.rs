@@ -59,6 +59,9 @@ pub mod size {
     /// The pitch of checkbox and radio rows.
     pub const CHECK_ROW: Pixels = px(28.);
     pub const CHECKBOX: Pixels = px(16.);
+    /// The list of checkboxes a field opens: fits a name and "Only This" in
+    /// the smallest window.
+    pub const CHECK_LIST: Pixels = px(280.);
     /// The check mark in a checkbox.
     pub const CHECK_MARK: Pixels = px(12.);
     /// The dot of a selected radio button.
@@ -117,6 +120,8 @@ pub mod size {
     pub const ICON_BARE: Pixels = px(20.);
     /// The dropdown's arrow and the number input's spinner arrows.
     pub const ICON_SMALL: Pixels = px(10.);
+    /// The arrow of a field with a list, as GPUI Kit has it.
+    pub const CARET: Pixels = px(12.);
     /// One arrow of a number input's spinner.
     pub const SPINNER_W: Pixels = px(16.);
     pub const SPINNER_H: Pixels = px(12.);

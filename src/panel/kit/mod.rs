@@ -8,6 +8,7 @@
 //!   unstyled widgets (focus, keys, accessibility).
 //! - [`Dropdown`] (with [`Choices`]) and [`TextInput`] (with a number
 //!   variant): GPUI Kit's `Select` and `Input` inside our field frame.
+//! - [`CheckList`]: a field that opens a list of checkboxes with counts.
 //! - [`Section`], [`FormRow`], [`GroupHeader`], [`HelpIcon`], [`Tip`],
 //!   [`Note`], [`ButtonRow`]:
 //!   layout and text.
@@ -33,6 +34,7 @@
 mod badge;
 mod beta;
 mod button;
+mod check_list;
 mod checkbox;
 mod dropdown;
 mod flag;
@@ -54,6 +56,7 @@ mod wide_choice;
 pub use badge::Badge;
 pub use beta::Beta;
 pub use button::{Button, ButtonRow};
+pub use check_list::{CheckLine, CheckList, Checked, Foot, Item as CheckItem};
 pub use checkbox::Checkbox;
 pub use dropdown::{Choice, Choices, Dropdown, Group};
 pub use flag::flag;
