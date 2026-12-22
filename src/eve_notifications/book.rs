@@ -22,7 +22,7 @@ pub fn is_recent(time: i64, now: i64) -> bool {
     now - time < DAY
 }
 
-/// Something for the Feed, and maybe an alert.
+/// Something for the Intel window, and maybe an alert.
 #[derive(Debug, Clone)]
 pub struct News {
     pub message: Rc<Message>,
@@ -47,7 +47,7 @@ impl Book {
         self.before.clone()
     }
 
-    /// Take in what EVE said. Returns what of it is for the Feed, the oldest
+    /// Take in what EVE said. Returns what of it is for the Intel window, the oldest
     /// first.
     pub fn take(&mut self, answer: Answer, now: i64) -> Vec<News> {
         let mut news = Vec::new();

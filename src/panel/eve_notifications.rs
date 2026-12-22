@@ -1,11 +1,11 @@
-//! What EVE notifies my characters of, for the alerts and the Feed:
+//! What EVE notifies my characters of, for the alerts and the Intel window:
 //! `crate::eve_notifications`, kept on the UI thread for as long as the app
 //! runs. The asking is done on other threads. Those who show them observe
 //! the entity, and what's new is an [`Event`].
 //!
 //! EVE is asked only while somebody wants to know: an alert that's on, the
-//! Feed, or the form where one is made. Not more often than it has new ones.
-//! A character whose login doesn't allow it isn't asked for.
+//! Intel window, or the form where one is made. Not more often than it has
+//! new ones. A character whose login doesn't allow it isn't asked for.
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -41,7 +41,7 @@ const SILENT: u32 = 12;
 const BUSY_AFTER: Duration = Duration::from_millis(150);
 
 pub enum Event {
-    /// These are for the Feed, and some of them for the alerts. The oldest
+    /// These are for the Intel window, and some of them for the alerts. The oldest
     /// first.
     Came(Rc<Vec<News>>),
     /// These characters logged out: what only they were told goes.

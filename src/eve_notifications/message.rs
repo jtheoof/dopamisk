@@ -761,7 +761,7 @@ impl Message {
         named.filter(|_| self.system.is_none() && self.group == Group::Corporation)
     }
 
-    /// The same for the Feed, what matters the most first.
+    /// The same for the Intel window, what matters the most first.
     pub fn facts(&self, who: &Standings) -> Vec<String> {
         if self.unread {
             return vec!["EVE's text couldn't be read".into()];

@@ -975,7 +975,7 @@ impl Scanner {
     }
 
     /// A threat that nothing was done about, as the alerts for it rest: the
-    /// Feed has it all the same.
+    /// Intel window has it all the same.
     #[cfg(unix)]
     fn rested(&mut self, told: &Told, because: Vec<String>, tracker: &SystemTracker) {
         if because.is_empty() {
@@ -992,7 +992,7 @@ impl Scanner {
         self.tell_panel(told, done, tracker);
     }
 
-    /// Have the panel keep it in the Feed, and show a card if it's to, and
+    /// Have the panel keep it in the Intel window, and show a card if it's to, and
     /// the names read of those it's about.
     #[cfg(unix)]
     fn tell_panel(&mut self, told: &Told, done: Done, tracker: &SystemTracker) {

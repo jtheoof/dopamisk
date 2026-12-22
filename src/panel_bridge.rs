@@ -21,12 +21,12 @@ pub enum UiRequest {
     /// Open a feature's window, by its title, if it isn't open. One that
     /// is stays where it is, without taking the focus from the game.
     OpenFeature(&'static str),
-    /// Show what happened lately, in the Feed's window: it's opened, or
+    /// Show the Intel window: it's opened, or
     /// raised.
     ShowHistory,
     /// Edit the alert that a notification is from, by its card's ID.
     EditAlert(usize),
-    /// Edit the alert that an entry of the Feed is from, by its ID.
+    /// Edit the alert that an entry of the Intel window is from, by its ID.
     EditAlertOf(u64),
     /// Start an alert for intel in a system, by its EVE ID.
     NewAlertFor(u32),
