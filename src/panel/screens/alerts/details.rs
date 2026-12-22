@@ -10,7 +10,7 @@ use gpui::{div, prelude::*, App, Div, SharedString, Window};
 use crate::eve_data;
 use crate::intel::positions::now;
 use crate::notifications::{Notification, Origin};
-use crate::panel::kit::{column, Button, ButtonRow};
+use crate::panel::kit::{column, icons, Button, ButtonRow};
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel_bridge::{self, UiRequest};
@@ -68,7 +68,7 @@ pub fn actions(
         let show = Button::new("map", "Show on Map").on_click(move |_, _, _| {
             panel_bridge::request(UiRequest::ShowOnMap(Some(system)));
         });
-        buttons.push(show);
+        buttons.push(show.icon(icons::MAP));
     }
     if note.eve.len() > 1 {
         // It only counts them.
@@ -87,7 +87,7 @@ pub fn actions(
         let edit = Button::new("edit", "Edit Alert").on_click(move |_, _, _| {
             panel_bridge::request(edit);
         });
-        buttons.push(edit);
+        buttons.push(edit.icon(icons::EDIT));
     }
     (!buttons.is_empty()).then(|| ButtonRow::new().buttons(buttons))
 }
