@@ -82,9 +82,8 @@ pub enum Viewer {
     Intel(u32),
     IntelOpen(u32),
     Assets,
-    /// The list of what happened, wherever it's shown.
+    /// The list of what happened, over the map.
     MapFeed,
-    DockFeed,
     /// What's searched for there, after all that's in sight.
     IntelSearch(u32),
 }

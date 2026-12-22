@@ -1,5 +1,5 @@
-//! The list of what happened lately (docs/design.md, Feed), beside the dock and over the map's side. Each time it's shown is
-//! a new [`FeedList`]: what's in it then has been seen, and what's new stays
+//! The list of what happened lately (docs/design.md, Feed), over the
+//! map's side. Each time it's shown is a new [`FeedList`]: what's in it then has been seen, and what's new stays
 //! above the rest until it's shown again.
 //!
 //! What comes meanwhile is new until the pointer is over the list: it may
@@ -42,21 +42,13 @@ const TICK: Duration = Duration::from_secs(1);
 /// The pilots of the first entries looked up, for the worst tag: as many as
 /// there's an allowance for at once.
 const TAGGED: usize = 30;
-
-/// Where it's shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Place {
-    Dock,
-    Map,
-}
+const VIEWER: Viewer = Viewer::MapFeed;
 
 pub enum Event {
     /// Show this system, on the map it's over.
     Pick(usize),
     /// Put the list away.
     Close,
-    /// Show it in a window instead.
-    Window,
 }
 
 impl EventEmitter<Event> for FeedList {}
@@ -199,7 +191,6 @@ impl intel_rows::Row for Line {
 
 pub struct FeedList {
     shared: Shared,
-    place: Place,
     which: Choices<Choice<Pick>>,
     options_open: bool,
     rows: Rows<Line>,
@@ -230,14 +221,13 @@ pub struct FeedList {
 }
 
 impl FeedList {
-    pub fn new(shared: &Shared, place: Place, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(shared: &Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (which, pick) = Choices::new(window, cx, |this: &mut Self, pick: Pick, _, cx| {
             this.shared.edit(cx, move |c| pick.set(c));
             // What's asked for shows at once, whatever is pointed at.
             this.rows.go_to_top();
             (this.pointer.moved, this.pointer.at, this.blank) = Default::default();
         });
-        let viewer = viewer(place);
         let subs = vec![
             pick,
             cx.observe(&shared.happened, |this, _, cx| this.changed(cx)),
@@ -263,7 +253,7 @@ impl FeedList {
             cx.on_release(move |this, cx| {
                 this.shared
                     .pilots
-                    .update(cx, |known, _| known.close(viewer));
+                    .update(cx, |known, _| known.close(VIEWER));
             }),
         ];
         let tick = cx.spawn(async move |this, cx| loop {
@@ -275,7 +265,6 @@ impl FeedList {
         });
         let mut list = FeedList {
             shared: shared.clone(),
-            place,
             which,
             options_open: false,
             rows: Rows::new(false, cx).hold_at_top(),
@@ -454,11 +443,10 @@ impl FeedList {
         }
     }
 
-    /// Whether an entry opens in place: over the map, only what the map
-    /// doesn't have.
+    /// Whether an entry opens in place: only what the map doesn't have.
     fn opens(&self, entry: &Entry) -> bool {
         let on_map = |s: usize| eve_data::universe().systems[s].map.is_some();
-        self.place != Place::Map || !entry.system.is_some_and(on_map)
+        !entry.system.is_some_and(on_map)
     }
 
     /// An entry was pressed: show its system on the map, or its details.
@@ -508,13 +496,6 @@ fn says(line: &Line, entry: &Rc<Entry>) -> bool {
     matches!(line, Line::Entry(old) if Rc::ptr_eq(old, entry))
 }
 
-fn viewer(place: Place) -> Viewer {
-    match place {
-        Place::Dock => Viewer::DockFeed,
-        Place::Map => Viewer::MapFeed,
-    }
-}
-
 /// Why there can't be any intel with "Only My Alerts", if that's so. And
 /// whether Alerts can help.
 pub fn no_alerts(shared: &Shared, cx: &App) -> Option<(&'static str, bool)> {
@@ -531,48 +512,32 @@ pub fn no_alerts(shared: &Shared, cx: &App) -> Option<(&'static str, bool)> {
 
 impl FeedList {
     fn title(&self, t: &Tokens, cx: &mut Context<Self>) -> Div {
-        let dock = self.place == Place::Dock;
         let close = Button::icon_only("close", icons::REMOVE, "Hide Feed")
-            .map(|b| if dock { b.bare() } else { b })
             .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Close)));
-        let open = Button::icon_only("window", icons::WINDOW, "Open in a Window")
-            .bare()
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Window)));
         div()
             .flex()
             .flex_none()
             .items_center()
             .gap(size::S8)
             .px(size::S12)
+            .pt(size::S8)
+            .text_size(text::BODY)
             .text_color(color(t.text_strong))
-            .map(|d| match dock {
-                // As a window's own.
-                true => d
-                    .h(size::NAV_ROW)
-                    .border_b_1()
-                    .border_color(color(t.divider))
-                    .text_size(text::HEADER)
-                    .child(icons::history().size(size::LOGO)),
-                false => d.pt(size::S8).text_size(text::BODY),
-            })
             .child(div().flex_1().child("Feed"))
-            .when(dock, |d| d.child(open))
             .child(close)
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
         let config = self.shared.config(cx);
-        // Over the map the longest are cut off, and its popups follow it.
-        let tip = (self.place == Place::Map).then(|| {
-            let chosen = chosen(config);
-            match config.map.popups {
-                true => format!("Listed here, and opens cards by itself: {chosen}"),
-                false => format!("Listed here: {chosen}"),
-            }
-        });
+        // The longest are cut off, and the map's popups follow it.
+        let chosen = chosen(config);
+        let tip = match config.map.popups {
+            true => format!("Listed here, and opens cards by itself: {chosen}"),
+            false => format!("Listed here: {chosen}"),
+        };
         let which = div()
             .id("which")
-            .when_some(tip, |d, tip| d.tip(tip))
+            .tip(tip)
             .child(Dropdown::new(&self.which).accessibility_label("Intel Listed"));
         intel_rows::toolbar().child(intel_rows::field(which)).child(
             options_button(self.options_open).on_click(cx.listener(|this, _, _, cx| {
@@ -760,13 +725,13 @@ impl FeedList {
         let friends = open.iter().flat_map(|(_, c)| c.popup.friends.clone());
         let tagged: Vec<u64> = friends.chain(tagged).collect();
         let side = (f32::from(size::POPUP_PICTURE) * window.scale_factor()).round() as u32;
-        let (viewer, map) = (viewer(self.place), &self.shared.config(cx).map);
-        if let Some(missing) = known.missing(viewer, &shown, &tagged, map, side) {
+        let map = &self.shared.config(cx).map;
+        if let Some(missing) = known.missing(VIEWER, &shown, &tagged, map, side) {
             let pilots = self.shared.pilots.clone();
             cx.defer(move |cx| {
                 pilots.update(cx, |known, cx| {
-                    known.open(viewer, cx);
-                    known.want(viewer, missing, cx);
+                    known.open(VIEWER, cx);
+                    known.want(VIEWER, missing, cx);
                 })
             });
         }
@@ -781,7 +746,7 @@ fn draw_line(
     cx: &mut App,
 ) -> AnyElement {
     let t = tokens(window, cx);
-    let (shared, place) = (list.read(cx).shared.clone(), list.read(cx).place);
+    let shared = list.read(cx).shared.clone();
     let (open, picked) = (list.read(cx).open, list.read(cx).picked_entry());
     let (tags, pictures) = (shared.config(cx).map.tags, shared.config(cx).map.pictures);
     let jumps = shared.intel.read(cx).jumps.clone();
@@ -789,7 +754,7 @@ fn draw_line(
     let list = list.clone();
     shared.pilots.clone().update(cx, |known, cx| {
         let look = Look {
-            viewer: viewer(place),
+            viewer: VIEWER,
             t: &t,
             now: now(),
             data: eve_data::universe(),
@@ -801,7 +766,7 @@ fn draw_line(
             ages: false,
             links: true,
             all: true,
-            keys: place != Place::Dock,
+            keys: true,
         };
         let entry = match &**line {
             Line::Group(title) => return entry::group(title, &look).into_any_element(),
@@ -838,14 +803,13 @@ impl Render for FeedList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(window, cx);
         self.look_up_pilots(window, cx);
-        // Once the pointer has left the dock, gpui still goes by where it
+        // Once the pointer has left the window, gpui still goes by where it
         // last was.
         if !window.is_window_hovered() {
             self.let_go(cx);
         }
-        // Over the map it's no higher than it has to be.
-        let over_map = self.place == Place::Map;
-        let high = (over_map && !self.rows.is_empty()).then(|| {
+        // It's no higher than it has to be.
+        let high = (!self.rows.is_empty()).then(|| {
             let same = self.blank.is_some() && self.same_height;
             match same {
                 true => self.high,
@@ -872,7 +836,6 @@ impl Render for FeedList {
             .on_key_down(cx.listener(Self::key))
             .flex()
             .flex_col()
-            .when(!over_map, |d| d.size_full())
             .min_h_0()
             .text_color(color(t.text))
             .child(self.title(&t, cx))
@@ -884,7 +847,6 @@ impl Render for FeedList {
                     .flex()
                     .flex_col()
                     .min_h_0()
-                    .when(!over_map, |d| d.flex_1())
                     .when_some(high, |d, high| d.h(high))
                     .child(self.body(window, cx)),
             )

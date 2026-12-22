@@ -204,8 +204,7 @@ pub fn head(
     });
     let id = ElementId::from(("entry", entry.id));
     let focus = window.use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle());
-    // In the dock nothing takes the keyboard.
-    let focus = focus.read(cx).clone().tab_stop(look.keys);
+    let focus = focus.read(cx).clone().tab_stop(true);
     let ring = frame::shows_ring(&focus, window);
     let keys = KeyPress::new(&id, &focus, window, cx);
     let head = div()
@@ -221,7 +220,7 @@ pub fn head(
         .pb(size::S4)
         .text_size(text::DETAIL)
         .cursor_pointer()
-        .when(look.keys, |d| keys.listen(d.track_focus(&focus)))
+        .map(|d| keys.listen(d.track_focus(&focus)))
         .role(Role::Button)
         .aria_label(spoken)
         .when(state.opens, |d| d.aria_expanded(state.open))

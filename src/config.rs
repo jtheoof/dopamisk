@@ -1330,7 +1330,7 @@ impl Config {
             ..IntelWindow::default()
         };
         self.intel.windows.insert(0, main);
-        let before = ["Feed", "Intel Reports"].map(|title| self.windows.get(title).copied());
+        let before = ["Feed", "Intel Reports"].map(|title| self.windows.remove(title));
         if let Some(size) = before.into_iter().flatten().next() {
             self.windows.entry("Intel".into()).or_insert(size);
         }
@@ -1529,7 +1529,9 @@ mod tests {
             ..IntelWindow::default()
         };
         assert_eq!(c.intel.windows, std::slice::from_ref(&main));
-        assert_eq!(c.windows.get("Intel"), Some(&(500, 700)));
+        // Nothing is left of the windows that are gone.
+        let sizes: Vec<_> = c.windows.iter().collect();
+        assert_eq!(sizes, [(&"Intel".to_string(), &(500, 700))]);
 
         // Once it's there, the old ones count no more.
         let mut c = c;

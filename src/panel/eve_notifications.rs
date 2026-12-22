@@ -367,7 +367,7 @@ mod tests {
         config.intel.windows[0].left_out = vec![IntelKind::EveNotifications];
         assert!(!is_wanted(&config, true));
         config.feed.show_eve = true;
-        assert!(is_wanted(&config, true), "the dock lists them");
+        assert!(is_wanted(&config, true), "the map lists them");
         config.feed.show_eve = false;
         assert!(!is_wanted(&config, true));
         let of = vec![Group::Attacked];
