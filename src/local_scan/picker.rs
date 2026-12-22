@@ -691,7 +691,7 @@ impl Picker {
                 match (self.watch, region) {
                     (Watch::Grid, Some(r)) => {
                         let (r, n) = self.shared.set_up_tabs(&self.win.character, r);
-                        println!("Grid scan: {n} overview tab(s) set up in the new region");
+                        println!("Grid scan: the box had {n} overview tab(s)");
                         Some(r)
                     }
                     _ => region,
