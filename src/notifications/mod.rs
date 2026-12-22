@@ -11,8 +11,10 @@ pub mod card;
 pub mod sighted;
 
 use crate::clock::{ago, LocalTime};
+use crate::config::IntelKind;
 use crate::eve_data;
 use crate::eve_notifications::message::Message;
+use crate::intel::source::Source;
 use crate::intel::state::Found;
 use std::rc::Rc;
 
@@ -82,6 +84,20 @@ pub struct Own {
 }
 
 impl Notification {
+    /// Who told of it.
+    pub fn source(&self) -> Source {
+        Source::Kind(match self.origin {
+            Origin::Intel => match &self.channel {
+                Some(channel) => return Source::channel(channel),
+                None => IntelKind::OtherChats,
+            },
+            Origin::Chat => IntelKind::OtherChats,
+            Origin::Eve => IntelKind::EveNotifications,
+            Origin::Kill => IntelKind::ZKillboard,
+            Origin::Game | Origin::Local | Origin::Grid => IntelKind::Threats,
+        })
+    }
+
     pub fn new(time: i64, origin: Origin, text: impl Into<String>) -> Self {
         Notification {
             time,

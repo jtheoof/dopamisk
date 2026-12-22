@@ -65,6 +65,9 @@ pub mod size {
     /// The list of checkboxes a field opens: fits a name and "Only This" in
     /// the smallest window.
     pub const CHECK_LIST: Pixels = px(280.);
+    /// The list of how near intel is to be, over the map: fits "My
+    /// Characters' Regions" and its check.
+    pub const NEAR_LIST: Pixels = px(220.);
     /// The check mark in a checkbox.
     pub const CHECK_MARK: Pixels = px(12.);
     /// The dot of a selected radio button.

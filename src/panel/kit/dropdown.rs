@@ -12,7 +12,7 @@
 //! A long list can be in named [`Group`]s.
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement,
+    div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Pixels,
     RenderOnce, SharedString, Subscription, Window,
 };
 use gpui_component::select::{Select, SelectDelegate, SelectEvent, SelectItem, SelectState};
@@ -102,6 +102,7 @@ pub struct Dropdown<T: SelectItem + 'static> {
     items: Vec<T>,
     placeholder: Option<SharedString>,
     accessibility_label: Option<SharedString>,
+    menu_width: Option<Pixels>,
     disabled: bool,
 }
 
@@ -112,6 +113,7 @@ impl<T: SelectItem + Clone + 'static> Dropdown<T> {
             items: choices.items().cloned().collect(),
             placeholder: None,
             accessibility_label: None,
+            menu_width: None,
             disabled: false,
         }
     }
@@ -126,6 +128,13 @@ impl<T: SelectItem + Clone + 'static> Dropdown<T> {
     /// row's label, when the row isn't enough.
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessibility_label = Some(label.into());
+        self
+    }
+
+    /// How wide its list is, where the field is too narrow for the names
+    /// in it.
+    pub fn menu_width(mut self, width: Pixels) -> Self {
+        self.menu_width = Some(width);
         self
     }
 
@@ -231,6 +240,7 @@ where
                     .with_size(kit_size())
                     .icon(icons::caret_down())
                     .when(placeholder.is_some(), |s| s.placeholder(" "))
+                    .when_some(self.menu_width, |s, width| s.menu_width(width))
                     .when_some(name, |s, l: SharedString| s.accessibility_label(l))
                     .w_full()
                     .h_full(),

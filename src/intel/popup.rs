@@ -3,6 +3,7 @@
 //! `panel::screens::intel_card`.
 
 use crate::eve_data::types::Types;
+use crate::intel::source::Source;
 use crate::intel::state::{Dated, Found};
 use crate::pilots::stats::Stats;
 use crate::pilots::tags::Mark;
@@ -28,6 +29,8 @@ pub struct Popup {
 pub struct Row {
     /// When it was said.
     pub time: i64,
+    /// Who said it last, unless that's told elsewhere.
+    pub from: Option<Source>,
     pub what: What,
 }
 
@@ -105,23 +108,35 @@ impl Popup {
         stats: impl Fn(u64) -> Option<&'a Stats>,
     ) -> Popup {
         let there = || found.iter().filter(|d| d.cleared.is_none());
-        let newest = |times: &mut dyn Iterator<Item = i64>| times.max().unwrap_or(0);
-        let mut pilots: Vec<(i64, u64, &str)> = Vec::new();
-        let mut ships: Vec<(i64, u32, u32)> = Vec::new();
-        let mut lost: Vec<(i64, &Found)> = Vec::new();
-        let (mut others, mut others_time) = (0, 0);
-        let (mut alerts, mut alerts_time) = (Vec::new(), 0);
+        // For what's said of several at once, the last who said it.
+        let row = |of: &[&Dated], what| {
+            let last = of.iter().max_by_key(|d| d.time);
+            let by = last.and_then(|d| d.mentions.iter().max_by_key(|m| m.time));
+            Row {
+                time: last.map_or(0, |d| d.time),
+                from: by.map(|m| m.by.clone()),
+                what,
+            }
+        };
+        let mut pilots: Vec<(&Dated, u64, &str)> = Vec::new();
+        let mut ships: Vec<(&Dated, u32, u32)> = Vec::new();
+        let mut lost: Vec<&Dated> = Vec::new();
+        let (mut others, mut others_said) = (0, Vec::new());
+        let (mut alerts, mut alerts_said) = (Vec::new(), Vec::new());
         let mut rest = Vec::new();
-        for Dated { time, found, .. } in there() {
+        for dated in there() {
             let mut alert = |said| {
                 alerts.push(said);
-                alerts_time = alerts_time.max(*time);
+                alerts_said.push(dated);
             };
-            let mut say = |what| rest.push(Row { time: *time, what });
-            match found {
-                Found::Pilot { id, name, .. } => pilots.push((*time, *id, name)),
-                Found::Others(n) => (others, others_time) = (others + n, *time),
-                Found::Ship { ship, count } => ships.push((*time, *ship, (*count).max(1))),
+            let mut say = |what| rest.push(row(&[dated], what));
+            match &dated.found {
+                Found::Pilot { id, name, .. } => pilots.push((dated, *id, name)),
+                Found::Others(n) => {
+                    others += n;
+                    others_said.push(dated);
+                }
+                Found::Ship { ship, count } => ships.push((dated, *ship, (*count).max(1))),
                 Found::GateCamp => alert("Gate camp"),
                 Found::Bubbles => alert("Bubbles"),
                 Found::Spike => alert("Spike"),
@@ -134,7 +149,7 @@ impl Popup {
                 Found::Wormhole => say(What::Said("Wormhole")),
                 Found::Ess => say(What::Said("ESS")),
                 Found::Skyhook => say(What::Said("Skyhook")),
-                Found::Kill { .. } => lost.push((*time, found)),
+                Found::Kill { .. } => lost.push(dated),
             }
         }
         let named = pilots.len() as u32;
@@ -142,59 +157,48 @@ impl Popup {
         // The worst first, and friends last; the last seen, of those alike.
         let is_first =
             |id| (first.iter()).any(|f| matches!(f, Found::Pilot { id: i, .. } if *i == id));
-        pilots.sort_by_key(|&(time, id, _)| {
-            std::cmp::Reverse((is_first(id), !who.is_friend(id), threat(stats(id)), time))
+        pilots.sort_by_key(|&(dated, id, _)| {
+            let worst = threat(stats(id));
+            std::cmp::Reverse((is_first(id), !who.is_friend(id), worst, dated.time))
         });
         let mass = |ship| types.get(ship).map_or(0, |t| t.mass as u64);
         let is_first =
             |id| (first.iter()).any(|f| matches!(f, Found::Ship { ship, .. } if *ship == id));
         ships.sort_by_key(|&(_, ship, _)| std::cmp::Reverse((is_first(ship), mass(ship))));
-        lost.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
+        lost.sort_by_key(|d| std::cmp::Reverse(d.time));
 
         let mut rows = Vec::new();
         if !alerts.is_empty() {
-            rows.push(Row {
-                time: alerts_time,
-                what: What::Alert(alerts),
-            });
+            rows.push(row(&alerts_said, What::Alert(alerts)));
         }
         let shown = room(pilots.len(), most.pilots);
-        rows.extend(pilots[..shown].iter().map(|&(time, id, name)| Row {
-            time,
-            what: What::Pilot {
-                id,
-                name: name.to_string(),
-            },
+        rows.extend(pilots[..shown].iter().map(|&(dated, id, name)| {
+            let name = name.to_string();
+            row(&[dated], What::Pilot { id, name })
         }));
         let more = others + named - shown as u32;
         if more > 0 {
             let friends = pilots[shown..].iter().filter(|p| who.is_friend(p.1));
             let friends = friends.count() as u32;
-            let left = pilots[shown..].iter().map(|p| p.0);
-            rows.push(Row {
-                time: newest(&mut left.chain((others > 0).then_some(others_time))),
-                what: What::MorePilots(more - friends, friends),
-            });
+            let left: Vec<&Dated> = (pilots[shown..].iter().map(|p| p.0))
+                .chain(others_said)
+                .collect();
+            rows.push(row(&left, What::MorePilots(more - friends, friends)));
         }
         let shown = room(ships.len(), most.ships);
-        rows.extend(ships[..shown].iter().map(|&(time, ship, count)| Row {
-            time,
-            what: What::Ship {
-                ship,
-                count,
-                whose: who.whose(there().map(|d| &d.found), ship, count),
-            },
+        rows.extend(ships[..shown].iter().map(|&(dated, ship, count)| {
+            let whose = who.whose(there().map(|d| &d.found), ship, count);
+            row(&[dated], What::Ship { ship, count, whose })
         }));
         if shown < ships.len() {
-            rows.push(Row {
-                time: newest(&mut ships[shown..].iter().map(|s| s.0)),
-                what: What::MoreShips(ships[shown..].iter().map(|s| s.2).sum()),
-            });
+            let left: Vec<&Dated> = ships[shown..].iter().map(|s| s.0).collect();
+            let count = ships[shown..].iter().map(|s| s.2).sum();
+            rows.push(row(&left, What::MoreShips(count)));
         }
         rows.extend(rest);
         let shown = room(lost.len(), most.lost);
-        rows.extend(lost[..shown].iter().filter_map(|&(time, found)| {
-            let Found::Kill { id, lost, victim } = found else {
+        rows.extend(lost[..shown].iter().filter_map(|&dated| {
+            let Found::Kill { id, lost, victim } = &dated.found else {
                 return None;
             };
             let what = What::Lost {
@@ -202,22 +206,22 @@ impl Popup {
                 ship: *lost,
                 victim: victim.clone(),
             };
-            Some(Row { time, what })
+            Some(row(&[dated], what))
         }));
         if shown < lost.len() {
-            let ours = lost[shown..].iter().filter(|(_, found)| {
-                matches!(found, Found::Kill { victim: Some((id, _)), .. } if who.is_friend(*id))
+            let left = &lost[shown..];
+            let ours = left.iter().filter(|d| {
+                matches!(&d.found, Found::Kill { victim: Some((id, _)), .. } if who.is_friend(*id))
             });
             let ours = ours.count() as u32;
-            rows.push(Row {
-                time: newest(&mut lost[shown..].iter().map(|l| l.0)),
-                what: What::MoreLost((lost.len() - shown) as u32 - ours, ours),
-            });
+            rows.push(row(left, What::MoreLost(left.len() as u32 - ours, ours)));
         }
         let pilots = pilots.iter().map(|p| p.1);
         let (friends, hostile) = pilots.partition(|&id| who.is_friend(id));
         Popup {
-            time: newest(&mut found.iter().map(|d| d.cleared.unwrap_or(d.time))),
+            time: (found.iter().map(|d| d.cleared.unwrap_or(d.time)))
+                .max()
+                .unwrap_or(0),
             clear: there().next().is_none(),
             crowd,
             rows,
@@ -267,6 +271,7 @@ fn threat(stats: Option<&Stats>) -> (u32, u32) {
 mod tests {
     use super::*;
     use crate::eve_data::types;
+    use crate::intel::source::Mention;
     use crate::pilots::tags::Tag;
     use std::collections::HashMap;
 
@@ -305,6 +310,32 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_row_is_from_who_said_it_last() {
+        let by = |time, found, names: &[(&str, i64)]| {
+            let mention = |&(name, time): &(&str, i64)| Mention::new(Source::channel(name), time);
+            Dated {
+                mentions: names.iter().map(mention).collect(),
+                ..said(time, found)
+            }
+        };
+        let found = [
+            by(12, Found::GateCamp, &[("north.intel", 12)]),
+            by(
+                14,
+                Found::Bubbles,
+                &[("south.intel", 14), ("north.intel", 9)],
+            ),
+            by(20, pilot(1), &[("south.intel", 11), ("north.intel", 20)]),
+            said(21, Found::Wormhole),
+        ];
+        let popup = Popup::new(&found, MOST, types(), &Standings::default(), |_| None);
+        let from = |row: &Row| row.from.as_ref().map(|s| s.name().to_string());
+        let from: Vec<_> = popup.rows.iter().map(from).collect();
+        let (north, south) = ("north.intel".to_string(), "south.intel".to_string());
+        assert_eq!(from, [Some(south), Some(north), None]);
     }
 
     #[test]

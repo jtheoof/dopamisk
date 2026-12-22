@@ -171,16 +171,7 @@ impl Entry {
     pub fn sources(&self) -> Vec<Source> {
         let kind = match &self.what {
             What::Intel(intel) => return intel.sources(),
-            What::Note(note) => match note.origin {
-                Origin::Chat => IntelKind::OtherChats,
-                Origin::Eve => IntelKind::EveNotifications,
-                Origin::Intel => {
-                    let channel = note.channel.as_deref().map(Source::channel);
-                    return vec![channel.unwrap_or(Source::Kind(IntelKind::OtherChats))];
-                }
-                Origin::Kill => IntelKind::ZKillboard,
-                Origin::Game | Origin::Local | Origin::Grid => IntelKind::Threats,
-            },
+            What::Note(note) => return vec![note.source()],
             What::Threat(_) => IntelKind::Threats,
             What::Eve(_) => IntelKind::EveNotifications,
             What::Dopamisk { .. } => IntelKind::Dopamisk,

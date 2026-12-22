@@ -25,9 +25,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle,
-    IntoElement, KeyDownEvent, MouseMoveEvent, Pixels, Render, SharedString, Stateful,
-    Subscription, Task, Window,
+    div, prelude::*, AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, IntoElement,
+    KeyDownEvent, MouseMoveEvent, Pixels, Render, SharedString, Subscription, Task, Window,
 };
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
@@ -35,7 +34,7 @@ use gpui_kit_assets::IconName;
 use self::details::Details;
 use self::model::{Asked, Listed, Message, System, Told};
 use super::intel_pictures::{self, Pictured, Pictures};
-use super::intel_rows::{self, elsewhere, instead, nothing_near, part, Pointer, Rows};
+use super::intel_rows::{self, elsewhere, instead, nothing_near, part, source_icon, Pointer, Rows};
 use super::intel_search::{Flying, STILL_ASKING};
 use super::{Screen, Shared};
 use crate::alerts::rules::{Rule, When};
@@ -52,7 +51,7 @@ use crate::panel::eve_notifications::Lacks;
 use crate::panel::history::{self, Arrival};
 use crate::panel::intel::Reading;
 use crate::panel::kit::{
-    content_size, icons, square, Button, CheckItem, CheckLine, CheckList, Checked, Choice, Choices,
+    content_size, icons, Button, CheckItem, CheckLine, CheckList, Checked, Choice, Choices,
     Dropdown, Foot, Groups, InputEvent, InputState, MenuItem, Tabs, TextInput, Tip as _,
 };
 use crate::panel::pilots::{Known, Viewer};
@@ -802,7 +801,7 @@ impl IntelWindowView {
         let line = |source: &Source, inset| {
             CheckItem::Line(CheckLine {
                 label: source.name().to_string().into(),
-                icon: icon(source),
+                icon: source_icon(source),
                 inset,
                 on: source.is_shown(&self.own),
                 count: self.counts.of.get(source).copied().unwrap_or_default(),
@@ -992,42 +991,6 @@ fn near_choice(own: &Filters) -> (Near, u32) {
     }
 }
 
-fn icon(source: &Source) -> Icon {
-    match source {
-        Source::Channel(_) | Source::Kind(IntelKind::OtherChats) => Icon::new(icons::REPORTS),
-        Source::Kind(IntelKind::ZKillboard) => icons::zkillboard(),
-        Source::Kind(IntelKind::Threats) => Icon::new(icons::THREATS),
-        Source::Kind(IntelKind::EveNotifications) => Icon::new(icons::EVE),
-        Source::Kind(IntelKind::Dopamisk) => icons::dopamisk(),
-    }
-}
-
-/// Where something is from, as an icon: `by` whom and how long ago is in its
-/// tooltip.
-fn source_mark(
-    id: impl Into<ElementId>,
-    from: &Source,
-    by: Option<&str>,
-    secs: Option<i64>,
-    t: &Tokens,
-) -> Stateful<Div> {
-    let who = match (from, by) {
-        (Source::Kind(IntelKind::EveNotifications), Some(by)) => format!("EVE notified {by}"),
-        (Source::Kind(IntelKind::Threats), Some(by)) => format!("Seen by {by}"),
-        (from, Some(by)) => format!("From {}, by {by}", from.name()),
-        (from, None) => format!("From {}", from.name()),
-    };
-    let tip = match secs {
-        Some(secs) => format!("{who}, {} ago", ago(secs)),
-        None => who,
-    };
-    square(size::ICON)
-        .id(id)
-        .text_color(color(t.text_secondary))
-        .tip(tip)
-        .child(icon(from).size(size::ICON))
-}
-
 /// What the rows are drawn from.
 #[derive(Clone, Copy)]
 pub struct Drawing<'a> {
@@ -1136,7 +1099,10 @@ impl Render for IntelWindowView {
                     false => format!("Listed here: {chosen}"),
                 };
                 let half = || div().flex_1().min_w_0();
-                let near = half().id("which").tip(tip).child(near);
+                let near = half()
+                    .id("which")
+                    .tip(tip)
+                    .child(near.menu_width(size::NEAR_LIST));
                 let both = div().flex().w_full().gap(size::S8);
                 let both = both.child(near).child(half().child(sources));
                 intel_rows::toolbar().child(search.w_full()).child(both)

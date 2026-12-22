@@ -665,6 +665,7 @@ mod tests {
     fn wants_only_what_is_shown_and_unknown() {
         let row = |id| crate::intel::popup::Row {
             time: 0,
+            from: None,
             what: What::Pilot {
                 id,
                 name: String::new(),
