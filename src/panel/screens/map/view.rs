@@ -44,8 +44,8 @@ use crate::panel::kit::{
 };
 use crate::panel::pilots::Viewer;
 use crate::panel::screens::alerts::durations;
-use crate::panel::screens::feed::list::{self, FeedList};
 use crate::panel::screens::intel_rows::options_button;
+use crate::panel::screens::intel_window::{self, IntelWindowView};
 use crate::panel::screens::ship_symbols as symbols;
 use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::{Rgb, Tokens};
@@ -60,7 +60,7 @@ const ZOOM: f32 = 1.25;
 const WHEEL: f32 = 250.0;
 const KEYS: &str = "Drag or the arrow keys move the map, the wheel or + and - zoom, \
     Space or 0 shows all of it. Enter shows where your main is, F follows them, Ctrl+F searches, Esc closes the cards \
-    that opened by themselves, then the one of the system you picked, then the Feed. \
+    that opened by themselves, then the one of the system you picked, then the Intel list. \
     Click a system for its card, or a region's name to open it.";
 const TAGS: &str = "What zKillboard says of the pilots.\n\
     Tags: what they're known for, such as Cyno, FC or Ganker.\n\
@@ -242,9 +242,9 @@ pub struct MapView {
     card: Option<Card>,
     /// What there was room for it in, in the last frame.
     card_in: Option<card::In>,
-    /// What happened lately, while it's listed.
-    list: Option<(Entity<FeedList>, gpui::Subscription)>,
-    /// The keyboard goes to the choice of what's listed with the next
+    /// The intel, while it's listed.
+    list: Option<(Entity<IntelWindowView>, gpui::Subscription)>,
+    /// The keyboard goes to the choice of which intel with the next
     /// frame.
     to_choice: bool,
     /// The sites to mine in the card, and the system they're of.
@@ -411,16 +411,18 @@ impl MapView {
         self.sync_list(window, cx);
     }
 
-    /// The list is made when it's shown: what's in it then has been seen.
+    /// The list is made when it's shown.
     fn sync_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let map = self.state.read(cx);
         let (listing, picked, shared) = (map.listing, map.picked, map.shared.clone());
+        let state = map.list.clone();
         if !listing {
             self.list = None;
             return;
         }
         let (list, _) = self.list.get_or_insert_with(|| {
-            let list = cx.new(|cx| FeedList::new(&shared, window, cx));
+            let place = intel_window::Place::Map;
+            let list = cx.new(|cx| IntelWindowView::new(state, place, &shared, window, cx));
             let sub = cx.subscribe_in(&list, window, Self::listed);
             (list, sub)
         });
@@ -430,17 +432,17 @@ impl MapView {
     /// What the list asks for.
     fn listed(
         &mut self,
-        _: &Entity<FeedList>,
-        ev: &list::Event,
+        _: &Entity<IntelWindowView>,
+        ev: &intel_window::Event,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match ev {
-            list::Event::Pick(system) => {
+            intel_window::Event::Pick(system) => {
                 let system = *system;
                 (self.state).update(cx, |map, cx| map.look_at(system, cx));
             }
-            list::Event::Close => self.show_list(false, window, cx),
+            intel_window::Event::Close => self.show_list(false, window, cx),
         }
     }
 
@@ -549,6 +551,10 @@ impl MapView {
         if modifiers.control || modifiers.alt || modifiers.platform {
             return;
         }
+        // Typed into the list's search.
+        if self.list_has_focus(window, cx) {
+            return;
+        }
         let mut pan = |dx, dy| self.look(|c, chart, _| Some(c.pan(dx, dy, chart)), cx);
         match key {
             "left" => pan(STEP, 0.0),
@@ -602,13 +608,17 @@ impl MapView {
         self.state.update(cx, |map, cx| map.pick(None, cx));
     }
 
-    /// List what happened lately, or put the list away.
+    /// List the intel, or put the list away.
     fn show_list(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let list = self.list.as_ref().filter(|_| !on);
-        if list.is_some_and(|(list, _)| list.read(cx).has_focus(window, cx)) {
+        if !on && self.list_has_focus(window, cx) {
             window.focus(&self.focus, cx);
         }
         self.state.update(cx, |map, cx| map.list(on, cx));
+    }
+
+    fn list_has_focus(&self, window: &Window, cx: &gpui::App) -> bool {
+        let list = self.list.as_ref();
+        list.is_some_and(|(list, _)| list.read(cx).has_focus(window, cx))
     }
 
     /// Close these popups, and don't open others in their place.
@@ -953,18 +963,20 @@ impl MapView {
             .text_color(color(t.text_secondary))
             .child("Intel");
         let shared = &self.state.read(cx).shared;
-        let chosen = list::chosen(shared.config(cx));
-        let none = list::no_alerts(shared, cx).filter(|_| settings.popups);
+        let chosen = intel_window::chosen(shared, cx);
+        let none = intel_window::no_alerts(shared, cx).filter(|_| settings.popups);
         let view = cx.weak_entity();
-        // What there's a choice for is what the Feed lists.
-        let which = Link::to("to-feed", "Which Intel", move |cx| {
+        // It's what the list has.
+        let which = Link::to("to-list", "Which Intel", move |cx| {
             let _ = view.update(cx, |view, cx| {
                 view.to_choice = true;
                 view.state.update(cx, |map, cx| map.list(true, cx));
                 cx.notify();
             });
         })
-        .tip(format!("{chosen}, as in the Feed. Click to choose there."));
+        .tip(format!(
+            "{chosen}, as in the Intel list. Click to choose there."
+        ));
         let none = none.map(|(why, can_help)| {
             let why = format!("{why}, so no card opens by itself.");
             row()
@@ -1258,13 +1270,17 @@ impl MapView {
         Some(self.list_at.get().unwrap_or(side))
     }
 
-    /// The button that lists what happened lately, with what's new in it.
+    /// The button that lists the intel, with what's new in it.
     fn list_button(&self, t: &Tokens, cx: &mut Context<Self>) -> Div {
         let map = self.state.read(cx);
-        let (listing, news) = (map.listing, map.shared.happened.read(cx).news());
-        let label = if listing { "Hide Feed" } else { "Show Feed" };
+        let (listing, news) = (map.listing, intel_window::news(&map.shared, 1, cx));
+        let label = if listing {
+            "Hide Intel List"
+        } else {
+            "Show Intel List"
+        };
         let said = say_news(label, news);
-        let button = Button::icon_only("feed", icons::history(), label)
+        let button = Button::icon_only("intel-list", icons::history(), label)
             .accessibility_label(said.clone())
             .tip(said)
             .selected(listing)
@@ -1272,9 +1288,8 @@ impl MapView {
         over_corner(button, news, t)
     }
 
-    /// What happened lately, the newest first. It's as high as it is, as
-    /// long as there's room.
-    fn happened(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<Div> {
+    /// The intel. It's as high as it is, as long as there's room.
+    fn intel_list(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<Div> {
         let (list, _) = self.list.as_ref()?;
         let list = div()
             .flex()
@@ -1598,7 +1613,7 @@ impl MapView {
     /// The names that matter most, the legend, the popups and the card.
     fn over(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(window, cx);
-        let list = self.happened(&t, cx);
+        let list = self.intel_list(&t, cx);
         let legend = self.legend(&t, cx);
         let buttons = self.buttons(&t, cx);
         let popups = self.popups(&t, window, cx);

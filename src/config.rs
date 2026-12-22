@@ -506,6 +506,21 @@ impl IntelReports {
     }
 }
 
+impl IntelSettings {
+    /// What the Intel window with this number shows.
+    pub fn window(&self, number: u32) -> IntelWindow {
+        let own = self.windows.iter().find(|w| w.number == number);
+        own.cloned().unwrap_or_else(|| IntelWindow {
+            number,
+            ..IntelWindow::default()
+        })
+    }
+
+    pub fn main(&self) -> IntelWindow {
+        self.window(1)
+    }
+}
+
 impl Default for IntelSettings {
     fn default() -> Self {
         IntelSettings {

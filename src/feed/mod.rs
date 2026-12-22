@@ -6,11 +6,11 @@
 //! tell of it, and an alert about it marks it. The other kinds (see
 //! [`entry`]) have entries of their own.
 //!
-//! What's listed is chosen ([`FeedSettings`]), and so is what opens a popup by
-//! itself. What an alert asked for always is. More is kept than that: the
-//! last [`MOST`] of each kind that each choice lists, so that intel from
-//! afar doesn't push out what's near, nor kills what was said, and another
-//! choice has something to show at once.
+//! What's near enough to list is chosen in each Intel window, and the map
+//! opens cards by itself for what the main one lists. What an alert asked for
+//! always counts. More is kept than that: the last [`MOST`] of each kind that
+//! each choice lists, so that intel from afar doesn't push out what's near,
+//! nor kills what was said, and another choice has something to show at once.
 //!
 //! It's kept in memory only, and goes when Dopamisk quits.
 
@@ -19,7 +19,7 @@ pub mod entry;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
-use crate::config::{FeedIntel, FeedSettings};
+use crate::config::Near;
 use crate::eve_data;
 use crate::eve_notifications::book::without;
 use crate::eve_notifications::message as eve;
@@ -45,14 +45,11 @@ const QUIET: i64 = 900;
 pub struct History {
     /// All that's kept, the newest first.
     kept: Vec<Rc<Entry>>,
-    /// Those of them that are asked for.
-    listed: Rc<Vec<Rc<Entry>>>,
-    choice: FeedSettings,
-    /// How near is near, and the jumps from the nearest character to each
-    /// system.
+    /// How near is near in the main Intel window, and the jumps from the
+    /// nearest character to each system.
     range: Range,
     jumps: Rc<HashMap<usize, u32>>,
-    /// The ranges of the Intel windows: what's in one of them is kept too.
+    /// The ranges of all of them: what's in one is kept.
     windows: Vec<Range>,
     /// How many entries there were.
     count: u64,
@@ -68,13 +65,8 @@ pub struct History {
 }
 
 impl History {
-    /// What's listed, the newest first. Call [`History::settle`] after
+    /// All that's kept, the newest first. Call [`History::settle`] after
     /// telling it something.
-    pub fn entries(&self) -> &Rc<Vec<Rc<Entry>>> {
-        &self.listed
-    }
-
-    /// All that's kept, the newest first, whatever is listed.
     pub fn kept(&self) -> &[Rc<Entry>] {
         &self.kept
     }
@@ -100,21 +92,20 @@ impl History {
         all
     }
 
-    /// Choose what's listed. Whether that's another choice or range than
-    /// before, or a character moved.
+    /// Choose how near is near. Whether that's another range than before,
+    /// or a character moved.
     pub fn choose(
         &mut self,
-        choice: &FeedSettings,
         range: Range,
         windows: Vec<Range>,
         jumps: &Rc<HashMap<usize, u32>>,
     ) -> bool {
-        let same = *choice == self.choice && range == self.range && windows == self.windows;
+        let same = range == self.range && windows == self.windows;
         if same && Rc::ptr_eq(jumps, &self.jumps) {
             return false;
         }
         self.windows = windows;
-        (self.choice, self.range, self.jumps) = (choice.clone(), range, jumps.clone());
+        (self.range, self.jumps) = (range, jumps.clone());
         self.settle();
         true
     }
@@ -142,25 +133,24 @@ impl History {
         self.range.has(system, &self.jumps)
     }
 
-    /// List what's asked for now, and forget what no choice lists.
+    /// Forget what no choice of how near lists.
     pub fn settle(&mut self) {
-        let listed = self.list(&self.choice);
         let mut keep = vec![false; self.kept.len()];
-        for intel in [FeedIntel::Alerts, FeedIntel::Near, FeedIntel::All] {
-            let all = FeedSettings {
-                intel,
-                ..Default::default()
-            };
-            self.list(&all).into_iter().for_each(|i| keep[i] = true);
-        }
-        let all = FeedSettings::default();
-        for range in &self.windows {
-            (self.list_near(&all, range).into_iter()).for_each(|i| keep[i] = true);
-        }
-        let same = listed.len() == self.listed.len()
-            && (listed.iter().zip(&*self.listed)).all(|(&i, e)| Rc::ptr_eq(&self.kept[i], e));
-        if !same {
-            self.listed = Rc::new(listed.iter().map(|&i| self.kept[i].clone()).collect());
+        let always = [Near::Alerts, Near::Everywhere].map(|near| {
+            let mut range = Range::default();
+            range.near = near;
+            range
+        });
+        // What's within a window's jumps is kept while it has another choice:
+        // it may go back.
+        let ranges = || std::iter::once(&self.range).chain(&self.windows);
+        let jumps = ranges().map(|range| {
+            let mut range = range.clone();
+            range.near = Near::Jumps;
+            range
+        });
+        for range in always.into_iter().chain(jumps).chain(ranges().cloned()) {
+            self.list(&range).into_iter().for_each(|i| keep[i] = true);
         }
         let mut keep = keep.into_iter();
         self.kept.retain(|_| keep.next() == Some(true));
@@ -169,36 +159,22 @@ impl History {
         self.find_friends();
     }
 
-    /// The places of those that a choice lists.
-    fn list(&self, choice: &FeedSettings) -> Vec<usize> {
-        self.list_near(choice, &self.range)
-    }
-
-    fn list_near(&self, choice: &FeedSettings, range: &Range) -> Vec<usize> {
+    /// The places of those in a range, or that an alert asked for: the last
+    /// of each kind.
+    fn list(&self, range: &Range) -> Vec<usize> {
         // From the oldest: that a system is clear is listed with what
         // there was before.
         let mut systems = HashSet::new();
-        let near = |system: usize| match choice.intel {
-            FeedIntel::All => true,
-            FeedIntel::Near => range.has(system, &self.jumps),
-            FeedIntel::Alerts => false,
-        };
         let mut list: Vec<usize> = (self.kept.iter().enumerate().rev())
             .filter(|(_, entry)| {
-                let shown = match entry.kind() {
-                    Kind::Intel => choice.show_intel,
-                    Kind::Kill => choice.show_kills,
-                    Kind::Dopamisk => choice.show_dopamisk,
-                    // All of them are from alerts.
-                    Kind::Threat => return choice.show_threats,
-                    Kind::Eve => choice.show_eve && choice.intel != FeedIntel::Alerts,
-                    _ => true,
-                };
                 let (Some(system), What::Intel(intel)) = (entry.system, &entry.what) else {
-                    return shown || entry.alerted.is_some();
+                    // Not all of it is from alerts.
+                    let eve = entry.kind() == Kind::Eve && range.near == Near::Alerts;
+                    return !eve || entry.alerted.is_some();
                 };
                 let before = intel.clear && systems.contains(&system);
-                let listed = (shown && near(system)) || entry.alerted.is_some() || before;
+                let near = range.has(system, &self.jumps);
+                let listed = near || entry.alerted.is_some() || before;
                 if listed && !intel.clear {
                     systems.insert(system);
                 }
@@ -216,35 +192,13 @@ impl History {
         list
     }
 
-    /// How many systems there's intel about that isn't listed.
-    pub fn left_out(&self) -> usize {
-        let systems = |entries: &[Rc<Entry>]| -> HashSet<usize> {
-            let intel = |e: &&Rc<Entry>| matches!(e.what, What::Intel(_)) && !e.is_clear();
-            let there = entries.iter().filter(intel);
-            there.filter_map(|e| e.system).collect()
-        };
-        (systems(&self.kept).difference(&systems(&self.listed))).count()
-    }
-
-    /// Whether there are threats that aren't listed, as was chosen.
-    pub fn hides_threats(&self) -> bool {
-        let any = || self.kept.iter().any(|e| e.kind() == Kind::Threat);
-        !self.choice.show_threats && any()
-    }
-
     /// Since when what's reported of `system`, at `time` the last, opens
     /// a popup by itself, if it does.
     pub fn opens(&self, system: usize, time: i64) -> Option<i64> {
-        match self.choice.intel {
-            FeedIntel::All => Some(time),
-            FeedIntel::Near if self.is_near(system) => Some(time),
-            _ => self.alerted(system)?.alerted,
+        match self.is_near(system) {
+            true => Some(time),
+            false => self.alerted(system)?.alerted,
         }
-    }
-
-    /// How much of what's listed the player hasn't seen.
-    pub fn news(&self) -> News {
-        self.news_of(self.listed.iter())
     }
 
     /// How much of these the player hasn't seen.
@@ -772,15 +726,23 @@ mod tests {
             self.news().asked + self.news().others
         }
 
-        /// With the feed's range so many jumps, `HERE` in it, the next
+        /// With the main window's range so many jumps, `HERE` in it, the next
         /// system 5 away, the one after 10 and so on.
-        fn choose(&mut self, which: FeedIntel, within: u32) {
+        fn choose(&mut self, near: Near, within: u32) {
             let mut range = Range::default();
-            range.jumps = within;
+            (range.near, range.jumps) = (near, within);
             let jumps = (0..500).map(|i| (HERE + i, i as u32 * 5)).collect();
-            assert!(self
-                .0
-                .choose(&only(which), range, Vec::new(), &Rc::new(jumps)));
+            assert!(self.0.choose(range, Vec::new(), &Rc::new(jumps)));
+        }
+
+        /// What the main window's range lets in.
+        fn entries(&self) -> Vec<Rc<Entry>> {
+            let list = self.list(&self.range).into_iter();
+            list.map(|i| self.kept[i].clone()).collect()
+        }
+
+        fn news(&self) -> News {
+            self.news_of(self.entries().iter())
         }
 
         fn systems(&self) -> Vec<usize> {
@@ -800,16 +762,9 @@ mod tests {
         }
     }
 
-    fn only(intel: FeedIntel) -> FeedSettings {
-        FeedSettings {
-            intel,
-            ..Default::default()
-        }
-    }
-
     fn all_intel() -> Told {
         let mut told = Told::default();
-        told.choose(FeedIntel::All, 0);
+        told.choose(Near::Everywhere, 0);
         told
     }
 
@@ -1048,22 +1003,18 @@ mod tests {
         let mut history = some(&[0, 1, 2, 3], 3);
         assert_eq!((history.systems(), history.unseen()), (vec![3, 2, 1, 0], 4));
         // What an alert asked for is always there.
-        history.choose(FeedIntel::Near, 5);
+        history.choose(Near::Jumps, 5);
         assert_eq!((history.systems(), history.unseen()), (vec![3, 1, 0], 3));
-        assert_eq!(history.left_out(), 1);
-        history.choose(FeedIntel::Alerts, 5);
+        history.choose(Near::Alerts, 5);
         assert_eq!((history.systems(), history.unseen()), (vec![3], 1));
-        assert_eq!(history.left_out(), 3);
-        // The feed's range is another: so is the list.
-        history.choose(FeedIntel::Near, 0);
+        // The range is another: so is the list.
+        history.choose(Near::Jumps, 0);
         assert_eq!(history.systems(), [3, 0]);
-        history.choose(FeedIntel::Near, 10);
+        history.choose(Near::Jumps, 10);
         assert_eq!(history.systems(), [3, 2, 1, 0]);
         // Nothing to list anew, to keep what's drawn.
         let (range, jumps) = (history.range.clone(), history.jumps.clone());
-        assert!(!history
-            .0
-            .choose(&only(FeedIntel::Near), range, Vec::new(), &jumps));
+        assert!(!history.0.choose(range, Vec::new(), &jumps));
     }
 
     #[test]
@@ -1071,17 +1022,17 @@ mod tests {
         let mut history = some(&[0, 1, 3], 3);
         let opens = |history: &Told| [0, 1, 3].map(|s| history.opens(HERE + s, 200));
         assert_eq!(opens(&history), [Some(200); 3]);
-        history.choose(FeedIntel::Near, 0);
+        history.choose(Near::Jumps, 0);
         // Since the alert asked for it.
         assert_eq!(opens(&history), [Some(200), None, Some(102)]);
-        history.choose(FeedIntel::Alerts, 0);
+        history.choose(Near::Alerts, 0);
         assert_eq!(opens(&history), [None, None, Some(102)]);
     }
 
     #[test]
     fn far_intel_pushes_out_nothing_near() {
         let mut history = some(&[0, 3], 3);
-        history.choose(FeedIntel::Near, 5);
+        history.choose(Near::Jumps, 5);
         for i in 0..2 * MOST {
             let time = 1000 + i as i64;
             history.report(time, HERE + 10 + i, &sense(&[pilot(2)]), time);
@@ -1089,12 +1040,12 @@ mod tests {
         assert_eq!(history.systems(), [3, 0]);
         assert_eq!(history.kept.len(), MOST + 2);
         // As much as there's room for.
-        history.choose(FeedIntel::All, 5);
+        history.choose(Near::Everywhere, 5);
         assert_eq!(history.entries().len(), MOST);
         assert_eq!(history.systems()[0], 9 + 2 * MOST);
-        history.choose(FeedIntel::Alerts, 5);
+        history.choose(Near::Alerts, 5);
         assert_eq!(history.systems(), [3]);
-        history.choose(FeedIntel::Near, 0);
+        history.choose(Near::Jumps, 0);
         assert_eq!(history.systems(), [3, 0]);
     }
 
@@ -1104,26 +1055,26 @@ mod tests {
         for system in [2, 3] {
             history.report(200, HERE + system, &clear(), 200);
         }
-        history.choose(FeedIntel::Alerts, 5);
+        history.choose(Near::Alerts, 5);
         assert_eq!(history.systems(), [3, 3]);
         assert!(history.entries()[0].is_clear());
-        history.choose(FeedIntel::Near, 5);
+        history.choose(Near::Jumps, 5);
         assert_eq!(history.systems(), [3, 3]);
-        history.choose(FeedIntel::Near, 10);
+        history.choose(Near::Jumps, 10);
         assert_eq!(history.entries().len(), 4);
     }
 
     #[test]
     fn counts_only_what_is_listed() {
         let mut history = some(&[0], 0);
-        history.choose(FeedIntel::Near, 5);
+        history.choose(Near::Jumps, 5);
         history.see();
         history.report(150, HERE + 2, &sense(&[pilot(1)]), 150);
         assert_eq!(history.unseen(), 0);
         history.report(160, HERE + 1, &sense(&[pilot(1)]), 160);
         assert_eq!(history.unseen(), 1);
         // New once it's listed.
-        history.choose(FeedIntel::All, 5);
+        history.choose(Near::Everywhere, 5);
         assert_eq!(history.unseen(), 2);
     }
     fn chat(time: i64, author: &str) -> Notification {
@@ -1152,7 +1103,7 @@ mod tests {
     #[test]
     fn other_alerts_have_their_own_entries() {
         let mut history = all_intel();
-        history.choose(FeedIntel::Alerts, 0);
+        history.choose(Near::Alerts, 0);
         history.tell(|h| h.note(chat(100, "Ana"), None, false));
         history.tell(|h| h.note(attacked(110, "Bob"), Some(HERE), false));
         assert_eq!(
@@ -1230,32 +1181,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_kind_can_be_left_out_but_for_what_alerts_ask_for() {
-        let mut history = some(&[0, 1], 1);
-        history.kill(
-            &Kill {
-                system: HERE + 2,
-                ..kill(100)
-            },
-            true,
-            100,
-        );
-        history.tell(|h| h.say(90, "Mining source stopped".into(), String::new()));
-        assert_eq!(history.entries().len(), 4);
-        let choice = FeedSettings {
-            show_intel: false,
-            show_dopamisk: false,
-            ..only(FeedIntel::All)
-        };
-        let (range, jumps) = (history.range.clone(), history.jumps.clone());
-        assert!(history.0.choose(&choice, range.clone(), Vec::new(), &jumps));
-        assert_eq!(history.systems(), [1, 2]);
-        // They're kept, for when they're wanted again.
-        (history.0).choose(&only(FeedIntel::All), range, Vec::new(), &jumps);
-        assert_eq!(history.entries().len(), 4);
-    }
-
     /// So many in Local of `HERE`, or on Mia's overview.
     fn threat(alert: u64, time: i64, origin: Origin, count: u32, by: &str) -> Threat {
         let local = origin == Origin::Local;
@@ -1311,9 +1236,9 @@ mod tests {
         // Of those not asked for, none with Only My Alerts.
         history.tell(|h| h.eve(&attacked(2, 1_797_711_700, &[1]), true));
         assert_eq!((history.entries().len(), history.news().others), (2, 1));
-        history.choose(FeedIntel::Alerts, 0);
+        history.choose(Near::Alerts, 0);
         assert_eq!(history.entries().len(), 1);
-        history.choose(FeedIntel::All, 0);
+        history.choose(Near::Everywhere, 0);
         // Who logs out takes theirs along.
         history.tell(|h| h.logged_out(&HashSet::from([1])));
         let left = history.entries().clone();
@@ -1327,7 +1252,7 @@ mod tests {
     fn who_is_seen_near_me_counts() {
         use Origin::{Grid, Local};
         let mut history = all_intel();
-        history.choose(FeedIntel::Alerts, 0);
+        history.choose(Near::Alerts, 0);
         history.tell(|h| h.threat(threat(1, 100, Local, 1, "Mia"), false, false));
         assert_eq!(history.news().asked, 1);
         assert_eq!(history.entries()[0].alerts, ["When a hostile shows up"]);
@@ -1365,8 +1290,8 @@ mod tests {
             history.tell(|h| h.eve(&Rc::new(message), true));
         }
         let of = |history: &Told, kind| {
-            let entries = history.entries().iter();
-            entries.filter(|e| e.kind() == kind).count()
+            let entries = history.entries();
+            entries.iter().filter(|e| e.kind() == kind).count()
         };
         assert_eq!(
             (of(&history, Kind::Threat), of(&history, Kind::Eve)),
@@ -1381,27 +1306,6 @@ mod tests {
             (of(&history, Kind::Threat), of(&history, Kind::Eve)),
             (MOST, MOST)
         );
-    }
-
-    #[test]
-    fn threats_can_be_left_out() {
-        let mut history = all_intel();
-        history.tell(|h| h.threat(threat(1, 100, Origin::Local, 1, "Mia"), false, false));
-        let (range, jumps) = (history.range.clone(), history.jumps.clone());
-        let without = FeedSettings {
-            show_threats: false,
-            ..only(FeedIntel::All)
-        };
-        history
-            .0
-            .choose(&without, range.clone(), Vec::new(), &jumps);
-        // Nor are they counted, or taken for intel elsewhere.
-        assert!(history.entries().is_empty() && history.hides_threats());
-        assert_eq!((history.unseen(), history.left_out()), (0, 0));
-        history
-            .0
-            .choose(&only(FeedIntel::All), range, Vec::new(), &jumps);
-        assert_eq!((history.entries().len(), history.unseen()), (1, 1));
     }
 
     #[test]

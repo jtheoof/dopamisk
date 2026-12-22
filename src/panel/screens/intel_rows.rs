@@ -46,9 +46,6 @@ pub struct Rows<T> {
     /// them that weren't measured yet.
     drawn: Rc<RefCell<Vec<usize>>>,
     newest_last: bool,
-    hold_at_top: bool,
-    /// It was at its top, and the row pointed at keeps it from there.
-    held: bool,
     /// To scroll it with the keys.
     focus: FocusHandle,
 }
@@ -61,20 +58,8 @@ impl<T: Row> Rows<T> {
             list: new_list(newest_last),
             drawn: Rc::default(),
             newest_last,
-            hold_at_top: false,
-            held: false,
             focus: cx.focus_handle().tab_stop(true),
         }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
-    }
-
-    /// Have the row pointed at stay there at the list's top too.
-    pub fn hold_at_top(mut self) -> Self {
-        self.hold_at_top = true;
-        self
     }
 
     /// Turn it over, which starts it over.
@@ -93,7 +78,7 @@ impl<T: Row> Rows<T> {
 
     /// Show `rows`. One not drawn yet is guessed to be `height` high, for
     /// the scrollbar. The row at `pointer`, a height in the window, stays
-    /// there, unless the list is at its top and doesn't hold there.
+    /// there, unless the list is at its top.
     /// Returns whether anything changed.
     pub fn set(&mut self, rows: Vec<Rc<T>>, height: Pixels, pointer: Option<Pixels>) -> bool {
         let same = |(a, b): (&Rc<T>, &Rc<T>)| Rc::ptr_eq(a, b);
@@ -103,8 +88,7 @@ impl<T: Row> Rows<T> {
         let keys = |rows: &[Rc<T>]| rows.iter().map(T::key).collect::<Vec<_>>();
         let top = self.list.logical_scroll_top();
         let at_top = top.item_ix == 0 && top.offset_in_item <= size::LINE;
-        let held = self.hold_at_top || !at_top;
-        let pointed = pointer.filter(|_| held).and_then(|y| self.row_at(y));
+        let pointed = pointer.filter(|_| !at_top).and_then(|y| self.row_at(y));
         let pointed = pointed.and_then(|(key, above)| {
             let at = rows.iter().position(|row| T::key(row) == key)?;
             Some((at, above))
@@ -123,7 +107,6 @@ impl<T: Row> Rows<T> {
             self.list.scroll_to(ListOffset::default());
         }
         self.list = self.list.clone().with_uniform_item_height(height);
-        self.held |= at_top && pointed.is_some();
         if let Some((at, above)) = pointed {
             let high = |i: usize| *drawn.get(&T::key(&rows[i])).unwrap_or(&height);
             let (item_ix, offset_in_item) = above_it(at, above, high);
@@ -160,38 +143,18 @@ impl<T: Row> Rows<T> {
         }
     }
 
-    /// What was blank below the last row.
-    pub fn blank(&self) -> Pixels {
-        let last = self.rows.len().checked_sub(1);
-        let last = last.and_then(|i| self.list.bounds_for_item(i));
-        let below = last.map(|b| self.list.viewport_bounds().bottom() - b.bottom());
-        below.unwrap_or_default().max(Pixels::ZERO)
-    }
-
-    /// How high the row with this key was drawn.
-    pub fn height_of(&self, key: usize) -> Option<Pixels> {
-        let i = self.rows.iter().position(|row| T::key(row) == key)?;
-        Some(self.list.bounds_for_item(i)?.size.height)
+    /// Each row's key, and how high it was drawn if it was in sight, or
+    /// below it.
+    pub fn heights(&self) -> impl Iterator<Item = (usize, Option<Pixels>)> + '_ {
+        let rows = self.rows.iter().enumerate();
+        rows.map(|(i, row)| {
+            let bounds = self.list.bounds_for_item(i);
+            (T::key(row), bounds.map(|b| b.size.height))
+        })
     }
 
     pub fn go_to_top(&mut self) {
-        self.held = false;
         self.list.scroll_to(ListOffset::default());
-    }
-
-    /// The pointer left: back to the top, if it's what kept the list from
-    /// there. Returns whether it was.
-    pub fn let_go(&mut self) -> bool {
-        let held = self.held;
-        if held {
-            self.go_to_top();
-        }
-        held
-    }
-
-    /// The player scrolled: it stays where they leave it.
-    pub fn scrolled(&mut self) {
-        self.held = false;
     }
 
     /// The rows in sight when last drawn.
