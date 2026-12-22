@@ -744,7 +744,8 @@ than itself (a line of text, a cell, a field), starts where the element
 does. With no room above, as at the window's top, it's below, as far.
 It keeps 8 px from the window's sides, and goes by the part in sight of
 an element that's scrolled half out. The `?`'s, from the keyboard, is
-placed the same way; the dock's is beside the bar, level with its item.
+placed the same way; the dock's is 8 px beside the bar, level with its
+item.
 
 **List and table.** 22–24 px rows, column headers in `text-secondary`
 with a small sort caret, hover `hover`, selection `selected`. Rows may be

@@ -389,7 +389,7 @@ impl Bar {
             // Not over the list that says so itself.
             .when(hovered && !listing && self.over == Some(entry), |b| {
                 let tip = div().absolute().top_0().bottom_0().flex().items_center();
-                let beside = size::DOCK + size::S4;
+                let beside = size::DOCK + size::S8;
                 let tip = if right {
                     tip.right(beside)
                 } else {
