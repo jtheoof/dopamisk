@@ -4,6 +4,7 @@
 //! as an event, [`News`].
 
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -18,7 +19,8 @@ use crate::intel::kills::Kill;
 use crate::intel::positions::now;
 use crate::intel::state::Known;
 
-/// How many messages are kept.
+/// How many messages of each channel are kept: a busy one pushes out none of
+/// the others'.
 const HEARD: usize = 1000;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -148,8 +150,7 @@ impl Intel {
         if !news.heard.is_empty() {
             let heard = Rc::make_mut(&mut self.heard);
             heard.extend(news.heard.iter().cloned());
-            let old = heard.len().saturating_sub(HEARD);
-            heard.drain(..old);
+            keep_last(heard, HEARD, |h| &h.report.channel);
         }
         let since = now() - HISTORY;
         if self.heard.first().is_some_and(|h| h.report.time < since) {
@@ -180,6 +181,28 @@ impl Intel {
     }
 }
 
+/// Keep the last `most` of each kind of what's in `all`, the oldest first.
+fn keep_last<T, K: Eq + Hash>(all: &mut Vec<Rc<T>>, most: usize, kind: impl Fn(&T) -> &K) {
+    if all.len() <= most {
+        return;
+    }
+    let mut too_many: HashMap<&K, usize> = HashMap::new();
+    for one in all.iter() {
+        *too_many.entry(kind(one)).or_default() += 1;
+    }
+    let keep: Vec<bool> = (all.iter())
+        .map(|one| match too_many.get_mut(kind(one)) {
+            Some(left) if *left > most => {
+                *left -= 1;
+                false
+            }
+            _ => true,
+        })
+        .collect();
+    let mut keep = keep.into_iter();
+    all.retain(|_| keep.next() == Some(true));
+}
+
 fn address(heard: &Rc<Heard>) -> usize {
     Rc::as_ptr(heard) as usize
 }
@@ -192,5 +215,19 @@ fn wanted(config: &Config) -> Settings {
     Settings {
         intel: config.intel.clone(),
         eve_settings_dir: config.eve_settings_dir.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_busy_channel_pushes_out_no_other() {
+        let mut all: Vec<Rc<(&str, u32)>> = vec![Rc::new(("quiet", 0))];
+        all.extend((1..=5).map(|i| Rc::new(("busy", i))));
+        keep_last(&mut all, 3, |said| &said.0);
+        let left: Vec<u32> = all.iter().map(|said| said.1).collect();
+        assert_eq!(left, [0, 3, 4, 5]);
     }
 }
