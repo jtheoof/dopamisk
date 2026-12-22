@@ -6,7 +6,6 @@ use gpui::{
     div, prelude::*, relative, AnyElement, App, Div, ElementId, Pixels, Role, SharedString, Window,
 };
 use gpui_component::Icon;
-use gpui_kit_assets::IconName;
 
 use crate::eve_data;
 use crate::feed::entry::{Entry, Kind, Mood, Said, What};
@@ -26,16 +25,16 @@ use crate::standings::Standings;
 /// Where what it says begins: after how long ago, and its icon.
 const WORDS: Pixels = size::FEED_WORDS;
 
-pub fn icon(kind: Kind) -> IconName {
-    match kind {
+pub fn icon(kind: Kind) -> Icon {
+    Icon::new(match kind {
+        Kind::Kill => return icons::zkillboard(),
         Kind::Intel => icons::SYSTEM,
-        Kind::Kill => icons::KILL,
         Kind::Chat => icons::REPORTS,
         Kind::Own => icons::SHIP,
         Kind::Eve => icons::EVE,
         Kind::Threat => icons::THREATS,
         Kind::Dopamisk => icons::GEAR,
-    }
+    })
 }
 
 /// How an entry is, besides what it says.

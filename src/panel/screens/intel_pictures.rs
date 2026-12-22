@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Div, ElementId, Hsla, Pixels, Stateful, Svg, Task,
 };
-use gpui_kit_assets::IconName;
+use gpui_component::Icon;
 
 use super::intel_rows::{part, pilot_name, so_many, Row, Rows};
 use super::{ship_symbols, Shared};
@@ -186,7 +186,7 @@ impl Pictures<'_> {
             .flex()
             .flex_none()
             .gap(size::S2)
-            .child(self.picture(Picture::Pilot(id), icons::PILOT))
+            .child(self.picture(Picture::Pilot(id), icons::portrait()))
             .children(logos);
         let tickers = [corporation, alliance].into_iter().flatten();
         let tickers = tickers.filter_map(|group| self.known.group(group));
@@ -212,7 +212,7 @@ impl Pictures<'_> {
             .into_any_element()
     }
 
-    fn picture(&self, what: Picture, instead: IconName) -> Div {
+    fn picture(&self, what: Picture, instead: impl Into<Icon>) -> Div {
         let there = self.known.picture(self.viewer, what);
         kit::picture(there, self.side, instead, color(self.t.text_secondary))
     }
