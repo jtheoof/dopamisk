@@ -139,6 +139,8 @@ pub struct Lens {
     size: (f32, f32),
     /// Where the names that open a region are in the window.
     regions: Vec<(u32, canvas::Area)>,
+    /// And the ends of the gates to one.
+    ends: Vec<(u32, canvas::XY)>,
 }
 
 impl Lens {
