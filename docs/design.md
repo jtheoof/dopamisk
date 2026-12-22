@@ -595,6 +595,7 @@ taken:
 |---|---|---|
 | Try It | shows or plays one, as a notification or a sound would come | right of its section's title; in a row, the play icon |
 | Preview | says in a box what Apply would change | before Apply |
+| Previews ("Show Previews") | the live views of the EVE clients; never "preview windows" | Display, the tray menu and the hotkey |
 | New … ("New Alert") | starts making one, in a form | the screen's toolbar, or right of its section's title; also next to the line that says there's none, or the strip it adds to |
 | Add … ("Add Alert") | puts what was made, typed or picked in the list | the form's last button, or right of the field |
 | Edit | opens the form of one that's there | in a row, the pencil; where the row is only a checkbox, in its menu |
