@@ -91,6 +91,9 @@ enum Stroke {
     Fade,
 }
 
+/// Where the gates to other regions end, by region.
+type Ends = Vec<(u32, XY)>;
+
 /// A gate's colours, at its start and its end.
 type Inks = (Rgb, Rgb);
 
@@ -342,6 +345,8 @@ struct Label {
     size: XY,
     /// The region it opens.
     region: Option<u32>,
+    /// The end of a gate to there, if it's by one.
+    end: Option<XY>,
     /// Over the others: new intel, and what's under the pointer.
     on_top: bool,
     /// There even without room.
@@ -401,6 +406,7 @@ impl Label {
             spot: 0,
             lines,
             region: None,
+            end: None,
             on_top,
             always: false,
             aside: 0.0,
@@ -693,20 +699,41 @@ pub enum Hit {
 
 /// How near a system the pointer has to be.
 pub const REACH: f32 = 12.0;
+/// How far around a system's dot it's still on it, whatever name is there.
+const ON_DOT: f32 = 4.0;
 
 impl Lens {
     pub fn hit(&self, at: Point<Pixels>, chart: &Chart) -> Option<Hit> {
         let at = (f32::from(at.x), f32::from(at.y));
-        let over = |((a, b), (c, d)): &Area| at.0 >= *a && at.0 <= *c && at.1 >= *b && at.1 <= *d;
-        // Before the systems: from afar the names are over many.
-        if let Some((region, _)) = self.regions.iter().find(|(_, area)| over(area)) {
-            return Some(Hit::Region(*region));
-        }
         let camera = self.camera(chart);
-        let at = (at.0 - self.origin.0, at.1 - self.origin.1);
-        let at = camera.to_chart(at, self.size.0, self.size.1);
-        chart.nearest(at, REACH / camera.scale).map(Hit::Node)
+        let (w, h) = self.size;
+        let on_map = (at.0 - self.origin.0, at.1 - self.origin.1);
+        let node = chart.nearest(camera.to_chart(on_map, w, h), REACH / camera.scale);
+        let node = node.map(|n| {
+            let place = camera.to_screen(chart.nodes[n].at, w, h);
+            (Hit::Node(n), length(place, on_map))
+        });
+        let far = |&(region, end): &(u32, XY)| (Hit::Region(region), length(end, at));
+        let dot = (self.ends.iter().map(far))
+            .chain(node)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        let over = |(_, area): &&(u32, Area)| contains(*area, at);
+        let name = self.regions.iter().find(over);
+        let name = name.map(|(region, _)| Hit::Region(*region));
+        // The names on New Eden are over many systems, and all there is to
+        // press from afar.
+        if chart.kind == Kind::NewEden && name.is_some() {
+            return name;
+        }
+        dot_or_name(dot, name, radius(camera.gap(chart)))
     }
+}
+
+/// What a press picks: the nearest `dot`, so far away and `r` in radius, if
+/// it's on it; then the `name` it's on; then the dot if it's near.
+fn dot_or_name(dot: Option<(Hit, f32)>, name: Option<Hit>, r: f32) -> Option<Hit> {
+    let within = |far: f32| dot.filter(|(_, d)| *d <= far).map(|(hit, _)| hit);
+    within(r + ON_DOT).or(name).or(within(REACH))
 }
 
 impl Scene {
@@ -737,11 +764,12 @@ impl Scene {
         }
         shaped.lines.next_frame();
         let mask = ContentMask { bounds };
-        let (regions, over) = window.with_content_mask(Some(mask), |window| {
+        let (regions, ends, over) = window.with_content_mask(Some(mask), |window| {
             window.paint_quad(fill(bounds, color(self.tokens.map_background)));
             self.paint_chart(camera, origin, bounds, &mut shaped, window, cx)
         });
-        lens.borrow_mut().regions = regions;
+        let mut lens = lens.borrow_mut();
+        (lens.regions, lens.ends) = (regions, ends);
         *on_top.borrow_mut() = over;
     }
 
@@ -787,7 +815,8 @@ impl Scene {
         (end(a), end(b))
     }
 
-    /// Where the names that open a region went, and what goes on top.
+    /// Where the names that open a region went, and the ends of the gates
+    /// they're by, and what goes on top.
     fn paint_chart(
         &self,
         camera: Camera,
@@ -796,7 +825,7 @@ impl Scene {
         shaped: &mut Shaped,
         window: &mut Window,
         cx: &mut App,
-    ) -> (Vec<(u32, Area)>, OnTop) {
+    ) -> (Vec<(u32, Area)>, Ends, OnTop) {
         let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         let chart = &*self.chart;
         let t = &self.tokens;
@@ -877,6 +906,9 @@ impl Scene {
         let background = color(t.map_background);
         let opens = |l: &Label| Some((l.region?, l.area()));
         let opens = labels.iter().filter_map(opens).collect();
+        // Without its name nothing says where a gate goes, or answers there.
+        let end = |l: &Label| Some((l.region?, l.end?));
+        let ends = labels.iter().filter_map(end).collect();
         let (over, under): (Vec<Label>, Vec<Label>) = labels.into_iter().partition(|l| l.on_top);
         // Names of regions are over their systems, so is what dims those.
         let names = under.iter().filter(|l| l.region.is_some());
@@ -942,6 +974,7 @@ impl Scene {
         let marks = self.marks(&places, origin, gap);
         (
             opens,
+            ends,
             OnTop {
                 dots: self.dots_under(over.iter().chain(&pointed), &places, &seen, r),
                 labels: over,
@@ -1206,7 +1239,7 @@ impl Scene {
             let region = region.to_string().into();
             let region = shaped.shape(region, text::DETAIL, t.text_secondary, window);
             let mut label = Label::new(end, vec![vec![name, security], vec![region]], false);
-            label.region = Some(id);
+            (label.region, label.end) = (Some(id), Some(end));
             labels.push((end, label));
         }
         // Those that must be there choose first, the longest last: it can
@@ -1402,6 +1435,42 @@ mod tests {
         // Over them all, if it has to.
         assert_eq!(label((100.0, 100.0), true), Some(first));
         assert!(label((400.0, 100.0), false).is_some());
+    }
+
+    #[test]
+    fn a_dot_is_picked_before_the_name_over_it() {
+        let (dot, name) = (Hit::Node(3), Hit::Region(7));
+        let pick = |far: f32, name| dot_or_name(Some((dot, far)), name, 5.0);
+        // On it, or very near.
+        assert_eq!(pick(0.0, Some(name)), Some(dot));
+        assert_eq!(pick(8.0, Some(name)), Some(dot));
+        // The name where it covers no dot; without one, the dot nearby.
+        assert_eq!(pick(11.0, Some(name)), Some(name));
+        assert_eq!(pick(11.0, None), Some(dot));
+        assert_eq!(pick(REACH + 1.0, None), None);
+        assert_eq!(dot_or_name(None, Some(name), 5.0), Some(name));
+    }
+
+    #[test]
+    fn a_press_under_a_name_picks_the_system_there() {
+        let data = crate::eve_data::universe();
+        let id = data.regions.iter().find(|r| r.name == "Catch").unwrap().id;
+        let chart = Chart::new(data, Kind::Region(id));
+        let mut lens = Lens {
+            origin: (30.0, 40.0),
+            size: (1200.0, 800.0),
+            ..Default::default()
+        };
+        let node = chart.node(data.find("HED-GP").unwrap()).unwrap();
+        let (x, y) = (lens.camera(&chart)).to_screen(chart.nodes[node].at, 1200.0, 800.0);
+        let (x, y) = (x + 30.0, y + 40.0);
+        // A name over the dot, and the end of a gate further on.
+        lens.regions = vec![(7, ((x - 40.0, y - 15.0), (x + 40.0, y + 15.0)))];
+        lens.ends = vec![(8, (x + 30.0, y))];
+        let hit = |x, y| lens.hit(pt((x, y)), &chart);
+        assert_eq!(hit(x, y), Some(Hit::Node(node)));
+        assert_eq!(hit(x + 30.0, y), Some(Hit::Region(8)));
+        assert_eq!(hit(x + 15.0, y), Some(Hit::Region(7)));
     }
 
     #[test]

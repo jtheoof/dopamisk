@@ -1149,6 +1149,11 @@ popup 1 px in `text`, fading along with it. Each has an edge of the
 background, to be told from gates. Rings stay what they are: intel, my
 characters, and the thin one of a system pointed at that has no popup.
 
+**What the pointer is on**: a system's dot comes first, then a name, then
+a dot nearby, and what lights up is what a press picks. The end of a gate
+to another region opens it, as its name does. On New Eden the names of
+regions come before the dots, as they are over many.
+
 **Focus Current Location** and **Fit to Window** are at the bottom
 right, as in the client: bare icons, 20 px in `text-secondary`, with
 `hover` behind them and `text-strong` when pointed at. They're ours: a
