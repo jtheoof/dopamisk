@@ -882,7 +882,7 @@ impl Manager {
         };
         // Without wlr-foreign-toplevel there's no focus to go by, so the
         // setting can't hide anything. Hiding tears the previews down,
-        // like "Show preview windows" off; the periodic reconcile picks
+        // like "Show Previews" off; the periodic reconcile picks
         // it up once the grace has passed.
         let focus_hidden = self.wlr_manager.is_some() && self.focus_gate.hides(hide_unfocused);
         if !show || focus_hidden {
