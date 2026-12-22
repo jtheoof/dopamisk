@@ -389,6 +389,84 @@ pub struct IntelSettings {
     /// there now, `[intel.feed]`.
     #[serde(skip_serializing_if = "IntelFeed::is_default")]
     pub feed: IntelFeed,
+    /// What each Intel window shows, `[[intel.windows]]`: the main one is
+    /// always there. A file from before has none (see `migrate_intel`).
+    #[serde(default)]
+    pub windows: Vec<IntelWindow>,
+}
+
+/// An Intel window: what it shows, and how.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IntelWindow {
+    /// 1 is the main one's.
+    pub number: u32,
+    /// The tab opened last.
+    pub tab: IntelTab,
+    /// Which systems, by how near they are, and how many jumps away at
+    /// most with `near = "jumps"`.
+    pub near: Near,
+    pub jumps: u32,
+    /// The kinds of source that aren't shown, and the intel channels, by
+    /// name. Those that are new are shown.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<IntelKind>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_out_channels: Vec<String>,
+    pub compact: bool,
+    /// Ships, portraits, logos and tickers, from EVE's servers.
+    pub pictures: bool,
+    pub show_region: bool,
+    /// The sources' names, next to their icons.
+    pub show_sources: bool,
+    /// The nearest system first, not the last reported.
+    pub nearest_first: bool,
+    /// The newest message at the bottom, as in the game's chat.
+    pub newest_last: bool,
+    pub show_reporter: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IntelTab {
+    #[default]
+    Systems,
+    Messages,
+}
+
+/// Where intel comes from, but for the intel channels, which are chosen one
+/// by one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum IntelKind {
+    /// Chats that aren't intel channels, where an alert found something.
+    OtherChats,
+    #[serde(rename = "zkillboard")]
+    ZKillboard,
+    /// Local, the overview, and what happens to my characters.
+    MyCharacters,
+    EveNotifications,
+    Dopamisk,
+}
+
+impl Default for IntelWindow {
+    fn default() -> Self {
+        IntelWindow {
+            number: 1,
+            tab: IntelTab::Systems,
+            near: Near::Jumps,
+            jumps: 9,
+            left_out: Vec::new(),
+            left_out_channels: Vec::new(),
+            compact: false,
+            pictures: true,
+            show_region: false,
+            show_sources: true,
+            nearest_first: false,
+            newest_last: false,
+            show_reporter: false,
+        }
+    }
 }
 
 /// `[intel.reports]` table.
@@ -436,6 +514,7 @@ impl Default for IntelSettings {
             channels: Vec::new(),
             reports: IntelReports::default(),
             feed: IntelFeed::default(),
+            windows: vec![IntelWindow::default()],
         }
     }
 }
@@ -610,6 +689,8 @@ pub enum Near {
     /// In a region open on the map, the main character's included.
     Map,
     Everywhere,
+    /// Only what alerts ask for, in an Intel window.
+    Alerts,
 }
 
 impl Default for IntelFeed {
@@ -1174,6 +1255,7 @@ impl Config {
         config.migrate_modifier_key();
         config.migrate_watchers();
         config.migrate_window_size();
+        config.migrate_intel();
         Ok(config)
     }
 
@@ -1206,6 +1288,47 @@ impl Config {
                 Some(there) => there.enabled = true,
                 None => rules.push(rule),
             }
+        }
+    }
+
+    /// The main Intel window takes over what was chosen in the Feed and in
+    /// Intel Reports, which it replaces, the first time.
+    fn migrate_intel(&mut self) {
+        if self.intel.windows.iter().any(|w| w.number == 1) {
+            return;
+        }
+        let (now, reports, history) = (&self.intel.feed, &self.intel.reports, &self.feed);
+        let near = match history.intel {
+            FeedIntel::Alerts => Near::Alerts,
+            FeedIntel::Near => now.near,
+            FeedIntel::All => Near::Everywhere,
+        };
+        let kinds = [
+            (IntelKind::ZKillboard, history.show_kills && now.show_kills),
+            (IntelKind::MyCharacters, history.show_threats),
+            (IntelKind::EveNotifications, history.show_eve),
+            (IntelKind::Dopamisk, history.show_dopamisk),
+        ];
+        let channels = self.intel.channels.iter().map(|c| c.name.clone());
+        let main = IntelWindow {
+            near,
+            jumps: now.jumps,
+            left_out: (kinds.into_iter().filter(|(_, shown)| !shown))
+                .map(|(kind, _)| kind)
+                .collect(),
+            left_out_channels: channels.filter(|_| !history.show_intel).collect(),
+            compact: now.compact,
+            pictures: now.pictures,
+            show_region: now.show_region,
+            nearest_first: now.nearest_first,
+            newest_last: reports.newest_last,
+            show_reporter: reports.show_reporter,
+            ..IntelWindow::default()
+        };
+        self.intel.windows.insert(0, main);
+        let before = ["Feed", "Intel Reports"].map(|title| self.windows.get(title).copied());
+        if let Some(size) = before.into_iter().flatten().next() {
+            self.windows.entry("Intel".into()).or_insert(size);
         }
     }
 
@@ -1302,8 +1425,9 @@ mod tests {
         let text = toml::to_string_pretty(&c).unwrap();
         assert_eq!(Config::parse(&text).unwrap().intel, c.intel);
         // A file from before: no channels, five minutes.
-        let old = old.replace("[intel]\nexpire_secs = 300\n", "");
-        assert!(!old.contains("[intel"));
+        let mut old: toml::Table = toml::from_str(&old).unwrap();
+        old.remove("intel");
+        let old = toml::to_string_pretty(&old).unwrap();
         assert_eq!(Config::parse(&old).unwrap().intel, IntelSettings::default());
         // One from before there were pictures, and one from when ships'
         // classes could be left out.
@@ -1353,6 +1477,80 @@ mod tests {
             .replace("tab = \"history\"\n", "");
         let read = Config::parse(&before).unwrap();
         assert!(read.map.follow && read.feed.tab == FeedTab::History);
+    }
+
+    /// A file from when there were a Feed and Intel Reports.
+    fn before_intel(change: impl Fn(&mut Config)) -> Config {
+        let mut c = Config::build_default(1920, 1080);
+        change(&mut c);
+        c.intel.windows.clear();
+        let text = toml::to_string_pretty(&c).unwrap();
+        let text = text.replace("windows = []\n", "");
+        assert!(!text.contains("intel.windows"));
+        Config::parse(&text).unwrap()
+    }
+
+    #[test]
+    fn the_intel_window_takes_over_what_was_chosen() {
+        let plain = before_intel(|_| {});
+        assert_eq!(plain.intel.windows, [IntelWindow::default()]);
+        assert!(plain.windows.is_empty());
+
+        let c = before_intel(|c| {
+            c.intel.channels = vec![IntelChannel {
+                name: "Some Intel".into(),
+                region: None,
+            }];
+            c.intel.feed.jumps = 5;
+            c.intel.feed.compact = true;
+            c.intel.feed.nearest_first = true;
+            c.intel.feed.pictures = false;
+            c.intel.reports.newest_last = true;
+            c.intel.reports.show_reporter = true;
+            c.intel.reports.channel = Some("Some Intel".into());
+            (c.feed.show_kills, c.feed.show_eve) = (false, false);
+            c.feed.show_intel = false;
+            c.windows.insert("Feed".into(), (500, 700));
+            c.windows.insert("Intel Reports".into(), (600, 400));
+        });
+        let main = IntelWindow {
+            jumps: 5,
+            left_out: vec![IntelKind::ZKillboard, IntelKind::EveNotifications],
+            left_out_channels: vec!["Some Intel".into()],
+            compact: true,
+            pictures: false,
+            nearest_first: true,
+            newest_last: true,
+            show_reporter: true,
+            ..IntelWindow::default()
+        };
+        assert_eq!(c.intel.windows, std::slice::from_ref(&main));
+        assert_eq!(c.windows.get("Intel"), Some(&(500, 700)));
+
+        // Once it's there, the old ones count no more.
+        let mut c = c;
+        c.feed.intel = FeedIntel::All;
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(text.contains("left_out = [\n    \"zkillboard\","), "{text}");
+        assert_eq!(Config::parse(&text).unwrap().intel.windows, [main]);
+    }
+
+    #[test]
+    fn which_intel_is_what_the_feed_listed() {
+        let near = |intel, near| {
+            let c = before_intel(|c| {
+                c.feed.intel = intel;
+                c.intel.feed.near = near;
+            });
+            c.intel.windows[0].near
+        };
+        assert_eq!(near(FeedIntel::Alerts, Near::Jumps), Near::Alerts);
+        assert_eq!(near(FeedIntel::Near, Near::Regions), Near::Regions);
+        assert_eq!(near(FeedIntel::All, Near::Regions), Near::Everywhere);
+        let c = before_intel(|c| {
+            c.windows.insert("Intel Reports".into(), (600, 400));
+        });
+        assert_eq!(c.windows.get("Intel"), Some(&(600, 400)));
     }
 
     #[test]
