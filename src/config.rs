@@ -309,14 +309,14 @@ pub struct Config {
     #[serde(default)]
     pub grid_scan: ScanSettings,
     /// Intel: which chat channels it's read from, and for how long.
-    #[serde(default)]
+    #[serde(default = "no_intel_windows")]
     pub intel: IntelSettings,
     /// Intel Alerts: the rules, and how loud they are.
     #[serde(default)]
     pub alerts: AlertSettings,
-    /// What the Feed lists of what happened, `[feed]`.
-    #[serde(default)]
-    pub feed: FeedSettings,
+    /// `[feed]`, up to 1.x: see `migrate_intel`.
+    #[serde(default, rename = "feed", skip_serializing)]
+    old_feed: Option<OldFeed>,
     /// How the map was left.
     #[serde(default)]
     pub map: MapSettings,
@@ -382,13 +382,11 @@ pub struct IntelSettings {
     /// The intel channels, `[[intel.channels]]`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub channels: Vec<IntelChannel>,
-    /// How Intel Reports shows the messages, `[intel.reports]`.
-    #[serde(skip_serializing_if = "IntelReports::is_default")]
-    pub reports: IntelReports,
-    /// How near intel is to count in the Feed, and what it shows of what's
-    /// there now, `[intel.feed]`.
-    #[serde(skip_serializing_if = "IntelFeed::is_default")]
-    pub feed: IntelFeed,
+    /// `[intel.reports]` and `[intel.feed]`, up to 1.x: see `migrate_intel`.
+    #[serde(rename = "reports", skip_serializing)]
+    old_reports: Option<OldReports>,
+    #[serde(rename = "feed", skip_serializing)]
+    old_feed: Option<OldIntelFeed>,
     /// What each Intel window shows, `[[intel.windows]]`: the main one is
     /// always there. A file from before has none (see `migrate_intel`).
     #[serde(default)]
@@ -469,43 +467,6 @@ impl Default for IntelWindow {
     }
 }
 
-/// `[intel.reports]` table.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct IntelReports {
-    /// The channel shown alone, by its name.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub channel: Option<String>,
-    /// The newest at the bottom, as in the game's chat.
-    pub newest_last: bool,
-    pub compact: bool,
-    /// Ships, portraits, logos and tickers, from EVE's servers.
-    pub pictures: bool,
-    pub show_reporter: bool,
-    pub show_channel: bool,
-    pub show_region: bool,
-}
-
-impl Default for IntelReports {
-    fn default() -> Self {
-        IntelReports {
-            channel: None,
-            newest_last: false,
-            compact: false,
-            pictures: true,
-            show_reporter: false,
-            show_channel: false,
-            show_region: false,
-        }
-    }
-}
-
-impl IntelReports {
-    fn is_default(&self) -> bool {
-        *self == Self::default()
-    }
-}
-
 impl IntelSettings {
     /// What the Intel window with this number shows.
     pub fn window(&self, number: u32) -> IntelWindow {
@@ -521,66 +482,52 @@ impl IntelSettings {
     }
 }
 
+/// For a file without any `[intel]`: `migrate_intel` makes the window.
+fn no_intel_windows() -> IntelSettings {
+    IntelSettings {
+        windows: Vec::new(),
+        ..IntelSettings::default()
+    }
+}
+
 impl Default for IntelSettings {
     fn default() -> Self {
         IntelSettings {
             expire_secs: 300,
             kills: true,
             channels: Vec::new(),
-            reports: IntelReports::default(),
-            feed: IntelFeed::default(),
+            old_reports: None,
+            old_feed: None,
             windows: vec![IntelWindow::default()],
         }
     }
 }
 
-/// `[feed]` table: what the Feed lists of what happened. What an alert that's
-/// on asks for always is, but for threats, which are all from one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// What's still read of `[feed]`, which said what the Feed listed.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default)]
-pub struct FeedSettings {
-    /// The tab opened last.
-    pub tab: FeedTab,
-    /// The options are shown, in History.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub options_open: bool,
-    /// Which intel and kills: the map opens popups for the same.
-    pub intel: FeedIntel,
-    pub show_intel: bool,
-    pub show_kills: bool,
-    /// Who was seen in Local and on the overview.
-    pub show_threats: bool,
-    /// What EVE notifies my characters of.
-    pub show_eve: bool,
-    /// What Dopamisk says of itself.
-    pub show_dopamisk: bool,
+struct OldFeed {
+    intel: OldFeedIntel,
+    show_intel: bool,
+    show_kills: bool,
+    show_threats: bool,
+    show_eve: bool,
+    show_dopamisk: bool,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum FeedTab {
-    Now,
-    #[default]
-    History,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum FeedIntel {
-    /// Only what alerts ask for.
+enum OldFeedIntel {
     Alerts,
-    /// What's as near as `[intel.feed]` says.
-    #[default]
+    /// As near as `[intel.feed]` says.
     Near,
     All,
 }
 
-impl Default for FeedSettings {
+impl Default for OldFeed {
     fn default() -> Self {
-        FeedSettings {
-            tab: FeedTab::History,
-            options_open: false,
-            intel: FeedIntel::Near,
+        OldFeed {
+            intel: OldFeedIntel::Near,
             show_intel: true,
             show_kills: true,
             show_threats: true,
@@ -588,6 +535,42 @@ impl Default for FeedSettings {
             show_dopamisk: true,
         }
     }
+}
+
+/// The same of `[intel.feed]`: how near intel was to count in the Feed, and
+/// how it showed what was there.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+struct OldIntelFeed {
+    near: Near,
+    jumps: u32,
+    nearest_first: bool,
+    compact: bool,
+    pictures: bool,
+    show_region: bool,
+    show_kills: bool,
+}
+
+impl Default for OldIntelFeed {
+    fn default() -> Self {
+        OldIntelFeed {
+            near: Near::Jumps,
+            jumps: 9,
+            nearest_first: false,
+            compact: false,
+            pictures: true,
+            show_region: false,
+            show_kills: true,
+        }
+    }
+}
+
+/// And of `[intel.reports]`: how Intel Reports showed the messages.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+struct OldReports {
+    newest_last: bool,
+    show_reporter: bool,
 }
 
 /// `[map]` table.
@@ -633,7 +616,7 @@ pub struct MapSettings {
     pub around: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
-    /// The Feed is listed over it, and the options are shown.
+    /// The intel is listed over it, and the options are shown.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub feed_open: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -665,33 +648,6 @@ impl Default for MapSettings {
     }
 }
 
-/// `[intel.feed]` table.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct IntelFeed {
-    /// Which systems are shown, by how near they are.
-    pub near: Near,
-    /// How many jumps away at most, with `near = "jumps"`.
-    pub jumps: u32,
-    /// The nearest system first, not the last reported.
-    pub nearest_first: bool,
-    pub compact: bool,
-    /// Ships, portraits, logos and tickers, from EVE's servers.
-    pub pictures: bool,
-    pub show_region: bool,
-    /// Pilots, their ships and where in the system they are.
-    pub show_pilots: bool,
-    pub show_kills: bool,
-    /// Camps, bubbles, wormholes and the rest.
-    pub show_other: bool,
-    pub show_known_space: bool,
-    pub show_wormholes: bool,
-    pub show_abyssal: bool,
-    /// The options are shown.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub options_open: bool,
-}
-
 /// How near intel is to count.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -706,33 +662,6 @@ pub enum Near {
     Everywhere,
     /// Only what alerts ask for, in an Intel window.
     Alerts,
-}
-
-impl Default for IntelFeed {
-    fn default() -> Self {
-        IntelFeed {
-            near: Near::Jumps,
-            jumps: 9,
-            nearest_first: false,
-            compact: false,
-            pictures: true,
-            show_region: false,
-            show_pilots: true,
-            show_kills: true,
-            show_other: true,
-            show_known_space: true,
-            show_wormholes: true,
-            // Nobody can follow them there.
-            show_abyssal: false,
-            options_open: false,
-        }
-    }
-}
-
-impl IntelFeed {
-    fn is_default(&self) -> bool {
-        *self == Self::default()
-    }
 }
 
 /// `[scanner]` table.
@@ -1231,7 +1160,7 @@ impl Config {
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
             alerts: AlertSettings::default(),
-            feed: FeedSettings::default(),
+            old_feed: None,
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
             mining: MiningSettings::default(),
@@ -1308,7 +1237,14 @@ impl Config {
 
     /// The main Intel window takes over what was chosen in the Feed and in
     /// Intel Reports, which it replaces, the first time.
+    ///
+    /// The Feed listed what an alert asked for even of the kinds left out,
+    /// and the window doesn't. So with neither intel nor kills, or only
+    /// alerts, it's "Only My Alerts" with all that they may ask for.
     fn migrate_intel(&mut self) {
+        let history = self.old_feed.take().unwrap_or_default();
+        let now = self.intel.old_feed.take().unwrap_or_default();
+        let reports = self.intel.old_reports.take().unwrap_or_default();
         if self.intel.windows.iter().any(|w| w.number == 1) {
             return;
         }
@@ -1316,16 +1252,18 @@ impl Config {
         if self.screen.as_deref() == Some("Intel") {
             self.screen = Some("Intel Sources".into());
         }
-        let (now, reports, history) = (&self.intel.feed, &self.intel.reports, &self.feed);
         let near = match history.intel {
-            FeedIntel::Alerts => Near::Alerts,
-            FeedIntel::Near => now.near,
-            FeedIntel::All => Near::Everywhere,
+            _ if !history.show_intel && !history.show_kills => Near::Alerts,
+            OldFeedIntel::Alerts => Near::Alerts,
+            OldFeedIntel::Near => now.near,
+            OldFeedIntel::All => Near::Everywhere,
         };
+        let asked = near == Near::Alerts;
+        let kills = history.show_kills && now.show_kills;
         let kinds = [
-            (IntelKind::ZKillboard, history.show_kills && now.show_kills),
+            (IntelKind::ZKillboard, asked || kills),
             (IntelKind::Threats, history.show_threats),
-            (IntelKind::EveNotifications, history.show_eve),
+            (IntelKind::EveNotifications, asked || history.show_eve),
             (IntelKind::Dopamisk, history.show_dopamisk),
         ];
         let channels = self.intel.channels.iter().map(|c| c.name.clone());
@@ -1335,7 +1273,7 @@ impl Config {
             left_out: (kinds.into_iter().filter(|(_, shown)| !shown))
                 .map(|(kind, _)| kind)
                 .collect(),
-            left_out_channels: channels.filter(|_| !history.show_intel).collect(),
+            left_out_channels: channels.filter(|_| !asked && !history.show_intel).collect(),
             compact: now.compact,
             pictures: now.pictures,
             show_region: now.show_region,
@@ -1448,13 +1386,6 @@ mod tests {
         old.remove("intel");
         let old = toml::to_string_pretty(&old).unwrap();
         assert_eq!(Config::parse(&old).unwrap().intel, IntelSettings::default());
-        // One from before there were pictures, and one from when ships'
-        // classes could be left out.
-        for line in ["", "ship_classes = false\n"] {
-            let some = format!("{old}\n[intel.reports]\n{line}compact = true\n");
-            let reports = Config::parse(&some).unwrap().intel.reports;
-            assert!(reports.compact && reports.pictures);
-        }
     }
 
     /// Each window as it was left: what's in a file from before still counts.
@@ -1472,9 +1403,6 @@ mod tests {
             assert!(!old.contains(key), "{key} is only written once it's set");
         }
         c.screen = Some("Alerts".into());
-        c.intel.reports.channel = Some("Some Intel".into());
-        c.intel.feed.options_open = true;
-        (c.feed.tab, c.feed.options_open) = (FeedTab::Now, true);
         c.map = MapSettings {
             tab: Some("Catch".into()),
             follow: false,
@@ -1489,49 +1417,66 @@ mod tests {
         assert!(text.contains("grid = \"on-grid\""));
         let read = Config::parse(&text).unwrap();
         assert_eq!((&read.screen, &read.intel), (&c.screen, &c.intel));
-        assert_eq!((&read.feed, &read.map), (&c.feed, &c.map));
+        assert_eq!(read.map, c.map);
         assert_eq!(read.scanner, c.scanner);
-        let before = old
-            .replace("follow = true\n", "")
-            .replace("tab = \"history\"\n", "");
-        let read = Config::parse(&before).unwrap();
-        assert!(read.map.follow && read.feed.tab == FeedTab::History);
+        let before = old.replace("follow = true\n", "");
+        assert!(Config::parse(&before).unwrap().map.follow);
     }
 
-    /// A file from when there were a Feed and Intel Reports.
-    fn before_intel(change: impl Fn(&mut Config)) -> Config {
+    /// A file from when there were a Feed and Intel Reports, with this at
+    /// its end.
+    fn before_intel(old: &str) -> Config {
         let mut c = Config::build_default(1920, 1080);
-        change(&mut c);
         c.intel.windows.clear();
         let text = toml::to_string_pretty(&c).unwrap();
-        let text = text.replace("windows = []\n", "");
-        assert!(!text.contains("intel.windows"));
-        Config::parse(&text).unwrap()
+        let mut file: toml::Table = toml::from_str(&text).unwrap();
+        file.remove("intel");
+        Config::parse(&format!("{file}\n{old}")).unwrap()
     }
 
     #[test]
     fn the_intel_window_takes_over_what_was_chosen() {
-        let plain = before_intel(|_| {});
+        let plain = before_intel("");
         assert_eq!(plain.intel.windows, [IntelWindow::default()]);
         assert!(plain.windows.is_empty());
 
-        let c = before_intel(|c| {
-            c.intel.channels = vec![IntelChannel {
-                name: "Some Intel".into(),
-                region: None,
-            }];
-            c.intel.feed.jumps = 5;
-            c.intel.feed.compact = true;
-            c.intel.feed.nearest_first = true;
-            c.intel.feed.pictures = false;
-            c.intel.reports.newest_last = true;
-            c.intel.reports.show_reporter = true;
-            c.intel.reports.channel = Some("Some Intel".into());
-            (c.feed.show_kills, c.feed.show_eve) = (false, false);
-            c.feed.show_intel = false;
-            c.windows.insert("Feed".into(), (500, 700));
-            c.windows.insert("Intel Reports".into(), (600, 400));
-        });
+        // With settings that nothing takes over, too.
+        let c = before_intel(
+            r#"
+            [feed]
+            tab = "now"
+            options_open = true
+            intel = "near"
+            show_intel = false
+            show_kills = true
+            show_threats = true
+            show_eve = false
+            show_dopamisk = true
+            [intel]
+            expire_secs = 300
+            kills = true
+            [[intel.channels]]
+            name = "Some Intel"
+            [intel.reports]
+            channel = "Some Intel"
+            newest_last = true
+            compact = false
+            ship_classes = false
+            show_reporter = true
+            show_channel = true
+            [intel.feed]
+            near = "jumps"
+            jumps = 5
+            nearest_first = true
+            compact = true
+            pictures = false
+            show_abyssal = true
+            show_kills = false
+            [windows]
+            Feed = [500, 700]
+            "Intel Reports" = [600, 400]
+            "#,
+        );
         let main = IntelWindow {
             jumps: 5,
             left_out: vec![IntelKind::ZKillboard, IntelKind::EveNotifications],
@@ -1547,42 +1492,34 @@ mod tests {
         // Nothing is left of the windows that are gone.
         let sizes: Vec<_> = c.windows.iter().collect();
         assert_eq!(sizes, [(&"Intel".to_string(), &(500, 700))]);
-
-        // Once it's there, the old ones count no more.
-        let mut c = c;
-        c.feed.intel = FeedIntel::All;
         let text = toml::to_string_pretty(&c).unwrap();
         assert!(text.contains("left_out = [\n    \"zkillboard\","), "{text}");
-        assert_eq!(Config::parse(&text).unwrap().intel.windows, [main]);
+        for old in ["[feed]", "[intel.feed]", "[intel.reports]"] {
+            assert!(!text.contains(old), "{text}");
+        }
+
+        // Once it's there, the old ones count no more.
+        let again = format!("{text}\n[feed]\nintel = \"all\"\n");
+        assert_eq!(Config::parse(&again).unwrap().intel.windows, [main]);
     }
 
     #[test]
     fn which_intel_is_what_the_feed_listed() {
-        let near = |intel, near| {
-            let c = before_intel(|c| {
-                c.feed.intel = intel;
-                c.intel.feed.near = near;
-            });
-            c.intel.windows[0].near
+        let near = |intel: &str, near: &str| {
+            let old = format!("[feed]\nintel = \"{intel}\"\n[intel.feed]\nnear = \"{near}\"");
+            before_intel(&old).intel.windows[0].near
         };
-        assert_eq!(near(FeedIntel::Alerts, Near::Jumps), Near::Alerts);
-        assert_eq!(near(FeedIntel::Near, Near::Regions), Near::Regions);
-        assert_eq!(near(FeedIntel::All, Near::Regions), Near::Everywhere);
-        let c = before_intel(|c| {
-            c.windows.insert("Intel Reports".into(), (600, 400));
-        });
+        assert_eq!(near("alerts", "jumps"), Near::Alerts);
+        assert_eq!(near("near", "regions"), Near::Regions);
+        assert_eq!(near("all", "regions"), Near::Everywhere);
+        let c = before_intel("[windows]\n\"Intel Reports\" = [600, 400]");
         assert_eq!(c.windows.get("Intel"), Some(&(600, 400)));
-    }
-
-    #[test]
-    fn intel_feed_is_kept_once_changed() {
-        let mut c = Config::build_default(1920, 1080);
-        assert!(!toml::to_string_pretty(&c).unwrap().contains("[intel.feed]"));
-        c.intel.feed.near = Near::Everywhere;
-        c.intel.feed.show_abyssal = true;
-        let text = toml::to_string_pretty(&c).unwrap();
-        assert!(text.contains("[intel.feed]\nnear = \"everywhere\""));
-        assert_eq!(Config::parse(&text).unwrap().intel, c.intel);
+        // Neither of them: only what alerts asked for, and all of that.
+        let old = "[feed]\nshow_intel = false\nshow_kills = false\nshow_eve = false\n\
+                   [[intel.channels]]\nname = \"Some Intel\"";
+        let main = before_intel(old).intel.main();
+        assert_eq!(main.near, Near::Alerts);
+        assert!(main.left_out.is_empty() && main.left_out_channels.is_empty());
     }
 
     #[test]
@@ -1629,7 +1566,7 @@ mod tests {
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
             alerts: AlertSettings::default(),
-            feed: FeedSettings::default(),
+            old_feed: None,
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
             mining: MiningSettings::default(),
@@ -1698,7 +1635,7 @@ mod tests {
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
             alerts: AlertSettings::default(),
-            feed: FeedSettings::default(),
+            old_feed: None,
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
             mining: MiningSettings::default(),
@@ -1766,7 +1703,7 @@ mod tests {
             grid_scan: ScanSettings::default(),
             intel: IntelSettings::default(),
             alerts: AlertSettings::default(),
-            feed: FeedSettings::default(),
+            old_feed: None,
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
             mining: MiningSettings::default(),

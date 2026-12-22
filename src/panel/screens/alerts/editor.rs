@@ -856,7 +856,7 @@ impl Editor {
                 },
             )
             .when(silences, |s| {
-                let says = "Those who come meanwhile are only in the Feed.";
+                let says = "Those who come meanwhile are only in the Intel window.";
                 s.child(Note::new(says, Tone::Secondary))
             })
             .child(

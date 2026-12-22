@@ -51,8 +51,8 @@ pub enum Age {
 pub const NEW: i64 = 60;
 const RECENT: i64 = 300;
 
-/// How old a kill can be, in seconds, to begin an entry of the Feed when
-/// it comes: whatever opens a popup is listed.
+/// How old a kill can be, in seconds, to begin an entry of the Intel
+/// window's when it comes: whatever opens a popup is listed.
 pub fn kills_begin_within(map: &MapSettings) -> i64 {
     match map.popups {
         true => NEW.max(map.popup_secs.into()),

@@ -43,7 +43,7 @@ impl Engine {
             let message = &news.message;
             let asks = |r: &&Rule| matches!(&r.when, When::Eve(e) if e.of.contains(&message.group));
             let mut rules: Vec<Rule> = self.rules.iter().filter(asks).cloned().collect();
-            // What's older than that is in the Feed.
+            // What's older than that is in the Intel window.
             if rules.is_empty() || !news.alerts {
                 continue;
             }
@@ -148,7 +148,7 @@ fn counting(messages: Vec<Rc<Message>>) -> Notification {
         .map(|(n, g)| format!("{n} {}", g.counted()))
         .collect();
     let newest = messages.iter().map(|m| m.time).max().unwrap_or_default();
-    let text = format!("{}. They're in the Feed.", counts.join(", "));
+    let text = format!("{}. They're in the Intel window.", counts.join(", "));
     Notification {
         title: format!("{} more from EVE", messages.len()),
         eve: messages,
@@ -241,7 +241,7 @@ mod tests {
         let last = &told.alerts[2].note;
         assert_eq!(
             last.text,
-            "2 running low, 1 about wars. They're in the Feed."
+            "2 running low, 1 about wars. They're in the Intel window."
         );
         assert_eq!((last.eve.len(), last.because.len()), (3, 2));
         assert_eq!(last.lines(NOW), std::slice::from_ref(&last.text));

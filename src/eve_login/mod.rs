@@ -62,7 +62,7 @@ pub enum Use {
     /// The contacts of the character, its corporation and its alliance, for
     /// who's a friend.
     Contacts,
-    /// What EVE notifies the character of, for the alerts and the Feed.
+    /// What EVE notifies the character of, for the alerts and the Intel window.
     Notifications,
 }
 

@@ -538,7 +538,7 @@ pub fn over_corner(under: impl IntoElement, news: News, t: &Tokens) -> Div {
         .children(dot)
 }
 
-/// What a tooltip and a screen reader say of it: "Feed, 3 from your
+/// What a tooltip and a screen reader say of it: "Intel, 3 from your
 /// alerts".
 pub fn say_news(title: &str, news: News) -> SharedString {
     match (news.asked, news.others) {

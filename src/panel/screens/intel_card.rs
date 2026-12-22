@@ -1,5 +1,5 @@
 //! Draws the rows that say what's in a system with intel (docs/design.md,
-//! Map): in the map's popup and its card, the Feed, and on a
+//! Map): in the map's popup and its card, the Intel window, and on a
 //! notification's card. What they say is in `crate::intel::popup`.
 
 use std::panic::Location;

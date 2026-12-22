@@ -258,12 +258,10 @@ mod tests {
             name: "some intel".into(),
             region: Some("Catch".into()),
         };
+        let mut intel = IntelSettings::default();
+        intel.channels = vec![channel];
         let settings = Settings {
-            intel: IntelSettings {
-                expire_secs: 300,
-                channels: vec![channel],
-                ..Default::default()
-            },
+            intel,
             eve_settings_dir: None,
         };
         let mut follower = Follower::new(dir.to_path_buf(), settings);

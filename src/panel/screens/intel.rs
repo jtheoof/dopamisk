@@ -1,6 +1,6 @@
 //! The Intel screen: which chat channels are intel channels, the region
 //! each covers, and how long intel counts. The features with their own
-//! windows (Intel Reports and the rest) all read these.
+//! windows (Intel and the rest) all read these.
 //!
 //! [`Intel`] (the state) changes the config, a channel at a time, by
 //! name. [`IntelView`] holds a region dropdown per channel, and the two

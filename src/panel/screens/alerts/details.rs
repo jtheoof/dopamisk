@@ -1,6 +1,6 @@
-//! What a notification's card shows once it's clicked, and an entry of the
-//! Feed: all that was said,
-//! what's known of it, and what can be done about it.
+//! What a notification's card shows once it's clicked, and a row of the
+//! Intel window's: all that was said, what's known of it, and what can be
+//! done about it.
 //!
 //! What was said is a stranger's: it's drawn as plain text, never as links.
 //! What a button opens is made from numbers alone.

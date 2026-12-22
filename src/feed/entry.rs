@@ -354,8 +354,8 @@ impl Threat {
         let found: Vec<Dated> = self.note.found.iter().map(dated).collect();
         let (crowd, mut rest) = intel::Intel::summary(&found, data, types, who);
         rest.push(format!("Seen by {}'s client", self.character()));
-        // Where they were seen is on the second line: the first has no room for
-        // it where the Feed is narrow.
+        // Where they were seen is on the second line: the first has no room
+        // for it where the Intel window is narrow.
         let (counted, tab) = match self.counted.split_once(" on ") {
             Some((counted, tab)) => (counted, Some(tab)),
             None => (self.counted.as_str(), None),

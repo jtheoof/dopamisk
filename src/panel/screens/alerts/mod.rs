@@ -274,7 +274,7 @@ impl Alerts {
         self.watch_sightings(cx);
     }
 
-    /// EVE notified my characters of something. The Feed has it already.
+    /// EVE notified my characters of something. The Intel window has it already.
     fn notified(&mut self, event: &eve::Event, cx: &mut Context<Self>) {
         match event {
             eve::Event::Came(news) => {
@@ -291,12 +291,12 @@ impl Alerts {
             eve::Event::LoggedOut(gone) => {
                 self.popups.update(cx, |p, cx| p.logged_out(gone, cx));
             }
-            // The Feed says it.
+            // The Intel window says it.
             eve::Event::Silent => {}
         }
     }
 
-    /// Keep in the Feed what the threat watch alerts about, and show it if
+    /// Keep in the Intel window what the threat watch alerts about, and show it if
     /// it's to be: how many at once, then who they are as it finds out. The
     /// rest of what an alert does is done by then, as is all of it where no
     /// card can be shown.
