@@ -251,9 +251,8 @@ mod tests {
     fn says_what_is_there() {
         let (data, types) = (crate::eve_data::universe(), crate::eve_data::types());
         let dated = |time, found, cleared| Dated {
-            time,
-            found,
             cleared,
+            ..Dated::new(time, found)
         };
         let sabre = types.ship("Sabre").unwrap().id;
         let pilot = |id: u64| Found::Pilot {
@@ -331,11 +330,7 @@ mod tests {
             count: 1,
         };
         let said = |found: Vec<Found>| {
-            let dated = found.into_iter().map(|found| Dated {
-                time: 5,
-                found,
-                cleared: None,
-            });
+            let dated = found.into_iter().map(|found| Dated::new(5, found));
             Intel::new(&dated.collect::<Vec<_>>(), data, types, &ana_and())
         };
         let both = said(vec![

@@ -300,6 +300,16 @@ pub struct Dated {
     pub cleared: Option<i64>,
 }
 
+impl Dated {
+    pub fn new(time: i64, found: Found) -> Self {
+        Dated {
+            time,
+            found,
+            cleared: None,
+        }
+    }
+}
+
 /// What's known of each system, by its index in the universe.
 pub type Known = BTreeMap<usize, Vec<Dated>>;
 
@@ -318,11 +328,7 @@ pub fn merge(known: &mut Vec<Dated>, time: i64, replace: bool, found: &[Found]) 
         if let (Found::Pilot { ship, .. }, Some(last)) = (&mut found, last) {
             *ship = ship.or(last.flown());
         }
-        known.push(Dated {
-            time,
-            found,
-            cleared: None,
-        });
+        known.push(Dated::new(time, found));
     }
 }
 
