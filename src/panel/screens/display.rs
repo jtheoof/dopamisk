@@ -656,12 +656,12 @@ impl DisplayView {
         let mut sec = Section::new("Display Mode")
             .subtitle("How Dopamisk shows your running clients on screen.")
             .help(
-                "Preview windows mirror each client live; the client list is a compact \
+                "Previews mirror each client live; the client list is a compact \
                  always-on-top window of names.",
             )
             .child(
                 FormRow::new("Mode").child(
-                    Radios::new("display-mode", ["Preview Windows", "Client List"])
+                    Radios::new("display-mode", ["Previews", "Client List"])
                         .selected(mode)
                         .on_select(move |i, _, cx| {
                             state.update(cx, |s, cx| s.set_mode(MODES[i], cx))
@@ -710,7 +710,7 @@ impl DisplayView {
 
     fn previews_section(&self, config: &Config, window: &Window, cx: &App) -> Section {
         let published = &self.state.read(cx).published;
-        let mut sec = Section::new("Preview Windows")
+        let mut sec = Section::new("Previews")
             .subtitle("A live thumbnail of each EVE client.")
             .child(self.checkbox(
                 "show-previews",
