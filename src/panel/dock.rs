@@ -186,7 +186,7 @@ impl Panel {
 
     /// The icons, from the top down.
     fn dock_items(&self, cx: &App) -> Vec<Item> {
-        let features = self.features.iter().map(|f| Item {
+        let features = self.ordered_features(cx).into_iter().map(|f| Item {
             entry: Entry::Feature(f.id),
             title: f.screen.title(cx),
             icon: f.screen.icon(),
@@ -256,7 +256,8 @@ impl Bar {
         let subs = vec![
             cx.observe(&panel, |_, _, cx| cx.notify()),
             cx.observe(&happened, |_, _, cx| cx.notify()),
-            // What an Intel window shows, which its number goes by.
+            // What an Intel window shows, which its number goes by, and the
+            // icons' order.
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.observe_window_bounds(window, |bar, window, _| bar.keep_to_bar(window)),
         ];

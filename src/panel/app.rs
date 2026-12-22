@@ -105,7 +105,8 @@ pub struct Panel {
     pub screens: Vec<Rc<dyn AnyScreen>>,
     /// The screen shown, an index in `screens`.
     pub active: usize,
-    /// The features with windows of their own, in sidebar order.
+    /// The features with windows of their own, in the default order: see
+    /// `ordered_features`.
     pub features: Vec<Feature>,
     pub window: Option<AnyWindowHandle>,
     opening: bool,
@@ -189,7 +190,7 @@ impl Panel {
             screens,
             active: last.unwrap_or(0),
             features: (features.into_iter().enumerate())
-                .map(|(i, screen)| Feature::new(FeatureId(i), screen))
+                .map(|(i, (key, screen))| Feature::new(FeatureId(i), key, screen))
                 .collect(),
             window: None,
             opening: false,

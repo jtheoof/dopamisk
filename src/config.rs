@@ -347,6 +347,11 @@ pub struct DockSettings {
     /// included. Otherwise it lies over them. Full screen ones stay as
     /// they are either way.
     pub reserve: bool,
+    /// The features' icons from the top down, by their keys ("map"), here
+    /// and in the sidebar. Empty for the default order: see
+    /// `panel::order`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
 }
 
 impl Default for DockSettings {
@@ -355,6 +360,7 @@ impl Default for DockSettings {
             side: DockSide::Off,
             monitor: None,
             reserve: true,
+            order: Vec::new(),
         }
     }
 }
@@ -1842,6 +1848,7 @@ mod tests {
             side: DockSide::Right,
             monitor: Some("DP-1".into()),
             reserve: false,
+            order: vec!["assets".into(), "map".into()],
         };
         let text = toml::to_string_pretty(&config).unwrap();
         let back: Config = toml::from_str(&text).unwrap();
@@ -1854,7 +1861,7 @@ mod tests {
         assert_eq!(old.dock, DockSettings::default());
         let dock: DockSettings = toml::from_str("side = \"left\"").unwrap();
         assert_eq!((dock.side, dock.monitor), (DockSide::Left, None));
-        assert!(dock.reserve);
+        assert!(dock.reserve && dock.order.is_empty());
     }
 
     #[test]
