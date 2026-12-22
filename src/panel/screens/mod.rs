@@ -61,13 +61,13 @@ pub fn all(shared: &Shared, cx: &mut App) -> Vec<Rc<dyn AnyScreen>> {
     ]
 }
 
-/// The features with windows of their own, in the order of the sidebar,
-/// below the screens.
+/// The features with windows of their own, in the order of the dock and
+/// of the sidebar, where they're below the screens.
 pub fn windows(shared: &Shared, cx: &mut App) -> Vec<Rc<dyn AnyScreen>> {
     vec![
+        new::<map::Map>(shared, cx),
         new::<intel_window::IntelWindow>(shared, cx),
         new::<scanner::Scanner>(shared, cx),
-        new::<map::Map>(shared, cx),
         new::<assets::Assets>(shared, cx),
     ]
 }
