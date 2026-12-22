@@ -1194,7 +1194,11 @@ The popup over a system with intel, ours as well:
   named.
 - **It goes by itself and can be sent away.** One that opened by itself
   fades over its last ten seconds, a step each second, with no countdown:
-  pointing at it keeps it. The × at its top right is as big as a row,
+  pointing at it keeps it. How long it stays after the last report is the
+  player's choice, at the end of the options, a minute unless they
+  choose; it's disabled while popups are off. A kill known late is in the
+  Feed if its popup still opens. What's new elsewhere, for a minute,
+  doesn't change with it. The × at its top right is as big as a row,
   24 px; Escape, wherever the focus is, closes all that opened by
   themselves, then the card, then the list below. A popup that was closed opens by itself
   again only for newer intel, and none takes its place. Two at most open

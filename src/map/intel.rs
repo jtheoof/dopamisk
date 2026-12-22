@@ -1,6 +1,7 @@
 //! Intel as the map shows it: how many hostiles each system has, how
 //! long ago that was said, and what it was.
 
+use crate::config::MapSettings;
 use crate::eve_data::{types::Types, universe::Universe};
 use crate::intel::state::{Dated, Found, Known};
 use crate::map::ships::{self, Ship};
@@ -45,9 +46,19 @@ pub enum Age {
     Old,
 }
 
-/// New intel shows what it says by itself for this long, in seconds.
+/// Intel is new for this long, in seconds. How long its popup stays is
+/// a setting.
 pub const NEW: i64 = 60;
 const RECENT: i64 = 300;
+
+/// How old a kill can be, in seconds, to begin an entry of the Feed when
+/// it comes: whatever opens a popup is listed.
+pub fn kills_begin_within(map: &MapSettings) -> i64 {
+    match map.popups {
+        true => NEW.max(map.popup_secs.into()),
+        false => NEW,
+    }
+}
 
 /// The most pilots named in a line.
 const NAMES: usize = 3;
@@ -222,6 +233,19 @@ fn words(there: &[&Found], data: &Universe, types: &Types, who: &Standings) -> W
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kill_that_opens_a_popup_is_listed() {
+        let within = |popups, popup_secs| {
+            kills_begin_within(&MapSettings {
+                popups,
+                popup_secs,
+                ..MapSettings::default()
+            })
+        };
+        assert_eq!(within(true, 300), 300);
+        assert_eq!([within(true, 15), within(false, 300)], [NEW; 2]);
+    }
 
     #[test]
     fn says_what_is_there() {

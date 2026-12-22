@@ -3,17 +3,18 @@
 //! they say is in `crate::intel::popup`, how they're drawn in
 //! `panel::screens::map`.
 
-use crate::map::intel::NEW;
-
 /// For how long, in seconds, a popup that opened by itself fades before
 /// it goes. It's all there again when it's pointed at.
 const FADES: i64 = 10;
 const FADED: f32 = 0.55;
 
+/// How long one can be told to stay, in seconds.
+pub const STAYS: [u32; 5] = [15, 30, 60, 120, 300];
+
 /// How much of a popup that opened by itself is left to see, `age`
-/// seconds after the last report: none once it isn't new any more.
-pub fn left(age: i64) -> f32 {
-    let left = NEW - age;
+/// seconds after the last report: none once it has stayed its time.
+pub fn left(age: i64, stays: i64) -> f32 {
+    let left = stays - age;
     match left {
         ..=0 => 0.0,
         FADES.. => 1.0,
@@ -22,8 +23,8 @@ pub fn left(age: i64) -> f32 {
 }
 
 /// In how many seconds that's another answer.
-pub fn steps_in(age: i64) -> i64 {
-    (NEW - FADES + 1 - age).max(1)
+pub fn steps_in(age: i64, stays: i64) -> i64 {
+    (stays - FADES + 1 - age).max(1)
 }
 
 pub type XY = (f32, f32);
@@ -222,13 +223,16 @@ mod tests {
 
     #[test]
     fn it_fades_before_it_goes() {
-        assert_eq!([-3, 0, NEW - FADES].map(left), [1.0; 3]);
-        let last: Vec<f32> = (NEW - FADES..NEW).map(left).collect();
-        assert!(last.is_sorted_by(|a, b| a > b) && last[9] > FADED);
-        assert_eq!([NEW, NEW + 900].map(left), [0.0; 2]);
-        for age in 0..NEW {
-            let next = age + steps_in(age);
-            assert!(left(next) < left(age) && left(next - 1) == left(age));
+        for stays in STAYS.map(i64::from) {
+            let left = |age| super::left(age, stays);
+            assert_eq!([-3, 0, stays - FADES].map(left), [1.0; 3]);
+            let last: Vec<f32> = (stays - FADES..stays).map(left).collect();
+            assert!(last.is_sorted_by(|a, b| a > b) && last[9] > FADED);
+            assert_eq!([stays, stays + 900].map(left), [0.0; 2]);
+            for age in 0..stays {
+                let next = age + steps_in(age, stays);
+                assert!(left(next) < left(age) && left(next - 1) == left(age));
+            }
         }
     }
 

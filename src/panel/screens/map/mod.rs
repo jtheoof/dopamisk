@@ -32,10 +32,10 @@ use crate::intel::positions::now;
 use crate::intel::state::Known;
 use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{Hollow, Inputs, Mode, Painted};
-use crate::map::intel::{self, Layer, NEW};
+use crate::map::intel::{self, Layer};
 use crate::map::jump_range::{self, Ship};
 use crate::map::mining::Sites;
-use crate::map::popup::contains;
+use crate::map::popup::{contains, left};
 use crate::map::status::{Status, Timer};
 use crate::mining::settings::Filter;
 use crate::panel::history::{Arrival, Place};
@@ -499,8 +499,9 @@ impl Map {
     /// Kills in sight are listed, however far from my characters.
     fn came(&mut self, news: &News, cx: &mut Context<Self>) {
         let now = now();
+        let within = intel::kills_begin_within(&self.settings);
         let seen =
-            |k: &&Kill| now - k.time < NEW && self.is_on_map(k.system) && self.sees(k.system);
+            |k: &&Kill| now - k.time < within && self.is_on_map(k.system) && self.sees(k.system);
         let seen: Vec<&Kill> = news.kills.iter().filter(seen).collect();
         if !seen.is_empty() {
             self.shared.happened.clone().update(cx, |happened, cx| {
@@ -765,7 +766,13 @@ impl Map {
         }
         let since = self.shared.happened.read(cx).opens(system, intel.time)?;
         let closed = self.closed.get(&system).is_some_and(|&at| since <= at);
-        (now - since < NEW && !closed).then_some(since)
+        let over = left(now - since, self.popups_stay()) == 0.0;
+        (!over && !closed).then_some(since)
+    }
+
+    /// For how long a popup that opens by itself does, in seconds.
+    fn popups_stay(&self) -> i64 {
+        self.settings.popup_secs.into()
     }
 
     fn opens_popup(&self, system: usize, now: i64, cx: &gpui::App) -> bool {
@@ -874,6 +881,12 @@ impl Map {
     fn set_option(&mut self, set: fn(&mut MapSettings, bool), on: bool, cx: &mut Context<Self>) {
         set(&mut self.settings, on);
         self.shared.edit(cx, move |c| set(&mut c.map, on));
+        cx.notify();
+    }
+
+    fn set_popup_secs(&mut self, secs: u32, cx: &mut Context<Self>) {
+        self.settings.popup_secs = secs;
+        self.shared.edit(cx, move |c| c.map.popup_secs = secs);
         cx.notify();
     }
 
