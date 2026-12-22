@@ -790,8 +790,9 @@ impl DisplayView {
             .help(
                 "It lies over the game, as the previews do. While its monitor isn't \
                  connected, it's on the first one from the left. While it's there, closing \
-                 Dopamisk's window doesn't quit. On Sway, windows don't show over a full \
-                 screen game.",
+                 Dopamisk's window doesn't quit. Drag its icons to change their order, or \
+                 right-click it to lock them; in this window's sidebar, Alt+Up and Alt+Down move \
+                 them. On Sway, windows don't show over a full screen game.",
             );
         if supported {
             sec = sec.child(FormRow::new("Dock Monitor").child(Dropdown::new(&self.dock_monitor)));
