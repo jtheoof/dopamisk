@@ -11,7 +11,7 @@ use gpui::{
 };
 use gpui_kit_assets::IconName;
 
-use super::reports::clock;
+use super::intel_window::messages::clock;
 use super::{Screen, Shared};
 use crate::config::{Config, IntelChannel};
 use crate::eve_data::{self, universe::Space};
@@ -49,8 +49,7 @@ impl Intel {
     }
 
     fn remove(&mut self, name: String, cx: &mut Context<Self>) {
-        self.shared
-            .edit(cx, move |c| c.intel.channels.retain(|ch| ch.name != name));
+        self.shared.edit(cx, move |c| remove_channel(c, &name));
     }
 
     fn set_region(&mut self, name: String, region: Option<String>, cx: &mut Context<Self>) {
@@ -67,6 +66,14 @@ impl Intel {
 
     fn set_expiry(&mut self, secs: u32, cx: &mut Context<Self>) {
         self.shared.edit(cx, move |c| c.intel.expire_secs = secs);
+    }
+}
+
+/// Added again, it's a new one, which the Intel window shows.
+fn remove_channel(c: &mut Config, name: &str) {
+    c.intel.channels.retain(|ch| ch.name != name);
+    for window in &mut c.intel.windows {
+        window.left_out_channels.retain(|ch| ch != name);
     }
 }
 
@@ -441,6 +448,10 @@ mod tests {
         add_channel(&mut c, "some intel");
         assert_eq!(c.intel.channels.len(), 1);
         assert!(c.intel.channels[0].region.is_some());
+        // Left out of the window, then removed and added again: it's shown.
+        c.intel.windows[0].left_out_channels = vec!["some intel".into()];
+        remove_channel(&mut c, "some intel");
+        assert!(c.intel.windows[0].left_out_channels.is_empty());
     }
 
     #[test]

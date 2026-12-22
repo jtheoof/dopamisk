@@ -365,7 +365,7 @@ pub fn row_height(compact: bool, line: Pixels) -> Pixels {
 }
 
 /// Above and below a row.
-fn padding(compact: bool) -> Pixels {
+pub fn padding(compact: bool) -> Pixels {
     if compact {
         Pixels::ZERO
     } else {
@@ -455,7 +455,9 @@ pub fn system(
         let show = move |_: &mut App| {
             panel_bridge::request(UiRequest::ShowOnMap(Some(eve_id)));
         };
-        (Link::to(("system", id), name, show).tip("Show on Map")).into_any_element()
+        (Link::to(("system", id), name, show).tip("Show on Map"))
+            .ink(color(t.primary))
+            .into_any_element()
     } else {
         text(name)
     };

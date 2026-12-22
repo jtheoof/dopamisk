@@ -47,6 +47,9 @@ pub mod size {
     pub const FOOTER_BUTTON: Pixels = px(40.);
     /// Label plus control: the pitch of form rows.
     pub const FORM_ROW: Pixels = px(40.);
+    /// Under this width an Intel window leaves out the sources' names, and has
+    /// each system over what's said of it.
+    pub const INTEL_NARROW: Pixels = px(480.);
     /// A line of a list of messages: a compact one's whole row.
     pub const MESSAGE_LINE: Pixels = px(24.);
     /// A picture in a message, and in a compact row's, which stays as high.

@@ -16,7 +16,7 @@ use gpui::{prelude::*, App, Context, Entity, EventEmitter, Subscription};
 use super::logins::Logins;
 use super::store::Store;
 use crate::alerts::rules::{Rule, When};
-use crate::config::{Config, FeedIntel};
+use crate::config::{Config, FeedIntel, IntelKind, IntelWindow, Near};
 use crate::eve_login::{Known, Login, Problem, Use};
 use crate::eve_notifications::book::{Book, News};
 use crate::eve_notifications::kinds::Group;
@@ -266,7 +266,11 @@ fn has_alert(config: &Config) -> bool {
 
 /// Whether an alert or the Feed wants them.
 fn is_wanted(config: &Config, has_alerts: bool) -> bool {
-    let listed = config.feed.show_eve && config.feed.intel != FeedIntel::Alerts;
+    let in_a_window = |w: &IntelWindow| {
+        w.near != Near::Alerts && !w.left_out.contains(&IntelKind::EveNotifications)
+    };
+    let listed = (config.feed.show_eve && config.feed.intel != FeedIntel::Alerts)
+        || config.intel.windows.iter().any(in_a_window);
     listed || (has_alerts && has_alert(config))
 }
 
@@ -358,7 +362,12 @@ mod tests {
     #[test]
     fn asks_only_for_who_wants_to_know() {
         let mut config = Config::build_default(1920, 1080);
-        assert!(is_wanted(&config, true), "the Feed lists them");
+        config.feed.show_eve = false;
+        assert!(is_wanted(&config, true), "the Intel window lists them");
+        config.intel.windows[0].left_out = vec![IntelKind::EveNotifications];
+        assert!(!is_wanted(&config, true));
+        config.feed.show_eve = true;
+        assert!(is_wanted(&config, true), "the dock lists them");
         config.feed.show_eve = false;
         assert!(!is_wanted(&config, true));
         let of = vec![Group::Attacked];

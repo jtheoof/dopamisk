@@ -431,7 +431,7 @@ impl State {
             all.any(|d| d.time > time && d.found.same(f))
         };
         let (since, mut found): (Vec<Found>, Vec<Found>) = attackers.partition(seen_since);
-        let said = Mention::new(Source::ZKillboard, time);
+        let said = Mention::new(Source::ZKILLBOARD, time);
         let here = || self.known.get(&system).into_iter().flatten();
         let changed = here().any(|d| {
             d.cleared.is_some_and(|cleared| cleared > time)
@@ -691,7 +691,7 @@ mod tests {
             let known = self.state.known().get(&universe().find(system).unwrap());
             let by = |source: &Source| match source {
                 Source::Channel(name) => name.to_string(),
-                Source::ZKillboard => "zKill".into(),
+                Source::Kind(_) => "zKill".into(),
             };
             let say = |d: &Dated| {
                 let what = match &d.found {

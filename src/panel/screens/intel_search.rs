@@ -63,23 +63,6 @@ impl Flying {
         })
     }
 
-    /// The same among names already known, asking for none.
-    pub fn known(
-        term: &str,
-        pilots: impl IntoIterator<Item = u64>,
-        shared: &Shared,
-        cx: &App,
-    ) -> Flying {
-        let who = shared.standings.read(cx).known();
-        let known = shared.pilots.read(cx);
-        let named = |id: GroupId| known.group(id).is_some_and(|g| is_called(g, term));
-        let pilots = pilots.into_iter();
-        Flying {
-            pilots: pilots.filter(|p| of(*p, &who).any(named)).collect(),
-            waits: false,
-        }
-    }
-
     pub fn has(&self, pilot: u64) -> bool {
         self.pilots.contains(&pilot)
     }

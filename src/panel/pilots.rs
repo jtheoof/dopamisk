@@ -78,17 +78,15 @@ impl<K: Eq + Hash, T> Answers<K, T> {
 pub enum Viewer {
     Notifications,
     Map,
-    Reports,
-    /// The Feed's first tab.
-    Now,
+    /// An Intel window, by its number, and the row that's open in it.
+    Intel(u32),
+    IntelOpen(u32),
     Assets,
-    /// The Feed's list, wherever it's shown.
+    /// The list of what happened, wherever it's shown.
     MapFeed,
     DockFeed,
-    Feed,
     /// What's searched for there, after all that's in sight.
-    ReportsSearch,
-    NowSearch,
+    IntelSearch(u32),
 }
 
 /// Pictures came while [`Viewer::Assets`] shows any. Those who observe
@@ -600,7 +598,7 @@ mod tests {
         let mut known = Known::default();
         let named = [Picture::Pilot(1), Picture::Item(587), Picture::Pilot(1)];
         let wanted = |known: &Known| {
-            let missing = known.missing_with_logos(Viewer::Reports, named, 28);
+            let missing = known.missing_with_logos(Viewer::Intel(1), named, 28);
             missing.unwrap().wanted
         };
         let first = wanted(&known);
@@ -633,7 +631,7 @@ mod tests {
         let mut known = Known::default();
         let all = [GroupId::Alliance(80), GroupId::Corporation(70)];
         let wanted = |known: &Known| {
-            let missing = known.missing_groups(Viewer::ReportsSearch, all);
+            let missing = known.missing_groups(Viewer::IntelSearch(1), all);
             missing.map(|m| m.wanted.groups).unwrap_or_default()
         };
         assert_eq!(wanted(&known), all);
@@ -645,7 +643,7 @@ mod tests {
     #[test]
     fn pictures_stay_while_those_of_another_size_come() {
         let mut known = Known::default();
-        let (rifter, viewer) = (Picture::Item(587), Viewer::Reports);
+        let (rifter, viewer) = (Picture::Item(587), Viewer::Intel(1));
         let sized = |side| Missing {
             side,
             ..Missing::default()

@@ -5,7 +5,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, App, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString, Window,
+    div, prelude::*, App, ElementId, FocusHandle, Hsla, IntoElement, RenderOnce, SharedString,
+    Window,
 };
 
 use super::{frame, Tip};
@@ -21,6 +22,7 @@ pub struct Link {
     tip: Option<SharedString>,
     follow: Option<Follow>,
     focus: Option<FocusHandle>,
+    ink: Option<Hsla>,
 }
 
 impl Link {
@@ -32,6 +34,7 @@ impl Link {
             tip: None,
             follow: None,
             focus: None,
+            ink: None,
         }
     }
 
@@ -55,6 +58,12 @@ impl Link {
     /// A tooltip, for what the label leaves out.
     pub fn tip(mut self, tip: impl Into<SharedString>) -> Self {
         self.tip = Some(tip.into());
+        self
+    }
+
+    /// In another colour, on a fill that `primary` can't be read on.
+    pub fn ink(mut self, ink: Hsla) -> Self {
+        self.ink = Some(ink);
         self
     }
 
@@ -83,7 +92,7 @@ impl RenderOnce for Link {
             .relative()
             .min_w_0()
             .cursor_pointer()
-            .text_color(color(t.primary))
+            .text_color(self.ink.unwrap_or(color(t.primary)))
             .hover(|s| s.underline())
             .active(|s| s.underline().text_color(color(t.text_strong)))
             // Not for the row it's in as well.
