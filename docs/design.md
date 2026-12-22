@@ -920,7 +920,9 @@ primary.
 
 **Help.** A small round `?` icon next to a header opens a tooltip with
 the long explanation, on hover or when it takes keyboard focus (it's
-a tab stop, with the focus ring).
+a tab stop, with the focus ring). In its place, a warning sign in
+`negative` says that something can't work, where the reason is too long
+to be written there: the tooltip has it, and a link next to it what helps.
 
 **Beta.** A feature that works, but not everywhere yet, has "Beta" after
 its name, before the `?`: at detail size in `text-secondary`, 18 px high

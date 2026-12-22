@@ -217,6 +217,7 @@ pub struct HelpIcon {
     id: ElementId,
     text: SharedString,
     icon: Option<IconName>,
+    negative: bool,
 }
 
 impl HelpIcon {
@@ -225,7 +226,14 @@ impl HelpIcon {
             id: id.into(),
             text: text.into(),
             icon: None,
+            negative: false,
         }
+    }
+
+    /// A sign that something doesn't work, in `negative`; the text is why.
+    pub fn problem(mut self) -> Self {
+        self.negative = true;
+        self.icon(super::icons::ALERT)
     }
 
     /// Another icon than the `?`, that says something by itself.
@@ -253,12 +261,14 @@ impl RenderOnce for HelpIcon {
             .relative()
             .flex()
             .items_center()
-            .text_color(color(if ring || self.icon.is_some() {
-                t.text_strong
-            } else {
-                t.text_secondary
+            .text_color(color(match self.negative {
+                true => t.negative,
+                false if ring || self.icon.is_some() => t.text_strong,
+                false => t.text_secondary,
             }))
-            .hover(|s| s.text_color(color(t.text_strong)))
+            .when(!self.negative, |d| {
+                d.hover(|s| s.text_color(color(t.text_strong)))
+            })
             .child(Icon::new(self.icon.unwrap_or(super::icons::HELP)).size(size::ICON))
             .child(where_drawn(at.clone()))
             .when(ring, |d| {
