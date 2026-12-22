@@ -4,6 +4,7 @@
 //! words, what applying the picker's box saves.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use image::RgbImage;
 
@@ -39,11 +40,15 @@ pub struct Seen {
     /// What has to be put right in some of the clients, in Local and in the
     /// overview: see [`trouble`].
     pub trouble: [Option<String>; 2],
+    /// The characters whose overview shows no tab, with their systems where
+    /// known: they may be docked.
+    pub no_tab: Vec<(String, String)>,
 }
 
 impl Seen {
-    /// What the scanner's shared state says now.
-    pub fn read(shared: Option<&local_scan::Shared>) -> Seen {
+    /// What the scanner's shared state says now. `docked`: whether each
+    /// character is, for those EVE told of.
+    pub fn read(shared: Option<&local_scan::Shared>, docked: &HashMap<String, bool>) -> Seen {
         let Some(shared) = shared else {
             return Seen::default();
         };
@@ -52,9 +57,10 @@ impl Seen {
         Seen {
             paused: shared.paused(),
             local: sorted(&local, local_line),
-            grid: sorted(&grid, grid_line),
+            grid: sorted(&grid, |n, s| grid_line(n, s, docked.get(n).copied())),
             selected_in: selected_in(&grid),
             trouble: [local_trouble(&local), grid_trouble(&grid)],
+            no_tab: no_tab(&grid),
             #[cfg(unix)]
             unnamed: [Watch::Local, Watch::Grid].map(|w| Some(shared.unnamed.get(w)?.describe(w))),
             #[cfg(not(unix))]
@@ -64,7 +70,10 @@ impl Seen {
 }
 
 /// One line per client, by name.
-fn sorted<S>(status: &HashMap<String, S>, line: fn(&str, &S) -> ClientLine) -> Vec<ClientLine> {
+fn sorted<S>(
+    status: &HashMap<String, S>,
+    line: impl Fn(&str, &S) -> ClientLine,
+) -> Vec<ClientLine> {
     let mut lines: Vec<ClientLine> = status.iter().map(|(n, s)| line(n, s)).collect();
     lines.sort_by(|a, b| a.name.cmp(&b.name));
     lines
@@ -97,10 +106,15 @@ const STALE: &str = "no frames (minimized?)";
 /// What a smaller client may show.
 const OUTSIDE_WINDOW: &str = "region outside the window";
 
+/// What an overview without a selected tab's line shows, also with a guess
+/// after it.
+const NO_TAB: &str = "no tab selected";
+
 /// What the grid scan sees in a client: red when it can't watch or
 /// alerts, green when a tab that alerts is empty, dim otherwise (a tab
-/// that doesn't alert, or none selected).
-pub fn grid_line(name: &str, s: &GridStatus) -> ClientLine {
+/// that doesn't alert, or none selected). `docked`: whether the character
+/// is, if EVE told.
+pub fn grid_line(name: &str, s: &GridStatus, docked: Option<bool>) -> ClientLine {
     let fresh = s.fresh();
     let tone = match (fresh, &s.view) {
         (false, _)
@@ -127,13 +141,46 @@ pub fn grid_line(name: &str, s: &GridStatus) -> ClientLine {
         system: system(&s.system),
         seen: match &s.view {
             _ if !fresh => STALE.to_string(),
-            // Likely nothing is wrong, or another tab's is out of the box.
-            GridView::NoTab => "no tab in sight (docked?)".to_string(),
+            // Nothing is wrong, or another tab's is out of the box.
+            GridView::NoTab => match docked {
+                Some(true) => "docked, so no overview".to_string(),
+                Some(false) => NO_TAB.to_string(),
+                None => format!("{NO_TAB} (docked?)"),
+            },
             GridView::Outside => OUTSIDE_WINDOW.to_string(),
             view => view.describe(),
         },
         tone,
     }
+}
+
+/// The characters whose overview shows no tab now, by name, with their
+/// systems. Those in a system that isn't known are left out: whether EVE's
+/// answer still counts couldn't be told.
+fn no_tab(status: &HashMap<String, GridStatus>) -> Vec<(String, String)> {
+    let shows_none = |s: &GridStatus| s.fresh() && s.view == GridView::NoTab;
+    let mut found: Vec<(String, String)> = (status.iter())
+        .filter(|(_, s)| shows_none(s))
+        .filter_map(|(name, s)| Some((name.clone(), s.system.clone()?)))
+        .collect();
+    found.sort();
+    found
+}
+
+/// How old EVE's answer on where a character is may be.
+const ANSWER_AGE: Duration = Duration::from_secs(5);
+
+/// What to believe of EVE's answers to a question asked at `asked`, on
+/// characters who have had no tab `since` then. One that just docked may
+/// still be in space in an answer from before.
+pub fn believed(
+    mut answers: HashMap<String, bool>,
+    since: &HashMap<String, Instant>,
+    asked: Instant,
+) -> HashMap<String, bool> {
+    let long = |at: &Instant| asked.saturating_duration_since(*at) > ANSWER_AGE;
+    answers.retain(|name, docked| *docked || since.get(name).is_some_and(long));
+    answers
 }
 
 const OUTSIDE: &str = "the region is outside the window";
@@ -382,8 +429,6 @@ pub fn label_pixels(picture: &RgbImage) -> image::RgbaImage {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
-
     use super::*;
     use crate::alerts::rules::{BuiltIn, Threat};
 
@@ -459,7 +504,7 @@ mod tests {
     #[test]
     fn grid_lines_are_red_when_blind_or_alerting() {
         let now = Duration::ZERO;
-        let line = |view| grid_line("A", &grid(view, now));
+        let line = |view| grid_line("A", &grid(view, now), None);
         let tone_of = |view| tone(line(view).tone);
         assert_eq!(
             said(&line(tab_view(0, true, 0))),
@@ -473,13 +518,61 @@ mod tests {
             said(&line(tab_view(1, false, 2))),
             ("Tab 2: no alert", "secondary")
         );
-        let docked = line(GridView::NoTab);
-        assert_eq!(said(&docked), ("no tab in sight (docked?)", "secondary"));
         assert_eq!(tone_of(GridView::Outside), "negative");
         assert_eq!(tone_of(GridView::NotSetUp), "negative");
         assert_eq!(line(tab_view(0, false, 0)).system, "?");
-        let stale = grid_line("A", &grid(tab_view(0, true, 0), Duration::from_secs(60)));
+        let stale = grid(tab_view(0, true, 0), Duration::from_secs(60));
+        let stale = grid_line("A", &stale, None);
         assert_eq!(said(&stale), (STALE, "negative"));
+    }
+
+    #[test]
+    fn no_tab_is_said_to_be_for_being_docked() {
+        let now = Duration::ZERO;
+        let line = |view, ago, docked| grid_line("A", &grid(view, ago), docked);
+        let none = |docked| line(GridView::NoTab, now, docked);
+        let (yes, no, unknown) = (none(Some(true)), none(Some(false)), none(None));
+        assert_eq!(said(&yes), ("docked, so no overview", "secondary"));
+        assert_eq!(said(&no), ("no tab selected", "secondary"));
+        let says = "no tab selected (docked?)";
+        assert_eq!(said(&unknown), (says, "secondary"));
+        // What the client shows is newer than EVE's answer.
+        let undocked = line(tab_view(0, true, 2), now, Some(true));
+        assert_eq!(said(&undocked), ("Tab 1: 2 entries", "negative"));
+        let stale = line(GridView::NoTab, Duration::from_secs(60), Some(true));
+        assert_eq!(said(&stale), (STALE, "negative"));
+    }
+
+    #[test]
+    fn in_space_counts_once_it_cant_be_from_before() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let since = HashMap::from([("Amy".to_string(), at(0)), ("Zed".to_string(), at(8))]);
+        let told = |docked| ["Amy", "Zed"].map(|n| (n.to_string(), docked)).into();
+        let in_space = believed(told(false), &since, at(10));
+        assert_eq!(in_space, HashMap::from([("Amy".to_string(), false)]));
+        assert_eq!(believed(told(true), &since, at(10)).len(), 2);
+    }
+
+    #[test]
+    fn asks_only_about_those_without_a_tab() {
+        let at = |view, system: Option<&str>, ago| GridStatus {
+            system: system.map(String::from),
+            ..grid(view, Duration::from_secs(ago))
+        };
+        let jita = Some("Jita");
+        let status = HashMap::from([
+            ("Zed".to_string(), at(GridView::NoTab, jita, 0)),
+            ("Amy".to_string(), at(GridView::NoTab, Some("Amarr"), 0)),
+            ("Bob".to_string(), at(tab_view(0, true, 0), jita, 0)),
+            ("Old".to_string(), at(GridView::NoTab, jita, 60)),
+            ("Lost".to_string(), at(GridView::NoTab, None, 0)),
+        ]);
+        let expected = [("Amy", "Amarr"), ("Zed", "Jita")];
+        assert_eq!(
+            no_tab(&status),
+            expected.map(|(n, s)| (n.to_string(), s.to_string()))
+        );
     }
 
     #[test]

@@ -213,7 +213,7 @@ With **Keep Running in the Tray** on (Display screen → System Tray), closing t
 
 Some things only a character can see. To use them, log in with EVE on the **Characters** screen, under **EVE Logins**: your browser opens EVE's own login page, where you choose the character, once for each. Dopamisk never sees your password. It works without any login, too, apart from what needs one:
 
-- **Alerts** [only near undocked characters](#alerts): Dopamisk asks EVE whether a character is docked (the scope `esi-location.read_location.v1`).
+- **Alerts** [only near undocked characters](#alerts): Dopamisk asks EVE whether a character is docked (the scope `esi-location.read_location.v1`). The **Threats** screen asks the same, while it's open, about characters whose overview shows no tab, to say when that's only because they're docked.
 - [Assets](#assets): what the character has (`esi-assets.read_assets.v1`), the names of the structures it's in (`esi-universe.read_structures.v1`, also for those in EVE's notifications), and setting a destination there (`esi-ui.write_waypoint.v1`). The last is the only thing that Dopamisk changes in the game, and only when you click it.
 - **Alerts** and the Feed on [what EVE notifies you of](#eves-notifications), such as a structure under attack: all of the character's notifications, those about applications, bills and insurance too (`esi-characters.read_notifications.v1`).
 - [Telling friends from hostiles](#friends-and-hostiles) by your contacts, too: those, with their standings, of the character (`esi-characters.read_contacts.v1`), its corporation (`esi-corporations.read_contacts.v1`) and its alliance (`esi-alliances.read_contacts.v1`).

@@ -7,19 +7,26 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use gpui::{Context, Entity, RenderImage};
+use gpui::{AppContext, Context, Entity, RenderImage};
 
 use super::model::{self, Seen};
+use super::Threats;
+use crate::alerts::docked::whether_docked;
 use crate::config::{OverviewTab, ScanRegion};
+use crate::eve_login::Logins;
 use crate::local_scan::{self, Watch};
+use crate::panel::screens::Screen;
 use crate::panel::store::Store;
 use crate::panel_bridge::UiRequest;
 
 /// How often the clients' status is read while it's shown or the box is
 /// open: it changes on its own.
 const POLL: Duration = Duration::from_secs(1);
+
+/// How often EVE is asked whether those without an overview tab are docked.
+const ASK_DOCKED: Duration = Duration::from_secs(10);
 
 pub struct Regions {
     store: Entity<Store>,
@@ -32,6 +39,14 @@ pub struct Regions {
     pub note: Option<(Watch, Result<String, String>)>,
     /// What the scanner showed at the last poll.
     pub seen: Seen,
+    /// Whether they're docked, of the characters without an overview tab
+    /// that EVE told of.
+    docked: HashMap<String, bool>,
+    /// Since when those have had no tab.
+    no_tab_since: HashMap<String, Instant>,
+    /// When EVE was last asked that, and whether it hasn't answered yet.
+    asked: Option<Instant>,
+    asking: bool,
     /// The tabs' label pictures, by the label's grid (see
     /// `local_scan::tab_picture`); `None` when there is none. Loaded
     /// once: a new image every render would upload it again each time.
@@ -49,6 +64,10 @@ impl Regions {
             from: "",
             note: None,
             seen: Seen::default(),
+            docked: HashMap::new(),
+            no_tab_since: HashMap::new(),
+            asked: None,
+            asking: false,
             pictures: HashMap::new(),
             viewers: Vec::new(),
             polling: false,
@@ -74,8 +93,19 @@ impl Regions {
             let seen = |w: &Watch| self.viewers.iter().any(|(_, shown)| shown.contains(w));
             shared.look(Watch::ALL.into_iter().filter(seen).collect());
         }
+        if !self.lists_clients() {
+            // By the next time, they may have undocked.
+            self.docked.clear();
+            self.no_tab_since.clear();
+            self.asked = None;
+        }
         self.refresh(cx);
         self.poll(cx);
+    }
+
+    /// Whether the Threats screen shows, with what each client sees.
+    fn lists_clients(&self) -> bool {
+        self.viewers.iter().any(|(v, _)| *v == Threats::TITLE)
     }
 
     /// Open the box for `watch` over an EVE client, from that screen.
@@ -171,7 +201,15 @@ impl Regions {
     /// Read what the scanner sees now, and the tabs' pictures not loaded
     /// yet; redraw if anything changed.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let seen = Seen::read(local_scan::shared().as_deref());
+        let seen = Seen::read(local_scan::shared().as_deref(), &self.docked);
+        // The next time they have none, it may be for another reason.
+        let has_none = |name: &String| seen.no_tab.iter().any(|(n, _)| n == name);
+        self.docked.retain(|name, _| has_none(name));
+        self.no_tab_since.retain(|name, _| has_none(name));
+        for (name, _) in &seen.no_tab {
+            let since = self.no_tab_since.entry(name.clone());
+            since.or_insert_with(Instant::now);
+        }
         let mut changed = seen != self.seen;
         self.seen = seen;
         for t in &self.store.read(cx).config().grid_scan.tabs {
@@ -187,6 +225,34 @@ impl Regions {
         if changed {
             cx.notify();
         }
+        self.ask_docked(cx);
+    }
+
+    /// Ask EVE whether those without an overview tab are docked, now and
+    /// then while the Threats screen lists them. The answers come through
+    /// the same cache as the alerts'.
+    fn ask_docked(&mut self, cx: &mut Context<Self>) {
+        let lately = self.asked.is_some_and(|at| at.elapsed() < ASK_DOCKED);
+        if !self.lists_clients() || self.asking || lately || self.seen.no_tab.is_empty() {
+            return;
+        }
+        self.asking = true;
+        let asked = Instant::now();
+        self.asked = Some(asked);
+        let who = self.seen.no_tab.clone();
+        let found = cx.background_spawn(async move { whether_docked(Logins::shared(), who) });
+        cx.spawn(async move |this, cx| {
+            let found = found.await;
+            let _ = this.update(cx, |s, cx| {
+                s.asking = false;
+                // None if the screen was closed meanwhile.
+                if s.asked == Some(asked) {
+                    s.docked = model::believed(found, &s.no_tab_since, asked);
+                }
+                s.refresh(cx);
+            });
+        })
+        .detach();
     }
 
     /// Read the scanner every second while it's shown or the box is open.
