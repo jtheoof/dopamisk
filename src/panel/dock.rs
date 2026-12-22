@@ -12,6 +12,7 @@
 //! which the sidebar has as well: see [`order`](super::order). Settings'
 //! stays last. The right button puts one back while it's dragged, as there's
 //! no Escape without the keyboard, and so does letting go of it off the bar.
+//! A right click opens a menu, to lock them or to put them all back.
 //!
 //! [`Panel::sync_dock`] opens, moves or closes it to match the config and
 //! the screens connected, and is called whenever either changes.
@@ -22,13 +23,13 @@ use gpui::layer_shell::Anchor;
 use gpui::{
     canvas, div, point, prelude::*, AnyWindowHandle, App, Bounds, ClickEvent, Context, CursorStyle,
     DispatchPhase, Edges, Entity, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, SharedString, Window, WindowId, WindowKind,
+    MouseUpEvent, Pixels, Point, SharedString, Task, Window, WindowId, WindowKind,
 };
 use gpui_component::Icon;
 
 use super::app::{Mode, Panel};
 use super::chrome::{over_corner, say_news};
-use super::kit::{icons, tooltip_beside};
+use super::kit::{icons, tooltip_beside, ContextMenu, Groups, MenuItem};
 use super::layer;
 use super::theme::{color, font, size, tokens};
 use super::windows::FeatureId;
@@ -38,6 +39,8 @@ use crate::feed::News;
 /// How long after the compositor closed the dock to try again: its screen
 /// may be back, with nothing else to say so.
 const RETRY: Duration = Duration::from_secs(1);
+/// How often its menu looks whether the pointer has left, twice in a row.
+const LEFT: Duration = Duration::from_millis(200);
 
 /// Where a dock is, or should be.
 #[derive(Clone, Debug, PartialEq)]
@@ -56,6 +59,8 @@ pub struct Dock {
     at: Option<Spot>,
     opening: bool,
     retrying: bool,
+    /// Its menu, while it's open.
+    menu: Option<AnyWindowHandle>,
 }
 
 /// What an icon opens.
@@ -105,7 +110,9 @@ impl Panel {
         self.dock.at = None;
         if let Some(window) = self.dock.window.take() {
             // Closing a window tells the panel, which is being updated now.
+            let panel = cx.entity();
             cx.defer(move |cx| {
+                close_menu(&panel, cx);
                 let _ = window.update(cx, |_, window, _| window.remove_window());
             });
         }
@@ -164,8 +171,13 @@ impl Panel {
         .detach();
     }
 
-    /// Whether the window closed was the dock: its screen went.
+    /// Whether the window closed was the dock, as its screen went, or its menu.
     pub fn dock_closed(&mut self, id: WindowId, cx: &mut Context<Self>) -> bool {
+        if self.dock.menu.map(|w| w.window_id()) == Some(id) {
+            self.dock.menu = None;
+            cx.notify();
+            return true;
+        }
         if self.dock.window.map(|w| w.window_id()) != Some(id) {
             return false;
         }
@@ -277,6 +289,75 @@ impl Held {
     }
 }
 
+/// The dock's menu, beside the bar in a window over the rest of its screen,
+/// see-through, for a press beside the menu to close it. It doesn't take the
+/// keyboard. A popup of the dock's would, but while one is open Sway keeps
+/// the keyboard on the client that had it, whichever is switched to.
+struct Menu {
+    menu: Entity<ContextMenu>,
+    _left: Task<()>,
+}
+
+impl Menu {
+    fn new(
+        groups: Groups,
+        at: Point<Pixels>,
+        dock: AnyWindowHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // No shadow around it to keep clear of.
+        window.set_client_inset(Pixels::ZERO);
+        let menu = cx.new(|cx| {
+            let mut menu = ContextMenu::new(window, cx);
+            menu.open(groups, at, None, window, cx);
+            menu
+        });
+        cx.observe_in(&menu, window, |_, menu, window, cx| {
+            if !menu.read(cx).is_open() {
+                // After what was picked, which is still to come and needs it.
+                window.defer(cx, |window, _| window.remove_window());
+            }
+        })
+        .detach();
+        // It isn't told of a press on another screen, or on the desktop's
+        // bars: it closes once the pointer is there.
+        let left = cx.spawn_in(window, async move |_, cx| {
+            let mut away = false;
+            loop {
+                cx.background_executor().timer(LEFT).await;
+                let here = cx.update(|window, _| window.is_window_hovered());
+                let Ok(here) = here else { return };
+                let on_dock = dock.update(cx, |_, window, _| window.is_window_hovered());
+                let was = std::mem::replace(&mut away, !here && !matches!(on_dock, Ok(true)));
+                // It doesn't outlive the dock, even one that went as it opened.
+                if on_dock.is_err() || (was && away) {
+                    let _ = cx.update(|window, _| window.remove_window());
+                    return;
+                }
+            }
+        });
+        Menu { menu, _left: left }
+    }
+}
+
+impl Render for Menu {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let menu = self.menu.clone();
+        div().size_full().font_family(font(cx)).child(menu)
+    }
+}
+
+/// Close the dock's menu. Whether it was open. Not while the panel is
+/// updated, as it's told of the window that closed.
+fn close_menu(panel: &Entity<Panel>, cx: &mut App) -> bool {
+    let menu = panel.update(cx, |panel, _| panel.dock.menu.take());
+    menu.is_some_and(|menu| {
+        let closed = menu.update(cx, |_, window, _| window.remove_window());
+        closed.is_ok()
+    })
+}
+
 /// The dock's view: the bar against its edge of the screen, and beside it
 /// the room where the name of the icon under the pointer shows, which is
 /// see-through and lets clicks by.
@@ -286,6 +367,7 @@ struct Bar {
     /// The icon under the pointer, or the last one that was: see `item`.
     over: Option<Entry>,
     held: Option<Held>,
+    opening_menu: bool,
     /// The window's height that its input region was set for.
     region: Pixels,
     _subs: Vec<gpui::Subscription>,
@@ -313,6 +395,7 @@ impl Bar {
             side,
             over: None,
             held: None,
+            opening_menu: false,
             region: Pixels::ZERO,
             _subs: subs,
         };
@@ -350,9 +433,10 @@ impl Bar {
     /// The left button went down on an icon.
     fn hold(&mut self, entry: Entry, at: Point<Pixels>, cx: &mut Context<Self>) {
         let panel = self.panel.read(cx);
+        let locked = panel.shared.config(cx).dock.locked;
         let features = panel.ordered_features(cx);
         let from = (features.iter()).position(|f| Entry::Feature(f.id) == entry);
-        let Some(from) = from else {
+        let Some(from) = from.filter(|_| !locked) else {
             // It can't be dragged: nothing to wait for. The release is
             // dropped: it would close the window just raised.
             self.press(entry, cx);
@@ -403,6 +487,114 @@ impl Bar {
     fn let_go(&mut self, cx: &mut Context<Self>) {
         self.held = None;
         cx.notify();
+    }
+
+    /// What a right click on the bar opens.
+    fn menu(&self, cx: &App) -> Groups {
+        let panel = self.panel.read(cx);
+        let dock = &panel.shared.config(cx).dock;
+        let shared = panel.shared.clone();
+        let lock = MenuItem::check("Lock Dock", dock.locked, move |on, _, cx| {
+            shared.edit(cx, move |c| c.dock.locked = on);
+        });
+        let side = |label, side| {
+            let shared = panel.shared.clone();
+            MenuItem::radio("Side", label, dock.side == side, move |window, cx| {
+                // The dock goes there, so the menu isn't beside it any more.
+                window.remove_window();
+                shared.edit(cx, move |c| c.dock.side = side);
+            })
+        };
+        let shared = panel.shared.clone();
+        let reset = MenuItem::new("Reset Order", move |_, cx| {
+            shared.edit(cx, |c| c.dock.order.clear());
+        });
+        vec![
+            vec![lock],
+            vec![
+                side("Dock on the Left", DockSide::Left),
+                side("Dock on the Right", DockSide::Right),
+            ],
+            vec![reset.disabled(!panel.reordered(cx))],
+        ]
+    }
+
+    fn open_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.opening_menu {
+            return;
+        }
+        let panel = self.panel.read(cx);
+        let Some(spot) = panel.dock.at.clone() else {
+            return;
+        };
+        let Some(screen) = layer::display(&spot.screen, cx) else {
+            return;
+        };
+        // Level with the bar, for the pointer to be at the same height in
+        // both: a bar that reserves its room is placed before the desktop's
+        // own on Sway, as high as the screen, and after them on Hyprland.
+        let screens = layer::screens(cx).read(cx);
+        let height = screens.height(&spot.screen);
+        let over_bars =
+            spot.reserve && height.is_some_and(|h| window.viewport_size().height >= h - size::LINE);
+        // Beside the bar, whether or not that has its room to itself.
+        let beside = if spot.reserve && !over_bars {
+            Pixels::ZERO
+        } else {
+            size::DOCK
+        };
+        let mut margin = Edges::default();
+        let x = if self.side == DockSide::Right {
+            margin.right = beside;
+            // As far as there's room.
+            Pixels::MAX
+        } else {
+            margin.left = beside;
+            Pixels::ZERO
+        };
+        let mut options = layer::options(
+            "dopamisk-dock-menu",
+            screen,
+            Anchor::all(),
+            gpui::Size::default(),
+            margin,
+        );
+        if let (true, WindowKind::LayerShell(shell)) = (over_bars, &mut options.kind) {
+            // -1 is over the room others reserve.
+            shell.exclusive_zone = Some(-size::LINE);
+        }
+        self.opening_menu = true;
+        let (groups, at) = (self.menu(cx), point(x, at.y));
+        let dock = window.window_handle();
+        let opened = cx.open_window(options, move |window, cx| {
+            cx.new(|cx| Menu::new(groups, at, dock, window, cx))
+        });
+        cx.spawn(async move |this, cx| {
+            let opened = opened.await;
+            let _ = this.update(cx, |bar, cx| {
+                bar.opening_menu = false;
+                bar.panel.update(cx, |panel, cx| match opened {
+                    Ok(window) => {
+                        panel.dock.menu = Some(window.into());
+                        cx.notify();
+                    }
+                    Err(e) => eprintln!("Panel: couldn't open the dock's menu: {e}"),
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// A press on the bar, before what's under the pointer hears of it.
+    fn pressed(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if close_menu(&self.panel, cx) {
+            // One beside the menu only closes it. The names show again.
+            cx.stop_propagation();
+            cx.notify();
+        } else if ev.button == MouseButton::Right && self.held.is_none() {
+            cx.stop_propagation();
+            self.open_menu(ev.position, window, cx);
+        }
     }
 
     /// Follows the pointer wherever it goes with the button down, off the bar
@@ -471,6 +663,8 @@ impl Bar {
         let hovered = window.is_window_hovered() && self.held.is_none();
         let held = self.held.as_ref().filter(|h| h.entry == entry);
         let (held, dragged) = (held.is_some(), held.is_some_and(|h| h.dragged));
+        // The menu goes where the name is.
+        let named = hovered && self.panel.read(cx).dock.menu.is_none();
         let name = say_news(&title, news);
         gpui_base::Button::new(title)
             .accessibility_label(name.clone())
@@ -500,7 +694,7 @@ impl Bar {
                 b.child(bar.bg(color(t.selected_bar)))
             })
             .child(over_corner(icon.size(size::NAV_ICON), news, &t))
-            .when(hovered && self.over == Some(entry), |b| {
+            .when(named && self.over == Some(entry), |b| {
                 let tip = div().absolute().top_0().bottom_0().flex().items_center();
                 let beside = size::DOCK + size::S8;
                 let tip = if right {
@@ -560,6 +754,7 @@ impl Render for Bar {
             })
             // Nothing to do here, and nothing for what's behind.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .capture_any_mouse_down(cx.listener(Self::pressed))
             .child(self.follow(cx));
         let mut items = self.panel.read(cx).dock_items(cx);
         let dragged = self.held.as_ref().filter(|h| h.dragged);

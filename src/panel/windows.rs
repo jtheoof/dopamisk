@@ -95,6 +95,12 @@ impl Panel {
         order.into_iter().filter_map(of).collect()
     }
 
+    /// Whether they aren't in the default order.
+    pub fn reordered(&self, cx: &App) -> bool {
+        let all = self.feature_keys();
+        order::sorted(&self.shared.config(cx).dock.order, &all) != all
+    }
+
     /// Move the feature at `from` in the player's order to `to`, and keep it
     /// so.
     pub fn move_feature(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
