@@ -560,7 +560,7 @@ impl FeedList {
         let tip = (self.place == Place::Map).then(|| {
             let chosen = chosen(config);
             match config.map.popups {
-                true => format!("Listed here, and opens popups: {chosen}"),
+                true => format!("Listed here, and opens cards by itself: {chosen}"),
                 false => format!("Listed here: {chosen}"),
             }
         });
