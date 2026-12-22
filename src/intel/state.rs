@@ -1,9 +1,13 @@
 //! What's known of each system, from what's reported, after Rift: a new
 //! report of a system replaces the last one, a pilot seen elsewhere has
 //! moved, one killed is gone, and an answer is read with its question.
+//!
+//! All sources make one picture of a system: what one says replaces, moves
+//! or clears what another said. Who said what is still there is kept with it.
 
 use super::kills::Kill;
 use super::read::{Keyword, Kind, Question, Token};
+use super::source::{Mention, Source};
 use std::collections::BTreeMap;
 
 /// How long after a question another message may answer it, without
@@ -115,6 +119,12 @@ impl Found {
             (Found::Kill { id: a, .. }, Found::Kill { id: b, .. }) => a == b,
             _ => std::mem::discriminant(self) == std::mem::discriminant(other),
         }
+    }
+
+    /// Whoever said one said the other: the same pilot, whatever they fly,
+    /// or the same thing in the same number.
+    fn agrees(&self, other: &Found) -> bool {
+        self == other || self.is_pilot() && self.same(other)
     }
 }
 
@@ -298,6 +308,11 @@ pub struct Dated {
     pub found: Found,
     /// When the system was said to be clear of it.
     pub cleared: Option<i64>,
+    /// Who said that.
+    pub cleared_by: Option<Source>,
+    /// Each source that said it's there, and when it last did: none when
+    /// that's told elsewhere, as for a notification.
+    pub mentions: Vec<Mention>,
 }
 
 impl Dated {
@@ -306,6 +321,8 @@ impl Dated {
             time,
             found,
             cleared: None,
+            cleared_by: None,
+            mentions: Vec::new(),
         }
     }
 }
@@ -314,21 +331,32 @@ impl Dated {
 pub type Known = BTreeMap<usize, Vec<Dated>>;
 
 /// Add what was seen in a system to what's `known` of it; with `replace`,
-/// whoever was said to be there before isn't any more.
-pub fn merge(known: &mut Vec<Dated>, time: i64, replace: bool, found: &[Found]) {
+/// whoever was said to be there before isn't any more, unless they're in
+/// `found` too: then who said it before still did.
+pub fn merge(known: &mut Vec<Dated>, said: &Mention, replace: bool, found: &[Found]) {
     let who = |f: &Found| f.is_pilot() || f.is_ship() || matches!(f, Found::Others(_));
-    if replace && found.iter().any(who) {
-        known.retain(|d| !d.found.with_pilots());
-    }
+    let replaced: Vec<Dated> = match replace && found.iter().any(who) {
+        true => (known.extract_if(.., |d| d.found.with_pilots())).collect(),
+        false => Vec::new(),
+    };
     for found in found {
         let mut found = found.clone();
         let last = known.iter().position(|d| d.found.same(&found));
-        let last = last.map(|i| known.remove(i).found);
+        let last = last.map(|i| known.remove(i));
+        // What was said before a clear doesn't count any more.
+        let before = (last.as_ref())
+            .or_else(|| replaced.iter().find(|d| d.found.same(&found)))
+            .filter(|d| d.cleared.is_none() && d.found.agrees(&found));
+        let mut mentions = before.map_or(Vec::new(), |d| d.mentions.clone());
+        said.add_to(&mut mentions);
         // They're still in what they flew, if nobody says otherwise.
         if let (Found::Pilot { ship, .. }, Some(last)) = (&mut found, last) {
-            *ship = ship.or(last.flown());
+            *ship = ship.or(last.found.flown());
         }
-        known.push(Dated::new(time, found));
+        known.push(Dated {
+            mentions,
+            ..Dated::new(said.time, found)
+        });
     }
 }
 
@@ -368,7 +396,8 @@ impl State {
         let system = sense.systems.first().copied();
         let about = system.or_else(|| last_seen(&sense, &context));
         if let (Some(at), true) = (about, sense.questions.is_empty()) {
-            self.update(report.time, at, system.is_some(), &sense);
+            let said = Mention::new(Source::channel(&report.channel), report.time);
+            self.update(&said, at, system.is_some(), &sense);
         }
         for dated in self.known.values_mut() {
             dated.retain(
@@ -401,13 +430,14 @@ impl State {
             let mut all = self.known.values().flatten();
             all.any(|d| d.time > time && d.found.same(f))
         };
-        let mut found: Vec<Found> = attackers.filter(|f| !seen_since(f)).collect();
-        let here = self.known.get(&system);
-        let mut here = here.into_iter().flatten();
-        let changed = here.any(|d| {
+        let (since, mut found): (Vec<Found>, Vec<Found>) = attackers.partition(seen_since);
+        let said = Mention::new(Source::ZKillboard, time);
+        let here = || self.known.get(&system).into_iter().flatten();
+        let changed = here().any(|d| {
             d.cleared.is_some_and(|cleared| cleared > time)
                 || (d.time > time && (d.found.is_pilot() || d.found.is_ship()))
         });
+        let cleared = here().any(|d| d.cleared.is_some_and(|cleared| cleared > time));
         if changed {
             found.clear();
         } else if !found.is_empty() {
@@ -420,12 +450,19 @@ impl State {
             lost: kill.lost,
             victim: kill.victim.as_ref().map(|p| (p.id, p.name.clone())),
         });
-        self.add(time, system, false, &found);
-        self.leave_others(system, &pilots);
+        // Named there since: they're on the kill all the same.
+        if !cleared {
+            let there = self.known.entry(system).or_default().iter_mut();
+            for dated in there.filter(|d| since.iter().any(|f| f.agrees(&d.found))) {
+                said.add_to(&mut dated.mentions);
+            }
+        }
+        self.add(&said, system, false, &found);
+        self.leave_others(system, &pilots, &said.by);
         self.tidy();
     }
 
-    fn update(&mut self, time: i64, at: usize, named: bool, sense: &Sense) {
+    fn update(&mut self, said: &Mention, at: usize, named: bool, sense: &Sense) {
         if let Some(to) = sense.moved_to {
             let moved: Vec<Found> =
                 (sense.found.iter().filter(|f| f.with_pilots()).cloned()).collect();
@@ -433,31 +470,33 @@ impl State {
                 let moved = |f: &Found| moved.iter().any(|m| m == f || f.is_pilot() && m.same(f));
                 known.retain(|d| !moved(&d.found));
             }
-            self.add(time, to, true, &moved);
-            self.leave_others(to, &moved);
+            self.add(said, to, true, &moved);
+            self.leave_others(to, &moved, &said.by);
             return;
         }
         let mut found = sense.found.clone();
         if sense.clear {
             for dated in self.known.entry(at).or_default() {
-                if dated.found.clearable() {
-                    dated.cleared.get_or_insert(time);
+                if dated.found.clearable() && dated.cleared.is_none() {
+                    dated.cleared = Some(said.time);
+                    dated.cleared_by = Some(said.by.clone());
                 }
             }
             found.retain(|f| !f.clearable());
         }
-        self.add(time, at, named, &found);
-        self.leave_others(at, &found);
+        self.add(said, at, named, &found);
+        self.leave_others(at, &found, &said.by);
     }
 
-    fn add(&mut self, time: i64, at: usize, replace: bool, found: &[Found]) {
-        merge(self.known.entry(at).or_default(), time, replace, found);
+    fn add(&mut self, said: &Mention, at: usize, replace: bool, found: &[Found]) {
+        merge(self.known.entry(at).or_default(), said, replace, found);
     }
 
     /// The pilots `found` in `to` have left every other system, each in
     /// what they fly. If they were all of those there, they took the other
-    /// ships seen there along.
-    fn leave_others(&mut self, to: usize, found: &[Found]) {
+    /// ships seen there along. That those are in `to` is only known from
+    /// `by`, who said the pilots are.
+    fn leave_others(&mut self, to: usize, found: &[Found], by: &Source) {
         let moved = |d: &Dated| d.found.is_pilot() && found.iter().any(|f| f.same(&d.found));
         let mut ships: Vec<Dated> = Vec::new();
         let mut flown: Vec<(Found, Dated)> = Vec::new();
@@ -490,7 +529,8 @@ impl State {
                 ships.push(theirs);
             }
         }
-        for ship in ships {
+        for mut ship in ships {
+            ship.mentions = vec![Mention::new(by.clone(), ship.time)];
             if !known.iter().any(|d| d.found.same(&ship.found)) {
                 known.push(ship);
             }
@@ -520,6 +560,9 @@ impl State {
     pub fn forget(&mut self, since: i64) {
         for known in self.known.values_mut() {
             known.retain(|d| d.time >= since);
+            for dated in known.iter_mut() {
+                dated.mentions.retain(|m| m.time >= since);
+            }
         }
         self.known.retain(|_, known| !known.is_empty());
     }
@@ -590,6 +633,16 @@ mod tests {
 
     impl Chat {
         fn say(&mut self, time: i64, author: &str, text: &str) -> (Sense, Option<usize>) {
+            self.say_in("intel", time, author, text)
+        }
+
+        fn say_in(
+            &mut self,
+            channel: &str,
+            time: i64,
+            author: &str,
+            text: &str,
+        ) -> (Sense, Option<usize>) {
             let pilots = ["Ana", "Bob", "Cyd", "Scout", "Asker"];
             let names = pilots.iter().enumerate().map(|(i, name)| {
                 let pilot = Pilot {
@@ -600,7 +653,7 @@ mod tests {
                 (name.to_string(), Some(pilot))
             });
             let tokens = read::read(text, &[], &names.collect());
-            let report = Report::new(time, "intel".into(), author.into(), tokens);
+            let report = Report::new(time, channel.into(), author.into(), tokens);
             let result = self.state.report(&report, &self.reports);
             self.reports.push(report);
             result
@@ -631,6 +684,40 @@ mod tests {
             known.map_or(String::new(), |k| {
                 k.iter().map(show).collect::<Vec<_>>().join(", ")
             })
+        }
+
+        /// Who said what's in a system, and when: "Ana: a 0, zKill 60".
+        fn who_said(&self, system: &str) -> Vec<String> {
+            let known = self.state.known().get(&universe().find(system).unwrap());
+            let by = |source: &Source| match source {
+                Source::Channel(name) => name.to_string(),
+                Source::ZKillboard => "zKill".into(),
+            };
+            let say = |d: &Dated| {
+                let what = match &d.found {
+                    Found::Pilot { name, .. } => name.clone(),
+                    Found::Others(n) => format!("+{n}"),
+                    Found::Ship { ship, count } => {
+                        format!("{count} {}", types().get(*ship).unwrap().name)
+                    }
+                    Found::Kill { .. } => "Kill".into(),
+                    other => format!("{other:?}"),
+                };
+                let newest = d.mentions.iter().map(|m| m.time).max();
+                assert_eq!(newest, Some(d.time), "{what}");
+                let said = d
+                    .mentions
+                    .iter()
+                    .map(|m| format!("{} {}", by(&m.by), m.time));
+                let said = said.collect::<Vec<_>>().join(", ");
+                match (&d.cleared_by, d.cleared) {
+                    (Some(source), Some(time)) => {
+                        format!("{what}: {said}, cleared by {} {time}", by(source))
+                    }
+                    _ => format!("{what}: {said}"),
+                }
+            };
+            known.into_iter().flatten().map(say).collect()
         }
     }
 
@@ -689,7 +776,8 @@ mod tests {
             count: 2,
         };
         let hed = universe().find("HED-GP").unwrap();
-        chat.state.add(20, hed, false, &[bob, two]);
+        let said = Mention::new(Source::channel("intel"), 20);
+        chat.state.add(&said, hed, false, &[bob, two]);
         chat.say(30, "Scout", "SV5-8N  Ana");
         assert_eq!(chat.at("HED-GP"), "Bubbles, Bob Two, 1 Sabre");
         assert_eq!(chat.at("SV5-8N"), "Ana, 1 Sabre");
@@ -801,6 +889,107 @@ mod tests {
         chat.say(120, "Scout", "HED-GP  clr");
         chat.state.kill(&kill);
         assert_eq!(chat.at("HED-GP"), format!("Ana (cleared), {lost}"));
+    }
+
+    /// Ana kills Cyd in a Sabre.
+    fn kill_at(time: i64, system: &str) -> Kill {
+        let pilot = super::super::kills::Pilot::made_up;
+        let sabre = types().ship("Sabre").unwrap().id;
+        let mut ana = pilot(0, "Ana");
+        ana.ship = Some(sabre);
+        Kill {
+            id: 7,
+            time,
+            system: universe().find(system).unwrap(),
+            lost: types().ship("Loki").unwrap().id,
+            victim: Some(pilot(2, "Cyd")),
+            attackers: vec![ana],
+            ships: vec![(sabre, 1)],
+        }
+    }
+
+    #[test]
+    fn keeps_each_source_of_a_thing() {
+        let mut chat = Chat::default();
+        chat.say_in("a", 0, "Scout", "HED-GP  Ana  Bob");
+        chat.state.kill(&kill_at(60, "HED-GP"));
+        let said = ["Bob: a 0", "Ana: a 0, zKill 60", "1 Sabre: zKill 60"];
+        assert_eq!(chat.who_said("HED-GP")[..3], said);
+        // Again, by one of them.
+        chat.say_in("a", 90, "Scout", "Ana bubbles");
+        assert!(chat
+            .who_said("HED-GP")
+            .contains(&"Ana: a 90, zKill 60".into()));
+        // A kill is heard of late, after they were named there.
+        let mut chat = Chat::default();
+        chat.say_in("a", 120, "Scout", "HED-GP  Ana");
+        chat.state.kill(&kill_at(60, "HED-GP"));
+        assert_eq!(chat.who_said("HED-GP")[0], "Ana: a 120, zKill 60");
+        // Not if it's of another system: they were there before.
+        let mut chat = Chat::default();
+        chat.say_in("a", 120, "Scout", "HED-GP  Ana");
+        chat.state.kill(&kill_at(60, "SV5-8N"));
+        assert_eq!(chat.who_said("HED-GP"), ["Ana: a 120"]);
+    }
+
+    #[test]
+    fn a_new_report_keeps_who_said_the_same() {
+        let mut chat = Chat::default();
+        chat.say_in("a", 0, "Scout", "HED-GP  Ana  Bob  +2");
+        chat.say_in("b", 60, "Scout", "HED-GP  Ana  +3");
+        // Bob isn't there any more, whoever said so, and only b said 3.
+        assert_eq!(chat.who_said("HED-GP"), ["Ana: a 0, b 60", "+3: b 60"]);
+        chat.say_in("a", 90, "Scout", "HED-GP  Ana  +3");
+        assert_eq!(
+            chat.who_said("HED-GP"),
+            ["Ana: a 90, b 60", "+3: b 60, a 90"]
+        );
+    }
+
+    #[test]
+    fn who_moved_is_said_by_who_saw_them() {
+        let mut chat = Chat::default();
+        chat.say_in("a", 0, "Scout", "HED-GP  Ana  Sabre");
+        chat.say_in("b", 60, "Scout", "SV5-8N  Ana");
+        assert!(chat.who_said("HED-GP").is_empty());
+        // Her ship came along, as old as it was.
+        assert_eq!(chat.who_said("SV5-8N"), ["Ana: b 60", "1 Sabre: b 0"]);
+        // On the way to a place where another saw her already.
+        let mut chat = Chat::default();
+        chat.say_in("a", 0, "Scout", "HED-GP  Ana");
+        chat.state.kill(&kill_at(60, "SV5-8N"));
+        assert!(chat.who_said("HED-GP").is_empty());
+        chat.say_in("a", 90, "Scout", "SV5-8N  Ana");
+        assert!(chat
+            .who_said("SV5-8N")
+            .contains(&"Ana: zKill 60, a 90".into()));
+    }
+
+    #[test]
+    fn knows_who_said_clear() {
+        let mut chat = Chat::default();
+        chat.say_in("a", 0, "Scout", "HED-GP  Ana");
+        chat.say_in("b", 60, "Scout", "HED-GP clr");
+        chat.say_in("a", 70, "Scout", "HED-GP clr");
+        assert_eq!(chat.who_said("HED-GP"), ["Ana: a 0, cleared by b 60"]);
+        // Back: what was said before the clear doesn't count.
+        chat.say_in("b", 120, "Scout", "HED-GP  Ana");
+        assert_eq!(chat.who_said("HED-GP"), ["Ana: b 120"]);
+        // Nor does a kill from before it.
+        let mut chat = Chat::default();
+        chat.say_in("a", 0, "Scout", "HED-GP  Ana");
+        chat.say_in("b", 60, "Scout", "HED-GP clr");
+        chat.state.kill(&kill_at(30, "HED-GP"));
+        assert_eq!(chat.who_said("HED-GP")[0], "Ana: a 0, cleared by b 60");
+    }
+
+    #[test]
+    fn forgets_each_source_in_its_time() {
+        let mut chat = Chat::default();
+        chat.say_in("a", 0, "Scout", "HED-GP  Ana");
+        chat.say_in("b", 60, "Scout", "HED-GP  Ana");
+        chat.state.forget(30);
+        assert_eq!(chat.who_said("HED-GP"), ["Ana: b 60"]);
     }
 
     #[test]
