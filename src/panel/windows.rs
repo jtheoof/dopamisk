@@ -3,9 +3,11 @@
 //! state alive as long as the app, in a window with Dopamisk's title bar.
 //! They're listed in `screens::windows`.
 
+use std::rc::Rc;
+
 use gpui::{
-    prelude::*, px, size, AnyView, AnyWindowHandle, App, Bounds, Context, Entity, TitlebarOptions,
-    Window, WindowBounds, WindowDecorations, WindowId, WindowOptions,
+    prelude::*, px, size, AnyView, AnyWindowHandle, App, Bounds, Context, Entity, SharedString,
+    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowId, WindowOptions,
 };
 use gpui_component::Root;
 
@@ -17,16 +19,22 @@ use super::screens::AnyScreen;
 use super::theme;
 use crate::preview_common::WINDOW_TITLE_PREFIX;
 
+/// Which feature it is, whatever comes before it or goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FeatureId(pub usize);
+
 /// A feature and its window, while it's open.
 pub struct Feature {
-    pub screen: Box<dyn AnyScreen>,
+    pub id: FeatureId,
+    pub screen: Rc<dyn AnyScreen>,
     window: Option<AnyWindowHandle>,
     opening: bool,
 }
 
 impl Feature {
-    pub fn new(screen: Box<dyn AnyScreen>) -> Self {
+    pub fn new(id: FeatureId, screen: Rc<dyn AnyScreen>) -> Self {
         Feature {
+            id,
             screen,
             window: None,
             opening: false,
@@ -42,7 +50,7 @@ impl Feature {
     }
 }
 
-fn window_title(feature: &str) -> String {
+fn window_title(feature: &SharedString) -> String {
     format!("{WINDOW_TITLE_PREFIX}{feature}")
 }
 
@@ -64,15 +72,23 @@ pub fn raise(window: AnyWindowHandle, title: String, cx: &mut App) -> bool {
 }
 
 impl Panel {
+    pub fn feature(&self, id: FeatureId) -> Option<&Feature> {
+        self.features.iter().find(|f| f.id == id)
+    }
+
+    fn feature_mut(&mut self, id: FeatureId) -> Option<&mut Feature> {
+        self.features.iter_mut().find(|f| f.id == id)
+    }
+
     /// Open a feature's window, or raise it if it's open.
-    pub fn open_feature(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub fn open_feature(&mut self, id: FeatureId, cx: &mut Context<Self>) {
         let panel = cx.entity();
         let shared = self.shared.clone();
-        let Some(feature) = self.features.get_mut(index) else {
+        let Some(feature) = self.feature_mut(id) else {
             return;
         };
         if let Some(window) = feature.window {
-            if raise(window, window_title(feature.screen.title()), cx) {
+            if raise(window, window_title(&feature.screen.title(cx)), cx) {
                 return;
             }
             feature.window = None;
@@ -81,9 +97,10 @@ impl Panel {
             return;
         }
         feature.opening = true;
-        let title = feature.screen.title();
-        let (w, h) = (shared.config(cx).windows.get(title).copied())
-            .unwrap_or_else(|| feature.screen.default_size());
+        let screen = feature.screen.clone();
+        let title = screen.title(cx);
+        let (w, h) = (shared.config(cx).windows.get(&*title).copied())
+            .unwrap_or_else(|| screen.default_size());
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
@@ -91,7 +108,7 @@ impl Panel {
                 cx,
             ))),
             titlebar: Some(TitlebarOptions {
-                title: Some(window_title(title).into()),
+                title: Some(window_title(&title).into()),
                 ..Default::default()
             }),
             app_id: Some("dopamisk".into()),
@@ -100,13 +117,15 @@ impl Panel {
             ..Default::default()
         };
         let opened = cx.open_window(options, move |window, cx| {
-            let frame = cx.new(|cx| Frame::new(panel, index, window, cx));
+            let frame = cx.new(|cx| Frame::new(panel, id, screen, window, cx));
             cx.new(|cx| Root::new(frame, window, cx))
         });
         cx.spawn(async move |this, cx| {
             let opened = opened.await;
             let _ = this.update(cx, |panel, cx| {
-                let feature = &mut panel.features[index];
+                let Some(feature) = panel.feature_mut(id) else {
+                    return;
+                };
                 feature.opening = false;
                 match opened {
                     Ok(window) => {
@@ -126,8 +145,8 @@ impl Panel {
 
     /// Close a feature's window, unless it's writing. What's being typed
     /// is kept first.
-    pub fn close_feature(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(job) = self.features[index].screen.busy(cx) {
+    pub fn close_feature(&mut self, id: FeatureId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(job) = self.feature(id).and_then(|f| f.screen.busy(cx)) {
             eprintln!("Panel: not closing while busy ({job})");
             return;
         }
@@ -151,7 +170,8 @@ impl Panel {
 /// A feature's window: the title bar, and the feature in all the rest.
 struct Frame {
     panel: Entity<Panel>,
-    index: usize,
+    id: FeatureId,
+    screen: Rc<dyn AnyScreen>,
     view: AnyView,
     walk: Entity<Walk>,
     menu: Entity<ContextMenu>,
@@ -161,20 +181,18 @@ struct Frame {
 impl Frame {
     fn new(
         panel: Entity<Panel>,
-        index: usize,
+        id: FeatureId,
+        screen: Rc<dyn AnyScreen>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let shared = panel.read(cx).shared.clone();
-        let walk = Walk::new(&panel, Of::Feature(index), window, cx);
-        let view = panel.update(cx, |p, cx| {
-            p.features[index].screen.view(&shared, window, cx)
-        });
-        let title = panel.read(cx).features[index].screen.title();
+        let walk = Walk::new(&panel, Of::Feature(screen.clone()), window, cx);
+        let view = screen.view(&shared, window, cx);
         let weak = panel.downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             // `close_feature` does it.
-            weak.update(cx, |p, cx| p.close_feature(index, window, cx))
+            weak.update(cx, |p, cx| p.close_feature(id, window, cx))
                 .is_err()
         });
         let menu = cx.new(|cx| ContextMenu::new(window, cx));
@@ -182,12 +200,10 @@ impl Frame {
         let changed = move |cx: &mut App| {
             let _ = frame.update(cx, |_, cx| cx.notify());
         };
-        let screen = panel.update(cx, |p, cx| {
-            p.features[index].screen.observe(Box::new(changed), cx)
-        });
+        let changes = screen.observe(Box::new(changed), cx);
         let subs = vec![
             // Its menu may have other items, or none.
-            screen,
+            changes,
             // The `⋮` is lit while it's open.
             cx.observe(&menu, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, |frame, _, cx| {
@@ -195,20 +211,22 @@ impl Frame {
                 // The dock shows which window has the focus.
                 frame.panel.update(cx, |_, cx| cx.notify());
             }),
-            cx.observe_window_bounds(window, move |_, window, cx| {
+            cx.observe_window_bounds(window, move |frame, window, cx| {
                 let Some(size) = chrome::floating_size(window) else {
                     return;
                 };
-                if shared.config(cx).windows.get(title) != Some(&size) {
+                let title = frame.screen.title(cx);
+                if shared.config(cx).windows.get(&*title) != Some(&size) {
                     shared.edit(cx, move |c| {
-                        c.windows.insert(title.into(), size);
+                        c.windows.insert(title.to_string(), size);
                     });
                 }
             }),
         ];
         Frame {
             panel,
-            index,
+            id,
+            screen,
             view,
             walk,
             menu,
@@ -219,16 +237,16 @@ impl Frame {
 
 impl Render for Frame {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let screen = &self.panel.read(cx).features[self.index].screen;
-        let (title, icon) = (screen.title(), TitleIcon::Glyph(Box::new(screen.icon())));
-        let (panel, index) = (self.panel.downgrade(), self.index);
+        let screen = self.screen.clone();
+        let (title, icon) = (screen.title(cx), TitleIcon::Glyph(Box::new(screen.icon())));
+        let (panel, id) = (self.panel.downgrade(), self.id);
         let close = move |window: &mut Window, cx: &mut gpui::App| {
-            let closed = panel.update(cx, |p, cx| p.close_feature(index, window, cx));
+            let closed = panel.update(cx, |p, cx| p.close_feature(id, window, cx));
             if closed.is_err() {
                 window.remove_window();
             }
         };
-        let (panel, has_menu) = (self.panel.clone(), !screen.menu(cx).is_empty());
+        let has_menu = !screen.menu(cx).is_empty();
         if !has_menu && self.menu.read(cx).is_open() {
             // Its tab was left meanwhile.
             let menu = self.menu.clone();
@@ -238,7 +256,7 @@ impl Render for Frame {
         }
         let menu = has_menu.then(|| WindowMenu {
             menu: self.menu.clone(),
-            items: Box::new(move |cx| panel.read(cx).features[index].screen.menu(cx)),
+            items: Box::new(move |cx| screen.menu(cx)),
         });
         let bar = chrome::title_bar(title, icon, menu, close, window, cx);
         chrome::window_frame(window, cx)

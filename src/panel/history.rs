@@ -292,12 +292,12 @@ impl Trail {
 }
 
 /// Which screens a window has.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Of {
     /// The panel's, the one picked in the sidebar.
     Panel,
-    /// A feature's own, by its index.
-    Feature(usize),
+    /// A feature's own.
+    Feature(Rc<dyn AnyScreen>),
 }
 
 /// The history of a window, and what moves in it: the mouse's side buttons,
@@ -337,7 +337,7 @@ impl Walk {
                 });
             };
             let p = panel.clone();
-            let screens: Vec<Subscription> = match of {
+            let screens: Vec<Subscription> = match &of {
                 Of::Panel => {
                     let count = p.read(cx).screens.len();
                     let watch = |i: usize| {
@@ -346,13 +346,7 @@ impl Walk {
                     };
                     (0..count).map(watch).collect()
                 }
-                Of::Feature(i) => {
-                    let watch = |p: &mut Panel, cx: &mut Context<Panel>| {
-                        let screen = &p.features[i].screen;
-                        screen.observe(Box::new(changed), cx)
-                    };
-                    vec![panel.update(cx, watch)]
-                }
+                Of::Feature(screen) => vec![screen.observe(Box::new(changed), cx)],
             };
             let mut subs = vec![
                 cx.observe_in(panel, window, |walk, _, window, cx| walk.look(window, cx)),
@@ -383,13 +377,13 @@ impl Walk {
 
     fn here(&self, cx: &App) -> Stop {
         let panel = self.panel.read(cx);
-        let (screen, of) = match self.of {
-            Of::Panel => (panel.active, &panel.screens[panel.active]),
-            Of::Feature(i) => (i, &panel.features[i].screen),
+        let screen = match self.of {
+            Of::Panel => panel.active,
+            Of::Feature(_) => 0,
         };
         Stop {
             screen,
-            place: of.place(cx),
+            place: screen_of(panel, &self.of, screen).place(cx),
             focus: None,
         }
     }
@@ -402,7 +396,7 @@ impl Walk {
         };
         if let Some(left) = trail.at(here) {
             left.focus = window.focused(cx);
-            let screen = screen_of(self.panel.read(cx), self.of, left.screen);
+            let screen = screen_of(self.panel.read(cx), &self.of, left.screen);
             left.place = screen.left(&left.place, cx);
         }
     }
@@ -437,10 +431,10 @@ impl Walk {
         let Some(trail) = &mut self.trail else {
             return;
         };
-        let screen = screen_of(self.panel.read(cx), self.of, trail.here.screen);
+        let screen = screen_of(self.panel.read(cx), &self.of, trail.here.screen);
         trail.here.place = screen.left(&trail.here.place, cx);
         trail.here.focus = focus.clone();
-        let (panel, of) = (self.panel.clone(), self.of);
+        let (panel, of) = (self.panel.clone(), &self.of);
         let went = trail.go(way, |stop| {
             panel.update(cx, |p, cx| {
                 let arrival = screen_of(p, of, stop.screen).go(&stop.place, cx);
@@ -469,10 +463,10 @@ impl Walk {
     }
 }
 
-fn screen_of(panel: &Panel, of: Of, index: usize) -> &dyn AnyScreen {
+fn screen_of<'a>(panel: &'a Panel, of: &'a Of, index: usize) -> &'a dyn AnyScreen {
     match of {
         Of::Panel => panel.screens[index].as_ref(),
-        Of::Feature(i) => panel.features[i].screen.as_ref(),
+        Of::Feature(screen) => screen.as_ref(),
     }
 }
 

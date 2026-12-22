@@ -22,9 +22,10 @@ mod ship_symbols;
 mod sync;
 mod threats;
 
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use gpui::{prelude::*, AnyView, App, Context, Entity, Render, Subscription, Window};
+use gpui::{prelude::*, AnyView, App, Context, Entity, Render, SharedString, Subscription, Window};
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
@@ -47,7 +48,7 @@ use crate::version_check::UpdateStatus;
 pub use threats::Regions;
 
 /// The screens in the order of the sidebar. One line each.
-pub fn all(shared: &Shared, cx: &mut App) -> Vec<Box<dyn AnyScreen>> {
+pub fn all(shared: &Shared, cx: &mut App) -> Vec<Rc<dyn AnyScreen>> {
     vec![
         new::<display::Display>(shared, cx),
         new::<characters::Characters>(shared, cx),
@@ -62,7 +63,7 @@ pub fn all(shared: &Shared, cx: &mut App) -> Vec<Box<dyn AnyScreen>> {
 
 /// The features with windows of their own, in the order of the sidebar,
 /// below the screens.
-pub fn windows(shared: &Shared, cx: &mut App) -> Vec<Box<dyn AnyScreen>> {
+pub fn windows(shared: &Shared, cx: &mut App) -> Vec<Rc<dyn AnyScreen>> {
     vec![
         new::<reports::Reports>(shared, cx),
         new::<feed::Feed>(shared, cx),
@@ -81,6 +82,11 @@ pub trait Screen: Sized + 'static {
     /// The icon, for a screen whose own isn't one of the set.
     fn icon() -> Icon {
         Icon::new(Self::ICON)
+    }
+
+    /// What it's called, if not always the same.
+    fn title(&self) -> SharedString {
+        Self::TITLE.into()
     }
 
     /// The size of its window the first time, for a feature with one.
@@ -231,7 +237,8 @@ pub struct Status {
 
 /// A screen behind its type, for the panel to hold the five together.
 pub trait AnyScreen {
-    fn title(&self) -> &'static str;
+    /// What it's called now: a feature of which there are several says which.
+    fn title(&self, cx: &App) -> SharedString;
     fn icon(&self) -> Icon;
     fn news(&self, cx: &App) -> News;
     fn default_size(&self) -> (u32, u32);
@@ -249,14 +256,14 @@ pub trait AnyScreen {
     fn observe(&self, changed: Box<dyn Fn(&mut App)>, cx: &mut App) -> Subscription;
 }
 
-fn new<S: Screen>(shared: &Shared, cx: &mut App) -> Box<dyn AnyScreen> {
+fn new<S: Screen>(shared: &Shared, cx: &mut App) -> Rc<dyn AnyScreen> {
     let shared = shared.clone();
-    Box::new(cx.new(|cx| S::new(&shared, cx)))
+    Rc::new(cx.new(|cx| S::new(&shared, cx)))
 }
 
 impl<S: Screen> AnyScreen for Entity<S> {
-    fn title(&self) -> &'static str {
-        S::TITLE
+    fn title(&self, cx: &App) -> SharedString {
+        self.read(cx).title()
     }
 
     fn icon(&self) -> Icon {
