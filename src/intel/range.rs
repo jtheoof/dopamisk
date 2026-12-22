@@ -1,5 +1,5 @@
-//! How near intel is to count: the range chosen in an Intel window, or for
-//! the list over the map, which its popups follow.
+//! How near intel is to count: the range chosen in an Intel window. The
+//! map's cards follow the main one's.
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,10 +16,10 @@ pub struct Range {
 }
 
 impl Range {
-    /// The map's list's, with the characters where they are now.
-    pub fn new(config: &Config, positions: &[(String, usize)]) -> Range {
-        let feed = &config.intel.feed;
-        Range::of(feed.near, feed.jumps, config, positions)
+    /// The main Intel window's, with the characters where they are now.
+    pub fn main(config: &Config, positions: &[(String, usize)]) -> Range {
+        let main = config.intel.main();
+        Range::of(main.near, main.jumps, config, positions)
     }
 
     /// So near, or so many jumps away.
@@ -92,8 +92,8 @@ mod tests {
         config.main_character = Some("Main".into());
         config.map.regions = vec!["Catch".into()];
         let mut has = |near| {
-            config.intel.feed.near = near;
-            let range = Range::new(&config, &alts);
+            config.intel.windows[0].near = near;
+            let range = Range::main(&config, &alts);
             ["Perimeter", "Amarr", "HED-GP"].map(|name| range.has(system(name), &jumps))
         };
         assert_eq!(has(Near::Jumps), [true, false, false]);

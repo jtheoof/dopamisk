@@ -29,7 +29,7 @@ const MAKERS: [(&str, usize); 15] = [
 
 /// How a label doesn't begin, and the name that the action has.
 const TAKEN: [(&str, &str); 12] = [
-    ("Close Feed", "Hide Feed"),
+    ("Close Intel List", "Hide Intel List"),
     ("Configure", "Edit"),
     ("Create", "New … or Add …"),
     ("Delete", "Remove"),

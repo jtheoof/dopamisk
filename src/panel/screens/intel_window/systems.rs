@@ -34,6 +34,8 @@ pub struct State {
     /// The player hasn't seen it.
     pub new: bool,
     pub open: bool,
+    /// The map it's over shows it.
+    pub picked: bool,
 }
 
 /// A system's row, which a press opens, with what's `below` it then.
@@ -50,7 +52,7 @@ pub fn row(
     // gpui keeps the one the pointer was on when it left the window.
     let here = window.is_window_hovered();
     let over = window.use_keyed_state((id.clone(), "over"), cx, |_, _| false);
-    let lit = here && *over.read(cx);
+    let lit = state.picked || (here && *over.read(cx));
     let ink = if lit { look.t.on_fill() } else { *look.t };
     let look = &Drawing { t: &ink, ..*look };
     let t = look.t;
@@ -122,6 +124,7 @@ pub fn row(
         .pr(size::S16)
         .py(padding(compact))
         .cursor_pointer()
+        .when(state.picked, |d| d.bg(color(t.selected)))
         .hover(|s| if here { s.bg(color(t.hover)) } else { s })
         .active(|s| s.bg(color(t.pressed)))
         .on_hover(move |on, _, cx| {

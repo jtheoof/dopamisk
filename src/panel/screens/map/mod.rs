@@ -3,7 +3,7 @@
 //! of them. What it works out is in `crate::map`; here are its state
 //! (this file), its window (`view`), the drawing (`canvas`), the popups
 //! over it (`popup`) and the ships that turn around systems (`ships`).
-//! The list of what happened lately is the Feed's.
+//! The list of intel over it is the Intel window's view.
 //!
 //! It follows the main character, the configured one or the first that's
 //! logged in: the region's tab goes where they go, until another region
@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use gpui::{prelude::*, Context, Entity, Task, Window};
 use gpui_kit_assets::IconName;
 
+use super::intel_window::{self, IntelWindow};
 use super::{Screen, Shared};
 use crate::config::MapSettings;
 use crate::eve_api::Api;
@@ -114,11 +115,13 @@ struct At {
     /// As it was when one left: another of these is no other place.
     follow: bool,
     camera: Option<Camera>,
+    /// Where the list of intel is.
+    list: intel_window::At,
 }
 
 impl PartialEq for At {
     fn eq(&self, other: &Self) -> bool {
-        let of = |at: &At| (at.tab, at.around, at.picked);
+        let of = |at: &At| (at.tab, at.around, at.picked, at.list);
         of(self) == of(other)
     }
 }
@@ -204,8 +207,9 @@ pub struct Map {
     /// Where those reported turned out to be friends, and when they were:
     /// the popup that opened for it stays its time, and says so.
     turned: HashMap<usize, i64>,
-    /// Whether what happened lately is listed.
+    /// Whether the intel is listed over it.
     listing: bool,
+    list: Entity<IntelWindow>,
     status: Rc<Status>,
     timer: Timer,
     lens: Rc<RefCell<Lens>>,
@@ -244,7 +248,10 @@ impl Screen for Map {
             _ => None,
         };
         let new_eden = Rc::new(Chart::new(data, Kind::NewEden));
+        let list = cx.new(|cx| IntelWindow::new(shared, cx));
         let subs = vec![
+            // Its tab is a step for Back.
+            cx.observe(&list, |_, _, cx| cx.notify()),
             cx.observe(&shared.intel, |map, _, cx| map.heard(cx)),
             cx.subscribe(&shared.intel, |map, _, news: &News, cx| map.came(news, cx)),
             cx.observe(&shared.happened, |_, _, cx| cx.notify()),
@@ -293,6 +300,7 @@ impl Screen for Map {
             closed: HashMap::new(),
             turned: HashMap::new(),
             listing: settings.feed_open,
+            list,
             settings,
             status: Rc::default(),
             timer: Timer::default(),
@@ -315,13 +323,14 @@ impl Screen for Map {
         view::MapView::new(state, shared, window, cx)
     }
 
-    fn place(&self, _: &gpui::App) -> Place {
+    fn place(&self, cx: &gpui::App) -> Place {
         let at = At {
             tab: self.tab,
             around: self.around.filter(|_| self.tab == Tab::Nearby),
             picked: self.picked,
             follow: self.follow,
             camera: None,
+            list: self.list.read(cx).at(),
         };
         Place::new(at).led(self.led)
     }
@@ -348,6 +357,20 @@ impl Screen for Map {
         if !self.tabs().contains(&at.tab) {
             return Arrival::Gone;
         }
+        let now = self.place(cx).get::<At>().copied();
+        let only_list = |now: At| {
+            now != *at
+                && now
+                    == At {
+                        list: now.list,
+                        ..*at
+                    }
+        };
+        if !self.listing && now.is_some_and(only_list) {
+            // Nothing would be seen of it.
+            return Arrival::Gone;
+        }
+        self.list.update(cx, |list, cx| list.go_to(at.list, cx));
         self.by_hand(cx, |map, _| {
             if at.tab != map.tab {
                 // Not to a region that my main has left.
@@ -539,7 +562,7 @@ impl Map {
         self.by_hand(cx, |map, cx| map.show(system, cx));
     }
 
-    /// List what happened lately, or put the list away.
+    /// List the intel, or put the list away.
     fn list(&mut self, on: bool, cx: &mut Context<Self>) {
         self.by_hand(cx, |map, _| map.listing = on);
         cx.notify();

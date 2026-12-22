@@ -35,7 +35,7 @@ const LAST: usize = 5;
 const LONGEST: usize = 300;
 
 pub struct Details {
-    number: u32,
+    viewer: u32,
     system: usize,
     /// Who and what is there, if anyone's named.
     there: Option<Popup>,
@@ -61,7 +61,7 @@ impl Said {
 }
 
 impl Details {
-    pub fn of(row: &System, own: &Filters, shared: &Shared, cx: &App) -> Details {
+    pub fn of(row: &System, own: &Filters, viewer: u32, shared: &Shared, cx: &App) -> Details {
         let system = row.system;
         let (intel, happened) = (shared.intel.read(cx), shared.happened.read(cx));
         let who = shared.standings.read(cx).known();
@@ -122,7 +122,7 @@ impl Details {
         let there = card(&note, true, &who, |id| known.stats(id)).map(|card| card.popup);
         let asked = |e: &&Rc<Entry>| row.entries.contains(&e.id) && !e.alerts.is_empty();
         Details {
-            number: own.number,
+            viewer,
             system,
             there,
             said,
@@ -138,7 +138,7 @@ impl Details {
             .flat_map(|popup| popup.friends.clone())
             .collect();
         let side = (f32::from(size::POPUP_PICTURE) * window.scale_factor()).round() as u32;
-        let (viewer, map) = (Viewer::IntelOpen(self.number), &shared.config(cx).map);
+        let (viewer, map) = (Viewer::IntelOpen(self.viewer), &shared.config(cx).map);
         let missing = (shared.pilots.read(cx)).missing(viewer, &shown, &friends, map, side);
         if let Some(missing) = missing {
             let pilots = shared.pilots.clone();
@@ -167,7 +167,7 @@ impl Details {
             data: eve_data::universe(),
             known: drawing.known,
             who: drawing.who,
-            viewer: Viewer::IntelOpen(self.number),
+            viewer: Viewer::IntelOpen(self.viewer),
             tags: map.tags,
             pictures: map.pictures,
             ages: false,

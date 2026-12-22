@@ -22,7 +22,7 @@ use crate::map::intel::kills_begin_within;
 use crate::notifications::Notification;
 
 /// Kills count as reported within so many jumps of my characters, if the
-/// Feed doesn't say how near: they come from all of New Eden.
+/// main Intel window has all of New Eden: they come from all of New Eden.
 const NEAR: u32 = 9;
 /// How many kills are kept.
 const KILLS: usize = 1000;
@@ -90,10 +90,10 @@ impl Happened {
     fn choose(&mut self, cx: &App) -> bool {
         let config = self.store.read(cx).config();
         let intel = self.intel.read(cx);
-        let range = Range::new(config, &intel.positions);
+        let main = Range::main(config, &intel.positions);
         let windows = config.intel.windows.iter();
         let windows = windows.map(|w| Range::of(w.near, w.jumps, config, &intel.positions));
-        (self.history).choose(&config.feed, range, windows.collect(), &intel.jumps)
+        (self.history).choose(main, windows.collect(), &intel.jumps)
     }
 
     /// Reports and kills came.

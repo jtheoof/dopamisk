@@ -200,8 +200,6 @@ pub mod size {
     pub const MAP_FACT: Pixels = px(20.);
     /// The two buttons over it.
     pub const MAP_BUTTONS: Pixels = px(72.);
-    /// Where an entry's words begin, after its age and icon.
-    pub const FEED_WORDS: Pixels = px(58.);
     /// One of what EVE told last, in the form for an alert: two lines.
     pub const LATEST_ROW: Pixels = px(44.);
     /// The same over the map. With the map at its narrowest

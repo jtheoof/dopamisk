@@ -78,12 +78,11 @@ impl<K: Eq + Hash, T> Answers<K, T> {
 pub enum Viewer {
     Notifications,
     Map,
-    /// An Intel window, by its number, and the row that's open in it.
+    /// An Intel window, by its number, and the row that's open in it. The
+    /// map's list has 0.
     Intel(u32),
     IntelOpen(u32),
     Assets,
-    /// The list of what happened, over the map.
-    MapFeed,
     /// What's searched for there, after all that's in sight.
     IntelSearch(u32),
 }

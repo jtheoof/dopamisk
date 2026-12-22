@@ -25,8 +25,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Div, ElementId, Entity, IntoElement, KeyDownEvent,
-    MouseMoveEvent, Pixels, Render, SharedString, Stateful, Subscription, Task, Window,
+    div, prelude::*, AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle,
+    IntoElement, KeyDownEvent, MouseMoveEvent, Pixels, Render, SharedString, Stateful,
+    Subscription, Task, Window,
 };
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
@@ -48,7 +49,7 @@ use crate::intel::range::{label, Range};
 use crate::intel::source::Source;
 use crate::panel::app::show_screen;
 use crate::panel::eve_notifications::Lacks;
-use crate::panel::history::{Arrival, Place};
+use crate::panel::history::{self, Arrival};
 use crate::panel::intel::Reading;
 use crate::panel::kit::{
     content_size, icons, square, Button, CheckItem, CheckLine, CheckList, Checked, Choice, Choices,
@@ -70,12 +71,7 @@ const JUMPS: [u32; 4] = [3, 5, 7, 9];
 
 /// What a window shows: its entry in the config.
 fn filters(shared: &Shared, number: u32, cx: &App) -> Filters {
-    let windows = &shared.config(cx).intel.windows;
-    let own = windows.iter().find(|w| w.number == number);
-    own.cloned().unwrap_or_else(|| Filters {
-        number,
-        ..Filters::default()
-    })
+    shared.config(cx).intel.window(number)
 }
 
 fn edit(shared: &Shared, number: u32, cx: &mut App, set: impl Fn(&mut Filters) + Send + 'static) {
@@ -84,6 +80,44 @@ fn edit(shared: &Shared, number: u32, cx: &mut App, set: impl Fn(&mut Filters) +
             set(own);
         }
     });
+}
+
+/// What the main window shows of near and far, for what goes by it.
+pub fn chosen(shared: &Shared, cx: &App) -> String {
+    let main = shared.config(cx).intel.main();
+    label(main.near, main.jumps)
+}
+
+/// Why there can't be any intel with the main window on "Only My Alerts", if
+/// that's so. And whether Alerts can help.
+pub fn no_alerts(shared: &Shared, cx: &App) -> Option<(&'static str, bool)> {
+    let config = shared.config(cx);
+    if config.intel.main().near != Near::Alerts {
+        return None;
+    }
+    let intel = |r: &Rule| matches!(r.when, When::Intel(_)) && r.when.problem().is_none();
+    if shared.status.read(cx).one_window {
+        return Some(("Alerts need Dopamisk running", false));
+    }
+    (!config.alerts.active().any(intel)).then_some(("No alert for intel is on", true))
+}
+
+/// How much the player hasn't seen of what a window has in either tab.
+pub fn news(shared: &Shared, number: u32, cx: &App) -> News {
+    let own = filters(shared, number, cx);
+    let (config, intel) = (shared.config(cx), shared.intel.read(cx));
+    let asked = Asked {
+        window: &own,
+        term: "",
+        flying: &Flying::default(),
+        jumps: &intel.jumps,
+        range: &Range::of(own.near, own.jumps, config, &intel.positions),
+        who: &shared.standings.read(cx).known(),
+        now: now(),
+        expires: i64::from(config.intel.expire_secs),
+    };
+    let happened = shared.happened.read(cx);
+    happened.news_of(happened.kept().iter().filter(|e| asked.lists(e)))
 }
 
 pub struct IntelWindow {
@@ -95,7 +129,19 @@ pub struct IntelWindow {
     only: Option<usize>,
 }
 
+/// Where one is in the window.
+pub type At = (Tab, Option<usize>);
+
 impl IntelWindow {
+    /// The tab, and the system Messages is about alone.
+    pub fn at(&self) -> At {
+        (self.tab, self.only)
+    }
+
+    pub fn go_to(&mut self, (tab, only): At, cx: &mut Context<Self>) {
+        self.pick(tab, only, cx);
+    }
+
     fn open(&mut self, tab: Tab, only: Option<usize>, cx: &mut Context<Self>) {
         if (tab, only) != (self.tab, self.only) {
             (self.tab, self.only) = (tab, only);
@@ -182,13 +228,13 @@ impl Screen for IntelWindow {
         vec![vec![compact], orders, parts]
     }
 
-    fn place(&self, _: &App) -> Place {
-        Place::new((self.tab, self.only))
+    fn place(&self, _: &App) -> history::Place {
+        history::Place::new(self.at())
     }
 
-    fn go(&mut self, to: &Place, cx: &mut Context<Self>) -> Arrival {
-        if let Some(&(tab, only)) = to.get() {
-            self.pick(tab, only, cx);
+    fn go(&mut self, to: &history::Place, cx: &mut Context<Self>) -> Arrival {
+        if let Some(&at) = to.get() {
+            self.go_to(at, cx);
         }
         Arrival::There
     }
@@ -204,20 +250,7 @@ impl Screen for IntelWindow {
     }
 
     fn news(&self, cx: &App) -> News {
-        let own = filters(&self.shared, self.number, cx);
-        let (config, intel) = (self.shared.config(cx), self.shared.intel.read(cx));
-        let asked = Asked {
-            window: &own,
-            term: "",
-            flying: &Flying::default(),
-            jumps: &intel.jumps,
-            range: &Range::of(own.near, own.jumps, config, &intel.positions),
-            who: &self.shared.standings.read(cx).known(),
-            now: now(),
-            expires: i64::from(config.intel.expire_secs),
-        };
-        let happened = self.shared.happened.read(cx);
-        happened.news_of(happened.kept().iter().filter(|e| asked.lists(e)))
+        news(&self.shared, self.number, cx)
     }
 
     fn view(
@@ -226,7 +259,7 @@ impl Screen for IntelWindow {
         window: &mut Window,
         cx: &mut Context<IntelWindowView>,
     ) -> IntelWindowView {
-        IntelWindowView::new(state, shared, window, cx)
+        IntelWindowView::new(state, Place::Window, shared, window, cx)
     }
 }
 
@@ -318,10 +351,32 @@ impl Counts {
     }
 }
 
+/// Where the view is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Window,
+    /// Over the map's side, no higher than it has to be. It's about the
+    /// main window's filters.
+    Map,
+}
+
+/// What the view asks for, over the map.
+pub enum Event {
+    /// Show this system there.
+    Pick(usize),
+    /// Put the list away.
+    Close,
+}
+
+impl EventEmitter<Event> for IntelWindowView {}
+
 pub struct IntelWindowView {
     state: Entity<IntelWindow>,
     shared: Shared,
+    place: Place,
     number: u32,
+    /// Its number among those who show pilots: the window's, or none.
+    viewer: u32,
     tab: Tab,
     only: Option<usize>,
     own: Filters,
@@ -350,6 +405,12 @@ pub struct IntelWindowView {
     /// alliances were known then.
     flying: Flying,
     answered: usize,
+    /// The system picked on the map it's over.
+    picked: Option<usize>,
+    /// How high the rows were when last in sight, over the map.
+    heights: HashMap<usize, Pixels>,
+    /// What the keyboard is on inside it.
+    focus: FocusHandle,
     /// The ages in sight, as drawn last.
     ages: Vec<String>,
     pointer: Pointer,
@@ -362,13 +423,18 @@ pub struct IntelWindowView {
 }
 
 impl IntelWindowView {
-    fn new(
+    pub fn new(
         state: Entity<IntelWindow>,
+        place: Place,
         shared: &Shared,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let number = state.read(cx).number;
+        let viewer = match place {
+            Place::Window => number,
+            Place::Map => 0,
+        };
         let search = cx.new(|cx| InputState::new(window, cx));
         let (near, pick) = Choices::new(window, cx, |this: &mut Self, near, _, cx| {
             this.set_near(near, cx);
@@ -416,11 +482,11 @@ impl IntelWindowView {
             cx.observe_in(&shared.store, window, |this, _, window, cx| {
                 this.configured(window, cx)
             }),
-            cx.on_release(|this, cx| {
+            cx.on_release(move |this, cx| {
                 this.shared.pilots.update(cx, |known, _| {
-                    known.close(Viewer::Intel(this.number));
-                    known.close(Viewer::IntelOpen(this.number));
-                    known.close(Viewer::IntelSearch(this.number));
+                    known.close(Viewer::Intel(viewer));
+                    known.close(Viewer::IntelOpen(viewer));
+                    known.close(Viewer::IntelSearch(viewer));
                 });
             }),
         ];
@@ -438,7 +504,9 @@ impl IntelWindowView {
             only: state.read(cx).only,
             state,
             shared: shared.clone(),
+            place,
             number,
+            viewer,
             range: Range::default(),
             search,
             near,
@@ -457,6 +525,9 @@ impl IntelWindowView {
             open: None,
             flying: Flying::default(),
             answered: 0,
+            picked: None,
+            heights: HashMap::new(),
+            focus: cx.focus_handle(),
             ages: Vec::new(),
             pointer: Pointer::default(),
             looking: None,
@@ -467,6 +538,24 @@ impl IntelWindowView {
         view.show_near(window, cx);
         view.update(cx);
         view
+    }
+
+    /// Put the keyboard on the choice of how near.
+    pub fn focus_choice(&self, window: &mut Window, cx: &mut App) {
+        let focus = self.near.focus_handle(cx);
+        window.focus(&focus, cx);
+    }
+
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
+    }
+
+    /// The map shows this system.
+    pub fn set_picked(&mut self, system: Option<usize>, cx: &mut Context<Self>) {
+        if self.picked != system {
+            self.picked = system;
+            cx.notify();
+        }
     }
 
     fn set_near(&mut self, (near, jumps): (Near, u32), cx: &mut Context<Self>) {
@@ -581,7 +670,7 @@ impl IntelWindowView {
             true => Vec::new(),
             false => kinds.chain(said).chain(killed).collect(),
         };
-        let viewer = Viewer::IntelSearch(self.number);
+        let viewer = Viewer::IntelSearch(self.viewer);
         self.flying = Flying::find(viewer, &term, pilots, &self.shared, cx);
         self.answered = self.shared.pilots.read(cx).answered();
 
@@ -685,6 +774,24 @@ impl IntelWindowView {
         }
     }
 
+    /// How high the list is with all of its rows in sight. Those out of it
+    /// are as high as they were, or guessed.
+    fn list_height(&mut self) -> Pixels {
+        let guess = self.row_height();
+        let heights: Vec<(usize, Option<Pixels>)> = match self.tab {
+            Tab::Systems => self.systems.heights().collect(),
+            Tab::Messages => self.messages.heights().collect(),
+        };
+        let before = std::mem::take(&mut self.heights);
+        let mut all = Pixels::ZERO;
+        for (key, high) in heights {
+            let high = high.or_else(|| before.get(&key).copied());
+            all += high.unwrap_or(guess);
+            self.heights.extend(high.map(|high| (key, high)));
+        }
+        all
+    }
+
     fn row_height(&self) -> Pixels {
         let side = intel_pictures::side(self.own.pictures, self.own.compact);
         intel_rows::row_height(self.own.compact, intel_pictures::line(side))
@@ -725,9 +832,13 @@ impl IntelWindowView {
             Lacks::Keyring(_) => "EVE's notifications can't be read without a keyring.".into(),
             lacks => SharedString::from(lacks.says()),
         });
+        let also = match self.place {
+            Place::Window => "Also for the map's list.",
+            Place::Map => "Also for the Intel window.",
+        };
         let foot = Foot {
             link: "Change on Intel Sources".into(),
-            notes: lacks.into_iter().collect(),
+            notes: [also.into()].into_iter().chain(lacks).collect(),
         };
         self.sources
             .update(cx, |list, cx| list.set(says, items, foot, cx));
@@ -801,10 +912,17 @@ impl IntelWindowView {
         }
     }
 
-    /// A system's row was pressed: open it, or close it.
+    /// A system's row was pressed: open it, or close it. Over the map, the
+    /// map shows it, if it has it.
     fn press(&mut self, system: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.open = (self.open != Some(system)).then_some(system);
         self.see(|e| e.system == Some(system), cx);
+        if self.place == Place::Map && eve_data::universe().systems[system].map.is_some() {
+            self.open = None;
+            cx.emit(Event::Pick(system));
+            cx.notify();
+            return;
+        }
+        self.open = (self.open != Some(system)).then_some(system);
         // In sight, all of it, once that's drawn.
         let view = cx.entity();
         window.on_next_frame(move |window, cx| {
@@ -921,6 +1039,7 @@ pub struct Drawing<'a> {
     narrow: bool,
     /// How wide the systems' column is.
     place: Pixels,
+    viewer: u32,
     t: &'a Tokens,
 }
 
@@ -939,7 +1058,7 @@ impl Drawing<'_> {
         Some(Pictures {
             known: self.known,
             who: self.who,
-            viewer: Viewer::Intel(self.window.number),
+            viewer: Viewer::Intel(self.viewer),
             side: self.side()?,
             t: self.t,
         })
@@ -960,7 +1079,7 @@ impl Pictured for IntelWindowView {
 
     fn want_pictures(&self, cx: &mut Context<Self>) {
         let side = intel_pictures::side(self.own.pictures, self.own.compact);
-        let (viewer, scale, shared) = (Viewer::Intel(self.number), self.scale, &self.shared);
+        let (viewer, scale, shared) = (Viewer::Intel(self.viewer), self.scale, &self.shared);
         let named = |line: &Line| -> Vec<Picture> {
             match line {
                 Line::System(row) => row.named(),
@@ -993,6 +1112,7 @@ impl Render for IntelWindowView {
             _ => "Messages".to_string(),
         };
         let state = self.state.clone();
+        let over_map = self.place == Place::Map;
         let tabs = Tabs::new("intel", ["Systems".to_string(), messages])
             .selected(TABS.iter().position(|tab| *tab == self.tab).unwrap_or(0))
             .on_select(move |i, _, cx| {
@@ -1000,17 +1120,48 @@ impl Render for IntelWindowView {
             });
         let search = TextInput::new(&self.search).placeholder("Search").search();
         let near = Dropdown::new(&self.near).accessibility_label("Which Intel");
-        let toolbar = intel_rows::toolbar()
-            .child(intel_rows::field(search))
-            .child(intel_rows::field(near))
-            .child(intel_rows::field(self.sources.clone()));
+        let (search, sources) = (intel_rows::field(search), self.sources.clone());
+        // Without room for three beside each other.
+        let three = size::FIELD_MIN * 3. + size::S8 * 2. + size::S12 * 2.;
+        let toolbar = match over_map || content_size(window).width < three {
+            false => intel_rows::toolbar()
+                .child(search)
+                .child(intel_rows::field(near))
+                .child(intel_rows::field(sources)),
+            true => {
+                // The map's cards follow it, and the longest are cut off.
+                let chosen = label(self.own.near, self.own.jumps);
+                let tip = match self.shared.config(cx).map.popups {
+                    true => format!("Listed here, and opens cards by itself: {chosen}"),
+                    false => format!("Listed here: {chosen}"),
+                };
+                let half = || div().flex_1().min_w_0();
+                let near = half().id("which").tip(tip).child(near);
+                let both = div().flex().w_full().gap(size::S8);
+                let both = both.child(near).child(half().child(sources));
+                intel_rows::toolbar().child(search.w_full()).child(both)
+            }
+        };
+        let close = over_map.then(|| {
+            Button::icon_only("close", icons::REMOVE, "Hide Intel List")
+                .bare()
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Close)))
+        });
+        let head = (div().flex().flex_none().items_center())
+            .px(size::S12)
+            .pt(size::S4)
+            .child(div().flex_1().min_w_0().child(tabs))
+            .children(close);
         let line = || div().flex_none().h(size::LINE).bg(color(t.divider));
         div()
             .flex()
             .flex_col()
-            .size_full()
+            .map(|d| match over_map {
+                true => d.min_h_0().track_focus(&self.focus),
+                false => d.size_full(),
+            })
             .on_key_down(cx.listener(|this, ev, _, cx| this.key(ev, cx)))
-            .child(div().flex_none().px(size::S12).pt(size::S4).child(tabs))
+            .child(head)
             .child(toolbar)
             .children(self.chip(cx))
             .child(line())
@@ -1027,7 +1178,7 @@ impl IntelWindowView {
     fn details(&self, cx: &App) -> Option<Details> {
         let open = self.open.filter(|_| self.tab == Tab::Systems)?;
         match &**self.lines.get(&open)? {
-            Line::System(row) => Some(Details::of(row, &self.own, &self.shared, cx)),
+            Line::System(row) => Some(Details::of(row, &self.own, self.viewer, &self.shared, cx)),
             Line::Earlier => None,
         }
     }
@@ -1077,11 +1228,15 @@ impl IntelWindowView {
 
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.counts.rows == 0 {
-            let nothing = div().flex_1().min_h_0().child(self.nothing(cx));
-            return nothing.into_any_element();
+            let nothing = self.nothing(cx);
+            return match self.place {
+                Place::Window => div().flex_1().min_h_0().child(nothing).into_any_element(),
+                Place::Map => nothing,
+            };
         }
         let view = cx.entity();
-        let narrow = content_size(window).width < size::INTEL_NARROW;
+        let over_map = self.place == Place::Map;
+        let narrow = over_map || content_size(window).width < size::INTEL_NARROW;
         if self.tab == Tab::Systems && !narrow {
             self.fit_column(window, cx);
         }
@@ -1107,6 +1262,7 @@ impl IntelWindowView {
                         now: now(),
                         narrow,
                         place: this.column.width,
+                        viewer: this.viewer,
                         t: &t,
                     };
                     drawing.message(message, new)
@@ -1115,20 +1271,37 @@ impl IntelWindowView {
             }
         };
         // Nothing to draw again for either.
-        list.on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
-            this.pointer.moved = Some(Instant::now());
-            this.pointer.at = Some(ev.position.y);
-            this.see_in_sight(cx);
-        }))
-        .on_hover(cx.listener(|this, over: &bool, _, cx| {
-            if !over {
-                (this.pointer.moved, this.pointer.at) = (None, None);
-                if this.pointer.waiting.is_some() {
-                    this.update(cx);
+        let list = list
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                this.pointer.moved = Some(Instant::now());
+                this.pointer.at = Some(ev.position.y);
+                this.see_in_sight(cx);
+            }))
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                if !over {
+                    (this.pointer.moved, this.pointer.at) = (None, None);
+                    if this.pointer.waiting.is_some() {
+                        this.update(cx);
+                    }
                 }
-            }
-        }))
-        .into_any_element()
+            }));
+        if !over_map {
+            return list.into_any_element();
+        }
+        let high = self.list_height();
+        // Once more if they were drawn higher, or lower.
+        let view = cx.weak_entity();
+        window.defer(cx, move |_, cx| {
+            let _ = view.update(cx, |view, cx| {
+                if view.list_height() != high {
+                    cx.notify();
+                }
+            });
+        });
+        (div().flex().flex_col().min_h_0())
+            .h(high)
+            .child(list)
+            .into_any_element()
     }
 
     /// Why nothing is listed, and one button that helps.
@@ -1246,11 +1419,12 @@ fn draw_line(
     let state = systems::State {
         new: this.is_new(row.system, cx),
         open: this.open == Some(row.system),
+        picked: this.picked == Some(row.system),
     };
     let who = shared.standings.read(cx).known();
     let jumps = shared.intel.read(cx).jumps.clone();
     let details = state.open.then(|| this.details(cx)).flatten();
-    let (intel, place) = (this.state.clone(), this.column.width);
+    let (intel, place, viewer) = (this.state.clone(), this.column.width, this.viewer);
     let (view, system) = (view.clone(), row.system);
     let press = move |window: &mut Window, cx: &mut App| {
         view.update(cx, |view, cx| view.press(system, window, cx));
@@ -1264,6 +1438,7 @@ fn draw_line(
             now: now(),
             narrow,
             place,
+            viewer,
             t: &t,
         };
         let messages = move |cx: &mut App| {
