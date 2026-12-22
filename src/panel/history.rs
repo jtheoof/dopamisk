@@ -356,7 +356,7 @@ impl Walk {
                     if window.window_handle() == here {
                         let way = way_of(ev);
                         let config = walk.panel.read(cx).shared.config(cx);
-                        if let Some(way) = way.filter(|way| !is_hotkey(*way, config)) {
+                        if let Some(way) = way.filter(|way| !is_hotkey(arrow_of(*way), config)) {
                             walk.go(way, window, cx);
                         }
                     }
@@ -484,21 +484,25 @@ fn way_of(ev: &KeystrokeEvent) -> Option<NavigationDirection> {
     }
 }
 
-/// Whether Alt and the arrow are a hotkey of Dopamisk's: that works whatever
-/// has the focus, and a press isn't to do both.
-#[cfg(unix)]
-fn is_hotkey(way: NavigationDirection, config: &Config) -> bool {
-    const ALT: u16 = 56;
-    let arrow = match way {
+/// The evdev code of the arrow for it.
+fn arrow_of(way: NavigationDirection) -> u16 {
+    match way {
         NavigationDirection::Back => 105,
         NavigationDirection::Forward => 106,
-    };
+    }
+}
+
+/// Whether Alt and the arrow are a hotkey of Dopamisk's: that works whatever
+/// has the focus, and a press isn't to do both. `arrow` is its evdev code.
+#[cfg(unix)]
+pub fn is_hotkey(arrow: u16, config: &Config) -> bool {
+    const ALT: u16 = 56;
     crate::keyboard_listener::is_bound(config, arrow, &[ALT])
 }
 
 /// A hotkey's press doesn't get to a window there.
 #[cfg(not(unix))]
-fn is_hotkey(_: NavigationDirection, _: &Config) -> bool {
+pub fn is_hotkey(_: u16, _: &Config) -> bool {
     false
 }
 

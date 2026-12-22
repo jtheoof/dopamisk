@@ -15,6 +15,7 @@ use super::app::Panel;
 use super::chrome::{self, TitleIcon, WindowMenu};
 use super::history::{Of, Walk};
 use super::kit::{self, ContextMenu};
+use super::order;
 use super::screens::AnyScreen;
 use super::theme;
 use crate::preview_common::WINDOW_TITLE_PREFIX;
@@ -26,15 +27,18 @@ pub struct FeatureId(pub usize);
 /// A feature and its window, while it's open.
 pub struct Feature {
     pub id: FeatureId,
+    /// What the config knows it by.
+    key: &'static str,
     pub screen: Rc<dyn AnyScreen>,
     window: Option<AnyWindowHandle>,
     opening: bool,
 }
 
 impl Feature {
-    pub fn new(id: FeatureId, screen: Rc<dyn AnyScreen>) -> Self {
+    pub fn new(id: FeatureId, key: &'static str, screen: Rc<dyn AnyScreen>) -> Self {
         Feature {
             id,
+            key,
             screen,
             window: None,
             opening: false,
@@ -78,6 +82,38 @@ impl Panel {
 
     fn feature_mut(&mut self, id: FeatureId) -> Option<&mut Feature> {
         self.features.iter_mut().find(|f| f.id == id)
+    }
+
+    fn feature_keys(&self) -> Vec<&'static str> {
+        self.features.iter().map(|f| f.key).collect()
+    }
+
+    /// The features in the player's order: the dock's and the sidebar's.
+    pub fn ordered_features(&self, cx: &App) -> Vec<&Feature> {
+        let order = order::sorted(&self.shared.config(cx).dock.order, &self.feature_keys());
+        let of = |key| self.features.iter().find(|f| f.key == key);
+        order.into_iter().filter_map(of).collect()
+    }
+
+    /// Move the feature at `from` in the player's order to `to`, and keep it
+    /// so.
+    pub fn move_feature(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        let all = self.feature_keys();
+        let order = order::sorted(&self.shared.config(cx).dock.order, &all);
+        let new = order::moved(&order, from, to);
+        if new == order {
+            return;
+        }
+        let new = order::to_save(&new, &all);
+        self.shared.edit(cx, move |c| c.dock.order = new.clone());
+    }
+
+    /// Move a feature one place down in the player's order, or up.
+    pub fn step_feature(&mut self, id: FeatureId, down: bool, cx: &mut Context<Self>) {
+        let at = (self.ordered_features(cx).iter()).position(|f| f.id == id);
+        let Some(at) = at else { return };
+        let to = if down { at + 1 } else { at.saturating_sub(1) };
+        self.move_feature(at, to, cx);
     }
 
     /// Open a feature's window, or raise it if it's open.

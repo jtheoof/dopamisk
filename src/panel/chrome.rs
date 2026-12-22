@@ -11,18 +11,19 @@ use std::sync::{Arc, LazyLock};
 
 use gpui::{
     canvas, div, img, prelude::*, AnyView, App, Bounds, ClickEvent, Context, CursorStyle,
-    Decorations, Div, Entity, Image, ImageFormat, IntoElement, MouseButton, Render, ResizeEdge,
-    ScrollHandle, SharedString, Tiling, Window, WindowBounds,
+    Decorations, Div, Entity, Image, ImageFormat, IntoElement, Keystroke, MouseButton, Render,
+    ResizeEdge, ScrollHandle, SharedString, Tiling, Window, WindowBounds,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
 
 use super::app::Panel;
-use super::history::{Of, Walk};
+use super::history::{is_hotkey, Of, Walk};
 use super::kit::frame::KeyPress;
 use super::kit::{frame, icons, Button, ContextMenu, Cut, Groups, Note, Tip as _, Tone};
 use super::theme::{color, font, size, text, tokens};
 use super::tokens::Tokens;
+use crate::config::Config;
 use crate::feed::News;
 use crate::version_check::UpdateStatus;
 
@@ -72,7 +73,8 @@ impl Chrome {
             cx.observe(&panel, |_, _, cx| cx.notify()),
             cx.observe(&shared.status, |_, _, cx| cx.notify()),
             cx.observe(&shared.happened, |_, _, cx| cx.notify()),
-            // What an Intel window shows, which its number goes by.
+            // What an Intel window shows, which its number goes by, and the
+            // features' order.
             cx.observe(&shared.store, |_, _, cx| cx.notify()),
             // Keep the window's size for next time.
             cx.observe_window_bounds(window, move |_, window, cx| {
@@ -112,8 +114,8 @@ impl Render for Chrome {
         let fills = panel.screens[active].fills();
         let update = panel.shared.status.read(cx).update.clone();
         let features: Vec<_> = panel
-            .features
-            .iter()
+            .ordered_features(cx)
+            .into_iter()
             .map(|f| (f.id, &f.screen, f.is_open()))
             .map(|(id, s, open)| (id, s.title(cx), s.icon(), s.news(cx), open))
             .collect();
@@ -156,7 +158,7 @@ impl Render for Chrome {
             .children(features.into_iter().map(|(id, title, icon, news, open)| {
                 let mark = if open { Mark::Open } else { Mark::None };
                 let open = move |p: &mut Panel, cx: &mut Context<Panel>| p.open_feature(id, cx);
-                nav_item(
+                let item = nav_item(
                     ("feature", id.0),
                     title,
                     icon,
@@ -166,7 +168,17 @@ impl Render for Chrome {
                     open,
                     window,
                     cx,
-                )
+                );
+                // Alt+Up and Alt+Down move it, here and in the dock.
+                let panel = self.panel.clone();
+                let row = div().flex().flex_col().flex_none().child(item);
+                row.on_key_down(move |ev, _, cx| {
+                    let down = moves(&ev.keystroke, panel.read(cx).shared.config(cx));
+                    if let Some(down) = down {
+                        cx.stop_propagation();
+                        panel.update(cx, |p, cx| p.step_feature(id, down, cx));
+                    }
+                })
             }));
 
         let view = self.views[active].clone();
@@ -548,6 +560,21 @@ pub fn say_news(title: &str, news: News) -> SharedString {
     }
 }
 
+/// Whether a key moves a feature down the sidebar, or up, if it moves it:
+/// not when it's a hotkey of Dopamisk's.
+fn moves(key: &Keystroke, config: &Config) -> Option<bool> {
+    let m = key.modifiers;
+    if !m.alt || m.number_of_modifiers() != 1 {
+        return None;
+    }
+    let (down, arrow) = match key.key.as_str() {
+        "down" => (true, 108),
+        "up" => (false, 103),
+        _ => return None,
+    };
+    (!is_hotkey(arrow, config)).then_some(down)
+}
+
 /// How a sidebar item stands out.
 #[derive(Clone, Copy, PartialEq)]
 enum Mark {
@@ -636,4 +663,21 @@ fn nav_item(
             }
         })
         .on_click(move |_, _, cx| panel.update(cx, |p, cx| press(p, cx)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alt_and_an_arrow_move_a_feature() {
+        let mut config = Config::build_default(2560, 1440);
+        config.enable_keyboard_buttons = false;
+        let way = |key| moves(&Keystroke::parse(key).unwrap(), &config);
+        assert_eq!(way("alt-down"), Some(true));
+        assert_eq!(way("alt-up"), Some(false));
+        for other in ["down", "alt-left", "ctrl-alt-up", "alt-shift-down"] {
+            assert_eq!(way(other), None, "{other}");
+        }
+    }
 }

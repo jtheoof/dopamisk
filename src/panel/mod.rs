@@ -14,6 +14,7 @@
 //! - `screens`: one file per screen.
 //! - `intel`: what the intel channels say, followed in the background.
 //! - `dock`: the sidebar as a bar along a screen's edge, as EVE's Neocom.
+//! - `order`: the order of the features' icons, there and in the sidebar.
 //! - `logins`: who is logged in with EVE, and logging in and out.
 //! - `waypoints`: setting destinations in the game, and how it went.
 //! - `mining`: sites to mine, from all their sources.
@@ -95,6 +96,7 @@ mod literals;
 mod logins;
 mod mining;
 mod motion;
+mod order;
 mod pilots;
 mod screens;
 mod standings;

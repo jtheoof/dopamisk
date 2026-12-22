@@ -60,14 +60,15 @@ pub fn all(shared: &Shared, cx: &mut App) -> Vec<Rc<dyn AnyScreen>> {
     ]
 }
 
-/// The features with windows of their own, in the order of the dock and
-/// of the sidebar, where they're below the screens.
-pub fn windows(shared: &Shared, cx: &mut App) -> Vec<Rc<dyn AnyScreen>> {
+/// The features with windows of their own, in the default order of the dock
+/// and of the sidebar, where they're below the screens. Each has a key,
+/// which the config keeps the player's order by: never change one.
+pub fn windows(shared: &Shared, cx: &mut App) -> Vec<(&'static str, Rc<dyn AnyScreen>)> {
     vec![
-        new::<map::Map>(shared, cx),
-        new::<intel_window::IntelWindow>(shared, cx),
-        new::<scanner::Scanner>(shared, cx),
-        new::<assets::Assets>(shared, cx),
+        ("map", new::<map::Map>(shared, cx)),
+        ("intel", new::<intel_window::IntelWindow>(shared, cx)),
+        ("intel-scanner", new::<scanner::Scanner>(shared, cx)),
+        ("assets", new::<assets::Assets>(shared, cx)),
     ]
 }
 
