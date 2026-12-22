@@ -502,7 +502,7 @@ impl Panel {
         }
         if self.feature_closed(id, cx) {
             let alone = matches!(self.mode, Mode::Window(_));
-            if alone && !self.features.iter().any(Feature::is_open) {
+            if alone && self.window.is_none() && !self.features.iter().any(Feature::is_open) {
                 self.flush(cx);
                 cx.quit();
             }
@@ -514,6 +514,12 @@ impl Panel {
         self.window = None;
         self.show_active(false, cx);
         cx.notify();
+        // The map that's alone in its process stays when the settings it led
+        // to are closed.
+        let alone = matches!(self.mode, Mode::Window(_));
+        if alone && self.features.iter().any(Feature::is_open) {
+            return;
+        }
         // With the tray or the dock up, Dopamisk keeps running behind it.
         if self.tray.is_none() && !self.has_dock(cx) {
             cx.quit();
