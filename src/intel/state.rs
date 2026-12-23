@@ -19,9 +19,7 @@ const CONTEXT_WITHIN: i64 = 300;
 /// The most of what was replaced that's kept of a system: a busy channel
 /// replaces a lot.
 const EARLIER: usize = 12;
-/// How long the last ship a pilot flew is remembered, in seconds, and of
-/// how many pilots at most.
-const FLOWN_FOR: i64 = 3600;
+/// The last ship a pilot flew is remembered of so many pilots at most.
 const FLOWN: usize = 500;
 
 /// A message of an intel channel, read.
@@ -411,13 +409,28 @@ fn take_ship(known: &mut Vec<Dated>, ship: u32) -> Option<Dated> {
     Some(one)
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct State {
     known: Known,
     earlier: Earlier,
     flown: Flown,
+    /// How long the last ship a pilot flew is remembered, in seconds: not
+    /// at all with 0.
+    flown_for: i64,
     /// The time of the last report or kill taken in.
     latest: i64,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        State {
+            known: Known::new(),
+            earlier: Earlier::new(),
+            flown: Flown::new(),
+            flown_for: crate::config::SHIPS_SECS.into(),
+            latest: 0,
+        }
+    }
 }
 
 impl State {
@@ -629,10 +642,17 @@ impl State {
         self.tidy_flown();
     }
 
-    /// Forget the ships flown an hour before the last report, and the
-    /// oldest of too many.
+    /// Remember the last ship a pilot flew this long, in seconds: not at
+    /// all with 0.
+    pub fn remember_ships_for(&mut self, secs: i64) {
+        self.flown_for = secs;
+        self.tidy_flown();
+    }
+
+    /// Forget the ships flown long before the last report, and the oldest
+    /// of too many.
     fn tidy_flown(&mut self) {
-        let since = self.latest - FLOWN_FOR;
+        let since = self.latest - self.flown_for;
         self.flown.retain(|_, flew| flew.time > since);
         if self.flown.len() > FLOWN {
             let mut last: Vec<(i64, u64)> = (self.flown.iter())
@@ -1375,10 +1395,25 @@ mod tests {
     fn the_last_ships_are_an_hours_and_so_many() {
         let mut chat = Chat::default();
         chat.say(0, "Scout", "HED-GP  Ana  Endurance");
-        chat.say(FLOWN_FOR - 1, "Scout", "SV5-8N  Bob");
+        chat.say(3599, "Scout", "SV5-8N  Bob");
         assert!(flew(&chat, 0).is_some());
-        chat.say(FLOWN_FOR, "Scout", "SV5-8N  Bob");
+        chat.say(3600, "Scout", "SV5-8N  Bob");
         assert_eq!(flew(&chat, 0), None);
+        // As long as it's asked, from now on.
+        chat.say(3700, "Scout", "HED-GP  Ana  Endurance");
+        chat.state.remember_ships_for(60);
+        assert!(flew(&chat, 0).is_some());
+        chat.say(3760, "Scout", "SV5-8N  Bob");
+        assert_eq!(flew(&chat, 0), None);
+        // Or not at all.
+        chat.state.remember_ships_for(0);
+        chat.say(3800, "Scout", "HED-GP  Ana  Endurance");
+        assert!(chat.state.flown().is_empty());
+        let hed = universe().find("HED-GP").unwrap();
+        assert!(
+            chat.state.known()[&hed][0].found.flown().is_some(),
+            "still hers"
+        );
 
         let mut state = State::default();
         let sabre = types().ship("Sabre").unwrap().id;
