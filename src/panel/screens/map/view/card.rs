@@ -141,7 +141,8 @@ impl MapView {
         let fact = f32::from(size::MAP_FACT);
         let facts = self.facts(system, cx).len() as f32 * fact;
         let alone = self.state.read(cx).shared.status.read(cx).one_window;
-        let buttons = if alone { 1.0 } else { 2.0 };
+        let lines = self.ways_of(system, cx).len().div_ceil(self.ways_in_a_row());
+        let buttons = lines as f32 + if alone { 0.0 } else { 1.0 };
         let ruled = [shown > 0.0, sites > 0.0, true];
         let rules = ruled.iter().filter(|r| **r).count() as f32;
         let rest = f32::from(size::S4 * 3. + size::LINE * 2.)
@@ -190,7 +191,12 @@ impl MapView {
         let ships = map.settings.ships_around
             && (map.intel.get(&picked)).is_some_and(|i| !i.ships.is_empty());
         let aside = canvas::aside(gap, ships);
-        let wide = f32::from(size::MAP_CARD).min(w);
+        // As wide as its popup, narrower when no pilot is named.
+        let wide = self
+            .details
+            .as_ref()
+            .map_or(size::MAP_CARD, |(_, d)| popup::width(d));
+        let wide = f32::from(wide).min(w);
         let (_, _, natural, least) = self.heights(picked, cx);
         let (natural, least) = (natural.min(h), least.min(h));
         let step = f32::from(size::POPUP_ROW);
@@ -424,8 +430,18 @@ impl MapView {
         Some(card)
     }
 
-    /// Where to go from a system.
-    fn ways(&self, system: usize, cx: &gpui::App) -> Div {
+    /// How many of the ways to go fit in a row: two in a narrow card.
+    fn ways_in_a_row(&self) -> usize {
+        let narrow = |(_, d): &(usize, Rc<Popup>)| popup::width(d) < size::MAP_CARD;
+        if self.details.as_ref().is_some_and(narrow) {
+            2
+        } else {
+            3
+        }
+    }
+
+    /// Where to go from a system, a button each.
+    fn ways_of(&self, system: usize, cx: &gpui::App) -> Vec<Button> {
         let map = self.state.read(cx);
         let s = &map.data.systems[system];
         let go = |f: fn(&mut Map, usize, &mut Context<Map>)| {
@@ -434,34 +450,47 @@ impl MapView {
                 state.update(cx, |map, cx| f(map, system, cx))
             }
         };
-        let mut buttons = ButtonRow::new();
+        let mut buttons = Vec::new();
         if map.tab != Tab::Region(s.region) {
-            buttons = buttons.button(Button::new("region", "Region").on_click(go(
-                |map, system, cx| {
-                    let region = map.region_of(system);
-                    map.open(Tab::Region(region), cx);
-                    map.show(system, cx);
-                },
-            )));
+            buttons.push(Button::new("region", "Region").on_click(go(|map, system, cx| {
+                let region = map.region_of(system);
+                map.open(Tab::Region(region), cx);
+                map.show(system, cx);
+            })));
         }
         let around = Kind::Nearby {
             centre: system,
             jumps: map.settings.nearby_jumps,
         };
         if map.chart.kind != around {
-            buttons = buttons.button(Button::new("nearby", "Nearby").on_click(go(
-                |map, system, cx| {
-                    map.open(Tab::Nearby, cx);
-                    map.set_around(Some(system), cx);
-                },
-            )));
+            buttons.push(Button::new("nearby", "Nearby").on_click(go(|map, system, cx| {
+                map.open(Tab::Nearby, cx);
+                map.set_around(Some(system), cx);
+            })));
         }
-        buttons = buttons.button(Button::new("range", "Jump Range").on_click(go(
-            |map, system, cx| {
+        buttons.push(
+            Button::new("range", "Jump Range").on_click(go(|map, system, cx| {
                 map.set_from(Some(system), cx);
                 map.set_mode(Mode::JumpRange, cx);
-            },
-        )));
+            })),
+        );
+        buttons
+    }
+
+    /// Where to go from a system: so many buttons a row, as `heights`
+    /// counts them, and New Alert on a line of its own.
+    fn ways(&self, system: usize, cx: &gpui::App) -> Div {
+        let map = self.state.read(cx);
+        let s = &map.data.systems[system];
+        let mut rows = Vec::new();
+        let mut row = ButtonRow::new();
+        for (i, button) in self.ways_of(system, cx).into_iter().enumerate() {
+            if i > 0 && i % self.ways_in_a_row() == 0 {
+                rows.push(std::mem::replace(&mut row, ButtonRow::new()));
+            }
+            row = row.button(button);
+        }
+        rows.push(row);
         // Alone in its process, the map has no alerts.
         let alone = map.shared.status.read(cx).one_window;
         let system_id = s.id;
@@ -479,7 +508,7 @@ impl MapView {
             .flex_none()
             .pt(size::S4)
             .px(size::S8)
-            .child(buttons)
+            .children(rows)
             .children(notify.map(|b| ButtonRow::new().button(b)))
     }
 
