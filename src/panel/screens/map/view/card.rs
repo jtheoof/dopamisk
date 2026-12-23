@@ -582,3 +582,90 @@ impl MapView {
             .when(ring, |d| d.child(frame::edge_ring(color(t.border_primary))))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::IN_POPUP;
+    use super::IN_CARD;
+    use crate::eve_data::types;
+    use crate::intel::popup::{Popup, What};
+    use crate::intel::state::{Dated, Found};
+    use crate::pilots::stats::Stats;
+    use crate::standings::tests::{ana_and, FRIEND};
+
+    /// A system with more of everything than a popup has room for.
+    fn busy() -> Vec<Dated> {
+        let ship = |name| types().ship(name).unwrap().id;
+        let pilot = |id: u64| Found::Pilot {
+            id,
+            name: format!("Pilot {id}"),
+            ship: None,
+        };
+        let mut found: Vec<Dated> = (1..=8).map(|id| Dated::new(id as i64, pilot(id))).collect();
+        found.push(Dated::new(9, pilot(FRIEND)));
+        found.push(Dated::new(10, Found::Others(8)));
+        found.push(Dated::new(11, Found::GateCamp));
+        found.push(Dated::new(12, Found::NoVisual));
+        for (i, name) in ["Sabre", "Loki", "Stiletto", "Rifter", "Stabber"]
+            .iter()
+            .enumerate()
+        {
+            let ship = ship(name);
+            found.push(Dated::new(20 + i as i64, Found::Ship { ship, count: 1 }));
+        }
+        for id in [70, 71, 72] {
+            let lost = ship("Rifter");
+            let kill = Found::Kill {
+                id,
+                lost,
+                victim: None,
+            };
+            found.push(Dated::new(id as i64, kill));
+        }
+        found
+    }
+
+    #[test]
+    fn the_card_has_all_its_popup_had() {
+        let found = busy();
+        let who = ana_and();
+        let worst = Stats {
+            danger: Some(90),
+            ..Default::default()
+        };
+        let stats = |id| (id == 6).then_some(&worst);
+        let popup = Popup::new(&found, IN_POPUP, types(), &who, stats);
+        let card = Popup::new(&found, IN_CARD, types(), &who, stats);
+        // What the title and the summary are made of.
+        assert_eq!(
+            (
+                popup.time,
+                popup.clear,
+                popup.crowd,
+                &popup.pilots,
+                &popup.friends
+            ),
+            (
+                card.time,
+                card.clear,
+                card.crowd,
+                &card.pilots,
+                &card.friends
+            )
+        );
+        // Each of the popup's rows, in the same order; but "5 more", which
+        // the card has rows for.
+        let more = |what: &What| {
+            matches!(
+                what,
+                What::MorePilots(..) | What::MoreShips(_) | What::MoreLost(..) | What::More(_)
+            )
+        };
+        let mut rows = card.rows.iter();
+        for row in popup.rows.iter().filter(|r| !more(&r.what)) {
+            assert!(rows.any(|r| r == row), "the card has no {row:?}");
+        }
+        assert!(popup.rows.iter().any(|r| more(&r.what)));
+        assert!(card.rows.len() > popup.rows.len());
+    }
+}
