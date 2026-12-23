@@ -346,8 +346,10 @@ mod tests {
                 })
             })
             .count();
-        // The listener thread is never held up by slow switching...
-        assert!(started.elapsed() < Duration::from_millis(100));
+        // The listener thread is never held up by slow switching: waiting
+        // for room in the queue would take 200 ms a push past the first few,
+        // seconds in all. Generous, for a busy CI machine...
+        assert!(started.elapsed() < Duration::from_secs(1));
         // ...and a flood (key auto-repeat) is bounded, not queued forever.
         assert!(
             accepted <= QUEUE_DEPTH + 1,

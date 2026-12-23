@@ -1454,9 +1454,11 @@ mod tests {
             }
         }
         assert_eq!(ids.len(), 9_000);
-        // It's worked out between two frames. Unhurried here: a debug build,
-        // with other tests beside it.
-        assert!(took.as_millis() < 500, "took {took:?}");
+        // It's worked out between two frames in a release build, and in a
+        // tenth of a second in a debug one, but a busy CI machine has taken
+        // eight times that. The limit is only there for a blow-up: searching
+        // every system for every pilot takes ten times as long.
+        assert!(took.as_secs() < 5, "took {took:?}");
     }
 
     #[test]
