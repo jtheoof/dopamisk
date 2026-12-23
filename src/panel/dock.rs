@@ -1,4 +1,4 @@
-//! The dock: the sidebar as a narrow bar of icons along an edge of a
+//! The dock: the Main Window's list as a narrow bar of icons along an edge of a
 //! screen, as EVE's Neocom (docs/design.md, Dock). It opens, focuses and
 //! closes the features' windows and Dopamisk's own, "Settings".
 //!
@@ -9,10 +9,11 @@
 //! the keyboard. See [`layer`](super::layer).
 //!
 //! The features' icons are dragged along it to put them in another order,
-//! which the sidebar has as well: see [`order`](super::order). Settings'
+//! which the Main Window has as well: see [`order`](super::order). Settings'
 //! stays last. The right button puts one back while it's dragged, as there's
 //! no Escape without the keyboard, and so does letting go of it off the bar.
-//! A right click opens a menu, to lock them or to put them all back.
+//! A right click opens a menu, to lock them, to put them all back, to
+//! stop the EVE clients or to quit.
 //!
 //! [`Panel::sync_dock`] opens, moves or closes it to match the config and
 //! the screens connected, and is called whenever either changes.
@@ -32,7 +33,7 @@ use super::chrome::{over_corner, say_news};
 use super::kit::{icons, tooltip_beside, ContextMenu, Groups, MenuItem};
 use super::layer;
 use super::theme::{color, font, size, tokens};
-use super::windows::FeatureId;
+use super::windows::{FeatureId, Own};
 use crate::config::DockSide;
 use crate::feed::News;
 
@@ -67,7 +68,7 @@ pub struct Dock {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Entry {
     Feature(FeatureId),
-    /// Dopamisk's own window, with its screens.
+    /// Dopamisk's settings.
     Settings,
 }
 
@@ -90,6 +91,7 @@ impl Panel {
 
     /// Open, move or close the dock, if it isn't as it should be.
     pub fn sync_dock(&mut self, cx: &mut Context<Self>) {
+        crate::tray::set_docked(self.has_dock(cx));
         if self.dock.opening {
             // Looked at again once it's open.
             return;
@@ -222,7 +224,7 @@ impl Panel {
     fn window_of(&self, entry: Entry) -> Option<AnyWindowHandle> {
         match entry {
             Entry::Feature(i) => self.feature(i).and_then(|f| f.window()),
-            Entry::Settings => self.window,
+            Entry::Settings => self.own_window(Own::Settings),
         }
     }
 
@@ -233,7 +235,7 @@ impl Panel {
         let Some(window) = window.filter(|w| cx.active_window() == Some(*w)) else {
             match entry {
                 Entry::Feature(i) => self.open_feature(i, cx),
-                Entry::Settings => self.open_window(cx),
+                Entry::Settings => self.open_own(Own::Settings, cx),
             }
             return;
         };
@@ -242,7 +244,7 @@ impl Panel {
             let _ = window.update(cx, |_, window, cx| {
                 panel.update(cx, |panel, cx| match entry {
                     Entry::Feature(i) => panel.close_feature(i, window, cx),
-                    Entry::Settings => panel.close(window, cx),
+                    Entry::Settings => panel.close_settings(window, cx),
                 })
             });
         });
@@ -509,6 +511,14 @@ impl Bar {
         let reset = MenuItem::new("Reset Order", move |_, cx| {
             shared.edit(cx, |c| c.dock.order.clear());
         });
+        let quitting = self.panel.clone();
+        let quit = MenuItem::new("Quit", move |_, cx| quitting.update(cx, Panel::quit));
+        let ends = vec![
+            #[cfg(unix)]
+            MenuItem::new("Stop EVE Clients", |_, _| crate::tray::stop_clients())
+                .disabled(!crate::tray::clients_running()),
+            quit,
+        ];
         vec![
             vec![lock],
             vec![
@@ -516,6 +526,8 @@ impl Bar {
                 side("Dock on the Right", DockSide::Right),
             ],
             vec![reset.disabled(!panel.reordered(cx))],
+            // As the tray's, which there may not be.
+            ends,
         ]
     }
 

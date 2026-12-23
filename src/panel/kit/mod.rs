@@ -64,8 +64,8 @@ pub use frame::Cut;
 pub use input::{commit_typing, set_text, StepAction, TextInput};
 pub use key_recorder::{keystroke_code, modifier_items, KeyRecorder};
 pub use layout::{
-    column, row, tooltip_beside, unsaved_line, FormRow, GroupHeader, HelpIcon, Note, Section, Tip,
-    Tone, Truncated,
+    column, columns, row, section_room, tooltip_beside, unsaved_line, FormRow, GroupHeader,
+    HelpIcon, Note, Section, Tip, Tone, Truncated,
 };
 pub use link::Link;
 pub use menu::{content_size, ContextMenu, Groups, MenuItem};
@@ -112,6 +112,8 @@ pub mod icons {
     pub const SETTINGS: IconName = IconName::SlidersHorizontal;
     /// Dopamisk's own settings.
     pub const GEAR: IconName = IconName::Settings;
+    pub const ABOUT: IconName = IconName::Info;
+    pub const QUIT: IconName = IconName::Power;
     /// Before words that ask for attention.
     pub const ALERT: IconName = IconName::TriangleAlert;
     /// A system reported clear.
@@ -247,6 +249,8 @@ pub mod assets {
             Orbit,
             Rocket,
             Pickaxe,
+            Power,
+            Info,
             Radar,
             ClipboardPaste,
             Image,

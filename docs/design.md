@@ -1,7 +1,7 @@
 # Dopamisk design guidelines
 
 Status: draft, 2026-12-17. This is how Dopamisk's windows should look
-and behave. It applies to the config panel, the map and any later
+and behave. It applies to the settings, the map and any later
 window. It's written for whoever changes the UI, people and agents
 alike, and it's the reference the `ui-reviewer` agent checks against.
 
@@ -194,7 +194,7 @@ Measured across the eight presets (`152726`–`152841`) and Nord:
   EVE does:
   - `surface` = `background` + white 3% (Nord `#1f2126` → `#26282d`,
     measured `#232425`; Photon `#060a0c` → `#0d1113`).
-  - `surface-raised` (sidebar) = `background` + white 5%.
+  - `surface-raised` (the dock) = `background` + white 5%.
   - `surface-header` (header and footer bars) = `surface` + black 10%.
 - **Unfocused windows** with "Only tint active window's background" on:
   the background drops to a neutral near-black, `#0d0d0d` (the
@@ -267,6 +267,7 @@ the shadow optional anyway.
 | `pressed` | `#3e4e56` | primary 25%: a control held down (button, dropdown, key binding, checkbox and radio rows, title bar buttons), primary button included. Ours, computed: no screenshot shows one |
 | `selected` | `#333f43` | primary 25% (EVE: 14–33% by theme; 17% in Nord): selected nav item |
 | `selected-item` | `#313c41` | primary 12%: highlighted dropdown item |
+| `section-bar` | `#2f373a` | primary 12% over `surface`: the bar of a section's title. Only `text-strong` is read on it |
 | `control-fill` | `#2a3033` | primary 8%: secondary button |
 | `control-fill-neutral` | `#2a2728` | white 5%: dialog secondary button |
 | `primary-fill` | `#3f4e53` | primary 33%: primary button |
@@ -463,14 +464,16 @@ shown, or else "Could be there".
 | Context menu separator | 13 with the room around it, 7 in from both sides |
 | Band of a place (assets) | 24, against the next one |
 | Item under it, with a picture | 42, the picture 32 |
-| Gap between sections | 48–64 |
-| Sidebar width | 200 (300 in EVE's settings, a far bigger window) |
-| Sidebar item | 40 high, 44 apart (44 and 48 in EVE), inset 12 in the sidebar, 24 px icon |
-| Form label column | 200 (300 in EVE), control fills the rest |
+| Gap between sections | 24, each with its title in a bar (48–64 in EVE, without one) |
+| Bar of a section's title | 32 |
+| Main Window's entry | 40 high, 44 apart (44 and 48 in EVE's sidebar), inset 12, 24 px icon |
+| Form label column | 160 (300 in EVE), control fills the rest |
+| Column of a settings tab | 440 at least, two beside each other where they fit |
 | Stacked form row | label above, controls the whole width, when they can't fit beside it |
 | Window header | 44 |
 
-Nothing may overflow the default 720 px window: controls take the
+Nothing may overflow the settings at their narrowest, 640 px, nor a
+column of 440 px: controls take the
 width they're given (flex), with a minimum before they wrap, never a
 fixed width in a screen.
 
@@ -495,25 +498,43 @@ the tray" is on; refused while a write is under way). A 1 px
 and its edges resize it. `⋮` is left out where there's nothing to put
 behind it (see Window menu).
 
-Features open in windows of their own from the sidebar, below its
-screens and a divider: the same header, with the feature's icon, and no
-action bar. An item whose window is open has the 1 px `selected-bar`
-on its left, without the fill.
+Features open in windows of their own, from the Main Window or the dock:
+the same header, with the feature's icon, and no action bar.
 
-**Sidebar navigation.** Icon (24 px) + label at header size, items 40
-px high and 44 apart, inset 12 px from the sidebar's edges (`145722`,
-where they're 44 and 48). All of them are in sight in a window of the
-default size, 720 × 724: it has no room for a fourteenth.
-Selected item: `selected` fill across the item and a 1 px
-`selected-bar` on its left edge, text `text-strong`. Hover: `hover`.
-Pressing an item, or Enter or Space on it, shows its screen without
-waiting for the release.
-Sub-items are indented, at detail size.
+**Main Window.** What `dopamisk start` opens when there's no dock: a
+small window with the app's name and a list, the features first (Map,
+Intel, Intel Scanner, Assets, until the player changes it), a divider,
+"Settings" and "About", a divider, "Quit". An entry is an icon (24 px) and
+a label at header size, 40 px high and 44 apart, inset 12 px, as in the
+sidebar of the client's settings (`145722`, where they're 44 and 48).
+Hover: `hover`. One whose window is open has the 1 px `selected-bar` on its
+left; none is selected, as the list isn't a place. Pressing an entry, or
+Enter or Space on it, opens its window or brings it to the front, without
+waiting for the release. Quit acts on release.
 
-**Dock.** The sidebar as EVE's Neocom: a 48 px bar in `surface-raised`
+With the dock on there's no need for it: Dopamisk opens the settings
+instead, and "Open Main Window" is in their `⋮`. Without the dock or a
+tray icon, Dopamisk quits once its last window is closed. The first time
+it runs, both open, with the settings on Characters.
+
+**About.** A small window: the app's icon and name, its version and
+whether it's up to date, whose work it builds on, the licence, and a
+button to GitHub. It opens at its own size each time.
+
+**Settings.** Six tabs: Display, Characters, Sync, Intel, Alerts, Mining.
+A tab that's wide enough, 960 px as it opens the first time, has its
+sections in two columns, and one under the other else: first those of the
+left column. What belongs together stays in one column, and what's about
+the whole tab, such as a pause, is above both. A link to a part of a
+tab scrolls to it and marks it with a 1 px `selected-bar` on its left.
+Alerts' forms and Mining are one column. So is the form of an intel
+watcher, which has the whole Intel tab while it's open; the line that
+leads back to it is over both columns and doesn't scroll.
+
+**Dock.** The Main Window's list as EVE's Neocom: a 48 px bar in `surface-raised`
 along an edge of a monitor, clear of the desktop's own bars, with a 1 px
 `border-field` on its inner side. Items are 44 px high with 4 px between
-them, a 24 px icon each, the features first, in the sidebar's order
+them, a 24 px icon each, the features first, in the Main Window's order
 (Map, Intel, Intel Scanner, Assets, until the player changes it), then a
 `divider` and "Settings". An open window has a 1 px `selected-bar` at
 the screen's edge; the one with the focus has the `selected` fill as
@@ -523,12 +544,12 @@ beside the bar. Intel's has a number or a dot for what's new (see
 Intel). Pressing an item opens its window, brings it to the front, or
 closes it if it has the focus. Tiled windows make room for the dock,
 unless that's turned off; it lies over the others, the full screen game
-included. It never takes the keyboard: the sidebar in the window keeps
+included. It never takes the keyboard: the Main Window has
 every entry, for use from the keyboard. Never having the focus, it stays
 neutral when only the active window is tinted.
 
 The features' icons are dragged along the bar to put them in another
-order, as the Neocom's; the sidebar follows, as there's one order
+order, as the Neocom's; the Main Window follows, as there's one order
 everywhere. "Settings" stays last, as EVE's own menu stays first. A drag
 starts 4 px from where the button went down: the icon follows the
 pointer on `primary-hover`, never off the bar, and the others make room
@@ -538,29 +559,34 @@ also goes back while the pointer is more than the bar's width beside it,
 and stays there if it's let go of. So a feature's icon acts on release,
 and is on `pressed` until then, or `primary-hover` if its window has the
 focus, as `selected` looks much like `pressed`; Settings', and all of
-them while the dock is locked, act on press. In the sidebar Alt+Up and
+them while the dock is locked, act on press. In the Main Window Alt+Up and
 Alt+Down move the feature that has the keyboard, locked or not: the lock
 is for a hand that slips.
 
 A right click anywhere on the bar opens its context menu: "Lock Dock",
 then "Dock on the Left" and "Dock on the Right", then "Reset Order",
-disabled when there's nothing to reset. It's beside the bar, level with
-the pointer. A press anywhere else closes it, and so does the pointer
-leaving the monitor; it has no keys, as the dock has no keyboard. The
-icons' names don't show while it's open, as they'd be in the same place.
-Choosing the other side closes it, as the dock moves. There's no `⋮` in
-the bar: the `?` of Display's Dock section tells of the menu.
+disabled when there's nothing to reset, then "Stop EVE Clients",
+disabled while none runs, and "Quit", as in the tray's menu. It's beside
+the bar, level with the pointer. A press anywhere else closes it, and so
+does the pointer leaving the monitor; it has no keys, as the dock has no
+keyboard. The icons' names don't show while it's open, as they'd be in
+the same place. Choosing the other side closes it, as the dock moves.
+There's no `⋮` in the bar: the `?` of Display's Dock section tells of
+the menu.
 
 **Tabs.** Text only. Selected: `text-strong` with a 1 px
-`tab-underline`. Others: `text-secondary`. No boxes around tabs. One that
+`tab-underline`. Others: `text-secondary`. No boxes around tabs. The
+settings' are in the window's header, after its title: the six of them
+fit at its narrowest. One that
 can be closed has a `×` at its right end, and Delete closes it. One that
 can't be gone to yet is in `text-disabled`, with no hover (see Step by
 step).
 
-**Section.** Header at header size, then an optional one-line subtitle
-in `text-secondary`, then rows. No underline rule under the header. A
-button for the whole section is at the right of the header, once, rather
-than on each row.
+**Section.** Header at header size in a bar of 32 px across the section,
+filled with `section-bar`, a faint tint of the accent. Then an optional
+one-line subtitle in `text-secondary`, then rows, 8 px in from the bar's
+ends, as its title is. No rule under the header. A button for the whole
+section is at the right end of the bar, once, rather than on each row.
 Rows follow each other at their own pitch (40 for a form row, 28 for
 a checkbox or radio row), with no gap; lines of text, group headers
 and boxes bring a little space of their own.
@@ -640,7 +666,7 @@ taken:
 | Close … ("Close V-3YG7") | puts away a window, a tab or a panel; one a Show … button opened is put away by Hide … ("Hide Intel List") | its cross, at its top right (on a tab, at its right end); a box opened by a button: where that button was ("Close the Box") |
 | Dismiss | puts away a message once read | its cross, or after the message |
 | Clear | empties a field, or an optional key binding | its `×`, at its right end, with the tooltip "Clear" |
-| Intel watcher ("Intel Watchers") | a thing, not an action: a website that says who is in Local where it watches; never "source" or "website" to the player, but in its form for the website at its address. Mining's websites are another thing | Intel Sources, Intel's Sources list, Alerts |
+| Intel watcher ("Intel Watchers") | a thing, not an action: a website that says who is in Local where it watches; never "source" or "website" to the player, but in its form for the website at its address. Mining's websites are another thing | Settings' Intel tab, Intel's Sources list, Alerts |
 
 **Key binding.** A button showing the bound key ("F1", "Tab"), or
 "None" when there's none. At least as wide as a number field, and
@@ -748,7 +774,7 @@ setting is in one place, never both. In a window with tabs `⋮` has what the
 open one can do, and is left out with a tab that can do nothing.
 
 **What a window keeps.** A window opens as it was left, also after a restart:
-its size, its tab, what's set in `⋮`, the channel or the range, the filters,
+its size (but About's), its tab, what's set in `⋮`, the channel or the range, the filters,
 the order, the columns, and whether its options are shown. It's saved as it
 changes, with no button for it. A new setting is saved from the start. What
 isn't kept:
@@ -895,7 +921,7 @@ lost has them before its link.
 A pilot's ship is on their row, after a `text-secondary` "·": "Ana Prime ·
 Sabre", its symbol and picture as above. It has no row or place of its own
 among the ships then, but it's counted as before. One only remembered from
-an earlier report or watcher (Remember Ships For, in Intel Sources) is in
+an earlier report or watcher (Remember Ships For, in Intel's settings) is in
 `text-secondary` with a "?" after its name, "Sabre?", as it isn't what this
 report says. It counts nowhere: not in a crowd, a colour or an alert. Its
 tooltip says its class, then "Not in this report: seen 3m ago in HED-GP",
@@ -1006,9 +1032,11 @@ primary.
 
 **Help.** A small round `?` icon next to a header opens a tooltip with
 the long explanation, on hover or when it takes keyboard focus (it's
-a tab stop, with the focus ring). Beside a control in a form row it comes
-after the control it explains, before a button of the row, and rows without
-one keep its room, so that the rows end on one edge. In its place, a warning sign in
+a tab stop, with the focus ring). In a section's bar it's in `text`, as
+`text-secondary` is too faint there. Beside a control in a form row it
+comes after the control it explains, before a button of the row, and rows
+without one keep its room, so that the rows end on one edge. In its place,
+a warning sign in
 `negative` says that something can't work, where the reason is too long
 to be written there: the tooltip has it, and a link next to it what helps.
 
@@ -1072,9 +1100,9 @@ after. A form waits for it, and leaving the screen closes it. The box
 shows what it finds while it's open; what each client shows afterwards
 is on the screen that has the setup.
 
-**Setup that's on another screen.** Where it's used, a form says what's
-set up in one line of `text-secondary`, with a link to that screen
-("Change on Threats"). Only what has to be put right is in `negative`,
+**Setup that's on another tab.** Where it's used, a form says what's
+set up in one line of `text-secondary`, with a link to that tab
+("Change in Intel Settings"). Only what has to be put right is in `negative`,
 in one line for all characters. What's missing altogether is set in
 place, so that the form can be finished.
 
@@ -1104,8 +1132,8 @@ and forward, anywhere in the window, and so do Alt+Left and Alt+Right.
 There are no arrows for it: they'd be clutter. A side button that switches
 EVE clients does only that, and so do the keys if they're a hotkey.
 
-- A **step** is going somewhere, whatever led there: another screen in
-  the sidebar, a form that takes the whole room, a step of it, a tab, a
+- A **step** is going somewhere, whatever led there: another tab of
+  the settings, a form that takes the whole room, a step of it, a tab, a
   system picked on the map. What one does in a place isn't one: ticks,
   typing, sorting, filters, scrolling, zooming, cards that open by
   themselves, what opens in a list. Nor is what moves by itself, such as the
@@ -1123,7 +1151,7 @@ EVE clients does only that, and so do the keys if they're a hotkey.
   keys are for that, and a press beside it only closes it.
 
 **Nothing is saved by going back, and nothing is lost.** A form that's
-left, by Back or by the sidebar, stays as it is. If it has changes, they
+left, by Back, a tab or a link, stays as it is. If it has changes, they
 wait even when no step leads to them any more: a line that stays above
 the list says "You have an alert that isn't saved.", or "You have changes
 to an alert that aren't saved.", with a link, "Go Back to It". Opening
@@ -1135,7 +1163,8 @@ left, by Back as by anything else.
 
 | Window | Its places |
 |---|---|
-| Dopamisk | each screen; in Alerts the list, a form, the steps of a new one; in Intel Sources and in Mining the screen and the form of a source or a website |
+| Dopamisk, About | one: nothing to go back to |
+| Settings | each tab; in Alerts the list, a form, the steps of a new one; in Intel the tab and the form of a watcher; in Mining the tab and the form of a website |
 | Map | a tab with the system picked, or none; for Nearby also what it's around |
 | Intel Scanner | each scan, also one that opens by a copy; the options |
 | Intel | Systems, Messages, and the messages of one system |
@@ -1451,10 +1480,10 @@ tabs' lists and count for both. The window opens at the tab open last; from a
 notification, at Systems.
 
 - **Its icon** is our drawing of the one EVE has for its notifications, in
-  the dock, the sidebar, its window and on the map's button.
+  the dock, the Main Window, its window and on the map's button.
 - **Every piece says where it's from**, by an icon of 14 px in
   `text-secondary` before it, and its name: a speech bubble for chat, a bar
-  over a triangle for zKillboard, the shield of the Threats screen for
+  over a triangle for zKillboard, the shield of the In-Game Threat alert for
   Threats, an envelope for EVE Notifications, a tower with an eye for an
   intel watcher (a website that watches Local), Dopamisk's logo for its
   own.
@@ -1529,8 +1558,8 @@ late feels sluggish even when nothing is slow.
   with no frame, as the `×` that clears a field, steps back to `text`
   instead. In
   gpui, a hover style only repaints in time on an element with an id.
-- **Act on press when there's nothing to take back**: a sidebar item, an
-  icon of the dock that can't be dragged. Buttons and checkboxes act on
+- **Act on press when there's nothing to take back**: an entry of
+  the Main Window that opens one, an icon of the dock that can't be dragged. Buttons and checkboxes act on
   release, so a press can be cancelled by moving off.
 - **No decorative motion.** Lists, tooltips and screens appear and go
   at once: no fade, slide or show delay, a toolkit's defaults included.
@@ -1578,8 +1607,8 @@ From the screenshots `150549`–`150609`:
 | A big "Dopamisk" banner across the top | A 40–48 px window header with icon and title |
 | JetBrains Mono everywhere | EVE Sans Neue, monospace only for paths and keys |
 | Buttons filled with the accent, dark text | Outlined, faint tint, light text, cut corner |
-| Section headers bold, in the accent, underlined | Regular, `text-strong`, no rule |
-| Selected sidebar item filled with the accent, dark text | `selected` tint, 1 px bar, light text |
+| Section headers bold, in the accent, underlined | Regular, `text-strong`, in a faint bar |
+| Selected sidebar item filled with the accent, dark text | No sidebar: tabs in the header, underlined |
 | Checkboxes filled with the accent | Black square, accent check mark |
 | Radio buttons with an accent ring | Black circle, grey ring, accent dot |
 | Sliders: thick track filled with the accent, round knob | Thin dark track, no fill, small accent tick |
@@ -1615,6 +1644,12 @@ text).
 
 ## Decided
 
+- The features are in a Main Window and the settings in a window of their
+  own, with tabs in its header instead of a sidebar, and two columns where
+  they fit (2026-12-23). The label column is 160 for it, not 200.
+- The titles of sections are in a bar tinted with the accent, which EVE
+  doesn't have: with two columns, the eye needs the sections' edges
+  (2026-12-23).
 - Title Case for labels, as EVE does (2026-12-17).
 - Dopamisk follows the main character's EVE colour theme, one theme for
   the whole UI (2026-12-17).

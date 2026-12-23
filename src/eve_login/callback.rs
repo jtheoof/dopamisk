@@ -162,7 +162,7 @@ impl Page {
                 "Nothing here",
                 "There’s no login here.",
                 "<p class=\"do\">Dopamisk isn’t waiting for this page. To log in, press Log In \
-                 with EVE on its Characters screen. You can close this page.</p>",
+                 with EVE in the Characters tab of its settings. You can close this page.</p>",
                 "Only dispensed by Dopamisk.",
             ),
         };

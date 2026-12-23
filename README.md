@@ -11,14 +11,14 @@ Your daily dose of ISK: a free EVE Online companion for Linux, Wayland first and
 - **Instant client cycling** with mouse buttons (forward/backward) or targeted switching (jump to client N)
 - **Live previews** per EVE client — XComposite + XRender
 - **List display mode** — compact roster window as an alternative to per-client previews
-- **Config panel** styled after the EVE client, in your main character's colour theme, for character order, per-character jump hotkeys, preview sizing, and display mode
+- **Windows** styled after the EVE client, in your main character's colour theme, for character order, per-character jump hotkeys, preview sizing, and display mode
 - **Daemon architecture** for near-zero-latency window switching
 - **Auto-stack windows** to perfectly center multiple EVE clients
 - **Drag-to-position with snap-to-dock** on previews and the client list; lockable layout for play
 - **Multi-compositor support** — X11, KDE Plasma (Wayland), Sway, Hyprland, GNOME (Wayland; auto-stack excepted)
 - **Minimize inactive clients** — optional, reduces resource usage when cycling away
-- **Dock** — optional: the sidebar as a bar of icons along an edge of a monitor, over the game (Hyprland, Sway, KDE Plasma)
-- **System tray** — optional: closing the panel keeps Dopamisk running behind a tray icon (Open Dopamisk, Open Map, Hide Previews, Restack EVE Windows, Stop EVE Clients, Quit)
+- **Dock** — optional: the features as a bar of icons along an edge of a monitor, over the game (Hyprland, Sway, KDE Plasma)
+- **System tray** — optional: closing its windows keeps Dopamisk running behind a tray icon (Open Main Window, Open Settings, Open Map, Hide Previews, Restack EVE Windows, Stop EVE Clients, Quit)
 - **Settings sync** — copy a main character's EVE settings to its alts (keeping each alt's own ship and drone setup), and graphics between launcher settings profiles
 - **Local threats** — watches every client's Local member list, even in the background, and [alerts](#alerts) you when a hostile pilot is in a character's system; the region is a box you drag over the member list (Wayland, notify-only)
 - **Overview threats** — watches every client's overview, even in the background, and [alerts](#alerts) you when a new entry, ship or rat, shows up on the tabs you choose (the first one, e.g. Combat, by default); the region is a box you drag over the overview's tabs and list (Wayland, notify-only)
@@ -71,7 +71,7 @@ dopamisk start    # Automatically runs in background
 ### Basic Commands
 
 ```bash
-dopamisk start          # Start everything (daemon + previews + config panel)
+dopamisk start          # Start everything (daemon + previews + windows)
 dopamisk stop           # Stop all Dopamisk processes
 dopamisk restart        # Stop, then start everything again
 dopamisk stack          # Restack EVE windows
@@ -157,7 +157,7 @@ Each window keeps its size, its tab, its filters, its order and its options, als
 
 ### Back and Forward
 
-`Alt+Left` and `Alt+Right` go back and forward in each of Dopamisk's windows: to the screen, tab, form or system on the map where you were. So do the mouse's side buttons, unless they switch your clients, as they do to begin with: untick Cycle on Mouse Side Buttons under Hotkeys (`enable_mouse_buttons = false`) to go back and forward with them. Keys that you made a hotkey stay one.
+`Alt+Left` and `Alt+Right` go back and forward in each of Dopamisk's windows: to the tab, form or system on the map where you were. So do the mouse's side buttons, unless they switch your clients, as they do to begin with: untick Cycle on Mouse Side Buttons under Characters in the settings (`enable_mouse_buttons = false`) to go back and forward with them. Keys that you made a hotkey stay one.
 
 ### Keyboard Bindings
 
@@ -197,23 +197,25 @@ cat /proc/bus/input/devices | grep -B 5 "kbd" | grep -E "Name|Handlers"
 sudo evtest /dev/input/eventX # Replace X with the correct event number i.e event11
 ```
 
-### Config Panel & Previews
+### Windows & Previews
 
-`dopamisk start` opens the config panel and spawns one preview per running EVE client. The panel has eight screens: **Display** (display mode, previews, system tray), **Characters** (cycle order, per-character jump hotkeys, the main character, [EVE logins](#eve-logins)), **Hotkeys**, **Sync** (settings sync between characters, see below), **Threats** (where Local and the overview are in the EVE window, see below), **Intel Sources** (the intel channels, zKillboard and [websites that watch systems](docs/intel-sources.md), see below), **Alerts** ([what to be told about](#alerts)) and **Mining** ([sites to mine](docs/mining-sources.md), for the map). Changes apply live and are saved on their own. The panel takes the EVE colour theme of the character ticked **Main** (Photon without one); the previews and the client list keep the `theme` of `config.toml`.
+`dopamisk start` opens the **Main Window** and spawns one preview per running EVE client. The Main Window lists the features (Map, Intel, Intel Scanner, Assets), which open in windows of their own, then **Settings**, **About** and **Quit**. With the [dock](#dock) on, which has the same list, Dopamisk opens Settings instead; the Main Window is in its `⋮` menu. The first time, both open.
+
+Settings has six tabs: **Display** (display mode, previews, dock, system tray), **Characters** (cycle order, per-character jump hotkeys, the main character, [EVE logins](#eve-logins), hotkeys), **Sync** (settings sync between characters, see below), **Intel** (the intel channels, zKillboard, [websites that watch systems](docs/intel-sources.md), and where Local and the overview are in the EVE window, see below), **Alerts** ([what to be told about](#alerts)) and **Mining** ([sites to mine](docs/mining-sources.md), for the map). Changes apply live and are saved on their own. The windows take the EVE colour theme of the character ticked **Main** (Photon without one); the previews and the client list keep the `theme` of `config.toml`.
 
 Previews and the client list:
 - **Left-click-drag** to reposition; edges snap to adjacent windows
 - **Click without drag** on a preview to foreground that EVE client
-- **Lock Positions** in the panel to freeze the layout during play
-- **Frame Rate** (Display screen, Wayland) sets how often previews refresh: 20 fps by default, up to your fastest monitor's refresh rate. A preview never refreshes faster than its client draws, and a higher rate can make background clients draw more. `DOPAMISK_PREVIEW_FPS` overrides it. X11 previews follow the client by themselves.
+- **Lock Positions** (Display tab) to freeze the layout during play
+- **Frame Rate** (Display tab, Wayland) sets how often previews refresh: 20 fps by default, up to your fastest monitor's refresh rate. A preview never refreshes faster than its client draws, and a higher rate can make background clients draw more. `DOPAMISK_PREVIEW_FPS` overrides it. X11 previews follow the client by themselves.
 
-With **Keep Running in the Tray** on (Display screen → System Tray), closing the panel leaves Dopamisk running behind a tray icon; click the icon to reopen the panel, or right-click it for its menu: **Open Map**, **Hide Previews** (or **Show Previews**), **Restack EVE Windows**, **Stop EVE Clients** and **Quit**. **Start Hidden in the Tray** skips the panel at launch, which suits autostart. On Linux the icon needs a StatusNotifierItem tray: KDE Plasma, waybar's `tray` module (Hyprland, Sway), or GNOME with the AppIndicator extension. Without one, closing the panel quits as usual, unless the dock (below) is on.
+With **Keep Running in the Tray** on (Display tab → System Tray), closing the last window leaves Dopamisk running behind a tray icon; click the icon for the Main Window (Settings, with the dock on), or right-click it for its menu: **Open Main Window** (without the dock), **Open Settings**, **Open Map**, **Hide Previews** (or **Show Previews**), **Restack EVE Windows**, **Stop EVE Clients** and **Quit**. **Start Hidden in the Tray** opens no window at launch, which suits autostart. On Linux the icon needs a StatusNotifierItem tray: KDE Plasma, waybar's `tray` module (Hyprland, Sway), or GNOME with the AppIndicator extension. Without one, closing the last window quits, unless the dock (below) is on.
 
 #### EVE logins
 
-Some things only a character can see. To use them, log in with EVE on the **Characters** screen, under **EVE Logins**: your browser opens EVE's own login page, where you choose the character, once for each. Dopamisk never sees your password. It works without any login, too, apart from what needs one:
+Some things only a character can see. To use them, log in with EVE on the **Characters** tab, under **EVE Logins**: your browser opens EVE's own login page, where you choose the character, once for each. Dopamisk never sees your password. It works without any login, too, apart from what needs one:
 
-- **Alerts** [only near undocked characters](#alerts): Dopamisk asks EVE whether a character is docked (the scope `esi-location.read_location.v1`). The **Threats** screen asks the same, while it's open, about characters whose overview shows no tab, to say when that's only because they're docked.
+- **Alerts** [only near undocked characters](#alerts): Dopamisk asks EVE whether a character is docked (the scope `esi-location.read_location.v1`). The **Intel** tab asks the same, while it's open, about characters whose overview shows no tab, to say when that's only because they're docked.
 - [Assets](#assets): what the character has (`esi-assets.read_assets.v1`), the names of the structures it's in (`esi-universe.read_structures.v1`, also for those in EVE's notifications), and setting a destination there (`esi-ui.write_waypoint.v1`). The last is the only thing that Dopamisk changes in the game, and only when you click it.
 - **Alerts** and [Intel](#intel) on [what EVE notifies you of](#eves-notifications), such as a structure under attack: all of the character's notifications, those about applications, bills and insurance too (`esi-characters.read_notifications.v1`).
 - [Telling friends from hostiles](#friends-and-hostiles) by your contacts, too: those, with their standings, of the character (`esi-characters.read_contacts.v1`), its corporation (`esi-corporations.read_contacts.v1`) and its alliance (`esi-alliances.read_contacts.v1`).
@@ -232,18 +234,18 @@ While a login waits, for five minutes at most, Dopamisk listens on port 17865 of
 
 #### Dock
 
-**Dock** (Display screen, off by default) adds a narrow bar of icons along the **Left** or **Right** edge of a monitor, like EVE's Neocom: one for each feature's window (Map, Intel, Intel Scanner, Assets), then one for Dopamisk's own window, with the settings.
+**Dock** (Display tab, off by default) adds a narrow bar of icons along the **Left** or **Right** edge of a monitor, like EVE's Neocom: one for each feature's window (Map, Intel, Intel Scanner, Assets), then one for Settings.
 
 - Click an icon to open its window, to bring it to the front if it's open, or to close it if it already has the focus. If your focus follows the mouse, crossing the game on the way gives it the focus, so closing can take a second click. Open windows have a line at the edge of the screen, and an icon's name shows when the pointer is over it. [Intel](#intel)'s has a number on it for what's new from your alerts, or a dot for other news.
-- Drag an icon along the dock to put the features in the order you like: the sidebar in Dopamisk's window follows. A right click while you drag puts it back, and so does dropping it well away from the dock. Settings always stays last.
-- Right-click the dock for **Lock Dock**, which keeps the icons from being dragged, **Dock on the Left** or **Right**, and **Reset Order**.
+- Drag an icon along the dock to put the features in the order you like: the Main Window follows. A right click while you drag puts it back, and so does dropping it well away from the dock. Settings always stays last.
+- Right-click the dock for **Lock Dock**, which keeps the icons from being dragged, **Dock on the Left** or **Right**, **Reset Order**, **Stop EVE Clients**, and **Quit**, which stops all of Dopamisk: the dock, the previews and the hotkeys too.
 - **Keep Other Windows Clear of It** (on by default) makes tiled and maximized windows leave 48 px for the dock, EVE clients included. Turn it off and the dock lies over them, and nothing moves or changes size; it then also covers the side of an alert's notification on the same edge, unless the alerts' **Distance from the Side** is at least 48 px.
 - Full screen windows and previews never move for the dock: it lies over them, and over floating windows. On Sway, making room also shifts floating windows, stacked clients included, by a few pixels; their size stays the same. The dock never takes the keyboard.
 - **Dock Monitor** picks the monitor. While that one isn't connected, the dock is on the first one from the left, and it goes back when the monitor does.
-- While the dock is there, closing Dopamisk's window doesn't quit: use the tray's Quit or `dopamisk stop`.
-- With the keyboard, use the sidebar in Dopamisk's window: it keeps every entry, and **Alt+Up** and **Alt+Down** move a feature in it, and in the dock.
+- While the dock is there, closing the last window doesn't quit: right-click the dock → **Quit**, use the tray's, or run `dopamisk stop`.
+- With the keyboard, use the Main Window (Settings' `⋮` menu → **Open Main Window**): it has every entry, and **Alt+Up** and **Alt+Down** move a feature in it, and in the dock.
 
-It needs Hyprland, Sway or KDE Plasma on Wayland. On GNOME and X11 there's only the sidebar in the window. On Sway, windows can't show over a full screen one, so leave the game's full screen to see what you open on the same workspace.
+It needs Hyprland, Sway or KDE Plasma on Wayland. On GNOME and X11 there's only the Main Window. On Sway, windows can't show over a full screen one, so leave the game's full screen to see what you open on the same workspace.
 
 ```toml
 [dock]
@@ -256,20 +258,20 @@ order = ["intel", "map", "intel-scanner", "assets"]   # optional: features left 
 
 #### Settings sync
 
-Tick **Main** on a character in the Characters screen, then use the **Sync** screen to copy its settings to the other characters in the cycle list:
+Tick **Main** on a character in the Characters tab, then use the **Sync** tab to copy its settings to the other characters in the cycle list:
 
 - **Character settings** (`core_char_<id>.dat`: windows, overview, UI layout) go to each character; **account settings** (`core_user_<id>.dat`: keybinds, general settings, overview presets) go to each account, shared by its characters.
 - Each account runs with a **launcher settings profile** (a `settings_<profile>` folder with its own copy of both files and its own graphics). Accounts, their characters and profiles are listed under **Accounts**: EVE's files can't tell which account a character is on, so **Detect Account** watches one client session to find out (or add characters by hand).
 - Each target keeps what belongs to the character rather than to the layout, unless **Copy Everything** is ticked: its ships' HUD module positions, weapon groups, drone groups, module auto-repeat and auto-reload (they hold item IDs of its own ships and modules), its default orbit, keep-at-range and warp-to distances, its inventory state ("new" item markers, expanded and last open containers), the selected tab of each chat, intel and inventory window stack, autopilot route, fleet to rejoin, read notifications and mail, cached asset and market values, industry jobs and tracked agency opportunities. The ship HUD options, overview, camera, d-scan and windows are synced. **Fix Overview Tags First** unescapes names EVE saved with escaped tags (`&lt;color=…&gt;` shown as text) in the main's own files.
 - **Graphics Profiles** copies the graphics settings (the `device` section of `core_public__.yaml`) from one profile to another, e.g. full graphics for the main and a low-graphics profile for alts.
 
-**Preview** shows every change before anything is written. With **Sync After Stop EVE Clients** ticked, **Stop EVE Clients**, in the tray's menu or on the Sync screen, syncs on its own once every client has closed, with the choices last made in the Sync screen and no preview, and reports the result in a desktop notification (Linux). **Apply Settings** and **Apply Graphics** are disabled while any EVE client runs (EVE rewrites its settings when it exits). Before anything is written, the settings of every character and account in every profile, the main's included, are backed up under `~/.local/state/dopamisk/settings-backups/<time>/`. The newest 10 are kept; **Backups to Keep** sets how many (`backups` under `[sync]` in `config.toml`). **Undo** puts back the files the last Apply Settings or Apply Graphics changed. To go back further, pick a backup under **Backups** (listed by time, main character and what it was made before) and **Restore** it: every file it holds is put back as it was then, and files the sync right after it created are removed. The current files are backed up first, so **Undo** can take a restore back too. The settings are found in the Steam Proton prefix; another folder can be set in the Sync screen.
+**Preview** shows every change before anything is written. With **Sync After Stop EVE Clients** ticked, **Stop EVE Clients**, in the tray's menu, the dock's or on the Sync tab, syncs on its own once every client has closed, with the choices last made in the Sync tab and no preview, and reports the result in a desktop notification (Linux). **Apply Settings** and **Apply Graphics** are disabled while any EVE client runs (EVE rewrites its settings when it exits). Before anything is written, the settings of every character and account in every profile, the main's included, are backed up under `~/.local/state/dopamisk/settings-backups/<time>/`. The newest 10 are kept; **Backups to Keep** sets how many (`backups` under `[sync]` in `config.toml`). **Undo** puts back the files the last Apply Settings or Apply Graphics changed. To go back further, pick a backup under **Backups** (listed by time, main character and what it was made before) and **Restore** it: every file it holds is put back as it was then, and files the sync right after it created are removed. The current files are backed up first, so **Undo** can take a restore back too. The settings are found in the Steam Proton prefix; another folder can be set in the Sync tab.
 
 #### Local threats
 
-With an [In-Game Threat alert](#alerts) for Local, Dopamisk watches the Local member list of every EVE system you have a client in, about 3 times a second, also for clients in the background or on another workspace (not minimized ones). Clients in the same system see the same Local, so they take turns: one of them is captured each time. A system's count is the highest seen over the last 2 seconds, so blinking flags count even though they are too dim to see in their dark phase. It counts the hostile flags of EVE's default colortags: red, orange, yellow and teal (war targets, bad and terrible standing, criminals, suspects, retribution and kill rights, low security status, limited engagement). Neutral standing and no standing are grey at first, and a grey flag isn't counted: give them a colour in the overview settings to count neutrals. If an overview has other colours, the flags are told by those of the client's own account, or of all accounts if they're the same: list your accounts on the [Sync](#settings-sync) screen if they aren't. The alert goes off when the count goes up: once per system when several clients share it (the system comes from the Local chat logs, so keep EVE's "Log chat to file" on), again when more threats show up, and separately for each system. A flag must look like one (a small square with straight edges and a white symbol), so the space or station behind the translucent Local window doesn't count. Each alert saves the frame with the most flags it saw, flags outlined, to `~/.local/state/dopamisk/scan/scan-local-<character>-<time>-alert.png` (and as captured, without the boxes, to `…-alert-raw.png`). `<time>` is the local time, as `2026-11-29T21-46-03`; scans are kept for 7 days. It only reads pixels: nothing is sent to the game.
+With an [In-Game Threat alert](#alerts) for Local, Dopamisk watches the Local member list of every EVE system you have a client in, about 3 times a second, also for clients in the background or on another workspace (not minimized ones). Clients in the same system see the same Local, so they take turns: one of them is captured each time. A system's count is the highest seen over the last 2 seconds, so blinking flags count even though they are too dim to see in their dark phase. It counts the hostile flags of EVE's default colortags: red, orange, yellow and teal (war targets, bad and terrible standing, criminals, suspects, retribution and kill rights, low security status, limited engagement). Neutral standing and no standing are grey at first, and a grey flag isn't counted: give them a colour in the overview settings to count neutrals. If an overview has other colours, the flags are told by those of the client's own account, or of all accounts if they're the same: list your accounts on the [Sync](#settings-sync) tab if they aren't. The alert goes off when the count goes up: once per system when several clients share it (the system comes from the Local chat logs, so keep EVE's "Log chat to file" on), again when more threats show up, and separately for each system. A flag must look like one (a small square with straight edges and a white symbol), so the space or station behind the translucent Local window doesn't count. Each alert saves the frame with the most flags it saw, flags outlined, to `~/.local/state/dopamisk/scan/scan-local-<character>-<time>-alert.png` (and as captured, without the boxes, to `…-alert-raw.png`). `<time>` is the local time, as `2026-11-29T21-46-03`; scans are kept for 7 days. It only reads pixels: nothing is sent to the game.
 
-**Set Region**, on the **Threats** screen (**Change Region** once there is one) and in the details of an alert that has none yet, opens a box over the focused EVE client: drag it (by its title strip or from inside) over the standing flags of the Local member list and resize it by its edges. While it is open it outlines the flags it counts and shows the count, so you can check it catches them, blinking ones included. **Apply Region** saves it; every client is then watched at the same place in its window (they share one layout, see Settings sync), scaled to its size. The Threats screen lists what each client sees, watched as long as the screen is open even without an alert, and says whether an alert is on for it. **Save Snapshot** saves every client's next frame to `~/.local/state/dopamisk/scan/scan-frame-<character>-<time>.png`, and the region with the counted flags boxed to `scan-local-<character>-<time>-snapshot.png` (also `dopamisk local-scan-snapshot`).
+**Set Region**, on the **Intel** tab (**Change Region** once there is one) and in the details of an alert that has none yet, opens a box over the focused EVE client: drag it (by its title strip or from inside) over the standing flags of the Local member list and resize it by its edges. While it is open it outlines the flags it counts and shows the count, so you can check it catches them, blinking ones included. **Apply Region** saves it; every client is then watched at the same place in its window (they share one layout, see Settings sync), scaled to its size. The Intel tab lists what each client sees, watched as long as the tab is open even without an alert, and says whether an alert is on for it. **Save Snapshot** saves every client's next frame to `~/.local/state/dopamisk/scan/scan-frame-<character>-<time>.png`, and the region with the counted flags boxed to `scan-local-<character>-<time>-snapshot.png` (also `dopamisk local-scan-snapshot`).
 
 #### Overview threats
 
@@ -281,13 +283,13 @@ With an [In-Game Threat alert](#alerts) for the overview, Dopamisk watches the o
 
 #### Who they are
 
-**Look Up Who They Are**, under **Show a Notification** in an In-Game Threat alert and off until you tick it, says who that alert is about. The alert itself goes out at once, with the count. Then Dopamisk reads the pilots' names from the same pictures of the client, and on the overview their ships, and adds them to the alert's notification, as it does for intel: who they are, their worst tags, how dangerous they are and who they fly for, filled in as it's found out, those who just came first. [Intel](#intel) has them as well. On the overview the twelve entries at the top are read, and the rest are counted; when several clients alert at once, it's the overview of the one that lists the most. Dopamisk has to run with its panel, open or closed to the tray (`dopamisk start`): `dopamisk daemon` alone shows no names, nor do GNOME and X11, where alerts only send desktop notifications.
+**Look Up Who They Are**, under **Show a Notification** in an In-Game Threat alert and off until you tick it, says who that alert is about. The alert itself goes out at once, with the count. Then Dopamisk reads the pilots' names from the same pictures of the client, and on the overview their ships, and adds them to the alert's notification, as it does for intel: who they are, their worst tags, how dangerous they are and who they fly for, filled in as it's found out, those who just came first. [Intel](#intel) has them as well. On the overview the twelve entries at the top are read, and the rest are counted; when several clients alert at once, it's the overview of the one that lists the most. Dopamisk has to run with its windows, open or closed to the tray (`dopamisk start`): `dopamisk daemon` alone shows no names, nor do GNOME and X11, where alerts only send desktop notifications.
 
 - **What leaves your computer**: the names read, which go to ESI, EVE's public API, once each; then, for the pilots it knows, their IDs, to ESI for who they fly for, to zKillboard for their records and to EVE's image server for pictures, as for [intel](#intel-channels). Never the pictures of the client, and never your own characters. Without an alert that's on and has it ticked, no name is read or sent. Those listed in [Intel](#intel) by then are still asked about by their IDs, while you look at them.
-- **What it needs**: EVE's UI Scaling at 100%, and a region that holds the names, not only the flags: in Local its compact list, on the overview the Name and Type columns. The Corporation and Alliance columns, with their tickers, help to be sure. EVE's font is taken from your EVE install. When names can't be read, the alert says so and the Threats screen why, as far as it can tell, and the alerts go on as they were.
+- **What it needs**: EVE's UI Scaling at 100%, and a region that holds the names, not only the flags: in Local its compact list, on the overview the Name and Type columns. The Corporation and Alliance columns, with their tickers, help to be sure. EVE's font is taken from your EVE install. When names can't be read, the alert says so and the Intel tab why, as far as it can tell, and the alerts go on as they were.
 - **How sure it is**: a name is shown only if every letter is clear and EVE has a pilot of that very name, who flies for the corporation and the alliance shown next to it. One that the column cuts off is completed from those seen in Local, if it can only be one of them. Those it isn't sure about are counted as more pilots.
 
-**Pause Threat Watch** (Hotkeys screen) pauses and resumes both watchers with one key, with a desktop notification each time; the Threats and Alerts screens show a Resume button while paused. The pause isn't saved: Dopamisk starts watching. What was on the overview or in Local before the pause doesn't alert again when it resumes; what arrived during it does.
+**Pause Threat Watch** (Characters tab) pauses and resumes both watchers with one key, with a desktop notification each time; the Intel and Alerts tabs show a Resume button while paused. The pause isn't saved: Dopamisk starts watching. What was on the overview or in Local before the pause doesn't alert again when it resumes; what arrived during it does.
 
 Wayland only for now, on compositors with `ext-image-copy-capture` (Hyprland; the region box needs Hyprland). Elsewhere, make the alert, take a snapshot with `dopamisk local-scan-snapshot` and write where the list is in it. In `config.toml`:
 
@@ -302,19 +304,19 @@ region = { x = 230, y = 610, width = 24, height = 420, client = [2560, 1440] }
 
 #### Intel channels
 
-The **Intel Sources** screen lists the chat channels where your corporation, alliance or coalition reports hostiles. Dopamisk follows them in EVE's chat logs, so a character must have the channel open and EVE's "Log chat to file" must be on. Pick a channel from those found in the logs or type its name, and set the region it covers when it's only one: that settles which system a shortened name means. **Intel Counts For** sets how long a report is taken as current, at most a day (`expire_secs` under `[intel]` in `config.toml`): after that it's under **Earlier** in [Intel](#intel), and off the map.
+The **Intel** tab of the settings lists the chat channels where your corporation, alliance or coalition reports hostiles. Dopamisk follows them in EVE's chat logs, so a character must have the channel open and EVE's "Log chat to file" must be on. Pick a channel from those found in the logs or type its name, and set the region it covers when it's only one: that settles which system a shortened name means. **Intel Counts For** sets how long a report is taken as current, at most a day (`expire_secs` under `[intel]` in `config.toml`): after that it's under **Earlier** in [Intel](#intel), and off the map.
 
 With **Kills from zKillboard** ticked, as it is to begin with, the kills zKillboard gets are intel as well: the attackers are where the kill was, until they're seen somewhere else.
 
 To tell pilots' names from other words, Dopamisk asks ESI, EVE's public API, about the words in these channels that could be one, and gets from zKillboard who was active lately. The answers are kept in `~/.cache/dopamisk/pilots.json`. Nothing is asked of either while no intel channel is set.
 
-**Intel Watchers**, on the same screen, are websites that tell who's in Local in the systems they watch, if your corporation or alliance has one that offers it: ask whoever runs it for the address and how to log in, with a key of your own or with your login's cookie, copied from your browser. The [map](#map) has a tower by each of those systems, and the Intel window lists those with somebody in Local, and an **Intel Watchers See** [alert](#alerts) tells you what they see. The key or cookie is kept in your system's keyring, and a watcher is only asked while an EVE client runs. When the website logs you out, Dopamisk tells you once, with **Log In Again**. See [docs/intel-sources.md](docs/intel-sources.md), also for the formats if you run such a website.
+**Intel Watchers**, on the same tab, are websites that tell who's in Local in the systems they watch, if your corporation or alliance has one that offers it: ask whoever runs it for the address and how to log in, with a key of your own or with your login's cookie, copied from your browser. The [map](#map) has a tower by each of those systems, and the Intel window lists those with somebody in Local, and an **Intel Watchers See** [alert](#alerts) tells you what they see. The key or cookie is kept in your system's keyring, and a watcher is only asked while an EVE client runs. When the website logs you out, Dopamisk tells you once, with **Log In Again**. See [docs/intel-sources.md](docs/intel-sources.md), also for the formats if you run such a website.
 
 #### Friends and hostiles
 
-Wherever Dopamisk shows pilots and ships, it tells those who are with you from the others. A friend has the flag EVE gives them before their name, which is in blue: a green star for your corporation, a blue star for your alliance, a blue plus for good standing. The others have an orange or red minus for bad standing, or a yellow equals sign for none. Those are EVE's own colours, but for the yellow, which is grey there. If your main's overview has others, the flags take them, but for one that's off, grey or black there. If your accounts' overviews differ, Dopamisk has to know which account your main is on: see **Accounts** on the [Sync](#settings-sync) screen. Friends and hostiles are counted apart ("3 hostiles", "2 friendly"), and a friend's loss is a "Loss", in red, where a hostile's is a "Kill".
+Wherever Dopamisk shows pilots and ships, it tells those who are with you from the others. A friend has the flag EVE gives them before their name, which is in blue: a green star for your corporation, a blue star for your alliance, a blue plus for good standing. The others have an orange or red minus for bad standing, or a yellow equals sign for none. Those are EVE's own colours, but for the yellow, which is grey there. If your main's overview has others, the flags take them, but for one that's off, grey or black there. If your accounts' overviews differ, Dopamisk has to know which account your main is on: see **Accounts** on the [Sync](#settings-sync) tab. Friends and hostiles are counted apart ("3 hostiles", "2 friendly"), and a friend's loss is a "Loss", in red, where a hostile's is a "Kill".
 
-- **Your corporation and alliance** are known without anything to set up. For your **contacts**, with their standings, log in with EVE: see [EVE logins](#eve-logins). The **Intel Sources** screen says whose were read, and when.
+- **Your corporation and alliance** are known without anything to set up. For your **contacts**, with their standings, log in with EVE: see [EVE logins](#eve-logins). The **Intel** tab of the settings says whose were read, and when.
 - Somebody Dopamisk knows nothing of has no flag, and counts as hostile. So does a ship nobody said whose it is: it has a `?` while friends are there.
 - With several characters, what your main says of somebody counts first, and the others only where it says nothing. Your own characters are always friends.
 - A system with only friends has no glow on the map, opens no card by itself, and isn't new in [Intel](#intel). Friends' ships are blue on the map, with a small plus.
@@ -324,7 +326,7 @@ To know, Dopamisk asks ESI for the IDs of your characters by their names, then w
 
 #### Intel
 
-**Intel**, in the sidebar below Map, opens in a window of its own. It has all the intel there is in two tabs: **Systems**, where hostiles are, and **Messages**, what came in, word for word. The search and the two lists above them are the same for both.
+**Intel**, below Map in the Main Window, opens in a window of its own. It has all the intel there is in two tabs: **Systems**, where hostiles are, and **Messages**, what came in, word for word. The search and the two lists above them are the same for both.
 
 **Systems** has a row per system: how long ago, how many jumps from your nearest character, and a line for each source with what it said. Who and what is there comes first, then the last kills. A system reported clear says so, and of what. A big fight shows a few pilots and ships and counts the rest. What nobody has spoken of for a while (**Intel Counts For**, five minutes to begin with) is under **Earlier**: for an hour, a day for what EVE notified you of, and as long as Dopamisk runs for what an alert asked for.
 
@@ -351,7 +353,7 @@ Search finds what was meant as well as what was written ("sabre" also finds it i
 
 The menu behind the ⋮ at the window's top right has **Enable Compact Mode**, the order (the newest or the nearest system first, the newest message first or last), and what's shown: **Pictures**, **Region**, **Source Names** and, in Messages, the **Reporter**. In a narrow window the sources are icons alone: point at one for its name.
 
-- What's new has a dot until you've had the pointer on the list. The number on the window's icon, in the sidebar and in the [dock](#dock), is how much from your alerts is new, of what the window lists. A dot means there's only other news.
+- What's new has a dot until you've had the pointer on the list. The number on the window's icon, in the Main Window and in the [dock](#dock), is how much from your alerts is new, of what the window lists. A dot means there's only other news.
 - The same list is [over the map](#map), with the same choices: change them in either.
 - It works with every window closed, and writes no intel to disk. When Dopamisk starts it has the reports from an hour back, and the kills less than a minute old, or as old as the map's cards for new intel get, if they stay longer.
 
@@ -372,7 +374,7 @@ To notice scans, Dopamisk looks at text as it's copied, on your computer only. A
 
 #### Map
 
-**Map**, the first of the features in the sidebar, is also in the tray menu and opens with `dopamisk map [NAME]`, which takes a region or a system. Without a running Dopamisk, that command opens the map alone.
+**Map**, the first of the features in the Main Window, is also in the tray menu and opens with `dopamisk map [NAME]`, which takes a region or a system. Without a running Dopamisk, that command opens the map alone.
 
 - **New Eden** is all of it: drag to move, turn the wheel to zoom, and names and details come out as there's room. Click a region's name to open it in a tab of its own. **Nearby** has the systems around your main, or around any other, a row per jump.
 - It follows your main from region to region until you open another one; **Follow My Main** brings it back.
@@ -407,11 +409,11 @@ EVE has a new list once an hour, and it's only asked for with the window open; h
 
 #### Alerts
 
-The **Alerts** screen has the rules. No alert goes off until there's one that's on: without any, the screen says so, and adds the most useful one in a click (hostiles reported within 5 jumps of your characters). Or press **New Alert** and go step by step: what sets it off, the details, then what to do. The sentence above the buttons says what you made. [Go back](#back-and-forward) as you like: nothing you chose is lost. Look at something else before you add it, and the list has a link back to it. The alerts work as long as Dopamisk runs (`dopamisk start`), with every window closed.
+The **Alerts** tab has the rules. No alert goes off until there's one that's on: without any, the tab says so, and adds the most useful one in a click (hostiles reported within 5 jumps of your characters). Or press **New Alert** and go step by step: what sets it off, the details, then what to do. The sentence above the buttons says what you made. [Go back](#back-and-forward) as you like: nothing you chose is lost. Look at something else before you add it, and the list has a link back to it. The alerts work as long as Dopamisk runs (`dopamisk start`), with every window closed.
 
 - **Intel Is Reported**: any pilot or ship, pilots and ship classes you choose, a gate camp, bubbles, a wormhole, an ESS or a skyhook, from and to a number of jumps from a system, from one of your characters or from any of them. It needs your [intel channels](#intel-channels). **Also Look at Kills on zKillboard**, ticked to begin with, counts the killers and their ships as reported where the kill was. [Friends](#friends-and-hostiles) don't set it off unless you name them, nor do kills they had a part in. **Only Undocked Characters** leaves out the characters that are docked: it needs an [EVE login](#eve-logins) for each of them. Those that aren't logged in, and those EVE doesn't answer for within two seconds, count as undocked, so that no alert is missed.
 - **Intel Watchers See**: what your [intel watchers](docs/intel-sources.md) see in Local. Hostiles appear where there were none, another joins them, at least so many are there, the system is clear again, or a watcher can't see it any more. From all your watchers or those you tick, near your characters or a system, for any pilot, those you name or ship classes when the website says what they fly. Your friends never count. What a watcher says when Dopamisk starts, logs in or asks again after a while is where things stand, not news. It goes off for each change once, each system and each kind of change resting on its own, and a pilot who left and comes back within 10 minutes doesn't count again. Messages has a line for each of those changes, with the bell when an alert went off for it.
-- **In-Game Threat**: a hostile shows up in Local, or something new on your overview, as your clients' windows show it: see [Local threats](#local-threats) and [Overview threats](#overview-threats). The first time, its details have you show Dopamisk where each is in the EVE window, for all your characters. From then on the **Threats** screen is where to change that, choose the overview's tabs and see what each client shows; the alert only says so if something has to be put right. It isn't held back for a minute as the others are, as those who come after the first are news too: with a pause you choose, those who come during it are only in [Intel](#intel). Also, its desktop notification is critical unless you choose otherwise. It also works without a panel (`dopamisk daemon`), with desktop notifications only. If you used the watchers of 1.0.0, those that were on are alerts now, and do what they did.
+- **In-Game Threat**: a hostile shows up in Local, or something new on your overview, as your clients' windows show it: see [Local threats](#local-threats) and [Overview threats](#overview-threats). The first time, its details have you show Dopamisk where each is in the EVE window, for all your characters. From then on the **Intel** tab is where to change that, choose the overview's tabs and see what each client shows; the alert only says so if something has to be put right. It isn't held back for a minute as the others are, as those who come after the first are news too: with a pause you choose, those who come during it are only in [Intel](#intel). Also, its desktop notification is critical unless you choose otherwise. It also works without a panel (`dopamisk daemon`), with desktop notifications only. If you used the watchers of 1.0.0, those that were on are alerts now, and do what they did.
 - **It Happens to You**: one of your characters is attacked, warp scrambled, decloaked, in combat or out of it, out of charges, done with an asteroid, or invited to a conversation. EVE writes these in its game logs, so "Log game info to file" must be on, and the game in English.
 - **EVE Notifies You**: what EVE tells one of your characters in its notifications, such as a structure under attack, fuel running low or a war: see [EVE's notifications](#eves-notifications).
 - **Somebody Writes**: a message in any chat channel your characters have open, by its channel, its sender or its words.
@@ -491,11 +493,11 @@ enable_mouse_buttons = true
 forward_button = 276       # Button 9
 backward_button = 275      # Button 8
 minimize_inactive = false  # Minimize clients when cycling away (saves resources)
-close_to_tray = false      # Closing the panel keeps Dopamisk running in the tray
-start_in_tray = false      # With close_to_tray: launch to the tray, no panel
+close_to_tray = false      # Closing the last window keeps Dopamisk running in the tray
+start_in_tray = false      # With close_to_tray: launch to the tray, no window
 ```
 
-Per-character jump hotkeys live under `[character_hotkeys."Name"]` with `vk` and optional `modifier`; the config panel writes them for you.
+Per-character jump hotkeys live under `[character_hotkeys."Name"]` with `vk` and optional `modifier`; the settings write them for you.
 
 ## Architecture
 
@@ -542,7 +544,7 @@ sudo dnf install wmctrl
 
 For **mouse button support**, add yourself to the `input` group (see Mouse Bindings section).
 
-Dopamisk needs **libxkbcommon** (with its X11 part) to start, whichever command you run. X11 and Wayland desktops already have it. The config panel and the map draw with Vulkan, or OpenGL where Vulkan is missing.
+Dopamisk needs **libxkbcommon** (with its X11 part) to start, whichever command you run. X11 and Wayland desktops already have it. Dopamisk's windows draw with Vulkan, or OpenGL where Vulkan is missing.
 
 ## Wayland Support & Known Limitations
 

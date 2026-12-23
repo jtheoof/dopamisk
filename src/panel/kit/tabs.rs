@@ -1,7 +1,7 @@
 //! Tabs (docs/design.md, Tabs): text only, the selected one in
 //! `text-strong` over a 1 px `tab-underline`, the others in
 //! `text-secondary`; no boxes. A tab that can be closed has a `×` at its
-//! right end. A press selects, as in the sidebar: there's nothing to take
+//! right end. A press selects, not a click: there's nothing to take
 //! back. More than fit scroll sideways. Those that lead nowhere yet, the
 //! later steps of a form, are in `text-disabled` and can't be reached.
 //!
@@ -30,6 +30,7 @@ pub struct Tabs {
     on_close: Option<OnTab>,
     closable_from: usize,
     disabled_from: usize,
+    in_header: bool,
 }
 
 impl Tabs {
@@ -46,6 +47,7 @@ impl Tabs {
             on_close: None,
             closable_from: 0,
             disabled_from: usize::MAX,
+            in_header: false,
         }
     }
 
@@ -56,6 +58,12 @@ impl Tabs {
 
     pub fn on_select(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(f));
+        self
+    }
+
+    /// In a window's title bar: as high as that.
+    pub fn in_header(mut self) -> Self {
+        self.in_header = true;
         self
     }
 
@@ -85,6 +93,10 @@ impl RenderOnce for Tabs {
         let id = |part: &str, i: usize| -> ElementId {
             ElementId::NamedInteger(format!("{}-{part}", self.id).into(), i as u64)
         };
+        let height = match self.in_header {
+            true => size::WINDOW_HEADER - size::LINE,
+            false => size::TAB,
+        };
         let ring = window.is_window_active();
         // Keep the selected tab in sight when another is selected.
         let scroll = window.use_keyed_state(id("scroll", 0), cx, |_, _| {
@@ -109,7 +121,7 @@ impl RenderOnce for Tabs {
                 .accessibility_label(label.clone())
                 .relative()
                 .flex_none()
-                .h(size::TAB)
+                .h(height)
                 .whitespace_nowrap()
                 .text_size(text::BODY)
                 .text_color(color(match (selected, disabled) {

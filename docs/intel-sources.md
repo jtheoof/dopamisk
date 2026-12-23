@@ -28,7 +28,7 @@ Intel window's **Systems**, with a tower before the watcher's name, and its
 ## Setting one up
 
 Ask whoever runs the website for its address and how to log in. In Dopamisk's
-settings, on **Intel Sources**, under Intel Watchers, press **New Watcher**,
+settings, on the **Intel** tab, under Intel Watchers, press **New Watcher**,
 paste the address, choose Key or Cookie in **Log In With**, paste it, press
 **Check**, then **Add Watcher**.
 

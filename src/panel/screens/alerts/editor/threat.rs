@@ -79,8 +79,9 @@ impl Editor {
         let blocked = local_scan::blocked().map(|why| Note::new(why, Tone::Negative));
         let paused = regions.seen.paused.then(|| threats::paused(&self.shared));
         let top = column(size::S16)
-            .children(blocked)
-            .children(paused)
+            // In line with what's under the bar.
+            .children(blocked.map(|note| div().px(size::S8).child(note)))
+            .children(paused.map(|note| div().px(size::S8).child(note)))
             .child(section.children(already));
         vec![top.into_any_element()]
     }
@@ -113,7 +114,7 @@ impl Editor {
                 Some(trouble) => Some(Note::new(trouble, Tone::Negative)),
                 None => where_.map(|w| Note::new(w, Tone::Secondary)),
             };
-            let change = Link::to(("change", index(watch)), "Change on Threats", |cx| {
+            let change = Link::to(("change", index(watch)), "Change in Intel Settings", |cx| {
                 show_screen("Threats", cx)
             })
             .focus(self.focuses.region(watch));
@@ -160,7 +161,7 @@ impl Editor {
             true => "Their names, ships and how dangerous they are.",
             false => "Their names, corporations and how dangerous they are.",
         };
-        // Of this alert as it was saved, if it's on: why is on Threats.
+        // Of this alert as it was saved, if it's on: why is on the Intel tab.
         let alerts = &self.shared.config(cx).alerts;
         let original = d.original.as_ref().filter(|r| r.looks_up());
         let is_on = |w| original.is_some_and(|o| alerts.threats(w).any(|r| r.same(o)));
@@ -169,7 +170,7 @@ impl Editor {
         let unread = shows && d.threat.names && d.watches().iter().any(unread);
         let unread = unread.then(|| {
             let says = "The last names couldn't be read.";
-            let why = Link::to("unread", "See Why on Threats", |cx| {
+            let why = Link::to("unread", "See Why in Intel Settings", |cx| {
                 show_screen("Threats", cx)
             });
             row()

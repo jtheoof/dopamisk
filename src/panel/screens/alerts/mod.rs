@@ -118,9 +118,9 @@ enum At {
     Form(Form<Box<Draft>>, Step),
 }
 
-/// How wide the screen is, beside the sidebar.
+/// How wide the screen is.
 fn room(window: &Window) -> Pixels {
-    window.viewport_size().width - size::SIDEBAR
+    window.viewport_size().width
 }
 
 /// Whether the form only has room for a field under its label.

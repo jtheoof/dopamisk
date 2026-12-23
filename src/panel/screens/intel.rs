@@ -9,14 +9,14 @@
 //! ways to add one: picked from those found in the logs, or typed.
 
 use gpui::{
-    div, prelude::*, App, Context, Div, Entity, IntoElement, Render, ScrollHandle, SharedString,
+    div, prelude::*, AnyElement, App, Context, Div, Entity, IntoElement, Render, SharedString,
     Subscription, Window,
 };
 use gpui_kit_assets::IconName;
 
 use super::intel_sources::SourcesView;
 use super::intel_window::messages::clock;
-use super::{source_form, Screen, Shared};
+use super::{Screen, Shared};
 use crate::config::{Config, IntelChannel};
 use crate::eve_data::{self, universe::Space};
 use crate::eve_login::{Known, Use};
@@ -25,8 +25,9 @@ use crate::panel::app::show_screen;
 use crate::panel::history::{Arrival, Form, Place};
 use crate::panel::intel_sources::{Draft, IntelSources};
 use crate::panel::kit::{
-    column, icons, set_text, unsaved_line, Button, Checkbox, Choice, Choices, Dropdown, FormRow,
-    HelpIcon, InputEvent, InputState, Link, Note, Section, TextInput, Tone, Truncated,
+    column, icons, section_room, set_text, unsaved_line, Button, Checkbox, Choice, Choices,
+    Dropdown, FormRow, HelpIcon, InputEvent, InputState, Link, Note, Section, TextInput, Tone,
+    Truncated,
 };
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel_bridge::UiRequest;
@@ -57,6 +58,8 @@ const SHIPS: [(u32, &str); 6] = [
 pub struct Intel {
     shared: Shared,
     at: At,
+    /// The form that was left with changes.
+    left: Option<Form<Draft>>,
 }
 
 /// Where one is in the screen: all of it, or the form for a source.
@@ -76,6 +79,16 @@ impl At {
 }
 
 impl Intel {
+    /// See where one is now, and what form waits.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let sources = self.shared.sources.read(cx);
+        let now = (At::now(sources), sources.unsaved(cx));
+        if now != (self.at.clone(), self.left.clone()) {
+            (self.at, self.left) = now;
+            cx.notify();
+        }
+    }
+
     fn add(&mut self, name: &str, cx: &mut Context<Self>) {
         let name = name.trim().to_string();
         if !name.is_empty() {
@@ -128,23 +141,34 @@ fn add_channel(c: &mut Config, name: &str) {
 impl Screen for Intel {
     const TITLE: &'static str = "Intel Sources";
     const ICON: IconName = icons::INTEL;
-    const FILLS: bool = true;
     type View = IntelView;
 
     fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
         // It notifies for much more than that.
-        cx.observe(&shared.sources, |this, sources, cx| {
-            let at = At::now(sources.read(cx));
-            if at != this.at {
-                this.at = at;
-                cx.notify();
-            }
-        })
-        .detach();
+        cx.observe(&shared.sources, |this, _, cx| this.look(cx))
+            .detach();
+        // A source that's removed takes what was changed of it along.
+        cx.observe(&shared.store, |this, _, cx| this.look(cx))
+            .detach();
         Intel {
             shared: shared.clone(),
             at: At::Intel,
+            left: None,
         }
+    }
+
+    fn has_the_tab(&self, _: &App) -> bool {
+        self.at != At::Intel
+    }
+
+    fn unsaved(&self, _: &App) -> Option<AnyElement> {
+        let form = self.left.clone()?;
+        let sources = self.shared.sources.clone();
+        let is_new = form.left(|d| d.is_new) == Some(true);
+        let line = unsaved_line("an intel watcher", is_new, move |cx| {
+            sources.update(cx, |s, cx| s.reopen(&form, cx));
+        });
+        Some(line.into_any_element())
     }
 
     fn request(&mut self, request: &UiRequest, cx: &mut Context<Self>) {
@@ -194,7 +218,6 @@ pub struct IntelView {
     /// The websites, or the form for one, which has the screen for
     /// itself.
     sources: Entity<SourcesView>,
-    scroll: ScrollHandle,
     _subs: Vec<Subscription>,
 }
 
@@ -248,7 +271,6 @@ impl IntelView {
             expires,
             ships,
             sources,
-            scroll: ScrollHandle::new(),
             _subs: subs,
         };
         view.sync_widgets(window, cx);
@@ -263,7 +285,7 @@ impl IntelView {
         let read = (standings.read(), standings.is_incomplete());
         let (says, tone) = contacts(&shared.logins.read(cx).known, read, has_channels);
         let link = Link::to("eve-logins", "Log In on Characters", |cx| {
-            show_screen("Characters", cx)
+            show_screen("EVE Logins", cx)
         });
         Section::new("Friends and Hostiles")
             .subtitle("Your corporation, alliance and good contacts are friends.")
@@ -428,15 +450,8 @@ impl Render for IntelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sources = self.shared.sources.read(cx);
         if sources.draft.is_some() {
-            return div().size_full().child(self.sources.clone());
+            return self.sources.clone().into_any_element();
         }
-        let unsaved = sources.unsaved(cx).map(|form| {
-            let sources = self.shared.sources.clone();
-            let is_new = form.left(|d| d.is_new) == Some(true);
-            unsaved_line("an intel watcher", is_new, move |cx| {
-                sources.update(cx, |s, cx| s.reopen(&form, cx));
-            })
-        });
         let t = tokens(window, cx);
         let channels = self.shared.config(cx).intel.channels.clone();
         let list = Section::new("Intel Channels")
@@ -458,11 +473,10 @@ impl Render for IntelView {
             .border_1()
             .border_color(color(t.border_field))
             .bg(color(t.surface_sunken));
-        // The regions line up with the controls of the other sections.
         let name_column = || {
             div()
                 .flex_none()
-                .w(size::LABEL_COLUMN - size::S8 * 2. - size::LINE)
+                .w(size::CHANNEL_NAME)
                 .text_size(text::DETAIL)
         };
         if channels.is_empty() {
@@ -511,47 +525,45 @@ impl Render for IntelView {
         }
         let view = cx.entity();
         // With no room for the field beside its label and the button.
-        let room = window.viewport_size().width - size::SIDEBAR - size::S24 * 2.;
-        let narrow = room < size::LABEL_COLUMN + size::FIELD_MIN * 2.;
+        let room = section_room(window);
+        let narrow = room < size::LABEL_COLUMN + size::FIELD_MIN + size::ADD_CHANNEL + size::S8;
         let nothing_typed = self.typed.read(cx).value().trim().is_empty();
         let none_found = self.found.items().next().is_none();
-        let add = Section::new("Add a Channel")
-            .subtitle("Pick one your characters have had open, or type its name.")
-            .child(
-                FormRow::new("From the Logs").child(
-                    Dropdown::new(&self.found)
-                        .placeholder(if none_found {
-                            "No other channels found"
-                        } else {
-                            "Pick a channel"
-                        })
-                        .disabled(none_found),
-                ),
-            )
-            .child(
-                FormRow::new("By Name")
-                    .map(|row| if narrow { row.stacked() } else { row })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(size::S8)
-                            .w_full()
-                            .child(
-                                div().flex_1().min_w(size::FIELD_MIN).child(
-                                    TextInput::new(&self.typed)
-                                        .placeholder("As on its tab in the game"),
-                                ),
-                            )
-                            .child(
-                                Button::new("add", "Add Channel")
-                                    .disabled(nothing_typed)
-                                    .on_click(move |_, window, cx| {
-                                        view.update(cx, |v, cx| v.add_typed(window, cx))
-                                    }),
-                            ),
+        let add =
+            Section::new("Add a Channel")
+                .subtitle("Pick one your characters have had open, or type its name.")
+                .child(
+                    FormRow::new("From the Logs").child(
+                        Dropdown::new(&self.found)
+                            .placeholder(if none_found {
+                                "No other channels found"
+                            } else {
+                                "Pick a channel"
+                            })
+                            .disabled(none_found),
                     ),
-            );
+                )
+                .child(
+                    FormRow::new("By Name")
+                        .map(|row| if narrow { row.stacked() } else { row })
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap(size::S8)
+                                .w_full()
+                                .child(div().flex_1().min_w(size::FIELD_MIN).child(
+                                    TextInput::new(&self.typed).placeholder("As on its tab"),
+                                ))
+                                .child(
+                                    Button::new("add", "Add Channel")
+                                        .disabled(nothing_typed)
+                                        .on_click(move |_, window, cx| {
+                                            view.update(cx, |v, cx| v.add_typed(window, cx))
+                                        }),
+                                ),
+                        ),
+                );
         let state = self.state.clone();
         let more = Section::new("What Counts")
             .subtitle("How long reports and pilots' ships count, and whether kills are reports.")
@@ -572,20 +584,13 @@ impl Render for IntelView {
                      what was said.",
                 )),
             )));
-        let page = column(size::SECTION_GAP)
-            .px(size::S24)
-            .py(size::S16)
+        column(size::SECTION_GAP)
             .child(list.child(rows))
             .child(add)
             .child(self.sources.clone())
             .child(more)
-            .child(self.friends(cx));
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .children(unsaved)
-            .child(source_form::scrolling("intel", &self.scroll, page))
+            .child(self.friends(cx))
+            .into_any_element()
     }
 }
 

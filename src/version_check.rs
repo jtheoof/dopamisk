@@ -4,7 +4,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 /// Set by build.rs: the release tag's version, not Cargo.toml's.
-const CURRENT_VERSION: &str = env!("DOPAMISK_VERSION");
+pub const CURRENT_VERSION: &str = env!("DOPAMISK_VERSION");
 const GITHUB_API_URL: &str = "https://api.github.com/repos/jtheoof/dopamisk/releases/latest";
 const TIMEOUT_SECS: u64 = 5;
 

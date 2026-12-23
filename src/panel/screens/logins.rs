@@ -1,11 +1,16 @@
-//! The Characters screen's "EVE Logins": who is logged in with EVE, what
+//! "EVE Logins", on the Characters tab: who is logged in with EVE, what
 //! for, and logging in and out. What it shows is `panel::logins`.
 
-use gpui::{div, prelude::*, AnyElement, App, Entity, IntoElement, Window};
+use gpui::{
+    div, prelude::*, AnyElement, App, Context, Entity, IntoElement, Render, Subscription, Window,
+};
+use gpui_kit_assets::IconName;
 
-use super::Shared;
+use super::{Screen, Shared};
 use crate::eve_login::{Known, Login, Problem, Use};
-use crate::panel::kit::{column, row, Button, ButtonRow, Link, Note, Section, Spinner, Tone};
+use crate::panel::kit::{
+    column, icons, row, Button, ButtonRow, Link, Note, Section, Spinner, Tone,
+};
 use crate::panel::logins::{Doing, Logins, ALLOWED};
 use crate::panel::theme::{color, size, text, tokens};
 
@@ -26,7 +31,52 @@ fn on(
     move |_, _, cx| logins.update(cx, |l, cx| act(l, cx))
 }
 
-pub fn section(shared: &Shared, window: &Window, cx: &App) -> impl IntoElement {
+pub struct EveLogins {
+    shared: Shared,
+}
+
+impl Screen for EveLogins {
+    const TITLE: &'static str = "EVE Logins";
+    const ICON: IconName = icons::CHARACTERS;
+    type View = EveLoginsView;
+
+    fn new(shared: &Shared, _: &mut Context<Self>) -> Self {
+        EveLogins {
+            shared: shared.clone(),
+        }
+    }
+
+    fn view(
+        _: Entity<Self>,
+        shared: &Shared,
+        _: &mut Window,
+        cx: &mut Context<EveLoginsView>,
+    ) -> EveLoginsView {
+        EveLoginsView {
+            _sub: cx.observe(&shared.logins, |_, _, cx| cx.notify()),
+            shared: shared.clone(),
+        }
+    }
+
+    fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if visible {
+            self.shared.logins.update(cx, |l, cx| l.look(cx));
+        }
+    }
+}
+
+pub struct EveLoginsView {
+    shared: Shared,
+    _sub: Subscription,
+}
+
+impl Render for EveLoginsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        section(&self.shared, window, cx).into_any_element()
+    }
+}
+
+fn section(shared: &Shared, window: &Window, cx: &App) -> impl IntoElement {
     let entity = &shared.logins;
     let logins = entity.read(cx);
     let busy = logins.busy_shown;
@@ -199,7 +249,7 @@ mod tests {
         let (used, tone) = says(&Login::made_up(7, "Ana Prime", &Use::ALL));
         assert_eq!(
             used,
-            "Used for alerts and Threats (whether it's docked), EVE's notifications, assets, \
+            "Used for alerts and Overview Threats (whether it's docked), EVE's notifications, assets, \
              names of structures, setting destinations and telling friends from hostiles."
         );
         assert!(tone == Tone::Secondary);
@@ -208,7 +258,7 @@ mod tests {
         let (used, tone) = says(&login);
         assert_eq!(
             used,
-            "Used for alerts and Threats (whether it's docked). Log in again for EVE's \
+            "Used for alerts and Overview Threats (whether it's docked). Log in again for EVE's \
              notifications, assets, names of structures, setting destinations and telling friends from hostiles."
         );
         assert!(tone == Tone::Normal);

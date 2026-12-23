@@ -25,8 +25,8 @@ use crate::config::Config;
 use crate::eve_settings::accounts::Accounts;
 use crate::keys::ModifierChoice;
 use crate::panel::kit::{
-    column, commit_typing, icons, modifier_items, set_text, Button, ButtonRow, Checkbox, Choices,
-    Dropdown, InputEvent, InputState, KeyRecorder, Note, Section, TextInput, Tone, Truncated,
+    commit_typing, icons, modifier_items, set_text, Button, ButtonRow, Checkbox, Choices, Dropdown,
+    InputEvent, InputState, KeyRecorder, Note, Section, TextInput, Tone, Truncated,
 };
 use crate::panel::theme::{color, font, size, text, tokens};
 
@@ -73,7 +73,6 @@ impl Screen for Characters {
         if visible {
             // The Sync screen, or Detect, may have changed them since.
             self.accounts = self.shared.accounts(cx);
-            self.shared.logins.update(cx, |l, cx| l.look(cx));
             cx.notify();
         }
     }
@@ -307,7 +306,6 @@ impl CharactersView {
             cx.observe_in(&shared.store, window, |this, _, window, cx| {
                 this.sync_widgets(window, cx)
             }),
-            cx.observe(&shared.logins, |_, _, cx| cx.notify()),
         ];
         let mut view = CharactersView {
             state,
@@ -648,7 +646,7 @@ impl Render for CharactersView {
             .help(
                 "Names must match the EVE window title exactly (the part after \"EVE - \"). \
                  Drag a row by its handle, or use the arrows, to reorder. Main is the \
-                 character the Sync screen copies from, and whose EVE colour theme \
+                 character the Sync tab copies from, and whose EVE colour theme \
                  Dopamisk takes: one at most, so ticking it unticks the other. A hotkey, \
                  with its modifier, jumps straight to that character's client: click the \
                  key, then press the new one (Esc keeps the old one).",
@@ -666,29 +664,27 @@ impl Render for CharactersView {
         // Under the names, so the new one lines up with them.
         let input = self.new_name.clone();
         let view = cx.entity();
-        sec = sec.child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(size::S8)
-                .min_h(size::FORM_ROW)
-                .child(div().flex_none().w(lead_width()))
-                .child(
-                    div().flex_1().min_w(size::FIELD_MIN).child(
-                        TextInput::new(&self.new_name)
-                            .placeholder("New character, as in its EVE window title"),
+        sec =
+            sec.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(size::S8)
+                    .min_h(size::FORM_ROW)
+                    .child(div().flex_none().w(lead_width()))
+                    .child(div().flex_1().min_w(size::FIELD_MIN).child(
+                        TextInput::new(&self.new_name).placeholder("Name in its EVE window"),
+                    ))
+                    .child(
+                        ButtonRow::new().button(Button::new("add", "Add Character").on_click(
+                            move |_, window, cx| {
+                                let input = input.clone();
+                                view.update(cx, |v, cx| v.add(input, window, cx))
+                            },
+                        )),
                     ),
-                )
-                .child(
-                    ButtonRow::new().button(Button::new("add", "Add Character").on_click(
-                        move |_, window, cx| {
-                            let input = input.clone();
-                            view.update(cx, |v, cx| v.add(input, window, cx))
-                        },
-                    )),
-                ),
-        );
+            );
         if let Some(p) = add_problem {
             sec = sec.child(indented(Note::new(p, Tone::Negative)));
         }
@@ -698,9 +694,7 @@ impl Render for CharactersView {
                 Tone::Negative,
             )));
         }
-        column(size::SECTION_GAP)
-            .child(sec)
-            .child(super::logins::section(&self.shared, window, cx))
+        sec
     }
 }
 

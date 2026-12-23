@@ -209,7 +209,7 @@ fn lacks_some(lacks: &Lacks) -> AnyElement {
 
 fn with_link(lacks: &Lacks, tone: Tone) -> AnyElement {
     let link = Link::to("eve-notifications-login", lacks.link(), |cx| {
-        show_screen("Characters", cx)
+        show_screen("EVE Logins", cx)
     });
     column(size::S4)
         .child(Note::new(lacks.says(), tone))

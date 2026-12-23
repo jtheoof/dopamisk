@@ -5,16 +5,21 @@
 //!
 //! - `app`: the window's lifecycle, the tray, tray and daemon requests,
 //!   the store's timers.
-//! - `chrome`: the window's title bar (our own decorations), sidebar
-//!   and action bar.
+//! - `main_window`: the list of the features, with Settings, About and
+//!   Quit. `about`: the version, the licence and the thanks.
+//! - `chrome`: the settings' window, its tabs in the title bar, and what
+//!   every window has: our own decorations and the action bar.
 //! - `theme`, `tokens`, `eve_theme`: colours from the main's EVE theme,
 //!   the type scale and spacing. The only places with colour and size
 //!   literals: a test in `literals` fails on one anywhere else.
 //! - `kit`: the widgets. `store`: config.toml and eve_accounts.toml.
-//! - `screens`: one file per screen.
+//! - `screens`: one file per screen, a tab of the settings or a part of
+//!   one (`screens::group`).
 //! - `intel`: what the intel channels say, followed in the background.
-//! - `dock`: the sidebar as a bar along a screen's edge, as EVE's Neocom.
-//! - `order`: the order of the features' icons, there and in the sidebar.
+//! - `dock`: the Main Window's list as a bar along a screen's edge, as
+//!   EVE's Neocom.
+//! - `order`: the order of the features' icons, there and in the Main
+//!   Window.
 //! - `logins`: who is logged in with EVE, and logging in and out.
 //! - `waypoints`: setting destinations in the game, and how it went.
 //! - `mining`: sites to mine, from all their sources.
@@ -22,7 +27,7 @@
 //! - `history`: back and forward in each window, from where its screens
 //!   say they are.
 //! - `windows`: features in windows of their own, opened from the
-//!   sidebar. They're screens as well, listed in `screens::windows`: a
+//!   Main Window or the dock. They're screens as well, listed in `screens::windows`: a
 //!   view fills its window, and scrolls what needs it itself.
 //!
 //! # The screen pattern
@@ -80,6 +85,7 @@
 //! See `screens/sync.rs` for a full example and docs/gpui-panel.md for a
 //! minimal one.
 
+mod about;
 mod app;
 mod chrome;
 mod dock;
@@ -95,6 +101,7 @@ mod layer;
 #[cfg(test)]
 mod literals;
 mod logins;
+mod main_window;
 mod mining;
 mod motion;
 mod order;

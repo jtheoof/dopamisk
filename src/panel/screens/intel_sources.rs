@@ -368,7 +368,7 @@ impl SourcesView {
             .disabled(draft.setup.busy.is_some() && changing)
             .on_click(self.on(IntelSources::drop_draft));
         let form = column(size::SECTION_GAP)
-            .px(size::S24)
+            .px(size::S16)
             .py(size::S16)
             .child(section)
             .child(self.alerting(draft, window, cx));

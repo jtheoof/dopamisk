@@ -57,7 +57,7 @@ from the screenshot and which from the code.
 5. **Components.** Buttons outlined with the cut corner, one primary
    at most per dialog; checkboxes and radio buttons as black boxes and
    circles with an accent mark; thin sliders; dropdowns and inputs with
-   the sunken fill; tabs with the grey underline; sidebar selection
+   the sunken fill; tabs with the grey underline; section titles in their bar, Main Window entries
    with the accent bar. A custom widget where the document already
    describes one.
 6. **States.** Missing hover, selected, disabled or focus states. Every
@@ -129,9 +129,9 @@ from the screenshot and which from the code.
       when it changes. What's in the view only is missed.
     - Does Back return to it as it was: scrolled as far, the same focus,
       the same text in its fields?
-    - Is anything lost by leaving it with Back, the sidebar or a link, or
+    - Is anything lost by leaving it with Back, a tab or a link, or
       saved without being asked? A form with changes has to wait, with
-      the line over the list that says so. Back and the sidebar have to
+      the line over the list that says so. Back and the tabs have to
       leave it the same way, also while it waits for something. A field of
       a setting is saved when it's left: that's right.
     - Is anything a step that shouldn't be: a tick, a filter, a popup, or

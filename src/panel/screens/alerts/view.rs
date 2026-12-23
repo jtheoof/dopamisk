@@ -10,14 +10,14 @@ use super::draft::{self, Draft, Step};
 use super::editor::{
     durations, filling, kinds, line, needs_channels, needs_watchers, Editor, PICK,
 };
-use super::{room, Alerts, Page};
+use super::{Alerts, Page};
 use crate::alerts::rules::{unread_because, AlertSettings, PopupSettings, Rule, Spot, When};
 use crate::local_scan::{self, Watch};
 use crate::panel::eve_notifications::Lacks;
 use crate::panel::kit::{
-    column, icons, set_text, unsaved_line, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown,
-    FormRow, InputEvent, InputState, Note, Section, Slider, SliderEvent, SliderState, StepAction,
-    TextInput, Tone,
+    column, columns, icons, section_room, set_text, unsaved_line, Button, ButtonRow, Checkbox,
+    Choice, Choices, Dropdown, FormRow, InputEvent, InputState, Note, Section, Slider, SliderEvent,
+    SliderState, StepAction, TextInput, Tone,
 };
 use crate::panel::layer;
 use crate::panel::screens::threats::{self, model};
@@ -485,25 +485,31 @@ impl AlertsView {
                 Tone::Negative,
             )
         });
-        let mut page = column(size::SECTION_GAP)
-            .px(size::S24)
-            .py(size::S16)
-            .when(!alerts.unread.is_empty(), |d| {
-                d.child(column(size::S4).children(unread))
-            })
-            .children(self.paused(cx))
-            .children(self.problem(cx));
+        // Of all alerts: over both columns.
+        let above = [
+            (!alerts.unread.is_empty())
+                .then(|| column(size::S4).children(unread).into_any_element()),
+            self.paused(cx),
+            self.problem(cx),
+        ];
+        let above = above
+            .into_iter()
+            .flatten()
+            .map(|d| div().px(size::S8).child(d));
         if alerts.rules.is_empty() {
             let own = Section::new("Or Make Your Own").subtitle(PICK);
-            page = page.child(own.child(div().children(kinds(&self.state, None, None))));
-        } else {
-            page = page.child(list);
+            list = own.child(div().children(kinds(&self.state, None, None)));
         }
         // A slider, its number and its unit are the widest.
         let widest = size::NUMBER_FIELD * 2. + size::S24 + size::S8 * 3.;
-        let narrow = room(window) < size::S24 * 2. + size::LABEL_COLUMN + widest;
-        page.child(self.notifications(narrow, window, cx))
-            .child(Section::new("Sound").child(self.amount(Amount::Volume, narrow, window, cx)))
+        let narrow = section_room(window) < size::LABEL_COLUMN + widest;
+        let how = column(size::SECTION_GAP)
+            .child(self.notifications(narrow, window, cx))
+            .child(Section::new("Sound").child(self.amount(Amount::Volume, narrow, window, cx)));
+        column(size::SECTION_GAP)
+            .p(size::S16)
+            .children(above)
+            .child(columns([list.into_any_element(), how.into_any_element()]))
             .into_any_element()
     }
 
@@ -573,7 +579,7 @@ impl Render for AlertsView {
         let removed = self.state.read(cx).removed.is_some();
         let trouble = self.state.read(cx).trouble.clone();
         let toolbar = intel_rows::toolbar()
-            .px(size::S24)
+            .px(size::S16)
             .child(Button::new("new", "New Alert").primary().on_click({
                 let state = self.state.clone();
                 move |_, _, cx| state.update(cx, |s, cx| s.open(Draft::blank(0), cx))

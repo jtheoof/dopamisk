@@ -8,14 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
-use gpui::{
-    prelude::*, px, size, AnyWindowHandle, App, Bounds, Context, Entity, Global, QuitMode,
-    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowId, WindowOptions,
-};
+use gpui::{prelude::*, App, Context, Entity, Global, QuitMode, Window, WindowId};
 use gpui_base::{set_reduce_motion_preference, ReduceMotionPreference};
-use gpui_component::Root;
 
-use super::chrome::Chrome;
 use super::dock::Dock;
 use super::eve_notifications::EveNotifications;
 use super::happened::Happened;
@@ -28,11 +23,10 @@ use super::screens::{self, AnyScreen, Regions, Shared, Status};
 use super::standings::Standings;
 use super::store::Store;
 use super::waypoints::Waypoints;
-use super::windows::{raise, Feature, FeatureId};
+use super::windows::{Feature, FeatureId, Own, Owned};
 use super::{kit, layer, theme};
-use crate::config::{Config, LiveSettings};
+use crate::config::{self, Config, DockSide, LiveSettings};
 use crate::panel_bridge::{self, UiRequest};
-use crate::preview_common::PANEL_TITLE;
 use crate::ui_font;
 
 /// How often the store looks for edits to write.
@@ -84,34 +78,32 @@ struct PanelGlobal(Entity<Panel>);
 
 impl Global for PanelGlobal {}
 
-/// Open the panel at a screen, by its title: for a feature's window to
-/// lead to its settings.
+/// Open Settings at a screen, by its title, not its tab's: for a feature's
+/// window to lead to its settings.
 pub fn show_screen(title: &'static str, cx: &mut App) {
     let Some(panel) = cx.try_global::<PanelGlobal>().map(|g| g.0.clone()) else {
         return;
     };
     // The screen asking may be the panel's: not while it's updated.
     cx.defer(move |cx| {
-        panel.update(cx, |panel, cx| {
-            if let Some(i) = panel.screens.iter().position(|s| s.title(cx) == title) {
-                panel.select(i, cx);
-            }
-            panel.open_window(cx);
-        });
+        panel.update(cx, |panel, cx| panel.show(title, cx));
     });
 }
 
 pub struct Panel {
     pub shared: Shared,
+    /// The tabs of Settings.
     pub screens: Vec<Rc<dyn AnyScreen>>,
-    /// The screen shown, an index in `screens`.
+    /// The tab shown, an index in `screens`.
     pub active: usize,
     /// The features with windows of their own, in the default order: see
     /// `ordered_features`.
     pub features: Vec<Feature>,
-    pub window: Option<AnyWindowHandle>,
-    opening: bool,
-    /// The sidebar as a bar along a screen's edge, if it's wanted.
+    /// Settings and the Main Window, while they're open.
+    pub owned: Owned,
+    /// Dopamisk is to show itself once it's known whether there's a dock.
+    first_waits: bool,
+    /// The features as a bar along a screen's edge, if it's wanted.
     pub dock: Dock,
     tray: Option<crate::tray::Tray>,
     /// Whether the tray icon was wanted when last looked at.
@@ -175,7 +167,7 @@ impl Panel {
         let last = shared.config(cx).screen.as_ref();
         let last = screens
             .iter()
-            .position(|s| last.is_some_and(|l| *l == *s.title(cx)));
+            .position(|s| last.is_some_and(|l| s.holds(l, cx)));
         let subs = vec![
             // "Keep running in the tray" may be switched on or off.
             // And the dock moved, or its screen unplugged.
@@ -183,7 +175,12 @@ impl Panel {
                 panel.sync_tray(cx);
                 panel.sync_dock(cx);
             }),
-            cx.observe(&layer::screens(cx), |panel, _, cx| panel.sync_dock(cx)),
+            cx.observe(&layer::screens(cx), |panel, _, cx| {
+                panel.sync_dock(cx);
+                if panel.first_waits {
+                    panel.open_first(cx);
+                }
+            }),
             cx.on_window_closed(|cx, id| {
                 if let Some(panel) = cx.try_global::<PanelGlobal>().map(|g| g.0.clone()) {
                     panel.update(cx, |panel, cx| panel.window_closed(id, cx));
@@ -197,8 +194,8 @@ impl Panel {
             features: (features.into_iter().enumerate())
                 .map(|(i, (key, screen))| Feature::new(FeatureId(i), key, screen))
                 .collect(),
-            window: None,
-            opening: false,
+            owned: Owned::default(),
+            first_waits: false,
             dock: Dock::default(),
             tray: None,
             tray_wanted: false,
@@ -220,7 +217,11 @@ impl Panel {
         // back to the window.
         let hidden = self.tray.is_some() && self.shared.config(cx).start_in_tray;
         if !hidden {
-            self.open_window(cx);
+            self.open_first(cx);
+            if config::was_created() {
+                // Nothing is set up yet: begin with the characters.
+                self.show("Characters", cx);
+            }
         }
         self.listen(cx);
         self.tick(cx);
@@ -244,7 +245,8 @@ impl Panel {
 
     fn request(&mut self, request: UiRequest, cx: &mut Context<Self>) {
         match request {
-            UiRequest::Open => self.open_window(cx),
+            UiRequest::Open => self.open_first(cx),
+            UiRequest::OpenSettings => self.open_own(Own::Settings, cx),
             UiRequest::OpenFeature(title) => {
                 let is = |f: &Feature| f.screen.title(cx) == title && !f.is_open();
                 if let Some(id) = self.features.iter().find(|f| is(f)).map(|f| f.id) {
@@ -272,7 +274,7 @@ impl Panel {
                     self.open_feature(id, cx);
                 } else if let Some(index) = self.screens.iter().position(|s| s.opens_for(&other)) {
                     self.select(index, cx);
-                    self.open_window(cx);
+                    self.open_own(Own::Settings, cx);
                 }
             }
         }
@@ -391,67 +393,32 @@ impl Panel {
         });
     }
 
-    /// Open the window, or raise it if it's open.
-    pub fn open_window(&mut self, cx: &mut Context<Self>) {
-        if let Some(handle) = self.window {
-            if raise(handle, PANEL_TITLE.into(), cx) {
-                return;
-            }
-            self.window = None;
-        }
-        if self.opening {
+    /// What Dopamisk opens when it's started, or asked to show itself: the
+    /// Main Window, or Settings where the dock does what that's for.
+    fn open_first(&mut self, cx: &mut Context<Self>) {
+        let wants_dock = self.shared.config(cx).dock.side != DockSide::Off;
+        // Whether there can be one is known a moment after the start.
+        self.first_waits = wants_dock && layer::screens(cx).read(cx).supported().is_none();
+        if self.first_waits {
             return;
         }
-        self.opening = true;
-        let config = self.shared.config(cx);
-        let (w, h) = (config.window_width as f32, config.window_height as f32);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                size(px(w), px(h)),
-                cx,
-            ))),
-            titlebar: Some(TitlebarOptions {
-                // The previews tell the panel's focus by this title.
-                title: Some(PANEL_TITLE.into()),
-                ..Default::default()
-            }),
-            // The `dopamisk.desktop` basename, for the desktop's icon.
-            app_id: Some("dopamisk".into()),
-            window_min_size: Some(size(theme::size::WINDOW_MIN_W, theme::size::WINDOW_MIN_H)),
-            // Our own title bar, everywhere: no second one from KWin, and
-            // one at all on GNOME.
-            window_decorations: Some(WindowDecorations::Client),
-            ..Default::default()
-        };
-        let panel = cx.entity();
-        let opened = cx.open_window(options, move |window, cx| {
-            let chrome = cx.new(|cx| Chrome::new(panel, window, cx));
-            cx.new(|cx| Root::new(chrome, window, cx))
-        });
-        cx.spawn(async move |this, cx| {
-            let opened = opened.await;
-            let _ = this.update(cx, |panel, cx| {
-                panel.opening = false;
-                match opened {
-                    Ok(handle) => {
-                        panel.window = Some(handle.into());
-                        panel.show_active(true, cx);
-                        cx.notify();
-                    }
-                    Err(e) => {
-                        eprintln!("Panel: couldn't open the window: {e}");
-                        if panel.tray.is_none() && !panel.has_dock(cx) {
-                            cx.quit();
-                        }
-                    }
-                }
-            });
-        })
-        .detach();
+        match self.has_dock(cx) {
+            true => self.open_own(Own::Settings, cx),
+            false => self.open_own(Own::Main, cx),
+        }
     }
 
-    /// Show another screen.
+    /// Open Settings at a screen, by its title: the tab it's on, scrolled to
+    /// it.
+    fn show(&mut self, title: &str, cx: &mut Context<Self>) {
+        if let Some(i) = self.screens.iter().position(|s| s.holds(title, cx)) {
+            self.screens[i].clone().lead_to(title, cx);
+            self.select(i, cx);
+        }
+        self.open_own(Own::Settings, cx);
+    }
+
+    /// Show another tab.
     pub fn select(&mut self, index: usize, cx: &mut Context<Self>) {
         if index == self.active || index >= self.screens.len() {
             return;
@@ -471,7 +438,7 @@ impl Panel {
         }
     }
 
-    fn show_active(&self, visible: bool, cx: &mut App) {
+    pub fn show_active(&self, visible: bool, cx: &mut App) {
         self.screens[self.active].shown(visible, cx);
     }
 
@@ -486,10 +453,10 @@ impl Panel {
         self.screens.iter().map(|s| s.as_ref()).chain(features)
     }
 
-    /// Close the window, its own button or the desktop's: refused while a
+    /// Close Settings, its own button or the desktop's: refused while a
     /// screen writes (closing mid-Apply would leave the settings half
     /// written). Saves first, what's being typed included.
-    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(job) = self.busy(cx) {
             eprintln!("Panel: not closing while busy ({job})");
             return;
@@ -503,52 +470,49 @@ impl Panel {
     }
 
     fn window_closed(&mut self, id: WindowId, cx: &mut Context<Self>) {
-        if self.dock_closed(id, cx) {
-            return;
+        let ours =
+            !self.dock_closed(id, cx) && (self.feature_closed(id, cx) || self.own_closed(id, cx));
+        if ours {
+            self.quit_after_last(cx);
         }
-        if self.feature_closed(id, cx) {
-            let alone = matches!(self.mode, Mode::Window(_));
-            if alone && self.window.is_none() && !self.features.iter().any(Feature::is_open) {
-                self.flush(cx);
-                cx.quit();
+    }
+
+    /// Quit if no window is left, unless the tray or the dock is there to
+    /// open another. While a screen is writing, that one opens again.
+    pub fn quit_after_last(&mut self, cx: &mut Context<Self>) {
+        if !self.has_window() && self.tray.is_none() && !self.has_dock(cx) {
+            self.quit(cx);
+        }
+    }
+
+    /// The same once nothing is being written, for when no window opens: one
+    /// that shows what's written wouldn't either.
+    pub fn quit_once_idle(&mut self, cx: &mut Context<Self>) {
+        if self.busy(cx).is_none() {
+            return self.quit_after_last(cx);
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let _ = this.update(cx, |panel, cx| panel.quit_once_idle(cx));
+        })
+        .detach();
+    }
+
+    /// Quit Dopamisk, unless a screen is writing: then show that one, which
+    /// says what it's doing.
+    pub fn quit(&mut self, cx: &mut Context<Self>) {
+        if let Some(job) = self.busy(cx) {
+            eprintln!("Panel: not quitting while busy ({job})");
+            let writes = |s: &dyn AnyScreen| s.busy(cx).is_some();
+            if let Some(i) = self.screens.iter().position(|s| writes(s.as_ref())) {
+                self.select(i, cx);
+                self.open_own(Own::Settings, cx);
+            } else if let Some(f) = self.features.iter().find(|f| writes(f.screen.as_ref())) {
+                self.open_feature(f.id, cx);
             }
             return;
         }
-        if self.window.map(|w| w.window_id()) != Some(id) {
-            return;
-        }
-        self.window = None;
-        self.show_active(false, cx);
-        cx.notify();
-        // The map that's alone in its process stays when the settings it led
-        // to are closed.
-        let alone = matches!(self.mode, Mode::Window(_));
-        if alone && self.features.iter().any(Feature::is_open) {
-            return;
-        }
-        // With the tray or the dock up, Dopamisk keeps running behind it.
-        if self.tray.is_none() && !self.has_dock(cx) {
-            cx.quit();
-        }
-    }
-
-    /// A feature's window didn't open: with no other, there's nothing to
-    /// run for.
-    pub fn feature_failed(&self, cx: &mut Context<Self>) {
-        if matches!(self.mode, Mode::Window(_)) {
-            cx.quit();
-        }
-    }
-
-    /// Quit Dopamisk, unless a screen is writing: then show the window,
-    /// whose screen says what it's doing.
-    fn quit(&mut self, cx: &mut Context<Self>) {
-        if let Some(job) = self.busy(cx) {
-            eprintln!("Panel: not quitting while busy ({job})");
-            self.open_window(cx);
-            return;
-        }
-        if let Some(handle) = self.window {
+        if let Some(handle) = self.own_window(Own::Settings) {
             let _ = handle.update(cx, |_, window, cx| kit::commit_typing(window, cx));
         }
         let panel = cx.entity();

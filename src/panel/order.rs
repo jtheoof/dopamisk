@@ -1,4 +1,4 @@
-//! The order of the features' icons in the dock and in the sidebar, which
+//! The order of the features' icons in the dock and in the Main Window, which
 //! the player can change. `[dock] order` in config.toml keeps it, by the
 //! features' lasting keys (see `screens::windows`).
 

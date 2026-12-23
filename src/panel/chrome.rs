@@ -1,33 +1,32 @@
-//! The window's frame (docs/design.md, Window and Sidebar navigation): a
-//! title bar with the icon, "Dopamisk" at title size, minimize and close,
-//! the sidebar with a screen per item, the screen, and the action bar at
-//! the bottom with the GitHub link and the version check's answer.
-//! Dopamisk draws its own decorations (the title bar, a hairline border,
-//! resize edges), on every desktop, as the client does.
+//! The frame of Dopamisk's windows (docs/design.md, Window): the title bar,
+//! a hairline border and the edges that resize it. Dopamisk draws its own
+//! decorations, on every desktop, as the client does.
+//!
+//! And Settings: its tabs are in the title bar, the one picked fills the
+//! rest.
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use gpui::{
-    canvas, div, img, prelude::*, AnyView, App, Bounds, ClickEvent, Context, CursorStyle,
-    Decorations, Div, Entity, Image, ImageFormat, IntoElement, Keystroke, MouseButton, Render,
-    ResizeEdge, ScrollHandle, SharedString, Tiling, Window, WindowBounds,
+    canvas, div, img, prelude::*, AnyElement, AnyView, App, Bounds, ClickEvent, Context,
+    CursorStyle, Decorations, Div, Entity, Image, ImageFormat, IntoElement, MouseButton, Pixels,
+    Render, ResizeEdge, ScrollHandle, SharedString, Tiling, Window, WindowBounds,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
 
 use super::app::Panel;
-use super::history::{is_hotkey, Of, Walk};
+use super::history::{Of, Walk};
 use super::kit::frame::KeyPress;
-use super::kit::{frame, icons, Button, ContextMenu, Cut, Groups, Note, Tip as _, Tone};
+use super::kit::{frame, icons, Button, ContextMenu, Cut, Groups, MenuItem, Tabs, Tip as _};
+use super::screens::Shared;
 use super::theme::{color, font, size, text, tokens};
 use super::tokens::Tokens;
-use crate::config::Config;
+use super::windows::Own;
 use crate::feed::News;
 use crate::version_check::UpdateStatus;
-
-const REPO: &str = "https://github.com/jtheoof/dopamisk";
 
 static ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
     Arc::new(Image::from_bytes(
@@ -38,11 +37,12 @@ static ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
 
 pub struct Chrome {
     panel: Entity<Panel>,
-    /// Each screen's view in this window, in sidebar order.
+    /// Each tab's view in this window.
     views: Vec<AnyView>,
     /// How far each is scrolled: it stays so while another is shown.
     scrolls: Vec<ScrollHandle>,
     walk: Entity<Walk>,
+    menu: Entity<ContextMenu>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -59,11 +59,15 @@ impl Chrome {
 
         let weak = panel.downgrade();
         window.on_window_should_close(cx, move |window, cx| {
-            // `close` does it, once everything is saved.
-            weak.update(cx, |p, cx| p.close(window, cx)).is_err()
+            // `close_settings` does it, once everything is saved.
+            weak.update(cx, |p, cx| p.close_settings(window, cx))
+                .is_err()
         });
 
+        let menu = cx.new(|cx| ContextMenu::new(window, cx));
         let subs = vec![
+            // The `⋮` is lit while it's open.
+            cx.observe(&menu, |_, _, cx| cx.notify()),
             // The tint follows focus (EVE's "Only tint active window").
             cx.observe_window_activation(window, |chrome, _, cx| {
                 cx.notify();
@@ -72,10 +76,6 @@ impl Chrome {
             }),
             cx.observe(&panel, |_, _, cx| cx.notify()),
             cx.observe(&shared.status, |_, _, cx| cx.notify()),
-            cx.observe(&shared.happened, |_, _, cx| cx.notify()),
-            // What an Intel window shows, which its number goes by, and the
-            // features' order.
-            cx.observe(&shared.store, |_, _, cx| cx.notify()),
             // Keep the window's size for next time.
             cx.observe_window_bounds(window, move |_, window, cx| {
                 let Some((w, h)) = floating_size(window) else {
@@ -96,6 +96,7 @@ impl Chrome {
             // One each: copies of a handle scroll together.
             scrolls: (0..count).map(|_| ScrollHandle::new()).collect(),
             walk,
+            menu,
             _subs: subs,
         }
     }
@@ -106,87 +107,16 @@ impl Render for Chrome {
         let t = tokens(window, cx);
         let panel = self.panel.read(cx);
         let active = panel.active;
-        let items: Vec<(SharedString, Icon)> = panel
-            .screens
-            .iter()
-            .map(|s| (s.title(cx), s.icon()))
-            .collect();
+        let labels: Vec<SharedString> = panel.screens.iter().map(|s| s.title(cx)).collect();
         let fills = panel.screens[active].fills();
         let update = panel.shared.status.read(cx).update.clone();
-        let features: Vec<_> = panel
-            .ordered_features(cx)
-            .into_iter()
-            .map(|f| (f.id, &f.screen, f.is_open()))
-            .map(|(id, s, open)| (id, s.title(cx), s.icon(), s.news(cx), open))
-            .collect();
-
-        let nav = div()
-            .id("sidebar")
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap(size::S4)
-            .w(size::SIDEBAR)
-            .h_full()
-            .p(size::NAV_INSET)
-            .bg(color(t.surface_raised))
-            .border_r_1()
-            .border_color(color(t.divider))
-            .children(items.into_iter().enumerate().map(|(i, (title, icon))| {
-                let mark = if i == active {
-                    Mark::Selected
-                } else {
-                    Mark::None
-                };
-                let select = move |p: &mut Panel, cx: &mut Context<Panel>| p.pick(i, cx);
-                nav_item(
-                    ("nav", i),
-                    title,
-                    icon,
-                    News::default(),
-                    mark,
-                    &self.panel,
-                    select,
-                    window,
-                    cx,
-                )
-            }))
-            .when(!features.is_empty(), |nav| {
-                nav.child(div().flex_none().h(size::LINE).bg(color(t.divider)))
-            })
-            .children(features.into_iter().map(|(id, title, icon, news, open)| {
-                let mark = if open { Mark::Open } else { Mark::None };
-                let open = move |p: &mut Panel, cx: &mut Context<Panel>| p.open_feature(id, cx);
-                let item = nav_item(
-                    ("feature", id.0),
-                    title,
-                    icon,
-                    news,
-                    mark,
-                    &self.panel,
-                    open,
-                    window,
-                    cx,
-                );
-                // Alt+Up and Alt+Down move it, here and in the dock.
-                let panel = self.panel.clone();
-                let row = div().flex().flex_col().flex_none().child(item);
-                row.on_key_down(move |ev, _, cx| {
-                    let down = moves(&ev.keystroke, panel.read(cx).shared.config(cx));
-                    if let Some(down) = down {
-                        cx.stop_propagation();
-                        panel.update(cx, |p, cx| p.step_feature(id, down, cx));
-                    }
-                })
-            }));
 
         let view = self.views[active].clone();
         let view = if fills {
             div().size_full().child(view).into_any_element()
         } else {
             let scroll = &self.scrolls[active];
-            let page = div().px(size::S24).py(size::S16).child(view);
+            let page = div().p(size::S16).child(view);
             let page = div()
                 .id(("screen", active))
                 .size_full()
@@ -199,61 +129,57 @@ impl Render for Chrome {
         let body = div()
             .relative()
             .flex_1()
-            .h_full()
-            .min_w_0()
+            .min_h_0()
             .child(self.walk.clone())
             .child(view);
-
-        let version = match update {
-            // A status, not a label: sentence case.
-            Some(UpdateStatus::UpToDate) => {
-                Some(Note::new("Up to date", Tone::Positive).into_any_element())
-            }
-            Some(UpdateStatus::Outdated { version, url }) => Some(
-                Button::new(
-                    "update",
-                    SharedString::from(format!("Get Version {version}")),
-                )
-                .primary()
-                .tall()
-                .on_click(move |_, _, cx| cx.open_url(&url))
-                .into_any_element(),
-            ),
-            None => None,
-        };
-        let footer = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_end()
-            .gap(size::S12)
-            .px(size::S12)
-            .py(size::S8)
-            .bg(color(t.surface_header))
-            .border_t_1()
-            .border_color(color(t.divider))
-            .children(version)
-            .child(
-                Button::new("github", "GitHub")
-                    .icon(icons::GITHUB)
-                    .tall()
-                    .on_click(|_, _, cx| cx.open_url(REPO)),
-            );
 
         let weak = self.panel.downgrade();
         let close = move |window: &mut Window, cx: &mut App| {
             // As the desktop's close: refused while a screen writes, to
             // the tray when "keep running in the tray" is on.
-            if weak.update(cx, |p, cx| p.close(window, cx)).is_err() {
+            if weak
+                .update(cx, |p, cx| p.close_settings(window, cx))
+                .is_err()
+            {
                 window.remove_window();
             }
         };
-        let bar = title_bar("Dopamisk".into(), TitleIcon::Logo, None, close, window, cx);
+        let picks = self.panel.clone();
+        let tabs = Tabs::new("settings", labels)
+            .in_header()
+            .selected(active)
+            .on_select(move |i, _, cx| picks.update(cx, |p, cx| p.pick(i, cx)));
+        let main = self.panel.clone();
+        let menu = WindowMenu {
+            menu: self.menu.clone(),
+            items: Box::new(move |_| {
+                let open = |own| {
+                    let panel = main.clone();
+                    move |_: &mut Window, cx: &mut App| {
+                        panel.update(cx, |p, cx| p.open_own(own, cx))
+                    }
+                };
+                vec![vec![
+                    MenuItem::new("Open Main Window", open(Own::Main)),
+                    MenuItem::new("About", open(Own::About)).icon(icons::ABOUT),
+                ]]
+            }),
+        };
+        let bar = title_bar(
+            "Settings".into(),
+            TitleIcon::Glyph(Box::new(Icon::new(icons::GEAR))),
+            Some(tabs.into_any_element()),
+            Some(menu),
+            close,
+            window,
+            cx,
+        );
         window_frame(window, cx)
             .child(bar)
-            .child(div().flex().flex_1().min_h_0().child(nav).child(body))
-            .child(footer)
+            .child(body)
+            .children(update_bar(update, &t))
             .children(resize_handles(window))
+            .child(self.menu.clone())
     }
 }
 
@@ -275,6 +201,41 @@ pub fn floating_size(window: &Window) -> Option<(u32, u32)> {
     let whole = |p: gpui::Pixels| f32::from(p).round() as u32;
     let (w, h) = (whole(inner.size.width), whole(inner.size.height));
     (w > 0 && h > 0).then_some((w, h))
+}
+
+/// Keep a window's size for the next time, under `key`.
+pub fn keep_size(key: SharedString, shared: &Shared, window: &Window, cx: &mut App) {
+    let Some(size) = floating_size(window) else {
+        return;
+    };
+    if shared.config(cx).windows.get(&*key) != Some(&size) {
+        shared.edit(cx, move |c| {
+            c.windows.insert(key.to_string(), size);
+        });
+    }
+}
+
+/// At the bottom of a window while there's a newer version: the button to
+/// get it.
+pub fn update_bar(update: Option<UpdateStatus>, t: &Tokens) -> Option<Div> {
+    let Some(UpdateStatus::Outdated { version, url }) = update else {
+        return None;
+    };
+    let get = Button::new(
+        "update",
+        SharedString::from(format!("Get Version {version}")),
+    );
+    let get = get.primary().tall();
+    let bar = div()
+        .flex()
+        .flex_none()
+        .justify_end()
+        .px(size::S12)
+        .py(size::S8)
+        .bg(color(t.surface_header))
+        .border_t_1()
+        .border_color(color(t.divider));
+    Some(bar.child(get.on_click(move |_, _, cx| cx.open_url(&url))))
 }
 
 /// A window of Dopamisk's, to fill from the top: the body's colours and
@@ -301,8 +262,13 @@ pub fn window_frame(window: &mut Window, cx: &mut App) -> Div {
 }
 
 /// What resizes a window with our own decorations: its edges.
-pub fn resize_handles(window: &Window) -> Vec<gpui::AnyElement> {
+pub fn resize_handles(window: &Window) -> Vec<AnyElement> {
     tiling(window).map(resize_edges).unwrap_or_default()
+}
+
+/// Dopamisk's icon.
+pub fn logo(size: Pixels) -> impl IntoElement {
+    img(ICON.clone()).flex_none().size(size)
 }
 
 /// What's left of a window's title.
@@ -319,13 +285,15 @@ pub struct WindowMenu {
     pub items: Box<dyn Fn(&App) -> Groups>,
 }
 
-/// The title bar: an icon and the window's title at title size. Dragging it
+/// The title bar: an icon, the window's title at title size, and its tabs if
+/// they're here. Dragging it
 /// moves the window (right-click opens the desktop's window menu), and
 /// its right end has the window's own menu if it has one, minimize and
 /// close: Dopamisk draws its own decorations everywhere, as the client does.
 pub fn title_bar(
     title: SharedString,
     icon: TitleIcon,
+    tabs: Option<AnyElement>,
     menu: Option<WindowMenu>,
     close: impl Fn(&mut Window, &mut App) + 'static,
     window: &mut Window,
@@ -348,16 +316,24 @@ pub fn title_bar(
             window.show_window_menu(ev.position)
         })
         .child(match icon {
-            TitleIcon::Logo => img(ICON.clone()).size(size::LOGO).into_any_element(),
+            TitleIcon::Logo => logo(size::LOGO).into_any_element(),
             TitleIcon::Glyph(icon) => icon.size(size::LOGO).into_any_element(),
         })
         .child(
             div()
-                .flex_1()
+                .flex_none()
                 .text_size(text::TITLE)
                 .text_color(color(t.text_strong))
                 .child(title),
         )
+        .child(div().flex_1().min_w_0().flex().children(tabs.map(|tabs| {
+            // A press of a tab doesn't drag the window; beside them it does.
+            div()
+                .min_w_0()
+                .pl(size::S8)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(tabs)
+        })))
         .children(menu.map(|menu| menu_button(menu, window, cx)))
         .child(title_button(
             "minimize",
@@ -458,7 +434,7 @@ fn title_button(
 }
 
 /// Thin strips along the window's free edges and corners that resize it.
-fn resize_edges(tiling: Tiling) -> Vec<gpui::AnyElement> {
+fn resize_edges(tiling: Tiling) -> Vec<AnyElement> {
     use ResizeEdge::*;
     let e = size::RESIZE_EDGE;
     let free = |edge: ResizeEdge| match edge {
@@ -557,127 +533,5 @@ pub fn say_news(title: &str, news: News) -> SharedString {
         (0, 0) => title.to_string().into(),
         (0, _) => format!("{title}, other news").into(),
         (n, _) => format!("{title}, {n} from your alerts").into(),
-    }
-}
-
-/// Whether a key moves a feature down the sidebar, or up, if it moves it:
-/// not when it's a hotkey of Dopamisk's.
-fn moves(key: &Keystroke, config: &Config) -> Option<bool> {
-    let m = key.modifiers;
-    if !m.alt || m.number_of_modifiers() != 1 {
-        return None;
-    }
-    let (down, arrow) = match key.key.as_str() {
-        "down" => (true, 108),
-        "up" => (false, 103),
-        _ => return None,
-    };
-    (!is_hotkey(arrow, config)).then_some(down)
-}
-
-/// How a sidebar item stands out.
-#[derive(Clone, Copy, PartialEq)]
-enum Mark {
-    None,
-    /// The screen shown.
-    Selected,
-    /// A feature whose window is open.
-    Open,
-}
-
-/// A sidebar item, as the client's (EVE 145722): but lower: 40 px high, 44
-/// apart,
-/// inset 12 px in the sidebar, a 24 px icon and the label at header
-/// size. Selected: the `selected` fill and a 1 px `selected-bar` on its
-/// left edge, text `text-strong`. A feature whose window is open has the
-/// bar alone. Keyboard focus: the ring around it, over the layout.
-#[allow(clippy::too_many_arguments)]
-fn nav_item(
-    id: (&'static str, usize),
-    title: SharedString,
-    icon: Icon,
-    news: News,
-    mark: Mark,
-    panel: &Entity<Panel>,
-    press: impl Fn(&mut Panel, &mut Context<Panel>) + Clone + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) -> impl IntoElement {
-    let t = tokens(window, cx);
-    let selected = mark == Mark::Selected;
-    let (on_press, on_key) = (press.clone(), press.clone());
-    let focus = window
-        .use_keyed_state(id, cx, |_, cx| cx.focus_handle())
-        .read(cx)
-        .clone();
-    let ring = frame::shows_ring(&focus, window);
-    let (panel, pressed, key_pressed) = (panel.clone(), panel.clone(), panel.clone());
-    gpui_base::Button::new(id)
-        .track_focus(&focus)
-        .selected(selected)
-        .accessibility_label(say_news(&title, news))
-        .relative()
-        .flex()
-        .flex_none()
-        .justify_start()
-        .items_center()
-        .gap(size::S12)
-        .h(size::NAV_ROW - size::S4)
-        .pl(size::S16)
-        .pr(size::S8)
-        .text_size(text::HEADER)
-        .cursor_pointer()
-        .text_color(color(if selected { t.text_strong } else { t.text }))
-        .when(selected, |b| b.bg(color(t.selected)))
-        // gpui keeps the pointer's last place once it left.
-        .when(!selected && window.is_window_hovered(), |b| {
-            b.hover(|s| s.bg(color(t.hover)))
-        })
-        .when(mark != Mark::None, |b| {
-            b.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(size::LINE)
-                    .bg(color(t.selected_bar)),
-            )
-        })
-        .when(ring, |b| {
-            b.child(frame::focus_ring(Cut::None, color(t.border_primary)))
-        })
-        .child(over_corner(icon.size(size::NAV_ICON), news, &t))
-        .child(title)
-        // On press, not release: the screen shows sooner, and there's
-        // nothing to take back. The click, on release, is for a screen
-        // reader's.
-        .capture_any_mouse_down(move |ev, _, cx| {
-            if ev.button == MouseButton::Left {
-                pressed.update(cx, |p, cx| on_press(p, cx));
-            }
-        })
-        .on_key_down(move |ev, _, cx| {
-            if frame::is_press(ev) {
-                key_pressed.update(cx, |p, cx| on_key(p, cx));
-            }
-        })
-        .on_click(move |_, _, cx| panel.update(cx, |p, cx| press(p, cx)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn alt_and_an_arrow_move_a_feature() {
-        let mut config = Config::build_default(2560, 1440);
-        config.enable_keyboard_buttons = false;
-        let way = |key| moves(&Keystroke::parse(key).unwrap(), &config);
-        assert_eq!(way("alt-down"), Some(true));
-        assert_eq!(way("alt-up"), Some(false));
-        for other in ["down", "alt-left", "ctrl-alt-up", "alt-shift-down"] {
-            assert_eq!(way(other), None, "{other}");
-        }
     }
 }

@@ -8,7 +8,16 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+
+static WAS_CREATED: AtomicBool = AtomicBool::new(false);
+
+/// Whether there was no config.toml until this process made one: Dopamisk
+/// runs for the first time.
+pub fn was_created() -> bool {
+    WAS_CREATED.load(Ordering::Relaxed)
+}
 
 /// A single per-character hotkey binding. `vk` is a Win32 Virtual-Key
 /// code (or evdev code on Linux); `modifier` is an optional second VK
@@ -234,13 +243,14 @@ pub struct Config {
     #[serde(default)]
     pub character_hotkeys: HashMap<String, CharacterHotkey>,
     /// Config-panel window size in logical pixels. Persisted so a manual
-    /// resize of the panel survives restarts; defaults to the original
-    /// fixed window size.
+    /// resize of the panel survives restarts; the default has
+    /// room for two columns.
     #[serde(default = "default_window_width")]
     pub window_width: u32,
     #[serde(default = "default_window_height")]
     pub window_height: u32,
-    /// The screen of the settings window opened last, by its title.
+    /// The tab of the settings window opened last, by its title. A screen's
+    /// that's a part of a tab does as well.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<String>,
     /// Font for preview title text (Linux, Wayland previews): a font file
@@ -275,7 +285,7 @@ pub struct Config {
     /// follows it if the client moves. Linux Wayland previews only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview_output: Option<String>,
-    /// The sidebar as a bar along a screen's edge.
+    /// The Main Window's list as a bar along a screen's edge.
     #[serde(default)]
     pub dock: DockSettings,
     /// Keep Dopamisk running with a tray icon when the panel window is
@@ -350,7 +360,7 @@ pub struct DockSettings {
     /// Whether its icons can't be dragged.
     pub locked: bool,
     /// The features' icons from the top down, by their keys ("map"), here
-    /// and in the sidebar. Empty for the default order: see
+    /// and in the Main Window. Empty for the default order: see
     /// `panel::order`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub order: Vec<String>,
@@ -372,7 +382,7 @@ impl Default for DockSettings {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DockSide {
-    /// No dock: the sidebar is in Dopamisk's window alone.
+    /// No dock: the features are in the Main Window alone.
     #[default]
     Off,
     Left,
@@ -1099,7 +1109,8 @@ fn default_display_mode() -> DisplayMode {
 }
 
 fn default_window_width() -> u32 {
-    720
+    // Two columns fit.
+    960
 }
 
 fn default_window_height() -> u32 {
@@ -1257,6 +1268,7 @@ impl Config {
         }
         let contents = toml::to_string_pretty(&config)?;
         fs::write(&config_path, contents)?;
+        WAS_CREATED.store(true, Ordering::Relaxed);
         println!("Created config: {}", config_path.display());
         println!("Edit it to customize window sizes and positions");
 
@@ -1268,7 +1280,6 @@ impl Config {
         let mut config: Self = toml::from_str(contents).context("Failed to parse config.toml")?;
         config.migrate_modifier_key();
         config.migrate_watchers();
-        config.migrate_window_size();
         config.migrate_intel();
         Ok(config)
     }
@@ -1356,14 +1367,6 @@ impl Config {
         let before = ["Feed", "Intel Reports"].map(|title| self.windows.remove(title));
         if let Some(size) = before.into_iter().flatten().next() {
             self.windows.entry("Intel".into()).or_insert(size);
-        }
-    }
-
-    /// The old size of the settings window, if it was never changed, is too
-    /// low for its sidebar now.
-    fn migrate_window_size(&mut self) {
-        if (self.window_width, self.window_height) == (720, 680) {
-            self.window_height = default_window_height();
         }
     }
 
@@ -1873,16 +1876,6 @@ mod tests {
             deserialized.window_height, 800,
             "window_height must survive a save/load round-trip"
         );
-    }
-
-    #[test]
-    fn only_the_old_default_window_size_is_replaced() {
-        let mut config = Config::build_default(1920, 1080);
-        for (size, after) in [((720, 680), 724), ((721, 680), 680), ((720, 600), 600)] {
-            (config.window_width, config.window_height) = size;
-            let text = toml::to_string_pretty(&config).unwrap();
-            assert_eq!(Config::parse(&text).unwrap().window_height, after);
-        }
     }
 
     #[test]

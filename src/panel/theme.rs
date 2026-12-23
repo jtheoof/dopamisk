@@ -28,7 +28,7 @@ pub mod text {
     pub const BODY: Pixels = px(15.);
     /// One-line section help.
     pub const SUBTITLE: Pixels = px(15.);
-    /// Section headers, sidebar nav.
+    /// Section headers, the Main Window's entries.
     pub const HEADER: Pixels = px(20.);
     /// The window title.
     pub const TITLE: Pixels = px(24.);
@@ -73,8 +73,8 @@ pub mod size {
     /// The dot of a selected radio button.
     pub const RADIO_DOT: Pixels = px(6.);
     pub const NESTED_INDENT: Pixels = px(8.);
-    /// The smallest the window gets.
-    pub const WINDOW_MIN_W: Pixels = px(560.);
+    /// The smallest Settings gets: its tabs fit.
+    pub const WINDOW_MIN_W: Pixels = px(640.);
     pub const WINDOW_MIN_H: Pixels = px(420.);
     /// Under this height, a form keeps only its steps and its buttons in
     /// place.
@@ -85,6 +85,15 @@ pub mod size {
     /// The smallest a feature's window gets.
     pub const FEATURE_MIN_W: Pixels = px(320.);
     pub const FEATURE_MIN_H: Pixels = px(200.);
+    /// The Main Window: as wide and high as its list needs, the first time,
+    /// and at the least.
+    pub const MAIN_W: u32 = 300;
+    pub const MAIN_H: u32 = 384;
+    pub const MAIN_MIN_W: Pixels = px(200.);
+    /// The About window, and the app icon in it.
+    pub const ABOUT_W: u32 = 440;
+    pub const ABOUT_H: u32 = 356;
+    pub const ABOUT_LOGO: Pixels = px(48.);
     /// The title bar.
     pub const WINDOW_HEADER: Pixels = px(44.);
     /// The app icon in the title bar.
@@ -93,19 +102,22 @@ pub mod size {
     pub const TITLE_BUTTON: Pixels = px(36.);
     /// Where the edges of a window with our own decorations resize it.
     pub const RESIZE_EDGE: Pixels = px(5.);
-    /// The panel's window is far smaller than EVE's settings, so its
-    /// sidebar and label column are narrower than the 300 measured there.
-    pub const SIDEBAR: Pixels = px(200.);
-    pub const LABEL_COLUMN: Pixels = px(200.);
+    /// Settings is far smaller than EVE's, so its column of labels is
+    /// narrower than the 300 measured there.
+    pub const LABEL_COLUMN: Pixels = px(160.);
+    /// A channel's name in the list of them: longer than a label.
+    pub const CHANNEL_NAME: Pixels = px(184.);
     /// The narrowest a text field or dropdown gets before the buttons
     /// beside it wrap to the next line.
     pub const FIELD_MIN: Pixels = px(160.);
+    /// The button beside the field for a channel's name.
+    pub const ADD_CHANNEL: Pixels = px(104.);
     /// A key recorder in a form row: fits "Press a key…" and the `×`.
     pub const KEY_FIELD: Pixels = px(160.);
     /// A number input (a few digits and the spinner).
     pub const NUMBER_FIELD: Pixels = px(96.);
-    /// A sidebar item: its pitch, so that all are in sight in a window of
-    /// the normal size, its inset from the sidebar's edges, its icon.
+    /// An entry of the Main Window: its pitch, its inset from the window's
+    /// edges, its icon.
     pub const NAV_ROW: Pixels = px(44.);
     pub const NAV_INSET: Pixels = px(12.);
     pub const NAV_ICON: Pixels = px(24.);
@@ -115,7 +127,11 @@ pub mod size {
     /// them, and the room beside it for an icon's name.
     pub const DOCK: Pixels = px(48.);
     pub const DOCK_TIP: Pixels = px(240.);
-    pub const SECTION_GAP: Pixels = px(48.);
+    pub const SECTION_GAP: Pixels = px(24.);
+    /// The narrowest a column of sections gets beside another.
+    pub const COLUMN: Pixels = px(440.);
+    /// The bar a section's title is in.
+    pub const SECTION_BAR: Pixels = px(32.);
     /// Icons in buttons and fields.
     pub const ICON: Pixels = px(14.);
     /// The flag before a pilot's name: the client's are 10.

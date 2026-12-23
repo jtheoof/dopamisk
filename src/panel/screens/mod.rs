@@ -6,6 +6,7 @@ mod alerts;
 mod assets;
 mod characters;
 mod display;
+mod group;
 mod hotkeys;
 mod intel;
 mod intel_card;
@@ -23,10 +24,14 @@ mod source_form;
 mod sync;
 mod threats;
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use gpui::{prelude::*, AnyView, App, Context, Entity, Render, SharedString, Subscription, Window};
+use gpui::{
+    prelude::*, AnyElement, AnyView, App, Context, Entity, Render, SharedString, Subscription,
+    Window,
+};
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
@@ -47,24 +52,36 @@ use crate::eve_settings::accounts::Accounts;
 use crate::feed::News;
 use crate::panel_bridge::UiRequest;
 use crate::version_check::UpdateStatus;
+use group::Group;
 pub use threats::Regions;
 
-/// The screens in the order of the sidebar. One line each.
+/// The tabs of Settings, left to right: a screen each, or several (see
+/// [`group`]).
 pub fn all(shared: &Shared, cx: &mut App) -> Vec<Rc<dyn AnyScreen>> {
+    // Each a column.
+    let characters = vec![
+        vec![
+            new::<characters::Characters>(shared, cx),
+            new::<logins::EveLogins>(shared, cx),
+        ],
+        vec![new::<hotkeys::Hotkeys>(shared, cx)],
+    ];
+    let intel = vec![
+        vec![new::<intel::Intel>(shared, cx)],
+        vec![new::<threats::Threats>(shared, cx)],
+    ];
     vec![
         new::<display::Display>(shared, cx),
-        new::<characters::Characters>(shared, cx),
-        new::<hotkeys::Hotkeys>(shared, cx),
+        Group::tab("Characters", characters, cx),
         new::<sync::Sync>(shared, cx),
-        new::<threats::Threats>(shared, cx),
-        new::<intel::Intel>(shared, cx),
+        Group::tab("Intel", intel, cx),
         new::<alerts::Alerts>(shared, cx),
         new::<mining::MiningSources>(shared, cx),
     ]
 }
 
 /// The features with windows of their own, in the default order of the dock
-/// and of the sidebar, where they're below the screens. Each has a key,
+/// and of the Main Window. Each has a key,
 /// which the config keeps the player's order by: never change one.
 pub fn windows(shared: &Shared, cx: &mut App) -> Vec<(&'static str, Rc<dyn AnyScreen>)> {
     vec![
@@ -75,10 +92,12 @@ pub fn windows(shared: &Shared, cx: &mut App) -> Vec<(&'static str, Rc<dyn AnySc
     ]
 }
 
-/// A screen of the panel, or a feature in its own window: its state, which lives as long as the app,
-/// and its view, rebuilt in each window the panel opens.
+/// A screen of Settings, or a feature in its own window: its state, which
+/// lives as long as the app, and its view, rebuilt in each window the panel
+/// opens.
 pub trait Screen: Sized + 'static {
-    /// The sidebar label, in Title Case.
+    /// What it's called, in Title Case: on its tab, if it has one to
+    /// itself, and in links to it.
     const TITLE: &'static str;
     const ICON: IconName;
     /// The icon, for a screen whose own isn't one of the set.
@@ -93,8 +112,8 @@ pub trait Screen: Sized + 'static {
 
     /// The size of its window the first time, for a feature with one.
     const DEFAULT_SIZE: (u32, u32) = (480, 600);
-    /// Whether a screen of the panel fills its window beside the sidebar,
-    /// as a feature does its own: it sets its margins, and scrolls what
+    /// Whether a screen of Settings fills the room under the tabs, as a
+    /// feature does its window: it sets its margins, and scrolls what
     /// needs it itself.
     const FILLS: bool = false;
     /// The screen in one window: its widgets' own state and its look.
@@ -129,6 +148,25 @@ pub trait Screen: Sized + 'static {
     /// draws it again when `shared.happened` changes.
     fn news(&self, _cx: &App) -> News {
         News::default()
+    }
+
+    /// What there is to say of all of its tab, over the columns, when it
+    /// shares the tab with others. It has to notify when that changes.
+    fn above(&self, _cx: &App) -> Option<AnyElement> {
+        None
+    }
+
+    /// Whether a form of it is open that has all of its tab for itself, also
+    /// when it shares the tab with others. A change of it has to notify.
+    fn has_the_tab(&self, _cx: &App) -> bool {
+        false
+    }
+
+    /// The way back to a form that was left with changes, for a screen that
+    /// shares its tab: a line that stays over all of it. A change of it has to
+    /// notify.
+    fn unsaved(&self, _cx: &App) -> Option<AnyElement> {
+        None
     }
 
     /// What's in the menu behind its window's `⋮`, for a feature: how the
@@ -239,12 +277,22 @@ pub struct Status {
     pub update: Option<UpdateStatus>,
 }
 
-/// A screen behind its type, for the panel to hold the five together.
+/// A screen behind its type, for the panel to hold them together.
 pub trait AnyScreen {
     /// What it's called now: a feature of which there are several says which.
     fn title(&self, cx: &App) -> SharedString;
+    /// Whether it is the screen of this title, or has it.
+    fn holds(&self, title: &str, cx: &App) -> bool {
+        self.title(cx) == title
+    }
+    /// A link leads to the screen of this title, which it has: show where
+    /// that is.
+    fn lead_to(&self, _title: &str, _cx: &mut App) {}
     fn icon(&self) -> Icon;
     fn news(&self, cx: &App) -> News;
+    fn above(&self, cx: &App) -> Option<AnyElement>;
+    fn has_the_tab(&self, cx: &App) -> bool;
+    fn unsaved(&self, cx: &App) -> Option<AnyElement>;
     fn default_size(&self) -> (u32, u32);
     fn fills(&self) -> bool;
     fn view(&self, shared: &Shared, window: &mut Window, cx: &mut App) -> AnyView;
@@ -276,6 +324,18 @@ impl<S: Screen> AnyScreen for Entity<S> {
 
     fn news(&self, cx: &App) -> News {
         self.read(cx).news(cx)
+    }
+
+    fn above(&self, cx: &App) -> Option<AnyElement> {
+        self.read(cx).above(cx)
+    }
+
+    fn has_the_tab(&self, cx: &App) -> bool {
+        self.read(cx).has_the_tab(cx)
+    }
+
+    fn unsaved(&self, cx: &App) -> Option<AnyElement> {
+        self.read(cx).unsaved(cx)
     }
 
     fn default_size(&self) -> (u32, u32) {
