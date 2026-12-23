@@ -242,6 +242,15 @@ impl MapView {
             let mut tries = tries.map(|taken| place(at, aside, (wide, high), before, &room(taken)));
             tries.find_map(|found| found)
         };
+        // Out of its popup: where that was, so what it said stays put, over
+        // what it had better not cover if need be.
+        let popup_spot = popup.map(|p| p.spot).filter(|_| old.is_none() && there);
+        if let Some(spot) = popup_spot {
+            let found = place(at, aside, (wide, natural), Some(spot), &room(&off));
+            if let Some(found) = found.filter(|(s, _)| *s == spot) {
+                return Some(card(found));
+            }
+        }
         if let Some(found) = as_it_is(natural).filter(|_| there) {
             return Some(card(found));
         }
