@@ -744,6 +744,18 @@ impl MapView {
         cx.notify();
     }
 
+    /// Hold a popup only while it's there and pointed at. A popup that goes
+    /// away under the pointer (its system picked, the map moved) has no
+    /// hover-out, and held on, its next one shows what was known then.
+    fn let_go_of_gone(&mut self) {
+        let there = |(system, _): &(usize, Rc<Popup>)| {
+            self.hovered == Some(*system) && self.popups.iter().any(|p| p.system == *system)
+        };
+        if !self.held.as_ref().is_some_and(there) {
+            self.held = None;
+        }
+    }
+
     fn wheel(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let turned = f32::from(ev.delta.pixel_delta(size::S24).y);
         let origin = self.state.read(cx).lens.borrow().origin;
@@ -1583,6 +1595,7 @@ impl MapView {
             self.over_card = false;
         }
         (self.popups, self.left_out) = self.open_popups(cx);
+        self.let_go_of_gone();
         self.draw_soon(cx);
         if self.details.is_none() {
             self.row = None;
