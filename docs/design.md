@@ -1289,6 +1289,15 @@ The card of the system picked, one at a time:
   with the count, which also says how long ago the last report was. Then
   where to go from there. Without intel it says "No recent intel" in
   `text-secondary`.
+- **Then what was there before**, only in this card: what a newer report
+  replaced, or was said to be clear, under a line "Earlier" in
+  `text-secondary` with when it went at the right ("replaced 4m ago",
+  "reported clear 4m ago"), its rows in `text-secondary` as what's gone in
+  Intel, each with its own age. A pilot named there makes the card as wide
+  as one with pilots now. They scroll with the rows of now, which always
+  come first, and nothing counts them: not the card's count, its popup,
+  the map or the alerts. They go when they would have, a dozen at most a
+  system.
 - **It stays**: it doesn't fade, and goes along when the map is dragged
   or zoomed, on the same side as long as it can. ×, Escape, or a click
   elsewhere on the map closes it. Out of sight with its system, it's
