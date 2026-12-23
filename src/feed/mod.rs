@@ -19,6 +19,8 @@ pub mod entry;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
+use crate::alerts::engine::{hostiles, local_change};
+use crate::alerts::rules::Sees;
 use crate::config::Near;
 use crate::eve_data;
 use crate::eve_notifications::book::without;
@@ -27,11 +29,12 @@ use crate::intel::kills::Kill;
 use crate::intel::range::Range;
 use crate::intel::source::{Mention, Source};
 use crate::intel::state::{merge, Found, Sense};
+use crate::intel::website::Watch;
 use crate::map::intel::NEW;
 use crate::notifications::{reason, Notification, Origin};
 use crate::standings::Standings;
 
-pub use entry::{Entry, Kind, Message, Threat, What};
+pub use entry::{Entry, Kind, Message, Threat, Watched, What};
 
 /// The most entries of a kind listed, and kept for each choice of what is.
 const MOST: usize = 50;
@@ -167,6 +170,9 @@ impl History {
         let mut systems = HashSet::new();
         let mut list: Vec<usize> = (self.kept.iter().enumerate().rev())
             .filter(|(_, entry)| {
+                if let (Some(system), What::Watch(_)) = (entry.system, &entry.what) {
+                    return range.has(system, &self.jumps) || entry.alerted.is_some();
+                }
                 let (Some(system), What::Intel(intel)) = (entry.system, &entry.what) else {
                     // Not all of it is from alerts.
                     let eve = entry.kind() == Kind::Eve && range.near == Near::Alerts;
@@ -398,6 +404,74 @@ impl History {
             }
             true
         });
+    }
+
+    /// An intel watcher saw Local change: a line for each change in a
+    /// system, or each system it can't see any more. What isn't one of those
+    /// changes, as alerts have them, has none.
+    pub fn watched(&mut self, watcher: &str, watch: &Watch) {
+        for (system, time, watched) in self.watch_lines(watcher, watch) {
+            self.watch_entry(system, time, watched);
+        }
+        self.tidy();
+    }
+
+    /// Alerts with these sentences went off for what a watcher saw.
+    pub fn asked_watch(&mut self, watcher: &str, watch: &Watch, because: &[String]) {
+        for (system, time, watched) in self.watch_lines(watcher, watch) {
+            let id = self.watch_entry(system, time, watched);
+            if let Some(entry) = self.kept.iter_mut().find(|e| e.id == id) {
+                Rc::make_mut(entry).ask(time, because);
+                self.unseen.insert(id);
+            }
+        }
+        self.tidy();
+    }
+
+    /// The lines of what a watcher saw: where, when, and what. Friends never
+    /// count, nor are they counted.
+    fn watch_lines(&self, watcher: &str, watch: &Watch) -> Vec<(usize, i64, Watched)> {
+        let watched = |change, there, came| Watched {
+            watcher: watcher.to_string(),
+            change,
+            there,
+            came,
+        };
+        match watch {
+            Watch::Local {
+                system,
+                read,
+                before,
+                there,
+                came,
+            } => {
+                let hostiles_of = |found: &[Found]| self.who.without_friends(found, |_| false);
+                let (before, there, came) =
+                    (hostiles_of(before), hostiles_of(there), hostiles_of(came));
+                let change = local_change(hostiles(&before), hostiles(&there), hostiles(&came));
+                change.map_or_else(Vec::new, |change| {
+                    vec![(*system, *read, watched(change, there, came))]
+                })
+            }
+            Watch::Blind { systems, since } => (systems.iter())
+                .map(|&s| (s, *since, watched(Sees::Blind, Vec::new(), Vec::new())))
+                .collect(),
+        }
+    }
+
+    /// The ID of the entry of a line, which may be there already: what was
+    /// seen and what alerts went off for come apart.
+    fn watch_entry(&mut self, system: usize, time: i64, watched: Watched) -> u64 {
+        let same = |e: &&Rc<Entry>| {
+            (e.system, e.time) == (Some(system), time)
+                && matches!(&e.what, What::Watch(w)
+                    if (&w.watcher, w.change) == (&watched.watcher, watched.change))
+        };
+        match self.kept.iter().find(same) {
+            Some(entry) => entry.id,
+            // News only if an alert says so: reads come every few seconds.
+            None => self.begin(Some(system), time, What::Watch(Box::new(watched)), false),
+        }
     }
 
     /// Dopamisk has something to say of itself: of an intel website to log
@@ -817,6 +891,90 @@ mod tests {
             (e.time, what.collect::<Vec<_>>().join("; "))
         };
         history.entries().iter().map(say).collect()
+    }
+
+    /// What a watcher saw in Local `at`: `was` hostiles before, nobody
+    /// named, then `there` of whom `came` came.
+    fn local(at: usize, read: i64, was: u32, there: &[u64], came: &[u64]) -> Watch {
+        Watch::Local {
+            system: at,
+            read,
+            before: match was {
+                0 => Vec::new(),
+                n => vec![Found::Others(n)],
+            },
+            there: there.iter().map(|&id| pilot(id)).collect(),
+            came: came.iter().map(|&id| pilot(id)).collect(),
+        }
+    }
+
+    #[test]
+    fn a_line_for_each_change_a_watcher_saw() {
+        let mut history = all_intel();
+        let saw = |history: &mut Told, watch: Watch| history.tell(|h| h.watched("Tower", &watch));
+        saw(&mut history, local(HERE, 100, 0, &[1, 2], &[1, 2]));
+        saw(&mut history, local(HERE, 110, 2, &[3, 1, 2], &[3]));
+        saw(&mut history, local(HERE, 120, 3, &[], &[]));
+        saw(
+            &mut history,
+            Watch::Blind {
+                systems: vec![HERE, HERE + 1],
+                since: 130,
+            },
+        );
+        // Nobody named: the count alone.
+        let unnamed = Watch::Local {
+            system: HERE + 2,
+            read: 135,
+            before: Vec::new(),
+            there: vec![Found::Others(2)],
+            came: Vec::new(),
+        };
+        saw(&mut history, unnamed);
+        // Fewer, but not none: none of those changes.
+        saw(&mut history, local(HERE, 140, 3, &[1], &[]));
+        assert_eq!(
+            all(&history),
+            [
+                (135, "2 hostiles in Local".into()),
+                (130, "Not read for 2 minutes".into()),
+                (130, "Not read for 2 minutes".into()),
+                (120, "No hostiles in Local any more".into()),
+                (
+                    110,
+                    "3 hostiles in Local, 1 joined:; Pilot 3; Pilot 1; Pilot 2".into()
+                ),
+                (100, "2 hostiles in Local:; Pilot 1; Pilot 2".into()),
+            ]
+        );
+        assert!(history.entries().iter().all(|e| e.kind() == Kind::Watcher));
+        assert_eq!(history.entries()[0].sources(), [Source::website("Tower")]);
+        // Reads come every few seconds: none is news by itself.
+        assert_eq!(history.unseen(), 0);
+    }
+
+    #[test]
+    fn a_watchers_line_gets_the_alerts_bell() {
+        let mut history = all_intel();
+        let watch = local(HERE, 100, 0, &[1], &[1]);
+        // The alert may come first.
+        history.tell(|h| h.asked_watch("Tower", &watch, &["Near".into()]));
+        history.tell(|h| h.watched("Tower", &watch));
+        let entries = history.entries();
+        assert_eq!(entries.len(), 1, "one line");
+        assert_eq!(entries[0].alerts, ["Near"]);
+        assert_eq!(history.unseen(), 1);
+    }
+
+    #[test]
+    fn a_watchers_lines_are_as_near_as_their_systems() {
+        let mut history = Told::default();
+        history.choose(Near::Jumps, 5);
+        for (i, at) in [HERE, HERE + 1, HERE + 2].into_iter().enumerate() {
+            let watch = local(at, 100 + i as i64, 0, &[1], &[1]);
+            history.tell(|h| h.watched("Tower", &watch));
+        }
+        assert_eq!(history.systems(), [1, 0]);
     }
 
     #[test]

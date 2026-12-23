@@ -30,6 +30,8 @@ const REASONS: usize = 5;
 pub enum Origin {
     /// Said in an intel channel.
     Intel,
+    /// Read on an intel website, whose name is the channel.
+    Website,
     /// Seen on zKillboard.
     Kill,
     /// Said in any other chat.
@@ -96,6 +98,10 @@ impl Notification {
                 Some(channel) => return Source::channel(channel),
                 None => IntelKind::OtherChats,
             },
+            Origin::Website => {
+                let name = self.channel.as_deref().unwrap_or_default();
+                return Source::Website(name.into());
+            }
             Origin::Chat => IntelKind::OtherChats,
             Origin::Eve => IntelKind::EveNotifications,
             Origin::Dopamisk => IntelKind::Dopamisk,
@@ -190,7 +196,11 @@ impl Notification {
         let mut details = Vec::new();
         let said_by = self.author.clone().map(|a| ("Said By", a));
         details.extend(said_by);
-        details.extend(self.channel.clone().map(|c| ("Channel", c)));
+        let channel = match self.origin {
+            Origin::Website => "Intel Watcher",
+            _ => "Channel",
+        };
+        details.extend(self.channel.clone().map(|c| (channel, c)));
         details.extend(self.facts.iter().cloned());
         let system = self.system.and_then(|id| {
             let universe = eve_data::universe();

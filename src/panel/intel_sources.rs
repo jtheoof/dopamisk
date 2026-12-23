@@ -5,7 +5,7 @@
 //! One that's being set up is a [`Draft`]: nothing of it is kept, nor on the
 //! map, before it's saved. What they say is in memory only.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -13,16 +13,20 @@ use gpui::{prelude::*, App, Context, Entity, EventEmitter, Task};
 use reqwest::Url;
 
 use super::history::{Form, Forms};
+use super::intel::Intel;
 use super::sources::{self, Keeper, KeepsKeys, Setup, Silent};
 use super::standings::Standings;
 use super::store::Store;
+use crate::alerts::rules::When;
 use crate::config::{Config, IntelSource, LogIn};
 use crate::eve_api::{fake_eve, Api};
+use crate::eve_data::universe;
 use crate::eve_login::Token;
-use crate::intel::follow::MAX_EXPIRE;
+use crate::intel::follow::{ships_secs, MAX_EXPIRE};
 use crate::intel::positions::now;
+use crate::intel::state::{remember, Flown, Found, FLOWN};
 use crate::intel::watched::{Sights, Watched};
-use crate::intel::website::{self, Clock, Kind, Local, Told, Who};
+use crate::intel::website::{self, Change, Clock, Kind, Local, Seen, Told, Watch, Who};
 use crate::mining::listen::new_key;
 use crate::source::address::{self, BadAddress};
 use crate::source::ask;
@@ -111,6 +115,15 @@ pub enum LoggedIn {
     Again { name: String },
 }
 
+/// What an intel watcher saw change, for alerts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Saw {
+    /// The source, by its ID and its name.
+    pub id: String,
+    pub name: String,
+    pub watched: Vec<Watch>,
+}
+
 /// How a source is doing.
 pub struct Doing {
     /// The address asked, and the cookie it's shown, if not a key. Another
@@ -136,6 +149,13 @@ pub struct Doing {
     etag: Option<String>,
     clock: Option<Clock>,
     watched: BTreeMap<usize, Local>,
+    /// Who it said was where, lately: what changes is news. Changes wait
+    /// for the names in them to be looked up.
+    seen: Seen,
+    changed: Vec<Change>,
+    /// Nothing was asked for a while, as EVE didn't run: its next answer
+    /// is where things stand, not news.
+    rested: bool,
     /// Whom it told of, and whether some are being looked up.
     who: Who,
     looking_up: bool,
@@ -163,6 +183,9 @@ impl Doing {
             etag: None,
             clock: None,
             watched: BTreeMap::new(),
+            seen: Seen::default(),
+            changed: Vec::new(),
+            rested: false,
             who: Who::default(),
             looking_up: false,
             began,
@@ -196,6 +219,46 @@ impl Doing {
         // All of it next time.
         self.etag = None;
     }
+}
+
+/// Whether `source` alerts for `systems`.
+fn alert_in(source: &mut IntelSource, systems: &[usize], on: bool) {
+    let all = &universe().systems;
+    let ids = systems.iter().filter_map(|&s| all.get(s)).map(|s| s.id);
+    for id in ids {
+        source.no_alerts.retain(|&off| off != id);
+        if !on {
+            source.no_alerts.push(id);
+        }
+    }
+    source.no_alerts.sort_unstable();
+}
+
+/// The systems turned off, `live` as they are now, with those a form changed
+/// from what it began with, `was`, as it has them, `source`: a bell clicked
+/// meanwhile isn't undone.
+fn merge_alerts(live: &[u32], source: &[u32], was: &[u32]) -> Vec<u32> {
+    let mut off: BTreeSet<u32> = live.iter().copied().collect();
+    for &id in source.iter().chain(was) {
+        match (source.contains(&id), was.contains(&id)) {
+            (true, false) => off.insert(id),
+            (false, true) => off.remove(&id),
+            _ => continue,
+        };
+    }
+    off.into_iter().collect()
+}
+
+/// The last ship of each pilot in `a` or `b`.
+fn newest(a: &Flown, b: &Flown) -> Flown {
+    let mut all = a.clone();
+    for (&id, &flew) in b {
+        match all.get(&id) {
+            Some(last) if last.time >= flew.time => {}
+            _ => _ = all.insert(id, flew),
+        }
+    }
+    all
 }
 
 /// What came of a draft so far.
@@ -333,6 +396,27 @@ impl IntelSource {
     fn shown_cookie(&self) -> Option<String> {
         (self.log_in == LogIn::Cookie).then(|| self.cookie_name().to_string())
     }
+
+    /// Whether what it sees in a system may set off an alert.
+    pub fn alerts_in(&self, system: usize) -> bool {
+        let id = universe().systems.get(system).map(|s| s.id);
+        !id.is_some_and(|id| self.no_alerts.contains(&id))
+    }
+
+    /// What of `watch` may set off an alert: nothing of the systems it
+    /// doesn't alert for.
+    pub fn for_alerts(&self, watch: &Watch) -> Option<Watch> {
+        match watch {
+            Watch::Local { system, .. } => self.alerts_in(*system).then(|| watch.clone()),
+            Watch::Blind { systems, since } => {
+                let systems: Vec<usize> = (systems.iter().copied())
+                    .filter(|&s| self.alerts_in(s))
+                    .collect();
+                let since = *since;
+                (!systems.is_empty()).then_some(Watch::Blind { systems, since })
+            }
+        }
+    }
 }
 
 pub struct IntelSources {
@@ -341,6 +425,13 @@ pub struct IntelSources {
     watched: Watched,
     /// The watched systems now, and when that changes by itself.
     pub sights: Rc<Sights>,
+    intel: Entity<Intel>,
+    /// The last ship each pilot the watchers read was in, apart from the
+    /// channels'.
+    ships: Flown,
+    /// Those and the channels', the last of each pilot: only a hint of what
+    /// they fly now.
+    pub flown: Rc<Flown>,
     next: Option<i64>,
     doing: HashMap<String, Doing>,
     /// Whether an EVE client runs, when last looked: nobody is asked
@@ -362,6 +453,7 @@ pub struct IntelSources {
 }
 
 impl EventEmitter<LoggedIn> for IntelSources {}
+impl EventEmitter<Saw> for IntelSources {}
 
 impl KeepsKeys for IntelSources {
     const KEYS: Keys = website::KEYS;
@@ -380,6 +472,7 @@ impl IntelSources {
     pub fn start(
         store: &Entity<Store>,
         standings: &Entity<Standings>,
+        intel: &Entity<Intel>,
         asks: bool,
         cx: &mut App,
     ) -> Entity<IntelSources> {
@@ -387,11 +480,15 @@ impl IntelSources {
             if asks {
                 cx.observe(store, |s: &mut Self, _, cx| s.sync(cx)).detach();
             }
+            cx.observe(intel, |s: &mut Self, _, cx| s.flow(cx)).detach();
             let mut sources = IntelSources {
                 store: store.clone(),
                 standings: standings.clone(),
                 watched: Watched::default(),
                 sights: Rc::default(),
+                intel: intel.clone(),
+                ships: Flown::new(),
+                flown: intel.read(cx).flown.clone(),
                 next: None,
                 doing: HashMap::new(),
                 playing: true,
@@ -470,10 +567,13 @@ impl IntelSources {
             }));
         }
         self.refresh(cx);
+        // How long ships are remembered may have changed.
+        self.remember(cx);
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
         let now = now();
+        self.blind(now, cx);
         if self.next.is_some_and(|next| next <= now) {
             self.refresh(cx);
         }
@@ -509,8 +609,49 @@ impl IntelSources {
         self.next = next;
         if *self.sights != sights {
             self.sights = Rc::new(sights);
+            self.remember(cx);
         }
         cx.notify();
+    }
+
+    /// The last ship of each pilot the watchers say what they fly, for as
+    /// long as those of the channels are remembered.
+    fn remember(&mut self, cx: &mut Context<Self>) {
+        let intel = &self.store.read(cx).config().intel;
+        let secs = i64::from(ships_secs(intel.ships_secs, intel.expire_secs));
+        for (&system, sight) in self.sights.iter().filter(|(_, s)| !s.dark) {
+            for found in &sight.read.found {
+                if let Found::Pilot {
+                    id,
+                    ship: Some(ship),
+                    ..
+                } = *found
+                {
+                    remember(&mut self.ships, id, ship, sight.read.read, Some(system));
+                }
+            }
+        }
+        let since = now() - secs;
+        self.ships.retain(|_, flew| secs > 0 && flew.time > since);
+        if self.ships.len() > FLOWN {
+            let mut last: Vec<(i64, u64)> = (self.ships.iter())
+                .map(|(id, flew)| (flew.time, *id))
+                .collect();
+            last.sort_unstable_by_key(|&(time, id)| (std::cmp::Reverse(time), id));
+            for (_, id) in &last[FLOWN..] {
+                self.ships.remove(id);
+            }
+        }
+        self.flow(cx);
+    }
+
+    /// The last ship of each pilot, the watchers' with the channels'.
+    fn flow(&mut self, cx: &mut Context<Self>) {
+        let theirs = self.intel.read(cx).flown.clone();
+        self.flown = match self.ships.is_empty() {
+            true => theirs,
+            false => Rc::new(newest(&theirs, &self.ships)),
+        };
     }
 
     fn ask_due(&mut self, cx: &mut Context<Self>) {
@@ -539,7 +680,14 @@ impl IntelSources {
                     Some(key) => Showing::Typed(key.clone()),
                     None => Showing::Nothing,
                 };
-                let said = ask(&of, &url, showing, cookie.as_deref(), etag.as_deref(), clock);
+                let said = ask(
+                    &of,
+                    &url,
+                    showing,
+                    cookie.as_deref(),
+                    etag.as_deref(),
+                    clock,
+                );
                 (Some(kept), said)
             });
             cx.spawn(async move |this, cx| {
@@ -575,6 +723,11 @@ impl IntelSources {
                 self.watched.same(id, now);
             }
             Ok(Some((told, etag))) => {
+                // What was there when it was first asked, or while it
+                // couldn't be, isn't news: only what changes from now.
+                let baseline = doing.trouble.is_some() || !doing.heard || doing.rested;
+                doing.rested = false;
+                (doing.changed).extend(doing.seen.take(&told.watched, now, baseline));
                 (doing.said_every, doing.kind) = (told.every, Some(told.kind));
                 doing.clock = Some(told.clock);
                 doing.works(now);
@@ -582,6 +735,7 @@ impl IntelSources {
                 doing.watched = told.watched;
                 self.tell(id, cx);
                 self.look_up(id, cx);
+                self.changed(id, cx);
             }
             Err(Silent::Address(failed)) => {
                 let why = Trouble::Address(failed.trouble.clone());
@@ -644,6 +798,51 @@ impl IntelSources {
         }
     }
 
+    /// Tell what changed, once the names in it were looked up.
+    fn changed(&mut self, id: &str, cx: &mut Context<Self>) {
+        let name = self.find(id, cx).map(|s| s.name).unwrap_or_default();
+        let Some(doing) = self.doing.get_mut(id).filter(|d| !d.looking_up) else {
+            return;
+        };
+        let changed = std::mem::take(&mut doing.changed);
+        let who = &doing.who;
+        let watch = |c: Change| Watch::Local {
+            system: c.system,
+            read: c.read,
+            before: who.found(&c.before, c.before_others),
+            there: who.found(&c.pilots, c.others),
+            came: who.found(&c.came, 0),
+        };
+        let watched: Vec<Watch> = changed.into_iter().map(watch).collect();
+        if !watched.is_empty() {
+            let id = id.to_string();
+            cx.emit(Saw { id, name, watched });
+        }
+    }
+
+    /// Tell which systems aren't read any more, while EVE runs.
+    fn blind(&mut self, now: i64, cx: &mut Context<Self>) {
+        let mut saw = Vec::new();
+        for (id, doing) in &mut self.doing {
+            // Logged out, the user was told already.
+            if !self.playing || self.out.contains(id) {
+                doing.seen.rest();
+                doing.rested = true;
+                continue;
+            }
+            let systems = doing.seen.blind(now);
+            if !systems.is_empty() {
+                let since = now - website::BLIND;
+                saw.push((id.clone(), Watch::Blind { systems, since }));
+            }
+        }
+        for (id, blind) in saw {
+            let name = self.find(&id, cx).map(|s| s.name).unwrap_or_default();
+            let watched = vec![blind];
+            cx.emit(Saw { id, name, watched });
+        }
+    }
+
     /// Who the names without an ID are. That can take a while, so they count
     /// as others until then.
     fn look_up(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -667,6 +866,7 @@ impl IntelSources {
                 doing.looking_up = false;
                 doing.who.learn(said);
                 s.tell(&id, cx);
+                s.changed(&id, cx);
                 s.refresh(cx);
             });
         })
@@ -701,6 +901,28 @@ impl IntelSources {
         let name = self.find(id, cx).map(|s| s.name);
         self.drop_keys(id, name.unwrap_or_default(), None, cx);
         self.edit(cx, move |c| c.intel.sources.retain(|s| s.id != of));
+    }
+
+    /// The systems a watcher reports now.
+    pub fn systems(&self, id: &str) -> BTreeSet<usize> {
+        let doing = self.doing.get(id);
+        doing.map_or_else(BTreeSet::new, |d| d.watched.keys().copied().collect())
+    }
+
+    /// Turn a system's alerts on or off, at once.
+    pub fn alerts(&mut self, id: &str, system: usize, on: bool, cx: &mut Context<Self>) {
+        let id = id.to_string();
+        // An open form shows it too, and keeps it.
+        if let Some(draft) = self.draft.as_mut().filter(|d| d.source.id == id) {
+            alert_in(&mut draft.source, &[system], on);
+            alert_in(&mut draft.was, &[system], on);
+            cx.notify();
+        }
+        self.edit(cx, move |c| {
+            for source in c.intel.sources.iter_mut().filter(|s| s.id == id) {
+                alert_in(source, &[system], on);
+            }
+        });
     }
 
     /// The observer of the store does the rest.
@@ -836,6 +1058,16 @@ impl IntelSources {
         }
         self.set_aside();
         self.draft = self.forms.reopen(form);
+        // Bells may have been clicked since.
+        let live = (self.draft.as_ref()).and_then(|d| self.find(&d.source.id, cx));
+        if let (Some(draft), Some(live)) = (&mut self.draft, live) {
+            draft.source.no_alerts = merge_alerts(
+                &live.no_alerts,
+                &draft.source.no_alerts,
+                &draft.was.no_alerts,
+            );
+            draft.was.no_alerts = live.no_alerts;
+        }
         cx.notify();
         true
     }
@@ -901,6 +1133,28 @@ impl IntelSources {
 
     pub fn draft_every(&mut self, every: Option<u32>, cx: &mut Context<Self>) {
         self.with_draft(cx, |d| d.source.every = every);
+    }
+
+    /// Whether these systems alert.
+    pub fn draft_alerts(&mut self, systems: &[usize], on: bool, cx: &mut Context<Self>) {
+        let systems = systems.to_vec();
+        self.with_draft(cx, move |d| alert_in(&mut d.source, &systems, on));
+    }
+
+    /// The systems the draft's watcher reports now, or did when it was
+    /// checked, and those it doesn't alert for.
+    pub fn draft_systems(&self) -> BTreeSet<usize> {
+        let Some(draft) = &self.draft else {
+            return BTreeSet::new();
+        };
+        let mut all = self.systems(&draft.source.id);
+        if let Tried::Told(told, _) = &draft.tried {
+            all.extend(told.watched.keys());
+        }
+        let systems = &universe().systems;
+        let off = |id: &u32| systems.iter().position(|s| s.id == *id);
+        all.extend(draft.source.no_alerts.iter().filter_map(off));
+        all
     }
 
     /// Another key or cookie is to be pasted.
@@ -1032,14 +1286,28 @@ impl IntelSources {
         };
         // Nothing new for another way to log in: what's kept isn't for it.
         let other = draft.source.log_in != draft.was.log_in && draft.setup.key().is_none();
-        let source = draft.source;
-        match other && !draft.is_new {
+        let (source, was) = (draft.source, draft.was);
+        let dropped = other && !draft.is_new;
+        match dropped {
             true => self.drop_keys(&source.id, source.name.clone(), None, cx),
             false => self.keep_keys(&source.id, Some(&source), cx),
         }
         // Its key may be another one.
         self.doing.remove(&source.id);
-        self.edit(cx, move |c| put(&mut c.intel.sources, &source));
+        if dropped {
+            // What's kept is for the other way, and may not be deleted yet:
+            // nothing is shown until another is pasted.
+            self.questions = self.questions.wrapping_add(1);
+            let (cookie, every) = (source.shown_cookie(), source.every);
+            let mut doing = Doing::new(&source.address, cookie, every, self.questions);
+            doing.kept = Some(None);
+            self.doing.insert(source.id.clone(), doing);
+        }
+        self.edit(cx, move |c| {
+            if let Some(was) = put(&mut c.intel.sources, &source, &was) {
+                renamed(c, &was, &source.name);
+            }
+        });
     }
 
     /// Delete the keys of the source `id` that aren't for where `source`, what
@@ -1051,17 +1319,45 @@ impl IntelSources {
     }
 }
 
-fn put(sources: &mut Vec<IntelSource>, source: &IntelSource) {
+/// Save `source`, which its form had as `was` to begin with. Its name before,
+/// if that's another.
+fn put(sources: &mut Vec<IntelSource>, source: &IntelSource, was: &IntelSource) -> Option<String> {
+    let mut renamed = None;
     match sources.iter_mut().find(|s| s.id == source.id) {
-        // It may have been paused since its form was opened.
+        // It may have been paused since its form was opened, and bells
+        // clicked.
         Some(old) => {
+            renamed = (old.name != source.name).then(|| old.name.clone());
             let paused = old.paused;
+            let no_alerts = merge_alerts(&old.no_alerts, &source.no_alerts, &was.no_alerts);
             *old = IntelSource {
                 paused,
+                no_alerts,
                 ..source.clone()
             };
         }
         None => sources.push(source.clone()),
+    }
+    renamed
+}
+
+/// What calls a watcher by its name, `was`, calls it `now`: the alerts that
+/// tick it, and the Intel windows that leave it out.
+fn renamed(config: &mut Config, was: &str, now: &str) {
+    let rename = |names: &mut Vec<String>| {
+        for name in names.iter_mut().filter(|n| *n == was) {
+            *name = now.to_string();
+        }
+        let mut seen = HashSet::new();
+        names.retain(|n| seen.insert(n.clone()));
+    };
+    for rule in &mut config.alerts.rules {
+        if let When::Watchers(w) = &mut rule.when {
+            rename(&mut w.watchers);
+        }
+    }
+    for window in &mut config.intel.windows {
+        rename(&mut window.left_out_websites);
     }
 }
 
@@ -1112,6 +1408,122 @@ fn ask(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_renamed_watcher_keeps_its_alerts_and_windows() {
+        use crate::alerts::rules::{BuiltIn, Rule, Watchers};
+        let mut config = Config::build_default(1920, 1080);
+        let names = |n: &[&str]| n.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let watchers = Watchers {
+            watchers: names(&["Lookout", "Far Eye"]),
+            ..Default::default()
+        };
+        let rule = Rule::new(When::Watchers(watchers), BuiltIn::Chime);
+        config.alerts.rules.push(rule);
+        config.intel.windows[0].left_out_websites = names(&["Lookout"]);
+        let source = IntelSource {
+            id: "a".into(),
+            name: "Lookout".into(),
+            ..Default::default()
+        };
+        config.intel.sources.push(source.clone());
+        let now = IntelSource {
+            name: "Far Eye".into(),
+            ..source.clone()
+        };
+        let was = put(&mut config.intel.sources, &now, &source);
+        assert_eq!(was.as_deref(), Some("Lookout"));
+        renamed(&mut config, "Lookout", "Far Eye");
+        let When::Watchers(w) = &config.alerts.rules.last().unwrap().when else {
+            panic!("not watchers");
+        };
+        assert_eq!(w.watchers, names(&["Far Eye"]));
+        assert_eq!(
+            config.intel.windows[0].left_out_websites,
+            names(&["Far Eye"])
+        );
+        // Saved as it was, it's no other.
+        assert_eq!(put(&mut config.intel.sources, &now, &now), None);
+    }
+
+    #[test]
+    fn some_systems_alert_and_others_do_not() {
+        let at = |name| universe().find(name).unwrap();
+        let (hed, ge) = (at("HED-GP"), at("GE-8JV"));
+        let source = IntelSource {
+            no_alerts: vec![universe().systems[ge].id],
+            ..Default::default()
+        };
+        assert!(source.alerts_in(hed) && !source.alerts_in(ge));
+        // One it starts to watch later alerts.
+        assert!(source.alerts_in(at("SV5-8N")));
+        let local = |system| Watch::Local {
+            system,
+            read: 0,
+            before: Vec::new(),
+            there: Vec::new(),
+            came: Vec::new(),
+        };
+        assert!(source.for_alerts(&local(hed)).is_some());
+        assert!(source.for_alerts(&local(ge)).is_none());
+        let blind = |systems| Watch::Blind { systems, since: 0 };
+        assert_eq!(
+            source.for_alerts(&blind(vec![hed, ge])),
+            Some(blind(vec![hed]))
+        );
+        assert_eq!(source.for_alerts(&blind(vec![ge])), None);
+    }
+
+    #[test]
+    fn systems_are_turned_on_and_off() {
+        let at = |name| universe().find(name).unwrap();
+        let (hed, ge) = (at("HED-GP"), at("GE-8JV"));
+        let mut source = IntelSource::default();
+        alert_in(&mut source, &[hed, ge], false);
+        alert_in(&mut source, &[ge], false);
+        assert_eq!(source.no_alerts.len(), 2, "once each");
+        assert!(!source.alerts_in(hed) && !source.alerts_in(ge));
+        alert_in(&mut source, &[hed], true);
+        assert!(source.alerts_in(hed) && !source.alerts_in(ge));
+        alert_in(&mut source, &[ge], true);
+        assert!(
+            source.no_alerts.is_empty(),
+            "nothing written while all alert"
+        );
+    }
+
+    #[test]
+    fn a_bell_clicked_while_a_form_is_open_is_kept() {
+        // Turned off: 1 by the form, 2 by a bell meanwhile; 3 on by the
+        // form, 4 on by a bell; 5 off all along.
+        let was = [3, 4, 5];
+        let form = [1, 4, 5];
+        let live = [2, 3, 5];
+        assert_eq!(merge_alerts(&live, &form, &was), [1, 2, 5]);
+        let source = |no_alerts: &[u32]| IntelSource {
+            id: "a".into(),
+            no_alerts: no_alerts.to_vec(),
+            ..IntelSource::default()
+        };
+        let mut sources = vec![source(&live)];
+        put(&mut sources, &source(&form), &source(&was));
+        assert_eq!(sources[0].no_alerts, [1, 2, 5]);
+    }
+
+    #[test]
+    fn the_last_ship_of_each_is_hinted() {
+        use crate::intel::state::Flew;
+        let flew = |ship, time| Flew {
+            ship,
+            time,
+            system: None,
+        };
+        let channels: Flown = [(1, flew(10, 100)), (2, flew(20, 300))].into();
+        let watchers: Flown = [(1, flew(11, 200)), (2, flew(21, 200)), (3, flew(31, 50))].into();
+        let all = newest(&channels, &watchers);
+        let ships = |id| all[&id].ship;
+        assert_eq!((ships(1), ships(2), ships(3)), (11, 20, 31));
+    }
 
     #[test]
     fn a_source_that_fails_is_asked_less_and_less() {
@@ -1265,7 +1677,7 @@ mod tests {
         assert!(draft.fits(&[source("Old", true)]));
         assert!(!draft.fits(&[source("Newer", false)]) && !draft.fits(&[]));
         let mut listed = vec![source("Old", true)];
-        put(&mut listed, &draft.source);
+        put(&mut listed, &draft.source, &draft.was);
         assert_eq!(listed, [source("New", true)]);
     }
 }

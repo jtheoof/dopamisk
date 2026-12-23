@@ -125,6 +125,8 @@ pub mod icons {
     pub const PASTE: IconName = IconName::ClipboardPaste;
     pub const COPY_IMAGE: IconName = IconName::Image;
     pub const ALERTS: IconName = IconName::Bell;
+    /// Alerts turned off, for something.
+    pub const NO_ALERTS: IconName = IconName::BellOff;
     /// Try what an alert does.
     pub const TRY: IconName = IconName::Play;
     pub const EDIT: IconName = IconName::Pencil;
@@ -249,6 +251,7 @@ pub mod assets {
             ClipboardPaste,
             Image,
             Bell,
+            BellOff,
             Play,
             Pencil,
             EllipsisVertical,

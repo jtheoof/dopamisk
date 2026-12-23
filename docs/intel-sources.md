@@ -18,9 +18,12 @@ A system without a tower isn't watched by anyone Dopamisk knows of. All of New
 Eden seen from afar has rings around systems with hostiles, and a tower only
 where a system's name is shown.
 A system's card on the map says when Local was last read, who was in it, and
-which watcher says so. The systems with somebody in Local are also in the
+which watcher says so. When the watcher says what a pilot flies, the ship is
+on their row and counted as a report's would be, and it's the last ship
+they were seen in, for as long as Intel's **Remember Ships For** says. The systems with somebody in Local are also in the
 Intel window's **Systems**, with a tower before the watcher's name, and its
-**Sources** list, under Intel Watchers, can leave one out.
+**Sources** list, under Intel Watchers, can leave one out. An
+[alert](#alerts) can tell you what they see.
 
 ## Setting one up
 
@@ -47,13 +50,14 @@ would a password, and only for a website you trust.
   never shown again: the form says it's **Saved**, with **Replace** to paste
   another. It's sent to that website only, the address's scheme, host and
   port: if you change the address to another website, Dopamisk asks for one
-  again. Removing the source deletes it from the keyring.
+  again. Removing the watcher deletes it from the keyring.
 - A cookie's value can't have a `;`, nor a line break: Dopamisk says so
   instead of sending it.
 - Who is in which system is kept in memory, and never written to disk.
 - The names it sends are looked up in EVE's API, and the pilots you look at on
   zKillboard, as with those from intel channels. Who a name is, but not where
-  they were, is kept in `~/.cache/dopamisk/pilots.json`, as for those.
+  they were, is kept in `~/.cache/dopamisk/pilots.json`, and who they fly
+  for and their portraits beside it, as for those.
 - The address is in `config.toml`, as plain text. A key belongs in **Key**, not
   in the address.
 - **Pause** stops asking until you press **Resume**.
@@ -61,8 +65,48 @@ would a password, and only for a website you trust.
 Which systems are watched is a secret of those who watch them: mind who you
 show your map to.
 
-No alert goes off for the watched systems yet, and Messages doesn't list what
-websites read.
+Intel's **Messages** has a line for each change a watcher saw, as alerts
+would have it, whatever your alerts: hostiles appear (with who they are),
+one joins (who came first), the system is clear again, or it can't be seen
+any more. Not one for each read. A line has the bell when an alert went off
+for it, and **Sources**, under Intel Watchers, can leave a watcher out.
+
+### Alerts
+
+On **Alerts**, **New Alert**, pick **Intel Watchers See**. It goes off when
+any of what you tick happens, in a system near your characters or near a
+system you choose:
+
+- **Hostiles Appear**: a hostile is in Local where there was none,
+- **A Hostile Joins**: a hostile who wasn't there comes where others are, by
+  name,
+- **At Least** so many **Hostiles** are there, where fewer were,
+- **Clear Again**: no hostile is there any more,
+- **Watcher Goes Blind**: Local there wasn't read for 2 minutes, while EVE
+  runs. One late answer isn't that, nor is being logged out: Dopamisk tells you
+  that already.
+
+The first three are for any pilot, those you name, or ships of the classes
+you choose when the website says what they fly. Your friends never count, nor
+are they counted. **Which Watchers** is all of them, those you add later too,
+or those you tick.
+
+Not every system a watcher watches has to alert. In its form, under
+**Systems**, untick those that don't: they're listed by region, with **All**
+and **None** for a region or for all those shown, and a search. A system it
+starts to watch later alerts. The map, Intel and Messages still show all of
+them. To turn one on or off at once, click the bell on its card on the map,
+or at the end of the watcher's line in Intel's **Systems** (point at the row
+to see it): crossed out, the system doesn't alert.
+
+- What a watcher says when Dopamisk starts, when you log in again, when EVE
+  wasn't running, or after it failed, is where things stand: no alert.
+- Each change alerts once. A pilot who left and comes back within 10 minutes
+  doesn't count again, nor does a system that was out of the answer for a
+  while with the same pilots in it.
+- After an alert, the same kind of change in the same system waits as long as
+  the alert's pause says (a minute by default); a system clear again doesn't
+  hold back hostiles coming back.
 
 ### How often
 
@@ -82,12 +126,12 @@ asks to be left alone with `Retry-After` is, for a day at most.
 
 A cookie expires, and a key may be taken back. When the website refuses it
 (`401` or `403`), or, with a cookie, sends Dopamisk to its login page (a
-redirect), the source is logged out, and Dopamisk stops asking it. You're told once, on a
-card over the game and in the Intel window's Messages, each with **Log In
-Again**. It opens the source's form with its field empty and ready: paste a
-new key or cookie, press **Check**, then **Save**. Messages says when it's
-logged in again. Pressing **Check** without pasting anything asks again with
-the saved one, for when the website refused it by mistake.
+redirect), the watcher is logged out, and Dopamisk stops asking it. You're
+told once, on a card over the game and in the Intel window's Messages, each
+with **Log In Again**. It opens the watcher's form with its field empty and
+ready: paste a new key or cookie, press **Check**, then **Save**. Messages
+says when it's logged in again. Pressing **Check** without pasting anything
+asks again with the saved one, for when the website refused it by mistake.
 
 ## For those who run a website
 

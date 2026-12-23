@@ -7,7 +7,9 @@ use gpui::{
 use gpui_component::scroll::ScrollableElement as _;
 
 use super::draft::{self, Draft, Step};
-use super::editor::{durations, filling, kinds, line, needs_channels, Editor, PICK};
+use super::editor::{
+    durations, filling, kinds, line, needs_channels, needs_watchers, Editor, PICK,
+};
 use super::{room, Alerts, Page};
 use crate::alerts::rules::{unread_because, AlertSettings, PopupSettings, Rule, Spot, When};
 use crate::local_scan::{self, Watch};
@@ -546,7 +548,13 @@ impl AlertsView {
         }
         let intel = |r: &Rule| matches!(r.when, When::Intel(_));
         if config.alerts.active().any(intel) {
-            return needs_channels(&self.shared, cx);
+            if let Some(needs) = needs_channels(&self.shared, cx) {
+                return Some(needs);
+            }
+        }
+        let watchers = |r: &Rule| matches!(r.when, When::Watchers(_));
+        if config.alerts.active().any(watchers) {
+            return needs_watchers(&self.shared, cx);
         }
         None
     }

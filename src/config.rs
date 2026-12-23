@@ -428,6 +428,10 @@ pub struct IntelSource {
     /// How often it's asked, in seconds, if not as usual.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub every: Option<u32>,
+    /// The systems it doesn't alert for, by their IDs: all others do, those
+    /// it starts to watch later too.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub no_alerts: Vec<u32>,
 }
 
 /// How a website knows who asks it.
@@ -1879,6 +1883,26 @@ mod tests {
             let text = toml::to_string_pretty(&config).unwrap();
             assert_eq!(Config::parse(&text).unwrap().window_height, after);
         }
+    }
+
+    #[test]
+    fn a_watcher_alerts_for_all_its_systems_but_those_turned_off() {
+        let mut config = Config::build_default(2560, 1440);
+        let source = IntelSource {
+            id: "made-up".into(),
+            name: "Tower".into(),
+            address: "https://intel.example/".into(),
+            ..Default::default()
+        };
+        config.intel.sources = vec![source.clone()];
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(!text.contains("no_alerts"), "{text}");
+        let back: Config = toml::from_str(&text).unwrap();
+        assert!(back.intel.sources[0].no_alerts.is_empty());
+        config.intel.sources[0].no_alerts = vec![30_000_001, 30_000_002];
+        let text = toml::to_string_pretty(&config).unwrap();
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.intel.sources[0].no_alerts, [30_000_001, 30_000_002]);
     }
 
     #[test]

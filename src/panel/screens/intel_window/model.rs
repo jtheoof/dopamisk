@@ -384,7 +384,9 @@ fn row(
         current.extend(last.and_then(|e| e.told_by(shows)));
     }
     let mut events: HashMap<Source, usize> = HashMap::new();
-    for entry in entries.iter().filter(|e| !matches!(e.what, What::Intel(_))) {
+    // A watcher's are in Messages: here it has a line of its own.
+    let is_event = |e: &&&Rc<Entry>| !matches!(e.what, What::Intel(_) | What::Watch(_));
+    for entry in entries.iter().filter(is_event) {
         let Some(from) = entry.sources().into_iter().next().filter(shows) else {
             continue;
         };

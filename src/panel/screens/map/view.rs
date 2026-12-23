@@ -1413,7 +1413,8 @@ impl MapView {
             .collect();
         let pilots = map.shared.pilots.read(cx);
         let who = map.shared.standings.read(cx).known();
-        let flown = map.shared.intel.read(cx).flown.clone();
+        // The watchers' too.
+        let flown = map.shared.sources.read(cx).flown.clone();
         let mut open: Vec<Open> = Vec::new();
         let mut add = |system: usize, room: &Room, open: &mut Vec<Open>| -> bool {
             let Some(at) = at(system) else { return false };

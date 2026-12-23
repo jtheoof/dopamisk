@@ -12,7 +12,7 @@ pub mod eve;
 
 use super::game_log::{Event, Happened};
 use super::rules::{
-    AlertSettings, Chat, Game, Happening, Intel, Near, Reported, Rule, Sound, When,
+    AlertSettings, Chat, Game, Happening, Intel, Near, Reported, Rule, Sees, Sound, Watchers, When,
 };
 use crate::eve_data;
 use crate::feed::entry::lost_by;
@@ -20,6 +20,7 @@ use crate::intel::chat_log::{Message, EVE_SYSTEM};
 use crate::intel::follow::Heard;
 use crate::intel::kills::Kill;
 use crate::intel::state::Found;
+use crate::intel::website::Watch;
 use crate::notifications::{Notification, Origin, Own};
 use crate::notify::Urgency;
 use crate::standings::Standings;
@@ -63,7 +64,8 @@ struct Rest {
     rule: Rule,
     /// Of my characters, for what happens in the game.
     character: Option<String>,
-    /// For what EVE notifies of: the type, and what it's about.
+    /// For what EVE notifies of: the type, and what it's about. For what
+    /// an intel watcher sees: what, and the system.
     event: Option<(String, u64)>,
     at: i64,
     system: Option<usize>,
@@ -388,6 +390,175 @@ impl Engine {
         self.alert(&rules, note, now)
     }
 
+    /// What an intel watcher called `watcher` saw.
+    pub fn watched(&mut self, watcher: &str, watch: &Watch, now: i64) -> Option<Alert> {
+        self.fits.clear();
+        let (systems, time) = match watch {
+            Watch::Local { system, read, .. } => (vec![*system], *read),
+            Watch::Blind { systems, since } => (systems.clone(), *since),
+        };
+        if matches!(watch, Watch::Local { .. }) && !self.is_news(time, now, FRESH) {
+            return None;
+        }
+        let has_room = self.has_room(now);
+        type Event = Option<(String, u64)>;
+        let mut hits: Vec<(Hit, Saw, Event)> = Vec::new();
+        for rule in &self.rules {
+            let When::Watchers(watchers) = &rule.when else {
+                continue;
+            };
+            if !watchers.watches(watcher) {
+                continue;
+            }
+            let intel = watchers.as_intel();
+            let Some(saw) = self.sees(watchers, &intel, watch) else {
+                continue;
+            };
+            let places: Vec<_> = (systems.iter())
+                .filter_map(|&system| {
+                    let (jumps, from) = intel.place(system, &self.positions, &self.docked)?;
+                    Some((system, jumps, from))
+                })
+                .collect();
+            let more = places.len().saturating_sub(1);
+            let Some((system, jumps, from)) = places.into_iter().min_by_key(|p| p.1) else {
+                continue;
+            };
+            self.fits.push(rule.when.sentence());
+            // Each thing it sees in each system rests on its own: a system
+            // clear again isn't why hostiles there are left out.
+            let event = Some((format!("{:?}", saw.sees), system as u64));
+            let resting = (self.rests.iter()).any(|r| {
+                r.rule == *rule && r.event == event && now - r.at < i64::from(rule.repeat_secs)
+            });
+            if !resting {
+                let title = saw.title(watcher, &eve_data::universe().systems[system].name, more);
+                let rule = rule.clone();
+                hits.push((
+                    Hit {
+                        rule,
+                        title,
+                        system,
+                        jumps,
+                        from,
+                    },
+                    saw,
+                    event,
+                ));
+            }
+        }
+        self.fits.dedup();
+        if !has_room {
+            return None;
+        }
+        hits.sort_by_key(|(h, _, _)| h.jumps);
+        for (hit, _, event) in &hits {
+            self.rest(Rest {
+                rule: hit.rule.clone(),
+                character: None,
+                event: event.clone(),
+                at: now,
+                system: Some(hit.system),
+            });
+        }
+        let (first, Saw { found, news, .. }, _) = hits.first()?;
+        let minutes = crate::intel::website::BLIND / 60;
+        let text = match (watch, hostiles(found)) {
+            (Watch::Blind { systems, .. }, _) if systems.len() > 1 => {
+                format!("None read for {minutes} minutes: who's there is unknown.")
+            }
+            (Watch::Blind { .. }, _) => {
+                format!("Not read for {minutes} minutes: who's there is unknown.")
+            }
+            (Watch::Local { .. }, 0) => format!("No hostiles in Local any more, says {watcher}."),
+            (Watch::Local { .. }, 1) => format!("1 hostile in Local, says {watcher}."),
+            (Watch::Local { .. }, n) => format!("{n} hostiles in Local, says {watcher}."),
+        };
+        let system = &eve_data::universe().systems[first.system];
+        let mut note = Notification {
+            channel: Some(watcher.to_string()),
+            title: first.title.clone(),
+            place: first.from.clone(),
+            system: Some(system.id),
+            found: found.clone(),
+            ..Notification::new(time, Origin::Website, text)
+        };
+        let asked =
+            |f: &&Found| news.contains(f) || hits.iter().any(|(h, _, _)| h.rule.when.names(f));
+        note.asked = found.iter().filter(asked).cloned().collect();
+        let joined: Vec<&str> = (news.iter())
+            .filter_map(|f| match f {
+                Found::Pilot { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        if !joined.is_empty() {
+            note.facts.push(("Joined", joined.join(", ")));
+        }
+        let rules: Vec<&Rule> = hits.iter().map(|(h, _, _)| &h.rule).collect();
+        self.alert(&rules, note, now)
+    }
+
+    /// What of `watch` a rule about intel watchers is for, if anything.
+    fn sees(&self, rule: &Watchers, intel: &Intel, watch: &Watch) -> Option<Saw> {
+        let of = |s: Sees| rule.of.contains(&s);
+        let (before, there, came) = match watch {
+            Watch::Blind { .. } => {
+                return of(Sees::Blind).then(|| Saw {
+                    sees: Sees::Blind,
+                    what: String::new(),
+                    found: Vec::new(),
+                    news: Vec::new(),
+                });
+            }
+            Watch::Local {
+                before,
+                there,
+                came,
+                ..
+            } => (before, there, came),
+        };
+        // Friends don't count, nor are they counted: a system with only
+        // friends in it is clear.
+        let named = |f: &Found| intel.names(f);
+        let was = hostiles(&self.who.without_friends(before, named));
+        let there = self.who.without_friends(there, named);
+        let came = self.who.without_friends(came, named);
+        let now = hostiles(&there);
+        let saw = |sees: Sees, what: Option<String>| {
+            what.map(|what| Saw {
+                sees,
+                what,
+                found: there.clone(),
+                news: match sees {
+                    Sees::Joins => came.clone(),
+                    _ => Vec::new(),
+                },
+            })
+        };
+        let who = |found: &[Found]| intel.what(found);
+        let change = local_change(was, now, hostiles(&came));
+        Sees::ALL
+            .into_iter()
+            .filter(|s| of(*s))
+            .find_map(|s| match s {
+                Sees::Hostiles if change == Some(s) => saw(s, who(&there)),
+                Sees::Joins if change == Some(s) => {
+                    // By name, when it's one.
+                    let what = match &came[..] {
+                        [Found::Pilot { name, .. }] => who(&came).map(|_| name.clone()),
+                        _ => who(&came),
+                    };
+                    saw(s, what.map(|what| format!("{what} joined Local")))
+                }
+                Sees::AtLeast if was < rule.hostiles && now >= rule.hostiles => {
+                    saw(s, who(&there).map(|_| format!("{now} hostiles")))
+                }
+                Sees::Clear if change == Some(s) => saw(s, Some(String::new())),
+                _ => None,
+            })
+    }
+
     /// Something was said in any channel.
     pub fn said(&mut self, message: &Message, now: i64) -> Option<Alert> {
         self.asked = None;
@@ -629,6 +800,55 @@ fn seen(kill: &Kill) -> Vec<Found> {
     pilots.chain(ships).collect()
 }
 
+/// What a rule about intel watchers is for, and who is there.
+struct Saw {
+    sees: Sees,
+    /// Who, for what's about pilots: "2 hostiles", "Ana Prime joined".
+    what: String,
+    found: Vec<Found>,
+    /// What the card shows first: who joined.
+    news: Vec<Found>,
+}
+
+impl Saw {
+    /// "2 hostiles in HED-GP". Blind, with so many `more` systems.
+    fn title(&self, watcher: &str, system: &str, more: usize) -> String {
+        match self.sees {
+            Sees::Clear => format!("{system} is clear again"),
+            Sees::Blind if more > 0 => {
+                format!("{watcher} can't see Local in {system} and {more} more")
+            }
+            Sees::Blind => format!("{watcher} can't see Local in {system}"),
+            _ => format!("{} in {system}", self.what),
+        }
+    }
+}
+
+/// What changed of the hostiles in a system's Local, for alerts and
+/// Messages alike: so many `was` there, `now` are, and `came` of them are
+/// new, friends taken out first. None if it's none of these.
+pub fn local_change(was: u32, now: u32, came: u32) -> Option<Sees> {
+    if was == 0 && now > 0 {
+        Some(Sees::Hostiles)
+    } else if was > 0 && came > 0 {
+        Some(Sees::Joins)
+    } else if was > 0 && now == 0 {
+        Some(Sees::Clear)
+    } else {
+        None
+    }
+}
+
+/// How many pilots there are, named or not.
+pub fn hostiles(found: &[Found]) -> u32 {
+    let one = |f: &Found| match f {
+        Found::Pilot { .. } => 1,
+        Found::Others(n) => *n,
+        _ => 0,
+    };
+    found.iter().map(one).fold(0, u32::saturating_add)
+}
+
 /// A rule set off by intel.
 struct Hit {
     rule: Rule,
@@ -640,8 +860,13 @@ struct Hit {
 }
 
 impl When {
+    /// Whether it asks for `found` by name or by its class.
     fn names(&self, found: &Found) -> bool {
-        matches!(self, When::Intel(intel) if intel.names(found))
+        match self {
+            When::Intel(intel) => intel.names(found),
+            When::Watchers(watchers) => watchers.as_intel().names(found),
+            _ => false,
+        }
     }
 }
 
@@ -1644,5 +1869,304 @@ mod tests {
         assert_eq!(sounds, 1, "the same one at the same time");
         assert_eq!((0..9).filter_map(|i| say(i, 1001 + REFILL)).count(), 1);
         assert!(say(0, 1100).is_some());
+    }
+
+    fn pilot(id: u64) -> Found {
+        Found::Pilot {
+            id,
+            name: PILOTS[id as usize].into(),
+            ship: None,
+        }
+    }
+
+    /// Local in `system`: so many were there, `there` now and so many
+    /// others, of whom `came` came.
+    fn local(system: &str, was: u32, there: &[u64], others: u32, came: &[u64]) -> Watch {
+        let mut found: Vec<Found> = there.iter().map(|&id| pilot(id)).collect();
+        if others > 0 {
+            found.push(Found::Others(others));
+        }
+        // So many were there before, nobody named.
+        let before = match was {
+            0 => Vec::new(),
+            n => vec![Found::Others(n)],
+        };
+        Watch::Local {
+            system: at(system),
+            read: 1001,
+            before,
+            there: found,
+            came: came.iter().map(|&id| pilot(id)).collect(),
+        }
+    }
+
+    fn watchers(of: &[Sees]) -> Watchers {
+        Watchers {
+            of: of.to_vec(),
+            near: system("HED-GP"),
+            from: 0,
+            to: 2,
+            ..Default::default()
+        }
+    }
+
+    fn watching(rules: Watchers) -> Game {
+        game(vec![rule(When::Watchers(rules))])
+    }
+
+    fn saw(game: &mut Game, watch: &Watch) -> Option<String> {
+        game.engine
+            .watched("Tower", watch, 1002)
+            .map(|a| a.note.title)
+    }
+
+    #[test]
+    fn what_a_watcher_sees() {
+        let all = || watching(watchers(&Watchers::default().of));
+        let seen = |watch: &Watch| saw(&mut all(), watch);
+        let alert = all()
+            .engine
+            .watched("Tower", &local("HED-GP", 0, &[0], 1, &[0]), 1002);
+        let alert = alert.unwrap();
+        assert_eq!(alert.note.title, "2 hostiles in HED-GP");
+        assert_eq!(alert.note.channel.as_deref(), Some("Tower"));
+        assert!(matches!(alert.note.origin, Origin::Website));
+        assert_eq!(alert.note.found, [pilot(0), Found::Others(1)]);
+        let there = &universe().systems[at("HED-GP")];
+        assert_eq!((alert.note.system, alert.note.time), (Some(there.id), 1001));
+        assert_eq!(
+            alert.note.because,
+            [
+                "When an intel watcher sees hostiles appear, another hostile join or a system \
+              clear again within 2 jumps of HED-GP"
+            ]
+        );
+        // One pilot joins, by name, or several.
+        let joins = local("HED-GP", 1, &[0, 1], 0, &[1]);
+        assert_eq!(seen(&joins).as_deref(), Some("Bob joined Local in HED-GP"));
+        let alert = all().engine.watched("Tower", &joins, 1002).unwrap();
+        assert_eq!(alert.note.asked, [pilot(1)], "who joined comes first");
+        let joins = local("HED-GP", 1, &[0, 1, 2], 0, &[1, 2]);
+        assert_eq!(
+            seen(&joins).as_deref(),
+            Some("2 hostiles joined Local in HED-GP")
+        );
+        let clear = local("HED-GP", 2, &[], 0, &[]);
+        assert_eq!(seen(&clear).as_deref(), Some("HED-GP is clear again"));
+        // Fewer of them isn't news, nor is blind unless asked.
+        assert_eq!(seen(&local("HED-GP", 3, &[0], 1, &[])), None);
+        let blind = Watch::Blind {
+            systems: vec![at("HED-GP")],
+            since: 1001,
+        };
+        assert_eq!(seen(&blind), None);
+        let mut game = watching(watchers(&[Sees::Blind]));
+        assert_eq!(
+            saw(&mut game, &blind).as_deref(),
+            Some("Tower can't see Local in HED-GP")
+        );
+        // Clear with nobody to clear, or anything nothing in the rule asks.
+        let mut game = watching(watchers(&[Sees::Clear]));
+        assert_eq!(saw(&mut game, &local("HED-GP", 0, &[0], 0, &[0])), None);
+        assert_eq!(saw(&mut game, &blind), None);
+    }
+
+    #[test]
+    fn at_least_so_many() {
+        let at_least = |was, others| {
+            let rule = Watchers {
+                hostiles: 5,
+                ..watchers(&[Sees::AtLeast])
+            };
+            saw(
+                &mut watching(rule),
+                &local("HED-GP", was, &[0], others, &[]),
+            )
+        };
+        assert_eq!(at_least(2, 3), None);
+        assert_eq!(at_least(2, 4).as_deref(), Some("5 hostiles in HED-GP"));
+        assert_eq!(at_least(4, 6).as_deref(), Some("7 hostiles in HED-GP"));
+        // Not again while there are as many.
+        assert_eq!(at_least(5, 6), None);
+    }
+
+    #[test]
+    fn which_watchers() {
+        let red = local("HED-GP", 0, &[0], 0, &[0]);
+        let rule = |names: &[&str]| Watchers {
+            watchers: names.iter().map(|n| n.to_string()).collect(),
+            ..watchers(&[Sees::Hostiles])
+        };
+        assert!(saw(&mut watching(rule(&[])), &red).is_some());
+        assert!(saw(&mut watching(rule(&["tower", "Eye"])), &red).is_some());
+        assert!(saw(&mut watching(rule(&["Eye"])), &red).is_none());
+    }
+
+    #[test]
+    fn where_a_watcher_sees() {
+        let red = |system: &str| local(system, 0, &[0], 0, &[0]);
+        let mut game = watching(watchers(&[Sees::Hostiles]));
+        assert!(saw(&mut game, &red(&away("HED-GP", 3))).is_none());
+        assert!(saw(&mut game, &red(&away("HED-GP", 2))).is_some());
+        // Near my characters.
+        let rule = Watchers {
+            near: Near::AnyCharacter,
+            ..watchers(&[Sees::Hostiles, Sees::Blind])
+        };
+        let mut game = watching(rule);
+        let far = away("HED-GP", 4);
+        game.engine.positions = vec![("Mia".into(), at(&far))];
+        assert!(saw(&mut game, &red("HED-GP")).is_none());
+        let title = saw(&mut game, &red(&away(&far, 1)));
+        assert_eq!(title, Some(format!("Hostile in {}", away(&far, 1))));
+        // Of the systems gone blind, the nearest.
+        let blind = Watch::Blind {
+            systems: vec![at("HED-GP"), at(&away(&far, 2)), at(&far)],
+            since: 1001,
+        };
+        let mut game = watching(Watchers {
+            near: Near::AnyCharacter,
+            ..watchers(&[Sees::Blind])
+        });
+        game.engine.positions = vec![("Mia".into(), at(&far))];
+        assert_eq!(
+            saw(&mut game, &blind),
+            Some(format!("Tower can't see Local in {far} and 1 more"))
+        );
+    }
+
+    #[test]
+    fn who_a_watcher_sees() {
+        let named = Watchers {
+            any_pilot: false,
+            pilots: vec!["cyd".into()],
+            ..watchers(&[Sees::Hostiles, Sees::Joins, Sees::Clear])
+        };
+        let mut game = watching(named.clone());
+        assert!(saw(&mut game, &local("HED-GP", 0, &[0], 3, &[0])).is_none());
+        let joins = local("HED-GP", 1, &[0, 2], 0, &[2]);
+        let alert = game.engine.watched("Tower", &joins, 1002).unwrap();
+        assert_eq!(alert.note.title, "Cyd joined Local in HED-GP");
+        assert_eq!(alert.note.asked, [pilot(2)]);
+        // Clear again counts whoever left.
+        let clear = local("HED-GP", 1, &[], 0, &[]);
+        assert!(saw(&mut watching(named), &clear).is_some());
+    }
+
+    #[test]
+    fn a_watcher_says_what_they_fly() {
+        let classes = Watchers {
+            any_pilot: false,
+            ship_classes: vec!["Interdictor".into()],
+            ..watchers(&[Sees::Hostiles])
+        };
+        let sabre = types().ship("Sabre").unwrap().id;
+        let in_sabre = |watch: Watch| match watch {
+            Watch::Local {
+                system,
+                read,
+                before,
+                mut there,
+                came,
+            } => {
+                if let Some(Found::Pilot { ship, .. }) = there.first_mut() {
+                    *ship = Some(sabre);
+                }
+                crate::intel::state::with_ships(&mut there);
+                Watch::Local {
+                    system,
+                    read,
+                    before,
+                    there,
+                    came,
+                }
+            }
+            blind => blind,
+        };
+        let walking = local("HED-GP", 0, &[0], 0, &[0]);
+        assert!(saw(&mut watching(classes.clone()), &walking).is_none());
+        let flying = in_sabre(walking);
+        let title = saw(&mut watching(classes), &flying);
+        assert_eq!(title.as_deref(), Some("Sabre in HED-GP"));
+    }
+
+    #[test]
+    fn friends_never_count_for_watchers() {
+        let mut game = with_friends(watching(watchers(&[Sees::Hostiles, Sees::Joins])));
+        assert!(saw(&mut game, &local("HED-GP", 0, &[0, 1], 0, &[0, 1])).is_none());
+        assert!(saw(&mut game, &local("HED-GP", 2, &[0, 1], 0, &[1])).is_none());
+        let joins = local("HED-GP", 2, &[0, 1, 2], 0, &[1, 2]);
+        assert_eq!(
+            saw(&mut game, &joins).as_deref(),
+            Some("Cyd joined Local in HED-GP")
+        );
+        // A system with only friends in it is clear.
+        let watch = |before: &[u64], there: &[u64]| Watch::Local {
+            system: at("HED-GP"),
+            read: 1001,
+            before: before.iter().map(|&id| pilot(id)).collect(),
+            there: there.iter().map(|&id| pilot(id)).collect(),
+            came: there
+                .iter()
+                .filter(|id| !before.contains(id))
+                .map(|&id| pilot(id))
+                .collect(),
+        };
+        let all = || {
+            with_friends(watching(watchers(&[
+                Sees::Hostiles,
+                Sees::Joins,
+                Sees::Clear,
+            ])))
+        };
+        let red = saw(&mut all(), &watch(&[0], &[0, 2]));
+        assert_eq!(red.as_deref(), Some("Hostile in HED-GP"));
+        let clear = saw(&mut all(), &watch(&[0, 2], &[0]));
+        assert_eq!(clear.as_deref(), Some("HED-GP is clear again"));
+        assert_eq!(saw(&mut all(), &watch(&[0], &[])), None);
+        // Nor are they counted.
+        let rule = Watchers {
+            hostiles: 3,
+            ..watchers(&[Sees::AtLeast])
+        };
+        let mut game = with_friends(watching(rule));
+        assert!(saw(&mut game, &local("HED-GP", 0, &[0, 1, 2], 0, &[])).is_none());
+        let three = local("HED-GP", 0, &[0, 1, 2], 2, &[]);
+        assert_eq!(
+            saw(&mut game, &three).as_deref(),
+            Some("3 hostiles in HED-GP")
+        );
+    }
+
+    #[test]
+    fn a_watcher_rule_rests() {
+        let mut game = watching(watchers(&[Sees::Hostiles, Sees::Clear]));
+        let red = local("HED-GP", 0, &[0], 0, &[0]);
+        let clear = local("HED-GP", 1, &[], 0, &[]);
+        let elsewhere = local(&away("HED-GP", 1), 0, &[0], 0, &[0]);
+        assert!(game.engine.watched("Tower", &red, 1002).is_some());
+        // Not the same again for a while, there.
+        assert!(game.engine.watched("Tower", &red, 1003).is_none());
+        assert!(game.engine.watched("Tower", &elsewhere, 1003).is_some());
+        // Clear again, and hostiles at once: nothing hides them.
+        assert!(game.engine.watched("Tower", &clear, 1004).is_some());
+        assert!(game.engine.watched("Tower", &red, 1002 + 60).is_some());
+        // Nothing read before Dopamisk started, or long ago.
+        let mut game = watching(watchers(&[Sees::Hostiles]));
+        let old = |at: i64| {
+            let mut old = red.clone();
+            if let Watch::Local { read, .. } = &mut old {
+                *read = at;
+            }
+            old
+        };
+        assert!(game
+            .engine
+            .watched("Tower", &old(START - 1), START + 1)
+            .is_none());
+        assert!(game
+            .engine
+            .watched("Tower", &old(1001), 1001 + FRESH + 1)
+            .is_none());
     }
 }

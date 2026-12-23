@@ -433,7 +433,7 @@ impl Render for IntelView {
         let unsaved = sources.unsaved(cx).map(|form| {
             let sources = self.shared.sources.clone();
             let is_new = form.left(|d| d.is_new) == Some(true);
-            unsaved_line("a source", is_new, move |cx| {
+            unsaved_line("an intel watcher", is_new, move |cx| {
                 sources.update(cx, |s, cx| s.reopen(&form, cx));
             })
         });
