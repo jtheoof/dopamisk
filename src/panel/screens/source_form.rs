@@ -10,6 +10,7 @@ use gpui_component::Icon;
 
 use crate::panel::kit::{
     column, icons, row, Button, ButtonRow, FormRow, InputState, Note, Spinner, TextInput, Tone,
+    Truncated,
 };
 use crate::panel::sources::Setup;
 use crate::panel::theme::{color, size, text, tokens};
@@ -101,7 +102,12 @@ pub fn listed(source: Listed, does: Does, window: &Window, cx: &App) -> Div {
                             let icon = icon.size(size::ICON).text_color(color(t.text_secondary));
                             div().flex_none().child(icon)
                         }))
-                        .child(name.to_string()),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Truncated::new(button("name"), name.to_string())),
+                        ),
                 )
                 .children(says)
                 .children(does.fix.map(|(label, fix)| {
