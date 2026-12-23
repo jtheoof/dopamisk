@@ -1603,6 +1603,7 @@ impl MapView {
                 .collect(),
             beside: (self.covered(map.lens.borrow().size, cx).into_iter())
                 .chain(self.buttons_at.get())
+                .chain(self.legend_shown())
                 .collect(),
             origin: map.lens.borrow().origin,
             ships_around: map.settings.ships_around,
@@ -1664,15 +1665,21 @@ impl MapView {
         .into_any_element()
     }
 
+    /// Where the legend is, unless it's hidden: under the card picked, it
+    /// would show only in bits beside it. Names keep off it.
+    fn legend_shown(&self) -> Option<Area> {
+        let legend = self.legend_at.get()?;
+        let under_card = self.card.is_some_and(|c| overlaps(c.area, legend));
+        (!under_card).then_some(legend)
+    }
+
     /// The names that matter most, the legend, the popups and the card.
     fn over(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(window, cx);
         let list = self.intel_list(&t, cx);
         let legend = self.legend(&t, cx);
-        // Under the card picked, it would show only in bits beside it.
-        let under_card =
-            (self.card.zip(self.legend_at.get())).is_some_and(|(c, l)| overlaps(c.area, l));
-        let legend = legend.filter(|_| !under_card);
+        let legend =
+            legend.filter(|_| self.legend_at.get().is_none() || self.legend_shown().is_some());
         let buttons = self.buttons(&t, cx);
         let popups = self.popups(&t, window, cx);
         let card = self.card(&t, window, cx);
