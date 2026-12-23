@@ -576,12 +576,14 @@ pub fn ship_tip(flies: Flies, here: usize, now: i64) -> String {
     let Some((time, system)) = flies.last_seen else {
         return class.to_string();
     };
-    let at = match system == here {
-        true => "here".to_string(),
-        false => format!("in {}", eve_data::universe().systems[system].name),
+    let at = match system {
+        Some(system) if system == here => " here".to_string(),
+        Some(system) => format!(" in {}", eve_data::universe().systems[system].name),
+        // The report said no system.
+        None => String::new(),
     };
     format!(
-        "{class}\nNot in this report: seen {} ago {at}",
+        "{class}\nNot in this report: seen {} ago{at}",
         ago(now - time)
     )
 }

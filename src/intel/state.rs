@@ -354,7 +354,8 @@ pub struct Flew {
     pub ship: u32,
     /// Unix time.
     pub time: i64,
-    pub system: usize,
+    /// None when the report didn't say where, nor was it worked out.
+    pub system: Option<usize>,
 }
 
 /// The last ship each pilot was seen in, by their ID: apart from what's
@@ -452,6 +453,13 @@ impl State {
         if let (Some(at), true) = (about, sense.questions.is_empty()) {
             let said = Mention::new(Source::channel(&report.channel), report.time);
             self.update(&said, at, system.is_some(), &sense);
+        } else if sense.questions.is_empty() {
+            // Nowhere to put it, but what each pilot flies is still known.
+            for found in &sense.found {
+                if let (Found::Pilot { id, .. }, Some(ship)) = (found, found.flown()) {
+                    remember(&mut self.flown, *id, ship, report.time, None);
+                }
+            }
         }
         for dated in self.known.values_mut() {
             dated.retain(
@@ -484,7 +492,7 @@ impl State {
         // Whatever's said of the system since, that's what they flew.
         for pilot in &kill.attackers {
             if let Some(ship) = pilot.ship {
-                remember(&mut self.flown, pilot.id, ship, time, system);
+                remember(&mut self.flown, pilot.id, ship, time, Some(system));
             }
         }
         let attackers = kill.attackers.iter().map(|p| Found::Pilot {
@@ -565,7 +573,7 @@ impl State {
                 ..
             } = dated.found
             {
-                remember(&mut self.flown, id, ship, said.time, at);
+                remember(&mut self.flown, id, ship, said.time, Some(at));
             }
         }
         let earlier = self.earlier.entry(at).or_default();
@@ -616,7 +624,7 @@ impl State {
             {
                 *ship = pilot.flown();
                 if let (Found::Pilot { id, .. }, Some(flew)) = (&pilot, pilot.flown()) {
-                    remember(&mut self.flown, *id, flew, theirs.time, to);
+                    remember(&mut self.flown, *id, flew, theirs.time, Some(to));
                 }
                 ships.push(theirs);
             }
@@ -702,9 +710,9 @@ impl State {
     }
 }
 
-/// `id` flew `ship` in `system` at `time`, unless they were seen in
-/// another since.
-fn remember(flown: &mut Flown, id: u64, ship: u32, time: i64, system: usize) {
+/// `id` flew `ship` in `system`, if it's known, at `time`, unless they
+/// were seen in another since.
+fn remember(flown: &mut Flown, id: u64, ship: u32, time: i64, system: Option<usize>) {
     let flew = Flew { ship, time, system };
     match flown.get_mut(&id) {
         Some(last) if last.time > time => {}
@@ -1293,7 +1301,9 @@ mod tests {
     fn flew(chat: &Chat, id: u64) -> Option<(String, String, i64)> {
         let flew = chat.state.flown().get(&id)?;
         let ship = types().get(flew.ship)?.name.clone();
-        let system = universe().systems[flew.system].name.clone();
+        let system = flew
+            .system
+            .map_or("nowhere".into(), |s| universe().systems[s].name.clone());
         Some((ship, system, flew.time))
     }
 
@@ -1369,6 +1379,41 @@ mod tests {
         loki.id = 8;
         chat.state.kill(&loki);
         assert_eq!(flew(&chat, 0), named("Sabre", "HED-GP", 200), "older");
+    }
+
+    #[test]
+    fn a_ship_said_nowhere_is_remembered_all_the_same() {
+        use crate::intel::popup::{Flies, Most, Popup, What};
+        let most = Most {
+            pilots: 6,
+            ships: 6,
+            lost: 1,
+        };
+        let mut chat = Chat::default();
+        // Ana and her ship, with no system nor anyone named before.
+        let (_, at) = chat.say(0, "Scout", "Ana  Buzzard");
+        assert_eq!(at, None);
+        assert!(chat.state.known().is_empty());
+        assert_eq!(flew(&chat, 0), named("Buzzard", "nowhere", 0));
+        chat.say(10, "Scout", "HED-GP  clr");
+        chat.say(420, "Scout", "SV5-8N  Ana");
+        chat.say(660, "Scout", "36N-HZ  Ana");
+        assert_eq!(flew(&chat, 0), named("Buzzard", "nowhere", 0));
+        let known = &chat.state.known()[&universe().find("36N-HZ").unwrap()];
+        let who = crate::standings::Standings::default();
+        let mut popup = Popup::new(known, most, types(), &who, |_| None);
+        popup.hint(chat.state.flown());
+        let buzzard = types().ship("Buzzard").unwrap().id;
+        let ship = Some(Flies {
+            ship: buzzard,
+            last_seen: Some((0, None)),
+        });
+        let name = "Ana".to_string();
+        assert_eq!(popup.rows[0].what, What::Pilot { id: 0, name, ship });
+        // A question isn't what she flies.
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "Ana  Buzzard?");
+        assert_eq!(flew(&chat, 0), None);
     }
 
     #[test]
