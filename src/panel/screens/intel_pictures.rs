@@ -113,13 +113,13 @@ pub fn want<T: Row, P: IntoIterator<Item = Picture>>(
 }
 
 /// The class of a ship, if it has one that players know.
-fn class_of(ship: u32) -> Option<Class> {
+pub fn class_of(ship: u32) -> Option<Class> {
     let class = Class::of(ship, eve_data::types());
     // That one's symbol is for a ship nobody named.
     (class != Class::Unknown).then_some(class)
 }
 
-fn symbol(class: Class, ink: Hsla) -> Svg {
+pub fn symbol(class: Class, ink: Hsla) -> Svg {
     ship_symbols::drawn(ship_symbols::of(class), ink)
 }
 
