@@ -450,6 +450,7 @@ impl State {
         let sense = in_context(report, &context);
         let system = sense.systems.first().copied();
         let about = system.or_else(|| last_seen(&sense, &context));
+        let about = about.or_else(|| self.where_known(&sense));
         if let (Some(at), true) = (about, sense.questions.is_empty()) {
             let said = Mention::new(Source::channel(&report.channel), report.time);
             self.update(&said, at, system.is_some(), &sense);
@@ -534,6 +535,23 @@ impl State {
         self.add(&said, system, false, &found);
         self.leave_others(system, &pilots, &said.by);
         self.tidy();
+    }
+
+    /// The one system where all the pilots `sense` names are now, as any
+    /// source has it; None if one isn't known there, or nobody's named.
+    fn where_known(&self, sense: &Sense) -> Option<usize> {
+        let pilots: Vec<&Found> = sense.found.iter().filter(|f| f.is_pilot()).collect();
+        let mut found = None;
+        for pilot in pilots {
+            let now = |d: &Dated| d.cleared.is_none() && d.found.same(pilot);
+            let mut at = self.known.iter().filter(|(_, k)| k.iter().any(now));
+            match (at.next(), at.next(), found) {
+                (Some((&system, _)), None, None) => found = Some(system),
+                (Some((&system, _)), None, Some(before)) if system == before => {}
+                _ => return None,
+            }
+        }
+        found
     }
 
     fn update(&mut self, said: &Mention, at: usize, named: bool, sense: &Sense) {
@@ -1414,6 +1432,42 @@ mod tests {
         let mut chat = Chat::default();
         chat.say(0, "Scout", "Ana  Buzzard?");
         assert_eq!(flew(&chat, 0), None);
+    }
+
+    #[test]
+    fn a_report_with_no_system_goes_where_its_pilots_are() {
+        let mut chat = Chat::default();
+        // Ana is in HED-GP, from another channel.
+        chat.say_in("other", 0, "Scout", "HED-GP  Ana");
+        let (_, at) = chat.say(60, "Scout", "Ana  Buzzard");
+        assert_eq!(at, universe().find("HED-GP"));
+        assert_eq!(chat.at("HED-GP"), "Ana, 1 Buzzard");
+        assert_eq!(flew(&chat, 0), named("Buzzard", "HED-GP", 60));
+        // Both named must be there.
+        chat.say_in("other", 70, "Scout", "SV5-8N  Bob");
+        let (_, at) = chat.say(80, "Scout", "Ana  Bob  Sabre");
+        assert_eq!(at, None);
+        // One isn't known anywhere.
+        let (_, at) = chat.say(90, "Scout", "Ana  Cyd");
+        assert_eq!(at, None);
+        // Nobody named.
+        let (_, at) = chat.say(100, "Scout", "Loki");
+        assert_eq!(at, None);
+        // Not where she was said to be clear of.
+        chat.say_in("other", 110, "Scout", "HED-GP  clr");
+        let (_, at) = chat.say(120, "Scout", "Ana  Loki");
+        assert_eq!(at, None);
+    }
+
+    #[test]
+    fn the_channel_places_a_report_before_where_its_pilots_are() {
+        let mut chat = Chat::default();
+        chat.say_in("other", 0, "Scout", "HED-GP  Ana");
+        // The same channel said she's in SV5-8N, a minute ago.
+        chat.say(60, "Scout", "SV5-8N  Ana  Bob");
+        chat.say_in("other", 70, "Scout", "HED-GP  Ana");
+        let (_, at) = chat.say(80, "Scout", "Ana  Buzzard");
+        assert_eq!(at, universe().find("SV5-8N"));
     }
 
     #[test]
