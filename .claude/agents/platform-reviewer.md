@@ -71,10 +71,10 @@ whole function or module a hunk touches, not just the hunk.
    and explains the migration (see Releases in `AGENTS.md`).
 5. **Input and focus.** Hotkey, mouse and focus changes on one platform
    that change what the same binding does on another.
-6. **Rift.** Translating Rift's Kotlin (7.0.0 and later, MIT) is
-   allowed. Translated files need no header of their own, but MIT asks
-   for Nohus's notice once: flag a change that brings in code
-   translated from Rift while `LICENSE.md` lacks
+6. **Rift.** Code inspired by or taken from Rift (7.0.0 and later, MIT)
+   is allowed. Its files need no header of their own, but MIT asks for
+   Nohus's notice once: flag a change that brings in such code while
+   `LICENSE.md` lacks
    `Copyright (c) 2023-2026 Marcin Wisniowski (Nohus)`.
 
 ## Out of scope

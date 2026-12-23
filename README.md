@@ -586,4 +586,4 @@ Dopamisk is inspired by [Nicotine](https://github.com/isomerc/nicotine), the EVE
 
 ## License
 
-MIT, see [LICENSE](LICENSE.md), which keeps Isomerc's copyright for the code from Nicotine, and Nohus's for the parts translated from [Rift](https://riftforeve.online) (MIT).
+MIT, see [LICENSE](LICENSE.md), which keeps Isomerc's copyright for the code from Nicotine, and Nohus's for the parts inspired by [Rift](https://riftforeve.online) (MIT).
