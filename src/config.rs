@@ -388,6 +388,10 @@ pub struct IntelSettings {
     pub expire_secs: u32,
     /// Whether the kills zKillboard gets are intel too.
     pub kills: bool,
+    /// How long a pilot's last known ship is shown after the report, in
+    /// seconds, never shorter than `expire_secs`: 0 for not at all.
+    #[serde(skip_serializing_if = "is_an_hour")]
+    pub ships_secs: u32,
     /// The intel channels, `[[intel.channels]]`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub channels: Vec<IntelChannel>,
@@ -492,6 +496,13 @@ impl IntelSettings {
 }
 
 /// For a file without any `[intel]`: `migrate_intel` makes the window.
+/// How long a pilot's last known ship is shown, unless it's set.
+pub const SHIPS_SECS: u32 = 3600;
+
+fn is_an_hour(secs: &u32) -> bool {
+    *secs == SHIPS_SECS
+}
+
 fn no_intel_windows() -> IntelSettings {
     IntelSettings {
         windows: Vec::new(),
@@ -504,6 +515,7 @@ impl Default for IntelSettings {
         IntelSettings {
             expire_secs: 300,
             kills: true,
+            ships_secs: SHIPS_SECS,
             channels: Vec::new(),
             old_reports: None,
             old_feed: None,
@@ -1359,6 +1371,18 @@ mod tests {
         let some = Config::parse(&format!("{before}\n[scanner]\nsort = \"kills\"\n")).unwrap();
         assert_eq!(some.scanner.sort, "kills");
         assert!(some.scanner.watch_dscans);
+    }
+
+    #[test]
+    fn how_long_ships_are_remembered_is_kept() {
+        let mut c = Config::build_default(1920, 1080);
+        assert_eq!(c.intel.ships_secs, 3600);
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(!text.contains("ships_secs"), "an hour isn't written");
+        c.intel.ships_secs = 0;
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(text.contains("ships_secs = 0"));
+        assert_eq!(Config::parse(&text).unwrap().intel, c.intel);
     }
 
     #[test]
