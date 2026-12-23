@@ -13,8 +13,11 @@ use std::sync::{Mutex, OnceLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiRequest {
-    /// Show the panel window, opening it if it's closed.
+    /// Show Dopamisk: its Main Window, or its settings where there's a dock.
     Open,
+    /// Show Dopamisk's settings. (Only the Linux tray has that entry.)
+    #[cfg_attr(windows, allow(dead_code))]
+    OpenSettings,
     /// Show a system or a region, by its EVE ID, on the map, opening its
     /// window if it's closed; without one, where the main character is.
     ShowOnMap(Option<u32>),

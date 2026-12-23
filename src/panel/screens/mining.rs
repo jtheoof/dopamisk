@@ -407,8 +407,7 @@ impl MiningSourcesView {
             .tall()
             .on_click(self.on(Mining::drop_draft));
         let form = column(size::SECTION_GAP)
-            .px(size::S24)
-            .py(size::S16)
+            .p(size::S16)
             .children(self.asking(cx))
             .child(section.child(self.found(draft, window, cx)));
         let form = source_form::scrolling("website", &self.form_scroll, form);
@@ -710,8 +709,7 @@ impl Render for MiningSourcesView {
             })
         });
         let screen = column(size::SECTION_GAP)
-            .px(size::S24)
-            .py(size::S16)
+            .p(size::S16)
             .children(self.asking(cx))
             .child(self.websites(window, cx))
             .child(self.copied(window, cx));

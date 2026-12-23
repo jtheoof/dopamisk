@@ -7,7 +7,7 @@ gpui already drew the map, and brought keyboard focus, accessibility and
 the widgets a form needs.
 
 `dopamisk start` runs it on the main thread, next to the daemon's worker
-thread. `dopamisk panel` opens the window alone, with no daemon and no
+thread. `dopamisk panel` opens the windows alone, with no daemon and no
 tray, to work on it.
 
 ## Layout
@@ -16,9 +16,12 @@ tray, to work on it.
 src/panel/
   mod.rs        the module docs: the screen pattern, in full
   app.rs        the window's lifecycle, the tray, requests, timers
-  chrome.rs     title bar (our own decorations), sidebar and action bar
-  windows.rs    the features' windows, and bringing a window to the front
-  dock.rs       the sidebar as a bar along a screen's edge
+  main_window.rs  the list of the features, Settings, About and Quit
+  chrome.rs     the settings' window with its tabs, and what every window
+                has: the title bar (our own decorations), the action bar
+  about.rs      the version, the licence, and whose work it builds on
+  windows.rs    opening, closing and bringing to the front all of them
+  dock.rs       the Main Window's list as a bar along a screen's edge
   logins.rs     who is logged in with EVE, for the screens
   pilots.rs     what was found out about the pilots shown, for them too
   layer.rs      small windows over the game (layer-shell), and the screens
@@ -32,10 +35,11 @@ src/panel/
                 Note; frame.rs draws the cut corners and focus rings
   literals.rs   the test that keeps colour and size literals out
   screens/
-    mod.rs      the Screen trait, Shared, and the list of screens
+    mod.rs      the Screen trait, Shared, and the list of tabs
+    group.rs    a tab made of several screens, in columns
     display.rs  characters.rs  hotkeys.rs  sync.rs  threats.rs
     intel.rs    alerts/
-    logins.rs   the "EVE Logins" section of the Characters screen
+    logins.rs   the "EVE Logins" section of the Characters tab
     intel_card.rs  rows of pilots and ships, for the map and the alerts
 ```
 
@@ -178,13 +182,15 @@ The rest, in `src/panel/mod.rs`'s docs:
   `theme.rs` (comments and `#[cfg(test)]` code aside): a size a screen
   needs goes in `theme::size`. Widths come from flex (`flex_1`, a
   `min_w` from `size`), never fixed in a screen: nothing may overflow
-  the default 720 px window. Title Case labels and buttons, sentence
+  the settings at 640 px, nor a column of 440 px. Title Case labels and buttons, sentence
   case for help text and placeholders ("Pick a backup").
 - **layout**: rows go in a `Section`, one `FormRow` per labelled
   control (`.stacked()` puts the label above when the controls need
   the whole width), buttons side by side in a `ButtonRow` (it cuts
   the outer corners), a `GroupHeader` over a group of rows. Don't
-  add gaps between rows: their heights are the pitch.
+  add gaps between rows: their heights are the pitch. `columns` puts
+  sections beside each other where the window is wide enough, and
+  `section_room` says how wide a section is then.
 
 A screen scrolls as a whole, in the panel's margins. One that keeps
 something in place while the rest scrolls, such as Alerts with its
@@ -192,10 +198,20 @@ toolbar and the buttons of its form, sets `Screen::FILLS` and brings its
 own margins and scrolling. `Screen::opens_for` says which requests open
 the panel at it, as "Edit Alert" on a notification does.
 
+## A tab of several screens
+
+Characters (with the hotkeys) and Intel (with the threats) are a `Group`
+in `screens::all`: each part is a screen as above, in its own file, that
+draws its sections and doesn't scroll. The group scrolls, puts the parts
+in columns, and marks the part a link leads to. What a part has to say
+about the whole tab goes in `Screen::above`, over the columns. A form of
+one can have the whole tab while it's open: `Screen::has_the_tab` says so,
+and `Screen::unsaved` gives the line that leads back to it.
+
 ## Writing a feature with its own window
 
 Features such as Intel open in a window of their own from the
-sidebar, as in EVE. One is a `Screen` as above, in its own folder under
+Main Window or the dock, as in EVE. One is a `Screen` as above, in its own folder under
 `src/panel/screens/`, listed in `screens::windows` instead of
 `screens::all`, and:
 

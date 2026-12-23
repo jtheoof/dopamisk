@@ -510,7 +510,7 @@ pub fn target_groups(config: &Config, s: &SyncTab, scan: &Scan) -> Vec<TargetGro
 pub fn main_details(s: &SyncTab, scan: &Scan, main: &str) -> String {
     let acct = match s.accounts.of(main) {
         Some(a) => format!("account {} · profile {}", a.label(), a.profile_name()),
-        None => "account unknown (map it under Accounts below)".into(),
+        None => "account unknown (map it under Accounts)".into(),
     };
     let missing = scan.id_of(main).is_none().then_some(" · no settings yet");
     format!("{acct}{}", missing.unwrap_or(""))
@@ -582,7 +582,7 @@ fn build_plan(
         Some(Err(e)) => return Err(e.clone()),
         None => return Err("not scanned yet".into()),
     };
-    let main = main_of(config).ok_or("Tick Main on a character in the Characters screen first.")?;
+    let main = main_of(config).ok_or("Tick Main on a character in the Characters tab first.")?;
     let source = scan.id_of(main).ok_or_else(|| {
         format!("No settings for {main} yet (no game log names it); log in with it once.")
     })?;

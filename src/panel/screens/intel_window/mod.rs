@@ -882,7 +882,7 @@ impl IntelWindowView {
             Place::Map => "Also for the Intel window.",
         };
         let foot = Foot {
-            link: "Change on Intel Sources".into(),
+            link: "Change in Intel Settings".into(),
             notes: [also.into()].into_iter().chain(lacks).collect(),
         };
         self.sources

@@ -67,12 +67,26 @@ impl Place {
         self
     }
 
+    /// Where one is in all the screens of a tab.
+    pub fn of_all(each: Vec<Place>) -> Self {
+        let (led, back) = each
+            .iter()
+            .fold((0, 0), |(led, back), p| (led + p.led, back + p.back));
+        Place::new(each).led(led).back(back)
+    }
+
     pub fn get<P: 'static>(&self) -> Option<&P> {
         self.at.downcast_ref()
     }
 
     fn is(&self, other: &Place) -> bool {
         (self.same)(&*self.at, &*other.at)
+    }
+}
+
+impl PartialEq for Place {
+    fn eq(&self, other: &Self) -> bool {
+        self.is(other)
     }
 }
 
@@ -294,7 +308,7 @@ impl Trail {
 /// Which screens a window has.
 #[derive(Clone)]
 pub enum Of {
-    /// The panel's, the one picked in the sidebar.
+    /// The panel's, the tab picked in Settings.
     Panel,
     /// A feature's own.
     Feature(Rc<dyn AnyScreen>),

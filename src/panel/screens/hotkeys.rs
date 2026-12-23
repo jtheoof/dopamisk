@@ -285,7 +285,7 @@ impl Render for HotkeysView {
             .flex_col()
             .gap(size::SECTION_GAP)
             .child(
-                Section::new("Cycling")
+                Section::new("Cycling Hotkeys")
                     .subtitle("Switch EVE clients with a key or a mouse button.")
                     .help(
                         "Pick a key field, then press the new key; Esc cancels. Pick a modifier \

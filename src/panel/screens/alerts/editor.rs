@@ -664,7 +664,7 @@ impl Editor {
         let says = if on {
             "The killers and their ships count as reported where the kill was."
         } else {
-            "“Kills from zKillboard” is off on the Intel screen."
+            "“Kills from zKillboard” is off in the Intel tab of the settings."
         };
         let kills = self.flag(
             "Also Look at Kills on zKillboard",
@@ -809,7 +809,7 @@ impl Editor {
             }
         };
         let link = Link::to("eve-logins", "Log In on Characters", |cx| {
-            show_screen("Characters", cx)
+            show_screen("EVE Logins", cx)
         });
         Some(
             column(size::S2)
@@ -1245,8 +1245,7 @@ impl Render for Editor {
             .flex()
             .flex_col()
             .when(says, |form| form.gap(size::SECTION_GAP))
-            .px(size::S24)
-            .py(size::S16)
+            .p(size::S16)
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .children(parts)

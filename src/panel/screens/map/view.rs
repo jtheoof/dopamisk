@@ -1131,7 +1131,7 @@ impl MapView {
         let to_sources = map.mode == Mode::Mining && map.sites.is_empty() && !alone;
         let to_sources = to_sources.then(|| {
             let link = Link::to("to-sources", "Open Mining", |cx| show_screen("Mining", cx))
-                .tip("The Mining screen: where the sites to mine come from");
+                .tip("The Mining tab of the settings: where the sites to mine come from");
             div().flex().occlude().child(link)
         });
         let eyes = [Eye::Empty, Eye::Hostiles, Eye::Unknown];

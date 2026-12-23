@@ -1,6 +1,6 @@
 //! Linux tray icon: a StatusNotifierItem served over D-Bus by ksni.
 
-use super::{dispatch, Action};
+use super::{clients_running, dispatch, Action, DOCKED};
 use crate::config::LiveSettings;
 use ksni::blocking::TrayMethods;
 use ksni::menu::StandardItem;
@@ -20,10 +20,6 @@ const ICON_64: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tray-64.rgba"))
 /// How often the tray re-checks whether any EVE client is running, for
 /// hosts that don't ask for a fresh menu before showing it.
 const CLIENT_POLL: Duration = Duration::from_secs(2);
-
-fn clients_running() -> bool {
-    !crate::eve_match::running_client_pids().is_empty()
-}
 
 struct SniTray {
     live: Arc<Mutex<LiveSettings>>,
@@ -98,12 +94,16 @@ impl ksni::Tray for SniTray {
         } else {
             "Show Previews"
         };
-        let mut items = vec![
-            item("Open Dopamisk", Action::Open),
+        let mut items = Vec::new();
+        if !DOCKED.load(Ordering::Relaxed) {
+            items.push(item("Open Main Window", Action::Open));
+        }
+        items.extend([
+            item("Open Settings", Action::OpenSettings),
             item("Open Map", Action::OpenMap),
             MenuItem::Separator,
             item(previews_label, Action::TogglePreviews),
-        ];
+        ]);
         if self.restack_supported {
             items.push(item("Restack EVE Windows", Action::Restack));
         }
@@ -201,4 +201,28 @@ pub fn spawn(live: Arc<Mutex<LiveSettings>>, restack_supported: bool) -> Result<
         ksni::Error::Dbus(e) => format!("couldn't connect to D-Bus: {e}"),
         _ => "no system tray found".into(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use ksni::Tray as _;
+
+    #[test]
+    fn the_main_window_is_in_the_menu_without_a_dock_only() {
+        let config = Config::build_default(1920, 1080);
+        let tray = SniTray {
+            live: LiveSettings::from_config(&config),
+            restack_supported: true,
+        };
+        let first = || match tray.menu().swap_remove(0) {
+            MenuItem::Standard(item) => item.label,
+            _ => String::new(),
+        };
+        assert_eq!(first(), "Open Main Window");
+        DOCKED.store(true, Ordering::Relaxed);
+        assert_eq!(first(), "Open Settings");
+        DOCKED.store(false, Ordering::Relaxed);
+    }
 }

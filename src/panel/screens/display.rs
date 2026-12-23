@@ -20,9 +20,9 @@ use gpui_kit_assets::IconName;
 use super::{Screen, Shared};
 use crate::config::{Config, DisplayMode, DockSide, OutputChoice, MIN_PREVIEW_FPS};
 use crate::panel::kit::{
-    icons, row, set_text, Button, ButtonRow, Checkbox, Choices, Dropdown, FormRow, HelpIcon,
-    InputEvent, InputState, Note, Radios, Section, SelectItem, Slider, SliderEvent, SliderState,
-    StepAction, TextInput, Tone,
+    column, columns, icons, row, set_text, Button, ButtonRow, Checkbox, Choices, Dropdown, FormRow,
+    HelpIcon, InputEvent, InputState, Note, Radios, Section, SelectItem, Slider, SliderEvent,
+    SliderState, StepAction, TextInput, Tone,
 };
 use crate::panel::layer;
 use crate::panel::theme::{color, size, text, tokens};
@@ -786,13 +786,13 @@ impl DisplayView {
         let supported = layer::screens(cx).read(cx).supported() != Some(false);
         let state = self.state.clone();
         let mut sec = Section::new("Dock")
-            .subtitle("The sidebar as a bar of icons along an edge of a monitor.")
+            .subtitle("A bar along an edge of a monitor that opens Dopamisk's windows.")
             .help(
                 "It lies over the game, as the previews do. While its monitor isn't \
                  connected, it's on the first one from the left. While it's there, closing \
-                 Dopamisk's window doesn't quit. Drag its icons to change their order, or \
-                 right-click it to lock them; in this window's sidebar, Alt+Up and Alt+Down move \
-                 them. On Sway, windows don't show over a full screen game.",
+                 the last window doesn't quit. Drag its icons to change their order, or \
+                 right-click it to lock them, stop the EVE clients or quit; in the Main \
+                 Window, Alt+Up and Alt+Down move them. On Sway, windows don't show over a full screen game.",
             );
         if supported {
             sec = sec.child(FormRow::new("Dock Monitor").child(Dropdown::new(&self.dock_monitor)));
@@ -832,12 +832,12 @@ impl DisplayView {
     fn tray_section(&self, config: &Config, cx: &App) -> Section {
         let status = self.shared.status.read(cx);
         let mut sec = Section::new("System Tray")
-            .subtitle("Keep Dopamisk running behind a tray icon when its window is closed.");
+            .subtitle("Keep Dopamisk running behind a tray icon when its last window is closed.");
         if cfg!(unix) {
             sec = sec.help(
                 "Needs a desktop tray: KDE Plasma, the tray module of waybar (Hyprland, \
                  Sway), or GNOME with the AppIndicator extension. Without one, closing the \
-                 window quits, unless the dock is on.",
+                 last window quits, unless the dock is on.",
             );
         }
         sec = sec
@@ -865,7 +865,7 @@ impl DisplayView {
             let quits = if docked {
                 ""
             } else {
-                ", so closing the window still quits Dopamisk"
+                ", so closing the last window still quits Dopamisk"
             };
             sec = sec.child(Note::new(
                 format!("Tray icon unavailable ({err}){quits}."),
@@ -874,7 +874,7 @@ impl DisplayView {
         }
         if !status.with_daemon {
             sec = sec.child(Note::new(
-                "No tray while the panel runs alone: these apply with \"dopamisk start\".",
+                "No tray without the daemon: these apply with \"dopamisk start\".",
                 Tone::Secondary,
             ));
         }
@@ -885,14 +885,13 @@ impl DisplayView {
 impl Render for DisplayView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let config = self.shared.config(cx).clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap(size::SECTION_GAP)
+        let clients = column(size::SECTION_GAP)
             .child(self.mode_section(&config, cx))
-            .child(self.previews_section(&config, window, cx))
+            .child(self.previews_section(&config, window, cx));
+        let dopamisk = column(size::SECTION_GAP)
             .child(self.dock_section(&config, cx))
-            .child(self.tray_section(&config, cx))
+            .child(self.tray_section(&config, cx));
+        columns([clients, dopamisk])
     }
 }
 

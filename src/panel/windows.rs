@@ -1,4 +1,5 @@
-//! Features in windows of their own, as EVE's, opened from the sidebar:
+//! Dopamisk's windows. Its own ones ([`Own`]): the Main Window and Settings.
+//! And features in windows of their own, as EVE's:
 //! each is a [`Screen`](super::screens::Screen) like the panel's, its
 //! state alive as long as the app, in a window with Dopamisk's title bar.
 //! They're listed in `screens::windows`.
@@ -6,19 +7,22 @@
 use std::rc::Rc;
 
 use gpui::{
-    prelude::*, px, size, AnyView, AnyWindowHandle, App, Bounds, Context, Entity, SharedString,
-    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowId, WindowOptions,
+    prelude::*, px, size, AnyView, AnyWindowHandle, App, Bounds, Context, Entity, Pixels,
+    SharedString, Size, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowId,
+    WindowOptions,
 };
 use gpui_component::Root;
 
+use super::about::About;
 use super::app::Panel;
-use super::chrome::{self, TitleIcon, WindowMenu};
+use super::chrome::{self, Chrome, TitleIcon, WindowMenu};
 use super::history::{Of, Walk};
 use super::kit::{self, ContextMenu};
+use super::main_window::{self, MainWindow};
 use super::order;
 use super::screens::AnyScreen;
 use super::theme;
-use crate::preview_common::WINDOW_TITLE_PREFIX;
+use crate::preview_common::{MAIN_TITLE, WINDOW_TITLE_PREFIX};
 
 /// Which feature it is, whatever comes before it or goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -30,9 +34,42 @@ pub struct Feature {
     /// What the config knows it by.
     key: &'static str,
     pub screen: Rc<dyn AnyScreen>,
+    at: At,
+}
+
+/// Where a window is, if it's anywhere.
+#[derive(Clone, Copy, Default)]
+struct At {
     window: Option<AnyWindowHandle>,
     opening: bool,
 }
+
+/// A window of Dopamisk's own, of which there's one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Own {
+    /// The list of the features: see [`main_window`].
+    Main,
+    Settings,
+    About,
+}
+
+impl Own {
+    const ALL: [Own; 3] = [Own::Main, Own::Settings, Own::About];
+
+    /// Its title for the desktop: the previews tell by it that Dopamisk has
+    /// the focus.
+    fn title(self) -> String {
+        match self {
+            Own::Main => MAIN_TITLE.into(),
+            Own::Settings => format!("{WINDOW_TITLE_PREFIX}Settings"),
+            Own::About => format!("{WINDOW_TITLE_PREFIX}About"),
+        }
+    }
+}
+
+/// Dopamisk's own windows, while they're open.
+#[derive(Default)]
+pub struct Owned([At; Own::ALL.len()]);
 
 impl Feature {
     pub fn new(id: FeatureId, key: &'static str, screen: Rc<dyn AnyScreen>) -> Self {
@@ -40,17 +77,16 @@ impl Feature {
             id,
             key,
             screen,
-            window: None,
-            opening: false,
+            at: At::default(),
         }
     }
 
     pub fn window(&self) -> Option<AnyWindowHandle> {
-        self.window
+        self.at.window
     }
 
     pub fn is_open(&self) -> bool {
-        self.window.is_some()
+        self.at.window.is_some()
     }
 }
 
@@ -88,7 +124,7 @@ impl Panel {
         self.features.iter().map(|f| f.key).collect()
     }
 
-    /// The features in the player's order: the dock's and the sidebar's.
+    /// The features in the player's order: the dock's and the Main Window's.
     pub fn ordered_features(&self, cx: &App) -> Vec<&Feature> {
         let order = order::sorted(&self.shared.config(cx).dock.order, &self.feature_keys());
         let of = |key| self.features.iter().find(|f| f.key == key);
@@ -129,35 +165,22 @@ impl Panel {
         let Some(feature) = self.feature_mut(id) else {
             return;
         };
-        if let Some(window) = feature.window {
+        if let Some(window) = feature.at.window {
             if raise(window, window_title(&feature.screen.title(cx)), cx) {
                 return;
             }
-            feature.window = None;
+            feature.at.window = None;
         }
-        if feature.opening {
+        if feature.at.opening {
             return;
         }
-        feature.opening = true;
+        feature.at.opening = true;
         let screen = feature.screen.clone();
         let title = screen.title(cx);
         let (w, h) = (shared.config(cx).windows.get(&*title).copied())
             .unwrap_or_else(|| screen.default_size());
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                size(px(w as f32), px(h as f32)),
-                cx,
-            ))),
-            titlebar: Some(TitlebarOptions {
-                title: Some(window_title(&title).into()),
-                ..Default::default()
-            }),
-            app_id: Some("dopamisk".into()),
-            window_min_size: Some(size(theme::size::FEATURE_MIN_W, theme::size::FEATURE_MIN_H)),
-            window_decorations: Some(WindowDecorations::Client),
-            ..Default::default()
-        };
+        let least = size(theme::size::FEATURE_MIN_W, theme::size::FEATURE_MIN_H);
+        let options = options(window_title(&title), (w, h), least, cx);
         let opened = cx.open_window(options, move |window, cx| {
             let frame = cx.new(|cx| Frame::new(panel, id, screen, window, cx));
             cx.new(|cx| Root::new(frame, window, cx))
@@ -168,16 +191,16 @@ impl Panel {
                 let Some(feature) = panel.feature_mut(id) else {
                     return;
                 };
-                feature.opening = false;
+                feature.at.opening = false;
                 match opened {
                     Ok(window) => {
-                        feature.window = Some(window.into());
+                        feature.at.window = Some(window.into());
                         feature.screen.shown(true, cx);
                         cx.notify();
                     }
                     Err(e) => {
                         eprintln!("Panel: couldn't open {title}: {e}");
-                        panel.feature_failed(cx);
+                        panel.quit_once_idle(cx);
                     }
                 }
             });
@@ -198,14 +221,124 @@ impl Panel {
 
     /// Whether the window closed was a feature's.
     pub fn feature_closed(&mut self, id: WindowId, cx: &mut Context<Self>) -> bool {
-        let closed = |f: &&mut Feature| f.window.is_some_and(|w| w.window_id() == id);
+        let closed = |f: &&mut Feature| f.at.window.is_some_and(|w| w.window_id() == id);
         let Some(feature) = self.features.iter_mut().find(closed) else {
             return false;
         };
-        feature.window = None;
+        feature.at.window = None;
         feature.screen.shown(false, cx);
         cx.notify();
         true
+    }
+
+    pub fn own_window(&self, own: Own) -> Option<AnyWindowHandle> {
+        self.owned.0[own as usize].window
+    }
+
+    /// Open one of Dopamisk's own windows, or raise it if it's open.
+    pub fn open_own(&mut self, own: Own, cx: &mut Context<Self>) {
+        let at = &mut self.owned.0[own as usize];
+        if let Some(window) = at.window {
+            if raise(window, own.title(), cx) {
+                return;
+            }
+            at.window = None;
+        }
+        if at.opening {
+            return;
+        }
+        at.opening = true;
+        let config = self.shared.config(cx);
+        let (first, least) = match own {
+            Own::Main => {
+                let kept = config.windows.get(main_window::KEY).copied();
+                let first = kept.unwrap_or((theme::size::MAIN_W, theme::size::MAIN_H));
+                (first, (theme::size::MAIN_MIN_W, theme::size::FEATURE_MIN_H))
+            }
+            Own::Settings => (
+                (config.window_width, config.window_height),
+                (theme::size::WINDOW_MIN_W, theme::size::WINDOW_MIN_H),
+            ),
+            Own::About => (
+                (theme::size::ABOUT_W, theme::size::ABOUT_H),
+                (theme::size::FEATURE_MIN_W, theme::size::FEATURE_MIN_H),
+            ),
+        };
+        let options = options(own.title(), first, size(least.0, least.1), cx);
+        let panel = cx.entity();
+        let opened = cx.open_window(options, move |window, cx| {
+            let view: AnyView = match own {
+                Own::Main => cx.new(|cx| MainWindow::new(panel, window, cx)).into(),
+                Own::Settings => cx.new(|cx| Chrome::new(panel, window, cx)).into(),
+                Own::About => cx.new(|cx| About::new(panel, window, cx)).into(),
+            };
+            cx.new(|cx| Root::new(view, window, cx))
+        });
+        cx.spawn(async move |this, cx| {
+            let opened = opened.await;
+            let _ = this.update(cx, |panel, cx| {
+                let at = &mut panel.owned.0[own as usize];
+                at.opening = false;
+                match opened {
+                    Ok(window) => {
+                        at.window = Some(window.into());
+                        if own == Own::Settings {
+                            panel.show_active(true, cx);
+                        }
+                        cx.notify();
+                    }
+                    Err(e) => {
+                        eprintln!("Panel: couldn't open {}: {e}", own.title());
+                        panel.quit_once_idle(cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Whether the window closed was one of Dopamisk's own.
+    pub fn own_closed(&mut self, id: WindowId, cx: &mut Context<Self>) -> bool {
+        let is = |own: &Own| self.own_window(*own).is_some_and(|w| w.window_id() == id);
+        let Some(own) = Own::ALL.into_iter().find(is) else {
+            return false;
+        };
+        self.owned.0[own as usize].window = None;
+        if own == Own::Settings {
+            self.show_active(false, cx);
+        }
+        cx.notify();
+        true
+    }
+
+    /// Whether a window is open, or about to be. The dock isn't one, nor are
+    /// the previews and notifications.
+    pub fn has_window(&self) -> bool {
+        let features = self.features.iter().map(|f| &f.at);
+        let mut all = self.owned.0.iter().chain(features);
+        all.any(|at| at.window.is_some() || at.opening)
+    }
+}
+
+/// What all of these windows are opened with.
+fn options(title: String, (w, h): (u32, u32), least: Size<Pixels>, cx: &App) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(w as f32), px(h as f32)),
+            cx,
+        ))),
+        titlebar: Some(TitlebarOptions {
+            title: Some(title.into()),
+            ..Default::default()
+        }),
+        // The `dopamisk.desktop` basename, for the desktop's icon.
+        app_id: Some("dopamisk".into()),
+        window_min_size: Some(least),
+        // Our own title bar, everywhere: no second one from KWin, and
+        // one at all on GNOME.
+        window_decorations: Some(WindowDecorations::Client),
+        ..Default::default()
     }
 }
 
@@ -254,15 +387,7 @@ impl Frame {
                 frame.panel.update(cx, |_, cx| cx.notify());
             }),
             cx.observe_window_bounds(window, move |frame, window, cx| {
-                let Some(size) = chrome::floating_size(window) else {
-                    return;
-                };
-                let title = frame.screen.title(cx);
-                if shared.config(cx).windows.get(&*title) != Some(&size) {
-                    shared.edit(cx, move |c| {
-                        c.windows.insert(title.to_string(), size);
-                    });
-                }
+                chrome::keep_size(frame.screen.title(cx), &shared, window, cx)
             }),
         ];
         Frame {
@@ -300,7 +425,7 @@ impl Render for Frame {
             menu: self.menu.clone(),
             items: Box::new(move |cx| screen.menu(cx)),
         });
-        let bar = chrome::title_bar(title, icon, menu, close, window, cx);
+        let bar = chrome::title_bar(title, icon, None, menu, close, window, cx);
         chrome::window_frame(window, cx)
             .child(bar)
             .child(self.walk.clone())

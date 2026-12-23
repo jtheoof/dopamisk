@@ -28,9 +28,9 @@ use crate::eve_settings::backup::{self, MAX_KEEP};
 use crate::eve_settings::graphics::Line;
 use crate::eve_settings::sync::{Base, Plan, Scan, What};
 use crate::panel::kit::{
-    icons, row, set_text, Button, ButtonRow, Checkbox, Choices, Dropdown, FormRow, GroupHeader,
-    HelpIcon, InputEvent, InputState, Note, Radios, Section, SelectItem, Spinner, StepAction,
-    TextInput, Tip, Tone,
+    column, columns, icons, row, set_text, Button, ButtonRow, Checkbox, Choices, Dropdown, FormRow,
+    GroupHeader, HelpIcon, InputEvent, InputState, Note, Radios, Section, SelectItem, Spinner,
+    StepAction, TextInput, Tip, Tone,
 };
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel_bridge::UiRequest;
@@ -536,11 +536,13 @@ impl SyncView {
 
         let from = match model::main_of(config) {
             None => Note::new(
-                "No main character: tick Main on one in the Characters screen.",
+                "No main character: tick Main on one in the Characters tab.",
                 Tone::Negative,
             )
             .into_any_element(),
             Some(m) => row()
+                .flex_1()
+                .min_w_0()
                 .child(div().text_color(color(t.text_strong)).child(m.to_string()))
                 .child(Note::new(model::main_details(s, scan, m), Tone::Secondary))
                 .into_any_element(),
@@ -556,7 +558,7 @@ impl SyncView {
         let groups = model::target_groups(config, s, scan);
         if groups.is_empty() {
             sec = sec.child(Note::new(
-                "No other character in the cycle list (Characters screen).",
+                "No other character in the cycle list (Characters tab).",
                 Tone::Normal,
             ));
         }
@@ -619,7 +621,7 @@ impl SyncView {
             .child(self.option(
                 "after-stop",
                 "Sync After Stop EVE Clients",
-                "Once every client has closed after Stop EVE Clients (tray menu or the \
+                "Once every client has closed after Stop EVE Clients (tray or dock menu, or the \
                  button here), copy with these choices, without a preview.",
                 config.sync.after_stop,
                 SyncMsg::AfterStopToggled,
@@ -1019,6 +1021,12 @@ impl Render for SyncView {
         let s = &state.read(cx).tab;
         let config = self.shared.config(cx);
         let t = tokens(window, cx);
+        let copy = column(size::SECTION_GAP)
+            .child(self.copy_section(s, config, window, cx))
+            .child(self.graphics_section(s, window, cx));
+        let kept = column(size::SECTION_GAP)
+            .child(self.backups_section(s))
+            .child(self.accounts_section(s, config));
         // Over the top of the screen, so nothing moves when it shows.
         let busy = s.busy.filter(|_| s.busy_shown).map(|label| {
             div()
@@ -1033,19 +1041,7 @@ impl Render for SyncView {
                 .child(Spinner::new())
                 .child(Note::new(label, Tone::Secondary))
         });
-        div()
-            .relative()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(size::SECTION_GAP)
-                    .child(self.copy_section(s, config, window, cx))
-                    .child(self.graphics_section(s, window, cx))
-                    .child(self.backups_section(s))
-                    .child(self.accounts_section(s, config)),
-            )
-            .children(busy)
+        div().relative().child(columns([copy, kept])).children(busy)
     }
 }
 

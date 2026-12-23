@@ -94,8 +94,7 @@ impl ScannerView {
             .size_full()
             .child(
                 column(size::SECTION_GAP)
-                    .px(size::S24)
-                    .py(size::S16)
+                    .p(size::S16)
                     .child(opening)
                     .child(left_out)
                     .child(columns),

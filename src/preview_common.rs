@@ -195,20 +195,20 @@ impl FocusGate {
     }
 }
 
-/// Title of Dopamisk's own settings panel window.
-pub const PANEL_TITLE: &str = "Dopamisk";
+/// Title of Dopamisk's Main Window.
+pub const MAIN_TITLE: &str = "Dopamisk";
 /// The titles of its other windows start with it, as EVE's with "EVE - ".
 pub const WINDOW_TITLE_PREFIX: &str = "Dopamisk - ";
 
 /// Whether a focused window with this title keeps the previews up under
 /// "hide previews if no EVE client is focused": an EVE client, or
-/// Dopamisk's own panel and windows, so preview settings can be tuned
+/// Dopamisk's own windows, so preview settings can be tuned
 /// and intel read while they have focus. `None` (nothing focused) doesn't. Windows asks the window's
 /// process instead.
 #[cfg_attr(not(unix), allow(dead_code))]
 pub fn focus_keeps_previews(title: Option<&str>) -> bool {
     title.is_some_and(|t| {
-        t.starts_with("EVE - ") || t == PANEL_TITLE || t.starts_with(WINDOW_TITLE_PREFIX)
+        t.starts_with("EVE - ") || t == MAIN_TITLE || t.starts_with(WINDOW_TITLE_PREFIX)
     })
 }
 
@@ -261,7 +261,7 @@ mod tests {
     #[test]
     fn eve_clients_and_the_panel_keep_previews_up() {
         assert!(focus_keeps_previews(Some("EVE - Ana")));
-        assert!(focus_keeps_previews(Some(PANEL_TITLE)));
+        assert!(focus_keeps_previews(Some(MAIN_TITLE)));
         assert!(focus_keeps_previews(Some("Dopamisk - Intel")));
         assert!(!focus_keeps_previews(Some("Dopamisk — Mozilla Firefox")));
         assert!(!focus_keeps_previews(Some("EVE")));

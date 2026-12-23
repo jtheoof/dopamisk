@@ -10,16 +10,17 @@ use gpui::{
     AnyView, App, Bounds, Context, Div, ElementId, IntoElement, ParentElement, PathBuilder, Pixels,
     Point, Render, RenderOnce, SharedString, Window,
 };
-use gpui_component::Icon;
+use gpui_component::{window_paddings, Icon};
 use gpui_kit_assets::IconName;
 
 use super::frame::{self, Cut};
 use super::link::Link;
 use crate::panel::theme::{color, size, text, tokens};
 
-/// A section: its header at header size in `text-strong`, regular weight, an
-/// optional one-line subtitle in `text-secondary`, an optional `?` with
-/// the long explanation, then its rows. No rule under the header.
+/// A section: its title at header size in `text-strong`, regular weight, in
+/// a bar of its own, an optional one-line subtitle in `text-secondary`, an
+/// optional `?` with the long explanation, then its rows. What's under the
+/// bar starts where the title does.
 #[derive(IntoElement)]
 pub struct Section {
     title: SharedString,
@@ -41,7 +42,7 @@ impl Section {
         }
     }
 
-    /// A button for the whole section, at the right of its header.
+    /// A button for the whole section, at the right end of its bar.
     pub fn action(mut self, button: impl IntoElement) -> Self {
         self.action = Some(button.into_any_element());
         self
@@ -78,10 +79,16 @@ impl RenderOnce for Section {
                     .flex()
                     .items_center()
                     .gap(size::S8)
+                    .min_h(size::SECTION_BAR)
+                    .pl(size::S8)
+                    .when(self.action.is_none(), |d| d.pr(size::S8))
+                    .bg(color(t.section_bar))
                     .text_size(text::HEADER)
                     .text_color(color(t.text_strong))
                     .child(self.title)
-                    .when_some(self.help, |d, help| d.child(HelpIcon::new(id, help)))
+                    .when_some(self.help, |d, help| {
+                        d.child(HelpIcon::new(id, help).on_bar())
+                    })
                     .when_some(self.action, |d, action| {
                         d.child(div().flex_1())
                             .child(div().flex_none().child(action))
@@ -90,7 +97,8 @@ impl RenderOnce for Section {
             .when_some(self.subtitle, |d, s| {
                 d.child(
                     div()
-                        .pt(size::S4)
+                        .pt(size::S8)
+                        .px(size::S8)
                         .text_size(text::SUBTITLE)
                         .text_color(color(t.text_secondary))
                         .child(s),
@@ -99,7 +107,14 @@ impl RenderOnce for Section {
             // Rows sit at their own pitch (40 for a form row, 28 for a
             // checkbox), with no gap; other children bring their own
             // space.
-            .child(div().flex().flex_col().pt(size::S8).children(self.children))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .pt(size::S8)
+                    .px(size::S8)
+                    .children(self.children),
+            )
     }
 }
 
@@ -218,6 +233,7 @@ pub struct HelpIcon {
     text: SharedString,
     icon: Option<IconName>,
     negative: bool,
+    on_bar: bool,
 }
 
 impl HelpIcon {
@@ -227,7 +243,14 @@ impl HelpIcon {
             text: text.into(),
             icon: None,
             negative: false,
+            on_bar: false,
         }
+    }
+
+    /// In a section's bar, where `text-secondary` is too dim to read.
+    fn on_bar(mut self) -> Self {
+        self.on_bar = true;
+        self
     }
 
     /// A sign that something doesn't work, in `negative`; the text is why.
@@ -263,7 +286,7 @@ impl RenderOnce for HelpIcon {
             .items_center()
             .text_color(color(match self.negative {
                 true => t.negative,
-                false if ring || self.icon.is_some() => t.text_strong,
+                false if ring || self.on_bar || self.icon.is_some() => t.text_strong,
                 false => t.text_secondary,
             }))
             .when(!self.negative, |d| {
@@ -633,6 +656,44 @@ pub fn column(gap: gpui::Pixels) -> Div {
     div().flex().flex_col().gap(gap)
 }
 
+/// Columns of sections beside each other, or under each other where there's
+/// no room for them all.
+pub fn columns(each: impl IntoIterator<Item = impl IntoElement>) -> Div {
+    let each = each.into_iter().map(|one| {
+        div()
+            .flex_grow(1.)
+            .flex_shrink(1.)
+            .flex_basis(size::COLUMN)
+            .min_w_0()
+            .child(one)
+    });
+    div()
+        .flex()
+        .flex_wrap()
+        .items_start()
+        .gap_x(size::S16)
+        .gap_y(size::SECTION_GAP)
+        .children(each)
+}
+
+/// How wide what's in a section is, in one of two [`columns`] that fill
+/// Settings.
+pub fn section_room(window: &Window) -> Pixels {
+    let around = window_paddings(window);
+    let window = window.viewport_size().width - around.left - around.right;
+    room_in(window - size::LINE * 2. - size::S16 * 2.) - size::S8 * 2.
+}
+
+/// How wide each of two [`columns`] is in `room`.
+fn room_in(room: Pixels) -> Pixels {
+    let two = room >= size::COLUMN * 2. + size::S16;
+    if two {
+        (room - size::S16) / 2.
+    } else {
+        room
+    }
+}
+
 /// A row of controls, centred, 8 px apart, wrapping when narrow.
 pub fn row() -> Div {
     div().flex().flex_wrap().items_center().gap(size::S8)
@@ -645,6 +706,13 @@ mod tests {
 
     fn at(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(x), px(y)), sized(px(w), px(h)))
+    }
+
+    #[test]
+    fn columns_are_under_each_other_where_they_are_too_narrow() {
+        assert_eq!(room_in(px(895.)), px(895.));
+        assert_eq!(room_in(px(896.)), size::COLUMN);
+        assert_eq!(room_in(px(916.)), px(450.));
     }
 
     #[test]

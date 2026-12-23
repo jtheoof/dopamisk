@@ -208,6 +208,8 @@ pub struct Tokens {
     pub pressed: Rgb,
     pub selected: Rgb,
     pub selected_item: Rgb,
+    /// The bar a section's title is in. Only `text_strong` is read on it.
+    pub section_bar: Rgb,
     pub control_fill: Rgb,
     pub control_fill_neutral: Rgb,
     pub primary_fill: Rgb,
@@ -294,6 +296,8 @@ impl Tokens {
             pressed: surface.mix(primary, 0.25),
             selected: surface_raised.mix(primary, 0.25),
             selected_item: surface_popup.mix(primary, 0.12),
+            // For a plain grey one: `surface.mix(WHITE, 0.05)`.
+            section_bar: surface.mix(primary, 0.12),
             control_fill: surface.mix(primary, 0.08),
             control_fill_neutral: surface.mix(WHITE, 0.05),
             primary_fill: surface.mix(primary, 0.33),
@@ -398,6 +402,7 @@ mod tests {
             ("pressed", t.pressed),
             ("selected", t.selected),
             ("selected_item", t.selected_item),
+            ("section_bar", t.section_bar),
             ("control_fill", t.control_fill),
             ("control_fill_neutral", t.control_fill_neutral),
             ("map_background", t.map_background),

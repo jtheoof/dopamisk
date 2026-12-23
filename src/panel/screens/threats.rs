@@ -1,4 +1,4 @@
-//! The Threats screen: the regions of the Local and grid scan watchers
+//! The Threats screen, on the Intel tab: the regions of the Local and grid scan watchers
 //! (set by dragging a box over an EVE client, see `local_scan::picker`),
 //! the overview's tabs, and what the watchers see in each client right
 //! now. What to do about it is for the alerts to say.
@@ -53,7 +53,7 @@ const LOCAL: Words = Words {
            and again when more arrive. Neutral standing and no standing are grey in EVE at first, and a grey flag \
            isn't counted: give them a colour in the overview settings to count neutrals too. \
            Other colours are found by the overview of the client's account, if it's known \
-           which that is (Accounts, on the Sync screen).",
+           which that is (Accounts, on the Sync tab).",
     no_region: "No region yet: set one over an EVE client's Local member list.",
     picking: "Drag the box over Local's standing flags, then press Apply Region.",
     picking_help: "Drag the box over the standing flags of the Local member list (its title \
@@ -99,6 +99,8 @@ fn words(watch: Watch) -> &'static Words {
 pub struct Threats {
     shared: Shared,
     visible: bool,
+    /// The watch was paused when last looked at.
+    paused: bool,
 }
 
 impl Screen for Threats {
@@ -106,11 +108,25 @@ impl Screen for Threats {
     const ICON: IconName = icons::THREATS;
     type View = ThreatsView;
 
-    fn new(shared: &Shared, _cx: &mut Context<Self>) -> Self {
+    fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
+        // It notifies for much more than that.
+        cx.observe(&shared.regions, |this, regions, cx| {
+            let paused = regions.read(cx).seen.paused;
+            if paused != this.paused {
+                this.paused = paused;
+                cx.notify();
+            }
+        })
+        .detach();
         Threats {
             shared: shared.clone(),
             visible: false,
+            paused: shared.regions.read(cx).seen.paused,
         }
+    }
+
+    fn above(&self, _: &App) -> Option<AnyElement> {
+        self.paused.then(|| paused(&self.shared))
     }
 
     fn view(
@@ -465,7 +481,7 @@ impl ThreatsView {
         match alerts.threats(watch).next() {
             Some(_) => says.into(),
             // Only to see whether it works.
-            None => format!("{says} Watched while this screen is open."),
+            None => format!("{says} Watched while this tab is open."),
         }
     }
 
@@ -655,8 +671,11 @@ impl Render for ThreatsView {
         let regions = self.shared.regions.clone();
         let s = regions.read(cx);
         column(size::SECTION_GAP)
-            .children(local_scan::blocked().map(|why| Note::new(why, Tone::Negative)))
-            .when(s.seen.paused, |d| d.child(paused(&self.shared)))
+            // In line with what's under the bars.
+            .children(
+                local_scan::blocked()
+                    .map(|why| div().px(size::S8).child(Note::new(why, Tone::Negative))),
+            )
             .child(self.local_section(s, window, cx))
             .child(self.grid_section(s, window, cx))
     }
