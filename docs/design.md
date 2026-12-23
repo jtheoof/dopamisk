@@ -1140,8 +1140,8 @@ EVE clients does only that, and so do the keys if they're a hotkey.
   map following the main.
 - Back returns to the place as it was: how far it was scrolled, what had
   the focus, what was typed in a form. Two start at their top instead: a
-  step of a form (see Step by step), and Intel's tabs, whose lists are
-  new each time.
+  step of a form (see Step by step), and Intel's lists, which are new each
+  time.
 - Going somewhere new after Back drops what was ahead.
 - With nowhere to go, nothing happens. Back never closes a window, and
   a window that's opened again starts anew.
@@ -1167,7 +1167,7 @@ left, by Back as by anything else.
 | Settings | each tab; in Alerts the list, a form, the steps of a new one; in Intel the tab and the form of a watcher; in Mining the tab and the form of a website |
 | Map | a tab with the system picked, or none; for Nearby also what it's around |
 | Intel Scanner | each scan, also one that opens by a copy; the options |
-| Intel | Systems, Messages, and the messages of one system |
+| Intel | Messages, and the messages of one system |
 | Assets | one: nothing to go back to |
 
 The dock and the notifications aren't windows one goes around in.
@@ -1313,7 +1313,7 @@ dot, it goes where it covers the fewest, and those are over its plate.
 right, as in the client: bare icons, 20 px in `text-secondary`, with
 `hover` behind them and `text-strong` when pointed at. They're ours: a
 dot in a ring with four ticks, and four corners. They stand left of the
-list, and the cards and names keep off them; the legend leaves them room.
+list when it comes down to them, and the cards and names keep off them; the legend leaves them room.
 They show things in what the list and the legend leave free. Enter and Space
 do the same while the map itself has the keyboard; a button or a checkbox
 that has it takes them. With nobody's location known, the first is disabled
@@ -1376,8 +1376,8 @@ at, ours as well:
   with why in its tooltip, and a link to Alerts. The map alone (`dopamisk
   map` without Dopamisk) has no alerts: the option says that, and there's no
   New Alert.
-- **New Alert**, with a bell, on a line of its own below the other
-  buttons of the picked system's card, starts an alert for that system in
+- **New Alert**, with a bell, on the last line of the picked system's
+  card, after Show Messages, starts an alert for that system in
   Alerts. Nothing is saved until the player does, and an alert being
   edited isn't lost.
 - On a row pointed at, dim and coloured text turns to `text`: the
@@ -1422,25 +1422,49 @@ The card of the system picked, one at a time:
   while the pointer or the keyboard is on it; how many, and how long
   ago, is always as it is now.
 
-**Intel** (see below) is listed over the map by the button at the window's
-top right, "Show Intel List". The map itself shows all intel, whatever is
-chosen there.
+**Intel** (see below) is listed by system over the map, by a button of its
+own on it, "Show Intel List", at the top right to begin with. The map
+itself shows all intel, whatever is chosen there.
 
-- **It's the Intel window's own view**, with its two tabs and the same
-  choices: a change in either is one in both, and the Sources list says so
-  ("Also for the Intel window."). It has a `×` beside the tabs, no `⋮`, and
-  is laid out as in a narrow window, the search on a line of its own. Its
-  tab, and Show Messages, are steps for the map's Back.
-- **Where things go**: the list is at the right, 320 px wide and as high
-  as its rows. The cards and the legend keep to what's left: in a window
+- **The button can go anywhere on the map**, as the dock's icons do: a
+  press that moves 4 px is a drag, and the button follows the pointer on
+  `primary-hover`, over everything, while nothing else on
+  the map moves. Letting go leaves it there; the right button or Escape
+  puts it back. It keeps 8 px inside the map, and off the legend and the
+  two buttons at the bottom right: dropped on them, it goes to the nearest
+  place beside them. It's kept by the corner nearest to it, so that it stays
+  in that corner when the window changes size, per window and across
+  restarts. Its tooltip adds "Drag to move it, right click for more".
+- **Its menu**, by a right click, the Menu key or `Shift+F10`: Top Left,
+  Top Right, Bottom Left, Bottom Right, which send it there and close the
+  menu, and Reset Position, off where it was at first. It's lit while the
+  menu is open. That's how the keyboard moves it. Tab reaches it right
+  after the map itself, which follows the options button, and before the
+  list, the cards and the buttons at the bottom right, wherever it is. It
+  has `selected` while the list is open, and names keep off it.
+- **It's the Intel window's own list of systems**, with the same choices:
+  a change in either is one in both, and the Sources list says so ("Also
+  for the Intel window."). Its header says "Systems", with "Open Intel",
+  a link to the window's messages, its own `⋮` for the order (Newest
+  First, Nearest First), and `×`. It is laid out as in a narrow window, the
+  search on a line of its own. Its rows look as the Intel window's `⋮` sets
+  them: Compact, Pictures, Region and Source Names count for both.
+- **Where things go**: the list opens by the button, 320 px wide and as
+  high as its rows: below it in the map's top half, above it in the bottom
+  half, lined up with its right side in the right half, its left side in
+  the left half. It keeps 8 px inside the map, and above the legend on the
+  legend's side. The cards and the legend keep to what's left: in a window
   of 720 px that's 384 px, enough for a card: one with a pilot's ship,
   440 px elsewhere, is no wider than that then. The map stays as it is when
   the list opens, unless a system picked and its card need room; names keep
-  off the list.
+  off the list. The two buttons at the bottom right go left of it only when
+  it comes down to them.
 - **Pressing a system's row** picks it: its card opens beside it, and
   the map moves there if it's out of sight or there's no room. The row has
   the `selected` fill as long. One whose system isn't on the map opens in
-  place.
+  place. The card ends with Show Messages, which opens the Intel window on
+  that system's messages, and New Alert, or Edit Alert if one asked for
+  it.
 - **What's typed in its search** does nothing to the map, whose keys are
   letters too.
 
@@ -1470,14 +1494,14 @@ what moves may still be there. So that it stays worth it:
 
 ## Intel
 
-All the intel there is, in one window: what the intel channels say, kills,
-what my own clients saw, what EVE notifies of and what Dopamisk says of
-itself. A notification interrupts and goes; Intel keeps what it said. It's
-one view in two places, its window and over the map (see Map), and two tabs
-over the same intel: **Systems**, where hostiles are, and **Messages**, what
-came in, word for word. The search, how near and the sources are over the
-tabs' lists and count for both. The window opens at the tab open last; from a
-notification, at Systems.
+All the intel there is: what the intel channels say, kills, what my own
+clients saw, what EVE notifies of and what Dopamisk says of itself. A
+notification interrupts and goes; Intel keeps what it said. It's one view
+in two places over the same intel: **Systems**, where hostiles are, over the
+map (see Map), and **Messages**, what came in, word for word, in its window.
+The search, how near and the sources are over both lists and count for both.
+"Open Intel", in the map's list or a notification, opens the window; a
+notification about one system opens it on that system's messages.
 
 - **Its icon** is our drawing of the one EVE has for its notifications, in
   the dock, the Main Window, its window and on the map's button.
@@ -1503,16 +1527,16 @@ notification, at Systems.
 - **Earlier** is a header above the systems that have been quiet for longer
   than intel counts, in `text-secondary`: for an hour, a day for what EVE
   notified of, as long as Dopamisk runs for what an alert asked for.
-- **Pressed, a row opens in place**, one at a time: what each source said,
-  word for word, the pilots with tags and danger, and Show on Map, Show
-  Messages, and New Alert, or Edit Alert if one asked for it. It doesn't go to
-  the map, which would put a window over the game for each look. Another
-  press closes it, or Escape. The system's name goes to the map. On a row
+- **Pressed, a row picks its system** on the map, with its card (see Map).
+  One whose system isn't on the map (a wormhole) opens in place, one at a
+  time: what each source said, word for word, the pilots with tags and
+  danger, and Show Messages, and New Alert, or Edit Alert if one asked for
+  it. Another press closes it, or Escape. The system's name goes to the map. On a row
   pointed at or picked, dim and coloured text turns to `text`, as on the
   map's cards.
-- **Show Messages** goes to the other tab for that system alone, which a chip
-  over the list says, with a cross ("HED-GP ×"). It's a step for Back, not a
-  search.
+- **Show Messages** opens the window on that system's messages alone, which a
+  chip over the list says, with a cross ("HED-GP ×"). It's a step for Back,
+  not a search.
 - **What's listed**: a source that's unticked is gone, also what an alert asked
   for of it, and what's new doesn't count it: one rule is easier to trust, and
   the notification came all the same. How near leaves out neither what an
@@ -1530,8 +1554,7 @@ notification, at Systems.
 - **What's new has a dot** before its age, 6 px in `primary`. It's been seen
   once the pointer moves over the list, a key is pressed in it, or its
   notification was clicked or closed: the list may be open where nobody
-  looks. The dot goes when the list is opened again. In Systems, what's new
-  that names none is counted on the other tab: "Messages (1)".
+  looks. The dot goes when the list is opened again.
 - **Who was seen in Local or on the overview** is what the player's own client
   showed when an alert went off, however that told of it: "3 hostiles in
   Local". Who they are comes into it as it's read, which is nothing new to

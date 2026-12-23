@@ -465,10 +465,9 @@ impl LogIn {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IntelWindow {
-    /// 1 is the main one's.
+    /// 1 is the main one's. Its choices are those of the map's list too.
+    /// A `tab` that older versions wrote is left out.
     pub number: u32,
-    /// The tab opened last.
-    pub tab: IntelTab,
     /// Which systems, by how near they are, and how many jumps away at
     /// most with `near = "jumps"`.
     pub near: Near,
@@ -494,14 +493,6 @@ pub struct IntelWindow {
     pub show_reporter: bool,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum IntelTab {
-    #[default]
-    Systems,
-    Messages,
-}
-
 /// Where intel comes from, but for the intel channels, which are chosen one
 /// by one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -521,7 +512,6 @@ impl Default for IntelWindow {
     fn default() -> Self {
         IntelWindow {
             number: 1,
-            tab: IntelTab::Systems,
             near: Near::Jumps,
             jumps: 9,
             left_out: Vec::new(),
@@ -701,6 +691,28 @@ pub struct MapSettings {
     pub feed_open: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub options_open: bool,
+    /// Where the button that lists the intel was moved to. Unset, it's at
+    /// the top right.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feed_at: Option<FeedAt>,
+}
+
+/// A place on the map's canvas: a corner, and how far from it in pixels,
+/// so that it keeps to that corner when the window changes size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedAt {
+    pub corner: Corner,
+    pub x: u32,
+    pub y: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
 }
 
 impl Default for MapSettings {
@@ -724,6 +736,7 @@ impl Default for MapSettings {
             from: None,
             feed_open: false,
             options_open: false,
+            feed_at: None,
         }
     }
 }
@@ -1586,6 +1599,42 @@ mod tests {
         // Once it's there, the old ones count no more.
         let again = format!("{text}\n[feed]\nintel = \"all\"\n");
         assert_eq!(Config::parse(&again).unwrap().intel.windows, [main]);
+    }
+
+    #[test]
+    fn an_intel_window_saved_on_its_systems_tab_still_loads() {
+        // As 2.x wrote it, before Systems went to the map.
+        let old = "[map]\nfeed_open = true\n\n[intel]\n\n[[intel.windows]]\nnumber = 1\n\
+                   tab = \"systems\"\nnear = \"jumps\"\njumps = 5\nnearest_first = true\n";
+        let text = toml::to_string_pretty(&Config::build_default(1920, 1080)).unwrap();
+        let mut file: toml::Table = toml::from_str(&text).unwrap();
+        file.remove("intel");
+        file.remove("map");
+        let c = Config::parse(&format!("{file}\n{old}")).unwrap();
+        let main = c.intel.main();
+        assert_eq!(
+            (main.near, main.jumps, main.nearest_first),
+            (Near::Jumps, 5, true)
+        );
+        assert!(c.map.feed_open && c.map.feed_at.is_none());
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(!text.contains("tab = \"systems\""), "{text}");
+
+        let moved = FeedAt {
+            corner: Corner::BottomLeft,
+            x: 12,
+            y: 40,
+        };
+        let c = Config {
+            map: MapSettings {
+                feed_at: Some(moved),
+                ..MapSettings::default()
+            },
+            ..c
+        };
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(text.contains("corner = \"bottom-left\""), "{text}");
+        assert_eq!(Config::parse(&text).unwrap().map.feed_at, Some(moved));
     }
 
     #[test]

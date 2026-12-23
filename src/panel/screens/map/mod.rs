@@ -3,7 +3,8 @@
 //! of them. What it works out is in `crate::map`; here are its state
 //! (this file), its window (`view`), the drawing (`canvas`), the popups
 //! over it (`popup`) and the ships that turn around systems (`ships`).
-//! The list of intel over it is the Intel window's view.
+//! The systems with intel are listed over it by the Intel window's view,
+//! under a button that can be moved anywhere on the map.
 //!
 //! It follows the main character, the configured one or the first that's
 //! logged in: the region's tab goes where they go, until another region
@@ -24,9 +25,9 @@ use std::time::{Duration, Instant};
 use gpui::{prelude::*, Context, Entity, Task, Window};
 use gpui_kit_assets::IconName;
 
-use super::intel_window::{self, IntelWindow};
+use super::intel_window::IntelWindow;
 use super::{Screen, Shared};
-use crate::config::MapSettings;
+use crate::config::{FeedAt, MapSettings};
 use crate::eve_api::Api;
 use crate::eve_data::{self, universe::Universe};
 use crate::intel::kills::Kill;
@@ -118,13 +119,11 @@ struct At {
     /// As it was when one left: another of these is no other place.
     follow: bool,
     camera: Option<Camera>,
-    /// Where the list of intel is.
-    list: intel_window::At,
 }
 
 impl PartialEq for At {
     fn eq(&self, other: &Self) -> bool {
-        let of = |at: &At| (at.tab, at.around, at.picked, at.list);
+        let of = |at: &At| (at.tab, at.around, at.picked);
         of(self) == of(other)
     }
 }
@@ -259,10 +258,8 @@ impl Screen for Map {
             _ => None,
         };
         let new_eden = Rc::new(Chart::new(data, Kind::NewEden));
-        let list = cx.new(|cx| IntelWindow::new(shared, cx));
+        let list = cx.new(|_| IntelWindow::for_map(shared));
         let subs = vec![
-            // Its tab is a step for Back.
-            cx.observe(&list, |_, _, cx| cx.notify()),
             cx.observe(&shared.intel, |map, _, cx| map.heard(cx)),
             cx.subscribe(&shared.intel, |map, _, news: &News, cx| map.came(news, cx)),
             cx.observe(&shared.happened, |_, _, cx| cx.notify()),
@@ -346,14 +343,13 @@ impl Screen for Map {
         view::MapView::new(state, shared, window, cx)
     }
 
-    fn place(&self, cx: &gpui::App) -> Place {
+    fn place(&self, _: &gpui::App) -> Place {
         let at = At {
             tab: self.tab,
             around: self.around.filter(|_| self.tab == Tab::Nearby),
             picked: self.picked,
             follow: self.follow,
             camera: None,
-            list: self.list.read(cx).at(),
         };
         Place::new(at).led(self.led)
     }
@@ -380,20 +376,6 @@ impl Screen for Map {
         if !self.tabs().contains(&at.tab) {
             return Arrival::Gone;
         }
-        let now = self.place(cx).get::<At>().copied();
-        let only_list = |now: At| {
-            now != *at
-                && now
-                    == At {
-                        list: now.list,
-                        ..*at
-                    }
-        };
-        if !self.listing && now.is_some_and(only_list) {
-            // Nothing would be seen of it.
-            return Arrival::Gone;
-        }
-        self.list.update(cx, |list, cx| list.go_to(at.list, cx));
         self.by_hand(cx, |map, _| {
             if at.tab != map.tab {
                 // Not to a region that my main has left.
@@ -868,6 +850,15 @@ impl Map {
         self.shared
             .edit(cx, move |c| c.map.jump_calibration = level);
         self.changed(cx);
+    }
+
+    /// The button that lists the intel was dropped there.
+    fn set_feed_at(&mut self, at: Option<FeedAt>, cx: &mut Context<Self>) {
+        if self.settings.feed_at != at {
+            self.settings.feed_at = at;
+            self.shared.edit(cx, move |c| c.map.feed_at = at);
+            cx.notify();
+        }
     }
 
     fn set_nearby_jumps(&mut self, jumps: u32, cx: &mut Context<Self>) {

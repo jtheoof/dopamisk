@@ -180,6 +180,10 @@ impl RenderOnce for Button {
         let ring = !self.disabled && frame::shows_ring(&focus, window);
         let (inside, hover, border, label) = match (self.disabled, self.kind) {
             (true, _) if self.bare => (None, None, None, t.text_disabled),
+            // A window's `⋮` while its menu is open.
+            (false, _) if self.bare && self.selected => {
+                (Some(t.selected), Some(t.hover), None, t.text_strong)
+            }
             (false, _) if self.bare => (None, Some(t.hover), None, t.text_secondary),
             (true, _) => (None, None, Some(t.text_disabled), t.text_disabled),
             (false, Kind::Primary) => (

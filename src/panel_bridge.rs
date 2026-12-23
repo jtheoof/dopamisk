@@ -24,9 +24,9 @@ pub enum UiRequest {
     /// Open a feature's window, by its title, if it isn't open. One that
     /// is stays where it is, without taking the focus from the game.
     OpenFeature(&'static str),
-    /// Show the Intel window: it's opened, or
-    /// raised.
-    ShowHistory,
+    /// Show the Intel window: it's opened, or raised. With a system, by its
+    /// EVE ID, on that system's messages alone.
+    ShowHistory(Option<u32>),
     /// Edit the alert that a notification is from, by its card's ID.
     EditAlert(usize),
     /// Edit the alert that an entry of the Intel window is from, by its ID.
