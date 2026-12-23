@@ -76,7 +76,7 @@ pub struct Flies {
     pub ship: u32,
     /// Only remembered from elsewhere, or from before: when and where it
     /// was last seen. It's no more than a hint of what they fly now.
-    pub last_seen: Option<(i64, usize)>,
+    pub last_seen: Option<(i64, Option<usize>)>,
 }
 
 /// How many of each had no room.
@@ -617,7 +617,7 @@ mod tests {
                 Flew {
                     ship: loki,
                     time: 5,
-                    system: 0,
+                    system: Some(0),
                 },
             ),
             (
@@ -625,7 +625,7 @@ mod tests {
                 Flew {
                     ship: loki,
                     time: 6,
-                    system: 0,
+                    system: Some(0),
                 },
             ),
         ]

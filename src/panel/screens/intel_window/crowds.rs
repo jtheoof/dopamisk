@@ -463,7 +463,7 @@ mod tests {
             Flew {
                 ship: loki,
                 time: 400,
-                system: 0,
+                system: Some(0),
             },
         )]
         .into();
@@ -481,7 +481,7 @@ mod tests {
         };
         let hint = Flies {
             ship: loki,
-            last_seen: Some((400, 0)),
+            last_seen: Some((400, Some(0))),
         };
         let pilots: Vec<_> = crowd.pilots.iter().map(|p| (p.0, p.2)).collect();
         assert_eq!(pilots, [(1, Some(tied)), (2, Some(hint))]);

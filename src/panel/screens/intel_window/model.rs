@@ -1006,7 +1006,7 @@ mod tests {
         let flew = Flew {
             ship: endurance,
             time: NOW - 600,
-            system: at("SV5-8N"),
+            system: Some(at("SV5-8N")),
         };
         all.flown.insert(1, flew);
         let listed = all.systems();
@@ -1021,7 +1021,7 @@ mod tests {
         };
         let hint = Flies {
             ship: endurance,
-            last_seen: Some((NOW - 600, at("SV5-8N"))),
+            last_seen: Some((NOW - 600, Some(at("SV5-8N")))),
         };
         assert_eq!(there.pilots[0].2, Some(hint));
         assert!(there.ships.is_empty(), "not counted");
