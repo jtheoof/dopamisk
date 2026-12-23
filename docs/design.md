@@ -1237,9 +1237,9 @@ at, ours as well:
   counted ("+12 more") and is in the card of the system picked. An age is
   written once for the rows that share it. A ship's row has its picture
   where a pilot's portrait is, then its flag, its class's symbol and its
-  name. A pilot's ship is on their row (see Intel, above): where there's
-  no room, its name is cut off before the pilot's, and it's in the row's
-  tooltip and what a screen reader says.
+  name. A pilot's ship is on their row (see Messages, above), and the card is
+  wider then, 440 px, for most names to fit: a longer one is cut off before
+  the pilot's, and it's in the row's tooltip and what a screen reader says.
 - **Tags are zKillboard's**, in its colours: see Pilots' Tags. Two to a
   pilot at most. The system's own says how many have it, "2 × Cyno", also
   when it's one: a pilot's never does. It's of hostiles only.
@@ -1253,7 +1253,8 @@ at, ours as well:
 - **It hides nothing that matters.** Never its own system, nor another
   card; one that opens by itself also keeps off my characters, other new
   intel, the corners around another's system and the legend, and stays a
-  label when there's no room. It's narrower when no pilot is named.
+  label when there's no room. It's narrower when no pilot is named, and
+  wider when a pilot's ship is on their row.
 - **It goes by itself and can be sent away.** One that opened by itself
   fades over its last ten seconds, a step each second, with no countdown:
   pointing at it keeps it. How long it stays after the last report is the
@@ -1307,7 +1308,7 @@ The card of the system picked, one at a time:
   `text-secondary` with when it went at the right ("replaced 4m ago",
   "reported clear 4m ago"), its rows in `text-secondary` as what's gone in
   Intel, each with its own age. A pilot named there makes the card as wide
-  as one with pilots now. They scroll with the rows of now, which always
+  as one with pilots now, and a pilot's ship there as one with a ship now. They scroll with the rows of now, which always
   come first, and nothing counts them: not the card's count, its popup,
   the map or the alerts. They go when they would have, a dozen at most a
   system.
@@ -1341,7 +1342,8 @@ chosen there.
   tab, and Show Messages, are steps for the map's Back.
 - **Where things go**: the list is at the right, 320 px wide and as high
   as its rows. The cards and the legend keep to what's left: in a window
-  of 720 px that's 384 px, enough for a card. The map stays as it is when
+  of 720 px that's 384 px, enough for a card: one with a pilot's ship,
+  440 px elsewhere, is no wider than that then. The map stays as it is when
   the list opens, unless a system picked and its card need room; names keep
   off the list.
 - **Pressing a system's row** picks it: its card opens beside it, and

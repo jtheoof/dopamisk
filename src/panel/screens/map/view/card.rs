@@ -304,7 +304,11 @@ impl MapView {
             .details
             .as_ref()
             .map_or(size::MAP_CARD, |(_, d)| d.width());
-        let wide = f32::from(wide).min(w);
+        // One with a pilot's ship is no wider than what the list leaves,
+        // nor narrower than any other.
+        let room = self.beside(cx).map_or(w, |beside| w - beside);
+        let room = room.max(f32::from(size::MAP_CARD));
+        let wide = f32::from(wide).min(room).min(w);
         let (_, _, natural, least) = self.heights(picked, cx);
         let (natural, least) = (natural.min(h), least.min(h));
         let step = f32::from(size::POPUP_ROW);
