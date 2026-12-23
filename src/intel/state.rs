@@ -9,7 +9,7 @@ use super::kills::Kill;
 use super::read::{Keyword, Kind, Question, Token};
 use super::source::{Mention, Source};
 use super::watched::{Sight, Sights};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// How long after a question another message may answer it, without
 /// saying whose.
@@ -534,7 +534,7 @@ impl State {
             }
         }
         self.add(&said, system, false, &found);
-        self.leave_others(system, &pilots, &said.by);
+        self.leave_others(system, &pilots, &said.by, None);
         self.tidy();
     }
 
@@ -564,7 +564,7 @@ impl State {
                 known.retain(|d| !moved(&d.found));
             }
             self.add(said, to, true, &moved);
-            self.leave_others(to, &moved, &said.by);
+            self.leave_others(to, &moved, &said.by, None);
             return;
         }
         let mut found = sense.found.clone();
@@ -578,7 +578,7 @@ impl State {
             found.retain(|f| !f.clearable());
         }
         self.add(said, at, named, &found);
-        self.leave_others(at, &found, &said.by);
+        self.leave_others(at, &found, &said.by, None);
     }
 
     fn add(&mut self, said: &Mention, at: usize, replace: bool, found: &[Found]) {
@@ -611,12 +611,33 @@ impl State {
     /// The pilots `found` in `to` have left every other system, each in
     /// what they fly. If they were all of those there, they took the other
     /// ships seen there along. That those are in `to` is only known from
-    /// `by`, who said the pilots are.
-    fn leave_others(&mut self, to: usize, found: &[Found], by: &Source) {
-        let moved = |d: &Dated| d.found.is_pilot() && found.iter().any(|f| f.same(&d.found));
+    /// `by`, who said the pilots are. With `places`, only the systems it
+    /// has for them are searched: it must have every one they're in.
+    fn leave_others(&mut self, to: usize, found: &[Found], by: &Source, places: Option<&Places>) {
+        // A pilot is the same pilot by their ID alone, as `Found::same` has it.
+        let ids: HashSet<u64> = (found.iter())
+            .filter_map(|f| match f {
+                Found::Pilot { id, .. } => Some(*id),
+                _ => None,
+            })
+            .collect();
+        let moved = |d: &Dated| matches!(d.found, Found::Pilot { id, .. } if ids.contains(&id));
+        // In the order of the systems, as a search of all of them goes.
+        let systems: Vec<usize> = match places {
+            Some(places) => (ids.iter().filter_map(|id| places.get(id)))
+                .flatten()
+                .copied()
+                .collect::<BTreeSet<usize>>()
+                .into_iter()
+                .collect(),
+            None => self.known.keys().copied().collect(),
+        };
         let mut ships: Vec<Dated> = Vec::new();
         let mut flown: Vec<(Found, Dated)> = Vec::new();
-        for (_, known) in self.known.iter_mut().filter(|(at, _)| **at != to) {
+        for at in systems.into_iter().filter(|&at| at != to) {
+            let Some(known) = self.known.get_mut(&at) else {
+                continue;
+            };
             let pilots = known.iter().filter(|d| d.found.is_pilot()).count();
             let gone: Vec<Dated> = known.extract_if(.., |d| moved(d)).collect();
             let left = gone.len();
@@ -804,7 +825,7 @@ impl State {
             !elsewhere.is_empty() && elsewhere.iter().all(|&time| time <= read.read)
         });
         if !found.is_empty() {
-            self.leave_others(at, &found, &said.by);
+            self.leave_others(at, &found, &said.by, Some(places));
         }
     }
 }
@@ -856,7 +877,8 @@ pub fn with_ships(found: &mut Vec<Found>) {
     found.extend((ships.into_iter()).map(|(ship, count)| Found::Ship { ship, count }));
 }
 
-/// The systems a pilot may be known in, so that not all have to be searched.
+/// Every system a pilot may be known in, and maybe a few more, so that not
+/// all have to be searched.
 type Places = HashMap<u64, BTreeSet<usize>>;
 
 /// `known`, with who was read in Local where somebody watches.
@@ -1426,27 +1448,41 @@ mod tests {
     #[test]
     fn the_longest_answer_is_laid_over_in_no_time() {
         use crate::intel::watched::Sight;
-        // About as many pilots as 256 KB can name, all somewhere else too.
-        let sight = |n: usize| {
-            let pilot = |i: usize| Found::Pilot {
-                id: (n * 20 + i) as u64 % 9_000,
-                name: "Ana".into(),
-                ship: None,
+        // Of so many systems, about as many pilots as 256 KB can name in
+        // each, all somewhere else too.
+        let answer = |systems: usize| {
+            let pilots = systems * 18;
+            let sight = |n: usize| {
+                let pilot = |i: usize| Found::Pilot {
+                    id: ((n * 20 + i) % pilots) as u64,
+                    name: "Ana".into(),
+                    ship: None,
+                };
+                Sight {
+                    source: "a".into(),
+                    name: "a".into(),
+                    read: Read {
+                        read: 100 + n as i64 % 7,
+                        found: (0..20).map(pilot).collect(),
+                    },
+                    dark: false,
+                }
             };
-            Sight {
-                source: "a".into(),
-                name: "a".into(),
-                read: Read {
-                    read: 100 + n as i64 % 7,
-                    found: (0..20).map(pilot).collect(),
-                },
-                dark: false,
-            }
+            (0..systems).map(|n| (n, sight(n))).collect::<Sights>()
         };
-        let sights: Sights = (0..500).map(|n| (n, sight(n))).collect();
-        let began = std::time::Instant::now();
-        let known = with_sights(&Known::new(), &sights);
-        let took = began.elapsed();
+        // The best of a few, as another test may hold the machine up.
+        let time = |sights: &Sights| {
+            let mut best = std::time::Duration::MAX;
+            for _ in 0..5 {
+                let began = std::time::Instant::now();
+                let known = with_sights(&Known::new(), sights);
+                best = best.min(began.elapsed());
+                std::hint::black_box(known);
+            }
+            best
+        };
+        let longest = answer(500);
+        let known = with_sights(&Known::new(), &longest);
         let mut ids = HashSet::new();
         for d in known.values().flatten() {
             if let Found::Pilot { id, .. } = d.found {
@@ -1454,11 +1490,101 @@ mod tests {
             }
         }
         assert_eq!(ids.len(), 9_000);
-        // It's worked out between two frames in a release build, and in a
-        // tenth of a second in a debug one, but a busy CI machine has taken
-        // eight times that. The limit is only there for a blow-up: searching
-        // every system for every pilot takes ten times as long.
-        assert!(took.as_secs() < 5, "took {took:?}");
+        // Four times the systems take about four times as long: searching
+        // every system for every pilot took fifteen times as long.
+        let (small, large) = (time(&answer(125)), time(&longest));
+        assert!(large < small * 8, "{small:?} then {large:?}");
+    }
+
+    #[test]
+    fn leaving_others_searches_only_where_they_are() {
+        let pilot = |id: u64, ship: Option<u32>| Found::Pilot {
+            id,
+            name: format!("Pilot {id}"),
+            ship,
+        };
+        let ship = |ship: u32, count: u32| Found::Ship { ship, count };
+        let at = |time: i64, found: Found| Dated::new(time, found);
+        let cleared = |time: i64, found: Found| Dated {
+            cleared: Some(time + 5),
+            ..Dated::new(time, found)
+        };
+        // Some in several systems, some in their ships, some cleared, some
+        // with the ships of all of them, some not.
+        let known: Known = [
+            (1, vec![at(10, pilot(1, Some(7))), at(10, ship(7, 1))]),
+            (
+                2,
+                vec![
+                    at(20, pilot(1, None)),
+                    at(20, pilot(2, Some(8))),
+                    at(20, ship(8, 2)),
+                    at(20, Found::Others(3)),
+                ],
+            ),
+            (
+                3,
+                vec![
+                    cleared(30, pilot(2, Some(9))),
+                    cleared(30, ship(9, 1)),
+                    at(40, pilot(3, None)),
+                ],
+            ),
+            (
+                4,
+                vec![
+                    at(50, pilot(4, Some(7))),
+                    at(50, ship(7, 1)),
+                    at(50, ship(5, 1)),
+                ],
+            ),
+            (5, vec![at(60, pilot(5, None)), at(60, Found::NoVisual)]),
+            (6, vec![at(70, pilot(3, None)), at(70, Found::Spike)]),
+        ]
+        .into_iter()
+        .collect();
+        let mut places = Places::new();
+        for (&system, known) in &known {
+            for d in known {
+                if let Found::Pilot { id, .. } = d.found {
+                    places.entry(id).or_default().insert(system);
+                }
+            }
+        }
+        // More than they're in does no harm.
+        places.entry(1).or_default().extend([5, 99]);
+        places.entry(9).or_default().insert(6);
+        let moves: [(usize, Vec<Found>); 6] = [
+            (6, vec![pilot(1, None), pilot(2, None)]),
+            (6, vec![pilot(4, None), ship(7, 1)]),
+            (2, vec![pilot(1, Some(7)), pilot(3, None), Found::Others(1)]),
+            (7, vec![pilot(2, None), pilot(3, None), pilot(5, None)]),
+            (1, vec![pilot(9, None), Found::Spike]),
+            (3, vec![]),
+        ];
+        let by = Source::website("a");
+        let state = || State {
+            known: known.clone(),
+            ..State::default()
+        };
+        for (to, found) in moves {
+            let (mut searched, mut looked_up) = (state(), state());
+            searched.leave_others(to, &found, &by, None);
+            looked_up.leave_others(to, &found, &by, Some(&places));
+            assert_eq!(searched.known, looked_up.known, "to {to}: {found:?}");
+            assert_eq!(searched.flown, looked_up.flown, "to {to}: {found:?}");
+            // Each but the last two moves somebody.
+            let moved = found
+                .iter()
+                .any(|f| matches!(f, Found::Pilot { id, .. } if *id < 9));
+            let mut unchanged = state();
+            unchanged.known.entry(to).or_default();
+            assert_eq!(
+                searched.known != unchanged.known,
+                moved,
+                "to {to}: {found:?}"
+            );
+        }
     }
 
     #[test]
