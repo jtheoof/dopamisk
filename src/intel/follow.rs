@@ -6,7 +6,7 @@ use super::chat_log::{ChatLogs, EVE_SYSTEM};
 use super::kills::{Kill, Watch};
 use super::positions::{self, now};
 use super::read;
-use super::state::{Earlier, Known, Report, Sense, State};
+use super::state::{Earlier, Flown, Known, Report, Sense, State};
 use crate::config::IntelSettings;
 use crate::eve_api::Api;
 use crate::eve_data;
@@ -65,6 +65,8 @@ pub struct Update {
     pub known: Option<Known>,
     /// What newer reports replaced, if that changed.
     pub earlier: Option<Earlier>,
+    /// The last ship each pilot was seen in, if that changed.
+    pub flown: Option<Flown>,
     /// Where each character is, if one moved.
     pub positions: Option<Vec<(String, usize)>>,
     /// The channels there are logs of, if there are others.
@@ -136,6 +138,7 @@ struct Follower {
     /// As given last.
     known: Known,
     earlier: Earlier,
+    flown: Flown,
     positions: Vec<(String, usize)>,
     channels: Vec<String>,
 }
@@ -151,6 +154,7 @@ impl Follower {
             reports: Vec::new(),
             known: Known::new(),
             earlier: Earlier::new(),
+            flown: Flown::new(),
             positions: Vec::new(),
             channels: Vec::new(),
         }
@@ -216,6 +220,10 @@ impl Follower {
         if *self.state.earlier() != self.earlier {
             self.earlier = self.state.earlier().clone();
             update.earlier = Some(self.earlier.clone());
+        }
+        if *self.state.flown() != self.flown {
+            self.flown = self.state.flown().clone();
+            update.flown = Some(self.flown.clone());
         }
         let universe = eve_data::universe();
         let positions: Vec<(String, usize)> = positions::current(&mut self.tracker)

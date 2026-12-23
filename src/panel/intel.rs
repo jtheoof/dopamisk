@@ -17,7 +17,7 @@ use crate::eve_data;
 use crate::intel::follow::{self, Heard, Settings, Update, HISTORY};
 use crate::intel::kills::Kill;
 use crate::intel::positions::now;
-use crate::intel::state::{Earlier, Known};
+use crate::intel::state::{Earlier, Flown, Known};
 
 /// How many messages of each channel are kept: a busy one pushes out none of
 /// the others'.
@@ -40,6 +40,8 @@ pub struct Intel {
     pub known: Rc<Known>,
     /// What newer reports replaced there: only to be shown as it was.
     pub earlier: Rc<Earlier>,
+    /// The last ship each pilot was seen in: only a hint of what they fly.
+    pub flown: Rc<Flown>,
     /// Where each character is.
     pub positions: Rc<Vec<(String, usize)>>,
     /// Jumps from the nearest character to each system it can reach.
@@ -128,6 +130,7 @@ impl Intel {
             self.heard = Rc::default();
             self.known = Rc::default();
             self.earlier = Rc::default();
+            self.flown = Rc::default();
         }
         let news = News {
             restart: update.restart,
@@ -148,6 +151,9 @@ impl Intel {
         }
         if let Some(earlier) = update.earlier {
             self.earlier = Rc::new(earlier);
+        }
+        if let Some(flown) = update.flown {
+            self.flown = Rc::new(flown);
         }
         if let Some(positions) = update.positions {
             let from = positions.iter().map(|&(_, system)| system);
