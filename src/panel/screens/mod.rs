@@ -6,6 +6,7 @@ mod alerts;
 mod assets;
 mod characters;
 mod display;
+mod find_characters;
 mod group;
 mod hotkeys;
 mod intel;

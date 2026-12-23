@@ -15,8 +15,9 @@
 //! `%LOCALAPPDATA%` on Windows and in the Proton prefix
 //! (`compatdata/8500`) on Linux. Character names come from the game logs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 pub const DEFAULT_PROFILE: &str = "Default";
 
@@ -247,12 +248,7 @@ impl Layout {
             .filter_map(|e| e.ok())
             .filter_map(|e| {
                 let name = e.file_name().to_str()?.to_string();
-                let id = name
-                    .strip_suffix(".txt")?
-                    .rsplit('_')
-                    .next()?
-                    .parse()
-                    .ok()?;
+                let id = log_character_id(&name)?;
                 Some((name, id))
             })
             .collect();
@@ -264,6 +260,14 @@ impl Layout {
             }
         }
         names
+    }
+
+    /// The characters that played on this computer since `since`, from
+    /// the game and chat logs changed since then: only the header of each
+    /// character's newest log is read. The newest first.
+    pub fn seen(&self, since: SystemTime) -> Vec<Seen> {
+        let chat = crate::local_scan::systems::SystemTracker::chatlogs_dir(&self.logs);
+        seen_in(&[&self.logs, &chat], since)
     }
 
     /// Settings files of one kind (`core_char_` / `core_user_`) with a
@@ -285,6 +289,62 @@ impl Layout {
     }
 }
 
+/// A character seen in the logs, and when its log last changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seen {
+    pub name: String,
+    pub at: SystemTime,
+}
+
+fn seen_in(dirs: &[&Path], since: SystemTime) -> Vec<Seen> {
+    // Character ID -> its newest log in any of the folders.
+    let mut newest: HashMap<u64, (SystemTime, PathBuf)> = HashMap::new();
+    for dir in dirs {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let Some(id) = entry.file_name().to_str().and_then(log_character_id) else {
+                continue;
+            };
+            let Ok(at) = entry.metadata().and_then(|m| m.modified()) else {
+                continue;
+            };
+            if at >= since && newest.get(&id).is_none_or(|(t, _)| *t < at) {
+                newest.insert(id, (at, entry.path()));
+            }
+        }
+    }
+    let mut seen: Vec<Seen> = newest
+        .into_values()
+        .filter_map(|(at, path)| {
+            Some(Seen {
+                name: listener(&path)?,
+                at,
+            })
+        })
+        .collect();
+    seen.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.name.cmp(&b.name)));
+    // A character renamed has its old name in older logs, under the same
+    // ID; two IDs with one name may only differ in case.
+    let mut names: Vec<String> = Vec::new();
+    seen.retain(|s| {
+        let new = !names.iter().any(|n| n.eq_ignore_ascii_case(&s.name));
+        names.push(s.name.clone());
+        new
+    });
+    seen
+}
+
+/// The character ID at the end of a log's name: a game log's
+/// `<date>_<time>_<characterID>.txt`, or a chat log's
+/// `<channel>_<date>_<time>_<characterID>.txt`.
+fn log_character_id(file_name: &str) -> Option<u64> {
+    file_name
+        .strip_suffix(".txt")?
+        .rsplit('_')
+        .next()?
+        .parse()
+        .ok()
+}
+
 /// The ID in `<kind><digits>.dat`.
 pub fn settings_id(file_name: &str, kind: &str) -> Option<u64> {
     let digits = file_name.strip_prefix(kind)?.strip_suffix(".dat")?;
@@ -294,8 +354,9 @@ pub fn settings_id(file_name: &str, kind: &str) -> Option<u64> {
     digits.parse().ok()
 }
 
-/// The name on a game log's `Listener:` line. The log is read as bytes: a
-/// log EVE has not finished writing ends in NULs.
+/// The name on a log's `Listener:` line, in a game log (UTF-8) or a chat
+/// log (UTF-16). The log is read as bytes: a log EVE has not finished
+/// writing ends in NULs.
 fn listener(path: &Path) -> Option<String> {
     use std::io::Read;
     let mut head = Vec::new();
@@ -308,7 +369,19 @@ fn listener(path: &Path) -> Option<String> {
 }
 
 fn parse_listener(head: &[u8]) -> Option<String> {
-    let text = String::from_utf8_lossy(head);
+    let text = match head {
+        // A chat log, with its byte order mark.
+        [0xff, 0xfe, rest @ ..] => {
+            let units: Vec<u16> = rest
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&b| u16::from_le_bytes(b))
+                .collect();
+            String::from_utf16_lossy(&units)
+        }
+        _ => String::from_utf8_lossy(head).into_owned(),
+    };
     let line = text.lines().find(|l| l.contains("Listener:"))?;
     let name = line.split_once("Listener:")?.1.replace(['\r', '\0'], "");
     let name = name.trim();
@@ -347,6 +420,64 @@ mod tests {
         let log = b"------------------------------------------------------------\r\n  Gamelog\r\n  Listener: Some Pilot\r\n  Session Started: 2026.11.27 20:00:00\r\n\0\0\0";
         assert_eq!(parse_listener(log), Some("Some Pilot".into()));
         assert_eq!(parse_listener(b"no header\0\0"), None);
+    }
+
+    fn utf16(text: &str) -> Vec<u8> {
+        let mut bytes = vec![0xff, 0xfe];
+        bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        bytes
+    }
+
+    #[test]
+    fn parses_a_chat_log_listener() {
+        let log = utf16("\r\n  Channel Name:    Local\r\n  Listener:        Ana Prime\r\n");
+        assert_eq!(parse_listener(&log), Some("Ana Prime".into()));
+    }
+
+    #[test]
+    fn sees_who_played_lately() {
+        use std::time::Duration;
+        let root = crate::test_dir::TestDir::new();
+        let (game, chat) = (root.join("Gamelogs"), root.join("Chatlogs"));
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::create_dir_all(&chat).unwrap();
+        let now = SystemTime::now();
+        let write = |path: PathBuf, bytes: Vec<u8>, ago: u64| {
+            std::fs::write(&path, bytes).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(now - Duration::from_secs(ago)).unwrap();
+        };
+        let game_log = |name: &str| format!("  Gamelog\r\n  Listener: {name}\r\n").into_bytes();
+        let chat_log = |name: &str| utf16(&format!("  Listener:        {name}\r\n"));
+        let day = 86_400;
+        write(
+            game.join("20261220_100000_91.txt"),
+            game_log("Ana Prime"),
+            3 * day,
+        );
+        // Ana's newest log is a chat log.
+        write(
+            chat.join("Local_20261222_100000_91.txt"),
+            chat_log("Ana Prime"),
+            day,
+        );
+        write(
+            chat.join("Local_20261222_100000_92.txt"),
+            chat_log("Bo Second"),
+            2 * day,
+        );
+        // Too long ago.
+        write(
+            game.join("20261001_100000_93.txt"),
+            game_log("Cy Old"),
+            60 * day,
+        );
+        // Not a log.
+        write(game.join("notes.txt"), game_log("Di Stray"), 0);
+        let seen = seen_in(&[&game, &chat], now - Duration::from_secs(30 * day));
+        let names: Vec<&str> = seen.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Ana Prime", "Bo Second"]);
+        assert_eq!(seen[0].at, now - Duration::from_secs(day));
     }
 
     #[test]
