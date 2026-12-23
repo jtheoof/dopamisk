@@ -915,7 +915,9 @@ impl Map {
         Some(popup::Watch {
             eye: *self.eyes.get(&system)?,
             read: sight.read.read,
+            id: sight.source.clone(),
             source: source.map(|s| s.name.clone()).unwrap_or_default().into(),
+            alerts: source.is_none_or(|s| s.alerts_in(system)),
         })
     }
 

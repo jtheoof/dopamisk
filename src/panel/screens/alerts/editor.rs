@@ -15,13 +15,12 @@ use gpui::{
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
-use gpui_kit_assets::IconName;
 
 use super::draft::{split, typed, Draft, Kind, Step};
 use super::popup::Popups;
 use super::{is_narrow, room, Alerts, Page};
 use crate::alerts::installed::{self, Theme};
-use crate::alerts::rules::{duration, BuiltIn, Happening, Near, Reported, Sound};
+use crate::alerts::rules::{duration, BuiltIn, Happening, Near, Reported, Sees, Sound};
 use crate::alerts::sound;
 use crate::eve_data;
 use crate::eve_login::{Known, Use};
@@ -44,6 +43,8 @@ const JUMPS: [u32; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 30, 50];
 const PAUSES: [u32; 9] = [0, 10, 30, 60, 120, 300, 600, 1800, 3600];
 /// How long without combat until it's over, in seconds.
 const OVER: [u32; 6] = [10, 20, 30, 60, 120, 300];
+/// How many hostiles at least, to choose from.
+const HOSTILES: [u32; 9] = [2, 3, 5, 10, 15, 20, 30, 50, 100];
 
 const URGENCY_HELP: &str = "How the desktop shows it. Critical usually stays until dismissed and \
                             gets through Do Not Disturb; Low and Normal usually close after a \
@@ -79,6 +80,7 @@ pub struct Editor {
     from: Choices<Choice<u32>>,
     to: Choices<Choice<u32>>,
     class: Choices<Choice<String>>,
+    hostiles: Choices<Choice<u32>>,
     channel: Choices<Choice<Option<String>>>,
     over: Choices<Choice<u32>>,
     pause: Choices<Choice<u32>>,
@@ -188,6 +190,7 @@ impl Editor {
             d.intel.from = d.intel.from.min(n);
         });
         let class = choices!(|d: &mut Draft, class: String| d.intel.ship_classes.push(class));
+        let hostiles = choices!(|d: &mut Draft, n: u32| d.watchers.hostiles = n);
         let channel = choices!(|d: &mut Draft, channel| d.chat.channel = channel);
         let over = choices!(|d: &mut Draft, secs| d.game.over_secs = secs);
         let pause = choices!(|d: &mut Draft, secs| d.set_pause(secs));
@@ -252,6 +255,7 @@ impl Editor {
             from,
             to,
             class,
+            hostiles,
             channel,
             over,
             pause,
@@ -395,6 +399,11 @@ impl Editor {
             .filter(|c| !d.intel.ship_classes.iter().any(|chosen| chosen == c));
         let left = left.map(|c| Choice::new(c.to_string(), c.to_string()));
         self.class.set(left.collect(), None, window, cx);
+        let n = d.watchers.hostiles;
+        let hostiles = with(&HOSTILES, n)
+            .into_iter()
+            .map(|n| Choice::new(n, n.to_string()));
+        self.hostiles.set(hostiles.collect(), Some(&n), window, cx);
 
         let mut found: Vec<String> = channels.iter().cloned().collect();
         if let Some(chosen) = d.chat.channel.clone().filter(|c| !found.contains(c)) {
@@ -524,6 +533,7 @@ impl Editor {
     ) -> Vec<AnyElement> {
         match d.kind() {
             Some(Kind::Intel) => self.intel(d, narrow, cx),
+            Some(Kind::Watchers) => self.watchers(d, narrow, cx),
             Some(Kind::Game) => self.game(d, narrow),
             Some(Kind::Chat) => self.chat(d, narrow),
             Some(Kind::Threat) => self.threat(d, cx),
@@ -540,6 +550,17 @@ impl Editor {
         chosen: &[T],
         list: fn(&mut Draft) -> &mut Vec<T>,
     ) -> AnyElement {
+        self.ticks(label, item, chosen, list).into_any_element()
+    }
+
+    /// The checkbox that puts `item` in a list or takes it out.
+    fn ticks<T: Copy + PartialEq + 'static>(
+        &self,
+        label: &'static str,
+        item: T,
+        chosen: &[T],
+        list: fn(&mut Draft) -> &mut Vec<T>,
+    ) -> Checkbox {
         let state = self.state.clone();
         Checkbox::new(label)
             .label(label)
@@ -558,7 +579,6 @@ impl Editor {
                     )
                 })
             })
-            .into_any_element()
     }
 
     /// A checkbox for something that's on or off.
@@ -570,9 +590,15 @@ impl Editor {
             .on_change(move |on, _, cx| state.update(cx, |s, cx| s.change(|d| set(d, on), cx)))
     }
 
-    fn intel(&self, d: &Draft, narrow: bool, cx: &Context<Self>) -> Vec<AnyElement> {
-        let boxes =
-            Reported::ALL.map(|r| self.check(r.label(), r, &d.intel.of, |d| &mut d.intel.of));
+    /// The pilots it's about, by name.
+    fn pilots(&self, narrow: bool) -> FormRow {
+        line("Pilots", narrow).child(filling(
+            TextInput::new(&self.pilots).placeholder("Names, with commas between them"),
+        ))
+    }
+
+    /// The ship classes it's about, each removed by pressing it.
+    fn classes(&self, d: &Draft, narrow: bool) -> FormRow {
         let classes = d.intel.ship_classes.iter().map(|class| {
             let (state, gone) = (self.state.clone(), class.clone());
             Button::new(SharedString::from(format!("class-{class}")), class.clone())
@@ -583,6 +609,56 @@ impl Editor {
                     state.update(cx, |s, cx| s.change(change, cx))
                 })
         });
+        line("Ship Classes", narrow)
+            .child(filling(
+                Dropdown::new(&self.class).placeholder("Pick a class"),
+            ))
+            .children(classes)
+    }
+
+    /// Near what, and how near.
+    fn place(&self, d: &Draft, narrow: bool, cx: &Context<Self>) -> Section {
+        let system = matches!(d.intel.near, Near::System(_));
+        Section::new("Where")
+            .child(
+                line("Near", narrow)
+                    .child(filling(Dropdown::new(&self.near)))
+                    .when(system, |r| {
+                        r.child(filling(
+                            TextInput::new(&self.system)
+                                .placeholder("System")
+                                .accessibility_label("System"),
+                        ))
+                    }),
+            )
+            .child(
+                line("Distance", narrow)
+                    .child(words("From"))
+                    .child(amount(
+                        Dropdown::new(&self.from).accessibility_label("Nearest, in Jumps"),
+                    ))
+                    .child(words("to"))
+                    .child(amount(
+                        Dropdown::new(&self.to).accessibility_label("Farthest, in Jumps"),
+                    )),
+            )
+            // Asked of EVE for reports only, for now.
+            .when(!system && d.kind() == Some(Kind::Intel), |s| {
+                s.child(
+                    self.flag("Only Undocked Characters", d.intel.undocked, |d, on| {
+                        d.intel.undocked = on
+                    }),
+                )
+            })
+            .when(
+                d.kind() == Some(Kind::Intel) && d.intel.asks_docked(),
+                |s| s.children(self.unknown(d, cx)),
+            )
+    }
+
+    fn intel(&self, d: &Draft, narrow: bool, cx: &Context<Self>) -> Vec<AnyElement> {
+        let boxes =
+            Reported::ALL.map(|r| self.check(r.label(), r, &d.intel.of, |d| &mut d.intel.of));
         // Where reports come from, and not one more of them.
         let on = self.shared.config(cx).intel.kills;
         let says = if on {
@@ -608,55 +684,98 @@ impl Editor {
         let what = Section::new("What Is Reported")
             .subtitle("Any one of these sets it off. Friends don't, unless you name them.")
             .child(several(boxes))
-            .child(line("Pilots", narrow).child(filling(
-                TextInput::new(&self.pilots).placeholder("Names, with commas between them"),
-            )))
-            .child(
-                line("Ship Classes", narrow)
-                    .child(filling(
-                        Dropdown::new(&self.class).placeholder("Pick a class"),
-                    ))
-                    .children(classes),
-            )
+            .child(self.pilots(narrow))
+            .child(self.classes(d, narrow))
             .child(kills);
-        let system = matches!(d.intel.near, Near::System(_));
-        let place = Section::new("Where")
-            .child(
-                line("Near", narrow)
-                    .child(filling(Dropdown::new(&self.near)))
-                    .when(system, |r| {
-                        r.child(filling(
-                            TextInput::new(&self.system)
-                                .placeholder("System")
-                                .accessibility_label("System"),
-                        ))
-                    }),
-            )
-            .child(
-                line("Distance", narrow)
-                    .child(words("From"))
-                    .child(amount(
-                        Dropdown::new(&self.from).accessibility_label("Nearest, in Jumps"),
-                    ))
-                    .child(words("to"))
-                    .child(amount(
-                        Dropdown::new(&self.to).accessibility_label("Farthest, in Jumps"),
-                    )),
-            )
-            .when(!system, |s| {
-                s.child(
-                    self.flag("Only Undocked Characters", d.intel.undocked, |d, on| {
-                        d.intel.undocked = on
-                    }),
-                )
-            })
-            .when(d.intel.asks_docked(), |s| s.children(self.unknown(d, cx)));
+        let place = self.place(d, narrow, cx);
         // First where, which a small window would have out of sight.
         let place = column(size::S24)
             .children(needs_channels(&self.shared, cx))
             .child(place);
         let place = div().children(self.rows_start(d)).child(place);
         vec![place.into_any_element(), what.into_any_element()]
+    }
+
+    fn watchers(&self, d: &Draft, narrow: bool, cx: &Context<Self>) -> Vec<AnyElement> {
+        let w = &d.watchers;
+        let of = |s: Sees| self.check(s.label(), s, &w.of, |d| &mut d.watchers.of);
+        let at_least = (self.ticks(Sees::AtLeast.label(), Sees::AtLeast, &w.of, |d| {
+            &mut d.watchers.of
+        }))
+        .accessibility_label("At Least So Many Hostiles");
+        let count = Dropdown::new(&self.hostiles).accessibility_label("How Many Hostiles");
+        let at_least = div()
+            .flex()
+            .items_center()
+            .gap(size::S8)
+            .pb(size::S4)
+            .child(at_least)
+            .child(amount(count))
+            .child(words("Hostiles"));
+        // Those about who is there together, in the sentence's order.
+        let sees = Section::new("When")
+            .subtitle("Any one of these sets it off.")
+            .child(several([of(Sees::Hostiles), of(Sees::Joins)]))
+            .child(at_least)
+            .child(several([of(Sees::Clear), of(Sees::Blind)]));
+        let who = Section::new("Who")
+            .subtitle("Friends never count, nor are they counted.")
+            .help(
+                "For Hostiles Appear, A Hostile Joins and At Least. Ship classes count only when \
+                 the watcher says what each pilot flies.",
+            )
+            .child(self.flag("Any Pilot", w.any_pilot, |d, on| d.watchers.any_pilot = on))
+            .child(self.pilots(narrow))
+            .child(self.classes(d, narrow));
+        // First where, which a small window would have out of sight.
+        let place = column(size::S24)
+            .children(needs_watchers(&self.shared, cx))
+            .child(self.place(d, narrow, cx));
+        let place = div().children(self.rows_start(d)).child(place);
+        let mut sections = vec![
+            place.into_any_element(),
+            sees.into_any_element(),
+            who.into_any_element(),
+        ];
+        sections.extend(self.which(d, cx).map(|w| w.into_any_element()));
+        sections
+    }
+
+    /// Which watchers, when there's a choice: all of them, or those ticked.
+    fn which(&self, d: &Draft, cx: &Context<Self>) -> Option<Section> {
+        let w = &d.watchers;
+        // Those set up, and any the rule names that aren't any more.
+        let sources = self.shared.config(cx).intel.sources.iter();
+        let mut names: Vec<String> = sources.map(|s| s.name.clone()).collect();
+        for name in &w.watchers {
+            if !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+                names.push(name.clone());
+            }
+        }
+        if names.len() < 2 && w.watchers.is_empty() {
+            return None;
+        }
+        let ticked = names.iter().filter(|n| w.watches(n)).count();
+        let all = std::rc::Rc::new(names.clone());
+        let boxes = names.iter().enumerate().map(|(i, name)| {
+            let (state, all, name) = (self.state.clone(), all.clone(), name.clone());
+            let on = w.watches(&name);
+            Checkbox::new(("watcher", i))
+                .label(name.clone())
+                .checked(on)
+                // The last one stays: an alert about none would never go off.
+                .disabled(on && ticked == 1)
+                .on_change(move |on, _, cx| {
+                    let pick =
+                        |d: &mut Draft| pick_watcher(&mut d.watchers.watchers, &all, &name, on);
+                    state.update(cx, |s, cx| s.change(pick, cx))
+                })
+                .into_any_element()
+        });
+        let which = Section::new("Which Watchers")
+            .subtitle("When all are ticked, those you add later count too.")
+            .child(several(boxes));
+        Some(which)
     }
 
     /// Which of the rule's characters EVE doesn't tell about, and what to do.
@@ -874,14 +993,15 @@ impl Editor {
     }
 }
 
-fn icon(kind: Kind) -> IconName {
-    match kind {
+fn icon(kind: Kind) -> Icon {
+    Icon::from(match kind {
+        Kind::Watchers => return icons::website(),
         Kind::Intel => icons::INTEL,
         Kind::Game => icons::PILOT,
         Kind::Chat => icons::REPORTS,
         Kind::Threat => icons::THREATS,
         Kind::Eve => icons::EVE,
-    }
+    })
 }
 
 /// The kinds of alerts, to pick what the new one is.
@@ -902,6 +1022,44 @@ pub fn kinds(
         let apart = div().flex_none().py(size::S4).child(choice);
         apart.into_any_element()
     })
+}
+
+/// Tick or untick the watcher `name` among `all`; none ticked is all of
+/// them. The last one stays: an alert about none would never go off.
+fn pick_watcher(chosen: &mut Vec<String>, all: &[String], name: &str, on: bool) {
+    let mut picked: Vec<String> = match chosen.is_empty() {
+        true => all.to_vec(),
+        false => chosen.clone(),
+    };
+    picked.retain(|n| !n.eq_ignore_ascii_case(name));
+    if on {
+        picked.push(name.to_string());
+    }
+    if picked.is_empty() {
+        return;
+    }
+    let every = all
+        .iter()
+        .all(|a| picked.iter().any(|p| p.eq_ignore_ascii_case(a)));
+    *chosen = match every {
+        true => Vec::new(),
+        false => all.iter().filter(|a| picked.contains(a)).cloned().collect(),
+    };
+}
+
+/// What alerts about intel watchers lack, if they do.
+pub fn needs_watchers(shared: &Shared, cx: &App) -> Option<AnyElement> {
+    if !shared.config(cx).intel.sources.is_empty() {
+        return None;
+    }
+    let set_up = Button::new("set-up-watchers", "Set Up Intel Watchers")
+        .on_click(|_, _, cx| show_screen("Intel Sources", cx));
+    let note = "No intel watcher is set up yet.";
+    let says = column(size::S8)
+        .items_start()
+        .child(Note::new(note, Tone::Negative))
+        .child(set_up);
+    Some(says.into_any_element())
 }
 
 /// What alerts about intel lack, if they do.
@@ -1233,6 +1391,23 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ticking_watchers() {
+        let all: Vec<String> = ["Tower", "Eye", "Spire"].map(String::from).into();
+        let mut chosen = Vec::new();
+        let mut tick = |name: &str, on: bool| {
+            pick_watcher(&mut chosen, &all, name, on);
+            chosen.clone()
+        };
+        // None is all of them.
+        assert_eq!(tick("eye", false), ["Tower", "Spire"]);
+        assert_eq!(tick("Tower", false), ["Spire"]);
+        // The last one stays.
+        assert_eq!(tick("Spire", false), ["Spire"]);
+        assert_eq!(tick("Eye", true), ["Eye", "Spire"]);
+        assert!(tick("Tower", true).is_empty());
+    }
 
     #[test]
     fn sounds_are_in_groups_with_the_chosen_one() {

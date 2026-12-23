@@ -21,7 +21,7 @@ const CONTEXT_WITHIN: i64 = 300;
 /// replaces a lot.
 const EARLIER: usize = 12;
 /// The last ship a pilot flew is remembered of so many pilots at most.
-const FLOWN: usize = 500;
+pub const FLOWN: usize = 500;
 
 /// A message of an intel channel, read.
 #[derive(Debug, Clone, PartialEq)]
@@ -751,14 +751,25 @@ impl State {
             })
             .collect();
         let mut found = read.found.clone();
+        // Those it doesn't say the ship of are still in what they were said
+        // to fly here, and it's among the ships, as a report has it.
         let mut ships: BTreeMap<u32, u32> = BTreeMap::new();
         for found in &mut found {
-            if let Found::Pilot { id, ship, .. } = found {
-                *ship = ship.or(flew.get(id).copied());
-                // Not of those nobody said it of.
+            if let Found::Pilot {
+                id,
+                ship: ship @ None,
+                ..
+            } = found
+            {
+                *ship = flew.get(id).copied();
                 if let Some(ship) = ship {
                     *ships.entry(*ship).or_default() += 1;
                 }
+            }
+        }
+        for found in &mut found {
+            if let Found::Ship { ship, count } = found {
+                *count += ships.remove(ship).unwrap_or(0);
             }
         }
         found.extend((ships.into_iter()).map(|(ship, count)| Found::Ship { ship, count }));
@@ -800,7 +811,7 @@ impl State {
 
 /// `id` flew `ship` in `system`, if it's known, at `time`, unless they
 /// were seen in another since.
-fn remember(flown: &mut Flown, id: u64, ship: u32, time: i64, system: Option<usize>) {
+pub fn remember(flown: &mut Flown, id: u64, ship: u32, time: i64, system: Option<usize>) {
     let flew = Flew { ship, time, system };
     match flown.get_mut(&id) {
         Some(last) if last.time > time => {}
@@ -833,6 +844,16 @@ impl Means {
             _ => true,
         }
     }
+}
+
+/// Count the ships `found`'s pilots fly, as a report counts them: none of
+/// those nobody said what they fly.
+pub fn with_ships(found: &mut Vec<Found>) {
+    let mut ships: BTreeMap<u32, u32> = BTreeMap::new();
+    for ship in found.iter().filter_map(Found::flown) {
+        *ships.entry(ship).or_default() += 1;
+    }
+    found.extend((ships.into_iter()).map(|(ship, count)| Found::Ship { ship, count }));
 }
 
 /// The systems a pilot may be known in, so that not all have to be searched.
@@ -1507,7 +1528,11 @@ mod tests {
         let there = watch(&chat, &[("HED-GP", 115, false, both)]);
         assert_eq!(there.at("SV5-8N"), "Bob");
         // In two that are watched, he's where he was read last.
-        let bob = || vec![pilot(1, "Bob", Some(sabre))];
+        let bob = || {
+            let mut bob = vec![pilot(1, "Bob", Some(sabre))];
+            with_ships(&mut bob);
+            bob
+        };
         let reads = [("HED-GP", 131, false, bob()), ("SV5-8N", 135, false, bob())];
         let moved = watch(&chat, &reads);
         assert_eq!(moved.at("HED-GP"), "Bubbles, GateCamp");

@@ -41,7 +41,10 @@ pub fn card<'a>(
     stats: impl Fn(u64) -> Option<&'a Stats>,
 ) -> Option<Card> {
     let drawn = !matches!(note.origin, Origin::Chat | Origin::Game);
-    let says = (note.origin == Origin::Grid && note.found.is_empty()).then(|| note.text.clone());
+    // Said in words, nobody being there: an empty grid, a watcher's system
+    // clear again or blind.
+    let says = (matches!(note.origin, Origin::Grid | Origin::Website) && note.found.is_empty())
+        .then(|| note.text.clone());
     if !drawn || note.system.is_none() || (note.found.is_empty() && says.is_none()) {
         return None;
     }

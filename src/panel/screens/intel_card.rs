@@ -6,7 +6,7 @@ use std::panic::Location;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, ClickEvent, Div, ElementId, Hsla, Role, SharedString,
+    div, prelude::*, AnyElement, App, ClickEvent, Div, ElementId, Entity, Hsla, Role, SharedString,
     Stateful, StyleRefinement, Window,
 };
 use gpui_component::Icon;
@@ -16,7 +16,8 @@ use crate::eve_data::{self, universe::Universe};
 use crate::intel::popup::{self, Flies, Popup, Row, What};
 use crate::intel::source::Source;
 use crate::map::colors::{rounded_security, security_color};
-use crate::panel::kit::{self, flag, frame, icons, Badge, Tip as _};
+use crate::panel::intel_sources::IntelSources;
+use crate::panel::kit::{self, flag, frame, icons, Badge, Button, Tip as _};
 use crate::panel::pilots::{logo, Known, Record, Viewer};
 use crate::panel::screens::intel_pictures::{class_of, symbol};
 use crate::panel::screens::intel_rows::source_mark;
@@ -85,6 +86,41 @@ pub fn bell(alerts: &[String], t: &Tokens) -> Option<Stateful<Div>> {
             .tip(which)
             .child(Icon::new(icons::ALERTS).size(size::ICON)),
     )
+}
+
+/// Who watches a system, and whether what it sees there may alert.
+#[derive(Clone)]
+pub struct Watching {
+    /// The source's ID and name.
+    pub id: String,
+    pub name: SharedString,
+    pub alerts: bool,
+    pub sources: Entity<IntelSources>,
+}
+
+impl Watching {
+    /// Turns alerts for what it sees in `system`, so named, on or off at once.
+    pub fn bell(&self, system: usize, name: &str) -> Button {
+        let on = self.alerts;
+        let (icon, label) = match on {
+            true => (icons::ALERTS, format!("Turn Off Alerts for {name}")),
+            false => (icons::NO_ALERTS, format!("Turn On Alerts for {name}")),
+        };
+        let says = match on {
+            true => format!("What {} sees here may alert.", self.name),
+            false => format!("What {} sees here doesn't alert.", self.name),
+        };
+        let (id, sources) = (self.id.clone(), self.sources.clone());
+        Button::icon_only(("watch-alerts", system), icon, label.clone())
+            .bare()
+            .small()
+            .tip(format!("{label}\n{says}"))
+            .on_click(move |_, _, cx| {
+                // Not for the row it's in as well.
+                cx.stop_propagation();
+                sources.update(cx, |s, cx| s.alerts(&id, system, !on, cx));
+            })
+    }
 }
 
 /// The tag of a whole system: the worst of its pilots', with how many

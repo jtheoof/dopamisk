@@ -8,7 +8,7 @@ use gpui::{prelude::*, App, Context, Entity, Subscription};
 
 use super::eve_notifications::{self as eve, EveNotifications};
 use super::intel::{AskedFor, Intel, News, Told};
-use super::intel_sources::{logged_out, IntelSources, LoggedIn};
+use super::intel_sources::{logged_out, IntelSources, LoggedIn, Saw};
 use super::mining::{sources::Stopped, Mining};
 use super::standings::Standings;
 use super::store::Store;
@@ -19,6 +19,7 @@ use crate::intel::follow::{Heard, HISTORY};
 use crate::intel::kills::Kill;
 use crate::intel::positions::now;
 use crate::intel::range::Range;
+use crate::intel::website::Watch;
 use crate::map::intel::kills_begin_within;
 use crate::notifications::Notification;
 
@@ -75,6 +76,7 @@ impl Happened {
                     cx.subscribe(intel, |h, _, asked: &AskedFor, cx| h.asked_for(asked, cx)),
                     cx.subscribe(mining, |h, _, stopped: &Stopped, cx| h.stopped(stopped, cx)),
                     cx.subscribe(sources, |h, _, logged: &LoggedIn, cx| h.logged(logged, cx)),
+                    cx.subscribe(sources, |h, _, saw: &Saw, cx| h.saw(saw, cx)),
                     cx.subscribe(eve, |h, _, event: &eve::Event, cx| h.notified(event, cx)),
                 ],
             };
@@ -195,6 +197,26 @@ impl Happened {
     #[cfg_attr(not(unix), allow(dead_code))]
     pub fn identify(&mut self, alert: u64, note: Notification, cx: &mut Context<Self>) {
         self.history.identify(alert, note);
+        self.settled(cx);
+    }
+
+    /// An intel watcher saw Local change.
+    fn saw(&mut self, saw: &Saw, cx: &mut Context<Self>) {
+        for watch in &saw.watched {
+            self.history.watched(&saw.name, watch);
+        }
+        self.settled(cx);
+    }
+
+    /// Alerts with these sentences went off for what a watcher saw.
+    pub fn asked_watch(
+        &mut self,
+        watcher: &str,
+        watch: &Watch,
+        because: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        self.history.asked_watch(watcher, watch, because);
         self.settled(cx);
     }
 

@@ -50,7 +50,7 @@ use crate::notify::Urgency;
 use crate::panel::eve_notifications as eve;
 use crate::panel::history::{Arrival, Form, Forms, Place};
 use crate::panel::intel::{AskedFor, Intel, News, Told};
-use crate::panel::intel_sources::{logged_out, LoggedIn};
+use crate::panel::intel_sources::{logged_out, LoggedIn, Saw};
 use crate::panel::kit::icons;
 use crate::panel::layer;
 use crate::panel::theme::size;
@@ -275,8 +275,39 @@ impl Alerts {
             this.logged(logged, cx);
         })
         .detach();
+        cx.subscribe(&self.shared.sources, |this, _, saw: &Saw, cx| {
+            this.saw(saw, cx);
+        })
+        .detach();
         #[cfg(unix)]
         self.watch_sightings(cx);
+    }
+
+    /// An intel watcher saw something change. Messages has a line of it,
+    /// which gets the alerts' bell.
+    fn saw(&mut self, saw: &Saw, cx: &mut Context<Self>) {
+        let positions = self.shared.intel.read(cx).positions.clone();
+        self.engine.positions = positions.to_vec();
+        self.engine.docked.clear();
+        let now = now();
+        let sources = &self.shared.config(cx).intel.sources;
+        let Some(source) = sources.iter().find(|s| s.id == saw.id) else {
+            return;
+        };
+        // Not of the systems it doesn't alert for.
+        let watched: Vec<_> = saw
+            .watched
+            .iter()
+            .filter_map(|w| source.for_alerts(w))
+            .collect();
+        for watch in &watched {
+            if let Some(alert) = self.engine.watched(&saw.name, watch, now) {
+                let because = alert.note.because.clone();
+                let happened = self.shared.happened.clone();
+                happened.update(cx, |h, cx| h.asked_watch(&saw.name, watch, &because, cx));
+                self.alert(&alert, cx);
+            }
+        }
     }
 
     /// An intel website logged us out: a card leads to where a new key or

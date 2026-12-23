@@ -815,6 +815,21 @@ impl PopupView {
                     .text_color(color(t.text_strong))
                     .child(s)
             });
+            // A watcher's: "3 hostiles in Local, 1 joined".
+            let note = &card.alert.note;
+            let joined = note.facts.iter().find(|(what, _)| *what == "Joined");
+            let joined = joined.map(|(_, names)| names.split(", ").count());
+            let local = (note.origin == Origin::Website && count.is_some()).then(|| {
+                let words = match joined {
+                    Some(n) => format!("in Local, {n} joined"),
+                    None => "in Local".to_string(),
+                };
+                div()
+                    .flex_initial()
+                    .min_w_0()
+                    .text_color(color(t.text))
+                    .child(Truncated::new(("local", card.id), words))
+            });
             let count = count.or(says.map(|s| s.into_any_element()));
             let alerts = (!alerts.is_empty()).then(|| alert(alerts, &look));
             let summary = (count.is_some() || alerts.is_some()).then(|| {
@@ -823,6 +838,7 @@ impl PopupView {
                     .gap(size::S8)
                     .child(source_mark("from", &from, None, None, &t))
                     .children(count)
+                    .children(local)
                     .children(alerts)
                     // Last: they may come later, and nothing moves.
                     .children(worst)

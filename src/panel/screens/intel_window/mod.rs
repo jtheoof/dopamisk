@@ -689,11 +689,9 @@ impl IntelWindowView {
         let term = self.term(cx);
         let known = self.known(cx);
         let intel = self.shared.intel.read(cx);
-        let (flown, jumps, heard) = (
-            intel.flown.clone(),
-            intel.jumps.clone(),
-            intel.heard.clone(),
-        );
+        let (jumps, heard) = (intel.jumps.clone(), intel.heard.clone());
+        // The watchers' too.
+        let flown = self.shared.sources.read(cx).flown.clone();
         let who = self.shared.standings.read(cx).known();
         let happened = self.shared.happened.read(cx);
         let (entries, kills) = (happened.kept().to_vec(), happened.kills().clone());
@@ -1438,6 +1436,7 @@ fn draw_line(
         new: this.is_new(row.system, cx),
         open: this.open == Some(row.system),
         picked: this.picked == Some(row.system),
+        watch: watching(row.system, &shared, cx),
     };
     let who = shared.standings.read(cx).known();
     let jumps = shared.intel.read(cx).jumps.clone();
@@ -1466,6 +1465,23 @@ fn draw_line(
         };
         let below = details.map(|d| d.draw(&drawing, &shared, messages, window, cx));
         systems::row(row, &state, &drawing, press, below, window, cx)
+    })
+}
+
+/// Who watches `system`, if somebody does.
+fn watching(
+    system: usize,
+    shared: &Shared,
+    cx: &App,
+) -> Option<crate::panel::screens::intel_card::Watching> {
+    let sight = shared.sources.read(cx).sights.get(&system)?;
+    let sources = &shared.config(cx).intel.sources;
+    let source = sources.iter().find(|s| s.id == sight.source)?;
+    Some(crate::panel::screens::intel_card::Watching {
+        id: source.id.clone(),
+        name: source.name.clone().into(),
+        alerts: source.alerts_in(system),
+        sources: shared.sources.clone(),
     })
 }
 

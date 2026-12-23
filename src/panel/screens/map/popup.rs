@@ -45,8 +45,11 @@ pub struct Watch {
     pub eye: Eye,
     /// When Local was last read, Unix time.
     pub read: i64,
-    /// Who says so: the source's name.
+    /// Who says so: the source's ID and name.
+    pub id: String,
     pub source: SharedString,
+    /// Whether what it sees there may alert.
+    pub alerts: bool,
 }
 
 impl Watch {

@@ -154,7 +154,7 @@ impl Panel {
         // Watched systems are on the map: another window has no use for them.
         let elsewhere = alone && !matches!(mode, Mode::Window(UiRequest::ShowOnMap(_)));
         let eve = EveNotifications::start(&store, &logins, !alone, cx);
-        let sources = IntelSources::start(&store, &standings, !elsewhere, cx);
+        let sources = IntelSources::start(&store, &standings, &intel, !elsewhere, cx);
         let shared = Shared {
             store: store.clone(),
             live,

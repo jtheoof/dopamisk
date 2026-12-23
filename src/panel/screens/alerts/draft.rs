@@ -2,8 +2,8 @@
 //! Without widgets.
 
 use crate::alerts::rules::{
-    AlertSettings, BuiltIn, Chat, Eve, Game, Happening, Intel, Near, Reported, Rule, Sound, Threat,
-    When,
+    AlertSettings, BuiltIn, Chat, Eve, Game, Happening, Intel, Near, Reported, Rule, Sees, Sound,
+    Threat, Watchers, When,
 };
 use crate::eve_data;
 use crate::eve_notifications::kinds::Group;
@@ -13,6 +13,7 @@ use crate::notify::Urgency;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Intel,
+    Watchers,
     Threat,
     Game,
     Eve,
@@ -20,11 +21,19 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [Kind::Intel, Kind::Threat, Kind::Game, Kind::Eve, Kind::Chat];
+    pub const ALL: [Kind; 6] = [
+        Kind::Intel,
+        Kind::Watchers,
+        Kind::Threat,
+        Kind::Game,
+        Kind::Eve,
+        Kind::Chat,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Kind::Intel => "Intel Is Reported",
+            Kind::Watchers => "Intel Watchers See",
             Kind::Threat => "In-Game Threat",
             Kind::Game => "It Happens to You",
             Kind::Eve => "EVE Notifies You",
@@ -36,6 +45,7 @@ impl Kind {
     pub fn says(self) -> &'static str {
         match self {
             Kind::Intel => "Pilots, ships or a gate camp, near you or near a system.",
+            Kind::Watchers => "Hostiles come and go where an intel watcher reads Local.",
             Kind::Threat => "A hostile in Local, or something new on your overview.",
             Kind::Game => "You're attacked, decloaked or invited to a conversation.",
             Kind::Eve => "A structure is attacked, fuel runs low or a war is declared.",
@@ -75,7 +85,10 @@ pub struct Draft {
     step: Step,
     /// None until it's picked.
     kind: Option<Kind>,
+    /// Also where and whom for intel watchers: the same fields.
     pub intel: Intel,
+    /// What intel watchers see, and which.
+    pub watchers: Watchers,
     pub game: Game,
     pub chat: Chat,
     pub threat: Threat,
@@ -93,7 +106,7 @@ pub struct Draft {
     start: Option<Chosen>,
 }
 
-type Chosen = (Intel, Game, Chat, Threat, Eve, Rule);
+type Chosen = (Intel, Game, Chat, Threat, Eve, Rule, Watchers);
 
 impl Draft {
     /// To change `rule`.
@@ -122,6 +135,7 @@ impl Draft {
             step,
             kind: None,
             intel: hostiles(Near::AnyCharacter, 5),
+            watchers: Watchers::default(),
             game: Game::default(),
             chat: Chat::default(),
             threat: Threat {
@@ -142,6 +156,29 @@ impl Draft {
             When::Intel(intel) => {
                 draft.intel = intel;
                 Kind::Intel
+            }
+            When::Watchers(watchers) => {
+                let intel = watchers.as_intel();
+                let Intel {
+                    near,
+                    from,
+                    to,
+                    undocked,
+                    pilots,
+                    ship_classes,
+                    ..
+                } = intel;
+                draft.intel = Intel {
+                    near,
+                    from,
+                    to,
+                    undocked,
+                    pilots,
+                    ship_classes,
+                    ..draft.intel
+                };
+                draft.watchers = watchers;
+                Kind::Watchers
             }
             When::Game(game) => {
                 draft.game = game;
@@ -183,6 +220,7 @@ impl Draft {
             self.threat.clone(),
             self.eve.clone(),
             does,
+            self.watchers.clone(),
         )
     }
 
@@ -303,16 +341,37 @@ impl Draft {
 
     /// The rule as it's written now.
     pub fn rule(&self) -> Rule {
-        let when = match self.kind.unwrap_or(Kind::Intel) {
-            Kind::Intel => {
-                let mut intel = self.intel.clone();
-                if let Near::System(name) = &mut intel.near {
-                    let universe = eve_data::universe();
-                    if let Some(there) = universe.find(name.trim()) {
-                        name.clone_from(&universe.systems[there].name);
-                    }
+        let near = || {
+            let mut near = self.intel.near.clone();
+            if let Near::System(name) = &mut near {
+                let universe = eve_data::universe();
+                if let Some(there) = universe.find(name.trim()) {
+                    name.clone_from(&universe.systems[there].name);
                 }
-                When::Intel(intel)
+            }
+            near
+        };
+        let when = match self.kind.unwrap_or(Kind::Intel) {
+            Kind::Intel => When::Intel(Intel {
+                near: near(),
+                ..self.intel.clone()
+            }),
+            Kind::Watchers => {
+                let intel = &self.intel;
+                // In their order, whichever they were ticked in.
+                let of = Sees::ALL.into_iter();
+                let of = of.filter(|s| self.watchers.of.contains(s)).collect();
+                When::Watchers(Watchers {
+                    of,
+                    near: near(),
+                    from: intel.from,
+                    to: intel.to,
+                    // Not asked yet for what watchers see.
+                    undocked: false,
+                    pilots: intel.pilots.clone(),
+                    ship_classes: intel.ship_classes.clone(),
+                    ..self.watchers.clone()
+                })
             }
             Kind::Game => {
                 let mut game = self.game.clone();
@@ -375,7 +434,7 @@ impl Draft {
 /// The sound for what sets an alert off: the more it matters, the louder.
 fn suits(when: &When) -> BuiltIn {
     match when {
-        When::Intel(intel) => match intel.near {
+        When::Intel(Intel { near, .. }) | When::Watchers(Watchers { near, .. }) => match near {
             Near::AnyCharacter | Near::Character(_) => BuiltIn::Warning,
             Near::System(_) => BuiltIn::Pulse,
         },
@@ -611,6 +670,36 @@ mod tests {
         assert_eq!(does(&draft), (3600, Urgency::Normal));
         draft.eve.of.clear();
         assert!(!draft.reaches(Step::Does) && draft.problem().is_some());
+    }
+
+    #[test]
+    fn an_alert_for_intel_watchers() {
+        let mut draft = Draft::blank(0);
+        draft.pick(Kind::Watchers);
+        assert!(draft.reaches(Step::Does) && !draft.is_changed());
+        // Where and who are the fields intel has.
+        draft.intel.near = Near::System(" hed-gp".into());
+        draft.intel.to = 2;
+        draft.intel.pilots = vec!["Ana Prime".into()];
+        draft.intel.undocked = true;
+        draft.watchers.of = vec![Sees::Blind, Sees::Hostiles];
+        let made = draft.rule();
+        let When::Watchers(watchers) = &made.when else {
+            panic!("{made:?}");
+        };
+        assert_eq!(watchers.near, Near::System("HED-GP".into()));
+        assert_eq!((watchers.to, watchers.undocked), (2, false));
+        assert_eq!(watchers.pilots, ["Ana Prime"]);
+        assert_eq!(watchers.of, [Sees::Hostiles, Sees::Blind]);
+        let again = Draft::filled(0, made.clone(), Step::Details);
+        assert_eq!((again.kind(), again.rule()), (Some(Kind::Watchers), made));
+        assert_eq!(again.intel.to, 2);
+        // Near a system, it sounds as intel does.
+        assert_eq!(draft.does().sound, Some(Sound::BuiltIn(BuiltIn::Warning)));
+        draft.suit();
+        assert_eq!(draft.does().sound, Some(Sound::BuiltIn(BuiltIn::Pulse)));
+        draft.watchers.of.clear();
+        assert!(!draft.reaches(Step::Does));
     }
 
     #[test]

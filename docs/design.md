@@ -633,6 +633,7 @@ taken:
 | Undo | takes back the last thing done | after the line that says it was done |
 | Check | asks an address once, to see what it says | beside the key or the cookie, in the form of a source or a website |
 | Pause, Resume | stops asking a source, and goes on | on its row |
+| Replace | gives way to paste another key or cookie where one is saved | after "Saved", in the form, before Check |
 | Unlock Keyring | has the desktop ask for the keyring's password | on the row of the source whose key is in it |
 | Log In Again | opens the form of a website that logged one out, its key or cookie field empty | on its row, where Unlock Keyring is; on its card; after its message in Intel |
 | Reload | reads or asks again for what's shown, with the turning arrow | next to what it reloads |
@@ -894,12 +895,22 @@ lost has them before its link.
 A pilot's ship is on their row, after a `text-secondary` "·": "Ana Prime ·
 Sabre", its symbol and picture as above. It has no row or place of its own
 among the ships then, but it's counted as before. One only remembered from
-an earlier report (Remember Ships For, in Intel Sources) is in
+an earlier report or watcher (Remember Ships For, in Intel Sources) is in
 `text-secondary` with a "?" after its name, "Sabre?", as it isn't what this
 report says. It counts nowhere: not in a crowd, a colour or an alert. Its
 tooltip says its class, then "Not in this report: seen 3m ago in HED-GP",
 or "here". What's gone, cleared or replaced, isn't given one. Messages
 never show one: only what was said.
+Messages has only what a source really said, never what Dopamisk worked
+out. An intel watcher's changes are said: a line for each, never one for
+each read, after its tower and the system: "3 hostiles in Local: Ana Prime
+· Sabre, Bob Prime, +1", "4 hostiles in Local, 1 joined: " with whoever
+came first, "No hostiles in Local any more", "Not read for 2 minutes". The
+count is in `negative`, as a report's, and the pilots and their ships are
+drawn as on a report's line, symbols and pictures too. They're what alerts would go off
+for, with the same start and the same guard against pilots coming and
+going, whatever the alerts and the systems chosen for them, and the bell
+when one did. None is news by itself, as reads come every few seconds.
 Words that ask for attention have a `warning` icon before them: they
 aren't in `warning` themselves, which isn't readable in every theme.
 "clr" and "clear" are "Clear" after a check, both in `positive`.
@@ -967,6 +978,15 @@ more than cards that keep still. There's one card for each system's Local, and o
 which then starts its time anew. Those who weren't there before come
 first; nothing more marks them. On grid they're "pilots", as they may be
 friends.
+
+About what an intel watcher saw, it's the same card, with the tower before
+the count and "in Local" after it, and ", 2 joined" when some came where
+others were: they're the first rows. A system clear again, or one the
+watcher can't see any more, has words in place of the count ("No hostiles
+in Local any more, says Tower."). The watcher's name is in the tower's
+tooltip. The bell of an alert that went off is on the watcher's line in
+Messages (see below), not on the map or in Systems, which show the
+watcher's Local as it is now.
 
 About what EVE notifies of, it's words: what happened to what, and in
 which system, is the title ("Attacked: Astrahus in HED-GP"). How long ago
@@ -1230,7 +1250,14 @@ On all of New Eden from afar there are none alone, as they'd cover the
 regions' names: hostiles have their ring there, and a system whose name
 is shown keeps its tower. The short card of a watched system is always the
 wide one, and both its cards have a line more: the tower, when Local was
-read, and at the right in `text-secondary` the watcher's name. Without
+read, and at the right in `text-secondary` the watcher's name, then on
+the card a bare bell that turns alerts for what it sees there on or off
+at once: the bell, or the bell crossed out, as they are now. Its name
+says what a click does ("Turn Off Alerts for HED-GP"), and the tooltip's
+second line how it is. A watched system's line in Intel's Systems ends
+with the same bell, crossed out always, but the bell itself only on the
+row pointed at or with the keyboard in it: elsewhere in that list a bell
+says an alert asked for the row. Pressing it doesn't press the row. Without
 intel it says "No hostiles" in `positive`, or "Unknown". Reads come every
 few seconds, so they open no card by themselves.
 

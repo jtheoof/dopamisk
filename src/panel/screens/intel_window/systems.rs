@@ -4,7 +4,10 @@
 
 use std::collections::HashSet;
 
-use gpui::{div, prelude::*, AnyElement, App, Div, Pixels, SharedString, Window};
+use gpui::{
+    div, prelude::*, AnyElement, App, Div, MouseButton, MouseDownEvent, Pixels, SharedString,
+    Window,
+};
 use gpui_component::Icon;
 
 use super::crowds::{self, Crowd, Group, Kills, What};
@@ -13,11 +16,12 @@ use super::Drawing;
 use crate::clock::ago;
 use crate::eve_data;
 use crate::feed::entry::{Mood, Said};
+use crate::intel::source::Source;
 use crate::intel::state::Found;
 use crate::map::intel::friendly;
 use crate::panel::kit::frame::{self, KeyPress};
 use crate::panel::kit::{flag, icons, Link, Truncated};
-use crate::panel::screens::intel_card::{bell, ship_tip};
+use crate::panel::screens::intel_card::{bell, ship_tip, Watching};
 use crate::panel::screens::intel_pictures::{self, marked};
 use crate::panel::screens::intel_rows::{
     alert, known_pilot, padding, part, pilot, ship_name, so_many, source_mark, system,
@@ -36,6 +40,8 @@ pub struct State {
     pub open: bool,
     /// The map it's over shows it.
     pub picked: bool,
+    /// Who watches it, if somebody does.
+    pub watch: Option<Watching>,
 }
 
 /// A system's row, which a press opens, with what's `below` it then.
@@ -75,10 +81,17 @@ pub fn row(
         .line_height(first)
         .whitespace_nowrap()
         .text_right();
+    let focus = window.use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle());
+    let focus = focus.read(cx).clone().tab_stop(true);
     let words = match &row.says {
         Says::Now(parts) => {
             let lines = parts.iter().enumerate();
-            let lines = lines.map(|(i, p)| source_line(i, p, row, look));
+            // A bell means an alert asked: one that turns alerts on or off is
+            // only seen on the row pointed at, or with the keyboard in it, but
+            // where they're off. Its room is kept, so that nothing moves.
+            let near = lit || focus.contains_focused(window, cx);
+            let watch = state.watch.as_ref().map(|w| (w, !w.alerts || near));
+            let lines = lines.map(|(i, p)| source_line(i, p, row, watch, look));
             (div().flex().flex_col().flex_1().min_w_0())
                 .when(!compact, |d| d.gap(size::S4))
                 .children(lines)
@@ -96,8 +109,6 @@ pub fn row(
                 )
         }
     };
-    let focus = window.use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle());
-    let focus = focus.read(cx).clone().tab_stop(true);
     let ring = frame::shows_ring(&focus, window);
     let keys = KeyPress::new(&id, &focus, window, cx);
     let dot = state.new.then(|| {
@@ -275,8 +286,15 @@ fn line_of(part: &Part, look: &Drawing) -> Pixels {
     intel_pictures::line(look.side().filter(|_| !part.named().is_empty()))
 }
 
-/// What one source says, after its icon.
-fn source_line(i: usize, said: &Part, row: &System, look: &Drawing) -> Div {
+/// What one source says, after its icon. A watcher's ends with whether
+/// what it sees there alerts.
+fn source_line(
+    i: usize,
+    said: &Part,
+    row: &System,
+    watch: Option<(&Watching, bool)>,
+    look: &Drawing,
+) -> Div {
     let t = look.t;
     let aside = color(t.text_secondary);
     let high = line_of(said, look);
@@ -303,6 +321,17 @@ fn source_line(i: usize, said: &Part, row: &System, look: &Drawing) -> Div {
         name.flex_none().whitespace_nowrap()
     });
     let when = Some(look.now - said.time);
+    let ours = |(w, _): &(&Watching, bool)| matches!(&said.from, Source::Website(name) if **name == *w.name);
+    let name_of = || eve_data::universe().systems[row.system].name.clone();
+    let bell = watch.filter(ours).map(|(w, shown)| {
+        let bell = w.bell(row.system, &name_of());
+        // Pressing it doesn't press the row.
+        let down = |_: &MouseDownEvent, _: &mut Window, cx: &mut App| cx.stop_propagation();
+        (div().flex().flex_none().items_center().h(high))
+            .when(!shown, |d| d.invisible())
+            .on_mouse_down(MouseButton::Left, down)
+            .child(bell)
+    });
     div()
         .flex()
         .w_full()
@@ -322,6 +351,7 @@ fn source_line(i: usize, said: &Part, row: &System, look: &Drawing) -> Div {
                 .children(name)
                 .children(words),
         )
+        .children(bell)
 }
 
 /// Say how old what begins there is: in one piece with the first of it, and

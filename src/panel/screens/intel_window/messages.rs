@@ -2,17 +2,20 @@
 //! it says, with the systems, pilots, ships and the rest standing out.
 
 use gpui::{div, prelude::*, AnyElement, SharedString};
+use gpui_component::Icon;
 
 use super::model::{Message, Words};
 use super::systems::say_event;
 use super::Drawing;
+use crate::alerts::rules::Sees;
 use crate::clock::LocalTime;
 use crate::eve_data;
-use crate::feed::entry::{Entry, What};
+use crate::feed::entry::{Entry, Watched, What};
 use crate::intel::kills::Kill;
 use crate::intel::read::{Keyword, Kind, Token};
+use crate::intel::state::Found;
 use crate::panel::intel_sources::mark;
-use crate::panel::kit::{flag, Link};
+use crate::panel::kit::{flag, icons, Link};
 use crate::panel::screens::intel_card::bell;
 use crate::panel::screens::intel_pictures::{self, line, marked};
 use crate::panel::screens::intel_rows::{
@@ -137,6 +140,10 @@ impl Drawing<'_> {
                 }
             }
         }
+        if let What::Watch(watched) = &entry.what {
+            self.watched(watched, words);
+            return;
+        }
         let said = entry.said(data, eve_data::types(), self.who);
         say_event(&said, entry.is_danger(self.who), self, words);
         // Only while it is.
@@ -150,6 +157,59 @@ impl Drawing<'_> {
                 panel_bridge::request(UiRequest::LogInAgain(mark));
             });
             words.push(again.into_any_element());
+        }
+    }
+
+    /// What an intel watcher saw change, with who's there as in Systems.
+    fn watched(&self, watched: &Watched, words: &mut Vec<AnyElement>) {
+        let t = self.t;
+        let ink = match watched.change {
+            _ if watched.is_hostile() => t.negative,
+            Sees::Clear => t.positive,
+            _ => t.text_strong,
+        };
+        // A watcher gone blind asks for attention.
+        let sign = (watched.change == Sees::Blind).then(|| {
+            let sign = Icon::new(icons::ALERT).size(size::ICON);
+            sign.flex_none().text_color(color(t.warning))
+        });
+        let first = (div().flex().items_center().gap(size::S4))
+            .children(sign)
+            .child(part(color(ink), watched.first()));
+        words.push(first.into_any_element());
+        let pictures = self.pictures();
+        let strong = color(t.text_strong);
+        let mut others = 0;
+        for found in watched.in_order() {
+            let (id, name, ship) = match found {
+                Found::Pilot { id, name, ship } => (*id, name, *ship),
+                Found::Others(n) => {
+                    others += n;
+                    continue;
+                }
+                _ => continue,
+            };
+            let pilot = match &pictures {
+                Some(pictures) => pictures.pilot(id, name, true),
+                None => known_pilot(id, name.clone(), true, self.who, t),
+            };
+            let Some(ship) = ship else {
+                words.push(pilot);
+                continue;
+            };
+            let named = ship_name(ship).unwrap_or("Unknown ship");
+            let named =
+                intel_pictures::ship(("flies", id), ship, named, 1, strong, pictures.as_ref());
+            // Where there's no room, the ship goes under, whole.
+            let sign = part(color(t.text_secondary), "·");
+            let ship = div().flex().flex_none().items_center().gap(size::S4);
+            let ship = ship.child(sign).child(named.whitespace_nowrap());
+            let one = div().flex().flex_wrap().items_center().gap(size::S4);
+            let one = one.child(div().flex_none().child(pilot)).child(ship);
+            words.push(one.into_any_element());
+        }
+        if others > 0 {
+            words.push(part(strong, format!("+{others}")).into_any_element());
         }
     }
 

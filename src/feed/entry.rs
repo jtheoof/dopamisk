@@ -1,6 +1,8 @@
 //! An entry of the feed: one thing that happened, and how it's put into
 //! words.
 
+use crate::alerts::engine::hostiles;
+use crate::alerts::rules::Sees;
 use crate::config::IntelKind;
 use crate::eve_data::{self, types::Types, universe::Universe};
 use crate::eve_notifications::message as eve;
@@ -26,6 +28,8 @@ pub enum Kind {
     Threat,
     /// Dopamisk says it of itself.
     Dopamisk,
+    /// An intel watcher saw Local change.
+    Watcher,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +62,101 @@ pub enum What {
         /// An intel website to log in to again, by its source's ID.
         website: Option<String>,
     },
+    Watch(Box<Watched>),
+}
+
+/// What an intel watcher saw change in a system's Local: only what it said,
+/// with the names looked up.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Watched {
+    /// The watcher, by its name.
+    pub watcher: String,
+    /// Hostiles appeared, one joined, it's clear again, or blind.
+    pub change: Sees,
+    /// The hostiles there now, and those of them who came.
+    pub there: Vec<Found>,
+    pub came: Vec<Found>,
+}
+
+impl Watched {
+    fn said(&self) -> Said {
+        let rest = match self.change {
+            Sees::Clear | Sees::Blind => Vec::new(),
+            _ => names(self.in_order()),
+        };
+        let mut said = Said::new(self.first(), rest);
+        if self.is_hostile() {
+            said.mood = Mood::Hostiles;
+        }
+        said
+    }
+
+    /// What changed, before who's there: "4 hostiles in Local, 1 joined:".
+    pub fn first(&self) -> String {
+        let so_many = |n: u32| match n {
+            1 => "1 hostile".to_string(),
+            n => format!("{n} hostiles"),
+        };
+        let count = hostiles(&self.there);
+        // Who they are follows, if anybody's named.
+        let colon = if self.is_named() { ":" } else { "" };
+        match self.change {
+            Sees::Clear => "No hostiles in Local any more".into(),
+            Sees::Blind => {
+                let minutes = crate::intel::website::BLIND / 60;
+                format!("Not read for {minutes} minutes")
+            }
+            Sees::Joins => {
+                let came = hostiles(&self.came);
+                format!("{} in Local, {came} joined{colon}", so_many(count))
+            }
+            Sees::Hostiles | Sees::AtLeast => format!("{} in Local{colon}", so_many(count)),
+        }
+    }
+
+    /// Whether hostiles are there.
+    pub fn is_hostile(&self) -> bool {
+        let hostile = matches!(self.change, Sees::Hostiles | Sees::Joins | Sees::AtLeast);
+        hostile && hostiles(&self.there) > 0
+    }
+
+    /// Who's there, those who just came first; nothing if none is named,
+    /// as the count says it all.
+    pub fn in_order(&self) -> impl Iterator<Item = &Found> {
+        let named = self.is_named();
+        let came = |f: &&Found| self.came.iter().any(|c| c == *f);
+        let there = self.there.iter().filter(move |f| !came(f));
+        self.came.iter().chain(there).filter(move |_| named)
+    }
+
+    fn is_named(&self) -> bool {
+        self.there.iter().any(|f| matches!(f, Found::Pilot { .. }))
+    }
+}
+
+/// Pilots by their names, with the ship they fly if it was said, and how
+/// many others.
+fn names<'a>(found: impl Iterator<Item = &'a Found>) -> Vec<String> {
+    let types = eve_data::types();
+    let mut others = 0;
+    let mut names: Vec<String> = Vec::new();
+    for found in found {
+        match found {
+            Found::Pilot { name, ship, .. } => {
+                let ship = ship.and_then(|s| types.get(s)).map(|t| t.name.as_str());
+                names.push(match ship {
+                    Some(ship) => format!("{name} · {ship}"),
+                    None => name.clone(),
+                });
+            }
+            Found::Others(n) => others += n,
+            _ => {}
+        }
+    }
+    if others > 0 {
+        names.push(format!("+{others}"));
+    }
+    names
 }
 
 /// What goes on in a system, however many tell of it.
@@ -151,7 +250,7 @@ impl Entry {
             What::Intel(i) if i.message.is_none() && !i.clear => Kind::Kill,
             What::Intel(_) => Kind::Intel,
             What::Note(note) => match note.origin {
-                Origin::Intel => Kind::Intel,
+                Origin::Intel | Origin::Website => Kind::Intel,
                 Origin::Kill => Kind::Kill,
                 Origin::Chat => Kind::Chat,
                 Origin::Game => Kind::Own,
@@ -162,6 +261,7 @@ impl Entry {
             What::Threat(_) => Kind::Threat,
             What::Eve(_) => Kind::Eve,
             What::Dopamisk { .. } => Kind::Dopamisk,
+            What::Watch(_) => Kind::Watcher,
         }
     }
 
@@ -175,6 +275,7 @@ impl Entry {
         let kind = match &self.what {
             What::Intel(intel) => return intel.sources(),
             What::Note(note) => return vec![note.source()],
+            What::Watch(watched) => return vec![Source::website(&watched.watcher)],
             What::Threat(_) => IntelKind::Threats,
             What::Eve(_) => IntelKind::EveNotifications,
             What::Dopamisk { .. } => IntelKind::Dopamisk,
@@ -214,6 +315,7 @@ impl Entry {
         match &self.what {
             What::Intel(i) => i.found.iter().map(|d| &d.found).collect(),
             What::Threat(threat) => threat.note.found.iter().collect(),
+            What::Watch(watched) => watched.there.iter().collect(),
             _ => Vec::new(),
         }
     }
@@ -248,7 +350,7 @@ impl Entry {
             (What::Threat(threat), None) => threat.character().to_string(),
             (What::Eve(message), None) => message.owner().unwrap_or("EVE").into(),
             (What::Dopamisk { .. }, None) => "Dopamisk".into(),
-            (What::Intel(_), None) => String::new(),
+            (What::Intel(_) | What::Watch(_), None) => String::new(),
         }
     }
 
@@ -280,6 +382,7 @@ impl Entry {
             What::Threat(threat) => threat.said(data, types, who),
             What::Eve(message) => Said::new(message.short.clone(), message.facts(who)),
             What::Dopamisk { title, text, .. } => Said::new(title, vec![text.clone()]),
+            What::Watch(watched) => watched.said(),
         }
     }
 
@@ -326,6 +429,19 @@ impl Entry {
             },
             What::Dopamisk { text, .. } => {
                 Notification::new(self.time, Origin::Dopamisk, text.clone())
+            }
+            What::Watch(watched) => {
+                let said = watched.said();
+                let text = [said.first.trim_end_matches(':').to_string()]
+                    .into_iter()
+                    .chain(said.rest)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                Notification {
+                    channel: Some(watched.watcher.clone()),
+                    found: watched.there.clone(),
+                    ..Notification::new(self.time, Origin::Website, text)
+                }
             }
         };
         let systems = &eve_data::universe().systems;

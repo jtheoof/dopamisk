@@ -201,8 +201,9 @@ impl MapView {
             let types = crate::eve_data::types();
             let who = map.shared.standings.read(cx).known();
             let mut now = Popup::new(found, IN_CARD, types, &who, stats);
+            // The watchers' too.
+            now.hint(&map.shared.sources.read(cx).flown);
             let intel = map.shared.intel.read(cx);
-            now.hint(&intel.flown);
             let replaced = intel.earlier.get(&picked).map_or(&[][..], Vec::as_slice);
             // What's gone isn't told what it flies, as in Intel.
             let earlier = earlier(found, replaced, types, &who, stats);
@@ -453,7 +454,16 @@ impl MapView {
                 let pilots = details.as_ref().map_or(&[][..], |d| &d.now.pilots);
                 let title = popup::title(&head, look, window, cx);
                 let summary = popup::summary(&head, pilots, look);
-                let watch = head.watch.as_ref().map(|w| popup::watch_line(w, look));
+                let watch = (head.watch.as_ref()).map(|w| {
+                    let name = &map.data.systems[system].name;
+                    let watching = intel_card::Watching {
+                        id: w.id.clone(),
+                        name: w.source.clone(),
+                        alerts: w.alerts,
+                        sources: map.shared.sources.clone(),
+                    };
+                    popup::watch_line(w, look).child(watching.bell(system, name))
+                });
                 let summary = div()
                     .flex()
                     .flex_col()

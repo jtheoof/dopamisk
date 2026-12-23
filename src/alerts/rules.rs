@@ -290,6 +290,8 @@ impl Rule {
 pub enum When {
     /// Something is reported in an intel channel, or seen on a killmail.
     Intel(Intel),
+    /// An intel watcher, a website that watches Local, sees something.
+    Watchers(Watchers),
     /// Something is said in a chat channel.
     Chat(Chat),
     /// Something happens to one of my characters.
@@ -339,6 +341,119 @@ impl Default for Intel {
             kills: true,
             undocked: false,
         }
+    }
+}
+
+/// Intel watchers: what any of `of` sees, by any pilot, these pilots or
+/// ships of these classes, near a place. Friends never count.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Watchers {
+    /// The watchers, by name; none for all of them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub watchers: Vec<String>,
+    pub of: Vec<Sees>,
+    /// For [`Sees::AtLeast`].
+    pub hostiles: u32,
+    pub any_pilot: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pilots: Vec<String>,
+    /// Ships of these classes, when the watcher says what they fly.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ship_classes: Vec<String>,
+    pub near: Near,
+    pub from: u32,
+    pub to: u32,
+    #[serde(skip_serializing_if = "is_false")]
+    pub undocked: bool,
+}
+
+impl Default for Watchers {
+    fn default() -> Self {
+        Watchers {
+            watchers: Vec::new(),
+            of: vec![Sees::Hostiles, Sees::Joins, Sees::Clear],
+            hostiles: 5,
+            any_pilot: true,
+            pilots: Vec::new(),
+            ship_classes: Vec::new(),
+            near: Near::AnyCharacter,
+            from: 0,
+            to: 5,
+            undocked: false,
+        }
+    }
+}
+
+impl Watchers {
+    /// Who and where, as an intel rule says them.
+    pub fn as_intel(&self) -> Intel {
+        Intel {
+            of: match self.any_pilot {
+                true => vec![Reported::Pilots],
+                false => Vec::new(),
+            },
+            pilots: self.pilots.clone(),
+            ship_classes: self.ship_classes.clone(),
+            near: self.near.clone(),
+            from: self.from,
+            to: self.to,
+            kills: false,
+            undocked: self.undocked,
+        }
+    }
+
+    /// Whether it's about the watcher called `name`.
+    pub fn watches(&self, name: &str) -> bool {
+        let named = |w: &String| w.eq_ignore_ascii_case(name);
+        self.watchers.is_empty() || self.watchers.iter().any(named)
+    }
+
+    /// Whether who it's about counts.
+    fn asks_who(&self) -> bool {
+        self.of.iter().any(|s| s.has_pilots())
+    }
+}
+
+/// What an intel watcher sees, that sets one off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Sees {
+    /// Somebody is in a system where nobody was.
+    Hostiles,
+    /// A pilot more is where somebody was.
+    Joins,
+    /// So many are there, or more, where fewer were.
+    AtLeast,
+    /// Nobody is there any more.
+    Clear,
+    /// Local isn't read there any more.
+    Blind,
+}
+
+impl Sees {
+    pub const ALL: [Sees; 5] = [
+        Sees::Hostiles,
+        Sees::Joins,
+        Sees::AtLeast,
+        Sees::Clear,
+        Sees::Blind,
+    ];
+
+    /// In Title Case, for a checkbox. "At Least" has its number after it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Sees::Hostiles => "Hostiles Appear",
+            Sees::Joins => "A Hostile Joins",
+            Sees::AtLeast => "At Least",
+            Sees::Clear => "Clear Again",
+            Sees::Blind => "Watcher Goes Blind",
+        }
+    }
+
+    /// Whether it's about who is there.
+    pub fn has_pilots(self) -> bool {
+        matches!(self, Sees::Hostiles | Sees::Joins | Sees::AtLeast)
     }
 }
 
@@ -657,17 +772,20 @@ impl When {
                 if i.of.is_empty() && i.pilots.is_empty() && i.ship_classes.is_empty() {
                     return Some("Choose what's reported.");
                 }
-                if i.from > i.to {
-                    return Some("The nearest distance is farther than the farthest.");
+                i.place_problem()
+            }
+            When::Watchers(w) => {
+                if w.of.is_empty() {
+                    return Some("Choose what a watcher sees.");
                 }
-                match &i.near {
-                    Near::System(name) if name.trim().is_empty() => Some("Type a system's name."),
-                    Near::System(name) if crate::eve_data::universe().find(name).is_none() => {
-                        Some("There's no system of that name.")
-                    }
-                    Near::Character(name) if name.is_empty() => Some("Choose a character."),
-                    _ => None,
+                let nobody = !w.any_pilot && w.pilots.is_empty() && w.ship_classes.is_empty();
+                if w.asks_who() && nobody {
+                    return Some("Choose who: any pilot, pilots or ship classes.");
                 }
+                if w.of.contains(&Sees::AtLeast) && w.hostiles < 2 {
+                    return Some("Choose at least 2 hostiles.");
+                }
+                w.as_intel().place_problem()
             }
             When::Chat(c) if c.channel.is_none() && c.sender.is_none() && c.text.is_empty() => {
                 Some("Choose a channel, a sender or words.")
@@ -697,6 +815,54 @@ impl When {
                     _ => "is",
                 };
                 format!("When {} {are} reported {}", any_of(&what), i.place_words())
+            }
+            When::Watchers(w) => {
+                let which = match &w.watchers[..] {
+                    [] => "an intel watcher".to_string(),
+                    names => any_of(names),
+                };
+                let of = |s: Sees| w.of.contains(&s);
+                // Those it's about, in place of "hostiles".
+                let mut named: Vec<String> = w.pilots.clone();
+                named.extend(w.ship_classes.iter().map(|c| format!("any {c}")));
+                let named = match (w.any_pilot, &named[..]) {
+                    (true, _) => None,
+                    (false, []) => Some("…".to_string()),
+                    (false, named) => Some(any_of(named)),
+                };
+                let mut seen: Vec<String> = Vec::new();
+                match (&named, of(Sees::Hostiles), of(Sees::Joins)) {
+                    (None, appear, join) => {
+                        seen.extend(appear.then(|| "hostiles appear".to_string()));
+                        seen.extend(join.then(|| "another hostile join".to_string()));
+                    }
+                    (Some(who), true, true) => seen.push(format!("{who} appear or join")),
+                    (Some(who), true, false) => seen.push(format!("{who} appear")),
+                    (Some(who), false, true) => seen.push(format!("{who} join")),
+                    (Some(_), false, false) => {}
+                }
+                if of(Sees::AtLeast) {
+                    let with = named.as_ref().map(|who| format!(" with {who}"));
+                    seen.push(format!(
+                        "at least {} hostiles{}",
+                        w.hostiles,
+                        with.unwrap_or_default()
+                    ));
+                }
+                if of(Sees::Clear) {
+                    seen.push("a system clear again".to_string());
+                }
+                let place = w.as_intel().place_words();
+                let blind = w.of.contains(&Sees::Blind);
+                match &seen[..] {
+                    [] if blind => format!("When {which} goes blind {place}"),
+                    [] => format!("When {which} sees … {place}"),
+                    seen if blind => {
+                        let seen = any_of(seen);
+                        format!("When {which} sees {seen} {place}, or goes blind there")
+                    }
+                    seen => format!("When {which} sees {} {place}", any_of(seen)),
+                }
             }
             When::Chat(c) => {
                 let who = c.sender.as_deref().unwrap_or("anybody");
@@ -757,6 +923,21 @@ impl When {
 }
 
 impl Intel {
+    /// Why where it's about can't be, if so.
+    fn place_problem(&self) -> Option<&'static str> {
+        if self.from > self.to {
+            return Some("The nearest distance is farther than the farthest.");
+        }
+        match &self.near {
+            Near::System(name) if name.trim().is_empty() => Some("Type a system's name."),
+            Near::System(name) if crate::eve_data::universe().find(name).is_none() => {
+                Some("There's no system of that name.")
+            }
+            Near::Character(name) if name.is_empty() => Some("Choose a character."),
+            _ => None,
+        }
+    }
+
     /// "within 5 jumps of HED-GP".
     fn place_words(&self) -> String {
         let who = match &self.near {
@@ -961,6 +1142,91 @@ mod tests {
         assert!(When::Chat(Chat::default()).problem().is_some());
         assert!(When::Game(Game::default()).problem().is_some());
         assert!(When::Threat(Threat::default()).problem().is_some());
+    }
+
+    #[test]
+    fn intel_watchers() {
+        let toml = r#"
+            popup = true
+            repeat_secs = 60
+            when = { what = "watchers", of = ["hostiles", "at-least"], hostiles = 10, near = { system = "HED-GP" }, to = 3 }
+        "#;
+        let rule: Rule = toml::from_str(toml).unwrap();
+        let When::Watchers(watchers) = &rule.when else {
+            panic!("{rule:?}");
+        };
+        assert!(watchers.any_pilot && watchers.watches("Tower"));
+        assert_eq!(
+            rule.when.sentence(),
+            "When an intel watcher sees hostiles appear or at least 10 hostiles within 3 jumps \
+             of HED-GP"
+        );
+        let text = toml::to_string(&rule).unwrap();
+        assert_eq!(toml::from_str::<Rule>(&text).unwrap(), rule);
+        // What a new one sees.
+        let new = Watchers::default();
+        assert_eq!(new.of, [Sees::Hostiles, Sees::Joins, Sees::Clear]);
+        let when = |w: Watchers| When::Watchers(w);
+        let named = Watchers {
+            watchers: vec!["Tower".into(), "Eye".into()],
+            any_pilot: false,
+            pilots: vec!["Ana Prime".into()],
+            ship_classes: vec!["Interceptor".into()],
+            of: vec![Sees::Joins, Sees::Blind],
+            ..Default::default()
+        };
+        assert!(named.watches("tower") && !named.watches("Spire"));
+        assert_eq!(
+            when(named.clone()).sentence(),
+            "When Tower or Eye sees Ana Prime or any Interceptor join within 5 jumps of your \
+             characters, or goes blind there"
+        );
+        let crowd = Watchers {
+            of: vec![Sees::Hostiles, Sees::AtLeast],
+            ..named.clone()
+        };
+        assert_eq!(
+            when(crowd).sentence(),
+            "When Tower or Eye sees Ana Prime or any Interceptor appear or at least 5 hostiles \
+             with Ana Prime or any Interceptor within 5 jumps of your characters"
+        );
+        let blind = Watchers {
+            of: vec![Sees::Blind],
+            ..named.clone()
+        };
+        assert_eq!(
+            when(blind.clone()).sentence(),
+            "When Tower or Eye goes blind within 5 jumps of your characters"
+        );
+        // Who doesn't matter to what's blind or clear.
+        let nobody = Watchers {
+            pilots: Vec::new(),
+            ship_classes: Vec::new(),
+            ..blind
+        };
+        assert_eq!(when(nobody.clone()).problem(), None);
+        let problem = |w: Watchers| when(w).problem();
+        assert!(problem(Watchers {
+            of: vec![Sees::Joins],
+            ..nobody.clone()
+        })
+        .is_some());
+        assert!(problem(Watchers {
+            of: Vec::new(),
+            ..named.clone()
+        })
+        .is_some());
+        let few = Watchers {
+            of: vec![Sees::AtLeast],
+            hostiles: 1,
+            ..named.clone()
+        };
+        assert!(problem(few).is_some());
+        let far = Watchers {
+            near: Near::System("Nowhere".into()),
+            ..named
+        };
+        assert!(problem(far).is_some());
     }
 
     #[test]

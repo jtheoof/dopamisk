@@ -4,7 +4,10 @@
 //! that can't be one and ships that don't exist are left out, and what can't
 //! be read is unknown, never empty.
 
+mod news;
 mod streams;
+
+pub use news::{Change, Seen, Watch, BLIND};
 
 use crate::eve_api::{is_pilot_name, Pilot};
 use crate::eve_data::{types, universe};
@@ -367,7 +370,8 @@ impl Who {
     }
 
     /// `pilots` and so many `others`, as intel: whoever isn't known is one
-    /// of the others.
+    /// of the others. The ships of those it says what they fly are counted,
+    /// as in a report.
     pub fn found(&self, pilots: &[Named], mut others: u32) -> Vec<Found> {
         let mut found: Vec<Found> = Vec::new();
         for Named { name, id, ship } in pilots {
@@ -385,6 +389,7 @@ impl Who {
         if others > 0 {
             found.push(Found::Others(others));
         }
+        crate::intel::state::with_ships(&mut found);
         found
     }
 }
@@ -574,6 +579,33 @@ mod tests {
     }
 
     #[test]
+    fn the_ships_it_says_are_counted() {
+        let sabre = types().ship("Sabre").map(|t| t.id);
+        let named = |name: &str, id, ship| Named {
+            name: name.into(),
+            id: Some(id),
+            ship,
+        };
+        let pilots = [
+            named("Ana Prime", 1, sabre),
+            named("Bob Prime", 2, sabre),
+            named("Cyd Prime", 3, None),
+        ];
+        let found = Who::default().found(&pilots, 0);
+        let ships: Vec<&Found> = found
+            .iter()
+            .filter(|f| matches!(f, Found::Ship { .. }))
+            .collect();
+        assert_eq!(
+            ships,
+            [&Found::Ship {
+                ship: sabre.unwrap(),
+                count: 2
+            }]
+        );
+    }
+
+    #[test]
     fn who_is_not_known_is_one_of_the_others() {
         let mut told = read(EXAMPLE, SITE, None).unwrap().watched;
         let hed = told.get_mut(&at("HED-GP")).unwrap();
@@ -584,7 +616,13 @@ mod tests {
         let mut who = Who::default();
         // Before EVE says who they are, they're there all the same.
         let first = who.reads(&told);
-        assert_eq!(first[&at("HED-GP")].found.last(), Some(&Found::Others(4)));
+        assert_eq!(
+            first[&at("HED-GP")]
+                .found
+                .iter()
+                .find(|f| matches!(f, Found::Others(_))),
+            Some(&Found::Others(4))
+        );
         let names = who.unknown(&told, SITE);
         assert_eq!(names, ["Bob Prime", "Cleo Prime", "Dee Prime"]);
         let bob = Pilot {
@@ -609,7 +647,10 @@ mod tests {
             })
             .collect();
         assert_eq!(ids, [1001, 7]);
-        assert_eq!(found.last(), Some(&Found::Others(3)));
+        assert_eq!(
+            found.iter().find(|f| matches!(f, Found::Others(_))),
+            Some(&Found::Others(3))
+        );
         assert!(reads[&at("V-3YG7")].found.is_empty());
     }
 
