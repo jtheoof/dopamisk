@@ -21,7 +21,7 @@ const FORMAT: Format = Format {
 };
 pub const KEYS: Keys = Keys {
     service: "dopamisk-mining-source",
-    what: "mining source",
+    what: "key of the mining source",
 };
 
 #[derive(Deserialize)]

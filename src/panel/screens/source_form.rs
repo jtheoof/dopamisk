@@ -1,8 +1,12 @@
 //! How sources at an address are drawn, wherever they're set up: the list of
 //! them, and the form for one. What they do is in `panel::sources`.
 
-use gpui::{div, prelude::*, App, ClickEvent, Div, Entity, Focusable as _, ScrollHandle, Window};
+use gpui::{
+    div, prelude::*, App, ClickEvent, Div, Entity, Focusable as _, ScrollHandle, SharedString,
+    Window,
+};
 use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::Icon;
 
 use crate::panel::kit::{
     column, icons, row, Button, ButtonRow, FormRow, InputState, Note, Spinner, TextInput, Tone,
@@ -28,6 +32,8 @@ pub fn framed(border: Rgb, fill: Rgb) -> Div {
 pub struct Listed<'a> {
     pub id: &'a str,
     pub name: &'a str,
+    /// What kind of source it is, if that's worth showing.
+    pub icon: Option<Icon>,
     pub paused: bool,
     /// How it's doing, a line each.
     pub says: Vec<(String, Tone)>,
@@ -40,14 +46,19 @@ pub struct Does {
     pub pause: Click,
     pub edit: Click,
     pub remove: Click,
-    /// If the keyring keeps its key from us.
-    pub unlock: Option<Click>,
+    /// What would make it work again, if there's something to do: unlock
+    /// the keyring, say.
+    pub fix: Option<(SharedString, Click)>,
 }
 
 pub fn listed(source: Listed, does: Does, window: &Window, cx: &App) -> Div {
     let t = tokens(window, cx);
     let Listed {
-        id, name, paused, ..
+        id,
+        name,
+        paused,
+        icon,
+        ..
     } = source;
     let says = source.says.into_iter();
     let says = says.map(|(says, tone)| Note::new(says, tone).dense());
@@ -79,14 +90,20 @@ pub fn listed(source: Listed, does: Does, window: &Window, cx: &App) -> Div {
                 .flex_1()
                 .min_w(size::FIELD_MIN)
                 .child(
-                    div()
+                    row()
+                        .flex_nowrap()
+                        .gap(size::S4)
                         .text_size(text::DETAIL)
                         .text_color(color(t.text_strong))
+                        .children(icon.map(|icon| {
+                            let icon = icon.size(size::ICON).text_color(color(t.text_secondary));
+                            div().flex_none().child(icon)
+                        }))
                         .child(name.to_string()),
                 )
                 .children(says)
-                .children(does.unlock.map(|unlock| {
-                    row().child(Button::new(button("unlock"), "Unlock Keyring").on_click(unlock))
+                .children(does.fix.map(|(label, fix)| {
+                    row().child(Button::new(button("fix"), label).on_click(fix))
                 })),
         )
         .child(buttons)
@@ -111,9 +128,11 @@ pub fn wrong(
 
 pub fn address_row(field: &Entity<InputState>) -> FormRow {
     FormRow::new("Address").child(
-        TextInput::new(field)
-            .accessibility_label("Address")
-            .placeholder("https://"),
+        field_box().child(
+            TextInput::new(field)
+                .accessibility_label("Address")
+                .placeholder("https://"),
+        ),
     )
 }
 
@@ -124,10 +143,17 @@ pub fn name_row(field: &Entity<InputState>, default: String) -> FormRow {
         false => default,
     };
     FormRow::new("Name").child(
-        TextInput::new(field)
-            .accessibility_label("Name")
-            .placeholder(placeholder),
+        field_box().child(
+            TextInput::new(field)
+                .accessibility_label("Name")
+                .placeholder(placeholder),
+        ),
     )
+}
+
+/// Room for a field in a row, which may end with something beside it.
+pub fn field_box() -> Div {
+    div().flex_1().min_w(size::FIELD_MIN)
 }
 
 /// The key, and a button that asks `address` with it.

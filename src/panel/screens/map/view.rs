@@ -21,13 +21,13 @@ use gpui::{
 };
 
 use super::canvas::{self, Hit, Linked, OnTop, Scene, Shaped, REACH};
-use super::popup;
 use super::ships::Ships;
+use super::{eyes, popup};
 use super::{Map, Shared, Tab, MOST_JUMPS};
 use crate::config::MapSettings;
 use crate::intel::popup::{Most, Popup};
 use crate::intel::positions::now;
-use crate::map::chart::{Camera, Chart};
+use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{age_color, notes, Inputs, Mode};
 use crate::map::intel::Age;
 use crate::map::jump_range::Ship;
@@ -36,6 +36,7 @@ use crate::map::popup::{
 };
 use crate::map::search::{self, Found};
 use crate::map::ships::{self, Class};
+use crate::map::watch::Eye;
 use crate::mining::settings::Filter;
 use crate::panel::app::show_screen;
 use crate::panel::chrome::{over_corner, say_news};
@@ -538,7 +539,7 @@ impl MapView {
         let picked = picked && (self.card.is_some() || !listing);
         if self.popups.iter().any(|p| by_itself(&p.system)) {
             // Those out of sight too, or under the list.
-            let new = map.intel.keys().copied().filter(by_itself).collect();
+            let new = map.news.keys().copied().filter(by_itself).collect();
             self.close_popups(new, cx);
         } else if picked {
             self.unpick(window, cx);
@@ -1133,7 +1134,24 @@ impl MapView {
                 .tip("The Mining screen: where the sites to mine come from");
             div().flex().occlude().child(link)
         });
-        if entries.is_empty() && hollow.is_none() && intel.is_empty() && missing.is_none() {
+        let eyes = [Eye::Empty, Eye::Hostiles, Eye::Unknown];
+        let eyes = eyes.map(|eye| {
+            let drawn = div().flex_none().size(size::ICON);
+            let drawn = drawn.child(eyes::drawn(eye, t).size_full());
+            entry(drawn, eyes::eye_label(eye).into())
+        });
+        // Those on the chart; all of New Eden from afar has none.
+        let is_stub = |s: usize| map.chart.stubs.iter().any(|stub| stub.outside == s);
+        let on_chart = |&s: &usize| map.chart.node(s).is_some() || is_stub(s);
+        let eyed = map.eyes.keys().any(on_chart);
+        let eyed = eyed
+            && (map.chart.kind != Kind::NewEden || {
+                let lens = map.lens.borrow();
+                canvas::is_close(lens.camera(&map.chart).gap(&map.chart))
+            });
+        let eyes = (wanted && eyed).then(|| column(size::S2).children(eyes));
+        let nothing = entries.is_empty() && hollow.is_none() && intel.is_empty();
+        if nothing && eyes.is_none() && missing.is_none() {
             self.legend_at.set(None);
             return None;
         }
@@ -1217,6 +1235,7 @@ impl MapView {
             .text_size(text::DETAIL)
             .text_color(color(t.text))
             .child(systems)
+            .children(eyes)
             .when(!ships.is_empty(), |d| {
                 d.child(column(size::S2).children(around).children(left))
                     .children(sides)
@@ -1339,7 +1358,7 @@ impl MapView {
         // one.
         let mut covered: Vec<Area> = self.covered((w, h), cx).into_iter().collect();
         covered.extend(self.card.map(|card| card.area));
-        let fits = |system: &usize| Some(*system) != map.picked && map.intel.contains_key(system);
+        let fits = |system: &usize| Some(*system) != map.picked && map.has_news(*system);
         let pointed = self.hovered.filter(fits);
         let jumps = &map.shared.intel.read(cx).jumps;
         let now = now();
@@ -1408,7 +1427,12 @@ impl MapView {
                 Rc::new(popup)
             });
             let aside = canvas::aside(gap, has_ships(system));
-            let size = (popup::width(&popup).into(), popup::height(&popup).into());
+            let watched = map.eyes.contains_key(&system);
+            let (wide, high) = (
+                popup::width(&popup, watched),
+                popup::height(&popup, watched),
+            );
+            let size = (wide.into(), high.into());
             let Some((spot, area)) = place(at, aside, size, before.get(&system).copied(), room)
             else {
                 return false;
@@ -1569,6 +1593,8 @@ impl MapView {
             notes: Box::new(notes),
             notes_afar: mode == Mode::Mining,
             intel: map.intel.clone(),
+            news: map.news.clone(),
+            eyes: map.eyes.clone(),
             now,
             linked: (self.card.iter().map(|c| (c.system, c.area, 1.0)))
                 .chain(self.popups.iter().map(|p| (p.system, p.area, p.left)))

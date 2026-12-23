@@ -9,7 +9,6 @@ use gpui::{
     div, prelude::*, App, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString, Window,
 };
 use gpui_component::Icon;
-use gpui_kit_assets::IconName;
 
 use super::frame::{self, Cut, KeyPress};
 use crate::panel::theme::{color, size, text, tokens};
@@ -19,7 +18,7 @@ type OnPick = Rc<dyn Fn(&mut Window, &mut App)>;
 #[derive(IntoElement)]
 pub struct WideChoice {
     id: ElementId,
-    icon: IconName,
+    icon: Icon,
     name: SharedString,
     says: SharedString,
     picked: bool,
@@ -31,13 +30,13 @@ impl WideChoice {
     /// `name` in Title Case; `says` what it is, in a sentence.
     pub fn new(
         id: impl Into<ElementId>,
-        icon: IconName,
+        icon: impl Into<Icon>,
         name: impl Into<SharedString>,
         says: impl Into<SharedString>,
     ) -> Self {
         WideChoice {
             id: id.into(),
-            icon,
+            icon: icon.into(),
             name: name.into(),
             says: says.into(),
             picked: false,
@@ -131,7 +130,7 @@ impl RenderOnce for WideChoice {
                     .relative()
                     .flex_none()
                     .text_color(color(t.text))
-                    .child(Icon::new(self.icon).size(size::NAV_ICON)),
+                    .child(self.icon.size(size::NAV_ICON)),
             )
             .child(words)
             .when_some(self.on_pick, |b, f| {

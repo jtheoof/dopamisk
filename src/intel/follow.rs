@@ -23,7 +23,7 @@ const RETRY: Duration = Duration::from_secs(10);
 /// How far back to read the channels to begin with, in seconds.
 pub const HISTORY: i64 = 3600;
 /// How long intel counts at most, in seconds: kills keep coming.
-const MAX_EXPIRE: u32 = 24 * 3600;
+pub const MAX_EXPIRE: u32 = 24 * 3600;
 
 /// What to follow.
 #[derive(Debug, Clone, Default, PartialEq)]

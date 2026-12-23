@@ -8,9 +8,10 @@ use super::systems::say_event;
 use super::Drawing;
 use crate::clock::LocalTime;
 use crate::eve_data;
-use crate::feed::entry::Entry;
+use crate::feed::entry::{Entry, What};
 use crate::intel::kills::Kill;
 use crate::intel::read::{Keyword, Kind, Token};
+use crate::panel::intel_sources::mark;
 use crate::panel::kit::{flag, Link};
 use crate::panel::screens::intel_card::bell;
 use crate::panel::screens::intel_pictures::{self, line, marked};
@@ -18,6 +19,7 @@ use crate::panel::screens::intel_rows::{
     self, alert, known_pilot, part, pilot_name, ship_name, source_mark, system,
 };
 use crate::panel::theme::{color, size};
+use crate::panel_bridge::{self, UiRequest};
 
 /// EVE time, as in the game's chat.
 pub fn clock(time: i64) -> String {
@@ -137,6 +139,18 @@ impl Drawing<'_> {
         }
         let said = entry.said(data, eve_data::types(), self.who);
         say_event(&said, entry.is_danger(self.who), self, words);
+        // Only while it is.
+        let website = match &entry.what {
+            What::Dopamisk { website, .. } => website.as_ref(),
+            _ => None,
+        };
+        if let Some(id) = website.filter(|id| self.out.contains(*id)) {
+            let mark = mark(id);
+            let again = Link::to(("log-in", entry.id), "Log In Again", move |_| {
+                panel_bridge::request(UiRequest::LogInAgain(mark));
+            });
+            words.push(again.into_any_element());
+        }
     }
 
     fn system(&self, id: usize, at: usize, around: (&str, &str)) -> AnyElement {

@@ -1,0 +1,1271 @@
+//! The websites that tell who is in Local where somebody watches
+//! (`docs/intel-sources.md`): asking them, what they said, and setting one
+//! up. Screens observe the entity.
+//!
+//! One that's being set up is a [`Draft`]: nothing of it is kept, nor on the
+//! map, before it's saved. What they say is in memory only.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{prelude::*, App, Context, Entity, EventEmitter, Task};
+use reqwest::Url;
+
+use super::history::{Form, Forms};
+use super::sources::{self, Keeper, KeepsKeys, Setup, Silent};
+use super::standings::Standings;
+use super::store::Store;
+use crate::config::{Config, IntelSource, LogIn};
+use crate::eve_api::{fake_eve, Api};
+use crate::eve_login::Token;
+use crate::intel::follow::MAX_EXPIRE;
+use crate::intel::positions::now;
+use crate::intel::watched::{Sights, Watched};
+use crate::intel::website::{self, Clock, Kind, Local, Told, Who};
+use crate::mining::listen::new_key;
+use crate::source::address::{self, BadAddress};
+use crate::source::ask;
+use crate::source::keys::{self, Keys};
+
+/// How often it's looked whether there's something to ask, while there is
+/// a source. A timer that ends then would be late after the computer slept.
+const TICK: Duration = Duration::from_secs(1);
+/// How often it's looked again whether an EVE client runs, in seconds.
+const LOOK: i64 = 5;
+
+/// Why a source told nothing the last time.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Trouble {
+    Address(ask::Trouble),
+    Key(keys::Trouble),
+}
+
+/// What a website reads, in short: by the error that the answer isn't it.
+/// Never what the answer said: it's a stranger's.
+pub const FORMATS: &str = "Dopamisk reads one of two formats.\n\n\
+     Dopamisk's: \"dopamisk_intel\": 1, \"now\" and \"watched\", a list of systems, \
+     each with \"system\", \"read\" and \"pilots\", a list of pilots, each with a \
+     \"name\".\n\n\
+     Streams: \"streams\", a list, each with \"name\" and \"condition\" (red or \
+     green).\n\n\
+     More in docs/intel-sources.md on GitHub.";
+
+impl std::fmt::Display for Trouble {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use ask::Trouble as Asked;
+        f.write_str(match self {
+            Trouble::Address(Asked::Page) => "It answered with a page, not JSON.",
+            Trouble::Address(Asked::NotJson) => "It answered, but not with JSON.",
+            Trouble::Address(Asked::Unknown(_)) => {
+                "It answered, but with neither \"streams\" nor \"dopamisk_intel\"."
+            }
+            Trouble::Address(Asked::NotOurs(_)) => {
+                "It has \"dopamisk_intel\", but not the rest of Dopamisk's format."
+            }
+            Trouble::Address(trouble) => return trouble.fmt(f),
+            Trouble::Key(trouble) => return trouble.fmt(f),
+        })
+    }
+}
+
+impl Trouble {
+    /// The answer isn't in a format Dopamisk reads.
+    pub fn is_format(&self) -> bool {
+        use ask::Trouble as Asked;
+        matches!(
+            self,
+            Trouble::Address(
+                Asked::Page
+                    | Asked::NotJson
+                    | Asked::Unknown(_)
+                    | Asked::NotOurs(_)
+                    | Asked::Unreadable(_)
+            )
+        )
+    }
+
+    /// The website doesn't take the key or the cookie any more: it refuses
+    /// it, or, with a cookie, sends to where one logs in. A key's address
+    /// that leads elsewhere has only moved.
+    pub fn is_logged_out(&self, how: LogIn) -> bool {
+        match self {
+            Trouble::Address(ask::Trouble::Key) => true,
+            Trouble::Address(ask::Trouble::Moved) => how == LogIn::Cookie,
+            _ => false,
+        }
+    }
+}
+
+/// What the user is told of, once each time.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LoggedIn {
+    /// A source was logged out, by its ID: it's asked again once it has a
+    /// new key or cookie, or is checked.
+    Out {
+        id: String,
+        name: String,
+        how: LogIn,
+    },
+    /// It works again.
+    Again { name: String },
+}
+
+/// How a source is doing.
+pub struct Doing {
+    /// The address asked, and the cookie it's shown, if not a key. Another
+    /// one starts over.
+    address: String,
+    cookie: Option<String>,
+    /// It told something, and nothing went wrong since.
+    pub heard: bool,
+    /// What's wrong, and since when something is, in Unix time.
+    pub trouble: Option<(Trouble, i64)>,
+    /// How many times in a row.
+    failed: u32,
+    /// When to ask again.
+    due: i64,
+    /// Which question it has to answer, if one is on its way.
+    asking: Option<u32>,
+    /// How often the user chose it's asked, in seconds; how often it wants
+    /// to be, if it says; and the format it answered in last.
+    chosen: Option<u32>,
+    said_every: Option<i64>,
+    kind: Option<Kind>,
+    /// What to remember of its last answer.
+    etag: Option<String>,
+    clock: Option<Clock>,
+    watched: BTreeMap<usize, Local>,
+    /// Whom it told of, and whether some are being looked up.
+    who: Who,
+    looking_up: bool,
+    /// The question before its first: another one may take its place.
+    began: u32,
+    /// What the keyring has for it, once read: it's asked every few
+    /// seconds, and the keyring needn't be opened each time. Read again
+    /// once it's logged out.
+    kept: Option<Option<Token>>,
+}
+
+impl Doing {
+    fn new(address: &str, cookie: Option<String>, chosen: Option<u32>, began: u32) -> Self {
+        Doing {
+            address: address.to_string(),
+            cookie,
+            chosen,
+            said_every: None,
+            kind: None,
+            heard: false,
+            trouble: None,
+            failed: 0,
+            due: 0,
+            asking: None,
+            etag: None,
+            clock: None,
+            watched: BTreeMap::new(),
+            who: Who::default(),
+            looking_up: false,
+            began,
+            kept: None,
+        }
+    }
+
+    fn works(&mut self, now: i64) {
+        (self.heard, self.trouble, self.failed) = (true, None, 0);
+        self.due = now + self.every();
+    }
+
+    fn log_in(&self) -> LogIn {
+        match self.cookie {
+            Some(_) => LogIn::Cookie,
+            None => LogIn::Key,
+        }
+    }
+
+    /// How often it's asked while it answers, in seconds.
+    fn every(&self) -> i64 {
+        website::every(self.chosen, self.kind, self.said_every)
+    }
+
+    /// When to ask again is in `failed`, if it's the address.
+    fn fails(&mut self, why: Trouble, failed: Option<&ask::Failed>, now: i64) {
+        let since = self.trouble.as_ref().map_or(now, |(_, since)| *since);
+        self.trouble = Some((why, since));
+        self.failed = self.failed.saturating_add(1);
+        self.due = now + website::wait(failed, self.failed, self.every(), jitter());
+        // All of it next time.
+        self.etag = None;
+    }
+}
+
+/// What came of a draft so far.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Tried {
+    Nothing,
+    /// And when it was asked.
+    Told(Told, i64),
+    Trouble(Trouble),
+}
+
+/// A source being set up, or set up again.
+pub struct Draft {
+    pub source: IntelSource,
+    /// As it was when the form was opened.
+    was: IntelSource,
+    pub is_new: bool,
+    /// Its key, and what the form waits for.
+    pub setup: Setup,
+    pub tried: Tried,
+    /// Another key or cookie is to take the place of the one in the
+    /// keyring.
+    pub replacing: bool,
+    /// Its field has to take the keyboard, once.
+    pub paste: bool,
+}
+
+/// What the user is told when a source is logged out: a title, and what to
+/// do.
+pub fn logged_out(name: &str, how: LogIn) -> (String, String) {
+    let text = match how {
+        LogIn::Key => "The key no longer works: paste a new one.",
+        LogIn::Cookie => "The cookie expired: paste a new one.",
+    };
+    (format!("Logged out of {name}"), text.into())
+}
+
+/// What a source's ID is told by where it can't be sent as it is: the same
+/// in all of Dopamisk, while it runs.
+pub fn mark(id: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    id.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The longest name of a cookie: they're words, as `session`.
+const COOKIE_NAME: usize = 40;
+
+/// Where a source is: plain HTTP only on this computer, in a debug build.
+fn address(text: &str) -> Result<Url, BadAddress> {
+    address::address(text, true)
+}
+
+impl Draft {
+    pub fn address(&self) -> Result<Url, BadAddress> {
+        address(&self.source.address)
+    }
+
+    /// What it's called if it has no name.
+    pub fn default_name(&self) -> String {
+        address::default_name(self.address().ok().as_ref())
+    }
+
+    /// Once its address answered; another name needs no answer, nor does
+    /// how often it's asked.
+    pub fn can_be_saved(&self) -> bool {
+        fn asked(s: &IntelSource) -> (&str, LogIn, &str) {
+            (&s.address, s.log_in, s.cookie_name())
+        }
+        let same =
+            !self.is_new && asked(&self.source) == asked(&self.was) && self.setup.key().is_none();
+        let bad = self.source.log_in == LogIn::Cookie && self.bad_cookie().is_some();
+        self.address().is_ok() && !bad && (same || matches!(self.tried, Tried::Told(..)))
+    }
+
+    /// The one in the keyring is kept: it's for this website, and of the
+    /// same kind.
+    pub fn keeps_secret(&self) -> bool {
+        !self.replacing && self.setup.key().is_none() && self.may_use_kept()
+    }
+
+    /// The one in the keyring may be shown to the website: it's for it, and
+    /// for this way to log in.
+    fn may_use_kept(&self) -> bool {
+        let url = self.address().ok();
+        self.source.log_in == self.was.log_in && self.setup.may_have_key(url.as_ref())
+    }
+
+    /// What's wrong with the cookie's name or the value typed.
+    pub fn bad_cookie(&self) -> Option<&'static str> {
+        let plain = self.address().is_ok_and(|url| url.scheme() != "https");
+        if plain && !cfg!(debug_assertions) {
+            return Some("A cookie goes only over https://.");
+        }
+        let name = self.source.cookie_name();
+        if !ask::cookie_fits(name, "") {
+            return Some("A cookie's name can't have spaces, commas, quotes, = or ;.");
+        }
+        // Its value, in the wrong field: it would go in the settings file.
+        if name.len() > COOKIE_NAME {
+            return Some("A cookie's name is short: paste its value below.");
+        }
+        (!ask::cookie_fits("name", self.setup.typed()))
+            .then_some("Paste only the value, without the cookie's name or a ;.")
+    }
+
+    /// Its name before it's edited.
+    pub fn was_named(&self) -> &str {
+        &self.was.name
+    }
+
+    fn is_changed(&self) -> bool {
+        self.source != self.was || self.setup.key().is_some()
+    }
+
+    /// Whether saving it undoes nothing: its source is as it was when the
+    /// form was opened, but for being paused.
+    fn fits(&self, sources: &[IntelSource]) -> bool {
+        let listed = sources.iter().find(|s| s.id == self.source.id);
+        self.is_new
+            || listed.is_some_and(|s| (&s.name, &s.address) == (&self.was.name, &self.was.address))
+    }
+}
+
+impl IntelSource {
+    /// The cookie it's asked with, if not a key: `session` until it's named.
+    pub fn cookie_name(&self) -> &str {
+        match self.cookie.trim() {
+            "" => "session",
+            name => name,
+        }
+    }
+
+    fn shown_cookie(&self) -> Option<String> {
+        (self.log_in == LogIn::Cookie).then(|| self.cookie_name().to_string())
+    }
+}
+
+pub struct IntelSources {
+    store: Entity<Store>,
+    standings: Entity<Standings>,
+    watched: Watched,
+    /// The watched systems now, and when that changes by itself.
+    pub sights: Rc<Sights>,
+    next: Option<i64>,
+    doing: HashMap<String, Doing>,
+    /// Whether an EVE client runs, when last looked: nobody is asked
+    /// otherwise.
+    pub playing: bool,
+    looking: bool,
+    /// When to look again, if none did.
+    look: i64,
+    pub keeper: Keeper,
+    pub draft: Option<Draft>,
+    /// Those left by going back.
+    pub forms: Forms<Draft>,
+    ticking: Option<Task<()>>,
+    /// How many were asked, ever.
+    questions: u32,
+    /// Those that were logged out, as the user was told: until they work
+    /// again.
+    out: HashSet<String>,
+}
+
+impl EventEmitter<LoggedIn> for IntelSources {}
+
+impl KeepsKeys for IntelSources {
+    const KEYS: Keys = website::KEYS;
+
+    fn keeper(&mut self) -> &mut Keeper {
+        &mut self.keeper
+    }
+
+    fn change_waiting(&mut self, turn: u32, change: impl FnOnce(&mut Setup)) {
+        self.answer(turn, |draft| change(&mut draft.setup));
+    }
+}
+
+impl IntelSources {
+    /// `asks`: whether there's a map to ask for.
+    pub fn start(
+        store: &Entity<Store>,
+        standings: &Entity<Standings>,
+        asks: bool,
+        cx: &mut App,
+    ) -> Entity<IntelSources> {
+        cx.new(|cx| {
+            if asks {
+                cx.observe(store, |s: &mut Self, _, cx| s.sync(cx)).detach();
+            }
+            let mut sources = IntelSources {
+                store: store.clone(),
+                standings: standings.clone(),
+                watched: Watched::default(),
+                sights: Rc::default(),
+                next: None,
+                doing: HashMap::new(),
+                playing: true,
+                looking: false,
+                look: 0,
+                keeper: Keeper::default(),
+                draft: None,
+                forms: Forms::default(),
+                ticking: None,
+                questions: 0,
+                out: HashSet::new(),
+            };
+            if asks {
+                sources.sync(cx);
+            }
+            sources
+        })
+    }
+
+    fn listed<'a>(&self, cx: &'a App) -> &'a [IntelSource] {
+        &self.store.read(cx).config().intel.sources
+    }
+
+    fn find(&self, id: &str, cx: &App) -> Option<IntelSource> {
+        self.listed(cx).iter().find(|s| s.id == id).cloned()
+    }
+
+    pub fn doing(&self, id: &str) -> Option<&Doing> {
+        self.doing.get(id)
+    }
+
+    /// How many systems a source watches, and how many of them weren't read
+    /// for a while.
+    pub fn count(&self, id: &str) -> (usize, usize) {
+        self.watched.count(id, now())
+    }
+
+    /// The config may have changed: ask those there are, and forget what the
+    /// others said.
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        type On = (String, Option<String>, Option<u32>);
+        let on: BTreeMap<String, On> = (self.listed(cx).iter())
+            .filter(|s| !s.paused)
+            .map(|s| (s.id.clone(), (s.address.clone(), s.shown_cookie(), s.every)))
+            .collect();
+        self.doing.retain(|id, d| {
+            on.get(id)
+                .is_some_and(|(a, c, _)| (a, c) == (&d.address, &d.cookie))
+        });
+        let same: Vec<String> = self.doing.keys().cloned().collect();
+        self.watched.keep(&same);
+        let listed: Vec<&String> = self.listed(cx).iter().map(|s| &s.id).collect();
+        self.out.retain(|id| listed.contains(&id));
+        let now = now();
+        for (id, (address, cookie, chosen)) in on {
+            self.questions = self.questions.wrapping_add(1);
+            let doing = || Doing::new(&address, cookie, chosen, self.questions);
+            let doing = self.doing.entry(id).or_insert_with(doing);
+            if doing.chosen != chosen {
+                // Asked sooner if it's to be asked more often, but not
+                // while it's left alone.
+                doing.chosen = chosen;
+                if doing.failed == 0 {
+                    doing.due = doing.due.min(now + doing.every());
+                }
+            }
+        }
+        if self.doing.is_empty() {
+            self.ticking = None;
+        } else if self.ticking.is_none() {
+            self.ticking = Some(cx.spawn(async move |this, cx| loop {
+                if this.update(cx, |s: &mut Self, cx| s.tick(cx)).is_err() {
+                    break;
+                }
+                cx.background_executor().timer(TICK).await;
+            }));
+        }
+        self.refresh(cx);
+    }
+
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        let now = now();
+        if self.next.is_some_and(|next| next <= now) {
+            self.refresh(cx);
+        }
+        let is_due = |d: &Doing| d.asking.is_none() && d.due <= now;
+        if self.looking || now < self.look || !self.doing.values().any(is_due) {
+            return;
+        }
+        self.looking = true;
+        let playing = cx.background_spawn(async {
+            fake_eve().is_some() || !crate::eve_match::running_client_pids().is_empty()
+        });
+        cx.spawn(async move |this, cx| {
+            let playing = playing.await;
+            let _ = this.update(cx, |s, cx| {
+                s.looking = false;
+                if std::mem::replace(&mut s.playing, playing) != playing {
+                    cx.notify();
+                }
+                match playing {
+                    true => s.ask_due(cx),
+                    false => s.look = now + LOOK,
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Work out what's shown.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let expire = self.store.read(cx).config().intel.expire_secs;
+        let expire = i64::from(expire.clamp(1, MAX_EXPIRE));
+        let (sights, next) = self.watched.sights(now(), expire);
+        self.next = next;
+        if *self.sights != sights {
+            self.sights = Rc::new(sights);
+        }
+        cx.notify();
+    }
+
+    fn ask_due(&mut self, cx: &mut Context<Self>) {
+        let now = now();
+        for (id, doing) in &mut self.doing {
+            let Ok(url) = address(&doing.address) else {
+                continue;
+            };
+            if doing.asking.is_some() || doing.due > now {
+                continue;
+            }
+            self.questions = self.questions.wrapping_add(1);
+            let (id, question) = (id.clone(), self.questions);
+            doing.asking = Some(question);
+            let (of, etag, clock) = (id.clone(), doing.etag.clone(), doing.clock);
+            let (cookie, kept) = (doing.cookie.clone(), doing.kept.clone());
+            let said = cx.background_spawn(async move {
+                let kept = match kept {
+                    Some(kept) => kept,
+                    None => match website::KEYS.read(&of, &address::site(&url)) {
+                        Ok(kept) => kept,
+                        Err(why) => return (None, Err(Silent::Key(why))),
+                    },
+                };
+                let showing = match &kept {
+                    Some(key) => Showing::Typed(key.clone()),
+                    None => Showing::Nothing,
+                };
+                let said = ask(&of, &url, showing, cookie.as_deref(), etag.as_deref(), clock);
+                (Some(kept), said)
+            });
+            cx.spawn(async move |this, cx| {
+                let (kept, said) = said.await;
+                let _ = this.update(cx, |s, cx| s.said(&id, question, kept, said, cx));
+            })
+            .detach();
+        }
+    }
+
+    fn said(
+        &mut self,
+        id: &str,
+        question: u32,
+        kept: Option<Option<Token>>,
+        said: Result<Option<(Told, Option<String>)>, Silent>,
+        cx: &mut Context<Self>,
+    ) {
+        // It may have been paused, or set up for another address or key.
+        let doing = self.doing.get_mut(id);
+        let Some(doing) = doing.filter(|d| d.asking == Some(question)) else {
+            return;
+        };
+        doing.asking = None;
+        if kept.is_some() {
+            doing.kept = kept;
+        }
+        let now = now();
+        let works = said.is_ok();
+        match said {
+            Ok(None) => {
+                doing.works(now);
+                self.watched.same(id, now);
+            }
+            Ok(Some((told, etag))) => {
+                (doing.said_every, doing.kind) = (told.every, Some(told.kind));
+                doing.clock = Some(told.clock);
+                doing.works(now);
+                doing.etag = etag;
+                doing.watched = told.watched;
+                self.tell(id, cx);
+                self.look_up(id, cx);
+            }
+            Err(Silent::Address(failed)) => {
+                let why = Trouble::Address(failed.trouble.clone());
+                let out = why.is_logged_out(doing.log_in());
+                doing.fails(why, Some(&failed), now);
+                if out {
+                    // Not again until it has another key, or is checked.
+                    doing.due = i64::MAX;
+                    doing.kept = None;
+                    self.logged_out(id, cx);
+                }
+            }
+            Err(Silent::Key(why)) => doing.fails(Trouble::Key(why), None, now),
+        }
+        if works && self.out.remove(id) {
+            let name = self.find(id, cx).map(|s| s.name).unwrap_or_default();
+            cx.emit(LoggedIn::Again { name });
+        }
+        self.refresh(cx);
+    }
+
+    /// Tell the user, once until it works again.
+    fn logged_out(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(source) = self.find(id, cx) else {
+            return;
+        };
+        if self.out.insert(id.to_string()) {
+            cx.emit(LoggedIn::Out {
+                id: id.to_string(),
+                name: source.name,
+                how: source.log_in,
+            });
+        }
+    }
+
+    /// Those that logged the player out, as they were told, by their IDs.
+    pub fn out(&self) -> &HashSet<String> {
+        &self.out
+    }
+
+    /// Whether it was logged out, and not asked since.
+    pub fn is_logged_out(&self, id: &str) -> bool {
+        let doing = self.doing.get(id);
+        doing
+            .is_some_and(|d| (d.trouble.as_ref()).is_some_and(|(t, _)| t.is_logged_out(d.log_in())))
+    }
+
+    /// Take in what a source told, with those of its pilots that are known.
+    fn tell(&mut self, id: &str, cx: &mut Context<Self>) {
+        let name = self.find(id, cx).map(|s| s.name).unwrap_or_default();
+        let Some(doing) = self.doing.get_mut(id) else {
+            return;
+        };
+        let reads = doing.who.reads(&doing.watched);
+        let new = doing.who.new_pilots(&reads, now());
+        self.watched.tell(id, &name, reads, now());
+        if !new.is_empty() {
+            // One of them may be a friend of ours.
+            self.standings.update(cx, |s, cx| s.want(new, cx));
+        }
+    }
+
+    /// Who the names without an ID are. That can take a while, so they count
+    /// as others until then.
+    fn look_up(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(doing) = self.doing.get_mut(id).filter(|d| !d.looking_up) else {
+            return;
+        };
+        let names = doing.who.unknown(&doing.watched, now());
+        if names.is_empty() {
+            return;
+        }
+        doing.looking_up = true;
+        let (id, began) = (id.to_string(), doing.began);
+        let said = cx.background_spawn(async move { Api::shared().pilots(&names) });
+        cx.spawn(async move |this, cx| {
+            let said = said.await;
+            let _ = this.update(cx, |s, cx| {
+                let doing = s.doing.get_mut(&id);
+                let Some(doing) = doing.filter(|d| d.began == began) else {
+                    return;
+                };
+                doing.looking_up = false;
+                doing.who.learn(said);
+                s.tell(&id, cx);
+                s.refresh(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Let the user unlock the keyring, then ask again.
+    pub fn unlock_keys(&mut self, cx: &mut Context<Self>) {
+        let again = |s: &mut Self, _: &mut Context<Self>| {
+            for doing in s.doing.values_mut() {
+                if matches!(doing.trouble, Some((Trouble::Key(_), _))) {
+                    doing.due = 0;
+                }
+            }
+        };
+        self.unlock(again, cx);
+    }
+
+    pub fn pause(&mut self, id: &str, paused: bool, cx: &mut Context<Self>) {
+        let id = id.to_string();
+        self.edit(cx, move |c| {
+            for source in c.intel.sources.iter_mut().filter(|s| s.id == id) {
+                source.paused = paused;
+            }
+        });
+    }
+
+    /// Its key goes too.
+    pub fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.out.remove(id);
+        let of = id.to_string();
+        let name = self.find(id, cx).map(|s| s.name);
+        self.drop_keys(id, name.unwrap_or_default(), None, cx);
+        self.edit(cx, move |c| c.intel.sources.retain(|s| s.id != of));
+    }
+
+    /// The observer of the store does the rest.
+    fn edit(&mut self, cx: &mut Context<Self>, edit: impl Fn(&mut Config) + Send + 'static) {
+        self.store.update(cx, |store, cx| {
+            store.edit(edit);
+            cx.notify();
+        });
+    }
+}
+
+/// Setting one up.
+impl IntelSources {
+    /// What the draft waited for since `turn`, also if its form was left.
+    fn answer(&mut self, turn: u32, change: impl FnOnce(&mut Draft)) {
+        match &mut self.draft {
+            Some(draft) if draft.setup.turn() == turn => change(draft),
+            _ => {
+                let left = self.forms.unsaved();
+                let left = left.filter(|form| form.left(|d| d.setup.turn() == turn) == Some(true));
+                left.map(|form| form.change(change));
+            }
+        }
+    }
+
+    /// Begin a new source, or set `id` up again: with the changes that wait,
+    /// if there are some.
+    pub fn set_up(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
+        let same = |d: &Draft| !d.is_new && Some(d.source.id.as_str()) == id;
+        let waits = self.forms.unsaved();
+        let waits = waits.filter(|form| form.left(same) == Some(true)).cloned();
+        if waits.is_some_and(|form| self.reopen(&form, cx)) {
+            return;
+        }
+        self.new_draft(id, cx);
+    }
+
+    /// Set `id` up again with another key or cookie, its field ready for
+    /// it: what was left of another form of it is let go.
+    pub fn log_in_again(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.find(id, cx).is_none() {
+            return;
+        }
+        let open = self
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.source.id == id && !d.is_new);
+        if !open {
+            self.new_draft(Some(id), cx);
+        }
+        if let Some(draft) = &mut self.draft {
+            (draft.replacing, draft.paste) = (true, true);
+        }
+        cx.notify();
+    }
+
+    /// The same, of the source with this [`mark`].
+    pub fn log_in_again_to(&mut self, mark: u64, cx: &mut Context<Self>) {
+        let listed = self.listed(cx).iter();
+        if let Some(id) = listed
+            .map(|s| &s.id)
+            .find(|id| self::mark(id) == mark)
+            .cloned()
+        {
+            self.log_in_again(&id, cx);
+        }
+    }
+
+    /// The form has given the keyboard to the field of the key.
+    pub fn pasting(&mut self) {
+        if let Some(draft) = &mut self.draft {
+            draft.paste = false;
+        }
+    }
+
+    fn new_draft(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
+        let source = id.and_then(|id| self.find(id, cx));
+        let is_new = source.is_none();
+        let source = source.unwrap_or_else(|| IntelSource {
+            // Any few random letters.
+            id: new_key().map_or_else(|_| now().to_string(), |(_, h)| h[..8].to_string()),
+            ..IntelSource::default()
+        });
+        let kept = address(&source.address).ok().filter(|_| !is_new);
+        self.set_aside();
+        self.forms.begin();
+        self.draft = Some(Draft {
+            was: source.clone(),
+            source,
+            is_new,
+            setup: Setup::new(kept.as_ref().map(address::site)),
+            tried: Tried::Nothing,
+            replacing: false,
+            paste: false,
+        });
+        cx.notify();
+    }
+
+    /// The open form is left as it is, for who comes back to it.
+    fn set_aside(&mut self) {
+        if let Some(mut draft) = self.draft.take() {
+            let has_changes = draft.is_changed();
+            if !has_changes {
+                draft.setup.end();
+            }
+            self.forms.leave(draft, has_changes);
+        }
+    }
+
+    /// Show the list. Not while the form is being saved.
+    pub fn leave_draft(&mut self, cx: &mut Context<Self>) -> bool {
+        let busy = self.draft.as_ref().is_some_and(|d| d.setup.busy.is_some());
+        if busy && self.keeper.is_changing() {
+            return false;
+        }
+        self.set_aside();
+        cx.notify();
+        true
+    }
+
+    /// Whether the source of a form that was left can still be saved.
+    fn is_good(&self, form: &Form<Draft>, cx: &App) -> bool {
+        form.left(|d| d.fits(self.listed(cx))) == Some(true)
+    }
+
+    /// Open a form again as it was left. Whether it's there.
+    pub fn reopen(&mut self, form: &Form<Draft>, cx: &mut Context<Self>) -> bool {
+        if self.draft.is_some() && self.forms.open() == form {
+            return true;
+        }
+        if !self.is_good(form, cx) {
+            return false;
+        }
+        self.set_aside();
+        self.draft = self.forms.reopen(form);
+        cx.notify();
+        true
+    }
+
+    /// The form with changes that waits to be gone on with.
+    pub fn unsaved(&self, cx: &App) -> Option<Form<Draft>> {
+        let unsaved = self.forms.unsaved();
+        unsaved.filter(|form| self.is_good(form, cx)).cloned()
+    }
+
+    /// Leave the source as it was.
+    pub fn drop_draft(&mut self, cx: &mut Context<Self>) {
+        self.draft = None;
+        cx.notify();
+    }
+
+    fn with_draft(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Draft)) {
+        if let Some(draft) = &mut self.draft {
+            change(draft);
+            if draft.is_changed() {
+                // Another one waits no more, nor for anything.
+                let left = self.forms.unsaved();
+                left.map(|form| form.change(|d| d.setup.end()));
+                self.forms.changed();
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn draft_name(&mut self, name: String, cx: &mut Context<Self>) {
+        self.with_draft(cx, |d| d.source.name = name);
+    }
+
+    pub fn draft_address(&mut self, address: String, cx: &mut Context<Self>) {
+        self.with_draft(cx, |d| {
+            if d.source.address != address {
+                d.source.address = address;
+                d.tried = Tried::Nothing;
+                d.setup.end();
+            }
+        });
+    }
+
+    pub fn draft_log_in(&mut self, how: LogIn, cx: &mut Context<Self>) {
+        self.with_draft(cx, |d| {
+            if d.source.log_in != how {
+                d.source.log_in = how;
+                d.tried = Tried::Nothing;
+                d.setup.end();
+            }
+        });
+    }
+
+    pub fn draft_cookie(&mut self, name: String, cx: &mut Context<Self>) {
+        self.with_draft(cx, |d| {
+            if d.source.cookie != name {
+                d.source.cookie = name;
+                d.tried = Tried::Nothing;
+                d.setup.end();
+            }
+        });
+    }
+
+    pub fn draft_every(&mut self, every: Option<u32>, cx: &mut Context<Self>) {
+        self.with_draft(cx, |d| d.source.every = every);
+    }
+
+    /// Another key or cookie is to be pasted.
+    pub fn replace(&mut self, cx: &mut Context<Self>) {
+        if let Some(draft) = &mut self.draft {
+            (draft.replacing, draft.paste) = (true, true);
+            cx.notify();
+        }
+    }
+
+    pub fn draft_key(&mut self, key: String, cx: &mut Context<Self>) {
+        self.with_draft(cx, |d| {
+            d.setup.type_key(&key);
+            d.tried = Tried::Nothing;
+            d.setup.end();
+        });
+    }
+
+    /// The draft waits for something. What was there before stays until then.
+    fn begin(&mut self, what: &'static str, cx: &mut Context<Self>) -> u32 {
+        let Some(draft) = &mut self.draft else {
+            return 0;
+        };
+        draft.setup.end();
+        draft.setup.busy = Some(what);
+        let turn = draft.setup.turn();
+        self.say_busy(turn, cx);
+        turn
+    }
+
+    /// Ask the draft's address, to see what it tells.
+    pub fn check_address(&mut self, cx: &mut Context<Self>) {
+        let ready = |d: &&Draft| d.setup.busy.is_none();
+        let Some(draft) = self.draft.as_ref().filter(ready) else {
+            return;
+        };
+        let Ok(url) = draft.address() else { return };
+        let id = draft.source.id.clone();
+        let cookie = draft.source.shown_cookie();
+        // Never what's kept for another way to log in, or another website.
+        let kept = draft.may_use_kept();
+        let showing = match draft.setup.key() {
+            Some(key) => Showing::Typed(key),
+            None if kept => Showing::Kept,
+            None => Showing::Nothing,
+        };
+        let turn = self.begin("Asking the website…", cx);
+        let at = now();
+        let of = id.clone();
+        let asked =
+            cx.background_spawn(
+                async move { ask(&of, &url, showing, cookie.as_deref(), None, None) },
+            );
+        cx.spawn(async move |this, cx| {
+            let asked = asked.await;
+            let _ = this.update(cx, |s, cx| {
+                // What's saved works again: it's asked again, after this.
+                let due = |d: &&mut Doing| d.due == i64::MAX;
+                if let Some(doing) = s.doing.get_mut(&id).filter(due).filter(|_| kept) {
+                    if asked.is_ok() {
+                        doing.due = now() + doing.every();
+                    }
+                }
+                s.answer(turn, |draft| {
+                    draft.setup.end();
+                    draft.tried = match asked {
+                        Ok(Some((told, _))) => Tried::Told(told, at),
+                        // Not without an ETag.
+                        Ok(None) => Tried::Nothing,
+                        Err(Silent::Address(failed)) => {
+                            Tried::Trouble(Trouble::Address(failed.trouble))
+                        }
+                        Err(Silent::Key(why)) => Tried::Trouble(Trouble::Key(why)),
+                    };
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Keep the draft, and begin to ask.
+    pub fn save_draft(&mut self, cx: &mut Context<Self>) {
+        if self.keeper.is_changing() {
+            return;
+        }
+        let ready = |d: &&mut Draft| d.setup.busy.is_none() && d.can_be_saved();
+        let Some(draft) = self.draft.as_mut().filter(ready) else {
+            return;
+        };
+        let Ok(url) = draft.address() else { return };
+        let name = match draft.source.name.trim() {
+            "" => draft.default_name(),
+            name => name.to_string(),
+        };
+        draft.source.name = name.clone();
+        let Some(key) = draft.setup.key() else {
+            self.keep_draft(cx);
+            return;
+        };
+        let id = draft.source.id.clone();
+        let turn = self.begin("Keeping the key in the keyring…", cx);
+        let of = id.clone();
+        let then = move |s: &mut Self, kept: Result<(), _>, cx: &mut Context<Self>| {
+            let draft = s.draft.as_mut();
+            let Some(draft) = draft.filter(|d| d.setup.turn() == turn) else {
+                // It was given up meanwhile, and so is its key.
+                let source = s.find(&id, cx);
+                s.keep_keys(&id, source.as_ref(), cx);
+                return;
+            };
+            draft.setup.end();
+            match kept {
+                Ok(()) => s.keep_draft(cx),
+                Err(e) => {
+                    draft.tried = Tried::Trouble(Trouble::Key(e));
+                    cx.notify();
+                }
+            }
+        };
+        self.keep_key(&of, &url, name, key, then, cx);
+        cx.notify();
+    }
+
+    fn keep_draft(&mut self, cx: &mut Context<Self>) {
+        let Some(draft) = self.draft.take() else {
+            return;
+        };
+        // Nothing new for another way to log in: what's kept isn't for it.
+        let other = draft.source.log_in != draft.was.log_in && draft.setup.key().is_none();
+        let source = draft.source;
+        match other && !draft.is_new {
+            true => self.drop_keys(&source.id, source.name.clone(), None, cx),
+            false => self.keep_keys(&source.id, Some(&source), cx),
+        }
+        // Its key may be another one.
+        self.doing.remove(&source.id);
+        self.edit(cx, move |c| put(&mut c.intel.sources, &source));
+    }
+
+    /// Delete the keys of the source `id` that aren't for where `source`, what
+    /// it is now, is asked.
+    fn keep_keys(&mut self, id: &str, source: Option<&IntelSource>, cx: &mut Context<Self>) {
+        let name = source.map(|s| s.name.clone());
+        let at = source.and_then(|s| address(&s.address).ok());
+        self.drop_keys(id, name.unwrap_or_default(), at.as_ref(), cx);
+    }
+}
+
+fn put(sources: &mut Vec<IntelSource>, source: &IntelSource) {
+    match sources.iter_mut().find(|s| s.id == source.id) {
+        // It may have been paused since its form was opened.
+        Some(old) => {
+            let paused = old.paused;
+            *old = IntelSource {
+                paused,
+                ..source.clone()
+            };
+        }
+        None => sources.push(source.clone()),
+    }
+}
+
+/// From 0 to 1, a little different each time.
+fn jitter() -> f64 {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    f64::from(nanos.map_or(0, |d| d.subsec_nanos()) % 1000) / 1000.0
+}
+
+/// What shows a website who asks.
+enum Showing {
+    /// The key or cookie in the keyring, if there's one.
+    Kept,
+    Typed(Token),
+    /// Nothing: what's kept is for another way to log in.
+    Nothing,
+}
+
+/// Ask an address, showing it `showing`, as the cookie named `cookie` if
+/// there's one, for what it tells and its name for that. None if nothing
+/// changed since `etag`.
+fn ask(
+    id: &str,
+    url: &Url,
+    showing: Showing,
+    cookie: Option<&str>,
+    etag: Option<&str>,
+    clock: Option<Clock>,
+) -> Result<Option<(Told, Option<String>)>, Silent> {
+    // Before the answer was made, so that no read seems newer than it is.
+    let before = now();
+    let (keys, longest) = (website::KEYS, website::LONGEST);
+    let answer = match showing {
+        Showing::Kept => sources::ask(keys, id, url, None, cookie, etag, longest)?,
+        Showing::Typed(key) => sources::ask(keys, id, url, Some(key), cookie, etag, longest)?,
+        Showing::Nothing => ask::ask(url, None, etag, longest).map_err(Silent::Address)?,
+    };
+    let Some(text) = answer.text else {
+        return Ok(None);
+    };
+    let told = website::read(&text, before - answer.age, clock).map_err(|trouble| {
+        let wait = None;
+        Silent::Address(ask::Failed { trouble, wait })
+    })?;
+    Ok(Some((told, answer.etag)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_source_that_fails_is_asked_less_and_less() {
+        let mut doing = Doing::new("https://intel.example/", None, None, 0);
+        doing.kind = Some(Kind::Streams);
+        let gone = ask::Failed {
+            trouble: ask::Trouble::NoAnswer,
+            wait: None,
+        };
+        let mut fail = |now| {
+            doing.fails(Trouble::Address(gone.trouble.clone()), Some(&gone), now);
+            (doing.due - now, doing.trouble.as_ref().unwrap().1)
+        };
+        // Twice as long each time, a little less, up to 2 minutes; since
+        // when is when it began.
+        let waits = [
+            fail(100),
+            fail(108),
+            fail(124),
+            fail(156),
+            fail(220),
+            fail(340),
+        ];
+        for ((wait, since), most) in waits.into_iter().zip([8, 16, 32, 64, 120, 120]) {
+            assert!(wait <= most && wait >= most * 9 / 10, "{wait} {most}");
+            assert_eq!(since, 100);
+        }
+        // Then as often as usual, or as chosen.
+        doing.works(500);
+        assert_eq!(doing.due, 504);
+        doing.chosen = Some(30);
+        doing.works(500);
+        assert_eq!(doing.due, 530);
+        doing.fails(Trouble::Key(keys::Trouble::Locked), None, 500);
+        assert!((554..=560).contains(&doing.due), "{}", doing.due);
+        assert_eq!(doing.trouble.as_ref().unwrap().1, 500);
+    }
+
+    #[test]
+    fn a_cookie_is_looked_at_before_it_is_sent() {
+        let mut draft = Draft {
+            source: IntelSource {
+                address: "https://intel.example/".into(),
+                log_in: LogIn::Cookie,
+                ..IntelSource::default()
+            },
+            was: IntelSource::default(),
+            is_new: true,
+            setup: Setup::new(None),
+            tried: Tried::Nothing,
+            replacing: false,
+            paste: false,
+        };
+        assert_eq!(draft.source.cookie_name(), "session");
+        assert_eq!(draft.source.shown_cookie().as_deref(), Some("session"));
+        draft.setup.type_key("made-up.value_1");
+        assert_eq!(draft.bad_cookie(), None);
+        for value in ["a;other=b", "a\nb", "a\u{7f}"] {
+            draft.setup.type_key(value);
+            assert!(draft.bad_cookie().is_some(), "{value:?}");
+        }
+        draft.setup.type_key("made-up");
+        let pasted = "eyJhbGciOiJIUzI1NiJ9.eyJ1c2VyIjoibWFkZS11cCJ9.c2lnbmVk";
+        for name in ["my cookie", "a=b", "a;b", pasted] {
+            draft.source.cookie = name.into();
+            assert!(draft.bad_cookie().is_some(), "{name}");
+        }
+        draft.source.cookie = "sid".into();
+        assert_eq!(draft.bad_cookie(), None);
+        // Over plain HTTP only in a debug build, as this one.
+        draft.source.address = "http://127.0.0.1:9/intel".into();
+        assert_eq!(draft.bad_cookie(), None);
+        // Not without an answer, nor with a bad cookie.
+        assert!(!draft.can_be_saved());
+        draft.source.log_in = LogIn::Key;
+        assert_eq!(draft.source.shown_cookie(), None);
+    }
+
+    #[test]
+    fn says_what_the_answer_is_not() {
+        let said = |t| Trouble::Address(t).to_string();
+        assert_eq!(
+            said(ask::Trouble::Page),
+            "It answered with a page, not JSON."
+        );
+        assert_eq!(
+            said(ask::Trouble::NotJson),
+            "It answered, but not with JSON."
+        );
+        assert_eq!(
+            said(ask::Trouble::Unknown("intel")),
+            "It answered, but with neither \"streams\" nor \"dopamisk_intel\"."
+        );
+        // Each with what Dopamisk reads, but no other.
+        assert!(Trouble::Address(ask::Trouble::Unknown("intel")).is_format());
+        assert!(!Trouble::Address(ask::Trouble::Key).is_format());
+        assert!(!Trouble::Address(ask::Trouble::Says(500)).is_format());
+    }
+
+    #[test]
+    fn says_what_to_do_when_logged_out() {
+        let (title, text) = logged_out("Lookout", LogIn::Cookie);
+        assert_eq!(title, "Logged out of Lookout");
+        assert_eq!(text, "The cookie expired: paste a new one.");
+        assert_eq!(
+            logged_out("A", LogIn::Key).1,
+            "The key no longer works: paste a new one."
+        );
+        let refused = |t, how| Trouble::Address(t).is_logged_out(how);
+        for how in [LogIn::Key, LogIn::Cookie] {
+            assert!(refused(ask::Trouble::Key, how));
+            assert!(
+                !refused(ask::Trouble::NoAnswer, how) && !refused(ask::Trouble::Says(500), how)
+            );
+        }
+        // A key's address that leads elsewhere has moved; a cookie's leads
+        // to where one logs in.
+        assert!(refused(ask::Trouble::Moved, LogIn::Cookie));
+        assert!(!refused(ask::Trouble::Moved, LogIn::Key));
+        assert_eq!(mark("abc"), mark("abc"));
+        assert_ne!(mark("abc"), mark("abd"));
+    }
+
+    #[test]
+    fn saving_a_form_undoes_nothing() {
+        let source = |name: &str, paused| IntelSource {
+            id: "abc".into(),
+            name: name.into(),
+            address: "https://intel.example/".into(),
+            paused,
+            ..IntelSource::default()
+        };
+        let draft = Draft {
+            source: source("New", false),
+            was: source("Old", false),
+            is_new: false,
+            setup: Setup::new(None),
+            tried: Tried::Nothing,
+            replacing: false,
+            paste: false,
+        };
+        // Only its name: nothing to ask.
+        assert!(draft.is_changed() && draft.can_be_saved());
+        let mut other = draft;
+        other.source.address = "https://other.example/".into();
+        assert!(!other.can_be_saved());
+        other.source.address.clone_from(&other.was.address);
+        other.setup.type_key("made-up");
+        assert!(!other.can_be_saved());
+        let draft = other;
+        assert!(draft.fits(&[source("Old", true)]));
+        assert!(!draft.fits(&[source("Newer", false)]) && !draft.fits(&[]));
+        let mut listed = vec![source("Old", true)];
+        put(&mut listed, &draft.source);
+        assert_eq!(listed, [source("New", true)]);
+    }
+}

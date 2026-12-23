@@ -45,6 +45,8 @@ const FEW_SITES: f32 = 88.0;
 pub(super) struct Details {
     pub now: Popup,
     pub earlier: Option<Earlier>,
+    /// Somebody watches the system: its card says who, at the right.
+    pub watched: bool,
 }
 
 /// What newer reports replaced, or was said to be clear.
@@ -56,11 +58,11 @@ pub(super) struct Earlier {
 }
 
 impl Details {
-    /// As wide as its popup, narrower when no pilot is named: also what
-    /// was there before.
+    /// As wide as its popup, narrower when no pilot is named nor anybody
+    /// watches: also what was there before.
     pub fn width(&self) -> gpui::Pixels {
-        let earlier = self.earlier.as_ref().map(|e| popup::width(&e.popup));
-        popup::width(&self.now).max(earlier.unwrap_or_default())
+        let earlier = self.earlier.as_ref().map(|e| popup::width(&e.popup, false));
+        popup::width(&self.now, self.watched).max(earlier.unwrap_or_default())
     }
 
     /// How many rows: what was there before has one more that says so.
@@ -186,7 +188,10 @@ impl MapView {
     pub(super) fn details(&self, window: &Window, cx: &gpui::App) -> Option<(usize, Rc<Details>)> {
         let map = self.state.read(cx);
         let picked = map.picked?;
-        let found = map.known.get(&picked).filter(|f| !f.is_empty())?;
+        let found = map.known.get(&picked).map_or(&[][..], Vec::as_slice);
+        if found.is_empty() && !map.eyes.contains_key(&picked) {
+            return None;
+        }
         let keys = window.last_input_was_keyboard();
         let held = self.over_card || (keys && self.card_focus.contains_focused(window, cx));
         let before = self.details.as_ref().filter(|(s, _)| held && *s == picked);
@@ -201,7 +206,13 @@ impl MapView {
             let replaced = intel.earlier.get(&picked).map_or(&[][..], Vec::as_slice);
             // What's gone isn't told what it flies, as in Intel.
             let earlier = earlier(found, replaced, types, &who, stats);
-            (picked, Rc::new(Details { now, earlier }))
+            let watched = map.eyes.contains_key(&picked);
+            let details = Details {
+                now,
+                earlier,
+                watched,
+            };
+            (picked, Rc::new(details))
         }))
     }
 
@@ -253,8 +264,10 @@ impl MapView {
         let buttons = lines as f32 + if alone { 0.0 } else { 1.0 };
         let ruled = [shown > 0.0, sites > 0.0, true];
         let rules = ruled.iter().filter(|r| **r).count() as f32;
+        // A line more where somebody watches.
+        let watched = self.state.read(cx).eyes.contains_key(&system);
         let rest = f32::from(size::S4 * 3. + size::LINE * 2.)
-            + rows_high(2)
+            + rows_high(if watched { 3 } else { 2 })
             + rules * RULE
             // Off the line below.
             + if sites > 0.0 { f32::from(size::S4) } else { 0.0 }
@@ -440,6 +453,13 @@ impl MapView {
                 let pilots = details.as_ref().map_or(&[][..], |d| &d.now.pilots);
                 let title = popup::title(&head, look, window, cx);
                 let summary = popup::summary(&head, pilots, look);
+                let watch = head.watch.as_ref().map(|w| popup::watch_line(w, look));
+                let summary = div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .child(summary)
+                    .children(watch);
                 let rows =
                     (details.as_ref()).map(|d| intel_card::rows(&d.now, system, look, window, cx));
                 let (mut rows, mut row) = rows.unwrap_or_default();

@@ -11,6 +11,7 @@
 //! - `popup`: where the popup over a system with intel goes.
 //! - `ships`: the symbols around one.
 //! - `search`: systems and regions by name.
+//! - `watch`: the eyes on systems somebody watches.
 
 pub mod chart;
 pub mod colors;
@@ -21,6 +22,7 @@ pub mod popup;
 pub mod search;
 pub mod ships;
 pub mod status;
+pub mod watch;
 
 use crate::eve_data::universe::Space;
 

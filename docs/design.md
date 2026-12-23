@@ -631,10 +631,15 @@ taken:
 | Save, Cancel | keep or drop the changes of a form | under the form, Save last and primary |
 | Switch … Off ("Switch Filters Off") | switches off all that are on, and removes none | under the line that says nothing is left to show |
 | Undo | takes back the last thing done | after the line that says it was done |
+| Check | asks an address once, to see what it says | beside the key or the cookie, in the form of a source or a website |
+| Pause, Resume | stops asking a source, and goes on | on its row |
+| Unlock Keyring | has the desktop ask for the keyring's password | on the row of the source whose key is in it |
+| Log In Again | opens the form of a website that logged one out, its key or cookie field empty | on its row, where Unlock Keyring is; on its card; after its message in Intel |
 | Reload | reads or asks again for what's shown, with the turning arrow | next to what it reloads |
 | Close … ("Close V-3YG7") | puts away a window, a tab or a panel; one a Show … button opened is put away by Hide … ("Hide Intel List") | its cross, at its top right (on a tab, at its right end); a box opened by a button: where that button was ("Close the Box") |
 | Dismiss | puts away a message once read | its cross, or after the message |
 | Clear | empties a field, or an optional key binding | its `×`, at its right end, with the tooltip "Clear" |
+| Intel watcher ("Intel Watchers") | a thing, not an action: a website that says who is in Local where it watches; never "source" or "website" to the player, but in its form for the website at its address. Mining's websites are another thing | Intel Sources, Intel's Sources list, Alerts |
 
 **Key binding.** A button showing the bound key ("F1", "Tab"), or
 "None" when there's none. At least as wide as a number field, and
@@ -929,6 +934,10 @@ label in `text-secondary`, and buttons for what can be done. It then
 stays until it's dismissed, while the other cards are cut down to a title
 and a line. The intel report it's about has the same bar.
 
+One of Dopamisk's own that asks for one thing, such as logging in to a
+website again, has that button on the card itself, and a click anywhere on
+the card does it and dismisses the card: its details would add nothing.
+
 About intel or a kill, it's drawn as the map's card for new intel (see Map),
 with the same rows, and smaller: read in a second, in a fight.
 
@@ -977,7 +986,9 @@ primary.
 
 **Help.** A small round `?` icon next to a header opens a tooltip with
 the long explanation, on hover or when it takes keyboard focus (it's
-a tab stop, with the focus ring). In its place, a warning sign in
+a tab stop, with the focus ring). Beside a control in a form row it comes
+after the control it explains, before a button of the row, and rows without
+one keep its room, so that the rows end on one edge. In its place, a warning sign in
 `negative` says that something can't work, where the reason is too long
 to be written there: the tooltip has it, and a link next to it what helps.
 
@@ -1104,7 +1115,7 @@ left, by Back as by anything else.
 
 | Window | Its places |
 |---|---|
-| Dopamisk | each screen; in Alerts the list, a form, the steps of a new one; in Mining the list and the form of a website |
+| Dopamisk | each screen; in Alerts the list, a form, the steps of a new one; in Intel Sources and in Mining the screen and the form of a source or a website |
 | Map | a tab with the system picked, or none; for Nearby also what it's around |
 | Intel Scanner | each scan, also one that opens by a copy; the options |
 | Intel | Systems, Messages, and the messages of one system |
@@ -1198,6 +1209,30 @@ cuts gates off. Friends alone have none: a ring asks to look out. From afar, whe
 them, the last reported on top, and the names of regions move off them if
 there's room near. In the legend intel is such a ring, and what systems
 are coloured by a disc.
+
+**A tower by a system's name** says that an intel watcher watches it: the
+watchers' own icon, 14 px after the security status, told by its shape
+before its colour:
+
+| Tower | Means | Colour |
+|---|---|---|
+| Its eye open, nothing in it | no hostile in Local now | `text` |
+| Its eye full | hostiles in Local now; the line below says how many | as the intel |
+| Crossed out, the slash cut into it | unknown, never clear: Local wasn't read for a minute, the watcher doesn't tell of it any more, or somebody was reported since it was read empty | `text-secondary` |
+
+Not in `positive`: most watched systems are empty most of the time, and the
+one with hostiles has to be the only one in colour; the card says "No
+hostiles" in words. Nothing else marks a watched system, no ring: a ring
+asks to look out.
+
+Where the name has no room the tower stays alone, close under its system.
+On all of New Eden from afar there are none alone, as they'd cover the
+regions' names: hostiles have their ring there, and a system whose name
+is shown keeps its tower. The short card of a watched system is always the
+wide one, and both its cards have a line more: the tower, when Local was
+read, and at the right in `text-secondary` the watcher's name. Without
+intel it says "No hostiles" in `positive`, or "Unknown". Reads come every
+few seconds, so they open no card by themselves.
 
 **What something on the map is about is marked by corners**, as the
 client marks what's selected: those of a square around the system, off
@@ -1393,7 +1428,9 @@ notification, at Systems.
 - **Every piece says where it's from**, by an icon of 14 px in
   `text-secondary` before it, and its name: a speech bubble for chat, a bar
   over a triangle for zKillboard, the shield of the Threats screen for
-  Threats, an envelope for EVE Notifications, Dopamisk's logo for its own.
+  Threats, an envelope for EVE Notifications, a tower with an eye for an
+  intel watcher (a website that watches Local), Dopamisk's logo for its
+  own.
   Threats is Local, the overview and what happens to the player's own
   characters: the words tell them apart. Under 480 px, or with Source Names
   off, the icon is alone. Its tooltip has the name in any case, who and

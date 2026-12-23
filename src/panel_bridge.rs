@@ -30,6 +30,9 @@ pub enum UiRequest {
     EditAlertOf(u64),
     /// Start an alert for intel in a system, by its EVE ID.
     NewAlertFor(u32),
+    /// Open an intel website's form, ready for another key or cookie: by
+    /// its source's `panel::intel_sources::mark`.
+    LogInAgain(u64),
     /// Flip preview-window visibility.
     TogglePreviews,
     /// Make an alert for what a watcher sees.

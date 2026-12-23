@@ -469,7 +469,7 @@ fn said(
         let time = groups.iter().map(|g| g.time).max()?;
         let by = match &from {
             Source::Channel(name) => authors.get(&(system, &**name)).map(|a| a.to_string()),
-            Source::Kind(_) => None,
+            Source::Kind(_) | Source::Website(_) => None,
         };
         Some(Part {
             from,

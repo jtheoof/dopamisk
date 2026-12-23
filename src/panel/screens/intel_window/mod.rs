@@ -46,6 +46,8 @@ use crate::feed::{Entry, News};
 use crate::intel::positions::now;
 use crate::intel::range::{label, Range};
 use crate::intel::source::Source;
+use crate::intel::state::{with_sights, Known as Said};
+use crate::intel::watched::Sights;
 use crate::panel::app::show_screen;
 use crate::panel::eve_notifications::Lacks;
 use crate::panel::history::{self, Arrival};
@@ -385,6 +387,10 @@ pub struct IntelWindowView {
     sources: Entity<CheckList>,
     /// Those in its list, in order.
     listed: Vec<Source>,
+    /// What the websites read, and what's known with it: what's reported
+    /// and what's read are the same while they are.
+    sights: Rc<Sights>,
+    read: Option<(Rc<Said>, Rc<Sights>, Rc<Said>)>,
     systems: Rows<Line>,
     column: systems::Column,
     /// The rows changed since the column was fitted to them.
@@ -459,6 +465,12 @@ impl IntelWindowView {
                 }
             }),
             cx.observe(&shared.intel, |this, _, cx| this.changed(cx)),
+            // A website read a system's Local.
+            cx.observe(&shared.sources, |this, sources, cx| {
+                if !Rc::ptr_eq(&this.sights, &sources.read(cx).sights) {
+                    this.changed(cx);
+                }
+            }),
             cx.observe(&shared.happened, |this, _, cx| this.changed(cx)),
             // Who turned out to be a friend goes last. Their flags show at
             // once.
@@ -511,6 +523,8 @@ impl IntelWindowView {
             near,
             sources,
             listed: Vec::new(),
+            sights: Rc::default(),
+            read: None,
             systems: Rows::new(false, cx),
             column: systems::Column::default(),
             unfitted: true,
@@ -638,7 +652,33 @@ impl IntelWindowView {
             IntelKind::EveNotifications,
             IntelKind::Dopamisk,
         ];
-        channels.chain(kinds.map(Source::Kind)).collect()
+        let websites = (self.shared.config(cx).intel.sources.iter())
+            .map(|s| Source::website(&s.name))
+            .collect::<Vec<_>>();
+        // In the order the list shows them: chats, websites, the others.
+        let (chats, others) = kinds.split_at(1);
+        (channels.chain(chats.iter().copied().map(Source::Kind)))
+            .chain(websites)
+            .chain(others.iter().copied().map(Source::Kind))
+            .collect()
+    }
+
+    /// What's known, with who the websites read in Local.
+    fn known(&mut self, cx: &App) -> Rc<Said> {
+        let reported = self.shared.intel.read(cx).known.clone();
+        self.sights = self.shared.sources.read(cx).sights.clone();
+        if self.sights.is_empty() {
+            self.read = None;
+            return reported;
+        }
+        if let Some((before, sights, known)) = &self.read {
+            if Rc::ptr_eq(before, &reported) && Rc::ptr_eq(sights, &self.sights) {
+                return known.clone();
+            }
+        }
+        let known = Rc::new(with_sights(&reported, &self.sights));
+        self.read = Some((reported, self.sights.clone(), known.clone()));
+        known
     }
 
     /// Show what there is now.
@@ -647,9 +687,9 @@ impl IntelWindowView {
         self.range = self.range(cx);
         self.listed = self.all_sources(cx);
         let term = self.term(cx);
+        let known = self.known(cx);
         let intel = self.shared.intel.read(cx);
-        let (known, flown, jumps, heard) = (
-            intel.known.clone(),
+        let (flown, jumps, heard) = (
             intel.flown.clone(),
             intel.jumps.clone(),
             intel.heard.clone(),
@@ -814,7 +854,13 @@ impl IntelWindowView {
         let chats = Icon::new(icons::REPORTS);
         let mut items = vec![CheckItem::Title("Chat Channels".into(), chats)];
         items.extend(self.listed.iter().filter(is_chat).map(|s| line(s, true)));
-        let others = self.listed.iter().filter(|s| !is_chat(s));
+        let is_website = |s: &&Source| matches!(s, Source::Website(_));
+        let websites: Vec<_> = self.listed.iter().filter(is_website).collect();
+        if !websites.is_empty() {
+            items.push(CheckItem::Title("Intel Watchers".into(), icons::website()));
+            items.extend(websites.into_iter().map(|s| line(s, true)));
+        }
+        let others = (self.listed.iter()).filter(|s| !is_chat(s) && !is_website(s));
         items.extend(others.map(|s| line(s, false)));
         let on = self.listed.iter().filter(|s| s.is_shown(&self.own)).count();
         let says = match self.listed.len() {
@@ -868,6 +914,7 @@ impl IntelWindowView {
         edit(&self.shared, self.number, cx, |w| {
             w.left_out.clear();
             w.left_out_channels.clear();
+            w.left_out_websites.clear();
         });
     }
 
@@ -1005,6 +1052,8 @@ pub struct Drawing<'a> {
     /// How wide the systems' column is.
     place: Pixels,
     viewer: u32,
+    /// The websites that logged the player out, by their sources' IDs.
+    out: &'a HashSet<String>,
     t: &'a Tokens,
 }
 
@@ -1231,6 +1280,7 @@ impl IntelWindowView {
                         narrow,
                         place: this.column.width,
                         viewer: this.viewer,
+                        out: shared.sources.read(cx).out(),
                         t: &t,
                     };
                     drawing.message(message, new)
@@ -1397,6 +1447,7 @@ fn draw_line(
     let press = move |window: &mut Window, cx: &mut App| {
         view.update(cx, |view, cx| view.press(system, window, cx));
     };
+    let out = shared.sources.read(cx).out().clone();
     shared.pilots.clone().update(cx, |known, cx| {
         let drawing = Drawing {
             window: &own,
@@ -1407,6 +1458,7 @@ fn draw_line(
             narrow,
             place,
             viewer,
+            out: &out,
             t: &t,
         };
         let messages = move |cx: &mut App| {

@@ -11,7 +11,8 @@ use oo7::dbus::{Collection, Error, Service};
 pub struct Keys {
     /// What their entries are found by, apart from the others'.
     pub service: &'static str,
-    /// What such a source is called.
+    /// What an entry is, before the source's name: "key of the mining
+    /// source".
     pub what: &'static str,
 }
 
@@ -81,7 +82,7 @@ impl Keys {
 
     /// What it's called in the keyring.
     pub fn label(&self, name: &str) -> String {
-        format!("Dopamisk: the key of the {} {name}", self.what)
+        format!("Dopamisk: the {} {name}", self.what)
     }
 
     /// Keep `key` for the source `id` at `site`. The user may be asked to unlock the

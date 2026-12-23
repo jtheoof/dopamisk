@@ -9,6 +9,8 @@ pub enum Source {
     /// An intel channel, by its name.
     Channel(Arc<str>),
     Kind(IntelKind),
+    /// A website that watches systems, by its name.
+    Website(Arc<str>),
 }
 
 impl Source {
@@ -18,9 +20,13 @@ impl Source {
         Source::Channel(name.into())
     }
 
+    pub fn website(name: &str) -> Self {
+        Source::Website(name.into())
+    }
+
     pub fn name(&self) -> &str {
         match self {
-            Source::Channel(name) => name,
+            Source::Channel(name) | Source::Website(name) => name,
             Source::Kind(IntelKind::OtherChats) => "Other Chats",
             Source::Kind(IntelKind::ZKillboard) => "zKillboard",
             Source::Kind(IntelKind::Threats) => "Threats",
@@ -34,6 +40,7 @@ impl Source {
         match self {
             Source::Channel(name) => !window.left_out_channels.iter().any(|c| **c == **name),
             Source::Kind(kind) => !window.left_out.contains(kind),
+            Source::Website(name) => !window.left_out_websites.iter().any(|w| **w == **name),
         }
     }
 
@@ -47,6 +54,8 @@ impl Source {
             (Source::Channel(name), false) => window.left_out_channels.push(name.to_string()),
             (Source::Kind(kind), true) => window.left_out.retain(|k| k != kind),
             (Source::Kind(kind), false) => window.left_out.push(*kind),
+            (Source::Website(name), true) => window.left_out_websites.retain(|w| **w != **name),
+            (Source::Website(name), false) => window.left_out_websites.push(name.to_string()),
         }
     }
 }
@@ -80,7 +89,12 @@ mod tests {
     #[test]
     fn a_window_shows_a_source_until_it_is_left_out() {
         let mut window = IntelWindow::default();
-        for source in [Source::channel("test.intel"), Source::ZKILLBOARD] {
+        let all = [
+            Source::channel("test.intel"),
+            Source::ZKILLBOARD,
+            Source::website("Lookout"),
+        ];
+        for source in all.clone() {
             assert!(source.is_shown(&window));
             source.show(&mut window, false);
             source.show(&mut window, false);
@@ -89,7 +103,9 @@ mod tests {
         }
         assert_eq!(window.left_out_channels, ["test.intel"]);
         assert_eq!(window.left_out, [IntelKind::ZKillboard]);
-        for source in [Source::channel("test.intel"), Source::ZKILLBOARD] {
+        assert_eq!(window.left_out_websites, ["Lookout"]);
+        assert!(Source::website("Other Watch").is_shown(&window));
+        for source in all {
             source.show(&mut window, true);
         }
         assert_eq!(window, IntelWindow::default());

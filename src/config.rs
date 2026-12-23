@@ -395,6 +395,10 @@ pub struct IntelSettings {
     /// The intel channels, `[[intel.channels]]`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub channels: Vec<IntelChannel>,
+    /// The websites that tell who's in Local where somebody watches,
+    /// `[[intel.sources]]`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<IntelSource>,
     /// `[intel.reports]` and `[intel.feed]`, up to 1.x: see `migrate_intel`.
     #[serde(rename = "reports", skip_serializing)]
     old_reports: Option<OldReports>,
@@ -404,6 +408,43 @@ pub struct IntelSettings {
     /// always there. A file from before has none (see `migrate_intel`).
     #[serde(default)]
     pub windows: Vec<IntelWindow>,
+}
+
+/// A website of `docs/intel-sources.md`. Its key, or the value of its
+/// cookie, is in the keyring.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IntelSource {
+    /// Made up when it's added.
+    pub id: String,
+    pub name: String,
+    pub address: String,
+    pub paused: bool,
+    #[serde(skip_serializing_if = "LogIn::is_key")]
+    pub log_in: LogIn,
+    /// The name of the cookie, with [`LogIn::Cookie`].
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub cookie: String,
+    /// How often it's asked, in seconds, if not as usual.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub every: Option<u32>,
+}
+
+/// How a website knows who asks it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogIn {
+    /// Sent as `Authorization: Bearer`.
+    #[default]
+    Key,
+    /// One of the website's own, as a browser that logged in sends it.
+    Cookie,
+}
+
+impl LogIn {
+    fn is_key(&self) -> bool {
+        *self == LogIn::Key
+    }
 }
 
 /// An Intel window: what it shows, and how.
@@ -418,12 +459,14 @@ pub struct IntelWindow {
     /// most with `near = "jumps"`.
     pub near: Near,
     pub jumps: u32,
-    /// The kinds of source that aren't shown, and the intel channels, by
-    /// name. Those that are new are shown.
+    /// The kinds of source that aren't shown, and the intel channels and
+    /// websites, by name. Those that are new are shown.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<IntelKind>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub left_out_channels: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_out_websites: Vec<String>,
     pub compact: bool,
     /// Ships, portraits, logos and tickers, from EVE's servers.
     pub pictures: bool,
@@ -469,6 +512,7 @@ impl Default for IntelWindow {
             jumps: 9,
             left_out: Vec::new(),
             left_out_channels: Vec::new(),
+            left_out_websites: Vec::new(),
             compact: false,
             pictures: true,
             show_region: false,
@@ -517,6 +561,7 @@ impl Default for IntelSettings {
             kills: true,
             ships_secs: SHIPS_SECS,
             channels: Vec::new(),
+            sources: Vec::new(),
             old_reports: None,
             old_feed: None,
             windows: vec![IntelWindow::default()],

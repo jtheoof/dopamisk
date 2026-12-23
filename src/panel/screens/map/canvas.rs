@@ -14,7 +14,7 @@ use gpui::{
     TextAlign, TextRun, TransformationMatrix, Window,
 };
 
-use super::{ships, Lens};
+use super::{eyes, ships, Lens};
 use crate::clock::ago;
 use crate::eve_data::universe::Universe;
 use crate::map::chart::{Camera, Chart, Crosses, Kind, Stub};
@@ -22,6 +22,7 @@ use crate::map::colors::{self, security_color, Note, Painted};
 use crate::map::intel::{Age, Intel, Layer};
 use crate::map::popup::{contains, leader};
 pub use crate::map::popup::{Area, XY};
+use crate::map::watch::{Eye, Eyes};
 use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::{Rgb, Tokens};
 
@@ -108,6 +109,10 @@ pub struct Scene {
     /// They're said from afar too, of the system pointed at.
     pub notes_afar: bool,
     pub intel: Rc<Layer>,
+    /// Without who is in Local where somebody watches.
+    pub news: Rc<Layer>,
+    /// On the systems somebody watches.
+    pub eyes: Rc<Eyes>,
     pub now: i64,
     /// The systems with a popup or the card, which say their names.
     pub linked: Vec<Linked>,
@@ -342,6 +347,8 @@ impl Dot {
 struct Label {
     at: XY,
     lines: Vec<Vec<ShapedLine>>,
+    /// At the end of the first line.
+    eye: Option<(Eye, Rgb)>,
     size: XY,
     /// The region it opens.
     region: Option<u32>,
@@ -359,11 +366,15 @@ struct Label {
     spot: usize,
     /// How much further from its system it starts.
     aside: f32,
+    /// Only an eye, without its system's name.
+    lone: bool,
 }
 
 const PIECE_GAP: f32 = 5.0;
 /// Between a name and another system's dot, from afar.
 const DOT_AIR: f32 = 2.0;
+/// The side of an eye.
+const EYE: f32 = 14.0;
 /// How much of what's behind a name is hidden.
 const PLATE: f32 = 0.85;
 
@@ -420,7 +431,8 @@ impl Label {
     fn new(at: XY, lines: Vec<Vec<ShapedLine>>, on_top: bool) -> Self {
         Label {
             at,
-            size: Self::size(&lines),
+            size: Self::size(&lines, None),
+            eye: None,
             least: lines.len(),
             together: 0,
             spot: 0,
@@ -430,16 +442,52 @@ impl Label {
             on_top,
             always: false,
             aside: 0.0,
+            lone: false,
         }
     }
 
-    fn size(lines: &[Vec<ShapedLine>]) -> XY {
-        let width = |line: &Vec<ShapedLine>| {
-            let pieces: f32 = line.iter().map(|p| f32::from(p.width)).sum();
-            pieces + PIECE_GAP * line.len().saturating_sub(1) as f32
+    /// With an eye at the end of its first line.
+    fn with_eye(mut self, eye: Option<(Eye, Rgb)>) -> Self {
+        self.eye = eye;
+        self.size = Self::size(&self.lines, eye);
+        self
+    }
+
+    /// Only its eye.
+    fn only_eye(&mut self) {
+        self.lines = vec![Vec::new()];
+        (self.least, self.together, self.lone) = (1, 0, true);
+        self.size = Self::size(&self.lines, self.eye);
+    }
+
+    /// Put an eye without a name close under a system, or over or beside it,
+    /// so that nobody takes it for a neighbour's: `r` is how far the system
+    /// goes with its rings. It's there even without room.
+    fn place_eye(&mut self, (x, y): XY, r: f32, taken: &mut Taken, dots: &Taken) {
+        let ((w, h), r) = (self.size, r + 1.0);
+        let spots = [
+            (x - w / 2.0, y + r),
+            (x - w / 2.0, y - r - h),
+            (x + r, y - h / 2.0),
+            (x - r - w, y - h / 2.0),
+        ];
+        let is_free = |&&(x, y): &&XY| {
+            let area = ((x, y), (x + w, y + h));
+            taken.is_free(area) && dots.is_free(area)
+        };
+        self.at = *spots.iter().find(is_free).unwrap_or(&spots[0]);
+        taken.add(self.area());
+    }
+
+    fn size(lines: &[Vec<ShapedLine>], eye: Option<(Eye, Rgb)>) -> XY {
+        let width = |(i, line): (usize, &Vec<ShapedLine>)| {
+            let eye = eye.filter(|_| i == 0).map(|_| EYE);
+            let pieces = line.iter().map(|p| f32::from(p.width)).chain(eye);
+            let gaps = line.len() + usize::from(eye.is_some());
+            pieces.sum::<f32>() + PIECE_GAP * gaps.saturating_sub(1) as f32
         };
         (
-            lines.iter().map(width).fold(0.0, f32::max),
+            lines.iter().enumerate().map(width).fold(0.0, f32::max),
             lines.len() as f32 * line_height(),
         )
     }
@@ -502,7 +550,7 @@ impl Label {
             let less = self.lines.len() - self.together.max(1);
             self.lines.truncate(less.max(self.least));
             self.together = 0;
-            self.size = Self::size(&self.lines);
+            self.size = Self::size(&self.lines, self.eye);
             return self.place((x, y), r, taken, dots, beside);
         }
         let seen = |&spot: &usize| {
@@ -538,7 +586,7 @@ impl Label {
 
     /// What's behind it is dimmed, not hidden: gates go on under names.
     fn paint_plate(&self, background: Hsla, window: &mut Window) {
-        let pad = PIECE_GAP / 2.0;
+        let pad = if self.lone { 0.0 } else { PIECE_GAP / 2.0 };
         let plate = Bounds::from_corners(
             pt((self.at.0 - pad, self.at.1)),
             pt((self.at.0 + self.size.0 + pad, self.at.1 + self.size.1)),
@@ -561,6 +609,20 @@ impl Label {
                 );
                 x += f32::from(piece.width) + PIECE_GAP;
             }
+            let Some((eye, ink)) = self.eye.filter(|_| i == 0) else {
+                continue;
+            };
+            let up = (line_height() - EYE) / 2.0;
+            let at = pt((x.round(), (y + up).round()));
+            let (path, svg) = eyes::eye(eye);
+            let _ = window.paint_svg(
+                Bounds::new(at, gpui::size(px(EYE), px(EYE))),
+                path.into(),
+                Some(svg),
+                TransformationMatrix::unit(),
+                color(ink),
+                cx,
+            );
         }
     }
 }
@@ -1177,7 +1239,13 @@ impl Scene {
         let system = self.chart.nodes[n].system;
         let picked = Some(n) == self.picked;
         let intel = self.intel.get(&system);
-        let new = intel.is_some_and(|i| i.age(self.now) == Age::New);
+        // What's read again every few seconds would never be old: only what
+        // was reported says more by itself.
+        let said = match self.eyes.contains_key(&system) {
+            true => self.news.get(&system),
+            false => intel,
+        };
+        let new = said.is_some_and(|i| i.age(self.now) == Age::New);
         let (name, security) = self.name(system, shaped, window);
         let mut lines = vec![vec![name, security]];
         let mut least = 1;
@@ -1233,7 +1301,14 @@ impl Scene {
         // afar there may be fights everywhere.
         let matters = intel.is_some() || pilots.contains_key(&system);
         let always = picked || (matters && gap >= NAMES);
-        let mut label = Label::new(at, lines, new || always);
+        let eye = self.eyes.get(&system).copied();
+        // One that sees somebody has the colour of what it sees.
+        let ink = |eye| match (eye, intel) {
+            (Eye::Hostiles, Some(intel)) => self.intel_ink(intel),
+            _ => eyes::eye_ink(eye, t),
+        };
+        let on_top = new || always || eye.is_some();
+        let mut label = Label::new(at, lines, on_top).with_eye(eye.map(|e| (e, ink(e))));
         label.always = always;
         label.aside = self.room_for_ships(system, gap);
         label.least = least;
@@ -1275,11 +1350,22 @@ impl Scene {
                 pointed = Some((places[n], label));
             }
             let is_new = |i: &&Intel| i.age(self.now) == Age::New;
-            let new = self.intel.get(&system).filter(is_new).is_some();
-            if gap < NAMES && !new && Some(n) != self.picked {
+            // On New Eden from afar, only what's newly reported: a watched
+            // system is read again all the time, and stays.
+            let new_eden = self.chart.kind == Kind::NewEden;
+            let said = if new_eden { &self.news } else { &self.intel };
+            let new = said.get(&system).filter(is_new).is_some();
+            let far = gap < NAMES && !new && Some(n) != self.picked;
+            // Without its name, an eye still says enough; not among the
+            // names of regions, where the rings are what counts.
+            let eyed = !new_eden && self.eyes.contains_key(&system);
+            if far && !eyed {
                 continue;
             }
-            let label = self.label(n, false, places[n], gap, &pilots, shaped, window);
+            let mut label = self.label(n, false, places[n], gap, &pilots, shaped, window);
+            if far {
+                label.only_eye();
+            }
             labels.push((places[n], label));
         }
         for &(_, end, system) in stubs {
@@ -1288,7 +1374,9 @@ impl Scene {
             let region = self.data.region(id).map_or("", |r| r.name.as_str());
             let region = region.to_string().into();
             let region = shaped.shape(region, text::DETAIL, t.text_secondary, window);
-            let mut label = Label::new(end, vec![vec![name, security], vec![region]], false);
+            let eye = self.eyes.get(&system).map(|&e| (e, eyes::eye_ink(e, t)));
+            let lines = vec![vec![name, security], vec![region]];
+            let mut label = Label::new(end, lines, false).with_eye(eye);
             (label.region, label.end) = (Some(id), Some(end));
             labels.push((end, label));
         }
@@ -1298,7 +1386,9 @@ impl Scene {
         // map moves.
         labels.sort_by_key(|(_, l)| {
             let lines = l.lines.len() as i32;
-            (!l.always, !l.on_top, if l.always { lines } else { -lines })
+            // An eye alone has what's left.
+            let first = (l.lone, !l.always, !l.on_top);
+            (first, if l.always { lines } else { -lines })
         });
         let mut taken = Taken::default();
         let mut beside = Taken::default();
@@ -1347,8 +1437,25 @@ impl Scene {
         for &(_, end, _) in stubs.iter().filter(|_| gap < NAMES) {
             dots.add(square(end, r + DOT_AIR));
         }
+        // What an eye alone keeps off, and those with a ring.
+        let mut eye_dots = Taken::default();
+        let mut ringed = HashSet::new();
+        for &n in seen.iter().filter(|_| !self.eyes.is_empty()) {
+            let ((x, y), system) = (places[n], self.chart.nodes[n].system);
+            eye_dots.add(((x - r, y - r), (x + r, y + r)));
+            if pilots.contains_key(&system) || self.intel.contains_key(&system) {
+                ringed.insert((x.to_bits(), y.to_bits()));
+            }
+        }
         labels.retain_mut(|(at, label)| {
-            let placed = label.place(*at, r, &mut taken, &dots, &beside);
+            let mut placed = !label.lone && label.place(*at, r, &mut taken, &dots, &beside);
+            if !placed && label.eye.is_some() && label.region.is_none() {
+                label.only_eye();
+                let ringed = ringed.contains(&(at.0.to_bits(), at.1.to_bits()));
+                let far = if ringed { glow_radius(r) } else { r };
+                label.place_eye(*at, far, &mut taken, &eye_dots);
+                placed = true;
+            }
             // The longer one is there instead.
             let is_pointed = pointed.as_ref().is_some_and(|(p, _)| p == at);
             if placed && is_pointed && label.region.is_none() {
