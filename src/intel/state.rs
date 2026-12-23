@@ -8,7 +8,8 @@
 use super::kills::Kill;
 use super::read::{Keyword, Kind, Question, Token};
 use super::source::{Mention, Source};
-use std::collections::{BTreeMap, HashMap};
+use super::watched::{Sight, Sights};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// How long after a question another message may answer it, without
 /// saying whose.
@@ -726,6 +727,75 @@ impl State {
     pub fn flown(&self) -> &Flown {
         &self.flown
     }
+
+    /// Somebody read a system's Local: whoever was said to be there before
+    /// isn't, but for those in it. What's said since is kept: it's newer.
+    /// `dark`: the read is old, and doesn't add to what's said since. Bubbles
+    /// and camps aren't in Local.
+    fn read(&mut self, at: usize, sight: &Sight, places: &mut Places) {
+        let (read, dark) = (&sight.read, sight.dark);
+        let said = Mention::new(Source::website(&sight.name), read.read);
+        let who = |f: &Found| f.with_pilots() || matches!(f, Found::Spike);
+        let known = self.known.entry(at).or_default();
+        let since = |d: &Dated| d.cleared.unwrap_or(d.time) > read.read;
+        let gone: Vec<Dated> = known
+            .extract_if(.., |d| who(&d.found) && !since(d))
+            .collect();
+        if dark && known.iter().any(|d| who(&d.found)) {
+            return;
+        }
+        let flew: HashMap<u64, u32> = (gone.iter())
+            .filter_map(|d| match d.found {
+                Found::Pilot { id, ship, .. } => Some((id, ship?)),
+                _ => None,
+            })
+            .collect();
+        let mut found = read.found.clone();
+        let mut ships: BTreeMap<u32, u32> = BTreeMap::new();
+        for found in &mut found {
+            if let Found::Pilot { id, ship, .. } = found {
+                *ship = ship.or(flew.get(id).copied());
+                // Not of those nobody said it of.
+                if let Some(ship) = ship {
+                    *ships.entry(*ship).or_default() += 1;
+                }
+            }
+        }
+        found.extend((ships.into_iter()).map(|(ship, count)| Found::Ship { ship, count }));
+        for found in &found {
+            // It's newer, but nobody has to have counted all of them.
+            match known.iter_mut().find(|d| d.found.same(found)) {
+                Some(there) => {
+                    if let (Found::Others(n), Found::Others(more)) = (&mut there.found, found) {
+                        *n = (*n).max(*more);
+                    }
+                    said.add_to(&mut there.mentions);
+                }
+                None => known.push(Dated {
+                    mentions: vec![said.clone()],
+                    ..Dated::new(read.read, found.clone())
+                }),
+            }
+        }
+        // They left where they were before, but not where they were seen since.
+        found.retain(|f| {
+            let Found::Pilot { id, .. } = f else {
+                return false;
+            };
+            let places = places.entry(*id).or_default();
+            let elsewhere: Vec<i64> = (places.iter().filter(|&&system| system != at))
+                .filter_map(|system| {
+                    let there = self.known.get(system)?.iter().find(|d| d.found.same(f))?;
+                    Some(there.time)
+                })
+                .collect();
+            places.insert(at);
+            !elsewhere.is_empty() && elsewhere.iter().all(|&time| time <= read.read)
+        });
+        if !found.is_empty() {
+            self.leave_others(at, &found, &said.by);
+        }
+    }
 }
 
 /// `id` flew `ship` in `system`, if it's known, at `time`, unless they
@@ -763,6 +833,32 @@ impl Means {
             _ => true,
         }
     }
+}
+
+/// The systems a pilot may be known in, so that not all have to be searched.
+type Places = HashMap<u64, BTreeSet<usize>>;
+
+/// `known`, with who was read in Local where somebody watches.
+pub fn with_sights(known: &Known, sights: &Sights) -> Known {
+    let mut state = State {
+        known: known.clone(),
+        ..State::default()
+    };
+    let mut places = Places::new();
+    for (&system, known) in known {
+        for d in known {
+            if let Found::Pilot { id, .. } = d.found {
+                places.entry(id).or_default().insert(system);
+            }
+        }
+    }
+    let mut sights: Vec<_> = sights.iter().collect();
+    sights.sort_by_key(|(_, sight)| sight.read.read);
+    for (&system, sight) in sights {
+        state.read(system, sight, &mut places);
+    }
+    state.tidy();
+    state.known
 }
 
 /// What a report means after those before it (the last one first): an
@@ -816,6 +912,8 @@ mod tests {
     use crate::eve_api::{Activity, Pilot};
     use crate::eve_data::{types, universe};
     use crate::intel::read;
+    use crate::intel::watched::Read;
+    use std::collections::HashSet;
 
     /// Reports, one a minute unless it says otherwise, in one channel.
     #[derive(Default)]
@@ -902,7 +1000,7 @@ mod tests {
         fn who_said(&self, system: &str) -> Vec<String> {
             let known = self.state.known().get(&universe().find(system).unwrap());
             let by = |source: &Source| match source {
-                Source::Channel(name) => name.to_string(),
+                Source::Channel(name) | Source::Website(name) => name.to_string(),
                 Source::Kind(_) => "zKill".into(),
             };
             let say = |d: &Dated| {
@@ -1302,6 +1400,122 @@ mod tests {
         chat.say_in("b", 60, "Scout", "HED-GP  Ana");
         chat.state.forget(30);
         assert_eq!(chat.who_said("HED-GP"), ["Ana: b 60"]);
+    }
+
+    #[test]
+    fn the_longest_answer_is_laid_over_in_no_time() {
+        use crate::intel::watched::Sight;
+        // About as many pilots as 256 KB can name, all somewhere else too.
+        let sight = |n: usize| {
+            let pilot = |i: usize| Found::Pilot {
+                id: (n * 20 + i) as u64 % 9_000,
+                name: "Ana".into(),
+                ship: None,
+            };
+            Sight {
+                source: "a".into(),
+                name: "a".into(),
+                read: Read {
+                    read: 100 + n as i64 % 7,
+                    found: (0..20).map(pilot).collect(),
+                },
+                dark: false,
+            }
+        };
+        let sights: Sights = (0..500).map(|n| (n, sight(n))).collect();
+        let began = std::time::Instant::now();
+        let known = with_sights(&Known::new(), &sights);
+        let took = began.elapsed();
+        let mut ids = HashSet::new();
+        for d in known.values().flatten() {
+            if let Found::Pilot { id, .. } = d.found {
+                assert!(ids.insert(id), "in two places");
+            }
+        }
+        assert_eq!(ids.len(), 9_000);
+        // It's worked out between two frames. Unhurried here: a debug build,
+        // with other tests beside it.
+        assert!(took.as_millis() < 500, "took {took:?}");
+    }
+
+    #[test]
+    fn a_read_of_local_replaces_who_is_there() {
+        use crate::intel::watched::Sight;
+        let at = |system: &str| universe().find(system).unwrap();
+        let sabre = types().ship("Sabre").unwrap().id;
+        let pilot = |id, name: &str, ship| Found::Pilot {
+            id,
+            name: name.into(),
+            ship,
+        };
+        let watch = |chat: &Chat, reads: &[(&str, i64, bool, Vec<Found>)]| {
+            let sight = |(system, read, dark, found): &(&str, i64, bool, Vec<Found>)| {
+                let sight = Sight {
+                    source: "a".into(),
+                    name: "a".into(),
+                    read: Read {
+                        read: *read,
+                        found: found.clone(),
+                    },
+                    dark: *dark,
+                };
+                (at(system), sight)
+            };
+            let sights: Sights = reads.iter().map(sight).collect();
+            let known = with_sights(chat.state.known(), &sights);
+            Chat {
+                state: State {
+                    known,
+                    ..State::default()
+                },
+                ..Chat::default()
+            }
+        };
+        let mut chat = Chat::default();
+        chat.say(100, "Scout", "HED-GP  Ana  Sabre");
+        chat.say(110, "Scout", "HED-GP  bubbles gate camp spike");
+        chat.say(120, "Scout", "SV5-8N  Bob");
+        // Nobody's there, which the bubbles don't mind.
+        let empty = watch(&chat, &[("HED-GP", 130, false, vec![])]);
+        assert_eq!(empty.at("HED-GP"), "Bubbles, GateCamp");
+        // Reported since: it isn't empty any more, if it ever was.
+        let said = "Ana, 1 Sabre, Bubbles, GateCamp, Spike";
+        let late = watch(&chat, &[("HED-GP", 90, false, vec![])]);
+        assert_eq!(late.at("HED-GP"), said);
+        let two = vec![pilot(1, "Bob", None), Found::Others(2)];
+        let late = watch(&chat, &[("HED-GP", 90, false, two)]);
+        assert_eq!(late.at("HED-GP"), format!("{said}, Bob, +2"));
+        // An old read adds nothing to that.
+        let dark = watch(&chat, &[("HED-GP", 90, true, vec![pilot(1, "Bob", None)])]);
+        assert_eq!(dark.at("HED-GP"), "Ana, 1 Sabre, Bubbles, GateCamp, Spike");
+        assert_eq!(dark.at("SV5-8N"), "Bob");
+        // What she flew when she was reported, and Bob has come over.
+        let both = vec![
+            pilot(0, "Ana", None),
+            pilot(1, "Bob", None),
+            Found::Others(2),
+        ];
+        let there = watch(&chat, &[("HED-GP", 130, false, both.clone())]);
+        let known = &there.state.known()[&at("HED-GP")];
+        assert!(known.iter().any(|d| d.found.flown() == Some(sabre)));
+        assert_eq!(
+            there.at("HED-GP"),
+            "Bubbles, GateCamp, Ana, Bob, +2, 1 Sabre"
+        );
+        assert_eq!(there.at("SV5-8N"), "");
+        // Not if he was seen over there since.
+        let there = watch(&chat, &[("HED-GP", 115, false, both)]);
+        assert_eq!(there.at("SV5-8N"), "Bob");
+        // In two that are watched, he's where he was read last.
+        let bob = || vec![pilot(1, "Bob", Some(sabre))];
+        let reads = [("HED-GP", 131, false, bob()), ("SV5-8N", 135, false, bob())];
+        let moved = watch(&chat, &reads);
+        assert_eq!(moved.at("HED-GP"), "Bubbles, GateCamp");
+        assert_eq!(moved.at("SV5-8N"), "Bob, 1 Sabre");
+        // Reported clear, then read with somebody there.
+        chat.say(140, "Scout", "HED-GP  clr");
+        let there = watch(&chat, &[("HED-GP", 150, false, vec![Found::Others(1)])]);
+        assert!(there.at("HED-GP").ends_with("+1"));
     }
 
     #[test]

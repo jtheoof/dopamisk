@@ -400,9 +400,15 @@ impl History {
         });
     }
 
-    /// Dopamisk has something to say of itself.
-    pub fn say(&mut self, time: i64, title: String, text: String) {
-        self.begin(None, time, What::Dopamisk { title, text }, true);
+    /// Dopamisk has something to say of itself: of an intel website to log
+    /// in to again, by its ID, if `website`.
+    pub fn say(&mut self, time: i64, title: String, text: String, website: Option<String>) {
+        let what = What::Dopamisk {
+            title,
+            text,
+            website,
+        };
+        self.begin(None, time, what, true);
         self.tidy();
     }
 

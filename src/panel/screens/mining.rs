@@ -316,11 +316,17 @@ impl MiningSourcesView {
             pause: Box::new(self.on(move |m, cx| m.pause(&pause, !paused, cx))),
             edit: Box::new(self.on(move |m, cx| m.set_up(Some(&edit), cx))),
             remove: Box::new(self.on(move |m, cx| m.remove_source(&remove, cx))),
-            unlock: locked.then(|| Box::new(self.on(Mining::unlock_keys)) as _),
+            fix: locked.then(|| {
+                (
+                    "Unlock Keyring".into(),
+                    Box::new(self.on(Mining::unlock_keys)) as _,
+                )
+            }),
         };
         let source = Listed {
             id: &source.id,
             name: &source.name,
+            icon: None,
             paused,
             says: self.says(source, cx),
         };

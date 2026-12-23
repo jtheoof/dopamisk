@@ -44,6 +44,8 @@ pub enum Origin {
     Grid,
     /// EVE notified one of my characters of it.
     Eve,
+    /// Dopamisk says something of itself.
+    Dopamisk,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +76,9 @@ pub struct Notification {
     pub eve: Vec<Rc<Message>>,
     /// What's known of that, each with what it is in Title Case.
     pub facts: Vec<(&'static str, String)>,
+    /// An intel website to log in to again, by its source's ID: the card
+    /// leads there.
+    pub website: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +98,7 @@ impl Notification {
             },
             Origin::Chat => IntelKind::OtherChats,
             Origin::Eve => IntelKind::EveNotifications,
+            Origin::Dopamisk => IntelKind::Dopamisk,
             Origin::Kill => IntelKind::ZKillboard,
             Origin::Game | Origin::Local | Origin::Grid => IntelKind::Threats,
         })
@@ -115,6 +121,7 @@ impl Notification {
             own: None,
             eve: Vec::new(),
             facts: Vec::new(),
+            website: None,
         }
     }
 

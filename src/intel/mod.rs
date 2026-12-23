@@ -6,6 +6,8 @@
 //! - `kills` follows the kills zKillboard gets.
 //! - `source` names where intel comes from.
 //! - `state` keeps what's known of each system.
+//! - `website` reads who's in Local where a website has somebody watching, and
+//!   `watched` keeps it.
 //! - `popup`: what's said of a system, for whoever shows it.
 //! - `positions` tells where my characters are.
 //! - `range`: how near intel is to count.
@@ -20,3 +22,5 @@ pub mod range;
 pub mod read;
 pub mod source;
 pub mod state;
+pub mod watched;
+pub mod website;

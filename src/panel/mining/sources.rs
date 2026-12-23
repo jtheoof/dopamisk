@@ -12,7 +12,6 @@ use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter};
 
 use super::Mining;
 use crate::config::Config;
-use crate::eve_api::fake_eve;
 use crate::eve_login::Token;
 use crate::intel::positions::now;
 use crate::mining::book::{Report, Source};
@@ -139,13 +138,13 @@ pub struct Draft {
 }
 
 /// Where a source is. A JSON address may have a key.
-fn address(text: &str, way: Way, local: bool) -> Result<reqwest::Url, BadAddress> {
-    address::address(text, way == Way::Json, local)
+fn address(text: &str, way: Way) -> Result<reqwest::Url, BadAddress> {
+    address::address(text, way == Way::Json)
 }
 
 impl Draft {
     pub fn address(&self) -> Result<reqwest::Url, BadAddress> {
-        address(&self.source.address, self.source.way, fake_eve().is_some())
+        address(&self.source.address, self.source.way)
     }
 
     /// What it's called if it has no name.
@@ -257,7 +256,7 @@ impl Sources {
         let draft = draft.filter(|d| !d.source.paused || d.copied);
         let draft = draft.map(|d| &d.source);
         let door = |s: &SourceSettings| {
-            let url = address(&s.address, s.way, false).ok()?;
+            let url = address(&s.address, s.way).ok()?;
             let open = s.way == Way::Page && !s.script.is_empty();
             open.then(|| Door {
                 id: s.id.clone(),
@@ -466,7 +465,7 @@ impl Mining {
         let json = self.sources.listed(cx).iter();
         let json = json.filter(|s| s.way == Way::Json && !s.paused).cloned();
         for source in json.collect::<Vec<_>>() {
-            let Ok(url) = address(&source.address, Way::Json, fake_eve().is_some()) else {
+            let Ok(url) = address(&source.address, Way::Json) else {
                 continue;
             };
             let id = source.id;
@@ -491,7 +490,7 @@ impl Mining {
     fn address_said(&mut self, id: &str, url: &reqwest::Url, asked: Asked, cx: &mut Context<Self>) {
         let source = self.sources.find(id, cx);
         let at = source.as_ref().filter(|s| s.way == Way::Json);
-        let at = at.and_then(|s| address(&s.address, s.way, fake_eve().is_some()).ok());
+        let at = at.and_then(|s| address(&s.address, s.way).ok());
         if at.as_ref() != Some(url) {
             // Set up for another address meanwhile.
             if let Some(doing) = self.sources.doing.get_mut(id) {
@@ -561,7 +560,7 @@ impl Mining {
             None => (Found::Nothing, 0),
         };
         let kept = (source.way == Way::Json && !is_new).then(|| {
-            let url = address(&source.address, Way::Json, fake_eve().is_some());
+            let url = address(&source.address, Way::Json);
             url.map(|url| address::site(&url)).unwrap_or_default()
         });
         self.set_aside();
@@ -862,7 +861,7 @@ impl Mining {
     fn keep_keys(&mut self, id: &str, source: Option<&SourceSettings>, cx: &mut Context<Self>) {
         let name = source.map(|s| s.name.clone());
         let at = source.filter(|s| s.way == Way::Json);
-        let at = at.and_then(|s| address(&s.address, s.way, fake_eve().is_some()).ok());
+        let at = at.and_then(|s| address(&s.address, s.way).ok());
         self.drop_keys(id, name.unwrap_or_default(), at.as_ref(), cx);
     }
 
@@ -936,7 +935,7 @@ fn ask(
 ) -> Asked {
     let said = (|| {
         let etag = last.as_ref().map(|(etag, _)| etag.as_str());
-        let answer = sources::ask(feed::KEYS, id, url, typed, etag, feed::LONGEST);
+        let answer = sources::ask(feed::KEYS, id, url, typed, None, etag, feed::LONGEST);
         let answer = answer.map_err(|silent| match silent {
             Silent::Address(failed) => {
                 let wait = feed::wait(&failed);

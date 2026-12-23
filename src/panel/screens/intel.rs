@@ -2,27 +2,34 @@
 //! each covers, and how long intel counts. The features with their own
 //! windows (Intel and the rest) all read these.
 //!
+//! The websites that tell who's in Local are in `intel_sources`.
+//!
 //! [`Intel`] (the state) changes the config, a channel at a time, by
 //! name. [`IntelView`] holds a region dropdown per channel, and the two
 //! ways to add one: picked from those found in the logs, or typed.
 
 use gpui::{
-    div, prelude::*, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Window,
+    div, prelude::*, App, Context, Div, Entity, IntoElement, Render, ScrollHandle, SharedString,
+    Subscription, Window,
 };
 use gpui_kit_assets::IconName;
 
+use super::intel_sources::SourcesView;
 use super::intel_window::messages::clock;
-use super::{Screen, Shared};
+use super::{source_form, Screen, Shared};
 use crate::config::{Config, IntelChannel};
 use crate::eve_data::{self, universe::Space};
 use crate::eve_login::{Known, Use};
 use crate::intel::follow::ships_secs;
 use crate::panel::app::show_screen;
+use crate::panel::history::{Arrival, Form, Place};
+use crate::panel::intel_sources::{Draft, IntelSources};
 use crate::panel::kit::{
-    icons, set_text, Button, Checkbox, Choice, Choices, Dropdown, FormRow, HelpIcon, InputEvent,
-    InputState, Link, Note, Section, TextInput, Tone, Truncated,
+    column, icons, set_text, unsaved_line, Button, Checkbox, Choice, Choices, Dropdown, FormRow,
+    HelpIcon, InputEvent, InputState, Link, Note, Section, TextInput, Tone, Truncated,
 };
 use crate::panel::theme::{color, size, text, tokens};
+use crate::panel_bridge::UiRequest;
 
 /// How long intel counts, in seconds.
 const EXPIRES: [(u32, &str); 9] = [
@@ -49,6 +56,23 @@ const SHIPS: [(u32, &str); 6] = [
 
 pub struct Intel {
     shared: Shared,
+    at: At,
+}
+
+/// Where one is in the screen: all of it, or the form for a source.
+#[derive(Clone, PartialEq)]
+enum At {
+    Intel,
+    Form(Form<Draft>),
+}
+
+impl At {
+    fn now(sources: &IntelSources) -> Self {
+        match sources.draft {
+            Some(_) => At::Form(sources.forms.open().clone()),
+            None => At::Intel,
+        }
+    }
 }
 
 impl Intel {
@@ -104,12 +128,46 @@ fn add_channel(c: &mut Config, name: &str) {
 impl Screen for Intel {
     const TITLE: &'static str = "Intel Sources";
     const ICON: IconName = icons::INTEL;
+    const FILLS: bool = true;
     type View = IntelView;
 
-    fn new(shared: &Shared, _cx: &mut Context<Self>) -> Self {
+    fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
+        // It notifies for much more than that.
+        cx.observe(&shared.sources, |this, sources, cx| {
+            let at = At::now(sources.read(cx));
+            if at != this.at {
+                this.at = at;
+                cx.notify();
+            }
+        })
+        .detach();
         Intel {
             shared: shared.clone(),
+            at: At::Intel,
         }
+    }
+
+    fn request(&mut self, request: &UiRequest, cx: &mut Context<Self>) {
+        if let UiRequest::LogInAgain(mark) = *request {
+            (self.shared.sources).update(cx, |s, cx| s.log_in_again_to(mark, cx));
+        }
+    }
+
+    fn opens_for(request: &UiRequest) -> bool {
+        matches!(request, UiRequest::LogInAgain(_))
+    }
+
+    fn place(&self, cx: &App) -> Place {
+        Place::new(At::now(self.shared.sources.read(cx)))
+    }
+
+    fn go(&mut self, to: &Place, cx: &mut Context<Self>) -> Arrival {
+        self.shared.sources.update(cx, |s, cx| match to.get() {
+            Some(At::Form(form)) if s.reopen(form, cx) => Arrival::There,
+            Some(At::Form(_)) => Arrival::Gone,
+            _ if s.leave_draft(cx) => Arrival::There,
+            _ => Arrival::NotNow,
+        })
     }
 
     fn view(
@@ -133,6 +191,10 @@ pub struct IntelView {
     typed: Entity<InputState>,
     expires: Choices<Choice<u32>>,
     ships: Choices<Choice<u32>>,
+    /// The websites, or the form for one, which has the screen for
+    /// itself.
+    sources: Entity<SourcesView>,
+    scroll: ScrollHandle,
     _subs: Vec<Subscription>,
 }
 
@@ -169,12 +231,14 @@ impl IntelView {
             cx.observe_in(&shared.store, window, |this, _, window, cx| {
                 this.sync_widgets(window, cx)
             }),
+            cx.observe(&state, |_, _, cx| cx.notify()),
             cx.observe(&shared.standings, |_, _, cx| cx.notify()),
             cx.observe(&shared.logins, |_, _, cx| cx.notify()),
             cx.observe_in(&shared.intel, window, |this, _, window, cx| {
                 this.sync_widgets(window, cx)
             }),
         ];
+        let sources = cx.new(|cx| SourcesView::new(shared, window, cx));
         let mut view = IntelView {
             state,
             shared: shared.clone(),
@@ -183,6 +247,8 @@ impl IntelView {
             typed,
             expires,
             ships,
+            sources,
+            scroll: ScrollHandle::new(),
             _subs: subs,
         };
         view.sync_widgets(window, cx);
@@ -360,6 +426,17 @@ fn ship_choices(set: u32, expire_secs: u32) -> (Vec<Choice<u32>>, u32) {
 
 impl Render for IntelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sources = self.shared.sources.read(cx);
+        if sources.draft.is_some() {
+            return div().size_full().child(self.sources.clone());
+        }
+        let unsaved = sources.unsaved(cx).map(|form| {
+            let sources = self.shared.sources.clone();
+            let is_new = form.left(|d| d.is_new) == Some(true);
+            unsaved_line("a source", is_new, move |cx| {
+                sources.update(cx, |s, cx| s.reopen(&form, cx));
+            })
+        });
         let t = tokens(window, cx);
         let channels = self.shared.config(cx).intel.channels.clone();
         let list = Section::new("Intel Channels")
@@ -495,14 +572,20 @@ impl Render for IntelView {
                      what was said.",
                 )),
             )));
+        let page = column(size::SECTION_GAP)
+            .px(size::S24)
+            .py(size::S16)
+            .child(list.child(rows))
+            .child(add)
+            .child(self.sources.clone())
+            .child(more)
+            .child(self.friends(cx));
         div()
             .flex()
             .flex_col()
-            .gap(size::SECTION_GAP)
-            .child(list.child(rows))
-            .child(add)
-            .child(more)
-            .child(self.friends(cx))
+            .size_full()
+            .children(unsaved)
+            .child(source_form::scrolling("intel", &self.scroll, page))
     }
 }
 

@@ -6,14 +6,16 @@
 use gpui::{div, prelude::*, App, Div, Pixels, Role, SharedString, Stateful, Window};
 use gpui_component::Icon;
 
+use super::eyes;
 use crate::clock::ago;
 use crate::intel::popup::{Popup, Row, What};
-use crate::panel::kit::{icons, HelpIcon, Tip as _};
+use crate::map::watch::Eye;
+use crate::panel::kit::{icons, HelpIcon, Tip as _, Truncated};
 use crate::panel::screens::intel_card::{
     bell, count, friendly, inked, line, link_to, named, rows, which_alerts, worst, Look, ROW,
 };
 use crate::panel::theme::{color, size, text};
-use crate::panel::tokens::Tokens;
+use crate::panel::tokens::{Rgb, Tokens};
 use crate::pilots::Page;
 use crate::standings::sides::Crowd;
 
@@ -34,30 +36,89 @@ pub struct Head {
     pub heard: bool,
     /// The alerts that ask for it, in their sentences.
     pub alerts: Vec<String>,
+    /// If somebody watches it.
+    pub watch: Option<Watch>,
 }
 
-/// Narrower when no pilot is named: there's nothing to put at the right.
-/// Wider when one is in a ship, which is on their row.
-pub fn width(popup: &Popup) -> Pixels {
+/// Somebody watches a system.
+pub struct Watch {
+    pub eye: Eye,
+    /// When Local was last read, Unix time.
+    pub read: i64,
+    /// Who says so: the source's name.
+    pub source: SharedString,
+}
+
+impl Watch {
+    /// What's known without anybody reported there, and its colour.
+    pub fn nobody(&self, t: &Tokens) -> (&'static str, Rgb) {
+        match self.eye {
+            Eye::Unknown => ("Unknown", t.text_strong),
+            _ => ("No hostiles", t.positive),
+        }
+    }
+
+    /// When Local was read, and who says so.
+    pub fn line(&self, now: i64, t: &Tokens) -> Div {
+        let ago = ago(now - self.read);
+        let said = match self.eye {
+            Eye::Unknown => format!("Local last read {ago} ago"),
+            // Under "No hostiles": no need to say it again.
+            Eye::Empty => format!("Local read {ago} ago"),
+            Eye::Hostiles => format!("In Local now, read {ago} ago"),
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(size::S8)
+            .text_size(text::DETAIL)
+            .child(
+                div()
+                    .flex_none()
+                    .size(size::ICON)
+                    .child(eyes::drawn(self.eye, t).size_full()),
+            )
+            .child(div().flex_none().text_color(color(t.text)).child(said))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_right()
+                    .text_color(color(t.text_secondary))
+                    .child(Truncated::new("watch-source", self.source.clone())),
+            )
+    }
+}
+
+/// When Local was read, as the popup and the card have it.
+pub fn watch_line(watch: &Watch, look: &Look) -> Div {
+    line().child(watch.line(look.now, look.t).flex_1().min_w_0())
+}
+
+/// Narrower when no pilot is named, nor a source: there's nothing to put at
+/// the right. Wider when one is in a ship, which is on their row.
+pub fn width(popup: &Popup, watched: bool) -> Pixels {
     let named = |row: &Row| matches!(row.what, What::Pilot { .. });
     let flies = |row: &Row| matches!(row.what, What::Pilot { ship: Some(_), .. });
     if popup.rows.iter().any(flies) {
         size::MAP_POPUP_WIDE
-    } else if popup.rows.iter().any(named) {
+    } else if watched || popup.rows.iter().any(named) {
         size::MAP_POPUP
     } else {
         size::MAP_POPUP_NARROW
     }
 }
 
-/// How high a popup is: the same whatever is found out later.
-pub fn height(popup: &Popup) -> Pixels {
+/// How high a popup is: the same whatever is found out later. `watched`: it
+/// says when Local was read.
+pub fn height(popup: &Popup, watched: bool) -> Pixels {
     let rows = popup.rows.len() as f32;
     let line = match rows > 0. {
         true => size::LINE + size::S4,
         false => Pixels::ZERO,
     };
-    size::POPUP_ROW * (2. + rows) + size::S4 * 2. + line + size::LINE * 2.
+    let head = if watched { 3. } else { 2. };
+    size::POPUP_ROW * (head + rows) + size::S4 * 2. + line + size::LINE * 2.
 }
 
 pub fn popup(
@@ -70,8 +131,8 @@ pub fn popup(
 ) -> Div {
     let t = look.t;
     div()
-        .w(width(popup))
-        .h(height(popup))
+        .w(width(popup, head.watch.is_some()))
+        .h(height(popup, head.watch.is_some()))
         .flex()
         .flex_col()
         .py(size::S4)
@@ -88,6 +149,7 @@ pub fn popup(
                 .child(cross(&look.data.systems[head.system].name, look.t, close)),
         )
         .child(summary(head, &popup.pilots, look))
+        .children(head.watch.as_ref().map(|watch| watch_line(watch, look)))
         .when(!popup.rows.is_empty(), |d| d.child(rule(t)))
         .children(rows(popup, head.system, look, window, cx).0)
 }
@@ -164,7 +226,17 @@ pub fn summary(head: &Head, pilots: &[u64], look: &Look) -> Div {
             .map(|icon| icon.into_any_element()),
         false => bell(&head.alerts, t).map(|icon| icon.into_any_element()),
     };
+    // Bubbles may be there without anybody.
+    let nobody = head.watch.as_ref().filter(|watch| {
+        let bubbles = watch.eye == Eye::Empty && !head.clear && count(head.crowd, t).is_none();
+        head.time == 0 || bubbles
+    });
     let said = match head.clear {
+        _ if nobody.is_some() => {
+            let nobody = nobody.map(|watch| watch.nobody(t));
+            let nobody = nobody.map(|(said, ink)| words(said.into(), ink));
+            div().children(nobody).into_any_element()
+        }
         _ if !head.heard => words("No recent intel".into(), t.text_secondary).into_any_element(),
         true => {
             let ago = ago(look.now - head.time);
@@ -174,8 +246,9 @@ pub fn summary(head: &Head, pilots: &[u64], look: &Look) -> Div {
             .map(|c| c.into_any_element())
             .unwrap_or_else(|| words("No count".into(), t.text_strong).into_any_element()),
     };
-    // The card's rows may be scrolled away, the newest among them.
-    let when = (look.keys && head.heard && !head.clear).then(|| {
+    // The card's rows may be scrolled away, the newest among them. Not
+    // after what Local says: its line has its own time.
+    let when = (look.keys && head.heard && !head.clear && nobody.is_none()).then(|| {
         let ago = ago(look.now - head.time);
         let ago = div().flex_none().child(format!("{ago} ago"));
         ago.text_color(color(t.text_secondary))

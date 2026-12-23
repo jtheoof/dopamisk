@@ -12,7 +12,7 @@ use reqwest::Url;
 
 use crate::eve_login::Token;
 use crate::source::address::site;
-use crate::source::ask::{self, Answer};
+use crate::source::ask::{self, Answer, Secret};
 use crate::source::keys::{self, Keys};
 
 /// Waiting is said after so long: many answers come sooner.
@@ -25,13 +25,14 @@ pub enum Silent {
     Key(keys::Trouble),
 }
 
-/// Ask an address, with `typed` or the key in the keyring. Not for the UI
-/// thread.
+/// Ask an address, with `typed` or the key in the keyring, as the cookie
+/// named `cookie` if there's one. Not for the UI thread.
 pub fn ask(
     keys: Keys,
     id: &str,
     url: &Url,
     typed: Option<Token>,
+    cookie: Option<&str>,
     etag: Option<&str>,
     longest: u64,
 ) -> Result<Answer, Silent> {
@@ -39,7 +40,8 @@ pub fn ask(
         Some(key) => Some(key),
         None => keys.read(id, &site(url)).map_err(Silent::Key)?,
     };
-    ask::ask(url, key.as_ref(), etag, longest).map_err(Silent::Address)
+    let secret = key.as_ref().map(|value| Secret { value, cookie });
+    ask::ask(url, secret, etag, longest).map_err(Silent::Address)
 }
 
 /// The key of a source being set up, and what its form waits for.

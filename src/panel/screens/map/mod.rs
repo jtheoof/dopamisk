@@ -11,6 +11,7 @@
 //! `panel_bridge::request(UiRequest::ShowOnMap(Some(id)))`.
 
 mod canvas;
+mod eyes;
 mod popup;
 mod ships;
 mod view;
@@ -30,7 +31,8 @@ use crate::eve_api::Api;
 use crate::eve_data::{self, universe::Universe};
 use crate::intel::kills::Kill;
 use crate::intel::positions::now;
-use crate::intel::state::Known;
+use crate::intel::state::{with_sights, Known};
+use crate::intel::watched::Sights;
 use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{Hollow, Inputs, Mode, Painted};
 use crate::map::intel::{self, Layer};
@@ -38,6 +40,7 @@ use crate::map::jump_range::{self, Ship};
 use crate::map::mining::Sites;
 use crate::map::popup::{contains, left};
 use crate::map::status::{Status, Timer};
+use crate::map::watch::{eyes, Eyes};
 use crate::mining::settings::Filter;
 use crate::panel::history::{Arrival, Place};
 use crate::panel::intel::News;
@@ -199,8 +202,16 @@ pub struct Map {
     /// Sites to mine.
     sites: Rc<Sites>,
     painted: Rc<Painted>,
+    /// What was reported, and who is in Local where somebody watches.
+    reported: Rc<Known>,
+    sights: Rc<Sights>,
+    /// The two together.
     known: Rc<Known>,
     intel: Rc<Layer>,
+    eyes: Rc<Eyes>,
+    /// Only of what was reported: popups open by themselves for that. A
+    /// system that's watched is read again and again.
+    news: Rc<Layer>,
     /// The systems whose popup was closed, and when what it said then was
     /// reported: it opens by itself again for what's newer.
     closed: HashMap<usize, i64>,
@@ -263,6 +274,14 @@ impl Screen for Map {
                     map.changed(cx);
                 }
             }),
+            cx.observe(&shared.sources, |map, sources, cx| {
+                let sights = sources.read(cx).sights.clone();
+                if !Rc::ptr_eq(&sights, &map.sights) {
+                    map.sights = sights;
+                    map.lay(cx);
+                    map.changed(cx);
+                }
+            }),
             // Who turned out to be a friend.
             cx.observe(&shared.standings, |map, _, cx| {
                 map.lay(cx);
@@ -295,8 +314,12 @@ impl Screen for Map {
                 legend: Vec::new(),
                 hollow: Hollow::default(),
             }),
+            reported: Rc::default(),
+            sights: Rc::default(),
             known: Rc::default(),
             intel: Rc::default(),
+            eyes: Rc::default(),
+            news: Rc::default(),
             closed: HashMap::new(),
             turned: HashMap::new(),
             listing: settings.feed_open,
@@ -408,7 +431,8 @@ impl Screen for Map {
                         // When sites are back is said in minutes.
                         let sites = map.mode == Mode::Mining && !map.sites.is_empty();
                         let next = now() / 60 != std::mem::replace(&mut minute, now() / 60);
-                        if !map.intel.is_empty() || (sites && next) {
+                        let ages = !map.intel.is_empty() || !map.eyes.is_empty();
+                        if ages || (sites && next) {
                             cx.notify();
                         }
                     });
@@ -493,11 +517,11 @@ impl Map {
     /// Something was heard, or a character moved.
     fn heard(&mut self, cx: &mut Context<Self>) {
         let known = self.shared.intel.read(cx).known.clone();
-        if !Rc::ptr_eq(&known, &self.known) {
-            self.known = known;
+        if !Rc::ptr_eq(&known, &self.reported) {
+            self.reported = known;
             self.lay(cx);
-            let intel = &self.intel;
-            (self.closed).retain(|system, _| intel.contains_key(system));
+            let news = &self.news;
+            (self.closed).retain(|system, _| news.contains_key(system));
         }
         self.arrived(cx);
         self.work_out();
@@ -507,16 +531,25 @@ impl Map {
     /// What's known, for the chart, by who's a friend now.
     fn lay(&mut self, cx: &mut Context<Self>) {
         let who = self.shared.standings.read(cx).known();
-        let intel = intel::layer(&self.known, self.data, eve_data::types(), &who);
+        let layer = |known: &Known| intel::layer(known, self.data, eve_data::types(), &who);
+        let news = Rc::new(layer(&self.reported));
         self.turned
-            .retain(|system, at| intel.get(system).is_some_and(|i| i.time == *at));
-        for (&system, now) in intel.iter().filter(|(_, i)| i.only_friends) {
-            let before = self.intel.get(&system);
+            .retain(|system, at| news.get(system).is_some_and(|i| i.time == *at));
+        for (&system, now) in news.iter().filter(|(_, i)| i.only_friends) {
+            let before = self.news.get(&system);
             if before.is_some_and(|b| b.time == now.time && !b.only_friends) {
                 self.turned.insert(system, now.time);
             }
         }
-        self.intel = Rc::new(intel);
+        if self.sights.is_empty() {
+            self.known = self.reported.clone();
+            self.intel = news.clone();
+        } else {
+            self.known = Rc::new(with_sights(&self.reported, &self.sights));
+            self.intel = Rc::new(layer(&self.known));
+        }
+        self.eyes = Rc::new(eyes(&self.sights, &who, &self.intel));
+        self.news = news;
     }
 
     /// Kills in sight are listed, however far from my characters.
@@ -782,11 +815,13 @@ impl Map {
     /// Since when a system's intel opens a popup by itself, if it's in
     /// sight and there's room: it's asked for, new, and wasn't closed.
     fn popup_since(&self, system: usize, now: i64, cx: &gpui::App) -> Option<i64> {
-        let intel = self.intel.get(&system)?;
+        let intel = self.news.get(&system)?;
         let friends = intel.only_friends && !self.turned.contains_key(&system);
         if !self.settings.popups || intel.clear || friends {
             return None;
         }
+        // Somebody who watches it says that there's nothing.
+        self.intel.get(&system).filter(|i| !i.clear)?;
         let since = self.shared.happened.read(cx).opens(system, intel.time)?;
         let closed = self.closed.get(&system).is_some_and(|&at| since <= at);
         let over = left(now - since, self.popups_stay()) == 0.0;
@@ -805,7 +840,7 @@ impl Map {
     /// Don't open these by themselves again for the same intel.
     fn close_popups(&mut self, systems: impl IntoIterator<Item = usize>, cx: &mut Context<Self>) {
         for system in systems {
-            if let Some(intel) = self.intel.get(&system) {
+            if let Some(intel) = self.news.get(&system) {
                 self.closed.insert(system, intel.time);
             }
         }
@@ -856,6 +891,7 @@ impl Map {
             clear: heard.is_some_and(|i| i.clear),
             heard: heard.is_some(),
             alerts: self.alerts_of(system, cx),
+            watch: self.watch(system, cx),
             holder: holder.map(|h| h.clone().into()),
             jumps: intel.jumps.get(&system).copied(),
             mine: (!mine.is_empty()).then(|| {
@@ -863,6 +899,24 @@ impl Map {
                 format!("{} {are}", mine.join(", ")).into()
             }),
         }
+    }
+
+    /// Whether there's something to say of a system: it's reported, or
+    /// watched.
+    fn has_news(&self, system: usize) -> bool {
+        self.intel.contains_key(&system) || self.eyes.contains_key(&system)
+    }
+
+    /// Who watches a system, if somebody does.
+    fn watch(&self, system: usize, cx: &gpui::App) -> Option<popup::Watch> {
+        let sight = self.sights.get(&system)?;
+        let sources = &self.shared.config(cx).intel.sources;
+        let source = sources.iter().find(|s| s.id == sight.source);
+        Some(popup::Watch {
+            eye: *self.eyes.get(&system)?,
+            read: sight.read.read,
+            source: source.map(|s| s.name.clone()).unwrap_or_default().into(),
+        })
     }
 
     /// The alerts that ask for what's going on in a system.

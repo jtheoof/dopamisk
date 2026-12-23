@@ -10,6 +10,7 @@ use gpui::{div, prelude::*, App, Div, SharedString, Window};
 use crate::eve_data;
 use crate::intel::positions::now;
 use crate::notifications::{Notification, Origin};
+use crate::panel::intel_sources::mark;
 use crate::panel::kit::{column, icons, Button, ButtonRow};
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, size, text, tokens};
@@ -82,6 +83,12 @@ pub fn actions(
             cx.open_url(&format!("https://zkillboard.com/kill/{kill}/"));
         });
         buttons.push(open);
+    }
+    if let Some(website) = note.website.as_deref().map(mark) {
+        let again = Button::new("log-in", "Log In Again").on_click(move |_, _, _| {
+            panel_bridge::request(UiRequest::LogInAgain(website));
+        });
+        buttons.push(again);
     }
     if shared.config(cx).alerts.rule_for(&note.because).is_some() {
         let edit = Button::new("edit", "Edit Alert").on_click(move |_, _, _| {

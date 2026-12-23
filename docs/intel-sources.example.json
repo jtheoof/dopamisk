@@ -1,0 +1,26 @@
+{
+  "dopamisk_intel": 1,
+  "now": "2026-12-21T16:05:29Z",
+  "every": 5,
+  "watched": [
+    {
+      "system": "HED-GP",
+      "read": "2026-12-21T16:05:25Z",
+      "pilots": [
+        { "name": "Ana Prime", "id": 1001, "since": "2026-12-21T16:04:50Z", "ship": "Sabre" },
+        { "name": "Bob Prime" }
+      ],
+      "others": 1
+    },
+    {
+      "system": 30001158,
+      "read": "2026-12-21T16:05:27Z",
+      "pilots": []
+    },
+    {
+      "system": "V-3YG7",
+      "read": "2026-12-21T15:52:10Z",
+      "pilots": []
+    }
+  ]
+}

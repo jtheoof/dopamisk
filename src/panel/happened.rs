@@ -8,6 +8,7 @@ use gpui::{prelude::*, App, Context, Entity, Subscription};
 
 use super::eve_notifications::{self as eve, EveNotifications};
 use super::intel::{AskedFor, Intel, News, Told};
+use super::intel_sources::{logged_out, IntelSources, LoggedIn};
 use super::mining::{sources::Stopped, Mining};
 use super::standings::Standings;
 use super::store::Store;
@@ -51,6 +52,7 @@ impl Happened {
         store: &Entity<Store>,
         intel: &Entity<Intel>,
         mining: &Entity<Mining>,
+        sources: &Entity<IntelSources>,
         standings: &Entity<Standings>,
         eve: &Entity<EveNotifications>,
         cx: &mut App,
@@ -72,6 +74,7 @@ impl Happened {
                     cx.subscribe(intel, |h, _, news: &News, cx| h.came(news, cx)),
                     cx.subscribe(intel, |h, _, asked: &AskedFor, cx| h.asked_for(asked, cx)),
                     cx.subscribe(mining, |h, _, stopped: &Stopped, cx| h.stopped(stopped, cx)),
+                    cx.subscribe(sources, |h, _, logged: &LoggedIn, cx| h.logged(logged, cx)),
                     cx.subscribe(eve, |h, _, event: &eve::Event, cx| h.notified(event, cx)),
                 ],
             };
@@ -197,7 +200,27 @@ impl Happened {
 
     fn stopped(&mut self, Stopped { name, why }: &Stopped, cx: &mut Context<Self>) {
         let text = format!("Nothing from “{name}” for an hour. {why}");
-        (self.history).say(now(), "Mining source stopped".into(), text);
+        (self.history).say(now(), "Mining source stopped".into(), text, None);
+        self.settled(cx);
+    }
+
+    /// An intel website logged us out, or in again.
+    fn logged(&mut self, logged: &LoggedIn, cx: &mut Context<Self>) {
+        let (title, text, website) = match logged {
+            LoggedIn::Out { id, name, how } => {
+                let (title, text) = logged_out(name, *how);
+                (title, text, Some(id.clone()))
+            }
+            LoggedIn::Again { name } => {
+                let title = format!("Logged in to {name} again");
+                (
+                    title,
+                    "Its intel is on the map and in Systems again.".into(),
+                    None,
+                )
+            }
+        };
+        self.history.say(now(), title, text, website);
         self.settled(cx);
     }
 
@@ -214,7 +237,7 @@ impl Happened {
                 let text = "No answer for an hour, so alerts for what EVE notifies you of can't \
                             go off. Dopamisk keeps asking.";
                 let title = "EVE's notifications can't be read";
-                self.history.say(now(), title.into(), text.into());
+                self.history.say(now(), title.into(), text.into(), None);
             }
         }
         self.settled(cx);

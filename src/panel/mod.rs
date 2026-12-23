@@ -89,6 +89,7 @@ mod eve_theme;
 mod happened;
 mod history;
 mod intel;
+mod intel_sources;
 mod kit;
 mod layer;
 #[cfg(test)]

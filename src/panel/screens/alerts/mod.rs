@@ -50,6 +50,7 @@ use crate::notify::Urgency;
 use crate::panel::eve_notifications as eve;
 use crate::panel::history::{Arrival, Form, Forms, Place};
 use crate::panel::intel::{AskedFor, Intel, News, Told};
+use crate::panel::intel_sources::{logged_out, LoggedIn};
 use crate::panel::kit::icons;
 use crate::panel::layer;
 use crate::panel::theme::size;
@@ -270,8 +271,33 @@ impl Alerts {
             this.notified(event, cx);
         })
         .detach();
+        cx.subscribe(&self.shared.sources, |this, _, logged: &LoggedIn, cx| {
+            this.logged(logged, cx);
+        })
+        .detach();
         #[cfg(unix)]
         self.watch_sightings(cx);
+    }
+
+    /// An intel website logged us out: a card leads to where a new key or
+    /// cookie goes, as nothing is read there until then.
+    fn logged(&mut self, logged: &LoggedIn, cx: &mut Context<Self>) {
+        let LoggedIn::Out { id, name, how } = logged else {
+            return;
+        };
+        let (title, text) = logged_out(name, *how);
+        let mut note = Notification::new(now(), Origin::Dopamisk, text);
+        note.title = title;
+        note.website = Some(id.clone());
+        let alert = Alert {
+            note: note.tidied(),
+            repeats: false,
+            popup: true,
+            desktop: false,
+            urgency: Urgency::Normal,
+            sound: None,
+        };
+        self.popups.update(cx, |p, cx| p.show(&alert, cx));
     }
 
     /// EVE notified my characters of something. The Intel window has it already.

@@ -38,6 +38,7 @@ use crate::intel::positions;
 use crate::local_scan::Watch;
 use crate::notifications::{card, Notification, Origin};
 use crate::notify;
+use crate::panel::intel_sources::mark;
 use crate::panel::kit::frame::{self, Cut};
 use crate::panel::kit::{icons, Truncated};
 use crate::panel::layer;
@@ -49,7 +50,7 @@ use crate::panel::screens::intel_rows::source_mark;
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::Tokens;
-use crate::panel_bridge::UiRequest;
+use crate::panel_bridge::{self, UiRequest};
 
 /// Cards at once; the oldest goes when another comes.
 const CARDS: usize = 4;
@@ -651,6 +652,7 @@ impl PopupView {
         // Room for the one that does.
         let brief = open.is_some() && !shows_details;
         let (popups, id) = (self.popups.clone(), card.id);
+        let website = card.alert.note.website.as_deref().map(mark);
         let title = SharedString::from(match &card.intel {
             Some((system, drawn)) => title(&card.alert.note, *system, drawn),
             None => card.alert.note.title.clone(),
@@ -685,6 +687,13 @@ impl PopupView {
                     } else {
                         d.children(lines(card, brief, &t))
                     }
+                })
+                // What it asks to be done is the press itself, and its button.
+                .when(website.is_some() && !shows_details && !brief, |d| {
+                    let shared = &self.popups.read(cx).shared;
+                    let edit = UiRequest::EditAlert(card.id);
+                    let actions = details::actions(&card.alert.note, edit, shared, cx);
+                    d.children(actions.map(|a| div().flex_none().pt(size::S8).child(a)))
                 }),
         };
         div()
@@ -707,7 +716,14 @@ impl PopupView {
                     .cursor_pointer()
                     .hover(|s| s)
                     .child(frame(Some(color(t.hover)), Some(color(t.pressed))))
-                    .on_click(move |_, _, cx| popups.update(cx, |p, cx| p.show_details(id, cx)))
+                    .on_click(move |_, _, cx| match website {
+                        // What it has to say is said: what's to be done is elsewhere.
+                        Some(mark) => {
+                            panel_bridge::request(UiRequest::LogInAgain(mark));
+                            popups.update(cx, |p, cx| p.dismiss(id, cx));
+                        }
+                        None => popups.update(cx, |p, cx| p.show_details(id, cx)),
+                    })
             })
             .child(
                 div()

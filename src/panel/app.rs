@@ -20,6 +20,7 @@ use super::dock::Dock;
 use super::eve_notifications::EveNotifications;
 use super::happened::Happened;
 use super::intel::Intel;
+use super::intel_sources::IntelSources;
 use super::logins::Logins;
 use super::mining::Mining;
 use super::pilots::Known;
@@ -150,13 +151,17 @@ impl Panel {
         let logins = Logins::new(cx);
         let standings = Standings::start(&store, &intel, &logins, cx);
         let alone = matches!(mode, Mode::Window(_));
+        // Watched systems are on the map: another window has no use for them.
+        let elsewhere = alone && !matches!(mode, Mode::Window(UiRequest::ShowOnMap(_)));
         let eve = EveNotifications::start(&store, &logins, !alone, cx);
+        let sources = IntelSources::start(&store, &standings, !elsewhere, cx);
         let shared = Shared {
             store: store.clone(),
             live,
             status,
-            happened: Happened::start(&store, &intel, &mining, &standings, &eve, cx),
+            happened: Happened::start(&store, &intel, &mining, &sources, &standings, &eve, cx),
             eve,
+            sources,
             standings,
             mining,
             intel,

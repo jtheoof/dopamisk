@@ -12,6 +12,7 @@ mod intel_card;
 mod intel_pictures;
 mod intel_rows;
 mod intel_search;
+mod intel_sources;
 pub mod intel_window;
 mod logins;
 mod map;
@@ -33,6 +34,7 @@ use super::eve_notifications::EveNotifications;
 use super::happened::Happened;
 use super::history::{Arrival, Place};
 use super::intel::Intel;
+use super::intel_sources::IntelSources;
 use super::kit::Groups;
 use super::logins::Logins;
 use super::mining::Mining;
@@ -170,6 +172,8 @@ pub struct Shared {
     pub status: Entity<Status>,
     /// What the intel channels say, and where the characters are.
     pub intel: Entity<Intel>,
+    /// Who's in Local where somebody watches, from websites.
+    pub sources: Entity<IntelSources>,
     /// What happened lately.
     pub happened: Entity<Happened>,
     /// Who is logged in with EVE.

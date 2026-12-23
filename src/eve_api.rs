@@ -796,15 +796,28 @@ impl Api {
 /// For requests with a token in them: it goes to the server they're for, and
 /// nowhere else that one may say.
 pub fn careful_client() -> reqwest::blocking::Client {
+    careful()
+        .https_only(!cfg!(test) && fake_eve().is_none())
+        .build()
+        // The default one wouldn't be careful.
+        .expect("a client for HTTPS")
+}
+
+/// The same, for a website on this computer: plain HTTP may go there, and
+/// never through a proxy, which would read it.
+pub fn careful_client_here() -> reqwest::blocking::Client {
+    careful()
+        .no_proxy()
+        .build()
+        .expect("a client for this computer")
+}
+
+fn careful() -> reqwest::blocking::ClientBuilder {
     reqwest::blocking::Client::builder()
         .timeout(TIMEOUT)
         .user_agent("dopamisk")
         .redirect(reqwest::redirect::Policy::none())
         .referer(false)
-        .https_only(!cfg!(test) && fake_eve().is_none())
-        .build()
-        // The default one wouldn't be careful.
-        .expect("a client for HTTPS")
 }
 
 /// A made-up EVE on this computer, to try Dopamisk with, at the address in

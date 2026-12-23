@@ -55,6 +55,8 @@ pub enum What {
     Dopamisk {
         title: String,
         text: String,
+        /// An intel website to log in to again, by its source's ID.
+        website: Option<String>,
     },
 }
 
@@ -155,6 +157,7 @@ impl Entry {
                 Origin::Game => Kind::Own,
                 Origin::Local | Origin::Grid => Kind::Threat,
                 Origin::Eve => Kind::Eve,
+                Origin::Dopamisk => Kind::Dopamisk,
             },
             What::Threat(_) => Kind::Threat,
             What::Eve(_) => Kind::Eve,
@@ -276,7 +279,7 @@ impl Entry {
             What::Note(note) => noted(note, self.system.is_some()),
             What::Threat(threat) => threat.said(data, types, who),
             What::Eve(message) => Said::new(message.short.clone(), message.facts(who)),
-            What::Dopamisk { title, text } => Said::new(title, vec![text.clone()]),
+            What::Dopamisk { title, text, .. } => Said::new(title, vec![text.clone()]),
         }
     }
 
@@ -321,7 +324,9 @@ impl Entry {
                 facts: message.rows(who),
                 ..Notification::new(self.time, Origin::Eve, message.words(who))
             },
-            What::Dopamisk { text, .. } => Notification::new(self.time, Origin::Game, text.clone()),
+            What::Dopamisk { text, .. } => {
+                Notification::new(self.time, Origin::Dopamisk, text.clone())
+            }
         };
         let systems = &eve_data::universe().systems;
         note.system = self.system.map(|s| systems[s].id);

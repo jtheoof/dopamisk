@@ -7,7 +7,7 @@ looks through every commit's added lines, new file names and message.
 
 It looks for the names in Dopamisk's own config, which is only on your
 computer: characters, accounts, chat channels, the pilots in alerts, mining
-sources and IDs; and for the path of your home folder. Not for
+and intel sources and IDs; and for the path of your home folder. Not for
 your corporation, alliance or systems, which the config doesn't name: make
 sure of those yourself. Without a config there's nothing to look for, and
 nothing is checked.
@@ -156,12 +156,13 @@ def config_names():
         near = table(when.get("near"))
         add("config.toml: alerts.rules", *items(when.get("pilots")), near.get("character"))
         add("config.toml: alerts.rules", *(when.get(k) for k in ("channel", "sender", "name")))
-    for source in items(table(config.get("mining")).get("sources")):
-        add("config.toml: mining.sources", table(source).get("name"))
-        try:
-            add("config.toml: mining.sources", urlsplit(table(source).get("address") or "").hostname)
-        except ValueError:
-            pass
+    for kind in ("mining", "intel"):
+        for source in items(table(config.get(kind)).get("sources")):
+            add(f"config.toml: {kind}.sources", table(source).get("name"))
+            try:
+                add(f"config.toml: {kind}.sources", urlsplit(table(source).get("address") or "").hostname)
+            except ValueError:
+                pass
 
     accounts = table(read(folder / "eve_accounts.toml", tomllib.loads))
     for account in map(table, items(accounts.get("account"))):
