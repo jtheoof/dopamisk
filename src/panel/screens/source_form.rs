@@ -67,6 +67,8 @@ pub fn listed(source: Listed, does: Does, window: &Window, cx: &App) -> Div {
     let buttons = ButtonRow::new()
         .button(
             Button::new(button("pause"), label)
+                // Edit and Remove stay where they are.
+                .room_for("Resume")
                 .accessibility_label(format!("{label} {name}"))
                 .on_click(does.pause),
         )
