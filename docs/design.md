@@ -1295,12 +1295,15 @@ The card of the system picked, one at a time:
   back with it, and Escape closes the list before it.
 - **It's beside its system**, on the side with room, over neither the
   system, the list nor the two buttons; also off the other cards, the
-  legend, my characters and other intel if it can. If there's no room the
-  map moves, no further than it takes to show both. That's when a system is
-  picked, the list opens or the window changes size: never while the player
-  moves the map or goes back to a place, when it shows fewer rows instead,
-  three at least. In a window too small for all that it's in the corner
-  furthest from its system.
+  legend, my characters and other intel if it can. Picked with its card
+  for new intel open, it starts where that was, its first lines on that
+  card's and its rows going on below, so nothing it said moves: over the
+  legend if need be, which then hides, but off the other cards. If there's
+  no room the map moves, no further than it takes to show both. That's
+  when a system is picked, the list opens or the window changes size:
+  never while the player moves the map or goes back to a place, when it
+  shows fewer rows instead, three at least. In a window too small for all
+  that it's in the corner furthest from its system.
 - **Tab reaches** its title, ×, rows and buttons. Nothing in it moves
   while the pointer or the keyboard is on it; how many, and how long
   ago, is always as it is now.
