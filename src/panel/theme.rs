@@ -206,13 +206,17 @@ pub mod size {
     /// One of what EVE told last, in the form for an alert: two lines.
     pub const LATEST_ROW: Pixels = px(44.);
     /// The same over the map. With the map at its narrowest
-    /// useful, 720, a popup still fits beside it.
+    /// useful, 720, a popup still fits beside it: one with a pilot's ship
+    /// (`MAP_POPUP_WIDE`) is no wider than that then.
     pub const MAP_HISTORY: Pixels = px(320.);
     /// The popup over a system with intel: a row, the pictures, tags, how
     /// long ago, how dangerous and the ticker in it.
     pub const MAP_POPUP: Pixels = px(380.);
     /// Without any pilot named.
     pub const MAP_POPUP_NARROW: Pixels = px(264.);
+    /// With a pilot in a ship, on their row: "Ana Prime · Endurance". A
+    /// longer name, as a navy issue's, is cut off.
+    pub const MAP_POPUP_WIDE: Pixels = px(440.);
     pub const POPUP_ROW: Pixels = px(24.);
     pub const POPUP_PICTURE: Pixels = px(20.);
     pub const POPUP_TAG: Pixels = px(18.);
