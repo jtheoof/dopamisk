@@ -532,19 +532,19 @@ impl State {
         let mut flown: Vec<(Found, Dated)> = Vec::new();
         for (_, known) in self.known.iter_mut().filter(|(at, _)| **at != to) {
             let pilots = known.iter().filter(|d| d.found.is_pilot()).count();
-            let gone: Vec<Found> = known
-                .extract_if(.., |d| moved(d))
-                .map(|d| d.found)
-                .collect();
+            let gone: Vec<Dated> = known.extract_if(.., |d| moved(d)).collect();
             let left = gone.len();
-            for pilot in gone {
-                if let Some(ship) = pilot.flown().and_then(|s| take_ship(known, s)) {
-                    flown.push((pilot, ship));
+            // Not what they were said to have left in: that's only a hint.
+            for pilot in gone.into_iter().filter(|d| d.cleared.is_none()) {
+                let ship = pilot.found.flown().and_then(|s| take_ship(known, s));
+                if let Some(ship) = ship.filter(|s| s.cleared.is_none()) {
+                    flown.push((pilot.found, ship));
                 }
             }
-            let there = known.iter().filter(|d| d.found.is_ship()).count();
+            let is_ship = |d: &Dated| d.found.is_ship() && d.cleared.is_none();
+            let there = known.iter().filter(|d| is_ship(d)).count();
             if left > 0 && left == pilots && there <= pilots {
-                ships.extend(known.extract_if(.., |d| d.found.is_ship()));
+                ships.extend(known.extract_if(.., |d| is_ship(d)));
             }
         }
         let known = self.known.entry(to).or_default();
@@ -980,6 +980,16 @@ mod tests {
         chat.say(10, "Asker", "Ana  shiptype?");
         chat.say(20, "Scout", "sabre");
         assert_eq!(flown(&chat, "HED-GP"), ["Sabre"]);
+    }
+
+    #[test]
+    fn a_cleared_ship_stays_behind() {
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "HED-GP  Ana  Endurance");
+        chat.say(60, "Scout", "HED-GP clr");
+        chat.say(120, "Scout", "SV5-8N  Ana");
+        assert_eq!(chat.at("SV5-8N"), "Ana");
+        assert_eq!(chat.at("HED-GP"), "1 Endurance (cleared)");
     }
 
     #[test]
