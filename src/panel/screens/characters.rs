@@ -1,6 +1,7 @@
 //! The Characters screen: the cycle order, the main character, and a
-//! hotkey per character that jumps to its client. Below them, the logins
-//! with EVE (`super::logins`).
+//! hotkey per character that jumps to its client, and Find Characters
+//! (`super::find_characters`) to add those this computer knows. Below
+//! them, the logins with EVE (`super::logins`).
 //!
 //! [`Characters`] (the state) changes the config through the store, one
 //! character at a time, by name: an edit runs again on the file as it is
@@ -14,19 +15,21 @@
 //! follows `main_character` in the store).
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, Focusable, IntoElement, Render,
+    div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render,
     SharedString, Subscription, Window,
 };
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
+use super::find_characters::{self, Found, Nothing};
 use super::{Screen, Shared};
 use crate::config::Config;
 use crate::eve_settings::accounts::Accounts;
 use crate::keys::ModifierChoice;
+use crate::panel::app::show_screen;
 use crate::panel::kit::{
     commit_typing, icons, modifier_items, set_text, Button, ButtonRow, Checkbox, Choices, Dropdown,
-    InputEvent, InputState, KeyRecorder, Note, Section, TextInput, Tone, Truncated,
+    InputEvent, InputState, KeyRecorder, Link, Note, Section, Spinner, TextInput, Tone, Truncated,
 };
 use crate::panel::theme::{color, font, size, text, tokens};
 
@@ -37,6 +40,25 @@ pub struct Characters {
     accounts: Result<Accounts, String>,
     /// Why the last rename or add was refused, and where.
     problem: Option<(Problem, SharedString)>,
+    /// Find Characters: whether it's looking.
+    looking: Looking,
+    /// What it found last: the characters to offer, or why there are
+    /// none. Shown until a search that's slow to come says it's looking.
+    found: Option<Result<Vec<Found>, Nothing>>,
+    /// Counts the searches, so that one forgotten meanwhile shows nothing.
+    search: u64,
+}
+
+/// A search that's slower than this shows that it's looking.
+const BUSY_AFTER: std::time::Duration = std::time::Duration::from_millis(150);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Looking {
+    No,
+    /// For less than `BUSY_AFTER`: nothing shows it yet.
+    Quietly,
+    /// The button is greyed out and a spinner shows.
+    Shown,
 }
 
 /// Which field a refusal is about, to show it under that field.
@@ -57,6 +79,9 @@ impl Screen for Characters {
             accounts: shared.accounts(cx),
             shared: shared.clone(),
             problem: None,
+            looking: Looking::No,
+            found: None,
+            search: 0,
         }
     }
 
@@ -74,6 +99,11 @@ impl Screen for Characters {
             // The Sync screen, or Detect, may have changed them since.
             self.accounts = self.shared.accounts(cx);
             cx.notify();
+        } else {
+            // A client logged in then may be gone the next time.
+            self.search += 1;
+            self.looking = Looking::No;
+            self.found = None;
         }
     }
 }
@@ -135,6 +165,67 @@ impl Characters {
         }
         self.edit(cx, move |c| edit::add(c, &name));
         true
+    }
+
+    /// Look for characters to add, in the background.
+    fn find(&mut self, cx: &mut Context<Self>) {
+        if self.looking != Looking::No {
+            return;
+        }
+        self.search += 1;
+        let search = self.search;
+        self.looking = Looking::Quietly;
+        let dir = self.config(cx).eve_settings_dir.clone();
+        let task = cx.background_spawn(async move { find_characters::look(dir) });
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(BUSY_AFTER).await;
+            let _ = this.update(cx, |s, cx| {
+                if s.search == search && s.looking == Looking::Quietly {
+                    s.looking = Looking::Shown;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let looked = task.await;
+            let _ = this.update(cx, |s, cx| {
+                if s.search == search {
+                    s.found = Some(find_characters::sort(&looked, &s.config(cx).characters));
+                    s.looking = Looking::No;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Put away what was found.
+    fn dismiss_found(&mut self, cx: &mut Context<Self>) {
+        self.found = None;
+        cx.notify();
+    }
+
+    /// What was found and isn't on the list yet: those added since go.
+    fn to_add(&self, cx: &App) -> Vec<Found> {
+        let Some(Ok(found)) = &self.found else {
+            return Vec::new();
+        };
+        let listed = &self.config(cx).characters;
+        let listed = |f: &&Found| listed.iter().any(|n| n.eq_ignore_ascii_case(&f.name));
+        found.iter().filter(|f| !listed(f)).cloned().collect()
+    }
+
+    fn add_found(&mut self, name: String, cx: &mut Context<Self>) {
+        self.add(&name, cx);
+    }
+
+    /// Add every character found, in the order shown.
+    fn add_all_found(&mut self, cx: &mut Context<Self>) {
+        for found in self.to_add(cx) {
+            self.add(&found.name, cx);
+        }
     }
 
     /// Move the character at `from` to `to`.
@@ -282,6 +373,10 @@ pub struct CharactersView {
     shared: Shared,
     rows: Vec<Row>,
     new_name: Entity<InputState>,
+    /// Find Characters' button, and the Add buttons of what it found, by
+    /// row: the focus moves on as rows go.
+    find_focus: FocusHandle,
+    found_focus: Vec<FocusHandle>,
     _subs: Vec<Subscription>,
 }
 
@@ -312,6 +407,8 @@ impl CharactersView {
             shared: shared.clone(),
             rows: Vec::new(),
             new_name,
+            find_focus: cx.focus_handle(),
+            found_focus: Vec::new(),
             _subs: subs,
         };
         view.sync_widgets(window, cx);
@@ -622,6 +719,128 @@ impl CharactersView {
     }
 }
 
+impl CharactersView {
+    /// What Find Characters is doing, or what it found: a row for each
+    /// character to add, with its button, or why there's none.
+    fn found(&self, window: &Window, cx: &App) -> Option<AnyElement> {
+        let t = tokens(window, cx);
+        let s = self.state.read(cx);
+        let lead = || div().flex_none().w(lead_width());
+        let line = || {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(size::S8)
+                .min_h(size::FORM_ROW)
+                .child(lead())
+        };
+        let state = self.state.clone();
+        let find = self.find_focus.clone();
+        let dismiss = move |id: &'static str| {
+            let (state, find) = (state.clone(), find.clone());
+            Button::new(id, "Dismiss").on_click(move |_, window, cx| {
+                find.focus(window, cx);
+                state.update(cx, |s, cx| s.dismiss_found(cx))
+            })
+        };
+        if s.looking == Looking::Shown {
+            let looking = line()
+                .child(Spinner::new())
+                .child(Note::new("Looking for characters…", Tone::Normal));
+            return Some(looking.into_any_element());
+        }
+        // Buttons under what they're about, at the right.
+        let ending = |before: Option<gpui::Div>, buttons: ButtonRow| {
+            div()
+                .flex()
+                .justify_end()
+                .items_center()
+                .gap(size::S12)
+                .min_h(size::FORM_ROW)
+                .children(before)
+                .child(buttons)
+        };
+        if let Err(nothing) = s.found.as_ref()? {
+            let sync = nothing.no_logs.then(|| {
+                let link = Link::to("find-in-sync", "Change in Sync Settings", |cx| {
+                    show_screen("Sync", cx)
+                })
+                .tip("EVE's logs are found from its Settings Folder, on the Sync tab.");
+                div().text_size(text::BODY).child(link)
+            });
+            let says = div()
+                .flex()
+                .flex_col()
+                .child(indented(Note::new(nothing.says.clone(), Tone::Secondary)))
+                .child(ending(
+                    sync,
+                    ButtonRow::new().button(dismiss("dismiss-nothing")),
+                ));
+            return Some(says.into_any_element());
+        }
+        let to_add = s.to_add(cx);
+        if to_add.is_empty() {
+            return None;
+        }
+        let mut list = div().flex().flex_col();
+        for (i, found) in to_add.iter().enumerate() {
+            let (state, name) = (self.state.clone(), found.name.clone());
+            // The row goes: the focus goes to the next one, the one before
+            // when it was the last, or back to Find Characters.
+            let next = match to_add.len() - 1 {
+                0 => self.find_focus.clone(),
+                left => self.found_focus[i.min(left - 1)].clone(),
+            };
+            let what = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(size::S12)
+                .text_size(text::BODY)
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(color(t.text))
+                        .child(found.name.clone()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(color(t.text_secondary))
+                        .child(Truncated::new(
+                            id("found-when", &found.name),
+                            found.when.label(),
+                        )),
+                );
+            let add = Button::new(id("add-found", &found.name), "Add Character")
+                .accessibility_label(format!("Add Character: {}", found.name))
+                .focus(&self.found_focus[i])
+                .on_click(move |_, window, cx| {
+                    next.focus(window, cx);
+                    let name = name.clone();
+                    state.update(cx, |s, cx| s.add_found(name, cx))
+                });
+            list = list.child(line().child(what).child(add));
+        }
+        let state = self.state.clone();
+        let find = self.find_focus.clone();
+        let add_all = (to_add.len() > 1).then(|| {
+            Button::new("add-all-found", "Add All").on_click(move |_, window, cx| {
+                find.focus(window, cx);
+                state.update(cx, |s, cx| s.add_all_found(cx))
+            })
+        });
+        let buttons = ButtonRow::new()
+            .buttons(add_all)
+            .button(dismiss("dismiss-found"));
+        list = list.child(ending(None, buttons));
+        Some(list.into_any_element())
+    }
+}
+
 /// `note` lined up with the names.
 fn indented(note: Note) -> impl IntoElement {
     div()
@@ -640,6 +859,12 @@ impl Render for CharactersView {
             _ => None,
         };
         let accounts_error = s.accounts.as_ref().err().cloned();
+        let looking = s.looking == Looking::Shown;
+        let found = s.to_add(cx).len();
+        while self.found_focus.len() < found {
+            self.found_focus.push(cx.focus_handle());
+        }
+        let state = self.state.clone();
 
         let mut sec = Section::new("Cycle Order")
             .subtitle("Forward and Backward go through the characters in this order.")
@@ -677,16 +902,31 @@ impl Render for CharactersView {
                         TextInput::new(&self.new_name).placeholder("Name in its EVE window"),
                     ))
                     .child(
-                        ButtonRow::new().button(Button::new("add", "Add Character").on_click(
-                            move |_, window, cx| {
-                                let input = input.clone();
-                                view.update(cx, |v, cx| v.add(input, window, cx))
-                            },
-                        )),
+                        ButtonRow::new()
+                            .button(Button::new("add", "Add Character").on_click(
+                                move |_, window, cx| {
+                                    let input = input.clone();
+                                    view.update(cx, |v, cx| v.add(input, window, cx))
+                                },
+                            ))
+                            .button(
+                                Button::new("find", "Find Characters")
+                                    .tip(format!(
+                                        "Characters logged in now, or seen in EVE's logs of \
+                                         the last {} days, that aren't on the list",
+                                        find_characters::DAYS
+                                    ))
+                                    .disabled(looking)
+                                    .focus(&self.find_focus)
+                                    .on_click(move |_, _, cx| state.update(cx, |s, cx| s.find(cx))),
+                            ),
                     ),
             );
         if let Some(p) = add_problem {
             sec = sec.child(indented(Note::new(p, Tone::Negative)));
+        }
+        if let Some(found) = self.found(window, cx) {
+            sec = sec.child(found);
         }
         if let Some(e) = accounts_error {
             sec = sec.child(indented(Note::new(
