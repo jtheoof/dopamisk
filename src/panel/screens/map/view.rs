@@ -236,7 +236,7 @@ pub struct MapView {
     system_at: XY,
     /// The intel in the card of the last frame. It stays as it is while the
     /// pointer or the keyboard is on the card: nothing moves under them.
-    details: Option<(usize, Rc<Popup>)>,
+    details: Option<(usize, Rc<card::Details>)>,
     over_card: bool,
     /// The row the keyboard is on.
     row: Option<usize>,
@@ -1523,15 +1523,19 @@ impl MapView {
     }
 
     /// Have what isn't known of the pilots shown looked up.
-    fn look_up_pilots(&self, card: Option<&Popup>, window: &Window, cx: &mut Context<Self>) {
+    /// `card`: what the card of the system picked has, now and before.
+    fn look_up_pilots(&self, card: &[&Popup], window: &Window, cx: &mut Context<Self>) {
         let map = self.state.read(cx);
         let side = (f32::from(size::POPUP_PICTURE) * window.scale_factor()).round() as u32;
         let open = self.popups.iter().map(|p| (&*p.popup, p.pointed));
-        let shown: Vec<(&Popup, bool)> = card.map(|c| (c, true)).into_iter().chain(open).collect();
+        let shown: Vec<(&Popup, bool)> = card.iter().map(|&c| (c, true)).chain(open).collect();
         let pilots = &map.shared.pilots;
         // Whoever looks at a friend wants their tags as well.
-        let friends = card.map_or(&[][..], |c| &c.friends);
-        let missing = (pilots.read(cx)).missing(Viewer::Map, &shown, friends, &map.settings, side);
+        let friends: Vec<u64> = card
+            .iter()
+            .flat_map(|c| c.friends.iter().copied())
+            .collect();
+        let missing = (pilots.read(cx)).missing(Viewer::Map, &shown, &friends, &map.settings, side);
         if let Some(missing) = missing {
             let pilots = pilots.clone();
             cx.defer(move |cx| pilots.update(cx, |p, cx| p.want(Viewer::Map, missing, cx)));
@@ -1603,7 +1607,12 @@ impl MapView {
             self.row = None;
         }
         let details = self.details.as_ref().map(|(_, details)| details.clone());
-        self.look_up_pilots(details.as_deref(), window, cx);
+        let earlier = details.as_ref().and_then(|d| d.earlier.as_ref());
+        let card: Vec<&Popup> = (details.as_ref().map(|d| &d.now))
+            .into_iter()
+            .chain(earlier.map(|e| &e.popup))
+            .collect();
+        self.look_up_pilots(&card, window, cx);
         let lens = self.state.read(cx).lens.clone();
         let measured = lens.clone();
         let view = cx.entity_id();

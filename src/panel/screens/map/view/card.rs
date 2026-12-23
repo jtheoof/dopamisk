@@ -9,8 +9,10 @@ use gpui_component::scroll::ScrollableElement as _;
 
 use super::MapView;
 use crate::clock::ago;
+use crate::eve_data::types::Types;
 use crate::intel::popup::{Most, Popup};
 use crate::intel::positions::now;
+use crate::intel::state::{Dated, Replaced};
 use crate::map::chart::Kind;
 use crate::map::colors::Mode;
 use crate::map::mining;
@@ -38,6 +40,64 @@ const ROWS: usize = 12;
 const FEW_ROWS: usize = 3;
 /// The same of sites, in pixels.
 const FEW_SITES: f32 = 88.0;
+
+/// All the intel of the system picked: what's there now, and what was.
+pub(super) struct Details {
+    pub now: Popup,
+    pub earlier: Option<Earlier>,
+}
+
+/// What newer reports replaced, or was said to be clear.
+pub(super) struct Earlier {
+    pub popup: Popup,
+    /// When the last of it went, and whether a clear did that.
+    pub time: i64,
+    pub cleared: bool,
+}
+
+impl Details {
+    /// As wide as its popup, narrower when no pilot is named: also what
+    /// was there before.
+    pub fn width(&self) -> gpui::Pixels {
+        let earlier = self.earlier.as_ref().map(|e| popup::width(&e.popup));
+        popup::width(&self.now).max(earlier.unwrap_or_default())
+    }
+
+    /// How many rows: what was there before has one more that says so.
+    fn rows(&self) -> usize {
+        let earlier = self.earlier.as_ref().map_or(0, |e| 1 + e.popup.rows.len());
+        self.now.rows.len() + earlier
+    }
+}
+
+/// What was in a system before what's `found` there now: what newer
+/// reports `replaced`, and what was said to be clear. None if nothing.
+pub(super) fn earlier<'a>(
+    found: &[Dated],
+    replaced: &[Replaced],
+    types: &Types,
+    who: &crate::standings::Standings,
+    stats: impl Fn(u64) -> Option<&'a crate::pilots::stats::Stats>,
+) -> Option<Earlier> {
+    let cleared = found.iter().filter_map(|d| Some((d, d.cleared?, true)));
+    let replaced = replaced.iter().map(|r| (&r.dated, r.time, false));
+    let all: Vec<(&Dated, i64, bool)> = replaced.chain(cleared).collect();
+    let &(_, time, cleared) = all.iter().max_by_key(|(_, time, _)| *time)?;
+    // As it was, before it went.
+    let was: Vec<Dated> = (all.into_iter())
+        .map(|(dated, ..)| Dated {
+            cleared: None,
+            cleared_by: None,
+            ..dated.clone()
+        })
+        .collect();
+    let popup = Popup::new(&was, IN_CARD, types, who, stats);
+    Some(Earlier {
+        popup,
+        time,
+        cleared,
+    })
+}
 
 /// Where the card is, from the map's corner.
 #[derive(Clone, Copy)]
@@ -76,6 +136,46 @@ fn capital(said: &str) -> String {
     first.unwrap_or_default() + chars.as_str()
 }
 
+/// What was there before, after what's there now: a line that says when
+/// it went, and its rows in `text-secondary`, as what's gone in Intel.
+/// Whether one of them has the keyboard's focus.
+fn earlier_rows(
+    earlier: &Earlier,
+    system: usize,
+    look: &intel_card::Look,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> (AnyElement, bool) {
+    let t = look.t;
+    let gone = Tokens {
+        text_strong: t.text_secondary,
+        ..*t
+    };
+    let look = intel_card::Look { t: &gone, ..*look };
+    // A pilot there now and before has a row of each.
+    let (rows, focused) = window.with_id("earlier", |window| {
+        intel_card::rows(&earlier.popup, system, &look, window, cx)
+    });
+    let how = match earlier.cleared {
+        true => "reported clear",
+        false => "replaced",
+    };
+    let when = format!("{how} {} ago", intel_card::age(look.now - earlier.time));
+    let said = intel_card::line()
+        .justify_between()
+        .child("Earlier")
+        .child(when);
+    let rows = div()
+        .id("earlier")
+        .flex()
+        .flex_col()
+        .flex_none()
+        .text_color(color(t.text_secondary))
+        .child(said)
+        .children(rows);
+    (rows.into_any_element(), focused.is_some())
+}
+
 /// A part of the card, after a line.
 fn ruled(part: Div, t: &Tokens) -> [Div; 2] {
     [rule(t), part]
@@ -83,7 +183,7 @@ fn ruled(part: Div, t: &Tokens) -> [Div; 2] {
 
 impl MapView {
     /// All the intel of the system picked.
-    pub(super) fn details(&self, window: &Window, cx: &gpui::App) -> Option<(usize, Rc<Popup>)> {
+    pub(super) fn details(&self, window: &Window, cx: &gpui::App) -> Option<(usize, Rc<Details>)> {
         let map = self.state.read(cx);
         let picked = map.picked?;
         let found = map.known.get(&picked).filter(|f| !f.is_empty())?;
@@ -95,8 +195,11 @@ impl MapView {
             let stats = |id| known.stats(id);
             let types = crate::eve_data::types();
             let who = map.shared.standings.read(cx).known();
-            let popup = Popup::new(found, IN_CARD, types, &who, stats);
-            (picked, Rc::new(popup))
+            let now = Popup::new(found, IN_CARD, types, &who, stats);
+            let intel = map.shared.intel.read(cx);
+            let replaced = intel.earlier.get(&picked).map_or(&[][..], Vec::as_slice);
+            let earlier = earlier(found, replaced, types, &who, stats);
+            (picked, Rc::new(Details { now, earlier }))
         }))
     }
 
@@ -132,7 +235,7 @@ impl MapView {
     /// How high the intel's rows and the sites are, and all of the card;
     /// and that at least.
     fn heights(&self, system: usize, cx: &gpui::App) -> (f32, f32, f32, f32) {
-        let rows = self.details.as_ref().map_or(0, |(_, d)| d.rows.len());
+        let rows = self.details.as_ref().map_or(0, |(_, d)| d.rows());
         let sites = self
             .sites_of(system, cx)
             .map_or(0.0, |s| sites_high(s.len()));
@@ -141,7 +244,10 @@ impl MapView {
         let fact = f32::from(size::MAP_FACT);
         let facts = self.facts(system, cx).len() as f32 * fact;
         let alone = self.state.read(cx).shared.status.read(cx).one_window;
-        let lines = self.ways_of(system, cx).len().div_ceil(self.ways_in_a_row());
+        let lines = self
+            .ways_of(system, cx)
+            .len()
+            .div_ceil(self.ways_in_a_row());
         let buttons = lines as f32 + if alone { 0.0 } else { 1.0 };
         let ruled = [shown > 0.0, sites > 0.0, true];
         let rules = ruled.iter().filter(|r| **r).count() as f32;
@@ -195,7 +301,7 @@ impl MapView {
         let wide = self
             .details
             .as_ref()
-            .map_or(size::MAP_CARD, |(_, d)| popup::width(d));
+            .map_or(size::MAP_CARD, |(_, d)| d.width());
         let wide = f32::from(wide).min(w);
         let (_, _, natural, least) = self.heights(picked, cx);
         let (natural, least) = (natural.min(h), least.min(h));
@@ -322,15 +428,22 @@ impl MapView {
             let mut head = map.head(system, cx);
             if let (false, Some(details)) = (head.heard, &details) {
                 // All there was is over.
-                (head.heard, head.clear, head.time) = (true, true, details.time);
+                (head.heard, head.clear, head.time) = (true, true, details.now.time);
             }
             map.with_look(t, true, cx, |look, cx| {
-                let pilots = details.as_ref().map_or(&[][..], |d| &d.pilots);
+                let pilots = details.as_ref().map_or(&[][..], |d| &d.now.pilots);
                 let title = popup::title(&head, look, window, cx);
                 let summary = popup::summary(&head, pilots, look);
                 let rows =
-                    (details.as_ref()).map(|d| intel_card::rows(d, system, look, window, cx));
-                let (rows, row) = rows.unwrap_or_default();
+                    (details.as_ref()).map(|d| intel_card::rows(&d.now, system, look, window, cx));
+                let (mut rows, mut row) = rows.unwrap_or_default();
+                let earlier = details.as_ref().and_then(|d| d.earlier.as_ref());
+                if let Some(earlier) = earlier {
+                    let (earlier, focused) = earlier_rows(earlier, system, look, window, cx);
+                    // They're one item, after those of now.
+                    row = row.or(focused.then_some(rows.len()));
+                    rows.push(earlier);
+                }
                 (title, summary, rows, row)
             })
         });
@@ -452,7 +565,7 @@ impl MapView {
 
     /// How many of the ways to go fit in a row: two in a narrow card.
     fn ways_in_a_row(&self) -> usize {
-        let narrow = |(_, d): &(usize, Rc<Popup>)| popup::width(d) < size::MAP_CARD;
+        let narrow = |(_, d): &(usize, Rc<Details>)| d.width() < size::MAP_CARD;
         if self.details.as_ref().is_some_and(narrow) {
             2
         } else {
@@ -472,21 +585,25 @@ impl MapView {
         };
         let mut buttons = Vec::new();
         if map.tab != Tab::Region(s.region) {
-            buttons.push(Button::new("region", "Region").on_click(go(|map, system, cx| {
-                let region = map.region_of(system);
-                map.open(Tab::Region(region), cx);
-                map.show(system, cx);
-            })));
+            buttons.push(
+                Button::new("region", "Region").on_click(go(|map, system, cx| {
+                    let region = map.region_of(system);
+                    map.open(Tab::Region(region), cx);
+                    map.show(system, cx);
+                })),
+            );
         }
         let around = Kind::Nearby {
             centre: system,
             jumps: map.settings.nearby_jumps,
         };
         if map.chart.kind != around {
-            buttons.push(Button::new("nearby", "Nearby").on_click(go(|map, system, cx| {
-                map.open(Tab::Nearby, cx);
-                map.set_around(Some(system), cx);
-            })));
+            buttons.push(
+                Button::new("nearby", "Nearby").on_click(go(|map, system, cx| {
+                    map.open(Tab::Nearby, cx);
+                    map.set_around(Some(system), cx);
+                })),
+            );
         }
         buttons.push(
             Button::new("range", "Jump Range").on_click(go(|map, system, cx| {
@@ -672,6 +789,46 @@ mod tests {
             found.push(Dated::new(id as i64, kill));
         }
         found
+    }
+
+    #[test]
+    fn earlier_has_what_was_replaced_and_cleared() {
+        use crate::intel::source::Source;
+        use crate::intel::state::Replaced;
+        use crate::standings::Standings;
+        let pilot = |id: u64| Found::Pilot {
+            id,
+            name: format!("Pilot {id}"),
+            ship: None,
+        };
+        let who = Standings::default();
+        let now = [Dated::new(60, Found::Others(8))];
+        // Nothing went: no Earlier.
+        assert!(super::earlier(&now, &[], types(), &who, |_| None).is_none());
+        let replaced: Vec<Replaced> = [1, 2]
+            .map(|id| Replaced {
+                dated: Dated::new(10 * id as i64, pilot(id)),
+                time: 60,
+                by: Source::channel("north.intel"),
+            })
+            .into();
+        let earlier = super::earlier(&now, &replaced, types(), &who, |_| None).unwrap();
+        assert_eq!((earlier.time, earlier.cleared), (60, false));
+        assert_eq!(earlier.popup.shown().collect::<Vec<_>>(), [2, 1]);
+        // Each row with its own time.
+        let times: Vec<i64> = earlier.popup.rows.iter().map(|r| r.time).collect();
+        assert_eq!(times, [20, 10]);
+        // Said to be clear since: as it was, with the rest.
+        let mut gone = Dated::new(70, Found::GateCamp);
+        gone.cleared = Some(90);
+        let found = [now[0].clone(), gone];
+        let earlier = super::earlier(&found, &replaced, types(), &who, |_| None).unwrap();
+        assert_eq!((earlier.time, earlier.cleared), (90, true));
+        assert_eq!(earlier.popup.rows[0].what, What::Alert(vec!["Gate camp"]));
+        assert_eq!(earlier.popup.rows.len(), 3);
+        // What's there now is all the card counts.
+        let card = Popup::new(&found, IN_CARD, types(), &who, |_| None);
+        assert_eq!((card.crowd.hostiles, card.rows.len()), (8, 1));
     }
 
     #[test]
