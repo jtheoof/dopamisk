@@ -37,11 +37,16 @@ pub struct Head {
 }
 
 /// Narrower when no pilot is named: there's nothing to put at the right.
+/// Wider when one is in a ship, which is on their row.
 pub fn width(popup: &Popup) -> Pixels {
     let named = |row: &Row| matches!(row.what, What::Pilot { .. });
-    match popup.rows.iter().any(named) {
-        true => size::MAP_POPUP,
-        false => size::MAP_POPUP_NARROW,
+    let flies = |row: &Row| matches!(row.what, What::Pilot { ship: Some(_), .. });
+    if popup.rows.iter().any(flies) {
+        size::MAP_POPUP_WIDE
+    } else if popup.rows.iter().any(named) {
+        size::MAP_POPUP
+    } else {
+        size::MAP_POPUP_NARROW
     }
 }
 
