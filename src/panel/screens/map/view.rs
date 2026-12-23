@@ -31,7 +31,9 @@ use crate::map::chart::{Camera, Chart};
 use crate::map::colors::{age_color, notes, Inputs, Mode};
 use crate::map::intel::Age;
 use crate::map::jump_range::Ship;
-use crate::map::popup::{contains, left, on_the_way, place, steps_in, Area, Room, Spot, STAYS, XY};
+use crate::map::popup::{
+    contains, left, on_the_way, overlaps, place, steps_in, Area, Room, Spot, STAYS, XY,
+};
 use crate::map::search::{self, Found};
 use crate::map::ships::{self, Class};
 use crate::mining::settings::Filter;
@@ -1628,6 +1630,10 @@ impl MapView {
         let t = tokens(window, cx);
         let list = self.intel_list(&t, cx);
         let legend = self.legend(&t, cx);
+        // Under the card picked, it would show only in bits beside it.
+        let under_card =
+            (self.card.zip(self.legend_at.get())).is_some_and(|(c, l)| overlaps(c.area, l));
+        let legend = legend.filter(|_| !under_card);
         let buttons = self.buttons(&t, cx);
         let popups = self.popups(&t, window, cx);
         let card = self.card(&t, window, cx);

@@ -14,7 +14,7 @@ use crate::intel::positions::now;
 use crate::map::chart::Kind;
 use crate::map::colors::Mode;
 use crate::map::mining;
-use crate::map::popup::{contains, make_room, place, Area, Room, Spot, XY};
+use crate::map::popup::{contains, make_room, overlaps, place, Area, Room, Side, Spot, XY};
 use crate::mining::book::{Now, Site, Source};
 use crate::mining::time::span;
 use crate::panel::kit::{frame, icons, Button, ButtonRow, Truncated};
@@ -248,13 +248,33 @@ impl MapView {
             let mut tries = tries.map(|taken| place(at, aside, (wide, high), before, &room(taken)));
             tries.find_map(|found| found)
         };
-        // Out of its popup: where that was, so what it said stays put, over
-        // what it had better not cover if need be.
-        let popup_spot = popup.map(|p| p.spot).filter(|_| old.is_none() && there);
-        if let Some(spot) = popup_spot {
-            let found = place(at, aside, (wide, natural), Some(spot), &room(&off));
-            if let Some(found) = found.filter(|(s, _)| *s == spot) {
-                return Some(card(found));
+        // Out of its popup: its first lines where the popup's were, the rows
+        // going on below, so nothing of what it said moves. Over the legend
+        // if need be, but off the other cards. Above its system, it would
+        // have to grow over it.
+        let from_popup = popup.filter(|p| old.is_none() && there && p.spot.0 != Side::Above);
+        if let Some(p) = from_popup {
+            let ((left, top), (right, _)) = p.area;
+            let x = if p.spot.0 == Side::Left {
+                right - wide
+            } else {
+                left
+            };
+            let others = self.popups.iter().filter(|o| o.system != picked);
+            let taken: Vec<Area> = off.iter().copied().chain(others.map(|o| o.area)).collect();
+            let fits = |high: f32| {
+                let area = ((x, top), (x + wide, top + high));
+                let inside = x >= 0.0 && top >= 0.0 && x + wide <= w && top + high <= h;
+                let free = inside && !taken.iter().any(|&t| overlaps(area, t));
+                free.then_some(area)
+            };
+            if let Some(area) = heights.clone().find_map(fits) {
+                let spot = Some(p.spot);
+                return Some(Card {
+                    system: picked,
+                    area,
+                    spot,
+                });
             }
         }
         if let Some(found) = as_it_is(natural).filter(|_| there) {
