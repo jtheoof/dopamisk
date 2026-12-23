@@ -16,6 +16,9 @@ const ANSWER_WITHIN: i64 = 15;
 /// The messages before one, in its channel, that it may follow on from.
 const CONTEXT: usize = 10;
 const CONTEXT_WITHIN: i64 = 300;
+/// The most of what was replaced that's kept of a system: a busy channel
+/// replaces a lot.
+const EARLIER: usize = 12;
 
 /// A message of an intel channel, read.
 #[derive(Debug, Clone, PartialEq)]
@@ -330,10 +333,23 @@ impl Dated {
 /// What's known of each system, by its index in the universe.
 pub type Known = BTreeMap<usize, Vec<Dated>>;
 
+/// What a newer report replaced, as it was before.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Replaced {
+    pub dated: Dated,
+    /// When it was replaced, and who said what replaced it.
+    pub time: i64,
+    pub by: Source,
+}
+
+/// What was replaced in each system, apart from what's known: nothing
+/// that counts what's there now sees it.
+pub type Earlier = BTreeMap<usize, Vec<Replaced>>;
+
 /// Add what was seen in a system to what's `known` of it; with `replace`,
 /// whoever was said to be there before isn't any more, unless they're in
-/// `found` too: then who said it before still did.
-pub fn merge(known: &mut Vec<Dated>, said: &Mention, replace: bool, found: &[Found]) {
+/// `found` too: then who said it before still did. Returns who isn't.
+pub fn merge(known: &mut Vec<Dated>, said: &Mention, replace: bool, found: &[Found]) -> Vec<Dated> {
     let who = |f: &Found| f.is_pilot() || f.is_ship() || matches!(f, Found::Others(_));
     let replaced: Vec<Dated> = match replace && found.iter().any(who) {
         true => (known.extract_if(.., |d| d.found.with_pilots())).collect(),
@@ -358,6 +374,8 @@ pub fn merge(known: &mut Vec<Dated>, said: &Mention, replace: bool, found: &[Fou
             ..Dated::new(said.time, found)
         });
     }
+    let said_again = |d: &Dated| found.iter().any(|f| f.same(&d.found));
+    replaced.into_iter().filter(|d| !said_again(d)).collect()
 }
 
 /// Take one ship of this type away from what's `known` of a system.
@@ -378,6 +396,7 @@ fn take_ship(known: &mut Vec<Dated>, ship: u32) -> Option<Dated> {
 #[derive(Debug, Default)]
 pub struct State {
     known: Known,
+    earlier: Earlier,
 }
 
 impl State {
@@ -489,7 +508,18 @@ impl State {
     }
 
     fn add(&mut self, said: &Mention, at: usize, replace: bool, found: &[Found]) {
-        merge(self.known.entry(at).or_default(), said, replace, found);
+        let gone = merge(self.known.entry(at).or_default(), said, replace, found);
+        let earlier = self.earlier.entry(at).or_default();
+        // What's said again is there now.
+        earlier.retain(|r| !found.iter().any(|f| f.same(&r.dated.found)));
+        earlier.extend(gone.into_iter().map(|dated| Replaced {
+            dated,
+            time: said.time,
+            by: said.by.clone(),
+        }));
+        // The last replaced first, and the last said of those.
+        earlier.sort_by_key(|r| std::cmp::Reverse((r.time, r.dated.time)));
+        earlier.truncate(EARLIER);
     }
 
     /// The pilots `found` in `to` have left every other system, each in
@@ -537,23 +567,24 @@ impl State {
         }
     }
 
-    /// "No visual" means nothing with nobody there, nor a gate alone.
+    /// "No visual" means nothing with nobody there, nor a gate alone: of
+    /// what's known, and of what was before.
     fn tidy(&mut self) {
         for known in self.known.values_mut() {
-            let there =
-                |f: fn(&Found) -> bool| known.iter().any(|d| d.cleared.is_none() && f(&d.found));
-            let pilots = there(|f| matches!(f, Found::Pilot { .. } | Found::Others(_)));
-            let only_gate = !there(|f| !matches!(f, Found::Gate { .. } | Found::NoVisual));
-            known.retain(|d| {
-                d.cleared.is_some()
-                    || match d.found {
-                        Found::NoVisual => pilots,
-                        Found::Gate { .. } => !only_gate,
-                        _ => true,
-                    }
-            });
+            let there = known.iter().filter(|d| d.cleared.is_none());
+            let means = Means::of(there.map(|d| &d.found));
+            known.retain(|d| d.cleared.is_some() || means.keeps(&d.found));
         }
         self.known.retain(|_, known| !known.is_empty());
+        self.tidy_earlier();
+    }
+
+    fn tidy_earlier(&mut self) {
+        for earlier in self.earlier.values_mut() {
+            let means = Means::of(earlier.iter().map(|r| &r.dated.found));
+            earlier.retain(|r| means.keeps(&r.dated.found));
+        }
+        self.earlier.retain(|_, earlier| !earlier.is_empty());
     }
 
     /// Forget what was said before `since` (Unix time).
@@ -565,10 +596,45 @@ impl State {
             }
         }
         self.known.retain(|_, known| !known.is_empty());
+        // As long as it would have been known.
+        for earlier in self.earlier.values_mut() {
+            earlier.retain(|r| r.dated.time >= since);
+        }
+        self.tidy_earlier();
     }
 
     pub fn known(&self) -> &Known {
         &self.known
+    }
+
+    pub fn earlier(&self) -> &Earlier {
+        &self.earlier
+    }
+}
+
+/// What makes sense of the rest of what's said of a system: "no visual"
+/// with nobody there doesn't, nor a gate alone.
+#[derive(Clone, Copy)]
+struct Means {
+    pilots: bool,
+    only_gate: bool,
+}
+
+impl Means {
+    fn of<'a>(all: impl Iterator<Item = &'a Found>) -> Means {
+        let all: Vec<&Found> = all.collect();
+        Means {
+            pilots: (all.iter()).any(|f| matches!(f, Found::Pilot { .. } | Found::Others(_))),
+            only_gate: (all.iter()).all(|f| matches!(f, Found::Gate { .. } | Found::NoVisual)),
+        }
+    }
+
+    fn keeps(self, found: &Found) -> bool {
+        match found {
+            Found::NoVisual => self.pilots,
+            Found::Gate { .. } => !self.only_gate,
+            _ => true,
+        }
     }
 }
 
@@ -686,6 +752,25 @@ mod tests {
             })
         }
 
+        /// What was replaced in a system, the last replaced first: "Ana 0,
+        /// replaced 60 by intel".
+        fn before(&self, system: &str) -> Vec<String> {
+            let earlier = self.state.earlier().get(&universe().find(system).unwrap());
+            let say = |r: &Replaced| {
+                let what = match &r.dated.found {
+                    Found::Pilot { name, .. } => name.clone(),
+                    Found::Others(n) => format!("+{n}"),
+                    Found::Ship { ship, count } => {
+                        format!("{count} {}", types().get(*ship).unwrap().name)
+                    }
+                    other => format!("{other:?}"),
+                };
+                let (said, by) = (r.dated.time, r.by.name());
+                format!("{what} {said}, replaced {} by {by}", r.time)
+            };
+            earlier.into_iter().flatten().map(say).collect()
+        }
+
         /// Who said what's in a system, and when: "Ana: a 0, zKill 60".
         fn who_said(&self, system: &str) -> Vec<String> {
             let known = self.state.known().get(&universe().find(system).unwrap());
@@ -731,6 +816,96 @@ mod tests {
         // 4 in all, with Bob.
         chat.say(120, "Scout", "HED-GP  Bob  4 neuts");
         assert_eq!(chat.at("HED-GP"), "Bubbles, Bob, +3");
+    }
+
+    #[test]
+    fn what_a_count_replaced_is_kept_apart() {
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "HED-GP  Ana  Bob  Sabre");
+        assert!(chat.before("HED-GP").is_empty());
+        chat.say(60, "Scout", "HED-GP  8 neuts");
+        // What's there now is the count alone: whatever counts them sees
+        // no more.
+        assert_eq!(chat.at("HED-GP"), "+8");
+        assert_eq!(
+            chat.before("HED-GP"),
+            [
+                "Ana 0, replaced 60 by intel",
+                "Bob 0, replaced 60 by intel",
+                "1 Sabre 0, replaced 60 by intel"
+            ]
+        );
+        // Said again, Ana is there now, and Bob counted with her.
+        chat.say(120, "Scout", "HED-GP  Ana");
+        assert_eq!(chat.at("HED-GP"), "Ana");
+        assert_eq!(
+            chat.before("HED-GP"),
+            [
+                "+8 60, replaced 120 by intel",
+                "Bob 0, replaced 60 by intel",
+                "1 Sabre 0, replaced 60 by intel"
+            ]
+        );
+        // Moved on, they were never replaced elsewhere.
+        assert!(chat.before("SV5-8N").is_empty());
+    }
+
+    #[test]
+    fn what_was_replaced_is_forgotten_as_it_would_have_been() {
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "HED-GP  Ana");
+        chat.say(30, "Scout", "HED-GP  Bob");
+        chat.say(60, "Scout", "HED-GP  8 neuts");
+        chat.state.forget(20);
+        // Ana was said before then; Bob since.
+        assert_eq!(chat.before("HED-GP"), ["Bob 30, replaced 60 by intel"]);
+        chat.state.forget(61);
+        assert!(chat.state.earlier().is_empty());
+        assert!(chat.state.known().is_empty());
+    }
+
+    #[test]
+    fn what_was_replaced_is_tidied_as_what_is_known() {
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "HED-GP  Ana  nv");
+        chat.say(60, "Scout", "HED-GP  8 neuts");
+        assert_eq!(chat.before("HED-GP").len(), 2);
+        // "No visual" of nobody means nothing.
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "HED-GP  Ana  nv");
+        chat.say(60, "Scout", "HED-GP  Ana");
+        assert_eq!(chat.at("HED-GP"), "Ana");
+        assert!(chat.state.earlier().is_empty());
+    }
+
+    #[test]
+    fn a_dozen_replaced_at_most() {
+        let mut chat = Chat::default();
+        let ships = [
+            "Rifter",
+            "Merlin",
+            "Kestrel",
+            "Atron",
+            "Tristan",
+            "Incursus",
+            "Punisher",
+            "Executioner",
+            "Slasher",
+            "Breacher",
+            "Thrasher",
+            "Catalyst",
+            "Coercer",
+            "Cormorant",
+            "Sabre",
+        ];
+        for (i, ship) in ships.iter().enumerate() {
+            chat.say(i as i64 * 10, "Scout", &format!("HED-GP  {ship}"));
+        }
+        let before = chat.before("HED-GP");
+        assert_eq!(before.len(), EARLIER);
+        // The last replaced kept.
+        assert_eq!(before[0], "1 Cormorant 130, replaced 140 by intel");
+        assert!(!before.iter().any(|b| b.contains("Rifter")));
     }
 
     #[test]
