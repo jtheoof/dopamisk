@@ -18,6 +18,7 @@ use crate::intel::source::Source;
 use crate::map::colors::{rounded_security, security_color};
 use crate::panel::kit::{self, flag, frame, icons, Badge, Tip as _};
 use crate::panel::pilots::{logo, Known, Record, Viewer};
+use crate::panel::screens::intel_pictures::{class_of, symbol};
 use crate::panel::screens::intel_rows::source_mark;
 use crate::panel::theme::{color, size};
 use crate::panel::tokens::{Rgb, Tokens};
@@ -294,7 +295,12 @@ fn row(
                 };
                 tip = format!("{nobody}\n{tip}");
             }
-            let parts = vec![ship(*id), place, said];
+            let ink = match friends {
+                true => t.friend,
+                false => t.text_strong,
+            };
+            let class = class_of(*id).map(|c| symbol(c, color(ink)).into_any_element());
+            let parts = [ship(*id), place].into_iter().chain(class).chain([said]);
             let parts = (parts.into_iter())
                 .chain(aside.map(|a| a.into_any_element()))
                 .collect();
