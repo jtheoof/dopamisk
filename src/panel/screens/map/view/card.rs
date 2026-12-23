@@ -262,7 +262,12 @@ impl MapView {
             .ways_of(system, cx)
             .len()
             .div_ceil(self.ways_in_a_row());
-        let buttons = lines as f32 + if alone { 0.0 } else { 1.0 };
+        let buttons = lines as f32
+            + if alone {
+                0.0
+            } else {
+                self.intel_lines() as f32
+            };
         let ruled = [shown > 0.0, sites > 0.0, true];
         let rules = ruled.iter().filter(|r| **r).count() as f32;
         // A line more where somebody watches.
@@ -286,6 +291,9 @@ impl MapView {
         let map = self.state.read(cx);
         let listing = map.listing;
         let picked = map.picked?;
+        // What they read of the lens, before it's taken to move.
+        let (beside, feed) = (self.beside(cx), self.feed_area(cx));
+        let list = self.covered(map.lens.borrow().size, cx);
         let mut lens = map.lens.borrow_mut();
         lens.go(&map.chart);
         let (w, h) = lens.size;
@@ -320,7 +328,7 @@ impl MapView {
             .map_or(size::MAP_CARD, |(_, d)| d.width());
         // One with a pilot's ship is no wider than what the list leaves,
         // nor narrower than any other.
-        let room = self.beside(cx).map_or(w, |beside| w - beside);
+        let room = beside.map_or(w, |(beside, _)| w - beside);
         let room = room.max(f32::from(size::MAP_CARD));
         let wide = f32::from(wide).min(room).min(w);
         let (_, _, natural, least) = self.heights(picked, cx);
@@ -330,10 +338,13 @@ impl MapView {
         let heights = (0..=steps).map(|i| (natural - i as f32 * step).max(least));
 
         // All of the list's side, as it gets longer; else what it has now.
-        let side = self.beside(cx).map(|wide| ((w - wide, 0.0), (w, h)));
-        let buttons = self.buttons_at.get();
-        let off: Vec<Area> = side.into_iter().chain(buttons).collect();
-        let list = self.covered(size, cx);
+        let side = beside.map(|(wide, on_left)| match on_left {
+            true => ((0.0, 0.0), (wide, h)),
+            false => ((w - wide, 0.0), (w, h)),
+        });
+        let buttons = self.buttons_at.get().into_iter().chain([feed]);
+        let buttons: Vec<Area> = buttons.collect();
+        let off: Vec<Area> = side.into_iter().chain(buttons.iter().copied()).collect();
         let near: Vec<Area> = list.into_iter().chain(buttons).collect();
         let only_list: Vec<Area> = list.into_iter().collect();
         // What it had better not cover either.
@@ -424,9 +435,18 @@ impl MapView {
         }
         // No room by its system: in the corner furthest from it, beside the
         // list if it can.
-        let free = self.beside(cx).map_or(w, |beside| w - beside);
-        let free = if free >= wide { free } else { w };
-        let x = if at.0 > free / 2.0 { 0.0 } else { free - wide };
+        let (beside, on_left) = beside.unwrap_or_default();
+        let (from, free) = match w - beside >= wide {
+            true if on_left => (beside, w - beside),
+            true => (0.0, w - beside),
+            false => (0.0, w),
+        };
+        let x = from
+            + if at.0 - from > free / 2.0 {
+                0.0
+            } else {
+                free - wide
+            };
         let y = if at.1 > h / 2.0 { 0.0 } else { h - natural };
         Some(Card {
             system: picked,
@@ -609,6 +629,15 @@ impl MapView {
         }
     }
 
+    /// The lines of Show Messages and New Alert: one, or one each on a
+    /// narrow card, which hasn't room for both.
+    fn intel_lines(&self) -> usize {
+        match self.ways_in_a_row() {
+            2 => 2,
+            _ => 1,
+        }
+    }
+
     /// Where to go from a system, a button each.
     fn ways_of(&self, system: usize, cx: &gpui::App) -> Vec<Button> {
         let map = self.state.read(cx);
@@ -651,7 +680,8 @@ impl MapView {
     }
 
     /// Where to go from a system: so many buttons a row, as `heights`
-    /// counts them, and New Alert on a line of its own.
+    /// counts them, and Show Messages and New Alert on a line of their own,
+    /// or a line each.
     fn ways(&self, system: usize, cx: &gpui::App) -> Div {
         let map = self.state.read(cx);
         let s = &map.data.systems[system];
@@ -664,17 +694,38 @@ impl MapView {
             row = row.button(button);
         }
         rows.push(row);
-        // Alone in its process, the map has no alerts.
+        // Alone in its process, the map has no alerts, nor an Intel window.
         let alone = map.shared.status.read(cx).one_window;
         let system_id = s.id;
-        let notify = (!alone).then(|| {
-            Button::new("notify", "New Alert")
+        let messages = Button::new("messages", "Show Messages")
+            .icon(icons::REPORTS)
+            .tip("What each source said of this system, in the Intel window")
+            .on_click(move |_, _, _| {
+                panel_bridge::request(UiRequest::ShowHistory(Some(system_id)));
+            });
+        let alerted = map.shared.happened.read(cx).alerted(system).map(|e| e.id);
+        let alert = match alerted {
+            Some(entry) => Button::new("notify", "Edit Alert")
+                .icon(icons::EDIT)
+                .tip("The alert that asked for what's reported here")
+                .on_click(move |_, _, _| {
+                    panel_bridge::request(UiRequest::EditAlertOf(entry));
+                }),
+            None => Button::new("notify", "New Alert")
                 .icon(icons::ALERTS)
                 .tip("Start an alert for hostiles reported in this system")
                 .on_click(move |_, _, _| {
                     panel_bridge::request(UiRequest::NewAlertFor(system_id));
-                })
-        });
+                }),
+        };
+        let intel = match self.intel_lines() {
+            1 => vec![ButtonRow::new().button(messages).button(alert)],
+            _ => vec![
+                ButtonRow::new().button(messages),
+                ButtonRow::new().button(alert),
+            ],
+        };
+        let intel = intel.into_iter().filter(|_| !alone);
         div()
             .flex()
             .flex_col()
@@ -682,7 +733,7 @@ impl MapView {
             .pt(size::S4)
             .px(size::S8)
             .children(rows)
-            .children(notify.map(|b| ButtonRow::new().button(b)))
+            .children(intel)
     }
 
     /// All the sites of a system, with who told of each and when.

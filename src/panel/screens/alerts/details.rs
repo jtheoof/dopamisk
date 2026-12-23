@@ -73,8 +73,9 @@ pub fn actions(
     }
     if note.eve.len() > 1 {
         // It only counts them.
-        let open = Button::new("intel", "Open Intel").on_click(|_, _, _| {
-            panel_bridge::request(UiRequest::ShowHistory);
+        let system = note.system;
+        let open = Button::new("intel", "Open Intel").on_click(move |_, _, _| {
+            panel_bridge::request(UiRequest::ShowHistory(system));
         });
         buttons.push(open);
     }

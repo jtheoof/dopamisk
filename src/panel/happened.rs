@@ -237,7 +237,7 @@ impl Happened {
                 let title = format!("Logged in to {name} again");
                 (
                     title,
-                    "Its intel is on the map and in Systems again.".into(),
+                    "Its intel is on the map and in Intel again.".into(),
                     None,
                 )
             }

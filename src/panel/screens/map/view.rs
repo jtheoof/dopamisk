@@ -1,12 +1,15 @@
 //! The map's window: the tabs and the search, what systems are coloured
-//! by, the chart, and over it the popups, the legend and the card of the
-//! system picked (`card`).
+//! by, the chart, and over it the popups, the legend, the card of the
+//! system picked (`card`), and the button that lists the intel (`feed`),
+//! which can be moved anywhere on it.
 //!
 //! Drag or the arrows move the map, the wheel or + and - zoom, Space or 0
-//! shows all of it, Enter where the main is, F follows them, Escape closes
-//! the popups, then lets go of the system picked, Ctrl+F searches.
+//! shows all of it, Enter where the main is, F follows them, Escape puts
+//! back the button being dragged, else closes the popups, then lets go of
+//! the system picked, Ctrl+F searches.
 
 mod card;
+mod feed;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -39,7 +42,6 @@ use crate::map::ships::{self, Class};
 use crate::map::watch::Eye;
 use crate::mining::settings::Filter;
 use crate::panel::app::show_screen;
-use crate::panel::chrome::{over_corner, say_news};
 use crate::panel::kit::frame;
 use crate::panel::kit::{
     column, icons, row, set_text, Button, Checkbox, Choice, Choices, Dropdown, HelpIcon,
@@ -53,6 +55,7 @@ use crate::panel::screens::ship_symbols as symbols;
 use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::{Rgb, Tokens};
 use card::Card;
+use feed::FeedButton;
 
 /// A press that moves less than this is a click, in pixels.
 const CLICK: f32 = 4.0;
@@ -64,7 +67,7 @@ const WHEEL: f32 = 250.0;
 const KEYS: &str = "Drag or the arrow keys move the map, the wheel or + and - zoom, \
     Space or 0 shows all of it. Enter shows where your main is, F follows them, Ctrl+F searches, Esc closes the cards \
     that opened by themselves, then the one of the system you picked, then the Intel list. \
-    Click a system for its card, or a region's name to open it.";
+    Click a system for its card, or a region's name to open it. Drag the Intel List button to move it.";
 const TAGS: &str = "What zKillboard says of the pilots.\n\
     Tags: what they're known for, such as Cyno, FC or Ganker.\n\
     Danger: its rating of them, from 0 (snuggly) to 100% (dangerous), red from 50%.";
@@ -201,6 +204,8 @@ pub struct MapView {
     under: Entity<Part>,
     ships: Entity<Ships>,
     over: Entity<Part>,
+    /// The button that lists the intel, over them all.
+    feed: Entity<FeedButton>,
     state: Entity<Map>,
     focus: FocusHandle,
     shaped: Rc<RefCell<Shaped>>,
@@ -319,10 +324,17 @@ impl MapView {
             cx.new(|_| Part { view, draw })
         };
         let ships = state.clone();
+        let (legend_at, buttons_at): (feed::Drawn, feed::Drawn) = Default::default();
+        let feed = {
+            let (state, view) = (state.clone(), cx.weak_entity());
+            let off = (legend_at.clone(), buttons_at.clone());
+            cx.new(|cx| FeedButton::new(state, view, off, window, cx))
+        };
         let mut view = MapView {
             under: part(Self::under, cx),
             ships: cx.new(|_| Ships::new(ships)),
             over: part(Self::over, cx),
+            feed,
             state,
             focus,
             shaped: Rc::default(),
@@ -359,8 +371,8 @@ impl MapView {
             sites_of: None,
             list_at: Rc::default(),
             card_focus: cx.focus_handle(),
-            legend_at: Rc::default(),
-            buttons_at: Rc::default(),
+            legend_at,
+            buttons_at,
             drag: None,
             _subs: vec![
                 pick_mode,
@@ -529,9 +541,13 @@ impl MapView {
         cx.stop_propagation();
     }
 
-    /// Close the popups that opened by themselves; without any, the card;
-    /// without that, the list.
+    /// Put the button back while it's dragged; else close the popups that
+    /// opened by themselves; without any, the card; without that, the list.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.feed.read(cx).is_held() {
+            self.feed.update(cx, |feed, cx| feed.cancel(cx));
+            return;
+        }
         let map = self.state.read(cx);
         let by_itself = |system: &usize| map.opens_popup(*system, now(), cx);
         let (picked, listing) = (map.picked.is_some(), map.listing);
@@ -583,16 +599,21 @@ impl MapView {
     fn fit(&mut self, cx: &mut Context<Self>) {
         let beside = self.beside(cx);
         let fit = |_, chart: &Chart, (w, h): (f32, f32)| {
-            let wide = beside?;
+            let (wide, on_left) = beside?;
             let fit = Camera::fit(chart, w - wide, h);
-            Some(fit.aside((wide / 2.0, 0.0)))
+            let left = if on_left { -wide } else { wide };
+            Some(fit.aside((left / 2.0, 0.0)))
         };
         self.look(fit, cx);
     }
 
     /// Show where the main is, in the middle of what nothing covers.
     fn focus_main(&mut self, cx: &mut Context<Self>) {
-        let left = self.beside(cx).unwrap_or(0.0) / 2.0;
+        let left = match self.beside(cx) {
+            Some((wide, true)) => -wide / 2.0,
+            Some((wide, false)) => wide / 2.0,
+            None => 0.0,
+        };
         let (w, h) = self.state.read(cx).lens.borrow().size;
         // Above the legend if it's there.
         let legend = self.legend_at.get().filter(|((_, top), (right, _))| {
@@ -1217,7 +1238,10 @@ impl MapView {
             let ink = color(t.text_secondary);
             div().text_color(ink).child(format!("+{left} more"))
         });
-        let beside = self.beside(cx).unwrap_or_default();
+        let beside = match self.beside(cx) {
+            Some((wide, false)) => wide,
+            _ => 0.0,
+        };
         let buttons = size::MAP_BUTTONS + size::S8;
         let room = map.lens.borrow().size.0 - beside - f32::from(size::S8 * 2. + buttons);
         let list = div()
@@ -1271,9 +1295,12 @@ impl MapView {
             .bare()
             .tip("Fit to Window (Space or 0)")
             .on_click(press(Self::fit));
+        let (_, h) = self.state.read(cx).lens.borrow().size;
+        let high = f32::from(size::MAP_BUTTONS + size::S8 * 2.);
+        let low = |((_, _), (_, bottom)): Area| bottom > h - high;
         let right = match self.beside(cx) {
-            Some(wide) => px(wide),
-            None => size::S8,
+            Some((wide, false)) if self.list_at.get().is_some_and(low) => px(wide),
+            _ => size::S8,
         };
         div()
             .absolute()
@@ -1291,34 +1318,53 @@ impl MapView {
             .child(self.measured(&self.buttons_at, cx))
     }
 
-    /// What the list takes of the map's width, at the right.
-    fn beside(&self, cx: &gpui::App) -> Option<f32> {
-        let listing = self.state.read(cx).listing;
-        listing.then(|| f32::from(size::MAP_HISTORY + size::S8 * 2.))
+    /// What the list takes of the map's width, and whether that's at the
+    /// left: it's on the button's side.
+    fn beside(&self, cx: &gpui::App) -> Option<(f32, bool)> {
+        let opens = self.list_opens(cx)?;
+        Some((f32::from(size::MAP_HISTORY + size::S8 * 2.), opens.on_left))
     }
 
     /// Where the list is: nothing that says something goes under it.
     fn covered(&self, (w, h): XY, cx: &gpui::App) -> Option<Area> {
-        let side = ((w - self.beside(cx)?, 0.0), (w, h));
+        let side = match self.beside(cx)? {
+            (wide, true) => ((0.0, 0.0), (wide, h)),
+            (wide, false) => ((w - wide, 0.0), (w, h)),
+        };
         Some(self.list_at.get().unwrap_or(side))
     }
 
-    /// The button that lists the intel, with what's new in it.
-    fn list_button(&self, t: &Tokens, cx: &mut Context<Self>) -> Div {
+    /// Where the button that lists the intel is, from the map's corner, as
+    /// it was dropped last.
+    fn feed_place(&self, cx: &gpui::App) -> XY {
         let map = self.state.read(cx);
-        let (listing, news) = (map.listing, intel_window::news(&map.shared, 1, cx));
-        let label = if listing {
-            "Hide Intel List"
-        } else {
-            "Show Intel List"
-        };
-        let said = say_news(label, news);
-        let button = Button::icon_only("intel-list", icons::history(), label)
-            .accessibility_label(said.clone())
-            .tip(said)
-            .selected(listing)
-            .on_click(cx.listener(move |view, _, window, cx| view.show_list(!listing, window, cx)));
-        over_corner(button, news, t)
+        let at = map.settings.feed_at.unwrap_or(feed::HOME);
+        let blocked: Vec<Area> = (self.legend_at.get().into_iter())
+            .chain(self.buttons_at.get())
+            .collect();
+        feed::place(at, map.lens.borrow().size, &blocked)
+    }
+
+    /// What it covers, which names and cards keep off.
+    fn feed_area(&self, cx: &gpui::App) -> Area {
+        feed::drawn(self.feed_place(cx))
+    }
+
+    /// Where the list opens, if it's open: by the button, and above the
+    /// legend when it's on the legend's side.
+    fn list_opens(&self, cx: &gpui::App) -> Option<feed::Opens> {
+        let map = self.state.read(cx);
+        if !map.listing {
+            return None;
+        }
+        let size = map.lens.borrow().size;
+        let (at, wide) = (self.feed_place(cx), f32::from(size::MAP_HISTORY));
+        let opens = feed::opens(at, size, wide, size.1);
+        let legend = self.legend_shown().filter(|_| opens.on_left && opens.down);
+        Some(match legend {
+            Some(((_, top), _)) => feed::opens(at, size, wide, top - f32::from(size::S4)),
+            None => opens,
+        })
     }
 
     /// The intel. It's as high as it is, as long as there's room.
@@ -1342,6 +1388,10 @@ impl MapView {
     /// with new intel, as long as there's room.
     fn open_popups(&mut self, cx: &gpui::App) -> (Vec<Open>, Vec<usize>) {
         let map = self.state.read(cx);
+        // What they read of the lens, before it's taken to move: the list,
+        // and the button that lists the intel.
+        let list = self.covered(map.lens.borrow().size, cx);
+        let feed = self.feed_area(cx);
         let mut lens = map.lens.borrow_mut();
         lens.go(&map.chart);
         let (w, h) = lens.size;
@@ -1356,7 +1406,7 @@ impl MapView {
         };
         // The list, and the card of the system picked: no popup for that
         // one.
-        let mut covered: Vec<Area> = self.covered((w, h), cx).into_iter().collect();
+        let mut covered: Vec<Area> = list.into_iter().collect();
         covered.extend(self.card.map(|card| card.area));
         let fits = |system: &usize| Some(*system) != map.picked && map.has_news(*system);
         let pointed = self.hovered.filter(fits);
@@ -1465,6 +1515,7 @@ impl MapView {
                 taken.extend(self.legend_at.get());
             }
             taken.extend(self.buttons_at.get());
+            taken.push(feed);
             if let (false, false, Some((x, y))) =
                 (is_pointed, before.contains_key(&system), self.pointer)
             {
@@ -1481,6 +1532,7 @@ impl MapView {
                 // What's asked for goes over what isn't.
                 let mut alone = Vec::new();
                 let beside = covered.iter().copied().chain(self.buttons_at.get());
+                let beside = beside.chain([feed]);
                 let beside: Vec<Area> = beside.collect();
                 if add(system, &room(&beside), &mut alone) || add(system, &room(&[]), &mut alone) {
                     let over = alone[0].area;
@@ -1604,6 +1656,7 @@ impl MapView {
             beside: (self.covered(map.lens.borrow().size, cx).into_iter())
                 .chain(self.buttons_at.get())
                 .chain(self.legend_shown())
+                .chain([self.feed_area(cx)])
                 .collect(),
             origin: map.lens.borrow().origin,
             ships_around: map.settings.ships_around,
@@ -1683,15 +1736,18 @@ impl MapView {
         let buttons = self.buttons(&t, cx);
         let popups = self.popups(&t, window, cx);
         let card = self.card(&t, window, cx);
-        let list = list.map(|list| {
+        let list = list.zip(self.list_opens(cx)).map(|(list, opens)| {
+            let (_, h) = self.state.read(cx).lens.borrow().size;
             div()
                 .absolute()
-                .top_0()
-                .right_0()
-                .h_full()
+                .left(px(opens.left))
+                .map(|d| match opens.down {
+                    true => d.top(px(opens.edge)),
+                    false => d.bottom(px(h - opens.edge)),
+                })
+                .max_h(px(opens.most))
                 .flex()
                 .flex_col()
-                .p(size::S8)
                 .child(list)
         });
         let map = self.state.read(cx);
@@ -1777,7 +1833,10 @@ impl Render for MapView {
             .on_scroll(cx.listener(Self::wheel))
             .child(self.under.clone().cached(all()))
             .child(self.ships.clone())
-            .child(self.over.clone().cached(all()));
+            // Tab reaches the button after the toolbar, before what's in
+            // the list or on a card, though it's drawn over them.
+            .child(tab_group(1).child(self.over.clone().cached(all())))
+            .child(tab_group(0).child(self.feed.clone()));
         let bar = column(size::S8)
             .flex_none()
             .px(size::S12)
@@ -1789,8 +1848,7 @@ impl Render for MapView {
                     .items_center()
                     .gap(size::S12)
                     .child(div().flex_1().min_w_0().child(self.tabs(cx)))
-                    .child(self.search_box(&t, window, cx))
-                    .child(self.list_button(&t, cx)),
+                    .child(self.search_box(&t, window, cx)),
             )
             .child(self.options(&t, cx))
             .when(self.state.read(cx).settings.options_open, |d| {
@@ -1804,4 +1862,13 @@ impl Render for MapView {
             .child(bar)
             .child(chart)
     }
+}
+
+/// What Tab reaches in this order among the map's other groups, though no
+/// tab stop of its own; all of the map.
+fn tab_group(at: isize) -> Div {
+    (div().absolute().inset_0())
+        .tab_index(at)
+        .tab_group()
+        .tab_stop(false)
 }

@@ -385,8 +385,8 @@ impl SourcesView {
         let all = sources.draft_systems();
         let section = Section::new("Systems").help(
             "What it sees in a ticked system can set off an Intel Watchers See alert. A \
-             system it starts to watch later is ticked. The map, Intel and Messages show \
-             all of them, ticked or not.",
+             system it starts to watch later is ticked. The map and Intel show all of \
+             them, ticked or not.",
         );
         if all.is_empty() {
             let says = "Its systems are listed here once it has answered: press Check.";

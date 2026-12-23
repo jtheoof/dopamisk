@@ -259,9 +259,13 @@ impl Details {
             });
             buttons.push(show.icon(icons::MAP));
         }
-        let all = Button::new("messages", "Show Messages").on_click(move |_, _, cx| messages(cx));
-        buttons.push(all.icon(icons::REPORTS));
+        // The map alone has no Intel window.
         let alerts = !shared.status.read(cx).one_window;
+        if alerts {
+            let all =
+                Button::new("messages", "Show Messages").on_click(move |_, _, cx| messages(cx));
+            buttons.push(all.icon(icons::REPORTS));
+        }
         let (alert, icon) = match self.alerted {
             Some(entry) => {
                 let edit = Button::new("alert", "Edit Alert").on_click(move |_, _, _| {

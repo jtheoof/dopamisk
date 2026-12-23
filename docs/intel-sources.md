@@ -20,9 +20,9 @@ where a system's name is shown.
 A system's card on the map says when Local was last read, who was in it, and
 which watcher says so. When the watcher says what a pilot flies, the ship is
 on their row and counted as a report's would be, and it's the last ship
-they were seen in, for as long as Intel's **Remember Ships For** says. The systems with somebody in Local are also in the
-Intel window's **Systems**, with a tower before the watcher's name, and its
-**Sources** list, under Intel Watchers, can leave one out. An
+they were seen in, for as long as Intel's **Remember Ships For** says. The systems with somebody in Local are also in
+Intel's **Systems**, over the map, with a tower before the watcher's name,
+and its **Sources** list, under Intel Watchers, can leave one out. An
 [alert](#alerts) can tell you what they see.
 
 ## Setting one up
@@ -94,9 +94,9 @@ or those you tick.
 Not every system a watcher watches has to alert. In its form, under
 **Systems**, untick those that don't: they're listed by region, with **All**
 and **None** for a region or for all those shown, and a search. A system it
-starts to watch later alerts. The map, Intel and Messages still show all of
+starts to watch later alerts. The map and Intel still show all of
 them. To turn one on or off at once, click the bell on its card on the map,
-or at the end of the watcher's line in Intel's **Systems** (point at the row
+or at the end of the watcher's line in Intel's **Systems**, over the map (point at the row
 to see it): crossed out, the system doesn't alert.
 
 - What a watcher says when Dopamisk starts, when you log in again, when EVE

@@ -10,7 +10,8 @@ pub enum Kind {
     NewEden,
     /// By its ID.
     Region(u32),
-    /// The systems up to `jumps` from `centre`, a row per jump.
+    /// The systems up to `jumps` from `centre`: as on the game's map,
+    /// those of other regions moved up to the gates that lead there.
     Nearby {
         centre: usize,
         jumps: u32,
@@ -164,12 +165,103 @@ impl Chart {
         chart
     }
 
-    /// A row per jump, the centre at the top, each system near those it
-    /// leads from so that gates cross little.
+    /// Those of the centre's region where the game's map has them. CCP lays
+    /// out each region by itself, so the part of another region keeps its
+    /// shape and is moved up to the gate it's entered by, in that gate's
+    /// direction, and further out until it's over nothing. Off the game's
+    /// map (wormholes), a row per jump.
     fn nearby(data: &Universe, centre: usize, jumps: u32) -> Self {
         let distance = data.jumps([centre], jumps);
+        let Some(home) = data.systems[centre]
+            .map
+            .map(|_| data.systems[centre].region)
+        else {
+            return Self::rows(data, centre, jumps, &distance);
+        };
+        let at = |s: usize| data.systems[s].xy();
+        // In the order they're met, so that it's the same every time.
+        let mut systems: Vec<usize> = distance.keys().copied().collect();
+        systems.sort_by_key(|s| (distance[s], data.systems[*s].name.as_str()));
+        systems.retain(|&s| data.systems[s].map.is_some());
+        let mut placed: HashMap<usize, (f32, f32)> = HashMap::new();
+        let mut grid = Grid::default();
+        for &s in systems.iter().filter(|&&s| data.systems[s].region == home) {
+            placed.insert(s, at(s));
+            grid.add(at(s));
+        }
+        let mut regions: Vec<u32> = systems.iter().map(|&s| data.systems[s].region).collect();
+        regions.dedup();
+        regions.sort_unstable();
+        regions.dedup();
+        regions.retain(|&r| r != home);
+        let mut neighbours: HashMap<usize, Vec<usize>> = HashMap::new();
+        for &(a, b) in &data.gates {
+            if distance.contains_key(&a) && distance.contains_key(&b) {
+                neighbours.entry(a).or_default().push(b);
+                neighbours.entry(b).or_default().push(a);
+            }
+        }
+        while !regions.is_empty() {
+            // The nearest system of a region not placed yet, by a gate from
+            // one that is.
+            let entry = systems.iter().find_map(|&inside| {
+                let region = data.systems[inside].region;
+                if !regions.contains(&region) {
+                    return None;
+                }
+                let from = neighbours.get(&inside)?.iter();
+                let from = from.filter(|o| placed.contains_key(o)).min()?;
+                Some((region, *from, inside))
+            });
+            let Some((region, from, inside)) = entry else {
+                break;
+            };
+            regions.retain(|&r| r != region);
+            let part: Vec<usize> = (systems.iter().copied())
+                .filter(|&s| data.systems[s].region == region)
+                .collect();
+            let ((fx, fy), (ix, iy)) = (at(from), at(inside));
+            let (dx, dy) = (ix - fx, iy - fy);
+            let len = dx.hypot(dy);
+            let (dx, dy) = if len > 0.0 {
+                (dx / len, dy / len)
+            } else {
+                (1.0, 0.0)
+            };
+            let (sx, sy) = placed[&from];
+            let moved = |far: f32| {
+                let to = (sx + dx * far - ix, sy + dy * far - iy);
+                let to = move |s: usize| (at(s).0 + to.0, at(s).1 + to.1);
+                part.iter().map(move |&s| (s, to(s)))
+            };
+            let mut far = LAYOUT_SPACING * 1.3;
+            for _ in 0..60 {
+                if moved(far).all(|(_, xy)| grid.is_free(xy)) {
+                    break;
+                }
+                far += LAYOUT_SPACING / 2.0;
+            }
+            for (s, xy) in moved(far) {
+                placed.insert(s, xy);
+                grid.add(xy);
+            }
+        }
+        let nodes = (systems.iter())
+            .filter_map(|s| {
+                Some(Node {
+                    system: *s,
+                    at: *placed.get(s)?,
+                })
+            })
+            .collect();
+        Self::build(data, Kind::Nearby { centre, jumps }, nodes, LAYOUT_SPACING)
+    }
+
+    /// A row per jump, the centre at the top, each system near those it
+    /// leads from so that gates cross little.
+    fn rows(data: &Universe, centre: usize, jumps: u32, distance: &HashMap<usize, u32>) -> Self {
         let mut rows: Vec<Vec<usize>> = vec![Vec::new(); jumps as usize + 1];
-        for (&system, &n) in &distance {
+        for (&system, &n) in distance {
             rows[n as usize].push(system);
         }
         let mut neighbours: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -217,6 +309,33 @@ impl Chart {
             .filter(|(_, d)| *d <= within * within)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i)
+    }
+}
+
+/// Where systems are, in squares of the layout's spacing, to tell quickly
+/// whether a place is too near one.
+#[derive(Default)]
+struct Grid(HashMap<(i32, i32), Vec<(f32, f32)>>);
+
+impl Grid {
+    fn cell((x, y): (f32, f32)) -> (i32, i32) {
+        (
+            (x / LAYOUT_SPACING).floor() as i32,
+            (y / LAYOUT_SPACING).floor() as i32,
+        )
+    }
+
+    fn add(&mut self, at: (f32, f32)) {
+        self.0.entry(Self::cell(at)).or_default().push(at);
+    }
+
+    /// Nothing within most of a gate's length.
+    fn is_free(&self, at: (f32, f32)) -> bool {
+        let near = LAYOUT_SPACING * 0.8;
+        let (cx, cy) = Self::cell(at);
+        let cells = (cx - 1..=cx + 1).flat_map(|x| (cy - 1..=cy + 1).map(move |y| (x, y)));
+        let mut there = cells.filter_map(|c| self.0.get(&c)).flatten();
+        there.all(|&(x, y)| (x - at.0).hypot(y - at.1) > near)
     }
 }
 
@@ -393,11 +512,64 @@ mod tests {
     }
 
     #[test]
-    fn nearby_has_a_row_per_jump() {
+    fn nearby_is_the_game_map_with_other_regions_at_their_gates() {
+        let data = data();
+        let centre = data.find("V-3YG7").unwrap();
+        let chart = Chart::new(data, Kind::Nearby { centre, jumps: 5 });
+        let jumps = data.jumps([centre], 5);
+        assert_eq!(chart.nodes.len(), jumps.len());
+        let home = data.systems[centre].region;
+        let place = |c: &Chart, s| c.nodes[c.node(s).unwrap()].at;
+        let others: Vec<usize> = jumps
+            .keys()
+            .copied()
+            .filter(|&s| data.systems[s].region != home)
+            .collect();
+        assert!(!others.is_empty(), "Curse and Stain are near");
+        for (&s, _) in jumps
+            .iter()
+            .filter(|(s, _)| data.systems[**s].region == home)
+        {
+            assert_eq!(
+                place(&chart, s),
+                data.systems[s].xy(),
+                "as on its region's tab"
+            );
+        }
+        // The others keep their shape, and are near the systems they lead
+        // from: no further than a few gates.
+        let curse = |s: &usize| data.region(data.systems[*s].region).unwrap().name == "Curse";
+        let curse: Vec<usize> = others.iter().copied().filter(curse).collect();
+        let (a, b) = (curse[0], curse[1]);
+        let shift = |s| {
+            let (p, q) = (place(&chart, s), data.systems[s].xy());
+            ((p.0 - q.0).round(), (p.1 - q.1).round())
+        };
+        assert_eq!(shift(a), shift(b));
+        let (w, h) = (
+            chart.bounds.2 - chart.bounds.0,
+            chart.bounds.3 - chart.bounds.1,
+        );
+        assert!(w.max(h) < 20.0 * LAYOUT_SPACING, "{w} x {h}");
+        // None too near another.
+        for (i, n) in chart.nodes.iter().enumerate() {
+            for m in &chart.nodes[i + 1..] {
+                let far = (n.at.0 - m.at.0).hypot(n.at.1 - m.at.1);
+                let same = data.systems[n.system].region == data.systems[m.system].region;
+                assert!(same || far > LAYOUT_SPACING * 0.8, "{far}");
+            }
+        }
+        // The same every time: HashMaps don't keep an order.
+        let again = Chart::new(data, Kind::Nearby { centre, jumps: 5 });
+        assert!(jumps.keys().all(|&s| place(&chart, s) == place(&again, s)));
+    }
+
+    #[test]
+    fn nearby_off_the_game_map_has_a_row_per_jump() {
         let data = data();
         let centre = data.find("Jita").unwrap();
-        let chart = Chart::new(data, Kind::Nearby { centre, jumps: 3 });
         let jumps = data.jumps([centre], 3);
+        let chart = Chart::rows(data, centre, 3, &jumps);
         assert_eq!(chart.nodes.len(), jumps.len());
         for node in &chart.nodes {
             let row = jumps[&node.system] as f32 * ROW;
@@ -412,7 +584,7 @@ mod tests {
         places.dedup();
         assert_eq!(places.len(), chart.nodes.len(), "none over another");
         // The same every time: HashMaps don't keep an order.
-        let again = Chart::new(data, Kind::Nearby { centre, jumps: 3 });
+        let again = Chart::rows(data, centre, 3, &jumps);
         let place = |c: &Chart, s| c.nodes[c.node(s).unwrap()].at;
         assert!(jumps.keys().all(|&s| place(&chart, s) == place(&again, s)));
     }

@@ -580,7 +580,7 @@ impl Render for IntelView {
                     "ships-help",
                     "When a pilot is reported without a ship, the last one they were seen in \
                      is shown if it's this recent, dimmed and with a \"?\": on the map and in \
-                     Intel's Systems. At least as long as Intel Counts For. Messages show only \
+                     its list of systems. At least as long as Intel Counts For. Messages show only \
                      what was said.",
                 )),
             )));

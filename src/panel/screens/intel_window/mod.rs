@@ -1,10 +1,11 @@
-//! The Intel window (docs/design.md, Intel): all that's known and all that
-//! came in, from the intel channels, zKillboard, threats to my characters,
-//! EVE and Dopamisk, in a tab each.
+//! The Intel window (docs/design.md, Intel): all that came in, from the
+//! intel channels, zKillboard, threats to my characters, EVE and Dopamisk,
+//! word for word. Over the map the same view lists the systems instead:
+//! where hostiles are.
 //!
 //! - `model`: what's listed, worked out from the window's own filters.
 //! - `crowds`: what one source says of a system, made short.
-//! - `systems` and `messages`: how a row of each tab is drawn.
+//! - `systems` and `messages`: how a row of each list is drawn.
 //! - `details`: what's below a system's row once it's open.
 //!
 //! What a window shows is its entry of `config.intel.windows`, by its number.
@@ -39,7 +40,7 @@ use super::intel_search::{Flying, STILL_ASKING};
 use super::{Screen, Shared};
 use crate::alerts::rules::{Rule, When};
 use crate::clock::ago;
-use crate::config::{IntelKind, IntelTab as Tab, IntelWindow as Filters, Near};
+use crate::config::{IntelKind, IntelWindow as Filters, Near};
 use crate::eve_data;
 use crate::eve_login::Problem;
 use crate::feed::{Entry, News};
@@ -54,18 +55,18 @@ use crate::panel::history::{self, Arrival};
 use crate::panel::intel::Reading;
 use crate::panel::kit::{
     content_size, icons, Button, CheckItem, CheckLine, CheckList, Checked, Choice, Choices,
-    Dropdown, Foot, Groups, InputEvent, InputState, MenuItem, Tabs, TextInput, Tip as _,
+    ContextMenu, Dropdown, Foot, Groups, InputEvent, InputState, Link, MenuItem, TextInput,
+    Tip as _,
 };
 use crate::panel::pilots::{Known, Viewer};
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::Tokens;
-use crate::panel_bridge::UiRequest;
+use crate::panel_bridge::{self, UiRequest};
 use crate::pilots::pictures::Picture;
 use crate::standings::Standings;
 
 /// How often the ages are looked at.
 const TICK: Duration = Duration::from_secs(1);
-const TABS: [Tab; 2] = [Tab::Systems, Tab::Messages];
 const SOURCES: &str = "Intel Sources";
 /// The choices of jumps.
 const JUMPS: [u32; 4] = [3, 5, 7, 9];
@@ -103,7 +104,15 @@ pub fn no_alerts(shared: &Shared, cx: &App) -> Option<(&'static str, bool)> {
     (!config.alerts.active().any(intel)).then_some(("No alert for intel is on", true))
 }
 
-/// How much the player hasn't seen of what a window has in either tab.
+/// What a view lists: the window its messages, the map its systems.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Systems,
+    Messages,
+}
+
+/// How much the player hasn't seen of what a window and the map's list
+/// have.
 pub fn news(shared: &Shared, number: u32, cx: &App) -> News {
     let own = filters(shared, number, cx);
     let (config, intel) = (shared.config(cx), shared.intel.read(cx));
@@ -124,37 +133,38 @@ pub fn news(shared: &Shared, number: u32, cx: &App) -> News {
 pub struct IntelWindow {
     shared: Shared,
     number: u32,
-    /// The one that's open, or was last.
+    /// Messages in the window, Systems over the map.
     tab: Tab,
-    /// The system Messages is about alone.
+    /// The system the messages are about alone.
     only: Option<usize>,
 }
 
-/// Where one is in the window.
-pub type At = (Tab, Option<usize>);
+/// Where one is in the window: the system its messages are about alone.
+pub type At = Option<usize>;
 
 impl IntelWindow {
-    /// The tab, and the system Messages is about alone.
-    pub fn at(&self) -> At {
-        (self.tab, self.only)
-    }
-
-    pub fn go_to(&mut self, (tab, only): At, cx: &mut Context<Self>) {
-        self.pick(tab, only, cx);
-    }
-
-    fn open(&mut self, tab: Tab, only: Option<usize>, cx: &mut Context<Self>) {
-        if (tab, only) != (self.tab, self.only) {
-            (self.tab, self.only) = (tab, only);
-            cx.notify();
+    /// What the map lists: the systems, by the main window's choices.
+    pub fn for_map(shared: &Shared) -> Self {
+        IntelWindow {
+            shared: shared.clone(),
+            number: 1,
+            tab: Tab::Systems,
+            only: None,
         }
     }
 
-    /// The same, by hand: the tab is there again the next time.
-    fn pick(&mut self, tab: Tab, only: Option<usize>, cx: &mut Context<Self>) {
-        self.open(tab, only, cx);
-        if filters(&self.shared, self.number, cx).tab != tab {
-            edit(&self.shared, self.number, cx, move |w| w.tab = tab);
+    pub fn at(&self) -> At {
+        self.only
+    }
+
+    pub fn go_to(&mut self, only: At, cx: &mut Context<Self>) {
+        self.open(only, cx);
+    }
+
+    fn open(&mut self, only: Option<usize>, cx: &mut Context<Self>) {
+        if only != self.only {
+            self.only = only;
+            cx.notify();
         }
     }
 }
@@ -165,12 +175,11 @@ impl Screen for IntelWindow {
     const DEFAULT_SIZE: (u32, u32) = (640, 480);
     type View = IntelWindowView;
 
-    fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
-        let number = 1;
+    fn new(shared: &Shared, _: &mut Context<Self>) -> Self {
         IntelWindow {
             shared: shared.clone(),
-            number,
-            tab: filters(shared, number, cx).tab,
+            number: 1,
+            tab: Tab::Messages,
             only: None,
         }
     }
@@ -191,25 +200,13 @@ impl Screen for IntelWindow {
             MenuItem::radio("Order", label, on, pick)
         };
         let compact = MenuItem::compact_mode(own.compact, switch(|w, on| w.compact = on));
-        let orders = match self.tab {
-            Tab::Systems => {
-                let (nearest, set) = (own.nearest_first, |w: &mut Filters, on| {
-                    w.nearest_first = on
-                });
-                vec![
-                    order("Newest First", !nearest, false, set),
-                    order("Nearest First", nearest, true, set),
-                ]
-            }
-            Tab::Messages => {
-                let (last, set) = (own.newest_last, |w: &mut Filters, on| w.newest_last = on);
-                vec![
-                    order("Newest First", !last, false, set),
-                    order("Newest Last", last, true, set),
-                ]
-            }
-        };
-        let mut parts = vec![
+        let (last, set) = (own.newest_last, |w: &mut Filters, on| w.newest_last = on);
+        let orders = vec![
+            order("Newest First", !last, false, set),
+            order("Newest Last", last, true, set),
+        ];
+        // The map's list has these too.
+        let parts = vec![
             MenuItem::check("Pictures", own.pictures, switch(|w, on| w.pictures = on)),
             MenuItem::check(
                 "Region",
@@ -221,11 +218,12 @@ impl Screen for IntelWindow {
                 own.show_sources,
                 switch(|w, on| w.show_sources = on),
             ),
+            MenuItem::check(
+                "Reporter",
+                own.show_reporter,
+                switch(|w, on| w.show_reporter = on),
+            ),
         ];
-        if self.tab == Tab::Messages {
-            let set = switch(|w, on| w.show_reporter = on);
-            parts.push(MenuItem::check("Reporter", own.show_reporter, set));
-        }
         vec![vec![compact], orders, parts]
     }
 
@@ -234,20 +232,22 @@ impl Screen for IntelWindow {
     }
 
     fn go(&mut self, to: &history::Place, cx: &mut Context<Self>) -> Arrival {
-        if let Some(&at) = to.get() {
+        if let Some(&at) = to.get::<At>() {
             self.go_to(at, cx);
         }
         Arrival::There
     }
 
     fn request(&mut self, request: &UiRequest, cx: &mut Context<Self>) {
-        if *request == UiRequest::ShowHistory {
-            self.open(Tab::Systems, None, cx);
+        if let UiRequest::ShowHistory(system) = *request {
+            let systems = &eve_data::universe().systems;
+            let only = system.and_then(|id| systems.iter().position(|s| s.id == id));
+            self.open(only, cx);
         }
     }
 
     fn opens_for(request: &UiRequest) -> bool {
-        *request == UiRequest::ShowHistory
+        matches!(request, UiRequest::ShowHistory(_))
     }
 
     fn news(&self, cx: &App) -> News {
@@ -402,8 +402,9 @@ pub struct IntelWindowView {
     counts: Counts,
     /// What wasn't seen since the window opened, whether it was meanwhile.
     unseen: HashSet<u64>,
-    /// New ones without a system, which Systems doesn't have.
-    elsewhere: usize,
+    /// Over the map, the menu of its `⋮`, and where that was drawn.
+    menu: Entity<ContextMenu>,
+    menu_at: Rc<std::cell::Cell<gpui::Bounds<Pixels>>>,
     /// The system whose row is open.
     open: Option<usize>,
     /// Who flies for what's searched for, and how many corporations and
@@ -445,8 +446,11 @@ impl IntelWindowView {
             this.set_near(near, cx);
         });
         let sources = cx.new(|cx| CheckList::new("Sources", window, cx));
+        let menu = cx.new(|cx| ContextMenu::new(window, cx));
         let subs = vec![
             pick,
+            // The `⋮` is lit while it's open.
+            cx.observe(&menu, |_, _, cx| cx.notify()),
             cx.subscribe(&sources, |this, _, ev: &Checked, cx| this.checked(*ev, cx)),
             cx.subscribe(&search, |this, _, ev: &InputEvent, cx| {
                 if let InputEvent::Change = ev {
@@ -534,7 +538,8 @@ impl IntelWindowView {
             said: HashMap::new(),
             counts: Counts::default(),
             unseen: HashSet::new(),
-            elsewhere: 0,
+            menu,
+            menu_at: Rc::default(),
             open: None,
             flying: Flying::default(),
             answered: 0,
@@ -732,9 +737,6 @@ impl IntelWindowView {
             now: now(),
             expires: i64::from(self.shared.config(cx).intel.expire_secs),
         };
-        let elsewhere = (entries.iter())
-            .filter(|e| e.system.is_none() && happened.is_new(e.id) && asked.lists(e))
-            .count();
         let changed = match self.tab {
             Tab::Systems => {
                 let listed = model::systems(&told, &asked);
@@ -747,7 +749,6 @@ impl IntelWindowView {
                 self.list_messages(listed.rows)
             }
         };
-        self.elsewhere = elsewhere;
         self.show_sources(cx);
         // Also for the counts, which are drawn with the rest.
         let _ = changed;
@@ -1118,18 +1119,7 @@ impl Render for IntelWindowView {
         if let Some(details) = self.details(cx) {
             details.look_up(&self.shared, window, cx);
         }
-        // New ones in the other tab, for who only sees this one.
-        let messages = match (self.tab, self.elsewhere) {
-            (Tab::Systems, 1..) => format!("Messages ({})", self.elsewhere),
-            _ => "Messages".to_string(),
-        };
-        let state = self.state.clone();
         let over_map = self.place == Place::Map;
-        let tabs = Tabs::new("intel", ["Systems".to_string(), messages])
-            .selected(TABS.iter().position(|tab| *tab == self.tab).unwrap_or(0))
-            .on_select(move |i, _, cx| {
-                state.update(cx, |s, cx| s.pick(TABS[i], None, cx));
-            });
         let search = TextInput::new(&self.search).placeholder("Search").search();
         let near = Dropdown::new(&self.near).accessibility_label("Which Intel");
         let (search, sources) = (intel_rows::field(search), self.sources.clone());
@@ -1157,16 +1147,7 @@ impl Render for IntelWindowView {
                 intel_rows::toolbar().child(search.w_full()).child(both)
             }
         };
-        let close = over_map.then(|| {
-            Button::icon_only("close", icons::REMOVE, "Hide Intel List")
-                .bare()
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Close)))
-        });
-        let head = (div().flex().flex_none().items_center())
-            .px(size::S12)
-            .pt(size::S4)
-            .child(div().flex_1().min_w_0().child(tabs))
-            .children(close);
+        let head = over_map.then(|| self.head(&t, cx));
         let line = || div().flex_none().h(size::LINE).bg(color(t.divider));
         div()
             .flex()
@@ -1176,7 +1157,8 @@ impl Render for IntelWindowView {
                 false => d.size_full(),
             })
             .on_key_down(cx.listener(|this, ev, _, cx| this.key(ev, cx)))
-            .child(head)
+            .children(head)
+            .when(!over_map, |d| d.pt(size::S8))
             .child(toolbar)
             .children(self.chip(cx))
             .child(line())
@@ -1186,10 +1168,72 @@ impl Render for IntelWindowView {
                     .child(line())
                     .child(foot)
             }))
+            .when(over_map, |d| d.child(self.menu.clone()))
     }
 }
 
 impl IntelWindowView {
+    /// Over the map: what it lists, Open Intel for the messages, its `⋮`
+    /// and ×.
+    fn head(&self, t: &Tokens, cx: &mut Context<Self>) -> Div {
+        let title = div()
+            .flex_1()
+            .min_w_0()
+            .text_size(text::BODY)
+            .text_color(color(t.text_strong))
+            .child("Systems");
+        // Alone in its process, the map has no Intel window.
+        let alone = self.shared.status.read(cx).one_window;
+        let open = (!alone).then(|| {
+            Link::to("open-intel", "Open Intel", |_| {
+                panel_bridge::request(UiRequest::ShowHistory(None));
+            })
+            .tip("The Intel window: what each source said, word for word")
+        });
+        let lit = self.menu.read(cx).is_open();
+        let (place, drawn) = (self.menu_at.clone(), self.menu_at.clone());
+        let menu = self.menu.clone();
+        let (shared, number, nearest) = (self.shared.clone(), self.number, self.own.nearest_first);
+        let more = Button::icon_only("list-menu", icons::MENU, "List Menu")
+            .bare()
+            .selected(lit)
+            .on_click(move |ev, window, cx| {
+                let by_key = matches!(ev, gpui::ClickEvent::Keyboard(_));
+                let order = |label, on: bool, value: bool| {
+                    let shared = shared.clone();
+                    MenuItem::radio("Order", label, on, move |_, cx| {
+                        edit(&shared, number, cx, move |w| w.nearest_first = value);
+                    })
+                };
+                let items = vec![vec![
+                    order("Newest First", !nearest, false),
+                    order("Nearest First", nearest, true),
+                ]];
+                let middle = place.get().center();
+                menu.update(cx, |menu, cx| {
+                    menu.open_for_window(items, middle, by_key, window, cx)
+                });
+            });
+        let measure = gpui::canvas(move |bounds, _, _| drawn.set(bounds), |_, _, _, _| {});
+        let more = div()
+            .relative()
+            .flex_none()
+            .child(measure.absolute().inset_0())
+            .child(more);
+        let close = Button::icon_only("close", icons::REMOVE, "Hide Intel List")
+            .bare()
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Close)));
+        (div().flex().flex_none().items_center().gap(size::S8))
+            .h(size::CONTROL + size::S8)
+            .pl(size::S12)
+            .pr(size::S4)
+            .pt(size::S4)
+            .child(title)
+            .children(open)
+            .child(more)
+            .child(close)
+    }
+
     fn details(&self, cx: &App) -> Option<Details> {
         let open = self.open.filter(|_| self.tab == Tab::Systems)?;
         match &**self.lines.get(&open)? {
@@ -1209,7 +1253,7 @@ impl IntelWindowView {
             .accessibility_label("Show Messages of Every System")
             .tip("Show Messages of Every System")
             .on_click(move |_, _, cx| {
-                state.update(cx, |s, cx| s.pick(Tab::Messages, None, cx));
+                state.update(cx, |s, cx| s.open(None, cx));
             });
         let chip = div().flex().flex_none().px(size::S12).pb(size::S8);
         Some(chip.child(all))
@@ -1441,7 +1485,7 @@ fn draw_line(
     let who = shared.standings.read(cx).known();
     let jumps = shared.intel.read(cx).jumps.clone();
     let details = state.open.then(|| this.details(cx)).flatten();
-    let (intel, place, viewer) = (this.state.clone(), this.column.width, this.viewer);
+    let (place, viewer) = (this.column.width, this.viewer);
     let (view, system) = (view.clone(), row.system);
     let press = move |window: &mut Window, cx: &mut App| {
         view.update(cx, |view, cx| view.press(system, window, cx));
@@ -1460,8 +1504,9 @@ fn draw_line(
             out: &out,
             t: &t,
         };
-        let messages = move |cx: &mut App| {
-            intel.update(cx, |s, cx| s.pick(Tab::Messages, Some(system), cx));
+        let id = eve_data::universe().systems[system].id;
+        let messages = move |_: &mut App| {
+            panel_bridge::request(UiRequest::ShowHistory(Some(id)));
         };
         let below = details.map(|d| d.draw(&drawing, &shared, messages, window, cx));
         systems::row(row, &state, &drawing, press, below, window, cx)
