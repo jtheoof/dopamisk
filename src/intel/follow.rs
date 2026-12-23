@@ -73,6 +73,16 @@ pub struct Update {
     pub channels: Option<Vec<String>>,
 }
 
+/// How long a pilot's last ship is remembered, in seconds, if it's `set`
+/// so: never shorter than intel counts, so that it's there as long as the
+/// report it's from, unless it's not at all.
+pub fn ships_secs(set: u32, expire_secs: u32) -> u32 {
+    match set {
+        0 => 0,
+        set => set.max(expire_secs),
+    }
+}
+
 /// Start following. `settings` may change at any time; the thread ends
 /// once nobody receives.
 pub fn start(settings: Arc<Mutex<Settings>>) -> UnboundedReceiver<Update> {
@@ -113,6 +123,7 @@ fn run(settings: &Mutex<Settings>, updates: &UnboundedSender<Update>) {
         }
         if let Some(follower) = &mut follower {
             follower.settings.intel.expire_secs = wanted.intel.expire_secs;
+            follower.settings.intel.ships_secs = wanted.intel.ships_secs;
             let ask = |names: &[String]| Api::shared().pilots(names);
             let kills = follower.kills(wanted.intel.kills);
             let mut update = follower.poll(now(), &kills, ask);
@@ -178,6 +189,8 @@ impl Follower {
 
     fn poll(&mut self, now: i64, kills: &[Kill], ask: impl Fn(&[String]) -> read::Names) -> Update {
         let mut update = Update::default();
+        let ships = ships_secs(self.settings.intel.ships_secs, self.expire_secs());
+        self.state.remember_ships_for(ships.into());
         let intel = &self.settings.intel;
         let mut messages = self.logs.poll(now - HISTORY);
         messages.retain(|m| {
@@ -255,6 +268,15 @@ mod tests {
         let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
         let name = format!("{channel}_20261218_100000_{character}.txt");
         std::fs::write(dir.join(name), bytes).unwrap();
+    }
+
+    #[test]
+    fn ships_are_remembered_as_long_as_intel_counts_at_least() {
+        let intel = IntelSettings::default();
+        assert_eq!(ships_secs(intel.ships_secs, intel.expire_secs), 3600);
+        assert_eq!(ships_secs(0, 300), 0, "off");
+        assert_eq!(ships_secs(900, 7200), 7200);
+        assert_eq!(ships_secs(7200, 900), 7200);
     }
 
     #[test]

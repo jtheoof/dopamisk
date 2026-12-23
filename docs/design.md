@@ -886,6 +886,15 @@ tooltip. Pictures are an option: without them the symbol alone is before the
 name, and nothing for a class that has none. In Intel's Systems both are in the name's
 colour: a friend's, or `text-secondary` once they're gone. A ship that was
 lost has them before its link.
+A pilot's ship is on their row, after a `text-secondary` "·": "Ana Prime ·
+Sabre", its symbol and picture as above. It has no row or place of its own
+among the ships then, but it's counted as before. One only remembered from
+an earlier report (Remember Ships For, in Intel Sources) is in
+`text-secondary` with a "?" after its name, "Sabre?", as it isn't what this
+report says. It counts nowhere: not in a crowd, a colour or an alert. Its
+tooltip says its class, then "Not in this report: seen 3m ago in HED-GP",
+or "here". What's gone, cleared or replaced, isn't given one. Messages
+never show one: only what was said.
 Words that ask for attention have a `warning` icon before them: they
 aren't in `warning` themselves, which isn't readable in every theme.
 "clr" and "clear" are "Clear" after a check, both in `positive`.
@@ -1226,7 +1235,11 @@ at, ours as well:
   which system, who holds it, how many are there, the worst tag and how
   far it is; then the worst pilots, and the ships. What's left out is
   counted ("+12 more") and is in the card of the system picked. An age is
-  written once for the rows that share it.
+  written once for the rows that share it. A ship's row has its picture
+  where a pilot's portrait is, then its flag, its class's symbol and its
+  name. A pilot's ship is on their row (see Intel, above): where there's
+  no room, its name is cut off before the pilot's, and it's in the row's
+  tooltip and what a screen reader says.
 - **Tags are zKillboard's**, in its colours: see Pilots' Tags. Two to a
   pilot at most. The system's own says how many have it, "2 × Cyno", also
   when it's one: a pilot's never does. It's of hostiles only.

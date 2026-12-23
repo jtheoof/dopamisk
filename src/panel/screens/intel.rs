@@ -7,7 +7,7 @@
 //! ways to add one: picked from those found in the logs, or typed.
 
 use gpui::{
-    div, prelude::*, Context, Entity, IntoElement, Render, SharedString, Subscription, Window,
+    div, prelude::*, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Window,
 };
 use gpui_kit_assets::IconName;
 
@@ -16,10 +16,11 @@ use super::{Screen, Shared};
 use crate::config::{Config, IntelChannel};
 use crate::eve_data::{self, universe::Space};
 use crate::eve_login::{Known, Use};
+use crate::intel::follow::ships_secs;
 use crate::panel::app::show_screen;
 use crate::panel::kit::{
-    icons, set_text, Button, Checkbox, Choice, Choices, Dropdown, FormRow, InputEvent, InputState,
-    Link, Note, Section, TextInput, Tone, Truncated,
+    icons, set_text, Button, Checkbox, Choice, Choices, Dropdown, FormRow, HelpIcon, InputEvent,
+    InputState, Link, Note, Section, TextInput, Tone, Truncated,
 };
 use crate::panel::theme::{color, size, text, tokens};
 
@@ -29,6 +30,16 @@ const EXPIRES: [(u32, &str); 9] = [
     (120, "2 Minutes"),
     (300, "5 Minutes"),
     (600, "10 Minutes"),
+    (900, "15 Minutes"),
+    (1800, "30 Minutes"),
+    (3600, "1 Hour"),
+    (7200, "2 Hours"),
+    (86_400, "1 Day"),
+];
+
+/// How long a pilot's last ship is shown, in seconds: 0 for not at all.
+const SHIPS: [(u32, &str); 6] = [
+    (0, "Off"),
     (900, "15 Minutes"),
     (1800, "30 Minutes"),
     (3600, "1 Hour"),
@@ -66,6 +77,10 @@ impl Intel {
 
     fn set_expiry(&mut self, secs: u32, cx: &mut Context<Self>) {
         self.shared.edit(cx, move |c| c.intel.expire_secs = secs);
+    }
+
+    fn set_ships(&mut self, secs: u32, cx: &mut Context<Self>) {
+        self.shared.edit(cx, move |c| c.intel.ships_secs = secs);
     }
 }
 
@@ -117,6 +132,7 @@ pub struct IntelView {
     found: Choices<Choice<String>>,
     typed: Entity<InputState>,
     expires: Choices<Choice<u32>>,
+    ships: Choices<Choice<u32>>,
     _subs: Vec<Subscription>,
 }
 
@@ -135,9 +151,13 @@ impl IntelView {
         let (expires, pick_expiry) = Choices::new(window, cx, |this: &mut Self, secs, _, cx| {
             this.state.update(cx, |s, cx| s.set_expiry(secs, cx))
         });
+        let (ships, pick_ships) = Choices::new(window, cx, |this: &mut Self, secs, _, cx| {
+            this.state.update(cx, |s, cx| s.set_ships(secs, cx))
+        });
         let subs = vec![
             pick_found,
             pick_expiry,
+            pick_ships,
             cx.subscribe_in(&typed, window, |this, _, ev: &InputEvent, window, cx| {
                 match ev {
                     InputEvent::PressEnter { .. } => this.add_typed(window, cx),
@@ -162,6 +182,7 @@ impl IntelView {
             found,
             typed,
             expires,
+            ships,
             _subs: subs,
         };
         view.sync_widgets(window, cx);
@@ -227,6 +248,8 @@ impl IntelView {
             window,
             cx,
         );
+        let (ships, shown) = ship_choices(intel.ships_secs, intel.expire_secs);
+        self.ships.set(ships, Some(&shown), window, cx);
         cx.notify();
     }
 }
@@ -296,6 +319,43 @@ fn expiries(configured: u32) -> Vec<Choice<u32>> {
         all.push(Choice::new(configured, format!("{configured} Seconds")));
     }
     all
+}
+
+/// A dropdown, then its `?`, or room for one, so that those of a section
+/// line up.
+fn with_help(choices: &Choices<Choice<u32>>, help: Option<HelpIcon>) -> Div {
+    let room = div().flex_none().w(size::ICON);
+    div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap(size::S8)
+        .child(div().flex_1().min_w_0().child(Dropdown::new(choices)))
+        .map(|d| match help {
+            Some(help) => d.child(help),
+            None => d.child(room),
+        })
+}
+
+/// Off, and those no shorter than intel counts, as it's never shorter
+/// than that; and what that makes of the one set.
+fn ship_choices(set: u32, expire_secs: u32) -> (Vec<Choice<u32>>, u32) {
+    let shown = ships_secs(set, expire_secs);
+    let offered = |&&(secs, _): &&(u32, &str)| secs == 0 || secs >= expire_secs;
+    let mut all: Vec<Choice<u32>> = (SHIPS.iter().filter(offered))
+        .map(|&(secs, label)| Choice::new(secs, label))
+        .collect();
+    if !all.iter().any(|c| c.value == shown) {
+        let label = expiries(shown).into_iter().find(|c| c.value == shown);
+        let label = label.map_or(format!("{shown} Seconds"), |c| c.label.to_string());
+        let at = all
+            .iter()
+            .position(|c| c.value > shown)
+            .unwrap_or(all.len());
+        all.insert(at, Choice::new(shown, label));
+    }
+    (all, shown)
 }
 
 impl Render for IntelView {
@@ -417,14 +477,24 @@ impl Render for IntelView {
             );
         let state = self.state.clone();
         let more = Section::new("What Counts")
-            .subtitle("How long a report is taken as current, and whether kills count as reports.")
+            .subtitle("How long reports and pilots' ships count, and whether kills are reports.")
             .child(
                 Checkbox::new("kills")
                     .label("Kills from zKillboard")
                     .checked(self.shared.config(cx).intel.kills)
                     .on_change(move |on, _, cx| state.update(cx, |s, cx| s.set_kills(on, cx))),
             )
-            .child(FormRow::new("Intel Counts For").child(Dropdown::new(&self.expires)));
+            .child(FormRow::new("Intel Counts For").child(with_help(&self.expires, None)))
+            .child(FormRow::new("Remember Ships For").child(with_help(
+                &self.ships,
+                Some(HelpIcon::new(
+                    "ships-help",
+                    "When a pilot is reported without a ship, the last one they were seen in \
+                     is shown if it's this recent, dimmed and with a \"?\": on the map and in \
+                     Intel's Systems. At least as long as Intel Counts For. Messages show only \
+                     what was said.",
+                )),
+            )));
         div()
             .flex()
             .flex_col()
@@ -485,5 +555,25 @@ mod tests {
         assert_eq!(regions(&Some("Gone".into())).last().unwrap().label, "Gone");
         assert!(expiries(300).len() == EXPIRES.len());
         assert_eq!(expiries(42).last().unwrap().value, 42);
+    }
+
+    #[test]
+    fn ships_are_remembered_no_shorter_than_intel_counts() {
+        let values = |(all, shown): (Vec<Choice<u32>>, u32)| {
+            (all.iter().map(|c| c.value).collect::<Vec<_>>(), shown)
+        };
+        let all = vec![0, 900, 1800, 3600, 7200, 86_400];
+        assert_eq!(values(ship_choices(3600, 300)), (all, 3600));
+        assert_eq!(values(ship_choices(0, 300)).1, 0);
+        assert_eq!(
+            values(ship_choices(900, 3600)),
+            (vec![0, 3600, 7200, 86_400], 3600)
+        );
+        // Shown as long as it is.
+        let (all, shown) = ship_choices(900, 600);
+        assert_eq!(shown, 900);
+        assert_eq!(all[1].label, "15 Minutes");
+        let (all, shown) = ship_choices(900, 1200);
+        assert_eq!((shown, all[1].label.as_ref()), (1200, "1200 Seconds"));
     }
 }
