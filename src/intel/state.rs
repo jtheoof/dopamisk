@@ -8,7 +8,7 @@
 use super::kills::Kill;
 use super::read::{Keyword, Kind, Question, Token};
 use super::source::{Mention, Source};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// How long after a question another message may answer it, without
 /// saying whose.
@@ -19,6 +19,10 @@ const CONTEXT_WITHIN: i64 = 300;
 /// The most of what was replaced that's kept of a system: a busy channel
 /// replaces a lot.
 const EARLIER: usize = 12;
+/// How long the last ship a pilot flew is remembered, in seconds, and of
+/// how many pilots at most.
+const FLOWN_FOR: i64 = 3600;
+const FLOWN: usize = 500;
 
 /// A message of an intel channel, read.
 #[derive(Debug, Clone, PartialEq)]
@@ -346,6 +350,20 @@ pub struct Replaced {
 /// that counts what's there now sees it.
 pub type Earlier = BTreeMap<usize, Vec<Replaced>>;
 
+/// The last ship a pilot was seen in, where and when.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Flew {
+    pub ship: u32,
+    /// Unix time.
+    pub time: i64,
+    pub system: usize,
+}
+
+/// The last ship each pilot was seen in, by their ID: apart from what's
+/// known, as only a hint of what they fly now. It outlives what's known of
+/// the systems: a clear, a newer report, its expiry.
+pub type Flown = HashMap<u64, Flew>;
+
 /// Add what was seen in a system to what's `known` of it; with `replace`,
 /// whoever was said to be there before isn't any more, unless they're in
 /// `found` too: then who said it before still did. Returns who isn't.
@@ -397,6 +415,9 @@ fn take_ship(known: &mut Vec<Dated>, ship: u32) -> Option<Dated> {
 pub struct State {
     known: Known,
     earlier: Earlier,
+    flown: Flown,
+    /// The time of the last report or kill taken in.
+    latest: i64,
 }
 
 impl State {
@@ -404,6 +425,7 @@ impl State {
     /// oldest first. Returns what it means, what was asked before it
     /// included, and the system it's about.
     pub fn report(&mut self, report: &Report, before: &[Report]) -> (Sense, Option<usize>) {
+        self.latest = self.latest.max(report.time);
         let context: Vec<&Report> = before
             .iter()
             .rev()
@@ -432,12 +454,24 @@ impl State {
     /// said since then counts more.
     pub fn kill(&mut self, kill: &Kill) {
         let Kill { time, system, .. } = *kill;
+        self.latest = self.latest.max(time);
         if let Some(victim) = &kill.victim {
+            // What they lost, they don't fly any more.
+            let lost = |f: &Flew| f.ship == kill.lost && f.time <= time;
+            if self.flown.get(&victim.id).is_some_and(lost) {
+                self.flown.remove(&victim.id);
+            }
             let killed = |d: &Dated| {
                 d.time <= time && matches!(d.found, Found::Pilot { id, .. } if id == victim.id)
             };
             for known in self.known.values_mut() {
                 known.retain(|d| !killed(d));
+            }
+        }
+        // Whatever's said of the system since, that's what they flew.
+        for pilot in &kill.attackers {
+            if let Some(ship) = pilot.ship {
+                remember(&mut self.flown, pilot.id, ship, time, system);
             }
         }
         let attackers = kill.attackers.iter().map(|p| Found::Pilot {
@@ -508,7 +542,19 @@ impl State {
     }
 
     fn add(&mut self, said: &Mention, at: usize, replace: bool, found: &[Found]) {
-        let gone = merge(self.known.entry(at).or_default(), said, replace, found);
+        let known = self.known.entry(at).or_default();
+        let gone = merge(known, said, replace, found);
+        let now = |d: &&Dated| d.time == said.time && found.iter().any(|f| f.same(&d.found));
+        for dated in known.iter().filter(now) {
+            if let Found::Pilot {
+                id,
+                ship: Some(ship),
+                ..
+            } = dated.found
+            {
+                remember(&mut self.flown, id, ship, said.time, at);
+            }
+        }
         let earlier = self.earlier.entry(at).or_default();
         // What's said again is there now.
         earlier.retain(|r| !found.iter().any(|f| f.same(&r.dated.found)));
@@ -556,6 +602,9 @@ impl State {
             }) = there.map(|d| &mut d.found)
             {
                 *ship = pilot.flown();
+                if let (Found::Pilot { id, .. }, Some(flew)) = (&pilot, pilot.flown()) {
+                    remember(&mut self.flown, *id, flew, theirs.time, to);
+                }
                 ships.push(theirs);
             }
         }
@@ -577,6 +626,23 @@ impl State {
         }
         self.known.retain(|_, known| !known.is_empty());
         self.tidy_earlier();
+        self.tidy_flown();
+    }
+
+    /// Forget the ships flown an hour before the last report, and the
+    /// oldest of too many.
+    fn tidy_flown(&mut self) {
+        let since = self.latest - FLOWN_FOR;
+        self.flown.retain(|_, flew| flew.time > since);
+        if self.flown.len() > FLOWN {
+            let mut last: Vec<(i64, u64)> = (self.flown.iter())
+                .map(|(id, flew)| (flew.time, *id))
+                .collect();
+            last.sort_unstable_by_key(|&(time, id)| (std::cmp::Reverse(time), id));
+            for (_, id) in &last[FLOWN..] {
+                self.flown.remove(id);
+            }
+        }
     }
 
     fn tidy_earlier(&mut self) {
@@ -609,6 +675,21 @@ impl State {
 
     pub fn earlier(&self) -> &Earlier {
         &self.earlier
+    }
+
+    pub fn flown(&self) -> &Flown {
+        &self.flown
+    }
+}
+
+/// `id` flew `ship` in `system` at `time`, unless they were seen in
+/// another since.
+fn remember(flown: &mut Flown, id: u64, ship: u32, time: i64, system: usize) {
+    let flew = Flew { ship, time, system };
+    match flown.get_mut(&id) {
+        Some(last) if last.time > time => {}
+        Some(last) => *last = flew,
+        None => _ = flown.insert(id, flew),
     }
 }
 
@@ -1186,5 +1267,134 @@ mod tests {
         assert_eq!(chat.at("HED-GP"), "Ana");
         chat.state.forget(90);
         assert!(chat.state.known().is_empty());
+    }
+
+    /// The ship remembered of a pilot, by name, and where.
+    fn flew(chat: &Chat, id: u64) -> Option<(String, String, i64)> {
+        let flew = chat.state.flown().get(&id)?;
+        let ship = types().get(flew.ship)?.name.clone();
+        let system = universe().systems[flew.system].name.clone();
+        Some((ship, system, flew.time))
+    }
+
+    fn named(ship: &str, system: &str, time: i64) -> Option<(String, String, i64)> {
+        Some((ship.into(), system.into(), time))
+    }
+
+    #[test]
+    fn one_pilot_and_one_ship_in_a_report_are_together() {
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "HED-GP  Ana  Endurance");
+        let known = &chat.state.known()[&universe().find("HED-GP").unwrap()];
+        let endurance = types().ship("Endurance").unwrap().id;
+        assert_eq!(known[0].found.flown(), Some(endurance));
+        assert_eq!(flew(&chat, 0), named("Endurance", "HED-GP", 0));
+        // Two of them could be anybody's, and so could one of several.
+        for said in [
+            "Ana  2x Endurance",
+            "Ana  Bob  Endurance",
+            "Ana  Endurance  Loki",
+        ] {
+            let mut chat = Chat::default();
+            chat.say(0, "Scout", &format!("HED-GP  {said}"));
+            assert!(chat.state.flown().is_empty(), "{said}");
+        }
+    }
+
+    #[test]
+    fn the_last_ship_outlives_a_clear_a_new_report_and_expiry() {
+        // Cleared, then elsewhere: the ship is only a hint there.
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "HED-GP  Ana  Endurance");
+        chat.say(60, "Scout", "HED-GP clr");
+        chat.say(120, "Scout", "SV5-8N  Ana");
+        assert_eq!(chat.at("SV5-8N"), "Ana");
+        let known = &chat.state.known()[&universe().find("SV5-8N").unwrap()];
+        assert_eq!(known[0].found.flown(), None);
+        assert_eq!(flew(&chat, 0), named("Endurance", "HED-GP", 0));
+        // Replaced by a newer report.
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "HED-GP  Ana  Endurance");
+        chat.say(60, "Scout", "HED-GP  Bob");
+        chat.say(120, "Scout", "SV5-8N  Ana");
+        assert_eq!(chat.at("SV5-8N"), "Ana");
+        assert_eq!(flew(&chat, 0), named("Endurance", "HED-GP", 0));
+        // What's known expired.
+        chat.state.forget(200);
+        assert!(chat.state.known().is_empty());
+        assert_eq!(flew(&chat, 0), named("Endurance", "HED-GP", 0));
+        // Moved along with it, it's where she is.
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "HED-GP  Ana  Endurance");
+        chat.say(60, "Scout", "SV5-8N  Ana");
+        assert_eq!(chat.at("SV5-8N"), "Ana, 1 Endurance");
+        assert_eq!(flew(&chat, 0), named("Endurance", "SV5-8N", 0));
+    }
+
+    #[test]
+    fn a_newer_ship_replaces_the_last() {
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "HED-GP  Ana  Endurance");
+        chat.say(60, "Scout", "SV5-8N  Ana  Loki");
+        assert_eq!(flew(&chat, 0), named("Loki", "SV5-8N", 60));
+        // An answer to "ship?".
+        chat.say(100, "Asker", "Ana  shiptype?");
+        chat.say(110, "Scout", "sabre");
+        assert_eq!(flew(&chat, 0), named("Sabre", "SV5-8N", 110));
+        // A kill she was on, as late as it's heard of.
+        chat.state.kill(&kill_at(200, "HED-GP"));
+        assert_eq!(flew(&chat, 0), named("Sabre", "HED-GP", 200));
+        let mut loki = kill_at(150, "HED-GP");
+        loki.attackers[0].ship = types().ship("Loki").map(|t| t.id);
+        loki.id = 8;
+        chat.state.kill(&loki);
+        assert_eq!(flew(&chat, 0), named("Sabre", "HED-GP", 200), "older");
+    }
+
+    #[test]
+    fn a_lost_ship_is_forgotten() {
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "HED-GP  Cyd  Loki");
+        assert_eq!(flew(&chat, 2), named("Loki", "HED-GP", 0));
+        // Cyd loses a Loki to Ana.
+        chat.state.kill(&kill_at(60, "HED-GP"));
+        assert_eq!(flew(&chat, 2), None);
+        // Not another one than hers.
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "HED-GP  Cyd  Sabre");
+        chat.state.kill(&kill_at(60, "HED-GP"));
+        assert_eq!(flew(&chat, 2), named("Sabre", "HED-GP", 0));
+        // Nor one she was seen in since.
+        let mut chat = Chat::default();
+        chat.say(90, "Scout", "HED-GP  Cyd  Loki");
+        chat.state.kill(&kill_at(60, "HED-GP"));
+        assert_eq!(flew(&chat, 2), named("Loki", "HED-GP", 90));
+    }
+
+    #[test]
+    fn the_last_ships_are_an_hours_and_so_many() {
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "HED-GP  Ana  Endurance");
+        chat.say(FLOWN_FOR - 1, "Scout", "SV5-8N  Bob");
+        assert!(flew(&chat, 0).is_some());
+        chat.say(FLOWN_FOR, "Scout", "SV5-8N  Bob");
+        assert_eq!(flew(&chat, 0), None);
+
+        let mut state = State::default();
+        let sabre = types().ship("Sabre").unwrap().id;
+        let hed = universe().find("HED-GP").unwrap();
+        for id in 0..FLOWN as u64 + 10 {
+            let pilot = Found::Pilot {
+                id,
+                name: format!("Pilot {id}"),
+                ship: Some(sabre),
+            };
+            let said = Mention::new(Source::channel("intel"), id as i64);
+            state.add(&said, hed, false, &[pilot]);
+        }
+        state.tidy();
+        assert_eq!(state.flown().len(), FLOWN);
+        assert!(!state.flown().contains_key(&9), "the oldest go");
+        assert!(state.flown().contains_key(&10));
     }
 }
