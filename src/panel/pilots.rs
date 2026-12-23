@@ -332,10 +332,13 @@ impl Known {
                 }
             }
             for row in &popup.rows {
-                if let (What::Ship { ship, .. } | What::Lost { ship, .. }, true) =
-                    (&row.what, settings.pictures)
-                {
-                    add(&mut wanted.pictures, (Picture::Item(*ship), side));
+                let ship = match &row.what {
+                    What::Ship { ship, .. } | What::Lost { ship, .. } => Some(*ship),
+                    What::Pilot { ship, .. } => ship.map(|s| s.ship),
+                    _ => None,
+                };
+                if let (Some(ship), true) = (ship, settings.pictures) {
+                    add(&mut wanted.pictures, (Picture::Item(ship), side));
                 }
             }
         }
@@ -669,6 +672,7 @@ mod tests {
             what: What::Pilot {
                 id,
                 name: String::new(),
+                ship: None,
             },
         };
         let popup = Popup {

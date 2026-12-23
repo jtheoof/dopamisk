@@ -15,7 +15,7 @@ use crate::intel::kills::Kill;
 use crate::intel::range::Range;
 use crate::intel::read::{Keyword, Kind as Word};
 use crate::intel::source::Source;
-use crate::intel::state::{Dated, Found, Known};
+use crate::intel::state::{Dated, Flown, Found, Known};
 use crate::panel::screens::intel_rows::{ship_name, CLEAR};
 use crate::panel::screens::intel_search::Flying;
 use crate::pilots::pictures::Picture;
@@ -32,6 +32,8 @@ const EVENTS: usize = 2;
 /// All there is to list.
 pub struct Told<'a> {
     pub known: &'a Known,
+    /// The last ship each pilot was seen in: only a hint of what they fly.
+    pub flown: &'a Flown,
     /// What happened, the newest first.
     pub entries: &'a [Rc<Entry>],
     pub heard: &'a [Rc<Heard>],
@@ -296,8 +298,9 @@ pub fn systems(told: &Told, asked: &Asked) -> Listed<System> {
     let authors = authors(told.heard);
     let mut listed = Listed::new();
     for (system, (known, entries)) in by_system {
-        let row =
-            |shows: &dyn Fn(&Source) -> bool| row(system, known, &entries, &authors, shows, asked);
+        let row = |shows: &dyn Fn(&Source) -> bool| {
+            row(system, known, &entries, &authors, told.flown, shows, asked)
+        };
         let Some(all) = row(&|_| true) else {
             continue;
         };
@@ -366,10 +369,11 @@ fn row(
     known: &[Dated],
     entries: &[&Rc<Entry>],
     authors: &Authors,
+    flown: &Flown,
     shows: &dyn Fn(&Source) -> bool,
     asked: &Asked,
 ) -> Option<System> {
-    let mut parts = said(system, known, authors, shows, asked.who);
+    let mut parts = said(system, known, authors, shows, asked.who, flown);
     // What's going on there: its alerts are the row's. The last may be a
     // "clear", which has none.
     let is_intel = |e: &&Rc<Entry>| matches!(e.what, What::Intel(_)) && !e.is_clear();
@@ -441,6 +445,7 @@ fn said(
     authors: &Authors,
     shows: &dyn Fn(&Source) -> bool,
     who: &Standings,
+    flown: &Flown,
 ) -> Vec<Part> {
     let mut by: BTreeMap<Source, Vec<Dated>> = BTreeMap::new();
     for dated in known {
@@ -460,7 +465,7 @@ fn said(
         }
     }
     let parts = by.into_iter().filter_map(|(from, known)| {
-        let groups = groups(&known.iter().collect::<Vec<_>>(), who);
+        let groups = groups(&known.iter().collect::<Vec<_>>(), who, flown);
         let time = groups.iter().map(|g| g.time).max()?;
         let by = match &from {
             Source::Channel(name) => authors.get(&(system, &**name)).map(|a| a.to_string()),
@@ -689,7 +694,7 @@ pub fn messages(told: &Told, only: Option<usize>, asked: &Asked) -> Listed<Messa
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::eve_data::universe;
+    use crate::eve_data::{types, universe};
     use crate::intel::source::Mention;
     use crate::intel::state::Report;
     use crate::notifications::{Notification, Origin};
@@ -744,6 +749,7 @@ mod tests {
     #[derive(Default)]
     struct All {
         known: Known,
+        flown: Flown,
         entries: Vec<Rc<Entry>>,
         heard: Vec<Rc<Heard>>,
         window: IntelWindow,
@@ -762,6 +768,7 @@ mod tests {
             };
             let told = Told {
                 known: &self.known,
+                flown: &self.flown,
                 entries: &self.entries,
                 heard: &self.heard,
                 kills: &[],
@@ -984,5 +991,41 @@ mod tests {
         assert!(!message(NOW - 90).tells(&entry), "more was said since");
         entry.system = Some(at("Jita"));
         assert!(!message(NOW - 60).tells(&entry));
+    }
+
+    #[test]
+    fn a_ship_remembered_is_in_systems_and_not_in_messages() {
+        use crate::intel::popup::Flies;
+        use crate::intel::state::Flew;
+        let mut all = everywhere();
+        all.known
+            .insert(at("HED-GP"), vec![pilot(1, &[(channel(), NOW - 60)])]);
+        all.heard.push(heard(NOW - 60, "Ana Prime", "HED-GP"));
+        let messages = format!("{:?}", all.messages(None).rows);
+        let endurance = types().ship("Endurance").unwrap().id;
+        let flew = Flew {
+            ship: endurance,
+            time: NOW - 600,
+            system: at("SV5-8N"),
+        };
+        all.flown.insert(1, flew);
+        let listed = all.systems();
+        let Says::Now(parts) = &listed.rows[0].says else {
+            panic!("it's quiet");
+        };
+        let Line::Groups(groups) = &parts[0].what else {
+            panic!("{parts:?}");
+        };
+        let crowds::What::There(there) = &groups[0].what else {
+            panic!("{groups:?}");
+        };
+        let hint = Flies {
+            ship: endurance,
+            last_seen: Some((NOW - 600, at("SV5-8N"))),
+        };
+        assert_eq!(there.pilots[0].2, Some(hint));
+        assert!(there.ships.is_empty(), "not counted");
+        // What was said, as it was said.
+        assert_eq!(format!("{:?}", all.messages(None).rows), messages);
     }
 }

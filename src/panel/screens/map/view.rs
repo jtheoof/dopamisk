@@ -1394,6 +1394,7 @@ impl MapView {
             .collect();
         let pilots = map.shared.pilots.read(cx);
         let who = map.shared.standings.read(cx).known();
+        let flown = map.shared.intel.read(cx).flown.clone();
         let mut open: Vec<Open> = Vec::new();
         let mut add = |system: usize, room: &Room, open: &mut Vec<Open>| -> bool {
             let Some(at) = at(system) else { return false };
@@ -1402,7 +1403,9 @@ impl MapView {
                 let found = map.known.get(&system).map_or(&[][..], Vec::as_slice);
                 let types = crate::eve_data::types();
                 let stats = |id| pilots.stats(id);
-                Rc::new(Popup::new(found, IN_POPUP, types, &who, stats))
+                let mut popup = Popup::new(found, IN_POPUP, types, &who, stats);
+                popup.hint(&flown);
+                Rc::new(popup)
             });
             let aside = canvas::aside(gap, has_ships(system));
             let size = (popup::width(&popup).into(), popup::height(&popup).into());

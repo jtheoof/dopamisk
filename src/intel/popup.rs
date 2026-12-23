@@ -4,7 +4,7 @@
 
 use crate::eve_data::types::Types;
 use crate::intel::source::Source;
-use crate::intel::state::{Dated, Found};
+use crate::intel::state::{Dated, Flown, Found};
 use crate::pilots::stats::Stats;
 use crate::pilots::tags::Mark;
 use crate::standings::sides::{Crowd, Whose};
@@ -41,6 +41,8 @@ pub enum What {
     Pilot {
         id: u64,
         name: String,
+        /// What they fly, which has no row of its own then.
+        ship: Option<Flies>,
     },
     /// Those there's no row for, named or not, and how many more friends.
     MorePilots(u32, u32),
@@ -66,6 +68,15 @@ pub enum What {
     MoreLost(u32, u32),
     /// All there's no room for.
     More(Left),
+}
+
+/// The ship a pilot flies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Flies {
+    pub ship: u32,
+    /// Only remembered from elsewhere, or from before: when and where it
+    /// was last seen. It's no more than a hint of what they fly now.
+    pub last_seen: Option<(i64, usize)>,
 }
 
 /// How many of each had no room.
@@ -172,10 +183,28 @@ impl Popup {
             rows.push(row(&alerts_said, What::Alert(alerts)));
         }
         let shown = room(pilots.len(), most.pilots);
-        rows.extend(pilots[..shown].iter().map(|&(dated, id, name)| {
+        // A pilot with a row has theirs on it, and it has none of its own.
+        let mut theirs: Vec<u64> = Vec::new();
+        for &(dated, id, name) in &pilots[..shown] {
+            let flown = dated.found.flown();
+            let one = flown.and_then(|f| ships.iter().position(|s| s.1 == f && s.2 > 0));
+            if let Some(i) = one {
+                ships[i].2 -= 1;
+                theirs.push(id);
+            }
+            let ship = one.and(flown).map(|ship| Flies {
+                ship,
+                last_seen: None,
+            });
             let name = name.to_string();
-            row(&[dated], What::Pilot { id, name })
-        }));
+            rows.push(row(&[dated], What::Pilot { id, name, ship }));
+        }
+        ships.retain(|s| s.2 > 0);
+        // Whose the others are, without those.
+        let not_theirs = || {
+            let theirs = |f: &&Found| matches!(f, Found::Pilot { id, .. } if theirs.contains(id));
+            there().map(|d| &d.found).filter(move |f| !theirs(f))
+        };
         let more = others + named - shown as u32;
         if more > 0 {
             let friends = pilots[shown..].iter().filter(|p| who.is_friend(p.1));
@@ -187,7 +216,7 @@ impl Popup {
         }
         let shown = room(ships.len(), most.ships);
         rows.extend(ships[..shown].iter().map(|&(dated, ship, count)| {
-            let whose = who.whose(there().map(|d| &d.found), ship, count);
+            let whose = who.whose(not_theirs(), ship, count);
             row(&[dated], What::Ship { ship, count, whose })
         }));
         if shown < ships.len() {
@@ -227,6 +256,24 @@ impl Popup {
             rows,
             pilots: hostile,
             friends,
+        }
+    }
+
+    /// A pilot with a row and no ship known there is shown in the last
+    /// they were seen in, if that's `flown`: as only a hint.
+    pub fn hint(&mut self, flown: &Flown) {
+        for row in &mut self.rows {
+            if let What::Pilot {
+                id,
+                ship: ship @ None,
+                ..
+            } = &mut row.what
+            {
+                *ship = flown.get(id).map(|flew| Flies {
+                    ship: flew.ship,
+                    last_seen: Some((flew.time, flew.system)),
+                });
+            }
         }
     }
 
@@ -272,6 +319,7 @@ mod tests {
     use super::*;
     use crate::eve_data::types;
     use crate::intel::source::Mention;
+    use crate::intel::state::Flew;
     use crate::pilots::tags::Tag;
     use std::collections::HashMap;
 
@@ -385,7 +433,8 @@ mod tests {
                     10,
                     &What::Pilot {
                         id: 1,
-                        name: "Pilot 1".into()
+                        name: "Pilot 1".into(),
+                        ship: None,
                     }
                 ),
                 (9, &What::MorePilots(4, 0)),
@@ -489,5 +538,112 @@ mod tests {
             |_| None,
         );
         assert_eq!((popup.time, popup.clear, popup.rows.len()), (40, false, 1));
+    }
+
+    fn flying(id: u64, ship: u32) -> Found {
+        Found::Pilot {
+            id,
+            name: format!("Pilot {id}"),
+            ship: Some(ship),
+        }
+    }
+
+    fn ships(ship: u32, count: u32) -> Found {
+        Found::Ship { ship, count }
+    }
+
+    /// The pilots' rows with their ships, and the ships' rows.
+    fn shown(popup: &Popup) -> Vec<String> {
+        let name = |ship| types().get(ship).unwrap().name.clone();
+        let each = |row: &Row| match &row.what {
+            What::Pilot { id, ship, .. } => Some(match ship {
+                Some(Flies {
+                    ship,
+                    last_seen: None,
+                }) => format!("{id} · {}", name(*ship)),
+                Some(Flies {
+                    ship,
+                    last_seen: Some((time, _)),
+                }) => {
+                    format!("{id} · {}? {time}", name(*ship))
+                }
+                None => id.to_string(),
+            }),
+            What::Ship { ship, count, .. } => Some(format!("{count} {}", name(*ship))),
+            What::MorePilots(n, _) => Some(format!("+{n}")),
+            _ => None,
+        };
+        popup.rows.iter().filter_map(each).collect()
+    }
+
+    #[test]
+    fn a_pilot_has_their_ship_on_their_row() {
+        let ship = |name| types().ship(name).unwrap().id;
+        let (sabre, loki) = (ship("Sabre"), ship("Loki"));
+        let found = [said(10, flying(1, sabre)), said(10, ships(sabre, 1))];
+        let who = Standings::default();
+        let popup = Popup::new(&found, MOST, types(), &who, |_| None);
+        assert_eq!(shown(&popup), ["1 · Sabre"]);
+        // Still counted, as were it on a row of its own.
+        let apart = [said(10, pilot(1)), said(10, ships(sabre, 1))];
+        let before = Popup::new(&apart, MOST, types(), &who, |_| None);
+        assert_eq!(popup.crowd, before.crowd);
+        assert_eq!(popup.pilots, before.pilots);
+        assert_eq!(popup.crowd.hostiles, 1);
+        // Hers is one of them: the others have a row.
+        let found = [
+            said(10, flying(1, sabre)),
+            said(10, pilot(2)),
+            said(10, ships(sabre, 2)),
+            said(10, ships(loki, 1)),
+        ];
+        let popup = Popup::new(&found, MOST, types(), &who, |_| None);
+        assert_eq!(shown(&popup), ["1 · Sabre", "2", "1 Loki", "1 Sabre"]);
+        // Without a row, a pilot's ship has one.
+        let mut found: Vec<Dated> = (1..=5).map(|id| said(id as i64, pilot(id))).collect();
+        found.push(said(0, flying(9, loki)));
+        found.push(said(0, ships(loki, 1)));
+        let popup = Popup::new(&found, MOST, types(), &who, |_| None);
+        assert_eq!(shown(&popup), ["5", "4", "3", "+3", "1 Loki"]);
+    }
+
+    #[test]
+    fn a_remembered_ship_is_only_a_hint() {
+        let ship = |name| types().ship(name).unwrap().id;
+        let (sabre, loki) = (ship("Sabre"), ship("Loki"));
+        let flown: Flown = [
+            (
+                1,
+                Flew {
+                    ship: loki,
+                    time: 5,
+                    system: 0,
+                },
+            ),
+            (
+                2,
+                Flew {
+                    ship: loki,
+                    time: 6,
+                    system: 0,
+                },
+            ),
+        ]
+        .into();
+        let found = [
+            said(10, pilot(1)),
+            said(10, flying(2, sabre)),
+            said(10, ships(sabre, 1)),
+        ];
+        let who = Standings::default();
+        let mut popup = Popup::new(&found, MOST, types(), &who, |_| None);
+        let before = popup.clone();
+        popup.hint(&flown);
+        // The newest report wins.
+        assert_eq!(shown(&popup), ["1 · Loki? 5", "2 · Sabre"]);
+        // Nothing else knows of it.
+        assert_eq!(popup.crowd, before.crowd);
+        assert_eq!(popup.pilots, before.pilots);
+        assert_eq!(popup.time, before.time);
     }
 }

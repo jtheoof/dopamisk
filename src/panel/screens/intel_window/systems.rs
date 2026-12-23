@@ -17,7 +17,7 @@ use crate::intel::state::Found;
 use crate::map::intel::friendly;
 use crate::panel::kit::frame::{self, KeyPress};
 use crate::panel::kit::{flag, icons, Link, Truncated};
-use crate::panel::screens::intel_card::bell;
+use crate::panel::screens::intel_card::{bell, ship_tip};
 use crate::panel::screens::intel_pictures::{self, marked};
 use crate::panel::screens::intel_rows::{
     alert, known_pilot, padding, part, pilot, ship_name, so_many, source_mark, system,
@@ -340,10 +340,10 @@ fn older(begins: usize, secs: i64, look: &Drawing, words: &mut Vec<AnyElement>) 
 
 fn say(group: &Group, system: usize, look: &Drawing, words: &mut Vec<AnyElement>) {
     match &group.what {
-        What::There(there) => crowd(there, true, look, words),
+        What::There(there) => crowd(there, true, system, look, words),
         What::Clear(gone) => {
             words.push(part(color(look.t.positive), "Clear of").into_any_element());
-            crowd(gone, false, look, words);
+            crowd(gone, false, system, look, words);
         }
         What::Kills(lost) => kills(lost, system, look, words),
     }
@@ -432,7 +432,14 @@ fn named(crowd: &Crowd) -> String {
         1 => Some(format!("1 {what}")),
         n => Some(format!("{n} {what}s")),
     };
-    let pilots = crowd.pilots.iter().map(|(_, name)| name.clone());
+    let pilots = crowd.pilots.iter().map(|(_, name, flies)| {
+        let ship = flies.and_then(|f| Some((ship_name(f.ship)?, f.last_seen.is_some())));
+        match ship {
+            Some((ship, false)) => format!("{name} in {ship}"),
+            Some((ship, true)) => format!("{name}, last seen in {ship}"),
+            None => name.clone(),
+        }
+    });
     let ships = crowd.ships.iter().map(|&(ship, count, friends)| {
         let name = friendly(ship_name(ship).unwrap_or("Unknown ship"), friends);
         so_many(&name, count)
@@ -453,7 +460,7 @@ fn named(crowd: &Crowd) -> String {
 }
 
 /// Add who and what is there, or was, to a row's words.
-fn crowd(crowd: &Crowd, there: bool, look: &Drawing, words: &mut Vec<AnyElement>) {
+fn crowd(crowd: &Crowd, there: bool, here: usize, look: &Drawing, words: &mut Vec<AnyElement>) {
     let t = look.t;
     let pictures = look.pictures();
     let pictures = pictures.as_ref();
@@ -462,10 +469,38 @@ fn crowd(crowd: &Crowd, there: bool, look: &Drawing, words: &mut Vec<AnyElement>
     } else {
         t.text_secondary
     });
-    words.extend(crowd.pilots.iter().map(|(id, name)| match pictures {
-        Some(pictures) => pictures.pilot(*id, name, there),
-        None => known_pilot(*id, name.clone(), there, look.who, t),
-    }));
+    for (id, name, flies) in &crowd.pilots {
+        let pilot = match pictures {
+            Some(pictures) => pictures.pilot(*id, name, there),
+            None => known_pilot(*id, name.clone(), there, look.who, t),
+        };
+        let Some(flies) = flies else {
+            words.push(pilot);
+            continue;
+        };
+        // Theirs, or only a hint of it: quieter, and it asks.
+        let name = ship_name(flies.ship).unwrap_or("Unknown ship");
+        let (ink, said) = match flies.last_seen {
+            Some(_) => (color(t.text_secondary), format!("{name}?")),
+            None if there && look.who.is_friend(*id) => (color(t.friend), name.to_string()),
+            None => (ink, name.to_string()),
+        };
+        let at = ("flies", *id);
+        let named = match flies.last_seen {
+            Some(_) => {
+                let tip = ship_tip(*flies, here, look.now);
+                intel_pictures::ship_with_tip(at, flies.ship, &said, ink, pictures, tip)
+            }
+            None => intel_pictures::ship(at, flies.ship, &said, 1, ink, pictures),
+        };
+        // Where there's no room, the ship goes under, whole.
+        let sign = part(color(t.text_secondary), "·");
+        let ship = div().flex().flex_none().items_center().gap(size::S4);
+        let ship = ship.child(sign).child(named.whitespace_nowrap());
+        let one = div().flex().flex_wrap().items_center().gap(size::S4);
+        let one = one.child(div().flex_none().child(pilot)).child(ship);
+        words.push(one.into_any_element());
+    }
     match (crowd.more_pilots, crowd.pilots.is_empty()) {
         (0, _) => {}
         (n, false) => words.push(part(ink, format!("+{n}")).into_any_element()),
@@ -572,7 +607,7 @@ mod tests {
     fn a_screen_reader_hears_what_is_there() {
         let sabre = eve_data::types().ship("Sabre").unwrap().id;
         let crowd = Crowd {
-            pilots: vec![(1, "Ana Prime".into())],
+            pilots: vec![(1, "Ana Prime".into(), None)],
             more_pilots: 2,
             ships: vec![(sabre, 3, false)],
             other: vec![Found::GateCamp],
