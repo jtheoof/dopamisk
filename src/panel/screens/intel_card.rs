@@ -13,13 +13,14 @@ use gpui_component::Icon;
 
 use crate::clock::ago;
 use crate::eve_data::{self, universe::Universe};
-use crate::intel::popup::{self, Popup, Row, What};
+use crate::intel::popup::{self, Flies, Popup, Row, What};
 use crate::intel::source::Source;
 use crate::map::colors::{rounded_security, security_color};
 use crate::panel::kit::{self, flag, frame, icons, Badge, Tip as _};
 use crate::panel::pilots::{logo, Known, Record, Viewer};
 use crate::panel::screens::intel_pictures::{class_of, symbol};
 use crate::panel::screens::intel_rows::source_mark;
+use crate::panel::screens::ship_symbols;
 use crate::panel::theme::{color, size};
 use crate::panel::tokens::{Rgb, Tokens};
 use crate::pilots::groups::GroupId;
@@ -240,12 +241,12 @@ fn row(
     let here = look.data.systems[system].id;
     let (link, tip, parts): (Option<Page>, SharedString, Vec<AnyElement>) = match &row.what {
         What::Alert(said) => (None, "".into(), vec![alert(said, look).into_any_element()]),
-        What::Pilot { id, name } => {
-            let mut parts = pilot(*id, name, look);
+        What::Pilot { id, name, ship } => {
+            let mut parts = pilot(*id, name, *ship, system, look);
             let (flag, has_focus) = flag_of(*id, look, window, cx);
             in_flag = has_focus;
             parts.push(flag);
-            let tip = about(*id, name, look).into();
+            let tip = about(*id, name, *ship, look).into();
             (Some(Page::Pilot(*id)), tip, parts)
         }
         What::MorePilots(n, friends) => {
@@ -482,16 +483,26 @@ pub fn link_to(
     (link, ring)
 }
 
-/// A pilot: portrait, flag, name, the worst tags and how dangerous.
-fn pilot(id: u64, name: &str, look: &Look) -> Vec<AnyElement> {
+/// A pilot: portrait, flag, name and what they fly, the worst tags and how
+/// dangerous.
+fn pilot(id: u64, name: &str, ship: Option<Flies>, here: usize, look: &Look) -> Vec<AnyElement> {
     let t = look.t;
     let standing = look.who.of(id);
     let friend = standing.is_some_and(|s| s.flag.is_friend());
-    let words = div().flex_1().min_w_0().truncate().child(name.to_string());
+    let words = div().min_w_0().truncate().child(name.to_string());
     let words = match friend {
         true => inked(words, t.friend, t).into_any_element(),
         false => words.text_color(color(t.text_strong)).into_any_element(),
     };
+    let words = div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap(size::S4)
+        .child(words)
+        .children(ship.map(|ship| flies(id, ship, friend, here, look)))
+        .into_any_element();
     let mut parts = vec![
         picture(Some(Picture::Pilot(id)), icons::portrait(), look),
         flag(standing.map(|s| s.flag)).into_any_element(),
@@ -509,6 +520,89 @@ fn pilot(id: u64, name: &str, look: &Look) -> Vec<AnyElement> {
         parts.push(danger(look.known.record(id), t).into_any_element());
     }
     parts
+}
+
+/// "· Sabre", after its picture and its class's symbol. Only remembered,
+/// it's quieter and asks "?", and its tooltip says where it was seen.
+fn flies(pilot: u64, flies: Flies, friend: bool, here: usize, look: &Look) -> AnyElement {
+    let t = look.t;
+    let Flies { ship, last_seen } = flies;
+    let name = eve_data::types()
+        .get(ship)
+        .map_or("Unknown ship", |s| s.name.as_str());
+    let ink = match (last_seen, friend) {
+        (Some(_), _) => t.text_secondary,
+        (None, true) => t.friend,
+        (None, false) => t.text_strong,
+    };
+    let class = class_of(ship);
+    let said = match last_seen {
+        Some(_) => format!("{name}?"),
+        None => name.to_string(),
+    };
+    // Its name may be cut off.
+    let tip = format!("{name}\n{}", ship_tip(flies, here, look.now));
+    let sign = div()
+        .flex_none()
+        .text_color(color(t.text_secondary))
+        .child("·");
+    let pictured = look
+        .pictures
+        .then(|| picture(Some(Picture::Item(ship)), icons::SHIP, look));
+    div()
+        .id(("flies", pilot))
+        .flex()
+        // It's cut off before the pilot's name.
+        .flex_shrink(100.)
+        .min_w_0()
+        .items_center()
+        .gap(size::S4)
+        .child(sign)
+        .children(class.map(|c| symbol(c, color(ink))))
+        .children(pictured)
+        .child(
+            inked(div().min_w_0().truncate(), ink, t)
+                .when(look.pictures, |d| d.ml(size::S4))
+                .child(said),
+        )
+        .tip(tip)
+        .into_any_element()
+}
+
+/// What a pilot's ship's tooltip says: its class, and of one only
+/// remembered, when and where it was seen, from `here`.
+pub fn ship_tip(flies: Flies, here: usize, now: i64) -> String {
+    let class = class_of(flies.ship).map_or("Unknown ship", ship_symbols::label);
+    let Some((time, system)) = flies.last_seen else {
+        return class.to_string();
+    };
+    let at = match system == here {
+        true => "here".to_string(),
+        false => format!("in {}", eve_data::universe().systems[system].name),
+    };
+    format!(
+        "{class}\nNot in this report: seen {} ago {at}",
+        ago(now - time)
+    )
+}
+
+/// What a pilot flies, for their tooltip and a screen reader.
+fn flying(flies: Flies) -> String {
+    let name = eve_data::types().get(flies.ship);
+    let name = name.map_or("Unknown ship", |s| s.name.as_str());
+    match flies.last_seen {
+        None => format!("In {} {name}", article(name)),
+        Some(_) => format!("Last seen in {} {name}, not in this report", article(name)),
+    }
+}
+
+/// "a" or "an", before a name.
+fn article(name: &str) -> &'static str {
+    let vowel = |c: char| "AEIOUaeiou".contains(c);
+    match name.starts_with(vowel) {
+        true => "an",
+        false => "a",
+    }
 }
 
 /// The logo and ticker of who a pilot flies for, with a page of its own.
@@ -633,8 +727,9 @@ fn picture(what: Option<Picture>, instead: impl Into<Icon>, look: &Look) -> AnyE
 }
 
 /// All that's known of a pilot, for the tooltip.
-fn about(id: u64, name: &str, look: &Look) -> String {
+fn about(id: u64, name: &str, ship: Option<Flies>, look: &Look) -> String {
     let mut lines = vec![name.to_string()];
+    lines.extend(ship.map(flying));
     let alliance = look
         .known
         .flag(id)

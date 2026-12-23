@@ -648,8 +648,9 @@ impl IntelWindowView {
         self.listed = self.all_sources(cx);
         let term = self.term(cx);
         let intel = self.shared.intel.read(cx);
-        let (known, jumps, heard) = (
+        let (known, flown, jumps, heard) = (
             intel.known.clone(),
+            intel.flown.clone(),
             intel.jumps.clone(),
             intel.heard.clone(),
         );
@@ -677,6 +678,7 @@ impl IntelWindowView {
         let alerts_for = |system, time| happened.alerts_for(system, time);
         let told = Told {
             known: &known,
+            flown: &flown,
             entries: &entries,
             heard: &heard,
             kills: &kills,

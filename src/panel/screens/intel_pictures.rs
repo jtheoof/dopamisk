@@ -133,9 +133,39 @@ pub fn ship(
     ink: Hsla,
     pictures: Option<&Pictures>,
 ) -> Stateful<Div> {
-    let mark = marked(id, ship, ink, pictures);
+    let label = class_of(ship).map(ship_symbols::label);
+    named(
+        unmarked(id, ship, ink, pictures),
+        name,
+        count,
+        ink,
+        pictures.is_some(),
+    )
+    .when_some(label, |d, label| d.tip(label))
+}
+
+/// The same, with its own tooltip rather than its class.
+pub fn ship_with_tip(
+    id: impl Into<ElementId>,
+    ship: u32,
+    name: &str,
+    ink: Hsla,
+    pictures: Option<&Pictures>,
+    tip: String,
+) -> Stateful<Div> {
+    named(
+        unmarked(id, ship, ink, pictures),
+        name,
+        1,
+        ink,
+        pictures.is_some(),
+    )
+    .tip(tip)
+}
+
+fn named(mark: Stateful<Div>, name: &str, count: u32, ink: Hsla, pictured: bool) -> Stateful<Div> {
     // Farther from what's next than its parts are from each other.
-    let mark = mark.when(pictures.is_some(), |d| d.mr(size::S4));
+    let mark = mark.when(pictured, |d| d.mr(size::S4));
     mark.child(part(ink, so_many(name, count)))
 }
 
@@ -147,15 +177,24 @@ pub fn marked(
     pictures: Option<&Pictures>,
 ) -> Stateful<Div> {
     let class = class_of(ship);
+    unmarked(id, ship, ink, pictures).when_some(class, |d, class| d.tip(ship_symbols::label(class)))
+}
+
+/// Its class's symbol and its picture, without a tooltip.
+fn unmarked(
+    id: impl Into<ElementId>,
+    ship: u32,
+    ink: Hsla,
+    pictures: Option<&Pictures>,
+) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
         .min_w_0()
         .items_center()
         .gap(size::S4)
-        .children(class.map(|class| symbol(class, ink)))
+        .children(class_of(ship).map(|class| symbol(class, ink)))
         .children(pictures.map(|p| p.picture(Picture::Item(ship), icons::SHIP)))
-        .when_some(class, |d, class| d.tip(ship_symbols::label(class)))
 }
 
 /// What the pictures are drawn from.

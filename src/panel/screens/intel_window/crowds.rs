@@ -5,7 +5,8 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use crate::eve_data;
-use crate::intel::state::{Dated, Found};
+use crate::intel::popup::Flies;
+use crate::intel::state::{Dated, Flown, Found};
 use crate::panel::screens::intel_rows::ship_name;
 use crate::panel::screens::intel_search::Flying;
 use crate::pilots::pictures::Picture;
@@ -40,8 +41,9 @@ pub enum What {
 /// Who and what is in a system.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Crowd {
-    /// By ID and name, the last seen first, and friends last.
-    pub pilots: Vec<(u64, String)>,
+    /// By ID and name, with what they fly, the last seen first, and friends
+    /// last. Their ships aren't among the ships then.
+    pub pilots: Vec<(u64, String, Option<Flies>)>,
     /// How many pilots aren't named.
     pub more_pilots: u32,
     /// Types, how many, and whether they're all friends': those last, and
@@ -113,8 +115,9 @@ pub fn matches(d: &Dated, term: &str, flying: &Flying) -> bool {
 }
 
 /// What's there by how recent it is, the kills and what's gone: four at
-/// most.
-pub fn groups(known: &[&Dated], who: &Standings) -> Vec<Group> {
+/// most. Who's there and flies nothing known there is shown in the last
+/// ship they were seen in, if that's `flown`.
+pub fn groups(known: &[&Dated], who: &Standings, flown: &Flown) -> Vec<Group> {
     let (mut there, mut gone, mut kills) = (Vec::new(), Vec::new(), Vec::new());
     for &dated in known {
         match (&dated.found, dated.cleared) {
@@ -132,7 +135,14 @@ pub fn groups(known: &[&Dated], who: &Standings) -> Vec<Group> {
         if short {
             crowd.shorten();
         }
-        let what = what(crowd);
+        let what = match what(crowd) {
+            What::There(mut there) => {
+                there.hint(flown);
+                What::There(there)
+            }
+            // Gone, what they fly is no more to be told.
+            gone => gone,
+        };
         Some(Group { time, what })
     };
     let mut groups: Vec<Group> = [
@@ -177,20 +187,57 @@ impl Crowd {
         for dated in found {
             match &dated.found {
                 Found::Pilot { .. } if crowd.pilots.len() == PILOTS => crowd.more_pilots += 1,
-                Found::Pilot { id, name, .. } => crowd.pilots.push((*id, name.clone())),
+                Found::Pilot { id, name, ship } => {
+                    let flies = ship.map(|ship| Flies {
+                        ship,
+                        last_seen: None,
+                    });
+                    crowd.pilots.push((*id, name.clone(), flies));
+                }
                 Found::Others(n) => crowd.more_pilots += n,
                 Found::Ship { ship, count } => *ships.entry(*ship).or_default() += count,
                 other => crowd.other.push(other.clone()),
             }
         }
+        // A pilot named has theirs: it isn't among the others.
+        for (.., flies) in &mut crowd.pilots {
+            let Some(ship) = flies.map(|f| f.ship) else {
+                continue;
+            };
+            match ships.get_mut(&ship).filter(|count| **count > 0) {
+                Some(count) => *count -= 1,
+                None => *flies = None,
+            }
+        }
+        ships.retain(|_, count| *count > 0);
+        let named = |f: &&Found| {
+            let theirs = |&(id, _, flies): &(u64, String, Option<Flies>)| {
+                flies.is_some() && matches!(f, Found::Pilot { id: i, .. } if *i == id)
+            };
+            !crowd.pilots.iter().any(theirs)
+        };
         let side = |(ship, count): (u32, u32)| {
-            let whose = who.whose(all.iter().map(|d| &d.found), ship, count);
+            let others = all.iter().map(|d| &d.found).filter(named);
+            let whose = who.whose(others, ship, count);
             (ship, count, whose.friends == count)
         };
         crowd.ships = ships.into_iter().map(side).collect();
         (crowd.ships).sort_by_key(|&(_, count, friends)| (friends, Reverse(count)));
         crowd.keep_ships(SHIPS);
         crowd
+    }
+
+    /// Those named who fly nothing known here, in the last ship they were
+    /// seen in.
+    fn hint(&mut self, flown: &Flown) {
+        for (id, _, flies) in &mut self.pilots {
+            if flies.is_none() {
+                *flies = flown.get(id).map(|flew| Flies {
+                    ship: flew.ship,
+                    last_seen: Some((flew.time, flew.system)),
+                });
+            }
+        }
     }
 
     fn keep_ships(&mut self, most: usize) {
@@ -211,8 +258,13 @@ impl Crowd {
 /// The pilots and ships some groups show, for their pictures.
 pub fn named(groups: &[Group]) -> Vec<Picture> {
     let crowd = |crowd: &Crowd| -> Vec<Picture> {
-        let pilots = crowd.pilots.iter().map(|(id, _)| Picture::Pilot(*id));
-        let ships = crowd.ships.iter().map(|(ship, ..)| Picture::Item(*ship));
+        let pilots = crowd.pilots.iter().map(|(id, ..)| Picture::Pilot(*id));
+        let theirs = crowd
+            .pilots
+            .iter()
+            .filter_map(|(.., flies)| Some(flies.as_ref()?.ship));
+        let ships = crowd.ships.iter().map(|(ship, ..)| *ship);
+        let ships = theirs.chain(ships).map(Picture::Item);
         pilots.chain(ships).collect()
     };
     let named = groups.iter().flat_map(|group| match &group.what {
@@ -271,7 +323,11 @@ mod tests {
             known.push(at(1000, ship(name, count)));
         }
         known.extend((0..20).map(|i| at(980 + i as i64, kill(i))));
-        let groups = groups(&known.iter().collect::<Vec<_>>(), &Standings::default());
+        let groups = groups(
+            &known.iter().collect::<Vec<_>>(),
+            &Standings::default(),
+            &Flown::new(),
+        );
         let [Group {
             time: 1000,
             what: What::There(crowd),
@@ -299,7 +355,11 @@ mod tests {
         let mut known: Vec<Dated> = (0..9).map(|i| at(1000, pilot(i))).collect();
         known.extend([at(1000, ship("Sabre", 2)), at(1000, Found::Spike)]);
         known.extend([at(1000, kill(1))]);
-        let groups = groups(&known.iter().collect::<Vec<_>>(), &Standings::default());
+        let groups = groups(
+            &known.iter().collect::<Vec<_>>(),
+            &Standings::default(),
+            &Flown::new(),
+        );
         let item = |name| Picture::Item(eve_data::types().ship(name).unwrap().id);
         let mut named = named(&groups);
         named.sort_by_key(|p| format!("{p:?}"));
@@ -314,7 +374,7 @@ mod tests {
         use crate::standings::tests::{ana_and, FOE, FRIEND};
         // The friend was seen last.
         let known = [at(990, pilot(FOE)), at(1000, pilot(FRIEND))];
-        let groups = groups(&known.iter().collect::<Vec<_>>(), &ana_and());
+        let groups = groups(&known.iter().collect::<Vec<_>>(), &ana_and(), &Flown::new());
         let What::There(crowd) = &groups[0].what else {
             panic!("{groups:?}");
         };
@@ -337,10 +397,10 @@ mod tests {
         let ships: Vec<_> = (crowd.ships.iter())
             .map(|&(s, n, friends)| (ship_name(s).unwrap(), n, friends))
             .collect();
-        assert_eq!(
-            ships,
-            [("Loki", 2, false), ("Onyx", 1, false), ("Sabre", 1, true)]
-        );
+        // The friend's are on their rows: the others' aren't friends'.
+        let theirs = crowd.pilots.iter().filter_map(|p| ship_name(p.2?.ship));
+        assert_eq!(theirs.collect::<Vec<_>>(), ["Loki", "Sabre"]);
+        assert_eq!(ships, [("Onyx", 1, false), ("Loki", 1, false)]);
     }
 
     #[test]
@@ -348,7 +408,11 @@ mod tests {
         let mut known: Vec<Dated> = (0..5).map(|i| at(100, pilot(i))).collect();
         known.extend([at(100, ship("Sabre", 3)), at(100, ship("Loki", 2))]);
         known.push(at(1000, pilot(9)));
-        let groups = groups(&known.iter().collect::<Vec<_>>(), &Standings::default());
+        let groups = groups(
+            &known.iter().collect::<Vec<_>>(),
+            &Standings::default(),
+            &Flown::new(),
+        );
         let What::There(before) = &groups[1].what else {
             panic!("{groups:?}");
         };
@@ -369,9 +433,70 @@ mod tests {
             at(400, Found::Ess),
             at(990, kill(1)),
         ];
-        let groups = groups(&known.iter().collect::<Vec<_>>(), &Standings::default());
+        let groups = groups(
+            &known.iter().collect::<Vec<_>>(),
+            &Standings::default(),
+            &Flown::new(),
+        );
         let times: Vec<i64> = groups.iter().map(|g| g.time).collect();
         assert_eq!(times, [1000, 990, 650, 400]);
         assert!(matches!(groups[0].what, What::Clear(_)));
+    }
+
+    #[test]
+    fn a_pilot_has_their_ship_and_a_hint_of_the_last() {
+        use crate::intel::state::Flew;
+        let sabre = eve_data::types().ship("Sabre").unwrap().id;
+        let flying = |id| Found::Pilot {
+            id,
+            name: format!("Pilot {id}"),
+            ship: Some(sabre),
+        };
+        let known = [
+            at(1000, flying(1)),
+            at(1000, pilot(2)),
+            at(1000, ship("Sabre", 2)),
+        ];
+        let loki = eve_data::types().ship("Loki").unwrap().id;
+        let flown: Flown = [(
+            2,
+            Flew {
+                ship: loki,
+                time: 400,
+                system: 0,
+            },
+        )]
+        .into();
+        let groups = groups(
+            &known.iter().collect::<Vec<_>>(),
+            &Standings::default(),
+            &flown,
+        );
+        let What::There(crowd) = &groups[0].what else {
+            panic!("{groups:?}");
+        };
+        let tied = Flies {
+            ship: sabre,
+            last_seen: None,
+        };
+        let hint = Flies {
+            ship: loki,
+            last_seen: Some((400, 0)),
+        };
+        let pilots: Vec<_> = crowd.pilots.iter().map(|p| (p.0, p.2)).collect();
+        assert_eq!(pilots, [(1, Some(tied)), (2, Some(hint))]);
+        // The other Sabre, and nothing of the hint.
+        assert_eq!(crowd.ships, [(sabre, 1, false)]);
+        let mut named = named(&groups);
+        named.sort_by_key(|p| format!("{p:?}"));
+        assert!(named.contains(&Picture::Item(loki)));
+        // Cleared, a pilot is shown in nothing they're only said to fly.
+        let mut gone = at(1000, pilot(2));
+        gone.cleared = Some(1100);
+        let cleared = super::groups(&[&gone], &Standings::default(), &flown);
+        let What::Clear(crowd) = &cleared[0].what else {
+            panic!("{cleared:?}");
+        };
+        assert_eq!(crowd.pilots[0].2, None);
     }
 }

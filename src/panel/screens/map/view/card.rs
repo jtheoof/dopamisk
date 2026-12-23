@@ -195,9 +195,11 @@ impl MapView {
             let stats = |id| known.stats(id);
             let types = crate::eve_data::types();
             let who = map.shared.standings.read(cx).known();
-            let now = Popup::new(found, IN_CARD, types, &who, stats);
+            let mut now = Popup::new(found, IN_CARD, types, &who, stats);
             let intel = map.shared.intel.read(cx);
+            now.hint(&intel.flown);
             let replaced = intel.earlier.get(&picked).map_or(&[][..], Vec::as_slice);
+            // What's gone isn't told what it flies, as in Intel.
             let earlier = earlier(found, replaced, types, &who, stats);
             (picked, Rc::new(Details { now, earlier }))
         }))
