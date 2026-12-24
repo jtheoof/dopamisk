@@ -44,6 +44,15 @@ impl Page {
     }
 }
 
+impl From<groups::GroupId> for Page {
+    fn from(group: groups::GroupId) -> Page {
+        match group {
+            groups::GroupId::Corporation(id) => Page::Corporation(id),
+            groups::GroupId::Alliance(id) => Page::Alliance(id),
+        }
+    }
+}
+
 /// Seconds since 1970.
 pub fn now() -> i64 {
     use std::time::{SystemTime, UNIX_EPOCH};

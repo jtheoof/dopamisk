@@ -12,20 +12,22 @@
 //! A click selects a row, a double-click opens it, where the view has
 //! something to open. From the keyboard, the headers are buttons, and the
 //! rows take the focus: the arrows, Page Up and Down, Home and End move
-//! the selection, or scroll where there's none, and Enter opens.
+//! the selection, or scroll where there's none, and Enter opens. After them
+//! come the links in the selected row, one of each column: the arrows go on
+//! to the next row's.
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    canvas, div, prelude::*, uniform_list, AnyElement, App, ClickEvent, ElementId, IntoElement,
-    KeyDownEvent, Pixels, RenderOnce, Role, ScrollHandle, ScrollStrategy, SharedString,
-    UniformListScrollHandle, Window,
+    canvas, div, prelude::*, uniform_list, AnyElement, App, ClickEvent, ElementId, FocusHandle,
+    IntoElement, KeyDownEvent, Pixels, RenderOnce, Role, ScrollHandle, ScrollStrategy,
+    SharedString, UniformListScrollHandle, Window,
 };
 use gpui_base::{Scrollbar, ScrollbarMode};
 
 use super::frame::{self, Cut, KeyPress};
-use super::{icons, Tip as _, Truncated};
+use super::{icons, NameLink, Tip as _, Truncated};
 use crate::panel::theme::{color, size, text, tokens};
 
 /// A column of a [`Table`].
@@ -146,6 +148,12 @@ pub enum TableCell {
     Text(SharedString),
     /// The same, less strong.
     Secondary(SharedString),
+    /// A name with a web page of its own.
+    Link {
+        text: SharedString,
+        tip: SharedString,
+        url: SharedString,
+    },
     Empty,
     Element(AnyElement),
 }
@@ -246,6 +254,18 @@ impl Table {
         handle.set_offset(offset);
     }
 
+    /// The same once the keyboard gets to something in it, `what`.
+    fn follow_ring(&self, what: &str, index: usize, ring: bool, window: &mut Window, cx: &mut App) {
+        let key = SharedString::from(format!("{}-{what}-{index}", self.id));
+        let had = window.use_keyed_state(key, cx, |_, _| false);
+        if ring != *had.read(cx) {
+            had.update(cx, |had, _| *had = ring);
+            if ring {
+                self.show_column(index);
+            }
+        }
+    }
+
     fn header(&self, index: usize, window: &mut Window, cx: &mut App) -> AnyElement {
         let t = tokens(window, cx);
         let column = &self.columns[index];
@@ -297,17 +317,7 @@ impl Table {
             .clone();
         let keys = KeyPress::new(&id, &focus, window, cx);
         let ring = frame::shows_ring(&focus, window);
-        let in_sight = window.use_keyed_state(
-            SharedString::from(format!("{}-sight-{index}", self.id)),
-            cx,
-            |_, _| false,
-        );
-        if ring != *in_sight.read(cx) {
-            in_sight.update(cx, |s, _| *s = ring);
-            if ring {
-                self.show_column(index);
-            }
-        }
+        self.follow_ring("sight", index, ring, window, cx);
         let spoken = match sorted {
             Some(true) => format!("{}, Sorted Largest First", column.title),
             Some(false) => format!("{}, Sorted Smallest First", column.title),
@@ -366,7 +376,39 @@ impl RenderOnce for Table {
         let (columns, cell, selected) = (self.columns.clone(), self.cell.clone(), self.selected);
         let (select, open) = (self.on_select.clone(), self.on_open.clone());
         let table = self.id.clone();
+        let focus = window
+            .use_keyed_state(id("focus"), cx, |_, cx| cx.focus_handle().tab_stop(true))
+            .read(cx)
+            .clone();
+        // One for each column's links, of which only the selected row's has
+        // it.
+        let links: Vec<FocusHandle> = (0..columns.len())
+            .map(|i| {
+                let key = id(&format!("link-{i}"));
+                let own = window.use_keyed_state(key, cx, |_, cx| cx.focus_handle().tab_stop(true));
+                let focus = own.read(cx).clone();
+                let ring = frame::shows_ring(&focus, window);
+                self.follow_ring("link-sight", i, ring, window, cx);
+                focus
+            })
+            .collect();
+        let (rows, back) = (self.rows, focus.clone());
         let list = uniform_list(id("rows"), self.rows, move |range, window, cx| {
+            // One row is drawn first to measure it.
+            if range.len() > 1 || rows == 1 {
+                if let Some(i) = links.iter().position(|f| f.is_focused(window)) {
+                    let has = selected
+                        .filter(|row| range.contains(row))
+                        .is_some_and(|row| {
+                            matches!(cell(row, i, window, cx), TableCell::Link { .. })
+                        });
+                    if !has {
+                        // It's gone: the keys go to the table again.
+                        let back = back.clone();
+                        window.defer(cx, move |window, cx| back.focus(window, cx));
+                    }
+                }
+            }
             range
                 .map(|row| {
                     let chosen = selected == Some(row);
@@ -381,13 +423,21 @@ impl RenderOnce for Table {
                                 .when(column.right, |d| d.justify_end())
                                 .px(size::S8);
                             let content = cell(row, i, window, cx);
-                            if let (None, TableCell::Text(text)) = (&label, &content) {
+                            if let (None, TableCell::Text(text) | TableCell::Link { text, .. }) =
+                                (&label, &content)
+                            {
                                 label = Some(text.clone());
                             }
                             let secondary = matches!(content, TableCell::Secondary(_));
                             match content {
                                 TableCell::Empty => place,
                                 TableCell::Element(element) => place.child(element),
+                                TableCell::Link { text, tip, url } => {
+                                    let id = SharedString::from(format!("{table}-link-{row}-{i}"));
+                                    let focus = chosen.then(|| links[i].clone());
+                                    let text = div().truncate().child(text);
+                                    place.child(NameLink::new(id, url, tip, text).focus(focus))
+                                }
                                 TableCell::Text(text) | TableCell::Secondary(text) => {
                                     let id = format!("{table}-cell-{row}-{i}");
                                     let text = Truncated::new(SharedString::from(id), text);
@@ -446,10 +496,6 @@ impl RenderOnce for Table {
         .track_scroll(&self.scroll.rows)
         .size_full();
 
-        let focus = window
-            .use_keyed_state(id("focus"), cx, |_, cx| cx.focus_handle().tab_stop(true))
-            .read(cx)
-            .clone();
         let ring = frame::shows_ring(&focus, window);
         let (rows, scroll) = (self.rows, self.scroll.clone());
         let (select, open) = (self.on_select.clone(), self.on_open.clone());

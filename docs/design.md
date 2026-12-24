@@ -820,6 +820,15 @@ tinted to mean something (standings). Numbers right aligned. A click
 selects a row; a double-click or Enter opens it, if it leads somewhere.
 Rows stay in their places while the pointer is over them, whatever
 comes in meanwhile.
+A name in a table that has a page of its own (the Scanner's pilots,
+corporations and alliances) is a link in the colour of its cell, not in
+`primary`: `text-strong` and underlined under the pointer, with "Red Corp on
+zKillboard" as its tooltip. It's as wide as its text, and the rest of the
+cell is the row's. A click opens it and doesn't select the row; the second
+click of two does nothing. Only the selected row's links are tab stops,
+after the table itself: the arrows go on to the same column of the next
+row, and Enter on the table opens the row. The names in the totals beside it
+are links for the mouse alone.
 
 **Places and what's in them** (Assets). One list. A place is a band of
 24 px, white 5% over the surface (`control-fill-neutral`), its text one
@@ -916,6 +925,12 @@ the 14 px icon in it. Who a pilot flies for comes in one step, and may move
 what's after it: the tickers take room, and an alliance they turn out not
 to have gives its place up, as holes in a sentence look broken. So does a
 flag, if there's nothing to know it by.
+In Messages a pilot's portrait and name lead to their page on zKillboard,
+and each logo and ticker to its corporation's or alliance's. They keep their
+colours: the name is underlined under the pointer, a ticker in `text-strong`
+as well. The tooltip says what it said before, then "Ana Prime on
+zKillboard". Only the name is a tab stop. Who wrote a message is no link, nor
+are the pilots in Systems, where a press picks the row.
 Before a ship's picture is the symbol of its class, the map's, 16 px in
 `text-strong` as its name, and its tooltip says the class in words. A class
 players don't know has none. The symbol is always there, and so is the
@@ -966,7 +981,9 @@ pilots by who they fly for, from the start of a word of the corporation's or
 the alliance's name, or its ticker. While names are asked for, an empty list
 says so instead of "No message matches."
 
-**Link.** In `primary`, underlined under the pointer. A tab stop, the
+**Link.** In `primary`, underlined under the pointer. Names in a table, in a
+message or on a map's card keep their own colour. The second click of two
+does nothing. A tab stop, but for those said to be for the mouse alone, the
 focus ring along its edge. It leads to a web page or to something in
 Dopamisk, and has a tooltip where its words don't say which.
 

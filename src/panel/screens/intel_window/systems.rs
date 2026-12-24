@@ -501,8 +501,8 @@ fn crowd(crowd: &Crowd, there: bool, here: usize, look: &Drawing, words: &mut Ve
     });
     for (id, name, flies) in &crowd.pilots {
         let pilot = match pictures {
-            Some(pictures) => pictures.pilot(*id, name, there),
-            None => known_pilot(*id, name.clone(), there, look.who, t),
+            Some(pictures) => pictures.pilot(*id, name, there, None),
+            None => known_pilot(*id, name.clone(), there, None, look.who, t),
         };
         let Some(flies) = flies else {
             words.push(pilot);

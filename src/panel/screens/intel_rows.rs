@@ -21,10 +21,11 @@ use crate::config::{IntelKind, Near};
 use crate::eve_data;
 use crate::intel::source::Source;
 use crate::panel::intel::Reading;
-use crate::panel::kit::{flag, frame, icons, square, Button, Link, Note, Tip as _, Tone};
+use crate::panel::kit::{flag, frame, icons, square, Button, Link, NameLink, Note, Tip as _, Tone};
 use crate::panel::theme::{color, size, tokens};
 use crate::panel::tokens::Tokens;
 use crate::panel_bridge::{self, UiRequest};
+use crate::pilots::Page;
 use crate::standings::{sides, Standings};
 
 /// How long rows wait after the pointer moved over them, and at most if
@@ -438,18 +439,19 @@ pub fn pilot(name: impl Into<SharedString>, ink: Hsla, t: &Tokens) -> AnyElement
 
 /// A pilot by their ID, with a flag where the icon would be once it's known
 /// what they are to me. Who isn't `there` any more is no brighter than the
-/// rest.
+/// rest. With a `link`, its place in the row, their name leads to their page.
 pub fn known_pilot(
     id: u64,
     name: impl Into<SharedString>,
     there: bool,
+    link: Option<usize>,
     who: &Standings,
     t: &Tokens,
 ) -> AnyElement {
-    let name = pilot_name(id, name, there, who, t);
+    let name = pilot_name(id, name, there, link, who, t);
     let Some(standing) = who.of(id) else {
         let mark = color(t.text_secondary);
-        return marked(mark, icons::portrait(), mark, name.into_any_element()).into_any_element();
+        return marked(mark, icons::portrait(), mark, name).into_any_element();
     };
     div()
         .flex()
@@ -462,27 +464,54 @@ pub fn known_pilot(
 }
 
 /// Their name alone, in a friend's colour if they are one. What they are to
-/// me is its tooltip.
+/// me is its tooltip. See [`known_pilot`] for `link`.
 pub fn pilot_name(
     id: u64,
     name: impl Into<SharedString>,
     there: bool,
+    link: Option<usize>,
     who: &Standings,
     t: &Tokens,
-) -> Stateful<Div> {
+) -> AnyElement {
+    let name: SharedString = name.into();
     let standing = who.of(id);
     let ink = color(match standing {
         _ if !there => t.text_secondary,
         Some(s) if s.flag.is_friend() => t.friend,
         _ => t.text_strong,
     });
+    let words = div().min_w_0().text_color(ink).child(name.clone());
+    if let Some(place) = link {
+        let link = pilot_link(("pilot", place), id, &name, who, words);
+        return link.tab_stop().into_any_element();
+    }
+    (words.id(("pilot", id)))
+        .tip(standing_words(id, who))
+        .into_any_element()
+}
+
+/// What a pilot is to me, or why nobody knows.
+fn standing_words(id: u64, who: &Standings) -> String {
     let why = || who.unknown_because(id).to_string();
-    div()
-        .id(("pilot", id))
-        .min_w_0()
-        .text_color(ink)
-        .tip(standing.map_or_else(why, sides::words))
-        .child(name.into())
+    who.of(id).map_or_else(why, sides::words)
+}
+
+/// `child`, which leads to a pilot's page.
+pub fn pilot_link(
+    element: (&'static str, usize),
+    pilot: u64,
+    name: &str,
+    who: &Standings,
+    child: impl IntoElement,
+) -> NameLink {
+    let said = on_zkillboard(name);
+    let tip = format!("{}\n{said}", standing_words(pilot, who));
+    NameLink::new(element, Page::Pilot(pilot).url(), said, child).tip(tip)
+}
+
+/// What a link to the page of one of these says.
+pub fn on_zkillboard(name: &str) -> String {
+    format!("{name} on zKillboard")
 }
 
 /// "3 × Sabre".
