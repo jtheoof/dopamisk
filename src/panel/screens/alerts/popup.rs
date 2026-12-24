@@ -14,19 +14,21 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::pin::pin;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::future::{select, Either};
 use gpui::layer_shell::Anchor;
 use gpui::{
     canvas, div, prelude::*, px, AnyElement, AnyWindowHandle, App, Bounds, Context, Div, Edges,
-    Entity, IntoElement, Pixels, Render, ScrollHandle, SharedString, Subscription, Task,
-    WeakEntity, Window,
+    Entity, IntoElement, Pixels, Render, RenderImage, ScrollHandle, SharedString, Subscription,
+    Task, WeakEntity, Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
 
 use super::details;
+use super::route::{self, Mark, Way};
 use crate::alerts::engine::Alert;
 use crate::alerts::rules::{PopupSettings, Spot};
 use crate::clock::ago;
@@ -36,13 +38,14 @@ use crate::eve_notifications::book::without;
 use crate::intel::popup::Popup;
 use crate::intel::positions;
 use crate::local_scan::Watch;
+use crate::map::colors::rounded_security;
 use crate::notifications::{card, Notification, Origin};
 use crate::notify;
 use crate::panel::intel_sources::mark;
 use crate::panel::kit::frame::{self, Cut};
 use crate::panel::kit::{icons, Truncated};
 use crate::panel::layer;
-use crate::panel::pilots::Viewer;
+use crate::panel::pilots::{Drawn, Viewer};
 use crate::panel::screens::intel_card::{
     self, alert, friendly, line, named, pilots, worst, Look, ROW,
 };
@@ -51,6 +54,7 @@ use crate::panel::screens::Shared;
 use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::Tokens;
 use crate::panel_bridge::{self, UiRequest};
+use crate::pilots::pictures::Picture;
 
 /// Cards at once; the oldest goes when another comes.
 const CARDS: usize = 4;
@@ -87,6 +91,10 @@ struct Card {
     /// The system, by its index, and what's there, if it's about intel or
     /// a kill: drawn as on the map.
     intel: Option<(usize, Rc<card::Card>)>,
+    /// The way there from the nearest of my characters, and what each
+    /// system on it shows now.
+    way: Option<Rc<Way>>,
+    marks: Vec<Option<Mark>>,
 }
 
 pub struct Popups {
@@ -141,6 +149,8 @@ impl Popups {
                     cx.notify();
                 }
             }),
+            // What's on the way.
+            cx.observe(&shared.intel, |p, _, cx| p.mark(cx)),
             // Who turned out to be a friend.
             cx.observe(&shared.standings, |p, _, cx| {
                 p.unsorted = true;
@@ -260,8 +270,11 @@ impl Popups {
         let until = self.until(cx);
         self.next_id += 1;
         let intel = self.intel(&alert.note, false, cx);
+        let way = way(&alert.note, intel.as_ref());
         self.cards.push(Card {
             intel,
+            way,
+            marks: Vec::new(),
             id: self.next_id,
             alert: alert.clone(),
             until,
@@ -274,6 +287,7 @@ impl Popups {
             self.cards.remove(oldest.unwrap_or(0));
         }
         self.look_up(cx);
+        self.mark(cx);
         if self.window.is_none() {
             self.open(cx);
         }
@@ -306,13 +320,19 @@ impl Popups {
         }
         self.unsorted = false;
         for i in 0..self.cards.len() {
-            if let Some(more) = self.cards[i].more.take() {
-                self.cards[i].alert = more;
+            let more = self.cards[i].more.take();
+            if let Some(more) = &more {
+                self.cards[i].alert = more.clone();
             }
             let card = &self.cards[i];
             let all = self.open == Some(card.id);
             self.cards[i].intel = self.intel(&card.alert.note, all, cx);
+            if more.is_some() {
+                let card = &mut self.cards[i];
+                card.way = way(&card.alert.note, card.intel.as_ref());
+            }
         }
+        self.mark(cx);
         cx.notify();
     }
 
@@ -324,13 +344,41 @@ impl Popups {
         })
     }
 
-    /// Pilots are looked up while a card shows any.
+    /// Pilots are looked up while a card shows any, and portraits of my
+    /// characters while one shows the way.
     fn look_up(&self, cx: &mut Context<Self>) {
         let any = self.cards.iter().any(|c| c.intel.is_some());
-        self.shared.pilots.update(cx, |known, cx| match any {
-            true => known.open(Viewer::Notifications, cx),
-            false => known.close(Viewer::Notifications),
+        let faces = self.cards.iter().any(|c| c.way.is_some());
+        self.shared.pilots.update(cx, |known, cx| {
+            match any {
+                true => known.open(Viewer::Notifications, cx),
+                false => known.close(Viewer::Notifications),
+            }
+            if !faces {
+                known.close(Viewer::NotificationFaces);
+            }
         });
+    }
+
+    /// What the systems on each way show now, drawn again if that changed.
+    fn mark(&mut self, cx: &mut Context<Self>) {
+        if self.cards.iter().all(|c| c.way.is_none()) {
+            return;
+        }
+        let known = self.shared.intel.read(cx).known.clone();
+        let who = self.shared.standings.read(cx).known();
+        let now = positions::now();
+        let mut changed = false;
+        for card in &mut self.cards {
+            let marks = (card.way.as_ref()).map_or_else(Vec::new, |w| w.marks(&known, &who, now));
+            if marks != card.marks {
+                card.marks = marks;
+                changed = true;
+            }
+        }
+        if changed {
+            cx.notify();
+        }
     }
 
     /// When one that shows from now on goes by itself.
@@ -400,6 +448,8 @@ impl Popups {
             self.look_up(cx);
             cx.notify();
         }
+        // Intel on the way ages.
+        self.mark(cx);
         !self.cards.is_empty()
     }
 
@@ -559,6 +609,13 @@ impl Popups {
     }
 }
 
+/// The way from the nearest of my characters to what an intel card is
+/// about, if there's one through gates.
+fn way(note: &Notification, intel: Option<&(usize, Rc<card::Card>)>) -> Option<Rc<Way>> {
+    let (system, _) = intel?;
+    Way::new(note.nearest.as_ref()?, *system).map(Rc::new)
+}
+
 pub fn send_to_desktop(alert: &Alert) {
     let note = &alert.note;
     let lines = note.lines(positions::now()).join("\n");
@@ -618,6 +675,33 @@ fn lines(card: &Card, brief: bool, t: &Tokens) -> Vec<AnyElement> {
             .into_any_element()
     });
     lines.collect()
+}
+
+/// What the title's line of an intel card leaves for the way, between the
+/// system's name and how far it is.
+fn room(system: usize, place: Option<&str>, window: &Window, cx: &App) -> f32 {
+    let mut style = window.text_style();
+    style.font_family = font(cx);
+    let wide = |text: String| {
+        let run = style.to_run(text.len());
+        let line = window
+            .text_system()
+            .shape_line(text.into(), text::DETAIL, &[run], None);
+        f32::from(line.width)
+    };
+    let system = &eve_data::universe().systems[system];
+    let security = rounded_security(system.security);
+    let name = wide(system.name.clone()) + f32::from(size::S4) + wide(format!("{security:.1}"));
+    let place = place.map_or(0., |p| wide(p.to_string()) + f32::from(size::S8));
+    // The card's bar and border, the line's sides, the cross, and the gap
+    // before the way.
+    let sides = size::S2 + size::S8 + size::S4 + size::POPUP_CLOSE + size::S4 + size::S8;
+    f32::from(size::POPUP_W - sides) - 2. - name - place
+}
+
+/// A portrait on a way, in pixels a side.
+fn face_side(window: &Window) -> u32 {
+    (route::FACE * window.scale_factor()).round() as u32
 }
 
 /// Where the cards are, as last laid out.
@@ -761,7 +845,25 @@ impl PopupView {
         let who = shared.standings.read(cx).known();
         let (t, map) = (tokens(window, cx), &shared.config(cx).map);
         let (tags, pictures) = (map.tags, map.pictures);
-        let place = card.alert.note.place.clone();
+        let way = card.way.as_deref();
+        let face = way.and_then(|way| self.face(way, window, cx));
+        // The strip says from where, and the words how far: from whom too,
+        // unless the portrait does.
+        let place = match way {
+            Some(way) if face.is_some() => way.short(),
+            _ => card.alert.note.place.clone(),
+        };
+        let strip = way.map(|way| {
+            // The way before whom it's from: those words may be cut.
+            let short = way.short().or_else(|| place.clone());
+            // And for the "…" after them, if they're cut.
+            let cut = short
+                .as_deref()
+                .is_some_and(|s| place.as_deref() != Some(s));
+            let short = short.map(|s| if cut { format!("{s} …") } else { s });
+            let room = room(system, short.as_deref(), window, cx);
+            route::strip(card.id, way, &card.marks, face, room, &t)
+        });
         shared.pilots.update(cx, |known, cx| {
             let look = Look {
                 t: &t,
@@ -778,14 +880,23 @@ impl PopupView {
                 all: shows_details,
                 keys: false,
             };
+            let has_strip = strip.is_some();
             let title = line()
                 // Clear of the cross.
                 .pr(size::S4 + size::POPUP_CLOSE + size::S4)
                 .gap(size::S8)
                 .child(named(system, &look))
+                // By how far it is: the name stays where it is.
+                .children(strip.map(|s| s.ml_auto()))
                 .children(place.map(|place| {
                     div()
-                        .flex_1()
+                        .map(|d| {
+                            if has_strip {
+                                d.flex_initial()
+                            } else {
+                                d.flex_1()
+                            }
+                        })
                         .min_w_0()
                         .text_right()
                         .text_color(color(t.text_strong))
@@ -928,6 +1039,27 @@ impl PopupView {
             .collect()
     }
 
+    /// The portrait of the character a way is from, if it's there.
+    fn face(&self, way: &Way, window: &Window, cx: &App) -> Option<Arc<RenderImage>> {
+        let picture = self.portrait(way, cx)?;
+        let pilots = self.popups.read(cx).shared.pilots.read(cx);
+        match pilots.drawn(picture, face_side(window)) {
+            Drawn::There(face) => Some(face),
+            _ => None,
+        }
+    }
+
+    /// Whose portrait it is, if the map's options want them.
+    fn portrait(&self, way: &Way, cx: &App) -> Option<Picture> {
+        let shared = &self.popups.read(cx).shared;
+        let wanted = way.nearest.character && shared.config(cx).map.portraits;
+        let logins = shared.logins.read(cx).known.logins();
+        let login = logins
+            .iter()
+            .find(|l| wanted && l.name == way.nearest.name)?;
+        Some(Picture::Pilot(login.id))
+    }
+
     /// Have what isn't known yet of the pilots shown looked up.
     fn look_up(&self, cards: &[Card], window: &Window, cx: &mut App) {
         let popups = self.popups.read(cx);
@@ -946,6 +1078,27 @@ impl PopupView {
                 .missing(viewer, &shown, friends.unwrap_or_default(), map, side)
         {
             cx.defer(move |cx| pilots.update(cx, |p, cx| p.want(viewer, missing, cx)));
+        }
+        // The portraits on the ways.
+        let side = face_side(window);
+        let mut faces: Vec<(Picture, u32)> = (cards.iter())
+            .filter_map(|c| self.portrait(c.way.as_deref()?, cx))
+            .map(|picture| (picture, side))
+            .collect();
+        if faces.is_empty() {
+            return;
+        }
+        faces.sort_by_key(|(picture, _)| format!("{picture:?}"));
+        faces.dedup();
+        let pilots = self.popups.read(cx).shared.pilots.clone();
+        let viewer = Viewer::NotificationFaces;
+        if let Some(missing) = pilots.read(cx).missing_pictures(viewer, faces) {
+            cx.defer(move |cx| {
+                pilots.update(cx, |p, cx| {
+                    p.open(viewer, cx);
+                    p.want(viewer, missing, cx);
+                })
+            });
         }
     }
 

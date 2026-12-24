@@ -66,7 +66,7 @@ const NAMES: usize = 3;
 const LOST: usize = 3;
 
 impl Intel {
-    fn new(found: &[Dated], data: &Universe, types: &Types, who: &Standings) -> Intel {
+    pub fn new(found: &[Dated], data: &Universe, types: &Types, who: &Standings) -> Intel {
         let there: Vec<&Found> = (found.iter().filter(|d| d.cleared.is_none()))
             .map(|d| &d.found)
             .collect();

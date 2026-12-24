@@ -1127,6 +1127,29 @@ with the same rows, and smaller: read in a second, in a fight.
 - How far it is from which character faces the system's name, in
   `text-strong`: it's why it interrupts. Under it how many there are, then
   camps and bubbles after a `warning` icon, and the worst tag last.
+- **The way there is before how far it is**, on the same line, drawn as
+  the map draws it. It reads from the character to the danger: their
+  portrait, 16 px in a 2 px `primary` ring, a dot for each system on the
+  shortest way through gates (6 px, the map's quiet grey, gates of 1.5 px
+  between), and the system's intel ring last. It ends 8 px before the
+  words, so that it grows to the left and the name doesn't move. With the
+  portrait there the words are short, "4 jumps", and its tooltip says "4
+  jumps from Ana Prime"; without it, the plain pilot is there and the
+  words say from whom as well, cut at their end if the way leaves no room.
+  A system an alert is near is a dot in a `text` ring, and the words name
+  it. A system on the way with intel of its own has its ring, in its age
+  colour, so a threat between the character and there shows; with intel
+  where the character is, the portrait is in its ring. In the same system
+  the portrait is in the system's ring, and the words say "In Ana Prime's
+  system". The system it's about keeps its ring when what was said there
+  is gone by now, but has none, as on the map, once only friends turn out
+  to be there. Up to six jumps each system is a dot. Past that two stay at
+  each end and the middle folds into how many jumps it hides, in
+  `text-secondary`, after the worst ring in it; with less room fewer dots
+  stay, before "4 jumps" is cut. Pointing at a dot names its system and
+  how old its intel is ("SV5-8N, reported 2m ago"), at the fold "7 more
+  jumps". Without a way through gates the words alone say it: "4 jumps
+  from Ana Prime". It adds nothing to the card's height.
 - Five rows at most, so that four cards fit: what was lost, two pilots,
   two ships or the gate they're at (three of a kind, when that's all
   there are). Those the alert names come first and are never left out. The

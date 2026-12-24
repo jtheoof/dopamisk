@@ -91,6 +91,8 @@ pub enum Viewer {
     MapFaces,
     /// What's mined at the sites there.
     MapOres,
+    /// Theirs on the way to what a notification is about.
+    NotificationFaces,
 }
 
 /// Pictures came while [`Viewer::Assets`] shows any. Those who observe

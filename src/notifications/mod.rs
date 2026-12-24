@@ -58,6 +58,8 @@ pub struct Notification {
     pub title: String,
     /// "2 jumps from Ana Prime", as it was then.
     pub place: Option<String>,
+    /// Who or what that is, for the way there on its card.
+    pub nearest: Option<Nearest>,
     /// What was said or happened, all of it.
     pub text: String,
     pub author: Option<String>,
@@ -81,6 +83,16 @@ pub struct Notification {
     /// An intel website to log in to again, by its source's ID: the card
     /// leads there.
     pub website: Option<String>,
+}
+
+/// The nearest of my characters to what a notification is about, or the
+/// system an alert asked about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nearest {
+    pub name: String,
+    /// Where they are, by its index.
+    pub system: usize,
+    pub character: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +128,7 @@ impl Notification {
             origin,
             title: String::new(),
             place: None,
+            nearest: None,
             text: text.into(),
             author: None,
             channel: None,

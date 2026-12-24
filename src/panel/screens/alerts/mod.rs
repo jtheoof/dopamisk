@@ -10,6 +10,7 @@ pub mod details;
 mod draft;
 mod editor;
 mod popup;
+mod route;
 mod view;
 
 use std::collections::{HashSet, VecDeque};
