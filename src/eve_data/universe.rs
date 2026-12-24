@@ -251,6 +251,34 @@ impl Universe {
         jumps
     }
 
+    /// The systems on a shortest way through gates from `from` to `to`,
+    /// both included, if it's at most `max` jumps.
+    pub fn route(&self, from: usize, to: usize, max: u32) -> Option<Vec<usize>> {
+        let mut came: HashMap<usize, (usize, u32)> = HashMap::from([(from, (from, 0))]);
+        let mut queue = VecDeque::from([from]);
+        while let Some(at) = queue.pop_front() {
+            if at == to {
+                let mut route = vec![to];
+                while let Some(&last) = route.last().filter(|&&s| s != from) {
+                    route.push(came[&last].0);
+                }
+                route.reverse();
+                return Some(route);
+            }
+            let next = came[&at].1 + 1;
+            if next > max {
+                continue;
+            }
+            for &i in self.neighbours.get(at).into_iter().flatten() {
+                if let std::collections::hash_map::Entry::Vacant(e) = came.entry(i) {
+                    e.insert((at, next));
+                    queue.push_back(i);
+                }
+            }
+        }
+        None
+    }
+
     pub fn region(&self, id: u32) -> Option<&Region> {
         self.regions.iter().find(|r| r.id == id)
     }
@@ -314,6 +342,22 @@ mod tests {
         let ids: HashSet<u32> = data.systems.iter().map(|s| s.id).collect();
         assert_eq!(ids.len(), data.systems.len());
         assert_eq!(data.by_name.len(), data.systems.len());
+    }
+
+    #[test]
+    fn a_route_is_a_shortest_way_through_gates() {
+        let data = data();
+        let at = |name: &str| data.find(name).unwrap();
+        let (from, to) = (at("HED-GP"), at("36N-HZ"));
+        let route = data.route(from, to, 10).unwrap();
+        assert_eq!(route.len() as u32 - 1, data.jumps([from], 10)[&to]);
+        assert_eq!((route[0], route[route.len() - 1]), (from, to));
+        for pair in route.windows(2) {
+            assert!(data.neighbours[pair[0]].contains(&pair[1]));
+        }
+        assert_eq!(data.route(from, from, 0), Some(vec![from]));
+        assert_eq!(data.route(from, to, 3), None, "too far");
+        assert_eq!(data.route(from, at("J105443"), 100), None, "no gates");
     }
 
     #[test]
