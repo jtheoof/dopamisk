@@ -10,16 +10,17 @@ use gpui::{
 };
 use gpui_component::Icon;
 
-use super::intel_rows::{part, pilot_name, so_many, Row, Rows};
+use super::intel_rows::{on_zkillboard, part, pilot_link, pilot_name, so_many, Row, Rows};
 use super::{ship_symbols, Shared};
 use crate::eve_data;
 use crate::map::ships::Class;
-use crate::panel::kit::{self, flag, icons, Tip as _};
+use crate::panel::kit::{self, flag, icons, NameLink, Tip as _};
 use crate::panel::pilots::{logo, Known, Viewer};
 use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::Tokens;
 use crate::pilots::groups::GroupId;
 use crate::pilots::pictures::Picture;
+use crate::pilots::Page;
 use crate::standings::Standings;
 
 /// How often it looks where the list is while it scrolls. Pictures are
@@ -210,8 +211,9 @@ impl Pictures<'_> {
     /// Portrait, logos, flag, name and tickers. There's room for both logos
     /// until all is known of who they fly for: then the tickers come and
     /// what they don't have goes, in one step. Who isn't `there` any more is
-    /// no brighter than the rest.
-    pub fn pilot(&self, id: u64, name: &str, there: bool) -> AnyElement {
+    /// no brighter than the rest. With a `link`, its place in the row, all but
+    /// the flag leads to the page of what it's of.
+    pub fn pilot(&self, id: u64, name: &str, there: bool, link: Option<usize>) -> AnyElement {
         let settled = self.known.is_settled(id);
         let (corporation, alliance) = match self.known.flies_for(id) {
             Some((corporation, alliance)) => (Some(corporation), alliance),
@@ -220,16 +222,38 @@ impl Pictures<'_> {
         let logos = [("corporation", corporation), ("alliance", alliance)];
         let logos = (logos.into_iter())
             .filter(|(_, group)| group.is_some() || !settled)
-            .map(|(of, group)| self.logo(of, id, group));
+            .map(|(of, group)| self.logo(of, id, group, link));
+        let portrait = self.picture(Picture::Pilot(id), icons::portrait());
+        let portrait = match link {
+            Some(place) => {
+                pilot_link(("portrait", place), id, name, self.who, portrait).into_any_element()
+            }
+            None => portrait.into_any_element(),
+        };
         let pictures = div()
             .flex()
             .flex_none()
             .gap(size::S2)
-            .child(self.picture(Picture::Pilot(id), icons::portrait()))
+            .child(portrait)
             .children(logos);
         let tickers = [corporation, alliance].into_iter().flatten();
-        let tickers = tickers.filter_map(|group| self.known.group(group));
-        let tickers: Vec<&str> = tickers.map(|g| g.ticker.as_str()).collect();
+        let tickers = tickers.filter_map(|group| Some((group, self.known.group(group)?)));
+        let tickers: Vec<AnyElement> = tickers
+            .map(|(group, known)| {
+                let ticker = known.ticker.clone();
+                let of = match group {
+                    GroupId::Corporation(_) => "corporation-ticker",
+                    GroupId::Alliance(_) => "alliance-ticker",
+                };
+                match link {
+                    Some(place) => {
+                        let (url, said) = (Page::from(group).url(), on_zkillboard(&known.name));
+                        NameLink::new((of, place), url, said, ticker).into_any_element()
+                    }
+                    None => ticker.into_any_element(),
+                }
+            })
+            .collect();
         let standing = self.who.of(id);
         let has_flag = standing.is_some() || !self.who.is_looked_up(id);
         div()
@@ -243,10 +267,18 @@ impl Pictures<'_> {
             .flex_wrap()
             .child(pictures)
             .when(has_flag, |d| d.child(flag(standing.map(|s| s.flag))))
-            .child(pilot_name(id, name.to_string(), there, self.who, self.t))
+            .child(pilot_name(
+                id,
+                name.to_string(),
+                there,
+                link,
+                self.who,
+                self.t,
+            ))
             .when(settled && !tickers.is_empty(), |d| {
-                let tickers = part(color(self.t.text_secondary), tickers.join(" "));
-                d.child(tickers.flex_none().text_size(text::DETAIL))
+                let all = div().flex().flex_none().gap(size::S4);
+                let all = all.text_color(color(self.t.text_secondary));
+                d.child(all.text_size(text::DETAIL).children(tickers))
             })
             .into_any_element()
     }
@@ -258,17 +290,27 @@ impl Pictures<'_> {
 
     /// Who `pilot` flies for, with the name as its tooltip, or an icon where
     /// it goes until that's known.
-    fn logo(&self, of: &'static str, pilot: u64, group: Option<GroupId>) -> AnyElement {
+    fn logo(
+        &self,
+        of: &'static str,
+        pilot: u64,
+        group: Option<GroupId>,
+        link: Option<usize>,
+    ) -> AnyElement {
         let Some(group) = group else {
             let ink = color(self.t.text_secondary);
             return kit::picture(None, self.side, icons::CHARACTERS, ink).into_any_element();
         };
         let picture = self.picture(logo(group), icons::CHARACTERS);
-        match self.known.group(group) {
-            Some(known) => (picture.id((of, pilot)))
+        match (self.known.group(group), link) {
+            (Some(known), Some(place)) => {
+                let (url, said) = (Page::from(group).url(), on_zkillboard(&known.name));
+                NameLink::new((of, place), url, said, picture).into_any_element()
+            }
+            (Some(known), None) => (picture.id((of, pilot)))
                 .tip(known.name.clone())
                 .into_any_element(),
-            None => picture.into_any_element(),
+            (None, _) => picture.into_any_element(),
         }
     }
 }

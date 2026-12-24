@@ -9,6 +9,7 @@ use crate::eve_data::types;
 use crate::pilots::ask::Details;
 use crate::pilots::stats::{self, Stats};
 use crate::pilots::tags::Mark;
+use crate::pilots::Page;
 use crate::standings::{sides, Flag, Standing, Standings};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -116,6 +117,20 @@ pub struct Pilot {
 }
 
 impl Pilot {
+    /// The web page of who or what's in a column, and what that's called.
+    pub fn page<'a>(&'a self, column: Column) -> Option<(Page, &'a str)> {
+        let found = self.found()?;
+        let named = |of: &'a Option<Named>, page: fn(u64) -> Page| {
+            of.as_ref().map(|n| (page(n.id), n.name.as_str()))
+        };
+        match column {
+            Column::Pilot => Some((Page::Pilot(found.id), &self.name)),
+            Column::Corporation => named(&found.corporation, Page::Corporation),
+            Column::Alliance => named(&found.alliance, Page::Alliance),
+            _ => None,
+        }
+    }
+
     pub fn found(&self) -> Option<&Found> {
         match &self.state {
             State::Found(found) => Some(found),
@@ -286,7 +301,7 @@ impl Column {
     pub fn help(self) -> &'static str {
         match self {
             Column::Standing => "The flag EVE shows for the pilot, once their standing is known",
-            Column::Pilot => "The pilot's name. Double-click a pilot, or press Enter, to open zKillboard",
+            Column::Pilot => "The pilot's name. Click a name to open its page on zKillboard, or double-click the pilot's row",
             Column::Corporation => "The pilot's corporation",
             Column::Alliance => "The alliance of the pilot's corporation",
             Column::Militia => "The faction the pilot fights for in Faction Warfare",
@@ -368,6 +383,7 @@ impl Cell {
 /// How many pilots fly for the same.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Total {
+    pub id: u64,
     pub name: String,
     pub count: usize,
     /// What those are to me, if that's known.
@@ -384,6 +400,8 @@ pub struct Roster {
     pub alliances: Vec<Total>,
     pub corporations: Vec<Total>,
     pub militias: Vec<Total>,
+    /// The pointer is over those: they stay as they are.
+    keeps_totals: bool,
     /// How many are still waited for.
     pub waiting: usize,
     /// How many got no answer, or not to everything.
@@ -517,14 +535,28 @@ impl Roster {
         self.pilots.iter().filter(|p| !p.hidden)
     }
 
-    /// Work out again what follows from the pilots: groups, totals, and
-    /// the order, unless it's to stay as it is.
-    pub fn settle(&mut self, sort: Option<(Column, bool)>, now: i64) {
-        self.find_partners();
+    /// Leave the totals as they are while the pointer is `over` them.
+    pub fn keep_totals(&mut self, over: bool) {
+        self.keeps_totals = over;
+        if !over {
+            self.count();
+        }
+    }
+
+    fn count(&mut self) {
         let of = &self.groups;
         self.alliances = totals(self.shown().map(|p| p.found()?.alliance.as_ref()), of);
         self.corporations = totals(self.shown().map(|p| p.found()?.corporation.as_ref()), of);
         self.militias = totals(self.shown().map(|p| p.found()?.faction.as_ref()), of);
+    }
+
+    /// Work out again what follows from the pilots: groups, totals, and
+    /// the order, unless it's to stay as it is.
+    pub fn settle(&mut self, sort: Option<(Column, bool)>, now: i64) {
+        self.find_partners();
+        if !self.keeps_totals || self.corporations.is_empty() {
+            self.count();
+        }
         let waits = |p: &&Pilot| match p.state {
             State::Looking => true,
             State::Found(_) => p.details == Later::Loading || p.stats == Later::Loading,
@@ -821,6 +853,7 @@ fn totals<'a>(
     let mut totals: Vec<Total> = counts
         .into_iter()
         .map(|(id, (name, count))| Total {
+            id,
             name: name.to_string(),
             count,
             standing: standings.get(&id).copied(),
@@ -944,6 +977,65 @@ mod tests {
         });
         r.settle(Some((Column::Standing, true)), NOW);
         assert_eq!(names(&r), ["Ana Prime", "Cy"]);
+    }
+
+    #[test]
+    fn who_has_a_page() {
+        let found = Found {
+            id: 1,
+            corporation: Some(Named {
+                id: 2,
+                name: "Red Corp".into(),
+            }),
+            alliance: None,
+            faction: Some(Named {
+                id: 3,
+                name: "Caldari State".into(),
+            }),
+        };
+        let mut pilot = Pilot {
+            name: "Ana Prime".into(),
+            ..Pilot::default()
+        };
+        for state in [State::Looking, State::Nobody, State::NoAnswer] {
+            pilot.state = state;
+            assert!(Column::ALL.iter().all(|c| pilot.page(*c).is_none()));
+        }
+        pilot.state = State::Found(found);
+        let pages: Vec<_> = (Column::ALL.iter())
+            .filter_map(|c| pilot.page(*c))
+            .collect();
+        assert_eq!(
+            pages,
+            [
+                (Page::Pilot(1), "Ana Prime"),
+                (Page::Corporation(2), "Red Corp")
+            ]
+        );
+    }
+
+    #[test]
+    fn totals_stay_under_the_pointer() {
+        let mut r = roster();
+        r.settle(None, NOW);
+        let before = (r.alliances.clone(), r.corporations.clone());
+        let ids = |r: &Roster| r.corporations.iter().map(|t| t.id).collect::<Vec<_>>();
+        for total in &r.corporations {
+            let of = r
+                .pilots
+                .iter()
+                .filter_map(|p| p.found()?.corporation.as_ref());
+            assert!(of
+                .clone()
+                .any(|c| (c.id, &c.name) == (total.id, &total.name)));
+        }
+        r.keep_totals(true);
+        r.leave_out(&named(&["ana prime", "bob"]));
+        r.settle(None, NOW);
+        assert_eq!((r.alliances.clone(), r.corporations.clone()), before);
+        let kept = ids(&r);
+        r.keep_totals(false);
+        assert_ne!(ids(&r), kept);
     }
 
     fn names(r: &Roster) -> Vec<&str> {

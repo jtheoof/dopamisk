@@ -67,7 +67,7 @@ pub use layout::{
     column, columns, row, section_room, tooltip_beside, unsaved_line, FormRow, GroupHeader,
     HelpIcon, Note, Section, Tip, Tone, Truncated,
 };
-pub use link::Link;
+pub use link::{Link, NameLink};
 pub use menu::{content_size, ContextMenu, Groups, MenuItem};
 pub use picture::{picture, square};
 pub use radio::Radios;

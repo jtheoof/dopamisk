@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, App, ElementId, FocusHandle, Hsla, IntoElement, RenderOnce, Role,
-    SharedString, Window,
+    div, prelude::*, AnyElement, App, ElementId, FocusHandle, Hsla, IntoElement, MouseButton,
+    RenderOnce, Role, SharedString, Window,
 };
 
 use super::{frame, Tip};
@@ -116,5 +116,99 @@ impl RenderOnce for Link {
             .child(label)
             .when(ring, |d| d.child(frame::edge_ring(color(t.border_primary))))
             .when_some(self.tip, |d, tip| d.tip(tip))
+    }
+}
+
+/// A name with a web page, or a picture for it, in a table or a message: as
+/// it would be without one, but underlined under the pointer, and in
+/// `text-strong` if it has no colour of its own. A click on it is none on the
+/// row it's in. The keyboard only gets there with `focus` or `tab_stop`.
+#[derive(IntoElement)]
+pub struct NameLink {
+    id: ElementId,
+    url: SharedString,
+    /// What a screen reader says, and its tooltip if it has no other.
+    said: SharedString,
+    tip: Option<SharedString>,
+    focus: Option<FocusHandle>,
+    tab_stop: bool,
+    child: AnyElement,
+}
+
+impl NameLink {
+    pub fn new(
+        id: impl Into<ElementId>,
+        url: impl Into<SharedString>,
+        said: impl Into<SharedString>,
+        child: impl IntoElement,
+    ) -> Self {
+        NameLink {
+            id: id.into(),
+            url: url.into(),
+            said: said.into(),
+            tip: None,
+            focus: None,
+            tab_stop: false,
+            child: child.into_any_element(),
+        }
+    }
+
+    pub fn tip(mut self, tip: impl Into<SharedString>) -> Self {
+        self.tip = Some(tip.into());
+        self
+    }
+
+    pub fn tab_stop(mut self) -> Self {
+        self.tab_stop = true;
+        self
+    }
+
+    /// With a focus of the screen's own.
+    pub fn focus(mut self, focus: Option<FocusHandle>) -> Self {
+        self.focus = focus;
+        self
+    }
+}
+
+impl RenderOnce for NameLink {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(window, cx);
+        let focus = self.focus.or_else(|| {
+            let own = || window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle());
+            self.tab_stop
+                .then(own)
+                .map(|own| own.read(cx).clone().tab_stop(true))
+        });
+        let ring = (focus.as_ref()).is_some_and(|f| frame::shows_ring(f, window));
+        let (url, by_key) = (self.url.clone(), self.url);
+        div()
+            .id(self.id)
+            .role(Role::Link)
+            .aria_label(self.said.clone())
+            .relative()
+            .min_w_0()
+            .cursor_pointer()
+            .hover(|s| s.underline().text_color(color(t.text_strong)))
+            // Or the row would look pressed.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |ev, _, cx| {
+                cx.stop_propagation();
+                if frame::is_follow(ev) {
+                    cx.open_url(&url);
+                }
+            })
+            .when_some(focus, |d, focus| {
+                d.track_focus(&focus).on_key_down(move |ev, _, cx| {
+                    if frame::is_press(ev) {
+                        cx.stop_propagation();
+                        if frame::follows(ev) {
+                            cx.open_url(&by_key);
+                        }
+                    }
+                })
+            })
+            .child(self.child)
+            .when(ring, |d| d.child(frame::edge_ring(color(t.border_primary))))
+            .tip(self.tip.unwrap_or(self.said))
     }
 }

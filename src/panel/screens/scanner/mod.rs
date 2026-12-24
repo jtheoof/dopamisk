@@ -177,9 +177,10 @@ impl Screen for Scanner {
         cx: &mut Context<ScannerView>,
     ) -> ScannerView {
         let view = cx.weak_entity();
-        state.update(cx, |s, _| {
+        state.update(cx, |s, cx| {
             s.view = Some(view);
             s.held = false;
+            s.hold_totals(false, cx);
         });
         ScannerView::new(state, shared, window, cx)
     }
@@ -474,6 +475,21 @@ impl Scanner {
         }
     }
 
+    /// The totals stay too while it's over them: a click is for what was
+    /// there.
+    fn hold_totals(&mut self, over: bool, cx: &mut Context<Self>) {
+        self.keep_totals(over);
+        cx.notify();
+    }
+
+    fn keep_totals(&mut self, over: bool) {
+        for scan in &mut self.scans {
+            if let Content::Pilots { roster, .. } = &mut scan.content {
+                roster.keep_totals(over);
+            }
+        }
+    }
+
     fn sort_again(&mut self, cx: &mut Context<Self>) {
         let sort = self.sort(cx);
         for scan in &mut self.scans {
@@ -542,6 +558,7 @@ impl Scanner {
     /// the pointer is over other rows, if any.
     fn moved_on(&mut self) {
         self.held = false;
+        self.keep_totals(false);
         if matches!(self.status, Some(Status::Problem(_))) {
             self.status = None;
         }

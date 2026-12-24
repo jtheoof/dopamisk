@@ -336,7 +336,7 @@ All the intel there is is in two lists: **Systems**, where hostiles are, over th
 - A bell marks what one of your [alerts](#alerts) asked for, also when the alert was pausing.
 - Rows wait a moment while the pointer moves over them, so they don't move as you click.
 
-**Messages** has the last hour, a line each, with the time in EVE. A message that names no system is always listed, as nobody knows how near it is.
+**Messages** has the last hour, a line each, with the time in EVE. A message that names no system is always listed, as nobody knows how near it is. Click a pilot's name or portrait to open their page on zKillboard, or a logo or ticker for their corporation's or alliance's.
 
 **Sources** chooses whose intel is shown, each with its icon in front of what it said:
 
@@ -367,7 +367,7 @@ Intel used to be in two windows, Intel Reports and Feed. What you had chosen in 
 
 **Intel Scanner**, below Intel, opens in a window of its own. In the game, click in Local's member list or the directional scanner's results and press Ctrl+A then Ctrl+C: the scan opens by itself, or press **Paste**.
 
-- A list of pilots, or a copy of the Fleet window, becomes a table: corporation, alliance, how dangerous they are, whether they fly in gangs, what they've flown lately, and what zKillboard tags them with (Cyno, Blops, FC, Ganker, Awox...), by its rules and in its colours: point at the tags for what they mean. [Hostiles](#friends-and-hostiles) come first. Click a column to sort by it, double-click a pilot to open zKillboard. Totals per alliance, corporation and militia are beside it.
+- A list of pilots, or a copy of the Fleet window, becomes a table: corporation, alliance, how dangerous they are, whether they fly in gangs, what they've flown lately, and what zKillboard tags them with (Cyno, Blops, FC, Ganker, Awox...), by its rules and in its colours: point at the tags for what they mean. [Hostiles](#friends-and-hostiles) come first. Click a column to sort by it, click a pilot, corporation or alliance to open its page on zKillboard, or double-click a pilot's row. Totals per alliance, corporation and militia are beside it.
 - A d-scan becomes ships by class and by type, structures and the rest, all of it or only what's on or off grid.
 - **Copy as Image** puts the scan on the clipboard as a picture, for a chat. It doesn't show who's your friend. But if you leave your friends out of the table, they aren't in the picture either: whoever has the same list can tell who's missing.
 - **Share on dscan.info** puts the scan on [dscan.info](https://dscan.info), a website players share scans on, and its link on the clipboard, for an intel channel. It's all that you copied, your own characters and whom else you leave out included, and anyone with the link can see it. Nothing goes there before you click.

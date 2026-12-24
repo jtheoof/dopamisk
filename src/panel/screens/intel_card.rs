@@ -657,10 +657,7 @@ fn flag_of(pilot: u64, look: &Look, window: &mut Window, cx: &mut App) -> (AnyEl
         let flag_box = tinted(flag_box.id("flag"), ink, plain, window);
         return (flag_box.into_any_element(), false);
     };
-    let page = match flag {
-        GroupId::Corporation(id) => Page::Corporation(id),
-        GroupId::Alliance(id) => Page::Alliance(id),
-    };
+    let page = Page::from(flag);
     let said = format!("{} on zKillboard", group.name);
     // Of this row: others may fly for the same.
     let (link, focused) = window.with_id(("flag", pilot), |window| {

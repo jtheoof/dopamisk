@@ -20,7 +20,7 @@ use crate::panel::kit::{flag, icons, Link, Tip as _};
 use crate::panel::screens::intel_card::bell;
 use crate::panel::screens::intel_pictures::{self, line, marked};
 use crate::panel::screens::intel_rows::{
-    self, alert, known_pilot, part, pilot_name, ship_name, so_many, source_mark, system,
+    self, alert, known_pilot, part, pilot_link, pilot_name, ship_name, so_many, source_mark, system,
 };
 use crate::panel::theme::{color, size};
 use crate::panel_bridge::{self, UiRequest};
@@ -117,14 +117,16 @@ impl Drawing<'_> {
             .child(link);
         words.push(piece.into_any_element());
         if let Some(victim) = &kill.victim {
+            let place = Some(words.len());
             words.push(match self.pictures() {
-                Some(pictures) => pictures.pilot(victim.id, &victim.name, true),
+                Some(pictures) => pictures.pilot(victim.id, &victim.name, true, place),
                 None => (div().flex().min_w_0().items_center().gap(size::S4))
                     .child(flag(self.who.of(victim.id).map(|s| s.flag)))
                     .child(pilot_name(
                         victim.id,
                         victim.name.clone(),
                         true,
+                        place,
                         self.who,
                         t,
                     ))
@@ -194,9 +196,10 @@ impl Drawing<'_> {
                 }
                 _ => continue,
             };
+            let place = Some(words.len());
             let pilot = match &pictures {
-                Some(pictures) => pictures.pilot(id, name, true),
-                None => known_pilot(id, name.clone(), true, self.who, t),
+                Some(pictures) => pictures.pilot(id, name, true, place),
+                None => known_pilot(id, name.clone(), true, place, self.who, t),
             };
             let Some(ship) = ship else {
                 words.push(pilot);
@@ -251,9 +254,9 @@ impl Drawing<'_> {
                 let verb = token.text.split_whitespace().next().unwrap_or_default();
                 system(*to, (&format!("{verb} "), ""))
             }
-            Some(Kind::Pilot(id)) => match self.pictures() {
-                Some(pictures) => pictures.pilot(*id, &token.text, true),
-                None => known_pilot(*id, text, true, self.who, t),
+            Some(Kind::Pilot(pilot)) => match self.pictures() {
+                Some(pictures) => pictures.pilot(*pilot, &token.text, true, Some(id)),
+                None => known_pilot(*pilot, text, true, Some(id), self.who, t),
             },
             Some(Kind::Ship { ship, count }) => {
                 let name = ship_name(*ship).unwrap_or(&token.text);
@@ -267,6 +270,22 @@ impl Drawing<'_> {
             Some(Kind::Keyword(Keyword::NoVisual)) => part(aside, text).into_any_element(),
             Some(Kind::Keyword(_)) => alert(text, t),
             Some(Kind::Question(_)) => part(strong, text).into_any_element(),
+            Some(Kind::Kill {
+                victim,
+                pilot: Some(pilot),
+                ..
+            }) if token.text.contains(victim.as_str()) => {
+                let (before, after) = token.text.split_once(victim.as_str()).unwrap_or_default();
+                let name = part(color(t.negative), victim.clone());
+                let link = pilot_link(("pilot", id), *pilot, victim, self.who, name);
+                // Their spaces would go at the ends of a piece.
+                (div().flex().flex_wrap().gap(size::S4))
+                    .text_color(color(t.negative))
+                    .child(before.trim().to_string())
+                    .child(link.tab_stop())
+                    .child(after.trim().to_string())
+                    .into_any_element()
+            }
             Some(Kind::Kill { .. }) => part(color(t.negative), text).into_any_element(),
             Some(Kind::DScan {
                 link,

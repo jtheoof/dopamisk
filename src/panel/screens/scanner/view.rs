@@ -11,19 +11,20 @@ use gpui_component::scroll::ScrollableElement as _;
 use super::{Content, Scan, Scanner, Status};
 use crate::panel::kit::{
     column, fit_column, flag, frame, icons, Badge, Button, ButtonRow, GroupHeader, InputEvent,
-    InputState, Note, Radios, Spinner, Table, TableCell, TableColumn, TableScroll, Tabs, Tip as _,
-    Tone, Truncated,
+    InputState, NameLink, Note, Radios, Spinner, Table, TableCell, TableColumn, TableScroll, Tabs,
+    Tip as _, Tone, Truncated,
 };
-use crate::panel::screens::intel_rows::options_label;
+use crate::panel::screens::intel_rows::{on_zkillboard, options_label};
 use crate::panel::screens::Shared;
 use crate::panel::theme::{self, color, size, text, tokens};
 use crate::panel::tokens::Tokens;
 use crate::pilots;
 use crate::pilots::stats::Stats;
 use crate::pilots::tags::Mark;
+use crate::pilots::Page;
 use crate::scanner::dscan::{distance, DScan, Filter, Line, Section};
 use crate::scanner::parse::Copied;
-use crate::scanner::pilots::{Cell, Column, Roster, State, Total};
+use crate::scanner::pilots::{Cell, Column, Roster, Total};
 use crate::scanner::thousands;
 use crate::standings::sides;
 use std::collections::{HashMap, HashSet};
@@ -323,11 +324,9 @@ impl ScannerView {
         })
         .on_open(move |row, _, cx| {
             let pilot = self::roster(open.read(cx))
-                .and_then(|r| r.pilots.get(*r.order.get(row)?))
-                .map(|p| &p.state);
-            if let Some(State::Found(found)) = pilot {
-                let url = format!("https://zkillboard.com/character/{}/", found.id);
-                cx.open_url(&url);
+                .and_then(|r| r.pilots.get(*r.order.get(row)?)?.page(Column::Pilot));
+            if let Some((page, _)) = pilot {
+                cx.open_url(&page.url());
             }
         })
         .on_hover(move |over, _, cx| hold.update(cx, |s, cx| s.hold(over, cx)));
@@ -436,6 +435,10 @@ impl ScannerView {
             })
             .child(
                 self.area("totals-area", &self.totals_focus, window, cx)
+                    .on_hover({
+                        let state = self.state.clone();
+                        move |over, _, cx| state.update(cx, |s, cx| s.hold_totals(*over, cx))
+                    })
                     .on_key_down({
                         let handle = self.looked.totals.0.borrow().base_handle.clone();
                         move |ev, window, cx| scroll(&handle, ev, window, cx)
@@ -741,7 +744,14 @@ fn cell(
         (Column::Tags, Cell::Text(_)) if pilot.stats().is_some() => {
             badges(row, pilot.stats().unwrap_or(&Stats::default()), window, cx)
         }
-        (_, Cell::Text(text)) => TableCell::Text(text.into()),
+        (column, Cell::Text(text)) => match pilot.page(column) {
+            Some((page, name)) => TableCell::Link {
+                text: text.into(),
+                tip: on_zkillboard(name).into(),
+                url: page.url().into(),
+            },
+            None => TableCell::Text(text.into()),
+        },
         (_, Cell::Empty) => TableCell::Empty,
         (_, other) => TableCell::Secondary(other.text().to_string().into()),
     }
@@ -811,20 +821,31 @@ fn tags_column(roster: &Roster, window: &Window, cx: &App) -> Pixels {
     (widest.ceil() + size::LINE + size::S8 * 2.).min(size::COLUMN_MAX)
 }
 
+/// The page of one of a kind, by its ID: a militia has none.
+type PageOf = Option<fn(u64) -> Page>;
+
 /// The totals one under the other: each kind's title, then its lines,
 /// and an empty one.
-fn total_groups(roster: &Roster) -> impl Iterator<Item = (&'static str, &[Total])> {
+fn total_groups(roster: &Roster) -> impl Iterator<Item = (&'static str, &[Total], PageOf)> {
     [
-        ("Alliances", &roster.alliances[..]),
-        ("Corporations", &roster.corporations[..]),
-        ("Militias", &roster.militias[..]),
+        (
+            "Alliances",
+            &roster.alliances[..],
+            Some(Page::Alliance as fn(u64) -> Page),
+        ),
+        (
+            "Corporations",
+            &roster.corporations[..],
+            Some(Page::Corporation),
+        ),
+        ("Militias", &roster.militias[..], None),
     ]
     .into_iter()
-    .filter(|(_, of)| !of.is_empty())
+    .filter(|(_, of, _)| !of.is_empty())
 }
 
 fn total_rows(roster: &Roster) -> usize {
-    total_groups(roster).map(|(_, of)| of.len() + 2).sum()
+    total_groups(roster).map(|(_, of, _)| of.len() + 2).sum()
 }
 
 fn total_row(roster: &Roster, mut i: usize, t: Tokens) -> AnyElement {
@@ -837,7 +858,7 @@ fn total_row(roster: &Roster, mut i: usize, t: Tokens) -> AnyElement {
         .pl(size::S12)
         .pr(size::S12 + size::SCROLLBAR)
         .text_size(text::DETAIL);
-    for (title, of) in total_groups(roster) {
+    for (title, of, page) in total_groups(roster) {
         if i == 0 {
             let title = format!("{title} ({})", thousands(of.len() as u64));
             return row
@@ -848,6 +869,14 @@ fn total_row(roster: &Roster, mut i: usize, t: Tokens) -> AnyElement {
         if let Some(total) = of.get(i - 1) {
             let id = SharedString::from(format!("{title}-{i}"));
             let text = SharedString::from(format!("{id}-name"));
+            let name = match page {
+                Some(page) => {
+                    let (url, tip) = (page(total.id).url(), on_zkillboard(&total.name));
+                    let name = div().truncate().child(total.name.clone());
+                    NameLink::new(text.clone(), url, tip, name).into_any_element()
+                }
+                None => Truncated::new(text.clone(), total.name.clone()).into_any_element(),
+            };
             return row
                 .id(id)
                 .hover(|s| s.bg(color(t.hover)))
@@ -857,12 +886,7 @@ fn total_row(roster: &Roster, mut i: usize, t: Tokens) -> AnyElement {
                     let place = place.id(SharedString::from(format!("{text}-flag")));
                     place.when_some(total.standing, |d, s| d.tip(sides::words(s)))
                 })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Truncated::new(text, total.name.clone())),
-                )
+                .child(div().flex().flex_1().min_w_0().child(name))
                 .child(div().flex_none().child(thousands(total.count as u64)))
                 .into_any_element();
         }
