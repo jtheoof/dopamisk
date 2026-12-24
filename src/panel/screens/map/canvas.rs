@@ -8,10 +8,11 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
-    fill, point, px, App, Bounds, ContentMask, Corners, Hsla, Pixels, Point, ShapedLine,
-    SharedString, TextAlign, TextRun, TransformationMatrix, Window,
+    fill, point, px, App, Bounds, ContentMask, Corners, Hsla, Pixels, Point, RenderImage,
+    ShapedLine, SharedString, TextAlign, TextRun, TransformationMatrix, Window,
 };
 
 use super::own::{self, Face, Own};
@@ -21,6 +22,7 @@ use crate::eve_data::universe::Universe;
 use crate::map::chart::{Camera, Chart, Crosses, Kind, Stub};
 use crate::map::colors::{self, security_color, Note, Painted};
 use crate::map::intel::{Age, Intel, Layer};
+use crate::map::mining::{self, Icons};
 use crate::map::popup::{contains, leader};
 pub use crate::map::popup::{Area, XY};
 use crate::map::watch::{Eye, Eyes};
@@ -137,6 +139,13 @@ pub struct Scene {
     pub own: Rc<HashMap<usize, Vec<Own>>>,
     /// The portraits of who's in each, the main first; none if they're off.
     pub faces: HashMap<usize, Vec<Face>>,
+    /// The sites by a system's name that an icon says enough of.
+    pub icons: Box<dyn Fn(usize) -> Icons>,
+    /// Each has its site's name after it, where there's room.
+    pub site_labels: bool,
+    pub sites: Rc<mining::Sites>,
+    /// What's mined there, by its type.
+    pub ores: HashMap<u32, Arc<RenderImage>>,
     /// Each character and their system.
     pub positions: Rc<Vec<(String, usize)>>,
     /// The one followed, named first.
@@ -370,6 +379,11 @@ struct Label {
     wants: Vec<Own>,
     /// At the start of the line of who's there, by its index.
     faces: (usize, Vec<Face>),
+    /// At the start of a line about a site, by its index: what's mined
+    /// there.
+    ores: HashMap<usize, Ore>,
+    /// Under them all, if there's room.
+    sites: Option<Sites>,
     size: XY,
     /// The system it's of, if that's on the chart.
     system: Option<usize>,
@@ -391,6 +405,102 @@ struct Label {
     aside: f32,
     /// Only what stands by it, without its system's name.
     lone: bool,
+    /// The longer one is there instead: it only keeps its place.
+    behind: bool,
+}
+
+/// What's mined at a site, and whether it's gone. None: there's no picture.
+type Ore = Option<(Arc<RenderImage>, bool)>;
+
+/// The sites that take no words, under a system's name: on one line, or
+/// each on its own with its name after it.
+struct Sites {
+    at: XY,
+    /// Each by its place in the system's list.
+    ores: Vec<(usize, Arc<RenderImage>)>,
+    /// The sites' names: they have a line each then.
+    names: Vec<ShapedLine>,
+    /// How many characters of them at most.
+    named: Option<usize>,
+    /// "+2".
+    more: Option<ShapedLine>,
+}
+
+const BOTH: [Side; 2] = [Side::Under, Side::Over];
+
+/// Where sites go by a system's name.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Side {
+    Under,
+    Over,
+}
+
+/// How a system's sites may have their names, the best first: of so many
+/// characters at most, and where. Not over its name when there are `words`
+/// under it: half of its sites would be at each side.
+fn ways_to_name(words: bool) -> impl Iterator<Item = (usize, Side)> {
+    let sides = [Side::Under, Side::Over].into_iter();
+    let sides = sides.filter(move |side| *side == Side::Under || !words);
+    sides.flat_map(|side| [(mining::LONGEST, side), (mining::SHORT, side)])
+}
+
+impl Sites {
+    /// Where each icon is, and then what's after them, from the start.
+    fn places(&self) -> impl Iterator<Item = XY> {
+        let named = !self.names.is_empty();
+        (0..=self.ores.len()).map(move |i| match named {
+            true => (0.0, i as f32 * SITE_LINE),
+            false => (i as f32 * (FACE + FACE_GAP), 0.0),
+        })
+    }
+
+    fn size(&self) -> XY {
+        let more = self.more.as_ref().map(|more| f32::from(more.width));
+        if self.names.is_empty() {
+            let icons = self.ores.len() as f32 * (FACE + FACE_GAP) - FACE_GAP;
+            return (icons + more.map_or(0.0, |w| PIECE_GAP + w), SITE_LINE);
+        }
+        let names = self.names.iter().map(|name| f32::from(name.width));
+        let wide = names.chain(more).fold(0.0, f32::max);
+        let lines = self.ores.len() + usize::from(more.is_some());
+        (FACE + PIECE_GAP + wide, lines as f32 * SITE_LINE)
+    }
+
+    fn area(&self) -> Area {
+        let ((x, y), (w, h)) = (self.at, self.size());
+        (self.at, (x + w, y + h))
+    }
+
+    fn icons(&self) -> impl Iterator<Item = (usize, Area)> + '_ {
+        let ((x, y), up) = (self.at, (SITE_LINE - FACE) / 2.0);
+        let ores = self.ores.iter().zip(self.places());
+        ores.map(move |((i, _), (right, down))| {
+            let at = (x + right, y + down + up);
+            (*i, (at, (at.0 + FACE, at.1 + FACE)))
+        })
+    }
+
+    fn paint(&self, window: &mut Window, cx: &mut App) {
+        for ((_, ore), (_, (at, _))) in self.ores.iter().zip(self.icons()) {
+            paint_ore(ore, square_at(at, FACE), false, window);
+        }
+        let mut say = |said: &ShapedLine, at: XY| {
+            let _ = said.paint(pt(at), px(SITE_LINE), TextAlign::Left, None, window, cx);
+        };
+        let (x, y) = self.at;
+        for (name, (_, down)) in self.names.iter().zip(self.places()) {
+            say(name, (x + FACE + PIECE_GAP, y + down));
+        }
+        let end = self.places().last().unwrap_or_default();
+        if let Some(more) = &self.more {
+            // In line with the names, or after the icons.
+            let right = match self.names.is_empty() {
+                true => end.0 - FACE_GAP + PIECE_GAP,
+                false => FACE + PIECE_GAP,
+            };
+            say(more, (x + right, y + end.1));
+        }
+    }
 }
 
 const PIECE_GAP: f32 = 5.0;
@@ -401,6 +511,8 @@ pub const EYE: f32 = 14.0;
 /// The side of a portrait, and what's between two of them.
 pub const FACE: f32 = 18.0;
 const FACE_GAP: f32 = 2.0;
+/// How high a line with an ore in it is.
+const SITE_LINE: f32 = FACE + 2.0;
 /// How much of what's behind a name is hidden.
 const PLATE: f32 = 0.85;
 
@@ -429,7 +541,12 @@ impl Taken {
     }
 
     fn is_free(&self, area: Area) -> bool {
-        let clear = |there: &Area| !Self::meet(area, *there);
+        self.is_free_but(area, None)
+    }
+
+    /// Whether nothing is there, or only what's `mine`.
+    fn is_free_but(&self, area: Area, mine: Option<Area>) -> bool {
+        let clear = |there: &Area| Some(*there) == mine || !Self::meet(area, *there);
         Self::squares(area).all(|s| self.0.get(&s).is_none_or(|there| there.iter().all(clear)))
     }
 
@@ -462,6 +579,8 @@ impl Label {
             own: Vec::new(),
             wants: Vec::new(),
             faces: (0, Vec::new()),
+            ores: HashMap::new(),
+            sites: None,
             least: lines.len(),
             together: 0,
             spot: 0,
@@ -473,6 +592,7 @@ impl Label {
             always: false,
             aside: 0.0,
             lone: false,
+            behind: false,
         };
         label.measure();
         label
@@ -493,6 +613,7 @@ impl Label {
         self.lines = vec![Vec::new()];
         (self.least, self.together, self.lone) = (1, 0, true);
         self.faces.0 = 0;
+        self.ores.clear();
         self.own.clear();
         if self.wants.contains(&Own::Home) {
             self.own.push(Own::Home);
@@ -515,7 +636,7 @@ impl Label {
             return;
         }
         // Its end by the system stays where it is.
-        let on_left = [2, 3, 7].contains(&self.spot);
+        let on_left = self.is_on_left();
         let from = if on_left { x - more } else { x + w + 0.1 };
         let strip = ((from, y), (from + more - 0.1, y + h));
         if taken.is_free(strip) && dots.is_free(strip) {
@@ -527,6 +648,48 @@ impl Label {
             self.own.clear();
             self.measure();
         }
+    }
+
+    /// Has its sites under it too, or over it, if nothing is where they'd
+    /// be: they never cost a name its place, nor are some left out. In place
+    /// of those it has; false if there's no room.
+    fn add_sites(
+        &mut self,
+        mut sites: Sites,
+        sides: &[Side],
+        taken: &mut Taken,
+        dots: &Taken,
+    ) -> bool {
+        if self.lone || sites.ores.is_empty() {
+            return false;
+        }
+        let ((x, y), (w, h)) = (self.at, self.size);
+        // Its end by the system is the name's.
+        let x = match self.is_on_left() {
+            true => (x + w - sites.size().0).min(x),
+            false => x,
+        };
+        let mine = self.sites.as_ref().map(Sites::area);
+        let (wide, high) = sites.size();
+        let free = |&at: &XY| {
+            let area = (at, (at.0 + wide, at.1 + high));
+            taken.is_free_but(area, mine) && dots.is_free(area)
+        };
+        let at = sides.iter().map(|side| match side {
+            Side::Under => (x, y + h),
+            Side::Over => (x, y - high),
+        });
+        let at = at.into_iter().find(free);
+        if let Some(at) = at {
+            sites.at = at;
+            taken.add(sites.area());
+            self.sites = Some(sites);
+        }
+        at.is_some()
+    }
+
+    fn is_on_left(&self) -> bool {
+        [2, 3, 7].contains(&self.spot)
     }
 
     /// Put marks without a name close under a system, or over or beside it,
@@ -554,7 +717,20 @@ impl Label {
             parts.last().map_or(0.0, |(_, x, w)| x + w)
         };
         let wide = (0..self.lines.len()).map(wide).fold(0.0, f32::max);
-        self.size = (wide, self.lines.len() as f32 * line_height());
+        self.size = (wide, self.down_to(self.lines.len()));
+    }
+
+    /// How high a line is.
+    fn high(&self, line: usize) -> f32 {
+        match self.ores.contains_key(&line) {
+            true => SITE_LINE,
+            false => line_height(),
+        }
+    }
+
+    /// How far down a line starts.
+    fn down_to(&self, line: usize) -> f32 {
+        (0..line).map(|line| self.high(line)).sum()
     }
 
     /// What a line has, each with how far right of its start it is, and how
@@ -562,6 +738,7 @@ impl Label {
     fn parts(&self, line: usize) -> Vec<(Part<'_>, f32, f32)> {
         let faces = self.faces.1.iter().filter(|_| self.faces.0 == line);
         let faces = faces.map(|face| (Part::Face(face), FACE));
+        let ore = self.ores.get(&line).map(|ore| (Part::Ore(ore), FACE));
         let pieces = self.lines[line].iter();
         let pieces = pieces.map(|p| (Part::Text(p), f32::from(p.width)));
         let eye = self
@@ -572,7 +749,7 @@ impl Label {
         let marks = eye.chain(own).filter(|_| line == 0);
         let mut x = 0.0;
         let mut parts: Vec<(Part, f32, f32)> = Vec::new();
-        for (part, wide) in faces.chain(pieces).chain(marks) {
+        for (part, wide) in faces.chain(ore).chain(pieces).chain(marks) {
             if let Some((before, ..)) = parts.last() {
                 x += match (before, &part) {
                     (Part::Face(_), Part::Face(_)) => FACE_GAP,
@@ -587,9 +764,10 @@ impl Label {
 
     /// Where its portraits and icons are.
     fn own_areas(&self) -> Vec<(Shown, Area)> {
-        let mut areas: Vec<(Shown, Area)> = Vec::new();
+        let sites = self.sites.iter().flat_map(Sites::icons);
+        let mut areas: Vec<(Shown, Area)> = sites.map(|(i, a)| (Shown::Site(i), a)).collect();
         for line in 0..self.lines.len() {
-            let y = self.at.1 + line as f32 * line_height();
+            let y = self.at.1 + self.down_to(line);
             for (part, x, wide) in self.parts(line) {
                 let shown = match part {
                     Part::Face(_) => Shown::Faces,
@@ -597,7 +775,7 @@ impl Label {
                     _ => continue,
                 };
                 let left = self.at.0 + x;
-                let end = (left + wide, y + line_height());
+                let end = (left + wide, y + self.high(line));
                 match areas.last_mut() {
                     Some((Shown::Faces, area)) if shown == Shown::Faces => area.1 = end,
                     _ => areas.push((shown, ((left, y), end))),
@@ -609,6 +787,12 @@ impl Label {
 
     fn area(&self) -> Area {
         (self.at, (self.at.0 + self.size.0, self.at.1 + self.size.1))
+    }
+
+    /// The same, and that of its sites.
+    fn areas(&self) -> impl Iterator<Item = Area> {
+        let sites = self.sites.as_ref().map(Sites::area);
+        std::iter::once(self.area()).chain(sites)
     }
 
     /// The spots by a system of radius `r`: right of it, left, under, over,
@@ -702,26 +886,25 @@ impl Label {
     /// What's behind it is dimmed, not hidden: gates go on under names.
     fn paint_plate(&self, background: Hsla, window: &mut Window) {
         let pad = if self.lone { 0.0 } else { PIECE_GAP / 2.0 };
-        let plate = Bounds::from_corners(
-            pt((self.at.0 - pad, self.at.1)),
-            pt((self.at.0 + self.size.0 + pad, self.at.1 + self.size.1)),
-        );
-        window.paint_quad(fill(plate, background));
+        for ((left, top), (right, bottom)) in self.areas() {
+            let plate = Bounds::from_corners(pt((left - pad, top)), pt((right + pad, bottom)));
+            window.paint_quad(fill(plate, background));
+        }
     }
 
     fn paint_text(&self, t: &Tokens, window: &mut Window, cx: &mut App) {
+        if let Some(sites) = &self.sites {
+            sites.paint(window, cx);
+        }
         for line in 0..self.lines.len() {
-            let y = self.at.1 + line as f32 * line_height();
+            let (y, high) = (self.at.1 + self.down_to(line), self.high(line));
             for (part, x, wide) in self.parts(line) {
                 let x = self.at.0 + x;
-                let up = (line_height() - wide) / 2.0;
-                let square = |side: f32| {
-                    let at = pt((x.round(), (y + up).round()));
-                    Bounds::new(at, gpui::size(px(side), px(side)))
-                };
+                let up = (high - wide) / 2.0;
+                let square = |side: f32| square_at((x, y + up), side);
                 match part {
                     Part::Text(piece) => {
-                        let (at, high) = (pt((x, y)), px(line_height()));
+                        let (at, high) = (pt((x, y)), px(high));
                         let _ = piece.paint(at, high, TextAlign::Left, None, window, cx);
                     }
                     Part::Eye(eye, ink) => icon(eyes::eye(eye), square(EYE), ink, window, cx),
@@ -730,6 +913,9 @@ impl Label {
                         let (at, round) = (square(FACE), Corners::all(px(FACE / 2.0)));
                         let _ = window.paint_image(at, at, round, face.clone(), 0, false);
                     }
+                    Part::Ore(Some((ore, gone))) => paint_ore(ore, square(FACE), *gone, window),
+                    // The others' names are level with its own.
+                    Part::Ore(None) => {}
                     // A pilot in general.
                     Part::Face(None) => {
                         icon(own::PILOT, square(FACE), t.text_secondary, window, cx)
@@ -743,16 +929,19 @@ impl Label {
 /// A part of a line.
 enum Part<'a> {
     Face(&'a Face),
+    Ore(&'a Ore),
     Text(&'a ShapedLine),
     Eye(Eye, Rgb),
     Own(Own),
 }
 
-/// What of my characters is by a system, to point at.
+/// What's by a system's name to point at: what's there of my characters, or
+/// a site, by its place in the system's list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Shown {
     Faces,
     Own(Own),
+    Site(usize),
 }
 
 impl Shown {
@@ -761,8 +950,18 @@ impl Shown {
         match self {
             Shown::Faces => 0,
             Shown::Own(own) => 1 + own as usize,
+            Shown::Site(i) => 1 + Own::ALL.len() + i,
         }
     }
+}
+
+/// Grey if it's gone.
+fn paint_ore(ore: &Arc<RenderImage>, at: Bounds<Pixels>, gone: bool, window: &mut Window) {
+    let _ = window.paint_image(at, at, Corners::default(), ore.clone(), 0, gone);
+}
+
+fn square_at((x, y): XY, side: f32) -> Bounds<Pixels> {
+    Bounds::new(pt((x.round(), y.round())), gpui::size(px(side), px(side)))
 }
 
 fn icon(
@@ -1184,11 +1383,17 @@ impl Scene {
         // Without its name nothing says where a gate goes, or answers there.
         let end = |l: &Label| Some((l.region?, l.end?));
         let ends = labels.iter().filter_map(end).collect();
-        let of = |l: &Label| Some((l.system?, l.area()));
+        let of = |l: &Label| {
+            let system = l.system?;
+            Some(l.areas().map(move |area| (system, area)))
+        };
         let names = Names {
             regions: opens,
             ends,
-            systems: pointed.iter().chain(&labels).filter_map(of).collect(),
+            systems: (pointed.iter().chain(&labels))
+                .filter_map(of)
+                .flatten()
+                .collect(),
             own: (pointed.iter().chain(&labels))
                 .filter_map(|l| Some((l.system?, l.own_areas())))
                 .flat_map(|(system, own)| own.into_iter().map(move |(s, a)| (system, s, a)))
@@ -1279,7 +1484,7 @@ impl Scene {
         r: f32,
     ) -> Vec<Dot> {
         let mut covered = Taken::default();
-        labels.for_each(|label| covered.add(label.area()));
+        (labels.flat_map(Label::areas)).for_each(|area| covered.add(area));
         let dot = |&n: &usize| {
             let (system, (x, y)) = (self.chart.nodes[n].system, places[n]);
             let area = ((x - r, y - r), (x + r, y + r));
@@ -1458,6 +1663,7 @@ impl Scene {
             }
         }
         let mut together = 0;
+        let mut ores: Vec<Ore> = Vec::new();
         if gap >= NOTES || ((all || picked) && self.notes_afar) {
             for note in (self.notes)(system, all && !picked) {
                 let ink = match note.stands_out {
@@ -1466,8 +1672,18 @@ impl Scene {
                 };
                 say_all(vec![(note.text.into(), ink)], shaped);
                 together += 1;
+                let ore = note.ore.and_then(|(ore, gone)| {
+                    let ore = self.ores.get(&ore)?.clone();
+                    Some((ore, gone))
+                });
+                ores.push(ore);
             }
         }
+        // One without a picture is in line with the others.
+        let first = lines.len() - ores.len();
+        let any = ores.iter().any(|ore| ore.is_some());
+        let ores = ores.into_iter().enumerate().filter(|_| any);
+        let ores = ores.map(|(i, ore)| (first + i, ore)).collect();
         // Up close, what matters is never left out for a neighbour; from
         // afar there may be fights everywhere.
         let matters = intel.is_some() || pilots.contains_key(&system);
@@ -1481,6 +1697,7 @@ impl Scene {
         let on_top = new || always || eye.is_some() || !faces.is_empty();
         let mut label = Label::new(at, lines, on_top).with_eye(eye.map(|e| (e, ink(e))));
         label.faces = (1, in_line);
+        label.ores = ores;
         label.measure();
         label.wants = self.own.get(&system).cloned().unwrap_or_default();
         if gap < NAMES && !all {
@@ -1527,7 +1744,7 @@ impl Scene {
                 let mut label = self.label(n, true, places[n], gap, &pilots, shaped, window);
                 label.own = std::mem::take(&mut label.wants);
                 label.measure();
-                pointed = Some((places[n], label));
+                pointed = Some((n, label));
             }
             let is_new = |i: &&Intel| i.age(self.now) == Age::New;
             // On New Eden from afar, only what's newly reported: a watched
@@ -1645,18 +1862,65 @@ impl Scene {
                 placed = true;
             }
             // The longer one is there instead.
-            let is_pointed = pointed.as_ref().is_some_and(|(p, _)| p == at);
+            let is_pointed = pointed.as_ref().is_some_and(|(n, _)| places[*n] == *at);
             if placed && is_pointed && label.region.is_none() {
                 short = Some(label.spot);
-                return false;
+                label.behind = true;
             }
             placed
         });
         for (_, label) in &mut labels {
             label.add_own(&mut taken, &dots);
         }
-        let pointed = pointed.map(|(at, mut label)| {
-            label.put(at, r, short, map, &beside);
+        let picked = self.picked.map(|n| self.chart.nodes[n].system);
+        // The icons of all come first: labels never cost another's.
+        for labelled in [false, true] {
+            if labelled && !self.site_labels {
+                break;
+            }
+            for (_, label) in &mut labels {
+                // Not from afar.
+                let near = gap >= NAMES || label.system == picked;
+                let Some(system) = label.system.filter(|_| near && !label.lone) else {
+                    continue;
+                };
+                if !labelled {
+                    if let Some(sites) = self.sites_of(system, label, None, shaped, window) {
+                        label.add_sites(sites, &BOTH, &mut taken, &dots);
+                    }
+                    continue;
+                }
+                for (most, side) in ways_to_name(label.together > 0) {
+                    let sites = self.sites_of(system, label, Some(most), shaped, window);
+                    let added = |sites| label.add_sites(sites, &[side], &mut taken, &dots);
+                    if sites.is_none_or(added) {
+                        break;
+                    }
+                }
+            }
+        }
+        // The longer one in its place has them as it had.
+        let behind = labels.iter().find(|(_, label)| label.behind);
+        let behind = behind.and_then(|(_, label)| label.sites.as_ref());
+        let behind = behind.map(|sites| (sites.named, sites.at.1));
+        let short_at = labels.iter().find(|(_, label)| label.behind);
+        let short_at = short_at.map_or(0.0, |(_, label)| label.at.1);
+        labels.retain(|(_, label)| !label.behind);
+        let pointed = pointed.map(|(n, mut label)| {
+            label.put(places[n], r, short, map, &beside);
+            // The card has what the others say here.
+            if let Some((named, y)) = behind.filter(|_| Some(n) == self.picked) {
+                let system = self.chart.nodes[n].system;
+                let nothing = Taken::default();
+                if let Some(sites) = self.sites_of(system, &label, named, shaped, window) {
+                    label.add_sites(sites, &BOTH, &mut Taken::default(), &nothing);
+                }
+                // Over the name, if they were.
+                let top = label.at.1;
+                if let Some(sites) = label.sites.as_mut().filter(|_| y < short_at) {
+                    sites.at.1 = top - sites.size().1;
+                }
+            }
             label
         });
         let mut labels: Vec<Label> = labels.into_iter().map(|(_, label)| label).collect();
@@ -1697,6 +1961,53 @@ impl Scene {
             }
         }
         (labels, pointed)
+    }
+
+    /// The icons for under the name of `system`, and how many are neither
+    /// among them nor in the words of its `label`; `named`, each with its
+    /// site's name, of so many characters at most.
+    fn sites_of(
+        &self,
+        system: usize,
+        label: &Label,
+        named: Option<usize>,
+        shaped: &mut Shaped,
+        window: &Window,
+    ) -> Option<Sites> {
+        let mut icons = (self.icons)(system);
+        // The words go all together where there's no room.
+        if label.together > 0 {
+            icons.in_words = 0;
+        }
+        let (shown, more) = match named {
+            Some(_) => icons.with_labels(),
+            None => (icons.shown.len(), icons.more + icons.in_words),
+        };
+        let ink = self.tokens.text;
+        let all = self.sites.get(&system);
+        let mut name = |i: usize, most| {
+            let name = all
+                .and_then(|sites| sites.get(i))
+                .map_or("", |s| s.name.as_str());
+            let said = mining::cut(name, most).into();
+            shaped.shape(said, text::DETAIL, ink, window)
+        };
+        let ores = icons.shown.iter().take(shown);
+        let ores = ores.filter(|(_, ore)| self.ores.contains_key(ore));
+        let names = ores.clone().filter_map(|(i, _)| Some(name(*i, named?)));
+        let names = names.collect();
+        let ores = ores.filter_map(|(i, ore)| Some((*i, self.ores.get(ore)?.clone())));
+        let ores: Vec<(usize, Arc<RenderImage>)> = ores.collect();
+        let ink = self.tokens.text_secondary;
+        let more = (more > 0 && !ores.is_empty())
+            .then(|| shaped.shape(format!("+{more}").into(), text::DETAIL, ink, window));
+        (!ores.is_empty()).then_some(Sites {
+            at: label.at,
+            ores,
+            names,
+            named,
+            more,
+        })
     }
 
     fn name(
@@ -1871,6 +2182,75 @@ mod tests {
         taken.add(((0.0, 598.0), (300.0, 602.0)));
         assert!(label.place((100.0, 600.0), 5.0, &mut taken, &Taken::default(), &beside));
         assert_eq!(label.lines.len(), 2);
+    }
+
+    #[test]
+    fn sites_never_cost_a_name_its_place() {
+        let ore = || {
+            let pixel = image::Frame::new(image::RgbaImage::new(1, 1));
+            Arc::new(RenderImage::new([pixel]))
+        };
+        let sites = |n: usize| Sites {
+            at: (0.0, 0.0),
+            ores: (0..n).map(|i| (i, ore())).collect(),
+            names: Vec::new(),
+            named: None,
+            more: None,
+        };
+        let none = Taken::default();
+        let label = |spot, sites, taken: &mut Taken| {
+            let mut label = Label::new((100.0, 100.0), vec![], false);
+            (label.size, label.spot) = ((50.0, 17.0), spot);
+            label.add_sites(sites, &BOTH, taken, &none);
+            assert_eq!(label.at, (100.0, 100.0));
+            label.sites.map(|sites| sites.area())
+        };
+        let mut taken = Taken::default();
+        // Four are wider than the name: away from its system.
+        let under = Some(((100.0, 117.0), (178.0, 117.0 + SITE_LINE)));
+        assert_eq!(label(0, sites(4), &mut taken), under);
+        // What they take, nobody else gets: over it then.
+        let over = Some(((72.0, 80.0), (150.0, 80.0 + SITE_LINE)));
+        assert_eq!(label(2, sites(4), &mut taken), over);
+        // No room: none, rather than some.
+        assert_eq!(label(0, sites(2), &mut taken), None);
+        // To point at, each by its place in the list.
+        let mut there = sites(2);
+        there.at = (10.0, 10.0);
+        let icons: Vec<_> = there.icons().map(|(i, (at, _))| (i, at)).collect();
+        assert_eq!(icons, [(0, (10.0, 11.0)), (1, (30.0, 11.0))]);
+        // With what each shows, one under the other.
+        there.names = vec![ShapedLine::default(); 2];
+        let icons: Vec<_> = there.icons().map(|(i, (at, _))| (i, at)).collect();
+        assert_eq!(icons, [(0, (10.0, 11.0)), (1, (10.0, 11.0 + SITE_LINE))]);
+        assert_eq!(there.size(), (FACE + PIECE_GAP, 2.0 * SITE_LINE));
+
+        // Labels take the place of the icons where there's room.
+        let mut taken = Taken::default();
+        let mut label = Label::new((100.0, 100.0), vec![], false);
+        label.size = (50.0, 17.0);
+        label.add_sites(sites(2), &BOTH, &mut taken, &none);
+        label.add_sites(there, &BOTH, &mut taken, &none);
+        let there = label.sites.as_ref().expect("they had room");
+        assert!(there.names.len() == 2 && there.at == (100.0, 117.0));
+        // And leave them alone where there's none.
+        let mut taken = Taken::default();
+        let mut label = Label::new((100.0, 100.0), vec![], false);
+        label.size = (50.0, 17.0);
+        taken.add(((100.0, 117.0 + SITE_LINE), (150.0, 200.0)));
+        taken.add(((100.0, 50.0), (150.0, 90.0)));
+        label.add_sites(sites(2), &BOTH, &mut taken, &none);
+        let mut named = sites(2);
+        named.names = vec![ShapedLine::default(); 2];
+        label.add_sites(named, &BOTH, &mut taken, &none);
+        assert!(label.sites.is_some_and(|sites| sites.names.is_empty()));
+
+        // Under the name as long as there's a way, and only there with words.
+        let ways = |words| ways_to_name(words).collect::<Vec<_>>();
+        let under = [mining::LONGEST, mining::SHORT].map(|most| (most, Side::Under));
+        assert_eq!(ways(true), under);
+        assert_eq!(ways(false)[..2], under);
+        assert!(ways(false)[2..].iter().all(|(_, side)| *side == Side::Over));
     }
 
     #[test]

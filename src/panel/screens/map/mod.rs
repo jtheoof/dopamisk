@@ -22,6 +22,7 @@ mod view;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{prelude::*, Context, Entity, Task, Window};
@@ -30,6 +31,7 @@ use gpui_kit_assets::IconName;
 use self::own::Own;
 use super::intel_window::IntelWindow;
 use super::{Screen, Shared};
+use crate::assets::load::{self, Disk, Esi, Prices};
 use crate::config::{FeedAt, Following, MapSettings};
 use crate::eve_api::Api;
 use crate::eve_data::{self, universe::Universe};
@@ -60,6 +62,8 @@ use crate::structures::kinds;
 
 /// How often the ages of the intel move on, and EVE may be asked again.
 const TICK: Duration = Duration::from_secs(5);
+/// Seconds before EVE is asked for prices again if it didn't answer.
+const PRICES_AGAIN: i64 = 300;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -209,6 +213,10 @@ pub struct Map {
     reach: Rc<Reach>,
     /// Sites to mine.
     sites: Rc<Sites>,
+    /// What ore is worth, and when to ask EVE again, in Unix time; none while
+    /// it's being asked.
+    prices: Arc<Prices>,
+    prices_next: Option<i64>,
     painted: Rc<Painted>,
     /// What was reported, and who is in Local where somebody watches.
     reported: Rc<Known>,
@@ -334,6 +342,8 @@ impl Screen for Map {
             new_eden,
             reach: Rc::default(),
             sites: shared.mining.read(cx).sites.clone(),
+            prices: Arc::default(),
+            prices_next: Some(0),
             painted: Rc::new(Painted {
                 systems: Vec::new(),
                 legend: Vec::new(),
@@ -443,6 +453,7 @@ impl Screen for Map {
                     cx.background_executor().timer(TICK).await;
                     let there = this.update(cx, |map, cx| {
                         map.ask_status(cx);
+                        map.ask_prices(cx);
                         // When sites are back is said in minutes.
                         let sites = map.mode == Mode::Mining && !map.sites.is_empty();
                         let next = now() / 60 != std::mem::replace(&mut minute, now() / 60);
@@ -470,6 +481,7 @@ impl Screen for Map {
         });
         if visible {
             self.ask_status(cx);
+            self.ask_prices(cx);
             self.shared.logins.update(cx, |l, cx| l.look(cx));
             self.shared.waypoints.update(cx, |w, cx| w.look(cx));
         } else {
@@ -940,6 +952,7 @@ impl Map {
         self.settings.colors = mode.key().into();
         self.shared
             .edit(cx, move |c| c.map.colors = mode.key().into());
+        self.ask_prices(cx);
         self.changed(cx);
     }
 
@@ -1180,6 +1193,8 @@ impl Map {
                 .map(|(from, reach)| (*from, reach)),
             sites: &self.sites,
             filter: self.settings.sites,
+            // Only for what's said.
+            pictured: &[],
         }
     }
 
@@ -1196,6 +1211,28 @@ impl Map {
                 map.timer.done(status.is_complete());
                 map.status = Rc::new(status);
                 map.changed(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// What ore is worth, while there are sites to show: EVE has other
+    /// prices once an hour at most.
+    fn ask_prices(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.shown && self.mode == Mode::Mining && !self.sites.is_empty();
+        if !wanted || self.prices_next.is_none_or(|next| now() < next) {
+            return;
+        }
+        self.prices_next = None;
+        let last = self.prices.clone();
+        let asked = cx.background_spawn(async move { load::prices(&Esi, &Disk::shared(), last) });
+        cx.spawn(async move |this, cx| {
+            let prices = asked.await;
+            let _ = this.update(cx, |map, cx| {
+                // Without an answer, not at once again.
+                map.prices_next = Some(prices.until().max(now() + PRICES_AGAIN));
+                map.prices = prices;
+                cx.notify();
             });
         })
         .detach();

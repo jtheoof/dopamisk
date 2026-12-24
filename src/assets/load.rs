@@ -96,6 +96,43 @@ pub struct Prices {
     until: i64,
 }
 
+impl Prices {
+    /// When EVE may have others, in Unix time.
+    pub fn until(&self) -> i64 {
+        self.until
+    }
+}
+
+/// EVE's average prices, asked for if `kept` and those on disk are too old:
+/// the map and Assets share them. The old ones if EVE doesn't answer.
+pub fn prices(eve: &impl Eve, disk: &Disk, kept: Arc<Prices>) -> Arc<Prices> {
+    // One at a time: the next one finds them on disk.
+    static ASKING: Mutex<()> = Mutex::new(());
+    let _one = ASKING.lock().unwrap_or_else(PoisonError::into_inner);
+    if now() < kept.until {
+        return kept;
+    }
+    let kept = match disk.read::<Prices>("prices") {
+        Some(newer) if newer.until > kept.until => Arc::new(newer),
+        _ => kept,
+    };
+    if now() < kept.until {
+        return kept;
+    }
+    let Some(prices) = eve.prices() else {
+        return kept;
+    };
+    let each = prices.into_iter();
+    let each = each.filter_map(|p| Some((p.type_id, p.average_price?)));
+    let prices = Prices {
+        each: each.collect(),
+        until: now() + HOUR,
+    };
+    let _writing = changing();
+    disk.write("prices", &prices);
+    Arc::new(prices)
+}
+
 /// What to order places by.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -383,17 +420,8 @@ pub fn refresh(
     kept.holdings.retain(|h| ids.contains(&h.id));
     kept.take_newer(disk.kept());
     kept.troubles.clear();
-    if !characters.is_empty() && now() >= kept.prices.until {
-        if let Some(prices) = eve.prices() {
-            let each = prices.into_iter();
-            let each = each.filter_map(|p| Some((p.type_id, p.average_price?)));
-            kept.prices = Arc::new(Prices {
-                each: each.collect(),
-                until: now() + HOUR,
-            });
-            let _one = changing();
-            disk.write("prices", &*kept.prices);
-        }
+    if !characters.is_empty() {
+        kept.prices = prices(eve, disk, kept.prices);
     }
     for (id, name) in characters {
         let last = kept.holdings.iter().position(|h| h.id == *id);
@@ -759,6 +787,29 @@ pub mod tests {
         assert_eq!(kept.holdings.len(), 1);
         assert_eq!(disk.kept().holdings.len(), 1);
         assert_eq!(disk.choices(), choices, "not a character's");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn prices_are_asked_for_once_an_hour_by_whoever_needs_them() {
+        let (disk, dir) = folder("prices");
+        let eve = Fake::default();
+        let first = prices(&eve, &disk, Arc::default());
+        assert_eq!(first.each[&34], 4.);
+        assert!(first.until() > now() + HOUR - 60);
+        // Kept, on disk for the next run, and for the assets.
+        prices(&eve, &disk, first.clone());
+        assert_eq!(prices(&eve, &disk, Arc::default()), first);
+        refresh(&eve, &disk, Kept::default(), &two(), |_| {});
+        assert_eq!(eve.asked("prices"), 1);
+        // Too old.
+        let old = Prices {
+            until: 1,
+            ..(*first).clone()
+        };
+        disk.write("prices", &old);
+        prices(&eve, &disk, Arc::new(old));
+        assert_eq!(eve.asked("prices"), 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -5,7 +5,10 @@
 //! far as one can expect. That's worked out when it's read, so timers run
 //! on with Dopamisk closed.
 
-use crate::eve_data::sites::{key, Kind};
+use crate::eve_data::{
+    self,
+    sites::{key, Kind},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
@@ -118,6 +121,8 @@ impl Now {
 pub struct Site {
     pub name: String,
     pub kind: Kind,
+    /// What's mined there, by type, as far as its name says.
+    pub ores: Vec<u32>,
     pub now: Now,
     pub respawn: Option<i64>,
     /// Whose word `now` is, and from when.
@@ -238,6 +243,7 @@ impl Book {
                 let site = Site {
                     name: report.name.clone(),
                     kind: report.kind,
+                    ores: Vec::new(),
                     now: report.state.at(now),
                     respawn: report.respawn,
                     source: told.source.clone(),
@@ -257,7 +263,8 @@ impl Book {
             }
         }
         let mut systems: HashMap<u32, Vec<Site>> = HashMap::new();
-        for ((system, ..), (site, _)) in places {
+        for ((system, ..), (mut site, _)) in places {
+            site.ores = eve_data::sites().ores(&site.name);
             systems.entry(system).or_default().push(site);
         }
         for sites in systems.values_mut() {

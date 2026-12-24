@@ -384,28 +384,72 @@ the dot is over the name's plate. From so far that a ring has no room, under
 2 px in radius, a hollow dot is grey: dimmer, it would say "mined out". The
 client writes how many there are in the dot: ours are too small for it.
 
-By the name, up close, is what one would go there for, in words of ours and
-never a website's:
+By the name is what one would go there for. A site that's available, if its
+name says what's mined there, is **an icon**, with the site's name after it if
+Site Labels is on (below), and no other words: EVE's own of that ore, ice or
+gas, or of the mineral an array is named after, as big as a portrait (18 px)
+and without the empty edges it comes with, as a rock would be a speck. One a
+site, of what its name says first, four at most and then "+2" in
+`text-secondary`, which also counts those whose words aren't there. They have
+a line of their own under the name and what else is said there, or over it,
+and are placed when all names are: a line that has no room isn't there, whole,
+and never costs a name its place. They come out with the names, and not from
+afar. An icon has a tooltip with the site's name and how it is, and a click on
+it opens the system's card, so it has the `hover` and `pressed` fills. The
+image server gave the same picture for the grades compared, and a badge of
+ours can't be read at that size: the name says it.
+
+The rest has words, up close, ours and never a website's. So has everything
+with Pictures off, or until the pictures come:
 
 | | Says | Colour |
 |---|---|---|
-| Some are available | only those, by name alone; "…, back by now" if nobody saw it | `text` |
+| Some are available | only those, by an icon or their name alone; "…, back by now" if nobody saw it | `text` |
 | None is | the next one back, "…, back in 2h 38m", with "at most" if only the longest it takes is known, or "…, mined out" if not even that | `text-secondary` |
 | Some may be there, and none is available | the next one back, then those: "…, upgrade installed" or "…, could be there" | `text-secondary` |
 
 Not in the dots' blues: one is nearly Nord's `primary`, which is the
-characters' line. Three sites, then "+2 more", which counts only what would
-be said; a fourth has the line that "+1 more" would take. Names are whole,
-but for those over 50 characters, longer than any of the game's: they end in
-"…", before the state. Where there's no room the sites go all together, as a
-few of them would look like all.
+characters' line. Three sites, then "+2 more", which counts only what would be
+said; a fourth has the line that "+1 more" would take. Names are whole, but
+for those over 50 characters, longer than any of the game's: they end in "…",
+before the state. Where there's no room the sites go all together, as a few of
+them would look like all.
 
-Pointing at a system, from afar too, says all its sites with whole names, 12
-and then "+5 more", in the same two colours, unless intel has a card there.
-That's over the other names, which stay where they are, starts where the
-short one was, stays in the window and drops nothing. A system that's picked
-keeps the short one: its card has the rest, each with who told of it and
-when.
+"Site Labels", a checkbox on the Colours line, right of the choice of sites
+and there only with Mining, is for those who don't know the icons yet, and on
+at first. Each icon then has a line of its own, with the site's name after it
+in `text`, as on the card. Three lines, then "+2"; a fourth has the line that
+"+1" would take. Labels are placed when all icons are, and only where there's
+room for all of a system's. They go under the name, whole, or else with those
+over 24 characters cut: "Isogen Prospecting Ar… 3", as a number at the end
+stays. Then over the name, but not if there are words under it, or half of a
+system's sites would be at each side. Where none of that has room there are
+the icons alone, which may be over a name with words under it: that's better
+than none. With Pictures off there are no icons, and the checkbox is disabled.
+
+Pointing at a system, from afar too, says all its sites with whole names, each
+after its icon, grey if it's mined out, 12 and then "+5 more", in the same two
+colours, unless intel has a card there, which takes the place of the icons as
+well as the name's. That's over the other names, which stay where they are,
+starts where the short one was, stays in the window and drops nothing. A
+system that's picked keeps the short one, if it has one: its card has the
+rest.
+
+On the card a site is a 24 px row: a caret, its icon at 20 px (grey and dimmed
+if it's mined out, its place empty if the name doesn't say what's there), its
+name, and how it is at the right. The name's tooltip says who told of it and
+when. A press, Enter or Space opens it, one at a time, to 20 px lines in line
+with its name: for each ore the m³ of a unit and about how many ISK a m³ is
+worth, how long it takes to come back, and the source. The card gets longer at
+its bottom, so its rows stay where they are. Without room there the sites
+scroll, and it only grows at its top if what's open wouldn't fit. A card with
+sites is never the narrow one: their names are long.
+
+The price is EVE's average one, "about" as it's no offer. The raw ore's by its
+m³; where EVE has none, the compressed one's by the m³ of the raw ore, and the
+`?` beside it says so. "Unknown" without either. A site named after a mineral
+says "For Mexallon", and has no price: nobody mines a mineral, and at 0.01 m³ a
+unit it would read far too high next to the ores.
 
 In the legend the rings are "Upgrade installed" if that's so of all those
 shown, or else "Could be there".
@@ -1408,8 +1452,8 @@ any case. From afar, without names, portraits and houses stay alone by their
 system, as towers do; on all of New Eden only the rings do. The options have
 a line for them, Icons, a checkbox each; if a login doesn't allow one that's
 on, a warning at its end says whose, with the way to Characters. The icon for
-assets is the only one that a press does something with, so it alone has the
-`hover` and `pressed` fills.
+assets is the only one of them that a press does something with, so it alone
+has the `hover` and `pressed` fills.
 
 **What something on the map is about is marked by corners**, as the
 client marks what's selected: those of a square around the system, off
@@ -1458,8 +1502,9 @@ brings it to where Focus Current Location would, at the same zoom: a
 glide of 300 ms, fast then slowing down; at once on a chart that wasn't
 drawn the frame before, and when the desktop asks for less motion. One
 well inside moves nothing. It waits while the map is held, while the
-pointer or the keyboard is on a card, while a system's menu is open, its
-submenus included, and for 4 s after any of these, or after the player
+pointer or the keyboard is on a card, while the pointer is on a system with
+sites to mine or on a site's icon, while a site is open in the card, while a
+system's menu is open, its submenus included, and for 4 s after any of these, or after the player
 moved or zoomed the map or picked a system from elsewhere: then it goes.
 
 The card for new intel, which opens by itself or when its system is pointed

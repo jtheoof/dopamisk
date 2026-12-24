@@ -13,6 +13,7 @@ const JSON: &str = include_str!("../../assets/eve/sites.json");
 const ASTEROID: u32 = 25;
 const ICE: u32 = 465;
 const GAS: u32 = 711;
+const MINERAL: u32 = 18;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -42,8 +43,12 @@ struct File {
 pub struct Sites {
     /// As [`key`] makes them, in every language, to the English name.
     names: HashMap<String, (String, Kind)>,
-    /// What's mined, as [`key`] makes them.
-    mined: Vec<(String, Kind)>,
+    /// What's mined, as [`key`] makes them, and its type.
+    mined: Vec<(String, Kind, u32)>,
+    /// The minerals, which some sites are named after, and their types.
+    minerals: Vec<(String, u32)>,
+    /// The type each is once compressed.
+    compressed: HashMap<u32, u32>,
 }
 
 /// In bytes. The game's names are half as long; what's longer is no name,
@@ -53,6 +58,15 @@ const LONGEST: usize = 200;
 /// Gas sites, which are in none of CCP's data: the last word of the names
 /// the game has for them.
 const GAS_SITES: [&str; 2] = ["reservoir", "nebula"];
+
+/// Ice whose types have another name than their belts: those kept the old
+/// one.
+const OLD_ICE: [(&str, &str); 4] = [
+    ("thick blue ice", "blue ice iv grade"),
+    ("pristine white glaze", "white glaze iv grade"),
+    ("smooth glacial mass", "glacial mass iv grade"),
+    ("enriched clear icicle", "clear icicle iv grade"),
+];
 
 /// Lowercase words with one space between, and no punctuation.
 pub fn key(name: &str) -> String {
@@ -89,26 +103,104 @@ impl Sites {
             }
             names.insert(key(&name), (name, kind));
         }
-        let mut mined: Vec<(String, Kind)> = Vec::new();
+        let mut mined: Vec<(String, Kind, u32)> = Vec::new();
+        let mut minerals = Vec::new();
+        let mut pressed: HashMap<String, u32> = HashMap::new();
         for t in types.all() {
             let Some(group) = types.group_of(t.id) else {
                 continue;
             };
             let name = key(&t.name);
-            if t.name.starts_with("Compressed") {
+            if let Some(raw) = name.strip_prefix("compressed ") {
+                pressed.insert(raw.to_string(), t.id);
+            } else if name.starts_with("batch compressed ") {
                 continue;
+            } else if group.id == MINERAL {
+                minerals.push((name, t.id));
             } else if group.id == ICE {
-                mined.push((name, Kind::Ice));
+                mined.push((name, Kind::Ice, t.id));
             } else if group.id == GAS {
-                mined.push((name, Kind::Gas));
+                mined.push((name, Kind::Gas, t.id));
             } else if group.category == ASTEROID {
                 let mercoxit = group.name == "Mercoxit";
-                mined.push((name, if mercoxit { Kind::Mercoxit } else { Kind::Ore }));
+                let kind = if mercoxit { Kind::Mercoxit } else { Kind::Ore };
+                mined.push((name, kind, t.id));
             }
         }
+        for (old, new) in OLD_ICE {
+            let new = mined.iter().find(|(name, ..)| name == new);
+            let id = new.map(|(.., id)| *id);
+            mined.extend(id.map(|id| (old.to_string(), Kind::Ice, id)));
+        }
         mined.sort();
-        mined.dedup();
-        Ok(Sites { names, mined })
+        mined.dedup_by(|a, b| (&a.0, a.1) == (&b.0, b.1));
+        let compressed = mined.iter();
+        let compressed = compressed.filter_map(|(name, _, id)| Some((*id, *pressed.get(name)?)));
+        Ok(Sites {
+            compressed: compressed.collect(),
+            names,
+            mined,
+            minerals,
+        })
+    }
+
+    /// What's mined whose name has a word of `key` first, and all of whose
+    /// words are in it.
+    fn named_in<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a (String, Kind, u32)> {
+        // Sorted, and a space comes before any letter: those whose first
+        // word is one of its words are side by side.
+        let words: BTreeSet<&str> = key.split(' ').filter(|w| !w.is_empty()).collect();
+        words.into_iter().flat_map(move |word| {
+            let from = self
+                .mined
+                .partition_point(|(what, ..)| what.as_str() < word);
+            let first = move |what: &str| what.split(' ').next() == Some(word);
+            let here = self.mined[from..].iter();
+            let here = here.take_while(move |(what, ..)| first(what));
+            here.filter(move |(what, ..)| has_words(key, what))
+        })
+    }
+
+    /// The types mined at a site, by its name and in its order: of
+    /// "Nocxite III-Grade", that grade and not Nocxite as well. If it
+    /// names none, the minerals it's for, as an array's does. None for a
+    /// name that doesn't say.
+    pub fn ores(&self, name: &str) -> Vec<u32> {
+        if name.len() > LONGEST {
+            return Vec::new();
+        }
+        let key = format!(" {} ", key(name));
+        let found = self.named_in(key.trim());
+        let place = |what: &str, id: u32| {
+            let at = key.find(&format!(" {what} "))?;
+            Some((at, std::cmp::Reverse(what.len()), id))
+        };
+        let mut found: Vec<_> = found.filter_map(|(what, _, id)| place(what, *id)).collect();
+        if found.is_empty() {
+            let minerals = self.minerals.iter();
+            found.extend(minerals.filter_map(|(what, id)| place(what, *id)));
+        }
+        found.sort();
+        // The longest at each place, and no part of it by itself.
+        let mut end = 0;
+        found.retain(|&(at, std::cmp::Reverse(long), _)| {
+            let apart = at >= end;
+            if apart {
+                end = at + 1 + long;
+            }
+            apart
+        });
+        found.into_iter().map(|(.., id)| id).collect()
+    }
+
+    /// Whether it's a mineral: a site is for it, and nobody mines it.
+    pub fn is_mineral(&self, id: u32) -> bool {
+        self.minerals.iter().any(|(_, mineral)| *mineral == id)
+    }
+
+    /// What an ore is once compressed, unit for unit.
+    pub fn compressed(&self, ore: u32) -> Option<u32> {
+        self.compressed.get(&ore).copied()
     }
 
     /// The place to mine that `text` is the name of. One the game doesn't
@@ -147,19 +239,7 @@ impl Sites {
         } else if gas {
             Kind::Gas
         } else {
-            // Sorted, and a space comes before any letter: those whose first
-            // word is one of its words are side by side.
-            let mut kinds: Vec<Kind> = Vec::new();
-            let words: BTreeSet<&str> = key.split(' ').filter(|w| !w.is_empty()).collect();
-            for word in words {
-                let from = self.mined.partition_point(|(what, _)| what.as_str() < word);
-                let first = |what: &str| what.split(' ').next() == Some(word);
-                let here = self.mined[from..]
-                    .iter()
-                    .take_while(|(what, _)| first(what));
-                let here = here.filter(|(what, _)| has_words(&key, what));
-                kinds.extend(here.map(|&(_, kind)| kind));
-            }
+            let mut kinds: Vec<Kind> = self.named_in(&key).map(|m| m.1).collect();
             kinds.sort();
             kinds.dedup();
             match kinds[..] {
@@ -192,10 +272,10 @@ mod tests {
     /// The quick way finds what trying each of them would.
     #[test]
     fn all_that_is_mined_is_found() {
-        for (what, kind) in &sites().mined {
+        for (what, kind, _) in &sites().mined {
             let found = sites().find(&format!("Some {what} here")).unwrap();
-            let all = sites().mined.iter().filter(|(w, _)| has_words(what, w));
-            let one = all.map(|(_, k)| *k).collect::<BTreeSet<_>>().len() == 1;
+            let all = sites().mined.iter().filter(|(w, ..)| has_words(what, w));
+            let one = all.map(|(_, k, _)| *k).collect::<BTreeSet<_>>().len() == 1;
             assert!(found.kind == *kind || !one, "{what}");
         }
     }
@@ -261,6 +341,59 @@ mod tests {
     }
 
     #[test]
+    fn ores_by_a_sites_name() {
+        let named = |id: &u32| crate::eve_data::types().get(*id).unwrap().name.as_str();
+        for (site, ores) in [
+            ("Large Nocxite Deposit", &["Nocxite"][..]),
+            // The grade, not what it's a grade of.
+            ("Nocxite III-Grade Deposit", &["Nocxite III-Grade"]),
+            ("nocxite  ii grade", &["Nocxite II-Grade"]),
+            ("White Glaze Belt", &["White Glaze"]),
+            ("Pristine White Glaze Belt", &["White Glaze IV-Grade"]),
+            ("Thick Blue Ice Belt", &["Blue Ice IV-Grade"]),
+            ("Smooth Glacial Mass Belt", &["Glacial Mass IV-Grade"]),
+            ("Enriched Clear Icicle Belt", &["Clear Icicle IV-Grade"]),
+            // In the order of the name.
+            (
+                "Large Crokite, Dark Ochre and Gneiss Deposit",
+                &["Crokite", "Dark Ochre", "Gneiss"],
+            ),
+            // One whose last word is an ore as well.
+            ("Nesosilicate Rakovene Field", &["Nesosilicate Rakovene"]),
+            ("Amber Cytoserocin Cloud", &["Amber Cytoserocin"]),
+            ("Fullerite-C50 (big)", &["Fullerite-C50"]),
+            // For a mineral.
+            ("Tritanium Prospecting Array 1", &["Tritanium"]),
+            ("Pyerite Prospecting Array 3", &["Pyerite"]),
+            ("Mexallon Prospecting Array 3", &["Mexallon"]),
+            ("Isogen Prospecting Array 1", &["Isogen"]),
+            ("Nocxium Prospecting Array 2", &["Nocxium"]),
+            ("Zydrine Prospecting Array 2", &["Zydrine"]),
+            ("Megacyte Prospecting Array 1", &["Megacyte"]),
+            // An ore says more than a mineral.
+            ("Nocxite Deposit for Nocxium", &["Nocxite"]),
+            // Nothing is better than something wrong.
+            ("Average Frontier Deposit", &[]),
+            ("Ice Belt", &[]),
+            ("Veldsparring", &[]),
+            ("", &[]),
+        ] {
+            let found = sites().ores(site);
+            let found: Vec<&str> = found.iter().map(named).collect();
+            assert_eq!(found, ores, "{site}");
+        }
+        assert!(sites().ores(&"Veldspar ".repeat(LONGEST)).is_empty());
+        for (name, mineral) in [("Nocxium Prospecting Array 2", true), ("Nocxite", false)] {
+            assert_eq!(sites().is_mineral(sites().ores(name)[0]), mineral, "{name}");
+        }
+        let compressed = |name: &str| sites().compressed(sites().ores(name)[0]);
+        let compressed = |name| compressed(name).as_ref().map(named);
+        assert_eq!(compressed("Nocxite"), Some("Compressed Nocxite"));
+        let thick = compressed("Thick Blue Ice");
+        assert_eq!(thick, Some("Compressed Blue Ice IV-Grade"));
+    }
+
+    #[test]
     fn other_text_is_no_site() {
         for text in [
             "",
@@ -269,6 +402,7 @@ mod tests {
             "Mined Out",
             "Available",
             "Guristas Haven",
+            "Tritanium",
             "Minor Threat Detection Array 1",
             "Reservoir",
             "Ice",

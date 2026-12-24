@@ -141,6 +141,9 @@ pub struct Inputs<'a> {
     pub reach: Option<(usize, &'a HashMap<usize, f32>)>,
     pub sites: &'a Sites,
     pub filter: Filter,
+    /// The ores there's a picture of: one that's available has that instead
+    /// of words by its system's name.
+    pub pictured: &'a [u32],
 }
 
 /// The colours of one mode, worked out once for all systems.
@@ -239,6 +242,8 @@ pub struct Note {
     pub text: String,
     /// It's what one looks for.
     pub stands_out: bool,
+    /// What's mined there, to draw before it, and whether it's gone.
+    pub ore: Option<(u32, bool)>,
 }
 
 impl Note {
@@ -246,6 +251,7 @@ impl Note {
         Note {
             text,
             stands_out: false,
+            ore: None,
         }
     }
 }
@@ -256,7 +262,8 @@ pub fn notes(mode: Mode, inputs: &Inputs, system: usize, all: bool, now: i64) ->
     if mode == Mode::Mining {
         let say = if all { mining::all } else { mining::short };
         let sites = inputs.sites.get(&system);
-        return sites.map_or(Vec::new(), |s| say(s, inputs.filter, now));
+        let say = |s: &Vec<_>| say(s, inputs.filter, inputs.pictured, now);
+        return sites.map_or(Vec::new(), say);
     }
     let note = note(mode, inputs, system).map(Note::quiet);
     note.into_iter().collect()
@@ -406,6 +413,7 @@ mod tests {
             reach: None,
             sites: &Sites::new(),
             filter: Filter::All,
+            pictured: &[],
         };
         Painted::new(mode, &inputs, shown)
     }
@@ -434,6 +442,7 @@ mod tests {
             reach: None,
             sites: &Sites::new(),
             filter: Filter::All,
+            pictured: &[],
         };
         let said = |system| note(Mode::Jumps, &inputs, system);
         assert_eq!((said(0), said(1)), (None, Some("9 jumps".into())));
@@ -468,6 +477,7 @@ mod tests {
             reach: None,
             sites: &Sites::new(),
             filter: Filter::All,
+            pictured: &[],
         };
         let said = |system| note(Mode::Kills, &inputs, system);
         assert_eq!((said(0), said(1)), (None, Some("1 ship destroyed".into())));
@@ -535,6 +545,7 @@ mod tests {
             reach: None,
             sites: &Sites::new(),
             filter: Filter::All,
+            pictured: &[],
         };
         let painted = Painted::new(Mode::Hostiles, &inputs, &[]);
         assert_eq!(
@@ -557,6 +568,7 @@ mod tests {
             reach: Some((from, &reach)),
             sites: &Sites::new(),
             filter: Filter::All,
+            pictured: &[],
         };
         let painted = Painted::new(Mode::JumpRange, &inputs, &[]);
         assert_eq!(painted.systems[from], Some(START));
