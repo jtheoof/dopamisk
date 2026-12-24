@@ -48,6 +48,30 @@ const TEXT: [&str; 4] = [
 const PNG: &str = "image/png";
 const HTML: &str = "text/html";
 
+/// Something for the clipboard.
+#[derive(Debug, Clone)]
+pub enum Put {
+    Png(Arc<[u8]>),
+    Text(Arc<str>),
+}
+
+impl Put {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Put::Png(png) => png,
+            Put::Text(text) => text.as_bytes(),
+        }
+    }
+
+    /// What it can be had as.
+    fn kinds(&self) -> &'static [&'static str] {
+        match self {
+            Put::Png(_) => &[PNG],
+            Put::Text(_) => &TEXT,
+        }
+    }
+}
+
 /// What was copied, if it's something to look for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Found {
@@ -96,12 +120,12 @@ trait Backend {
     fn read(&mut self) -> Option<String>;
     /// The same as a piece of a web page, if it was copied from one.
     fn read_html(&mut self) -> Option<String>;
-    fn copy_png(&mut self, png: Arc<[u8]>) -> Result<()>;
+    fn put(&mut self, what: Put) -> Result<()>;
 }
 
 enum Asked {
-    Copy {
-        png: Vec<u8>,
+    Put {
+        what: Put,
         done: mpsc::Sender<Result<()>>,
     },
     Paste(mpsc::Sender<Pasted>),
@@ -173,11 +197,11 @@ pub struct Asking {
 }
 
 impl Asking {
-    /// Put a PNG on the clipboard.
-    pub fn copy_png(&self, png: Vec<u8>) -> Result<()> {
+    /// Put something on the clipboard.
+    pub fn put(&self, what: Put) -> Result<()> {
         let (done, answer) = mpsc::channel();
         let gone = || anyhow!("the clipboard can't be reached");
-        self.ask(Asked::Copy { png, done }).ok_or_else(gone)?;
+        self.ask(Asked::Put { what, done }).ok_or_else(gone)?;
         answer.recv().map_err(|_| gone())?
     }
 
@@ -266,9 +290,9 @@ impl Watcher {
         }
         while let Ok(asked) = self.asked.try_recv() {
             match asked {
-                Asked::Copy { png, done } => {
+                Asked::Put { what, done } => {
                     let _ = done.send(match &mut backend {
-                        Some(backend) => backend.copy_png(png.into()),
+                        Some(backend) => backend.put(what),
                         None => Err(anyhow!("the clipboard can't be reached")),
                     });
                 }
@@ -449,7 +473,7 @@ mod tests {
         fn read_html(&mut self) -> Option<String> {
             None
         }
-        fn copy_png(&mut self, _: Arc<[u8]>) -> Result<()> {
+        fn put(&mut self, _: Put) -> Result<()> {
             Err(anyhow!("no"))
         }
     }
@@ -479,7 +503,7 @@ mod tests {
         assert!(matches!(asking.paste(), Pasted::Scan(Copied::DScan(_))));
         assert_eq!(asking.paste(), Pasted::OtherText);
         assert_eq!(asking.paste(), Pasted::NoText);
-        assert!(asking.copy_png(vec![]).is_err());
+        assert!(asking.put(Put::Text("a".into())).is_err());
         drop(asking);
         thread.join().unwrap();
     }

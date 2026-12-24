@@ -114,10 +114,14 @@ pub struct Answer {
 }
 
 /// An answer that isn't over by then never will be.
-const PATIENCE: Duration = Duration::from_secs(20);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(20);
 
 /// All of it, or what came until there's more than `longest`.
-fn read_all(mut from: impl Read, longest: u64, patience: Duration) -> Result<String, Trouble> {
+pub(crate) fn read_all(
+    mut from: impl Read,
+    longest: u64,
+    patience: Duration,
+) -> Result<String, Trouble> {
     let until = Instant::now() + patience;
     let (mut all, mut some) = (Vec::new(), [0; 8192]);
     loop {

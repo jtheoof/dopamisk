@@ -13,6 +13,7 @@ mod clock;
 mod config;
 mod cycle_state;
 mod daemon;
+mod dscan_site;
 mod eve_api;
 mod eve_data;
 mod eve_fonts;

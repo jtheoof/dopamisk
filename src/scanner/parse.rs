@@ -26,6 +26,30 @@ pub struct Entry {
     pub type_name: String,
     /// In metres; None where the game gives none ("-").
     pub distance: Option<f64>,
+    /// The same as the game wrote it, in the client's language.
+    pub away: String,
+}
+
+impl Copied {
+    /// It as the game copies it: only what was read, line by line.
+    pub fn text(&self) -> String {
+        match self {
+            Copied::Pilots(names) => names.join("\n"),
+            Copied::DScan(entries) => {
+                let line = |e: &Entry| {
+                    let Entry {
+                        type_id,
+                        name,
+                        type_name,
+                        away,
+                        ..
+                    } = e;
+                    format!("{type_id}\t{name}\t{type_name}\t{away}")
+                };
+                entries.iter().map(line).collect::<Vec<_>>().join("\n")
+            }
+        }
+    }
 }
 
 /// What `text` is, if it's a scan.
@@ -81,6 +105,7 @@ fn entry(line: &str) -> Option<Entry> {
         name: name.trim().to_string(),
         type_name: type_name.trim().to_string(),
         distance: self::distance(distance)?,
+        away: distance.trim().to_string(),
     })
 }
 
@@ -181,6 +206,10 @@ mod tests {
         assert_eq!(entries[0].distance, Some(1_234_000.));
         assert!((entries[1].distance.unwrap() / 149_597_870_700. - 14.3).abs() < 1e-6);
         assert_eq!(entries[2].distance, None);
+        // To share it, as it was copied.
+        assert_eq!(read(text).unwrap().text(), text.trim_end());
+        let pilots = read("Ana Prime\r\n\r\nBob Prime\r\n").unwrap();
+        assert_eq!(pilots.text(), "Ana Prime\nBob Prime");
     }
 
     #[test]

@@ -255,6 +255,9 @@ pub mod size {
     pub const TOTALS_W: Pixels = px(220.);
     pub const TOTALS_H: Pixels = px(180.);
     pub const NARROW: Pixels = px(720.);
+    /// The scanner's buttons are icons alone in a narrower window: the tabs
+    /// need room beside them.
+    pub const SCANNER_LABELS: Pixels = px(900.);
     /// The narrowest a column of the d-scan's parts gets.
     pub const PART_MIN: Pixels = px(280.);
     /// Its lines' amounts ("3", "12.1 AU") and "2 on grid" before them,

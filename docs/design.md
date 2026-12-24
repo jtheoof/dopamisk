@@ -662,6 +662,7 @@ taken:
 | Replace | gives way to paste another key or cookie where one is saved | after "Saved", in the form, before Check |
 | Unlock Keyring | has the desktop ask for the keyring's password | on the row of the source whose key is in it |
 | Log In Again | opens the form of a website that logged one out, its key or cookie field empty | on its row, where Unlock Keyring is; on its card; after its message in Intel |
+| Share on dscan.info | puts a scan on that website, for anyone with its link, and copies the link | the Intel Scanner, right of Copy as Image |
 | Reload | reads or asks again for what's shown, with the turning arrow | next to what it reloads |
 | Close … ("Close V-3YG7") | puts away a window, a tab or a panel; one a Show … button opened is put away by Hide … ("Hide Intel List") | its cross, at its top right (on a tab, at its right end); a box opened by a button: where that button was ("Close the Box") |
 | Dismiss | puts away a message once read | its cross, or after the message |

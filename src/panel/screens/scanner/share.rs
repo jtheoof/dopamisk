@@ -1,21 +1,23 @@
-//! A scan as a picture on the clipboard, to paste in a chat.
+//! A scan to paste in a chat: as a picture, or as a link to it on
+//! dscan.info.
 
 use std::time::Duration;
 
-use gpui::{AppContext as _, Context, Window};
+use gpui::{AppContext as _, ClipboardItem, Context, Window};
 
 use super::{Content, Scan, Scanner, Status};
+use crate::dscan_site;
 use crate::panel::theme::tokens;
 use crate::panel::tokens::{Rgb, Tokens};
 use crate::pilots;
-use crate::scanner::clipboard::Clipboard;
+use crate::scanner::clipboard::{Clipboard, Put};
 use crate::scanner::dscan::{distance, Filter, Section};
 use crate::scanner::picture::{Colours, Look, Picture, Table};
 use crate::scanner::pilots::{Column, Roster, Total};
 use crate::scanner::thousands;
 use crate::text_render::TextFont;
 
-/// A picture that takes longer says that it's being made.
+/// What takes longer says that it's under way.
 const SLOW: Duration = Duration::from_millis(150);
 /// Columns of a d-scan's parts.
 const STACKS: usize = 3;
@@ -25,7 +27,7 @@ const TOTALS: usize = 20;
 impl Scanner {
     /// Copy the scan shown as a picture, all its rows included.
     pub(super) fn copy_image(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.copying {
+        if self.copying || self.sharing {
             return;
         }
         // Who's a friend is the player's own: no flags in it, nor an order
@@ -55,7 +57,7 @@ impl Scanner {
         let work = cx.background_spawn(async move {
             let font = TextFont::load_or_bundled(Some("eve:evesansneue-regular"));
             match asking {
-                Some(asking) => asking.copy_png(picture.png(&font)?),
+                Some(asking) => asking.put(Put::Png(picture.png(&font)?.into())),
                 None => Err(anyhow::anyhow!("the clipboard can't be reached")),
             }
         });
@@ -76,6 +78,62 @@ impl Scanner {
             };
             let _ = this.update(cx, |s, cx| {
                 s.copying = false;
+                s.say(said, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Put the scan shown on dscan.info, all that was copied, and its link on
+    /// the clipboard. One that's there already isn't posted again.
+    pub(super) fn share(&mut self, cx: &mut Context<Self>) {
+        if self.copying || self.sharing {
+            return;
+        }
+        let Some(scan) = self.scan() else { return };
+        let (id, there) = (scan.id, scan.link.clone());
+        let copied = there.is_none().then(|| scan.copied.clone());
+        let asking = self.clipboard.as_ref().map(Clipboard::asking);
+        self.sharing = true;
+        let work = cx.background_spawn(async move {
+            let link = match (there, copied) {
+                (Some(link), _) => link,
+                (None, copied) => {
+                    let text = copied.map(|c| c.text()).unwrap_or_default();
+                    dscan_site::share(&text)?.url()
+                }
+            };
+            // The game may have the focus by now: then only this way works.
+            let put = asking.map(|a| a.put(Put::Text(link.as_str().into())));
+            Ok((link, put.is_some_and(|put| put.is_ok())))
+        });
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SLOW).await;
+            let _ = this.update(cx, |s, cx| {
+                if s.sharing {
+                    s.say(Status::Busy("Sharing on dscan.info…"), cx);
+                }
+            });
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let done: Result<(String, bool), dscan_site::Trouble> = work.await;
+            let _ = this.update(cx, |s, cx| {
+                s.sharing = false;
+                let said = match done {
+                    Ok((link, copied)) => {
+                        if !copied {
+                            cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                        }
+                        if let Some(scan) = s.scans.iter_mut().find(|scan| scan.id == id) {
+                            scan.link = Some(link);
+                        }
+                        Status::Done("Shared. The link is copied: paste it in a chat.")
+                    }
+                    // Its own words, as they end.
+                    Err(e @ dscan_site::Trouble::Refused(_)) => Status::Problem(e.to_string()),
+                    Err(e) => Status::Problem(format!("No link to the scan: {e}.")),
+                };
                 s.say(said, cx);
             });
         })

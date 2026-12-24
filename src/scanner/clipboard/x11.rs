@@ -1,9 +1,8 @@
 //! The clipboard of the X server, told of changes by XFIXES.
 
-use super::{html_kind, readable, text_kind, Backend, LONGEST, LONGEST_HTML, PATIENCE};
+use super::{html_kind, readable, text_kind, Backend, Put, LONGEST, LONGEST_HTML, PATIENCE};
 use anyhow::{bail, Context, Result};
 use std::os::fd::{AsFd as _, BorrowedFd};
-use std::sync::Arc;
 use std::time::Instant;
 use x11rb::connection::{Connection as _, RequestConnection as _};
 use x11rb::protocol::xfixes::{ConnectionExt as _, SelectionEventMask};
@@ -23,6 +22,9 @@ x11rb::atom_manager! {
         TARGETS,
         INCR,
         PNG: b"image/png",
+        UTF8_STRING,
+        TEXT_UTF8: b"text/plain;charset=utf-8",
+        TEXT_PLAIN: b"text/plain",
         DOPAMISK_CLIPBOARD,
     }
 }
@@ -33,13 +35,13 @@ const MOST_KINDS: usize = 256;
 pub struct X11 {
     conn: RustConnection,
     root: Window,
-    /// Told of changes, and the owner of our pictures.
+    /// Told of changes, and the owner of what we copy.
     window: Window,
     atoms: Atoms,
     /// Since when the clipboard's is the text to ask for.
     since: Timestamp,
     changed: bool,
-    picture: Option<Arc<[u8]>>,
+    copied: Option<Put>,
 }
 
 fn make_window(conn: &RustConnection, root: Window) -> Result<Window> {
@@ -82,7 +84,7 @@ impl X11 {
             atoms,
             since: x11rb::CURRENT_TIME,
             changed: false,
-            picture: None,
+            copied: None,
         })
     }
 
@@ -94,10 +96,10 @@ impl X11 {
             }
             Event::SelectionRequest(ev) => self.hand_over(ev)?,
             Event::SelectionClear(_) => {
-                // It may be about the picture before this one.
+                // It may be about what was copied before this.
                 let owner = self.conn.get_selection_owner(self.atoms.CLIPBOARD)?;
                 if owner.reply()?.owner != self.window {
-                    self.picture = None;
+                    self.copied = None;
                 }
             }
             _ => {}
@@ -105,31 +107,47 @@ impl X11 {
         Ok(())
     }
 
-    /// Give the picture to the program that asks for it.
+    /// What `what` can be had as.
+    fn targets(&self, what: &Put) -> Vec<Atom> {
+        let atoms = &self.atoms;
+        match what {
+            Put::Png(_) => vec![atoms.PNG],
+            Put::Text(_) => vec![
+                atoms.TEXT_UTF8,
+                atoms.UTF8_STRING,
+                atoms.TEXT_PLAIN,
+                AtomEnum::STRING.into(),
+            ],
+        }
+    }
+
+    /// Give what's copied to the program that asks for it.
     fn hand_over(&self, ev: SelectionRequestEvent) -> Result<()> {
         let property = if ev.property == x11rb::NONE {
             ev.target
         } else {
             ev.property
         };
-        let given = match &self.picture {
-            Some(png) if ev.target == self.atoms.PNG => {
+        let given = match &self.copied {
+            Some(what) if self.targets(what).contains(&ev.target) => {
                 self.conn.change_property8(
                     PropMode::REPLACE,
                     ev.requestor,
                     property,
-                    self.atoms.PNG,
-                    png,
+                    ev.target,
+                    what.bytes(),
                 )?;
                 true
             }
-            Some(_) if ev.target == self.atoms.TARGETS => {
+            Some(what) if ev.target == self.atoms.TARGETS => {
+                let mut targets = vec![self.atoms.TARGETS];
+                targets.extend(self.targets(what));
                 self.conn.change_property32(
                     PropMode::REPLACE,
                     ev.requestor,
                     property,
                     AtomEnum::ATOM,
-                    &[self.atoms.TARGETS, self.atoms.PNG],
+                    &targets,
                 )?;
                 true
             }
@@ -301,12 +319,12 @@ impl Backend for X11 {
         self.read_as(html_kind, LONGEST_HTML)
     }
 
-    fn copy_png(&mut self, png: Arc<[u8]>) -> Result<()> {
+    fn put(&mut self, what: Put) -> Result<()> {
         // What's left is for the request itself.
-        if png.len() + 1024 > self.conn.maximum_request_bytes() {
-            bail!("the picture is too large for the X server");
+        if what.bytes().len() + 1024 > self.conn.maximum_request_bytes() {
+            bail!("it's too large for the X server");
         }
-        self.picture = Some(png);
+        self.copied = Some(what);
         self.conn
             .set_selection_owner(self.window, self.atoms.CLIPBOARD, x11rb::CURRENT_TIME)?;
         let owner = self.conn.get_selection_owner(self.atoms.CLIPBOARD)?;
