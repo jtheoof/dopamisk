@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, App, ElementId, FocusHandle, Hsla, IntoElement, RenderOnce, SharedString,
-    Window,
+    div, prelude::*, App, ElementId, FocusHandle, Hsla, IntoElement, RenderOnce, Role,
+    SharedString, Window,
 };
 
 use super::{frame, Tip};
@@ -86,8 +86,11 @@ impl RenderOnce for Link {
         let url = self.url.clone();
         let click = (self.follow).unwrap_or_else(|| Rc::new(move |cx| cx.open_url(&url)));
         let key = click.clone();
+        let label = self.label.unwrap_or(self.url);
         div()
             .id(self.id)
+            .role(Role::Link)
+            .aria_label(label.clone())
             .track_focus(&focus)
             .relative()
             .min_w_0()
@@ -96,17 +99,21 @@ impl RenderOnce for Link {
             .hover(|s| s.underline())
             .active(|s| s.underline().text_color(color(t.text_strong)))
             // Not for the row it's in as well.
-            .on_click(move |_, _, cx| {
+            .on_click(move |ev, _, cx| {
                 cx.stop_propagation();
-                click(cx)
+                if frame::is_follow(ev) {
+                    click(cx)
+                }
             })
             .on_key_down(move |ev, _, cx| {
                 if frame::is_press(ev) {
                     cx.stop_propagation();
-                    key(cx);
+                    if frame::follows(ev) {
+                        key(cx);
+                    }
                 }
             })
-            .child(self.label.unwrap_or(self.url))
+            .child(label)
             .when(ring, |d| d.child(frame::edge_ring(color(t.border_primary))))
             .when_some(self.tip, |d, tip| d.tip(tip))
     }
