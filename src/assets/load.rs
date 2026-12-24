@@ -131,6 +131,26 @@ pub struct Kept {
     pub troubles: Vec<(String, Problem)>,
 }
 
+impl Kept {
+    /// Take over the lists in `other` that are newer, and the names and
+    /// prices if any is.
+    fn take_newer(&mut self, other: Kept) {
+        let mut newer = false;
+        for theirs in other.holdings {
+            match self.holdings.iter_mut().find(|h| h.id == theirs.id) {
+                Some(mine) if mine.until >= theirs.until => continue,
+                Some(mine) => *mine = theirs,
+                None => self.holdings.push(theirs),
+            }
+            newer = true;
+        }
+        if newer {
+            sort(&mut self.holdings);
+            (self.names, self.prices) = (other.names, other.prices);
+        }
+    }
+}
+
 /// What's asked of EVE.
 pub trait Eve: Sync {
     /// Whether they're still logged in: they may log out meanwhile.
@@ -160,14 +180,17 @@ pub struct Esi;
 
 impl Eve for Esi {
     fn logged_in(&self, character: u64) -> bool {
-        match Logins::shared().known() {
-            Known::Read(logins) => logins.iter().any(|l| l.id == character),
-            // The keyring doesn't say: nobody logged out.
-            _ => true,
-        }
+        Logins::shared().still_has(character)
     }
 
     fn assets(&self, character: u64) -> Result<Listed<Item>, Problem> {
+        // Said without renewing a token that couldn't be used for it.
+        if let Known::Read(logins) = Logins::shared().known() {
+            let login = logins.iter().find(|l| l.id == character);
+            if login.is_some_and(|l| !l.taken_back && !l.allows(Use::Assets)) {
+                return Err(Problem::Lacks(Use::Assets));
+            }
+        }
         let path = format!("characters/{character}/assets");
         Logins::shared().list(character, Use::Assets, &path)
     }
@@ -195,7 +218,7 @@ impl Eve for Esi {
 pub struct Disk(Option<PathBuf>);
 
 /// One at a time writes there, or deletes: what's deleted stays so.
-fn changing() -> MutexGuard<'static, ()> {
+pub fn changing() -> MutexGuard<'static, ()> {
     static CHANGING: Mutex<()> = Mutex::new(());
     CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -293,14 +316,14 @@ impl Disk {
 }
 
 /// Whose file it is.
-fn character(path: &Path) -> Option<u64> {
+pub fn character(path: &Path) -> Option<u64> {
     let name = path.file_name()?.to_str()?;
     name.strip_suffix(".json")?.parse().ok()
 }
 
 /// Whether another Dopamisk may be writing "names.123.tmp". This one isn't:
 /// it would have [`changing`].
-fn being_written(name: &str) -> bool {
+pub fn being_written(name: &str) -> bool {
     let by = name.strip_suffix(".tmp").and_then(|n| n.rsplit('.').next());
     let by = by.and_then(|pid| pid.parse::<u32>().ok());
     by.is_some_and(|pid| {
@@ -313,12 +336,12 @@ fn sort(holdings: &mut [Arc<Holding>]) {
 }
 
 /// None if it isn't there or can't be read: it's only a cache.
-fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+pub fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
 /// Only the user may read it, or see whose it is.
-fn write(dir: &Path, name: &str, what: &impl Serialize) -> std::io::Result<()> {
+pub fn write(dir: &Path, name: &str, what: &impl Serialize) -> std::io::Result<()> {
     let written = serde_json::to_vec(what)?;
     std::fs::create_dir_all(dir)?;
     let mut file = std::fs::OpenOptions::new();
@@ -351,9 +374,14 @@ pub fn refresh(
     characters: &[(u64, String)],
     tell: impl Fn(Kept),
 ) -> Kept {
+    // One at a time: the Assets window and the map both do it. What the
+    // other had asked since is on disk.
+    static REFRESHING: Mutex<()> = Mutex::new(());
+    let _one = REFRESHING.lock().unwrap_or_else(PoisonError::into_inner);
     let ids: Vec<u64> = characters.iter().map(|(id, _)| *id).collect();
     disk.keep_only(&ids);
     kept.holdings.retain(|h| ids.contains(&h.id));
+    kept.take_newer(disk.kept());
     kept.troubles.clear();
     if !characters.is_empty() && now() >= kept.prices.until {
         if let Some(prices) = eve.prices() {

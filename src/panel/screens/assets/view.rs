@@ -58,9 +58,14 @@ pub struct AssetsView {
     pub(super) state: Entity<Assets>,
     pub(super) shared: Shared,
     search: Entity<InputState>,
+    /// `Assets::asked` when last looked at.
+    asked: u32,
     /// Whose to show: everyone's if None. Who was chosen may have nothing
     /// now, or not be read yet.
     owner: Option<String>,
+    /// Everyone's are shown, whoever is chosen, for as long as only one
+    /// system is.
+    everyone: bool,
     owners: Choices<Choice<Option<String>>>,
     /// Who jumps are counted from: the nearest if None.
     from: Option<String>,
@@ -252,6 +257,7 @@ impl AssetsView {
             cx,
             |this: &mut Self, owner: Option<String>, _, cx| {
                 this.owner = owner.clone();
+                this.everyone = false;
                 (this.state).update(cx, |s, cx| s.choose(|c| c.owner = owner, cx));
                 this.look(true, cx);
             },
@@ -287,6 +293,7 @@ impl AssetsView {
                 this.fill_dropdowns(window, cx);
                 this.follow_form(window, cx);
                 this.follow_filters(cx);
+                this.follow_only(window, cx);
                 let tree = this.state.read(cx).tree.clone();
                 if !Arc::ptr_eq(&tree, &this.looked) {
                     this.look(false, cx);
@@ -319,7 +326,9 @@ impl AssetsView {
             state,
             shared: shared.clone(),
             search,
+            asked: 0,
             owner: None,
+            everyone: false,
             owners,
             from: None,
             froms,
@@ -360,7 +369,7 @@ impl AssetsView {
         let owners = state.tree.owners.clone();
         let positions = self.shared.intel.read(cx).positions.clone();
         let owner = state.choices.owner.clone();
-        self.owner = owner.filter(|o| owners.contains(o));
+        self.owner = owner.filter(|o| owners.contains(o) && !self.everyone);
         let from = state.choices.from.clone();
         self.from = from.filter(|from| positions.iter().any(|(name, _)| name == from));
         let named = |first: &'static str, before: &str, names: Vec<String>| {
@@ -425,6 +434,57 @@ impl AssetsView {
         }
     }
 
+    /// A system's assets were asked for, or everything again: what was
+    /// searched for would hide some of them, and so may whose are shown.
+    fn follow_only(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        // Who is chosen, and what they have, is on disk at first.
+        if state.asked == self.asked || !state.read {
+            return;
+        }
+        self.asked = state.asked;
+        let (only, tree) = (state.only, state.tree.clone());
+        // Back to who is chosen, unless they have nothing there.
+        self.everyone = false;
+        self.fill_dropdowns(window, cx);
+        if let Some(only) = only {
+            let owner = tree
+                .owners
+                .iter()
+                .position(|o| Some(o) == self.owner.as_ref());
+            let there = tree.places.iter().filter(|p| p.system == Some(only));
+            let mut things = there.flat_map(|p| &p.inside);
+            let theirs = things.any(|&t| Some(tree.things[t].owner) == owner);
+            if self.owner.is_some() && !theirs {
+                self.everyone = true;
+                self.fill_dropdowns(window, cx);
+            }
+            self.search
+                .update(cx, |search, cx| search.set_value("", window, cx));
+        }
+        self.opened.forget_closed();
+        self.look(true, cx);
+    }
+
+    /// The system it's about alone, which a press takes away.
+    fn chip(&self, cx: &App) -> Option<Div> {
+        let only = self.state.read(cx).only?;
+        let name = eve_data::universe().systems[only].name.clone();
+        let (state, list) = (self.state.clone(), self.focus.clone());
+        let all = Button::new("only", name)
+            .icon(icons::REMOVE)
+            .small()
+            .accessibility_label("Show Assets in Every System")
+            .tip("Show Assets in Every System")
+            .on_click(move |_, window, cx| {
+                state.update(cx, |s, cx| s.show_only(None, cx));
+                // The chip goes, and the list stays.
+                list.focus(window, cx);
+            });
+        let chip = div().flex().flex_none().px(size::S12).pb(size::S8);
+        Some(chip.child(all))
+    }
+
     /// The pointer is about to pick a row: they stay in their places.
     fn held(&self, cx: &App) -> bool {
         self.over || self.menu.read(cx).is_open()
@@ -452,6 +512,7 @@ impl AssetsView {
         let owner = self.owner.as_ref();
         let owner = owner.and_then(|o| tree.owners.iter().position(|name| name == o));
         let sieve = Sieve::new(&self.filters, || (*self.jumps(cx)).clone());
+        let sieve = sieve.within(self.state.read(cx).only);
         self.counts_jumps = sieve.counts_jumps();
         let found = cx.background_spawn(async move {
             let found = tree.find(&term, owner, &sieve);
@@ -1439,6 +1500,12 @@ impl AssetsView {
         }
         let says = if !self.shown.tree.places.is_empty() {
             let searched = !self.search.read(cx).value().trim().is_empty();
+            let only = state.only.filter(|_| !searched && self.filters.is_empty());
+            if let Some(only) = only {
+                let name = &eve_data::universe().systems[only].name;
+                let says = format!("Your characters have nothing in {name}.");
+                return intel_rows::instead(says, None);
+            }
             let says = match (state.draft.is_some(), self.filters.is_empty(), searched) {
                 (true, false, true) => "Nothing matches the search and this filter.",
                 (true, false, false) => "Nothing matches this filter.",
@@ -1560,6 +1627,7 @@ impl Render for AssetsView {
             .size_full()
             .text_size(text::DETAIL)
             .child(self.toolbar(nobody, &t, cx))
+            .children(self.chip(cx).filter(|_| !nobody))
             .children(filters)
             .children(trouble)
             .when(!nobody, |d| d.child(self.header(&columns, &t, cx)))

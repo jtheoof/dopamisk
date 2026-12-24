@@ -245,6 +245,10 @@ impl Tree {
             ..Found::default()
         };
         for (i, place) in self.places.iter().enumerate() {
+            if !sieve.has(place) {
+                found.left_out += place.inside.len();
+                continue;
+            }
             let mut sum = Sum::default();
             for &thing in &place.inside {
                 let others = owner.is_some_and(|o| self.things[thing].owner != o);
@@ -672,6 +676,12 @@ mod tests {
         assert!(found.around[around(10)] && !found.around[around(12)]);
         assert_eq!(found.worth[around(10)], Some(4000.));
         // A ship that's looked for counts, with all that's in it.
+        let jita = eve_data::universe().find("Jita");
+        let there = tree.find("", None, &Sieve::default().within(jita));
+        assert!(!there.places.is_empty() && !there.searched);
+        let all = there.places.iter();
+        assert!(all.clone().all(|(i, _)| tree.places[*i].system == jita));
+        assert!(there.left_out > 0);
         let ship = tree.find("lucky", None, &Sieve::default());
         assert_eq!((ship.all.value, ship.all.volume), (504_000., 27289.));
         assert!(!ship.around[around(10)]);

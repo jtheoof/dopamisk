@@ -250,7 +250,7 @@ mod tests {
         assert_eq!(
             used,
             "Used for alerts and Overview Threats (whether it's docked), EVE's notifications, assets, \
-             names of structures, structures of a system, \
+             home station and jump clones, names of structures, structures of a system, \
              setting destinations and telling friends from hostiles."
         );
         assert!(tone == Tone::Secondary);
@@ -260,7 +260,7 @@ mod tests {
         assert_eq!(
             used,
             "Used for alerts and Overview Threats (whether it's docked). Log in again for EVE's \
-             notifications, assets, names of structures, structures of \
+             notifications, assets, home station and jump clones, names of structures, structures of \
              a system, setting destinations and telling friends from hostiles."
         );
         assert!(tone == Tone::Normal);

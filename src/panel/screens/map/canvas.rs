@@ -10,10 +10,11 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
-    fill, point, px, App, Bounds, ContentMask, Hsla, Pixels, Point, ShapedLine, SharedString,
-    TextAlign, TextRun, TransformationMatrix, Window,
+    fill, point, px, App, Bounds, ContentMask, Corners, Hsla, Pixels, Point, ShapedLine,
+    SharedString, TextAlign, TextRun, TransformationMatrix, Window,
 };
 
+use super::own::{self, Face, Own};
 use super::{eyes, ships, Lens};
 use crate::clock::ago;
 use crate::eve_data::universe::Universe;
@@ -101,6 +102,8 @@ pub struct Names {
     ends: Vec<(u32, XY)>,
     /// The systems', with what's said of them, the one pointed at first.
     systems: Vec<(usize, Area)>,
+    /// And what's by them of my characters.
+    own: Vec<(usize, Shown, Area)>,
 }
 
 /// A gate's colours, at its start and its end.
@@ -130,6 +133,10 @@ pub struct Scene {
     pub origin: XY,
     /// Whether the ships reported are drawn around their systems.
     pub ships_around: bool,
+    /// The icons by the systems, of what my characters have there.
+    pub own: Rc<HashMap<usize, Vec<Own>>>,
+    /// The portraits of who's in each, the main first; none if they're off.
+    pub faces: HashMap<usize, Vec<Face>>,
     /// Each character and their system.
     pub positions: Rc<Vec<(String, usize)>>,
     /// The one followed, named first.
@@ -312,13 +319,13 @@ impl OnTop {
         self.paint_dots(window);
         window.paint_layer(|window| {
             for label in &self.labels {
-                label.paint_text(window, cx);
+                label.paint_text(t, window, cx);
             }
         });
         if let Some(label) = &self.pointed {
             window.paint_layer(|window| label.paint_plate(background, window));
             self.paint_dots(window);
-            window.paint_layer(|window| label.paint_text(window, cx));
+            window.paint_layer(|window| label.paint_text(t, window, cx));
         }
     }
 
@@ -357,6 +364,12 @@ struct Label {
     lines: Vec<Vec<ShapedLine>>,
     /// At the end of the first line.
     eye: Option<(Eye, Rgb)>,
+    /// After it.
+    own: Vec<Own>,
+    /// Those that are wanted there, if there's room.
+    wants: Vec<Own>,
+    /// At the start of the line of who's there, by its index.
+    faces: (usize, Vec<Face>),
     size: XY,
     /// The system it's of, if that's on the chart.
     system: Option<usize>,
@@ -376,7 +389,7 @@ struct Label {
     spot: usize,
     /// How much further from its system it starts.
     aside: f32,
-    /// Only an eye, without its system's name.
+    /// Only what stands by it, without its system's name.
     lone: bool,
 }
 
@@ -384,7 +397,10 @@ const PIECE_GAP: f32 = 5.0;
 /// Between a name and another system's dot, from afar.
 const DOT_AIR: f32 = 2.0;
 /// The side of an eye.
-const EYE: f32 = 14.0;
+pub const EYE: f32 = 14.0;
+/// The side of a portrait, and what's between two of them.
+pub const FACE: f32 = 18.0;
+const FACE_GAP: f32 = 2.0;
 /// How much of what's behind a name is hidden.
 const PLATE: f32 = 0.85;
 
@@ -439,10 +455,13 @@ impl Taken {
 
 impl Label {
     fn new(at: XY, lines: Vec<Vec<ShapedLine>>, on_top: bool) -> Self {
-        Label {
+        let mut label = Label {
             at,
-            size: Self::size(&lines, None),
+            size: (0.0, 0.0),
             eye: None,
+            own: Vec::new(),
+            wants: Vec::new(),
+            faces: (0, Vec::new()),
             least: lines.len(),
             together: 0,
             spot: 0,
@@ -454,24 +473,63 @@ impl Label {
             always: false,
             aside: 0.0,
             lone: false,
-        }
+        };
+        label.measure();
+        label
     }
 
     /// With an eye at the end of its first line.
     fn with_eye(mut self, eye: Option<(Eye, Rgb)>) -> Self {
         self.eye = eye;
-        self.size = Self::size(&self.lines, eye);
+        self.measure();
         self
     }
 
-    /// Only its eye.
-    fn only_eye(&mut self) {
+    /// Only its eye, and what tells where my characters are and live.
+    fn only_marks(&mut self) {
+        if self.lone {
+            return;
+        }
         self.lines = vec![Vec::new()];
         (self.least, self.together, self.lone) = (1, 0, true);
-        self.size = Self::size(&self.lines, self.eye);
+        self.faces.0 = 0;
+        self.own.clear();
+        if self.wants.contains(&Own::Home) {
+            self.own.push(Own::Home);
+        }
+        self.wants.clear();
+        self.measure();
     }
 
-    /// Put an eye without a name close under a system, or over or beside it,
+    /// Has its icons too, if nothing is where they'd be: a name has never
+    /// less room for them.
+    fn add_own(&mut self, taken: &mut Taken, dots: &Taken) {
+        if self.lone || self.wants.is_empty() {
+            return;
+        }
+        let ((x, y), (w, h)) = (self.at, self.size);
+        self.own = std::mem::take(&mut self.wants);
+        self.measure();
+        let more = self.size.0 - w;
+        if more <= 0.0 {
+            return;
+        }
+        // Its end by the system stays where it is.
+        let on_left = [2, 3, 7].contains(&self.spot);
+        let from = if on_left { x - more } else { x + w + 0.1 };
+        let strip = ((from, y), (from + more - 0.1, y + h));
+        if taken.is_free(strip) && dots.is_free(strip) {
+            taken.add(strip);
+            if on_left {
+                self.at.0 -= more;
+            }
+        } else {
+            self.own.clear();
+            self.measure();
+        }
+    }
+
+    /// Put marks without a name close under a system, or over or beside it,
     /// so that nobody takes it for a neighbour's: `r` is how far the system
     /// goes with its rings. It's there even without room.
     fn place_eye(&mut self, (x, y): XY, r: f32, taken: &mut Taken, dots: &Taken) {
@@ -490,17 +548,63 @@ impl Label {
         taken.add(self.area());
     }
 
-    fn size(lines: &[Vec<ShapedLine>], eye: Option<(Eye, Rgb)>) -> XY {
-        let width = |(i, line): (usize, &Vec<ShapedLine>)| {
-            let eye = eye.filter(|_| i == 0).map(|_| EYE);
-            let pieces = line.iter().map(|p| f32::from(p.width)).chain(eye);
-            let gaps = line.len() + usize::from(eye.is_some());
-            pieces.sum::<f32>() + PIECE_GAP * gaps.saturating_sub(1) as f32
+    fn measure(&mut self) {
+        let wide = |line| {
+            let parts = self.parts(line);
+            parts.last().map_or(0.0, |(_, x, w)| x + w)
         };
-        (
-            lines.iter().enumerate().map(width).fold(0.0, f32::max),
-            lines.len() as f32 * line_height(),
-        )
+        let wide = (0..self.lines.len()).map(wide).fold(0.0, f32::max);
+        self.size = (wide, self.lines.len() as f32 * line_height());
+    }
+
+    /// What a line has, each with how far right of its start it is, and how
+    /// wide.
+    fn parts(&self, line: usize) -> Vec<(Part<'_>, f32, f32)> {
+        let faces = self.faces.1.iter().filter(|_| self.faces.0 == line);
+        let faces = faces.map(|face| (Part::Face(face), FACE));
+        let pieces = self.lines[line].iter();
+        let pieces = pieces.map(|p| (Part::Text(p), f32::from(p.width)));
+        let eye = self
+            .eye
+            .iter()
+            .map(|(eye, ink)| (Part::Eye(*eye, *ink), EYE));
+        let own = self.own.iter().map(|own| (Part::Own(*own), EYE));
+        let marks = eye.chain(own).filter(|_| line == 0);
+        let mut x = 0.0;
+        let mut parts: Vec<(Part, f32, f32)> = Vec::new();
+        for (part, wide) in faces.chain(pieces).chain(marks) {
+            if let Some((before, ..)) = parts.last() {
+                x += match (before, &part) {
+                    (Part::Face(_), Part::Face(_)) => FACE_GAP,
+                    _ => PIECE_GAP,
+                };
+            }
+            parts.push((part, x, wide));
+            x += wide;
+        }
+        parts
+    }
+
+    /// Where its portraits and icons are.
+    fn own_areas(&self) -> Vec<(Shown, Area)> {
+        let mut areas: Vec<(Shown, Area)> = Vec::new();
+        for line in 0..self.lines.len() {
+            let y = self.at.1 + line as f32 * line_height();
+            for (part, x, wide) in self.parts(line) {
+                let shown = match part {
+                    Part::Face(_) => Shown::Faces,
+                    Part::Own(own) => Shown::Own(own),
+                    _ => continue,
+                };
+                let left = self.at.0 + x;
+                let end = (left + wide, y + line_height());
+                match areas.last_mut() {
+                    Some((Shown::Faces, area)) if shown == Shown::Faces => area.1 = end,
+                    _ => areas.push((shown, ((left, y), end))),
+                }
+            }
+        }
+        areas
     }
 
     fn area(&self) -> Area {
@@ -561,7 +665,7 @@ impl Label {
             let less = self.lines.len() - self.together.max(1);
             self.lines.truncate(less.max(self.least));
             self.together = 0;
-            self.size = Self::size(&self.lines, self.eye);
+            self.measure();
             return self.place((x, y), r, taken, dots, beside);
         }
         let seen = |&spot: &usize| {
@@ -605,37 +709,71 @@ impl Label {
         window.paint_quad(fill(plate, background));
     }
 
-    fn paint_text(&self, window: &mut Window, cx: &mut App) {
-        for (i, line) in self.lines.iter().enumerate() {
-            let mut x = self.at.0;
-            let y = self.at.1 + i as f32 * line_height();
-            for piece in line {
-                let _ = piece.paint(
-                    pt((x, y)),
-                    px(line_height()),
-                    TextAlign::Left,
-                    None,
-                    window,
-                    cx,
-                );
-                x += f32::from(piece.width) + PIECE_GAP;
+    fn paint_text(&self, t: &Tokens, window: &mut Window, cx: &mut App) {
+        for line in 0..self.lines.len() {
+            let y = self.at.1 + line as f32 * line_height();
+            for (part, x, wide) in self.parts(line) {
+                let x = self.at.0 + x;
+                let up = (line_height() - wide) / 2.0;
+                let square = |side: f32| {
+                    let at = pt((x.round(), (y + up).round()));
+                    Bounds::new(at, gpui::size(px(side), px(side)))
+                };
+                match part {
+                    Part::Text(piece) => {
+                        let (at, high) = (pt((x, y)), px(line_height()));
+                        let _ = piece.paint(at, high, TextAlign::Left, None, window, cx);
+                    }
+                    Part::Eye(eye, ink) => icon(eyes::eye(eye), square(EYE), ink, window, cx),
+                    Part::Own(own) => icon(own.picture(), square(EYE), t.text, window, cx),
+                    Part::Face(Some(face)) => {
+                        let (at, round) = (square(FACE), Corners::all(px(FACE / 2.0)));
+                        let _ = window.paint_image(at, at, round, face.clone(), 0, false);
+                    }
+                    // A pilot in general.
+                    Part::Face(None) => {
+                        icon(own::PILOT, square(FACE), t.text_secondary, window, cx)
+                    }
+                }
             }
-            let Some((eye, ink)) = self.eye.filter(|_| i == 0) else {
-                continue;
-            };
-            let up = (line_height() - EYE) / 2.0;
-            let at = pt((x.round(), (y + up).round()));
-            let (path, svg) = eyes::eye(eye);
-            let _ = window.paint_svg(
-                Bounds::new(at, gpui::size(px(EYE), px(EYE))),
-                path.into(),
-                Some(svg),
-                TransformationMatrix::unit(),
-                color(ink),
-                cx,
-            );
         }
     }
+}
+
+/// A part of a line.
+enum Part<'a> {
+    Face(&'a Face),
+    Text(&'a ShapedLine),
+    Eye(Eye, Rgb),
+    Own(Own),
+}
+
+/// What of my characters is by a system, to point at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Shown {
+    Faces,
+    Own(Own),
+}
+
+impl Shown {
+    /// Tells them apart by one system.
+    pub fn index(self) -> usize {
+        match self {
+            Shown::Faces => 0,
+            Shown::Own(own) => 1 + own as usize,
+        }
+    }
+}
+
+fn icon(
+    (path, svg): (&'static str, &'static [u8]),
+    at: Bounds<Pixels>,
+    ink: Rgb,
+    window: &mut Window,
+    cx: &App,
+) {
+    let unit = TransformationMatrix::unit();
+    let _ = window.paint_svg(at, path.into(), Some(svg), unit, color(ink), cx);
 }
 
 fn line_height() -> f32 {
@@ -850,6 +988,13 @@ impl Lens {
         dot_or_name(dot, name, radius(camera.gap(chart)))
     }
 
+    /// What's there of my characters: of which system, and where.
+    pub fn own(&self, at: Point<Pixels>) -> Option<(usize, Shown, Area)> {
+        let at = (f32::from(at.x), f32::from(at.y));
+        let mut own = self.names.own.iter();
+        own.find(|(_, _, area)| contains(*area, at)).copied()
+    }
+
     /// The system whose name is there.
     pub fn named(&self, at: Point<Pixels>) -> Option<usize> {
         let at = (f32::from(at.x), f32::from(at.y));
@@ -1044,6 +1189,10 @@ impl Scene {
             regions: opens,
             ends,
             systems: pointed.iter().chain(&labels).filter_map(of).collect(),
+            own: (pointed.iter().chain(&labels))
+                .filter_map(|l| Some((l.system?, l.own_areas())))
+                .flat_map(|(system, own)| own.into_iter().map(move |(s, a)| (system, s, a)))
+                .collect(),
         };
         let (over, under): (Vec<Label>, Vec<Label>) = labels.into_iter().partition(|l| l.on_top);
         let new_eden = chart.kind == Kind::NewEden;
@@ -1104,7 +1253,7 @@ impl Scene {
         });
         window.paint_layer(|window| {
             for label in &under {
-                label.paint_text(window, cx);
+                label.paint_text(t, window, cx);
             }
         });
         let ring = self.ring(&places, r);
@@ -1226,26 +1375,6 @@ impl Scene {
         popups.chain(self.picked).filter_map(mark).collect()
     }
 
-    /// Who's in each system: the main, or the first, and how many more.
-    fn pilots(&self) -> HashMap<usize, SharedString> {
-        let mut there: HashMap<usize, Vec<&str>> = HashMap::new();
-        for (name, system) in self.positions.iter() {
-            let names = there.entry(*system).or_default();
-            match Some(name) == self.main.as_ref() {
-                true => names.insert(0, name),
-                false => names.push(name),
-            }
-        }
-        let said = |names: Vec<&str>| match names.len() {
-            1 => names[0].to_string(),
-            n => format!("{} +{}", names[0], n - 1),
-        };
-        there
-            .into_iter()
-            .map(|(s, names)| (s, said(names).into()))
-            .collect()
-    }
-
     /// The name of node `n` and what's said of it, or `all` there is to say
     /// if it's pointed at.
     #[allow(clippy::too_many_arguments)]
@@ -1255,7 +1384,7 @@ impl Scene {
         all: bool,
         at: XY,
         gap: f32,
-        pilots: &HashMap<usize, SharedString>,
+        pilots: &HashMap<usize, Vec<&str>>,
         shaped: &mut Shaped,
         window: &Window,
     ) -> Label {
@@ -1277,8 +1406,26 @@ impl Scene {
             let shape = |(text, ink)| shaped.shape(text, text::DETAIL, ink, window);
             lines.push(said.into_iter().map(shape).collect());
         };
-        if let Some(names) = pilots.get(&system).filter(|_| gap >= NAMES) {
-            say_all(vec![(names.clone(), t.primary)], shaped);
+        let faces = self.faces.get(&system).map_or(&[][..], Vec::as_slice);
+        let faces = &faces[..faces.len().min(own::FACES)];
+        let mut in_line = Vec::new();
+        if let Some(names) = pilots
+            .get(&system)
+            .filter(|_| gap >= NAMES || all || !faces.is_empty())
+        {
+            // Their line is the one after the name.
+            in_line = faces.to_vec();
+            let more = match faces.len() {
+                0 => names.len() - 1,
+                shown => names.len() - shown,
+            };
+            let more = (more > 0).then(|| format!("+{more}"));
+            // One has the name by it; of more, portraits say it shorter.
+            let first = (faces.len() < 2).then(|| names[0].to_string());
+            let said: Vec<String> = first.into_iter().chain(more).collect();
+            let said = Some(said.join(" ")).filter(|s| !s.is_empty());
+            let said = said.map(|said| (said.into(), t.primary));
+            say_all(said.into_iter().collect(), shaped);
             least += 1;
         }
         if let Some(intel) = intel {
@@ -1331,8 +1478,14 @@ impl Scene {
             (Eye::Hostiles, Some(intel)) => self.intel_ink(intel),
             _ => eyes::eye_ink(eye, t),
         };
-        let on_top = new || always || eye.is_some();
+        let on_top = new || always || eye.is_some() || !faces.is_empty();
         let mut label = Label::new(at, lines, on_top).with_eye(eye.map(|e| (e, ink(e))));
+        label.faces = (1, in_line);
+        label.measure();
+        label.wants = self.own.get(&system).cloned().unwrap_or_default();
+        if gap < NAMES && !all {
+            label.wants.retain(|own| *own == Own::Home);
+        }
         label.system = Some(system);
         label.always = always;
         label.aside = self.room_for_ships(system, gap);
@@ -1354,7 +1507,7 @@ impl Scene {
         window: &Window,
     ) -> (Vec<Label>, Option<Label>) {
         let t = &self.tokens;
-        let pilots = self.pilots();
+        let pilots = own::there(&self.positions, self.main.as_deref());
         let r = radius(gap);
         let mut labels: Vec<(XY, Label)> = Vec::new();
         // Placed as if nothing was pointed at, so that names stay put under
@@ -1371,7 +1524,9 @@ impl Scene {
                 continue;
             }
             if Some(n) == self.hovered {
-                let label = self.label(n, true, places[n], gap, &pilots, shaped, window);
+                let mut label = self.label(n, true, places[n], gap, &pilots, shaped, window);
+                label.own = std::mem::take(&mut label.wants);
+                label.measure();
                 pointed = Some((places[n], label));
             }
             let is_new = |i: &&Intel| i.age(self.now) == Age::New;
@@ -1381,15 +1536,22 @@ impl Scene {
             let said = if new_eden { &self.news } else { &self.intel };
             let new = said.get(&system).filter(is_new).is_some();
             let far = gap < NAMES && !new && Some(n) != self.picked;
-            // Without its name, an eye still says enough; not among the
+            // Without its name, an eye still says enough, and so does a
+            // portrait or a home station; not among the
             // names of regions, where the rings are what counts.
-            let eyed = !new_eden && self.eyes.contains_key(&system);
+            let own = self.own.get(&system);
+            let marked = self.eyes.contains_key(&system)
+                || self.faces.contains_key(&system)
+                || own.is_some_and(|own| own.contains(&Own::Home));
+            let eyed = !new_eden && marked;
             if far && !eyed {
                 continue;
             }
             let mut label = self.label(n, false, places[n], gap, &pilots, shaped, window);
             if far {
-                label.only_eye();
+                let faces = self.faces.get(&system).into_iter().flatten();
+                label.faces.1 = faces.take(own::FACES).cloned().collect();
+                label.only_marks();
             }
             labels.push((places[n], label));
         }
@@ -1465,7 +1627,7 @@ impl Scene {
         // What an eye alone keeps off, and those with a ring.
         let mut eye_dots = Taken::default();
         let mut ringed = HashSet::new();
-        for &n in seen.iter().filter(|_| !self.eyes.is_empty()) {
+        for &n in seen {
             let ((x, y), system) = (places[n], self.chart.nodes[n].system);
             eye_dots.add(((x - r, y - r), (x + r, y + r)));
             if pilots.contains_key(&system) || self.intel.contains_key(&system) {
@@ -1474,8 +1636,9 @@ impl Scene {
         }
         labels.retain_mut(|(at, label)| {
             let mut placed = !label.lone && label.place(*at, r, &mut taken, &dots, &beside);
-            if !placed && label.eye.is_some() && label.region.is_none() {
-                label.only_eye();
+            let marked = label.lone || label.eye.is_some();
+            if !placed && marked && label.region.is_none() {
+                label.only_marks();
                 let ringed = ringed.contains(&(at.0.to_bits(), at.1.to_bits()));
                 let far = if ringed { glow_radius(r) } else { r };
                 label.place_eye(*at, far, &mut taken, &eye_dots);
@@ -1489,6 +1652,9 @@ impl Scene {
             }
             placed
         });
+        for (_, label) in &mut labels {
+            label.add_own(&mut taken, &dots);
+        }
         let pointed = pointed.map(|(at, mut label)| {
             label.put(at, r, short, map, &beside);
             label

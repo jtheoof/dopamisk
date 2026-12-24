@@ -652,6 +652,7 @@ taken:
 | Add … ("Add Alert") | puts what was made, typed or picked in the list | the form's last button, or right of the field |
 | Edit | opens the form of one that's there | in a row, the pencil; where the row is only a checkbox, in its menu |
 | Show Info | opens the card of a system | in its menu, first |
+| Show Assets | opens the Assets window on a system's things alone, which a chip under the search says, with a cross, as for Show Messages, but no step for Back, as Assets has none; whose assets are shown isn't changed for good by it | in its menu, after Show Info; the icon and the line for assets on the map do the same |
 | Show on Map | goes to it on the map, with its card | in its menu, first |
 | Open on … ("Open on zKillboard") | opens its page on a website, with that site's icon if there's one | in its menu, last; under a message |
 | Remove | takes one out of its list | in a row, the cross, last; on a chip, the chip itself; where the row is only a checkbox, in its menu |
@@ -671,7 +672,6 @@ taken:
 | Dismiss | puts away a message once read | its cross, or after the message |
 | Set Destination, Add Waypoint, Clear Route | change the route in the game of the characters ticked under Characters | the menu of a system (map, its list, its card) and of a place in Assets, in that order; the first with the `map-pin` icon |
 | Copy Name | copies a system's name | a system's menu, with the `copy` icon |
-| Open on … | opens a website's page in the browser | last in a system's menu, named after the website |
 | Clear | empties a field, or an optional key binding | its `×`, at its right end, with the tooltip "Clear" |
 | Intel watcher ("Intel Watchers") | a thing, not an action: a website that says who is in Local where it watches; never "source" or "website" to the player, but in its form for the website at its address. Mining's websites are another thing | Settings' Intel tab, Intel's Sources list, Alerts |
 
@@ -729,7 +729,7 @@ there. Systems on the map and rows of the Intel List have none, for want of
 room: the `⋮` is on the system's card. With no room below it opens upwards, and to the left with none on
 the right. The row it's for stays lit while it's open; a system on the map
 keeps its ring, and its short card stays away. Items are in groups: what
-shows more of it in Dopamisk (Show Info, Show on Map), what's done in the
+shows more of it in Dopamisk (Show Info, Show on Map, Show Assets), what's done in the
 game (Set Destination, Add Waypoint, Clear Route, and Characters, for
 whom), the thing itself (Expand, Collapse, Copy Name, New Alert), what's
 kept (Pin, Hide), and last the websites it opens. An item that can't be
@@ -1377,6 +1377,25 @@ row pointed at or with the keyboard in it: elsewhere in that list a bell
 says an alert asked for the row. Pressing it doesn't press the row. Without
 intel it says "No hostiles" in `positive`, or "Unknown". Reads come every
 few seconds, so they open no card by themselves.
+
+**What's mine, by a system's name.** After the security status, and a tower
+if there's one, icons of 14 px in `text`, in this order: `boxes` for assets,
+a house for a home station, two figures for a jump clone, a station for NPC
+stations (off at first: in empire space nearly every system has one). My
+characters there are on the line below: one has its portrait, round, 18 px,
+and its name in `primary`; of several there are only portraits, the main
+first, four at most, then "+2". Without a portrait it's a plain pilot. They
+have a tooltip with what it is, where and whose, and the picked card has a
+line for each kind with the same icon.
+
+A name never has less room for them: names are placed first, and each has its
+icons only if nothing is where they'd go. The system pointed at shows them in
+any case. From afar, without names, portraits and houses stay alone by their
+system, as towers do; on all of New Eden only the rings do. The options have
+a line for them, Icons, a checkbox each; if a login doesn't allow one that's
+on, a warning at its end says whose, with the way to Characters. The icon for
+assets is the only one that a press does something with, so it alone has the
+`hover` and `pressed` fills.
 
 **What something on the map is about is marked by corners**, as the
 client marks what's selected: those of a square around the system, off

@@ -87,6 +87,8 @@ pub enum Viewer {
     IntelSearch(u32),
     /// The menus with the characters a route is for.
     Routes,
+    /// My characters' portraits on the map.
+    MapFaces,
 }
 
 /// Pictures came while [`Viewer::Assets`] shows any. Those who observe

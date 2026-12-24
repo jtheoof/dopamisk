@@ -64,15 +64,18 @@ pub enum Use {
     Contacts,
     /// What EVE notifies the character of, for the alerts and the Intel window.
     Notifications,
+    /// The home station and the jump clones, for the map.
+    Clones,
     /// Which structures a system has, of those the character may see.
     Search,
 }
 
 impl Use {
-    pub const ALL: [Use; 7] = [
+    pub const ALL: [Use; 8] = [
         Use::Docked,
         Use::Notifications,
         Use::Assets,
+        Use::Clones,
         Use::Structures,
         Use::Search,
         Use::Waypoints,
@@ -92,6 +95,7 @@ impl Use {
                 "esi-alliances.read_contacts.v1",
             ],
             Use::Notifications => &["esi-characters.read_notifications.v1"],
+            Use::Clones => &["esi-clones.read_clones.v1"],
         }
     }
 
@@ -117,6 +121,7 @@ impl Use {
             Use::Waypoints => "setting destinations",
             Use::Contacts => "telling friends from hostiles",
             Use::Notifications => "EVE's notifications",
+            Use::Clones => "home station and jump clones",
         }
     }
 }
@@ -366,6 +371,17 @@ impl Logins {
     /// Which logins there are, as last seen. Doesn't wait.
     pub fn known(&self) -> Known {
         lock(&self.known).clone()
+    }
+
+    /// Whether a character is still logged in, before something of theirs is
+    /// kept: another Dopamisk may have logged them out, which only the
+    /// keyring tells. If it doesn't, nobody logged out.
+    pub fn still_has(&self, character: u64) -> bool {
+        let here = match self.known() {
+            Known::Read(logins) => logins.iter().any(|l| l.id == character),
+            _ => true,
+        };
+        here && (self.keep.all()).map_or(true, |all| all.iter().any(|r| r.id == character))
     }
 
     /// Look in the keyring. It isn't unlocked for that.

@@ -23,10 +23,12 @@ use super::{Screen, Shared};
 use crate::assets::filter::{AssetSettings, Filter};
 use crate::assets::load::{self, Choices, Disk, Esi, Kept};
 use crate::assets::tree::Tree;
+use crate::eve_data;
 use crate::eve_login::{Known, Problem};
 use crate::intel::positions::now;
 use crate::panel::kit::icons;
 use crate::panel::pilots::Viewer;
+use crate::panel_bridge::UiRequest;
 use draft::Draft;
 pub use view::AssetsView;
 
@@ -65,6 +67,10 @@ pub struct Assets {
     /// Where the keyboard goes next, as what had it is gone: to this filter,
     /// or to New Filter.
     left: Option<Option<String>>,
+    /// Only what's in this system, by its index, and how often that was
+    /// asked for: each time the search makes way for it.
+    pub(super) only: Option<usize>,
+    pub(super) asked: u32,
 }
 
 impl Screen for Assets {
@@ -92,6 +98,8 @@ impl Screen for Assets {
             draft: None,
             removed: None,
             left: None,
+            only: None,
+            asked: 0,
         }
     }
 
@@ -104,6 +112,17 @@ impl Screen for Assets {
         AssetsView::new(state, shared, window, cx)
     }
 
+    fn request(&mut self, request: &UiRequest, cx: &mut Context<Self>) {
+        if let UiRequest::ShowAssets(id) = *request {
+            let systems = &eve_data::universe().systems;
+            self.show_only(systems.iter().position(|s| s.id == id), cx);
+        }
+    }
+
+    fn opens_for(request: &UiRequest) -> bool {
+        matches!(request, UiRequest::ShowAssets(_))
+    }
+
     fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.visible = visible;
         self.shared.pilots.update(cx, |known, cx| match visible {
@@ -113,6 +132,7 @@ impl Screen for Assets {
         if !visible {
             self.ticking = None;
             self.removed = None;
+            self.only = None;
             return;
         }
         self.shared.logins.update(cx, |l, cx| l.look(cx));
@@ -131,6 +151,13 @@ impl Screen for Assets {
 }
 
 impl Assets {
+    /// Show only what's in a system, or everything again.
+    pub(super) fn show_only(&mut self, system: Option<usize>, cx: &mut Context<Self>) {
+        self.only = system;
+        self.asked += 1;
+        cx.notify();
+    }
+
     /// Ask EVE if it may have something new.
     fn check(&mut self, cx: &mut Context<Self>) {
         if !self.visible || self.loading {

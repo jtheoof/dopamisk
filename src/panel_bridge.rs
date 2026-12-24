@@ -27,6 +27,9 @@ pub enum UiRequest {
     /// Show the Intel window: it's opened, or raised. With a system, by its
     /// EVE ID, on that system's messages alone.
     ShowHistory(Option<u32>),
+    /// Show the Assets window, opened or raised, with what's in a system, by
+    /// its EVE ID.
+    ShowAssets(u32),
     /// Edit the alert that a notification is from, by its card's ID.
     EditAlert(usize),
     /// Edit the alert that an entry of the Intel window is from, by its ID.

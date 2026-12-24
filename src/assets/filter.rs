@@ -529,6 +529,8 @@ pub struct Sieve {
     filters: Vec<(Match, Vec<Test>)>,
     /// From where the player counts, by system.
     jumps: HashMap<usize, u32>,
+    /// Only what's in this one, by its index.
+    system: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -563,11 +565,23 @@ impl Sieve {
         let mut sieve = Sieve {
             filters,
             jumps: HashMap::new(),
+            system: None,
         };
         if sieve.counts_jumps() {
             sieve.jumps = jumps();
         }
         sieve
+    }
+
+    /// Only what's in a system, if there's one.
+    pub fn within(mut self, system: Option<usize>) -> Sieve {
+        self.system = system;
+        self
+    }
+
+    /// Whether anything in this place may get through.
+    pub fn has(&self, place: &Place) -> bool {
+        self.system.is_none() || place.system == self.system
     }
 
     /// Whether what it lets through changes as characters move.
