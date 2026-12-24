@@ -4,12 +4,14 @@
 //! which can be moved anywhere on it.
 //!
 //! Drag or the arrows move the map, the wheel or + and - zoom, Space or 0
-//! shows all of it, Enter where the main is, F follows them, Escape puts
-//! back the button being dragged, else closes the popups, then lets go of
-//! the system picked, Ctrl+F searches.
+//! shows all of it, Enter where the character followed is (`follow`), F
+//! turns following on and off, Escape puts back the button being dragged,
+//! else closes the popups, then lets go of the system picked, Ctrl+F
+//! searches.
 
 mod card;
 mod feed;
+pub(super) mod follow;
 mod menu;
 
 use std::cell::{Cell, RefCell};
@@ -74,7 +76,7 @@ const ZOOM: f32 = 1.25;
 /// How far the wheel turns, in pixels, for the map to be e times bigger.
 const WHEEL: f32 = 250.0;
 const KEYS: &str = "Drag or the arrow keys move the map, the wheel or + and - zoom, \
-    Space or 0 shows all of it. Enter shows where your main is, F follows them, Ctrl+F searches, Esc closes the cards \
+    Space or 0 shows all of it. Enter shows where the character you follow is (your main unless you chose another), F turns following on and off, Ctrl+F searches, Esc closes the cards \
     that opened by themselves, then the one of the system you picked, then the Intel list. \
     Click a system for its card, or a region's name to open it. Right click a system, or press \
     Shift+F10, for what else you can do with it. Drag the Intel List button to move it.";
@@ -231,6 +233,7 @@ pub struct MapView {
     jumps: Choices<Choice<u32>>,
     /// How long popups do.
     stay: Choices<Choice<u32>>,
+    following_whom: Choices<Choice<crate::config::Following>>,
     from: SystemField,
     around: SystemField,
     /// A system.
@@ -288,6 +291,8 @@ pub struct MapView {
     menu_of: Option<(usize, menu::From)>,
     /// The field for which places the systems' menus list.
     kinds: Entity<CheckList>,
+    /// Following's glide, or its wait.
+    following: Option<Task<()>>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -316,6 +321,10 @@ impl MapView {
         let (stay, pick_stay) = Choices::new(window, cx, |view: &mut Self, secs, _, cx| {
             (view.state).update(cx, |map, cx| map.set_popup_secs(secs, cx))
         });
+        let (following_whom, pick_whom) =
+            Choices::new(window, cx, |view: &mut Self, whom, _, cx| {
+                (view.state).update(cx, |map, cx| map.set_following(whom, cx))
+            });
         let (from, type_from) = SystemField::new(window, cx, |v| &mut v.from, Map::set_from);
         let (around, type_around) =
             SystemField::new(window, cx, |v| &mut v.around, Map::set_around);
@@ -370,6 +379,7 @@ impl MapView {
             level,
             jumps,
             stay,
+            following_whom,
             from,
             around,
             hovered: None,
@@ -400,6 +410,7 @@ impl MapView {
             own: None,
             menu_of: None,
             kinds: kinds.clone(),
+            following: None,
             _subs: vec![
                 pick_mode,
                 pick_ship,
@@ -407,6 +418,7 @@ impl MapView {
                 pick_level,
                 pick_jumps,
                 pick_stay,
+                pick_whom,
                 type_from,
                 type_around,
                 typed,
@@ -458,6 +470,7 @@ impl MapView {
             .set(durations(&STAYS, stay), Some(&stay), window, cx);
         self.from.show(from, name(from), window, cx);
         self.around.show(around, name(around), window, cx);
+        self.sync_following(window, cx);
         self.sync_list(window, cx);
     }
 
@@ -547,6 +560,7 @@ impl MapView {
     ) {
         let map = self.state.read(cx);
         let mut lens = map.lens.borrow_mut();
+        lens.keep.touch();
         let camera = f(lens.camera(&map.chart), &map.chart, lens.size);
         match camera {
             Some(camera) => lens.cameras.insert(map.chart.kind, camera),
@@ -651,6 +665,13 @@ impl MapView {
 
     /// Show where the main is, in the middle of what nothing covers.
     fn focus_main(&mut self, cx: &mut Context<Self>) {
+        let aside = self.middle_aside(cx);
+        (self.state).update(cx, |map, cx| map.focus_main(aside, cx));
+    }
+
+    /// How far left and up of the window's middle that of what nothing
+    /// covers is: beside the list, above the legend.
+    fn middle_aside(&self, cx: &gpui::App) -> (f32, f32) {
         let left = match self.beside(cx) {
             Some((wide, true)) => -wide / 2.0,
             Some((wide, false)) => wide / 2.0,
@@ -663,7 +684,7 @@ impl MapView {
             w / 2.0 - left < right + room && h / 2.0 > top - room
         });
         let up = legend.map_or(0.0, |((_, top), _)| (h - top) / 2.0);
-        (self.state).update(cx, |map, cx| map.focus_main((left, up), cx));
+        (left, up)
     }
 
     /// Close the card. The keyboard goes back to the map if it was on it.
@@ -969,9 +990,14 @@ impl MapView {
                 .child(said)
         };
         let home = map.home.map(|h| map.data.systems[h].name.as_str());
+        let whose = match map.chosen() {
+            Some(name) if map.main(cx).is_none() => format!("{name}, not in the game"),
+            Some(name) => name.to_string(),
+            None => "my main".into(),
+        };
         let field = |field: &SystemField, name: &'static str| {
             let placeholder = match home {
-                Some(home) => format!("{home} (my main)"),
+                Some(home) => format!("{home} ({whose})"),
                 None => "System".to_string(),
             };
             let input = TextInput::new(&field.input)
@@ -985,7 +1011,6 @@ impl MapView {
                     d.child(Note::new("No such system", Tone::Negative).dense())
                 })
         };
-        let state = self.state.clone();
         row()
             .child(label("Colours").w(size::OPTIONS_LABEL))
             .child(
@@ -1021,12 +1046,7 @@ impl MapView {
                         .child(Dropdown::new(&self.jumps).accessibility_label("Jumps Around")),
                 )
             })
-            .child(
-                Checkbox::new("follow")
-                    .label("Follow My Main")
-                    .checked(map.follow)
-                    .on_change(move |on, _, cx| state.update(cx, |map, cx| map.set_follow(on, cx))),
-            )
+            .child(self.follow_options(cx))
             .child(
                 self.option("legend", "Legend", map.settings.legend, |s, on| {
                     s.legend = on
@@ -1972,6 +1992,7 @@ impl MapView {
     /// popups.
     fn under(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(window, cx);
+        self.keep_in_view(window, cx);
         self.details = self.details(window, cx);
         self.look_up_faces(window, cx);
         self.card = self.put_card(cx);

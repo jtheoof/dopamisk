@@ -6,9 +6,10 @@
 //! The systems with intel are listed over it by the Intel window's view,
 //! under a button that can be moved anywhere on the map.
 //!
-//! It follows the main character, the configured one or the first that's
-//! logged in: the region's tab goes where they go, until another region
-//! is opened by hand. Other windows show a system on it with
+//! It follows a character: the main, the configured one or the first
+//! that's logged in; the one flown, in the EVE client that had the focus
+//! last; or one by name. The region's tab goes where they go, until
+//! another region is opened by hand, and the map keeps them in view. Other windows show a system on it with
 //! `panel_bridge::request(UiRequest::ShowOnMap(Some(id)))`.
 
 mod canvas;
@@ -29,9 +30,10 @@ use gpui_kit_assets::IconName;
 use self::own::Own;
 use super::intel_window::IntelWindow;
 use super::{Screen, Shared};
-use crate::config::{FeedAt, MapSettings};
+use crate::config::{FeedAt, Following, MapSettings};
 use crate::eve_api::Api;
 use crate::eve_data::{self, universe::Universe};
+use crate::eve_focus;
 use crate::intel::kills::Kill;
 use crate::intel::positions::now;
 use crate::intel::state::{with_sights, Known};
@@ -147,6 +149,8 @@ pub struct Lens {
     origin: (f32, f32),
     size: (f32, f32),
     names: canvas::Names,
+    /// What following asks of it.
+    keep: view::follow::Keep,
 }
 
 impl Lens {
@@ -163,6 +167,7 @@ impl Lens {
         }
         let there = |(system, aside)| Some((chart.node(system)?, aside));
         if let Some((node, aside)) = self.look.take().and_then(there) {
+            self.keep.stop();
             let close = self.camera(chart).close_to(chart.nodes[node].at, chart);
             self.cameras.insert(chart.kind, close.aside(aside));
         }
@@ -184,6 +189,9 @@ pub struct Map {
     /// The region's tab that following opened: it goes when they leave.
     followed: Option<u32>,
     follow: bool,
+    /// The character flown last, as the preview managers tell it.
+    flying: Option<String>,
+    _flown: Task<()>,
     /// How often following opened another tab by itself.
     led: usize,
     /// The system Nearby is about, and the one jumps start from: where
@@ -296,6 +304,15 @@ impl Screen for Map {
             // More about the pilots shown.
             cx.observe(&shared.pilots, |_, _, cx| cx.notify()),
         ];
+        let mut flown = eve_focus::listen();
+        let flown = cx.spawn(async move |map, cx| {
+            use futures::StreamExt as _;
+            while let Some(name) = flown.next().await {
+                if map.update(cx, |map, cx| map.flown(name, cx)).is_err() {
+                    break;
+                }
+            }
+        });
         let mut map = Map {
             shared: shared.clone(),
             data,
@@ -305,6 +322,8 @@ impl Screen for Map {
             regions,
             followed,
             follow: settings.follow,
+            flying: eve_focus::last(),
+            _flown: flown,
             led: 0,
             around: system(&settings.around),
             from: system(&settings.from),
@@ -453,6 +472,9 @@ impl Screen for Map {
             self.ask_status(cx);
             self.shared.logins.update(cx, |l, cx| l.look(cx));
             self.shared.waypoints.update(cx, |w, cx| w.look(cx));
+        } else {
+            // Shown again, it's where they are at once.
+            self.lens.borrow_mut().keep.hidden();
         }
         self.shared.pilots.update(cx, |known, cx| match visible {
             true => known.open(Viewer::Map, cx),
@@ -487,13 +509,44 @@ impl Screen for Map {
 }
 
 impl Map {
-    /// The character followed, and the system they're in.
+    /// The character followed, and the system they're in: the main
+    /// unless following another, who may not be in the game.
     fn main(&self, cx: &gpui::App) -> Option<(String, usize)> {
         let positions = &self.shared.intel.read(cx).positions;
+        if let Some(name) = self.chosen() {
+            return positions.iter().find(|(n, _)| n == name).cloned();
+        }
         let main = self.shared.config(cx).main_character.as_ref();
         (positions.iter().find(|(name, _)| Some(name) == main))
             .or_else(|| positions.first())
             .cloned()
+    }
+
+    /// The character followed by name, while it isn't the main. Whoever
+    /// is flown is the main until one is, or where nothing tells.
+    fn chosen(&self) -> Option<&str> {
+        if !self.follow {
+            return None;
+        }
+        match &self.settings.following {
+            Following::Main => None,
+            Following::Flying => self.flying.as_deref().filter(|_| eve_focus::is_told()),
+            Following::Character(name) => Some(name),
+        }
+    }
+
+    /// The player switched to another EVE client.
+    fn flown(&mut self, name: String, cx: &mut Context<Self>) {
+        self.flying = Some(name);
+        if self.follow && self.settings.following == Following::Flying {
+            let home = self.home;
+            self.arrived(cx);
+            if home != self.home {
+                self.changed(cx);
+            }
+            // Its name, in the options and the fields.
+            cx.notify();
+        }
     }
 
     fn region_of(&self, system: usize) -> u32 {
@@ -602,6 +655,8 @@ impl Map {
     /// Follow the main if they're somewhere else now.
     fn arrived(&mut self, cx: &mut Context<Self>) {
         let home = self.main(cx).map(|(_, system)| system);
+        // One who's gone is where they were last.
+        let home = home.or(self.home.filter(|_| self.chosen().is_some()));
         if home == self.home {
             return;
         }
@@ -614,18 +669,27 @@ impl Map {
             if self.tab != before {
                 self.led += 1;
             }
+            self.keep_home();
         }
     }
 
-    /// Show where the main is, on the tab that's open; on their region's
-    /// with `region`.
+    /// Have the map keep where the character followed is in view, on a
+    /// region's or New Eden. Nearby is about them already.
+    fn keep_home(&mut self) {
+        let home = self.home.filter(|&h| self.is_on_map(h));
+        if let (Some(home), Tab::Region(_) | Tab::NewEden) = (home, self.tab) {
+            self.lens.borrow_mut().keep.wanted = Some(home);
+        }
+    }
+
+    /// Show the main's region, unless it's Nearby or New Eden that's open;
+    /// with `region`, whatever is.
     fn go_home(&mut self, region: bool) {
         let Some(home) = self.home.filter(|&h| self.is_on_map(h)) else {
             return;
         };
         match self.tab {
-            Tab::Nearby if !region => {}
-            Tab::NewEden if !region => self.lens.borrow_mut().look = Some((home, (0.0, 0.0))),
+            Tab::Nearby | Tab::NewEden if !region => {}
             _ => {
                 let region = self.region_of(home);
                 if self.tab == Tab::Region(region) {
@@ -648,6 +712,9 @@ impl Map {
     /// on no map.
     fn lost(&self, cx: &gpui::App) -> Option<String> {
         match self.main(cx) {
+            None if let Some(name) = self.chosen() => Some(format!(
+                "{name} isn't in the game, so there's no location to show."
+            )),
             None => Some(
                 "None of your characters is in the game, so there's no location to show.".into(),
             ),
@@ -677,9 +744,11 @@ impl Map {
     fn set_follow(&mut self, on: bool, cx: &mut Context<Self>) {
         self.by_hand(cx, |map, cx| {
             map.follow = on;
+            // Whom, as following another than the main starts or stops.
+            map.home = map.main(cx).map(|(_, system)| system);
             if on {
-                map.home = map.main(cx).map(|(_, system)| system);
                 map.go_home(true);
+                map.keep_home();
             } else {
                 // The region it opened stays, as those opened by hand.
                 map.followed = None;
@@ -687,6 +756,19 @@ impl Map {
             }
         });
         self.changed(cx);
+    }
+
+    /// Follow another character, or the main.
+    fn set_following(&mut self, following: Following, cx: &mut Context<Self>) {
+        if following == self.settings.following {
+            return;
+        }
+        self.settings.following = following.clone();
+        self.shared
+            .edit(cx, move |c| c.map.following = following.clone());
+        if self.follow {
+            self.set_follow(true, cx);
+        }
     }
 
     /// [`Self::turn_to`] the tab the player chose.
@@ -794,7 +876,11 @@ impl Map {
             self.follow = false;
         }
         self.pick(Some(system), cx);
-        self.lens.borrow_mut().look = Some((system, (0.0, 0.0)));
+        let mut lens = self.lens.borrow_mut();
+        lens.look = Some((system, (0.0, 0.0)));
+        // It's being read: following waits.
+        lens.keep.touch();
+        drop(lens);
         self.changed(cx);
     }
 

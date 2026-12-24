@@ -214,6 +214,7 @@ pub fn spawn(
                 };
             if let Err(e) = manager.run(&mut queue) {
                 eprintln!("Wayland preview manager exited with error: {e:#}");
+                crate::eve_focus::silent();
             }
         })
         .context("spawn preview-wayland thread")?;
@@ -714,6 +715,8 @@ impl Manager {
         }) {
             anyhow::bail!("compositor lacks ext_foreign_toplevel_list_v1");
         }
+        // Its events say which client has the focus, once it's running.
+        let tells = wlr_manager.is_some();
         let toplevel_list = ForeignToplevelList::new(&globals, &qh);
         let chrome_pool = SlotPool::new(512 * 1024, &shm).context("chrome shm pool")?;
 
@@ -785,6 +788,9 @@ impl Manager {
             if manager.dmabuf_disabled { "shm" } else { "dmabuf" },
             (1.0 / manager.capture_interval.as_secs_f64()).round()
         );
+        if tells {
+            crate::eve_focus::telling();
+        }
         Ok((queue, manager))
     }
 
@@ -2836,6 +2842,7 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for Manager {
                     .and_then(|t| t.title.strip_prefix("EVE - "))
                     .map(str::to_string);
                 let keeps = focus_keeps_previews(focused.map(|t| t.title.as_str()));
+                crate::eve_focus::focused(focused.map(|t| t.title.as_str()));
                 state.set_active_character(active);
                 if state.focus_gate.update(keeps) {
                     state.needs_reconcile = true;
