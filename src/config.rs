@@ -693,8 +693,10 @@ pub struct MapSettings {
     /// Unset, it's the main character's region.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tab: Option<String>,
-    /// The map goes where the main character goes.
+    /// The map goes where the character `following` says goes.
     pub follow: bool,
+    #[serde(skip_serializing_if = "Following::is_main")]
+    pub following: Following,
     /// The systems that Nearby is about, and that jumps are counted from, by
     /// name. Unset, it's where the main character is.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -710,6 +712,25 @@ pub struct MapSettings {
     /// the top right.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub feed_at: Option<FeedAt>,
+}
+
+/// Whom the map follows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Following {
+    /// The main character: the one configured, else the first logged in.
+    #[default]
+    Main,
+    /// The character of the EVE client that had the focus last.
+    Flying,
+    /// One by name.
+    Character(String),
+}
+
+impl Following {
+    pub fn is_main(&self) -> bool {
+        *self == Following::Main
+    }
 }
 
 /// A place on the map's canvas: a corner, and how far from it in pixels,
@@ -752,6 +773,7 @@ impl Default for MapSettings {
             left_out_places: Vec::new(),
             tab: None,
             follow: true,
+            following: Following::Main,
             around: None,
             from: None,
             feed_open: false,
@@ -1482,6 +1504,23 @@ mod tests {
         let old = text.replace("popup_secs = 300\n", "");
         assert_ne!(old, text);
         assert_eq!(Config::parse(&old).unwrap().map, MapSettings::default());
+    }
+
+    #[test]
+    fn whom_the_map_follows_is_kept() {
+        let mut c = Config::build_default(1920, 1080);
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(!text.contains("following"), "the main isn't written");
+        // A file from before: following on or off means the main.
+        let off = text.replace("follow = true", "follow = false");
+        assert_ne!(off, text);
+        let off = Config::parse(&off).unwrap().map;
+        assert!(!off.follow && off.following == Following::Main);
+        for following in [Following::Flying, Following::Character("Ana Prime".into())] {
+            c.map.following = following;
+            let text = toml::to_string_pretty(&c).unwrap();
+            assert_eq!(Config::parse(&text).unwrap().map, c.map);
+        }
     }
 
     #[test]

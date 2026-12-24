@@ -17,6 +17,7 @@ mod daemon;
 mod dscan_site;
 mod eve_api;
 mod eve_data;
+mod eve_focus;
 mod eve_fonts;
 mod eve_login;
 mod eve_notifications;

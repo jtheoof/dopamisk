@@ -1225,7 +1225,7 @@ EVE clients does only that, and so do the keys if they're a hotkey.
   system picked on the map. What one does in a place isn't one: ticks,
   typing, sorting, filters, scrolling, zooming, cards that open by
   themselves, what opens in a list. Nor is what moves by itself, such as the
-  map following the main.
+  map following the character followed.
 - Back returns to the place as it was: how far it was scrolled, what had
   the focus, what was typed in a form. Two start at their top instead: a
   step of a form (see Step by step), and Intel's lists, which are new each
@@ -1425,6 +1425,28 @@ They show things in what the list and the legend leave free. Enter and Space
 do the same while the map itself has the keyboard; a button or a checkbox
 that has it takes them. With nobody's location known, the first is disabled
 and its tooltip says why.
+
+**Follow**, in the row over the map after Colours, is a checkbox and
+beside it whom: under General My Main and Whoever I'm Flying (the
+character of the EVE client that had the focus last), then under
+Characters each one in the game, a chosen one who left first as "Name
+(not in the game)". The choice is disabled while the box is unticked, as
+Card Duration is, and F ticks and unticks it. Where Dopamisk can't tell
+which client has the focus, a problem icon after the choice says so, and
+the main is followed. Followed, a character is the map's "where I am":
+Nearby, the jump range and Focus Current Location are about them, and the
+fields' placeholders say their name.
+
+**The character followed stays in view** on a region's map and New Eden;
+Nearby is about them already. When their system is within 15% of an edge
+(at least 90 × 50 px) of what the list leaves, or out of it, the map
+brings it to where Focus Current Location would, at the same zoom: a
+glide of 300 ms, fast then slowing down; at once on a chart that wasn't
+drawn the frame before, and when the desktop asks for less motion. One
+well inside moves nothing. It waits while the map is held, while the
+pointer or the keyboard is on a card, while a system's menu is open, its
+submenus included, and for 4 s after any of these, or after the player
+moved or zoomed the map or picked a system from elsewhere: then it goes.
 
 The card for new intel, which opens by itself or when its system is pointed
 at, ours as well:
@@ -1695,8 +1717,10 @@ late feels sluggish even when nothing is slow.
   at once: no fade, slide or show delay, a toolkit's defaults included.
   Only a submenu waits a moment on hover, or each one the pointer passes
   would open (Context menu).
-  Two things move, and both say something: the spinner, while a job
-  runs, and the ships around a system with fresh intel on the map. One
+  Three things move, and all say something: the spinner, while a job
+  runs, the ships around a system with fresh intel on the map, and the
+  map itself when it brings the character followed back into view (see
+  Map: a short glide says which way they went). One
   thing fades, the map's cards that opened by themselves, to say that
   they're about to go.
 - **Nothing slow on the UI thread.** Writing files, reading more than a

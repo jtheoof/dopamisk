@@ -164,6 +164,7 @@ pub fn spawn(
     let handle = std::thread::spawn(move || {
         if let Err(e) = run_manager(config, wm, state, live) {
             eprintln!("Linux preview manager exited with error: {}", e);
+            crate::eve_focus::silent();
         }
     });
     Ok(handle)
@@ -280,6 +281,7 @@ fn run_manager(
         list_window: None,
         needs_window_scan: true,
         last_window_scan: Instant::now(),
+        last_focus_check: Instant::now(),
     };
     manager.run()
 }
@@ -410,6 +412,10 @@ struct PreviewManager {
     /// `WINDOW_SCAN_BACKSTOP` periodic re-scan that catches EVE clients
     /// whose title only becomes "EVE - <name>" after the user logs in.
     last_window_scan: Instant,
+    /// When the focused window's title was last read again: a client
+    /// keeps the focus while it goes from character selection to a
+    /// character, and that changes no `_NET_ACTIVE_WINDOW`.
+    last_focus_check: Instant,
 }
 
 impl PreviewManager {
@@ -422,6 +428,7 @@ impl PreviewManager {
         // and came back. Errors are non-fatal; the next focus change
         // will populate state correctly.
         let _ = self.update_active();
+        crate::eve_focus::telling();
 
         let mut last_reconcile = Instant::now()
             .checked_sub(RECONCILE_INTERVAL)
@@ -458,6 +465,11 @@ impl PreviewManager {
     }
 
     fn reconcile(&mut self) -> Result<()> {
+        // Even while dark: who's flown is told from it.
+        if self.active_id != 0 && self.last_focus_check.elapsed() >= WINDOW_SCAN_BACKSTOP {
+            self.last_focus_check = Instant::now();
+            self.update_active()?;
+        }
         // Panel show/hide toggle. Drop all surfaces when the user
         // unchecks "Show Previews" so the manager goes truly
         // dark (no override_redirect windows lingering, no XComposite
@@ -962,6 +974,7 @@ impl PreviewManager {
         } else {
             self.window_title(new_active).ok()
         };
+        crate::eve_focus::focused(new_title.as_deref());
         let new_active_character = new_title
             .as_deref()
             .and_then(|t| t.strip_prefix("EVE - "))
