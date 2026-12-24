@@ -23,7 +23,7 @@ impl ScannerView {
             .help(
                 "In the game, click in Local's member list or the directional scanner's \
                  results, then press Ctrl+A and Ctrl+C. Pilots' names are sent to EVE's \
-                 public API, and their IDs to zKillboard. A d-scan is sent nowhere.",
+                 public API, and their IDs to zKillboard. A d-scan is sent nowhere, unless you share it.",
             )
             .child(
                 Checkbox::new("watch-pilots")

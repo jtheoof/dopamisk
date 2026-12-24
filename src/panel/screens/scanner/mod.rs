@@ -4,7 +4,8 @@
 //!
 //! [`Scanner`] (the state) keeps the scans, asks about their pilots, and
 //! lives on with the window closed. `view` draws it, `options` what the
-//! user can choose, `share` copies a scan as a picture. What a scan is,
+//! user can choose, `share` copies a scan as a picture
+//! or a link. What a scan is,
 //! and all that's asked, is in `crate::scanner`, without widgets.
 
 mod options;
@@ -61,6 +62,8 @@ pub struct Scanner {
     waits: bool,
     /// A picture is being made.
     copying: bool,
+    /// A scan is on its way to dscan.info.
+    sharing: bool,
     status: Option<Status>,
     /// What takes the status away, or brings it.
     status_task: Option<Task<()>>,
@@ -92,6 +95,8 @@ pub struct Scan {
     at: String,
     copied: Copied,
     content: Content,
+    /// Where it is on dscan.info, once it was shared.
+    link: Option<String>,
 }
 
 pub enum Content {
@@ -152,6 +157,7 @@ impl Screen for Scanner {
             held: false,
             waits: false,
             copying: false,
+            sharing: false,
             status: None,
             status_task: None,
             view: None,
@@ -364,6 +370,7 @@ impl Scanner {
             at: format!("{:02}:{:02}", now.hour, now.minute),
             copied,
             content,
+            link: None,
         });
         if self.scans.len() > SCANS {
             self.scans.remove(0);

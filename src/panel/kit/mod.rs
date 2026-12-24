@@ -126,6 +126,8 @@ pub mod icons {
     pub const SCANNER: IconName = IconName::Radar;
     pub const PASTE: IconName = IconName::ClipboardPaste;
     pub const COPY_IMAGE: IconName = IconName::Image;
+    /// Put it on a website, for others to see.
+    pub const SHARE: IconName = IconName::Share2;
     pub const ALERTS: IconName = IconName::Bell;
     /// Alerts turned off, for something.
     pub const NO_ALERTS: IconName = IconName::BellOff;
@@ -248,6 +250,7 @@ pub mod assets {
             Settings,
             Orbit,
             Rocket,
+            Share2,
             Pickaxe,
             Power,
             Info,

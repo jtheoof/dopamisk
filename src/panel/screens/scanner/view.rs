@@ -29,6 +29,7 @@ use std::collections::{HashMap, HashSet};
 
 /// The lines shown of a part of a d-scan that lists things one by one.
 const LINES: usize = 100;
+const SHARE: &str = "Share on dscan.info";
 /// The group of a line: what's faint isn't on the lit up one.
 const LINE: &str = "line";
 
@@ -138,7 +139,7 @@ impl ScannerView {
     }
 
     /// The tabs and the window's buttons.
-    fn top(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn top(&self, icons_only: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
         let titles: Vec<String> = state.scans.iter().map(Scan::title).collect();
         // No tab is the options'.
@@ -149,7 +150,7 @@ impl ScannerView {
         };
         let (select, close) = (self.state.clone(), self.state.clone());
         let button = |id: &'static str, icon, label: &'static str| {
-            if narrow {
+            if icons_only {
                 Button::icon_only(id, icon, label)
             } else {
                 Button::new(id, label).icon(icon)
@@ -157,6 +158,21 @@ impl ScannerView {
         };
         let options = options_label(state.options);
         let share = self.state.clone();
+        let shares = match state.scan().map(|s| &s.content) {
+            Some(Content::Pilots { .. }) => {
+                "Puts all the pilots you copied on dscan.info, also those you leave out here, \
+                 and copies the link. Anyone with the link can see them."
+            }
+            _ => {
+                "Puts the whole scan on dscan.info and copies the link. Anyone with the link \
+                 can see it."
+            }
+        };
+        // An icon alone has to be named too.
+        let shares = match icons_only {
+            true => format!("{SHARE}\n{shares}"),
+            false => shares.to_string(),
+        };
         let busy = matches!(state.status, Some(Status::Busy(_)));
         let nothing = state.scans.is_empty() || state.options || busy;
         div()
@@ -187,6 +203,12 @@ impl ScannerView {
                                 .on_click(move |_, window, cx| {
                                     share.update(cx, |s, cx| s.copy_image(window, cx))
                                 }),
+                        )
+                        .button(
+                            button("share", icons::SHARE, SHARE)
+                                .tip(shares)
+                                .disabled(nothing)
+                                .on_click(self.on(Scanner::share)),
                         )
                         .button(
                             button("options", icons::SETTINGS, options)
@@ -953,7 +975,7 @@ impl Render for ScannerView {
             .size_full()
             .flex()
             .flex_col()
-            .child(self.top(narrow, cx))
+            .child(self.top(width < size::SCANNER_LABELS, cx))
             .child(
                 div()
                     .relative()

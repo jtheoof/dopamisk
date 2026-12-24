@@ -2,13 +2,12 @@
 //! or the `wlr-data-control` it comes from on compositors that don't have
 //! it yet. They're the same but for the names.
 
-use super::{html_kind, read_pipe, text_kind, Backend, LONGEST, LONGEST_HTML, PNG};
+use super::{html_kind, read_pipe, text_kind, Backend, Put, LONGEST, LONGEST_HTML};
 use anyhow::{anyhow, Context, Result};
 use nix::fcntl::{fcntl, FcntlArg, OFlag};
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::os::fd::{AsFd as _, AsRawFd as _, BorrowedFd, OwnedFd};
-use std::sync::Arc;
 use wayland_client::backend::ObjectId;
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
 use wayland_client::protocol::{wl_registry, wl_seat::WlSeat};
@@ -29,20 +28,20 @@ pub fn open() -> Result<Option<Box<dyn Backend>>> {
     })
 }
 
-/// Hand a picture to the program that asked, however slowly it reads.
-fn send(png: &Arc<[u8]>, to: OwnedFd) {
-    let png = png.clone();
+/// Hand what's copied to the program that asked, however slowly it reads.
+fn send(what: &Put, to: OwnedFd) {
+    let what = what.clone();
     let write = move || {
         // Some give a pipe that fails when it's full, where this is to
         // wait for the reader.
         let _ = fcntl(to.as_raw_fd(), FcntlArg::F_SETFL(OFlag::empty()));
-        let _ = std::fs::File::from(to).write_all(&png);
+        let _ = std::fs::File::from(to).write_all(what.bytes());
     };
     if let Err(e) = std::thread::Builder::new()
         .name("clipboard-send".into())
         .spawn(write)
     {
-        eprintln!("Scanner: couldn't hand over the picture: {e}");
+        eprintln!("Scanner: couldn't hand over what was copied: {e}");
     }
 }
 
@@ -67,7 +66,7 @@ macro_rules! data_control {
                 selection: Option<$Offer>,
                 changed: bool,
                 finished: bool,
-                copied: Option<($Source, Arc<[u8]>)>,
+                copied: Option<($Source, Put)>,
             }
 
             impl State {
@@ -159,12 +158,14 @@ macro_rules! data_control {
                     self.read_as(html_kind, LONGEST_HTML)
                 }
 
-                fn copy_png(&mut self, png: Arc<[u8]>) -> Result<()> {
+                fn put(&mut self, what: Put) -> Result<()> {
                     let source = self.manager.create_data_source(&self.queue.handle(), ());
-                    source.offer(PNG.into());
+                    for kind in what.kinds() {
+                        source.offer(kind.to_string());
+                    }
                     source.offer(OURS.into());
                     self.device.set_selection(Some(&source));
-                    self.state.copied = Some((source, png));
+                    self.state.copied = Some((source, what));
                     self.conn.flush()?;
                     Ok(())
                 }
@@ -226,12 +227,12 @@ macro_rules! data_control {
                     _: &Connection,
                     _: &QueueHandle<Self>,
                 ) {
-                    let ours = |(s, _): &&($Source, Arc<[u8]>)| s == source;
+                    let ours = |(s, _): &&($Source, Put)| s == source;
                     match event {
                         $source::Event::Send { mime_type, fd } => {
-                            if let Some((_, png)) = state.copied.as_ref().filter(ours) {
-                                if mime_type == PNG {
-                                    send(png, fd);
+                            if let Some((_, what)) = state.copied.as_ref().filter(ours) {
+                                if what.kinds().contains(&mime_type.as_str()) {
+                                    send(what, fd);
                                 }
                             }
                         }
