@@ -725,6 +725,14 @@ row itself (Expand, Collapse), then what's kept (Pin, Hide). An item that
 can be for several characters has a submenu: all of them first, then
 each by name.
 
+An item with `›` is never an action: it opens its submenu, and that's all
+it does. It does so on hover, once the pointer has been on it for a moment
+(120 ms: passing by opens nothing), as in EVE, and with Right or Enter from
+the keyboard, where Left or Esc closes it. Pressing it only opens it, at
+once. The submenu stays open while the pointer goes to it diagonally, over
+the items between, and the item it's of stays lit as long as it's open.
+Only items without `›` act when pressed.
+
 **Window menu.** What `⋮` in the header opens, left of `—` and `×`: a
 context menu for the window itself, with the same looks and keys. Its top
 left corner is at the `⋮`'s, 10 px left of the glyph's middle and 12 under
@@ -1617,6 +1625,8 @@ late feels sluggish even when nothing is slow.
   release, so a press can be cancelled by moving off.
 - **No decorative motion.** Lists, tooltips and screens appear and go
   at once: no fade, slide or show delay, a toolkit's defaults included.
+  Only a submenu waits a moment on hover, or each one the pointer passes
+  would open (Context menu).
   Two things move, and both say something: the spinner, while a job
   runs, and the ships around a system with fresh intel on the map. One
   thing fades, the map's cards that opened by themselves, to say that

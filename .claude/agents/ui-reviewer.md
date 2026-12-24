@@ -78,7 +78,7 @@ from the screenshot and which from the code.
      for the release when it could act on press.
    - **Added delay**: an animation, a transition, a tooltip or popup
      delay, or a debounce before something shows (one before saving is
-     fine). Check what a toolkit widget does by default, in its source
+     fine, and so is a submenu's: see 13). Check what a toolkit widget does by default, in its source
      under `~/.cargo/registry/src`.
    - **Blocking the UI thread**: file writes, folder or `/proc` scans,
      commands, sockets, D-Bus calls, `block_on`, sleeps, or a lock a
@@ -161,6 +161,20 @@ from the screenshot and which from the code.
     - Is `⋮` left of `—` and `×`, left out when it would open nothing, lit
       while its menu is open, and does it work from the keyboard? Does a
       right click on the header still open the desktop's menu?
+13. **Submenus** ("Context menu"): an item with `›` is never an action. For
+    each menu in the diff, a context menu or a window's, and each item in
+    it that opens a submenu:
+    - Does it do anything when it's pressed but open its submenu? Flag a
+      parent item that acts, also on its first choice or on the last one
+      made. Only items without `›` act.
+    - Does it open on hover, after the short delay in the document? Flag a
+      submenu that needs a click to open, and one that opens as the
+      pointer only passes by.
+    - Does it stay open while the pointer goes to it diagonally, over the
+      items between, and does its item stay lit as long as it's open? Flag
+      one that closes, or gives way to another's, on the way to it.
+    - Is it reached from the keyboard: do Right and Enter open it, with its
+      first item lit, and Left and Esc close it and leave the menu open?
 
 ## Out of scope
 
