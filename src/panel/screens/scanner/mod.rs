@@ -369,14 +369,14 @@ impl Scanner {
             cx.notify();
             return;
         }
-        if let Copied::Pilots(_) = &copied {
+        if copied.pilots().is_some() {
             let standings = self.shared.standings.clone();
             standings.update(cx, |s, cx| s.need(cx));
         }
         let id = self.next_id;
         self.next_id += 1;
         let content = match &copied {
-            Copied::Pilots(names) => {
+            Copied::Pilots(names) | Copied::Fleet { pilots: names, .. } => {
                 let mut roster = Roster::new(names);
                 roster.leave_out(&self.left_out);
                 Content::Pilots {

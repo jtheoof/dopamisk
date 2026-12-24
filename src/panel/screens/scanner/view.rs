@@ -22,6 +22,7 @@ use crate::pilots;
 use crate::pilots::stats::Stats;
 use crate::pilots::tags::Mark;
 use crate::scanner::dscan::{distance, DScan, Filter, Line, Section};
+use crate::scanner::parse::Copied;
 use crate::scanner::pilots::{Cell, Column, Roster, State, Total};
 use crate::scanner::thousands;
 use crate::standings::sides;
@@ -158,8 +159,12 @@ impl ScannerView {
         };
         let options = options_label(state.options);
         let share = self.state.clone();
-        let shares = match state.scan().map(|s| &s.content) {
-            Some(Content::Pilots { .. }) => {
+        let shares = match state.scan().map(|s| &s.copied) {
+            Some(Copied::Fleet { .. }) => {
+                "Puts the whole fleet you copied on dscan.info, with its wings and squads and \
+                 those you leave out here, and copies the link. Anyone with the link can see it."
+            }
+            Some(Copied::Pilots(_)) => {
                 "Puts all the pilots you copied on dscan.info, also those you leave out here, \
                  and copies the link. Anyone with the link can see them."
             }

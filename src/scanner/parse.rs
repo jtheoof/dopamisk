@@ -1,5 +1,5 @@
 //! What a copied text is: the pilots of Local's member list, one name per
-//! line, or a d-scan, four fields per line between tabs. Any other text
+//! line, or of the Fleet window, under their wings and squads, or a d-scan, four fields per line between tabs. Any other text
 //! is neither: what's read here may be sent to EVE's public API, so a
 //! text that only looks a little like one is refused.
 
@@ -14,6 +14,11 @@ const MOST: usize = 10_000;
 pub enum Copied {
     /// Names, each once, as they were listed.
     Pilots(Vec<String>),
+    /// The same of the Fleet window, and its lines, wings and squads too.
+    Fleet {
+        pilots: Vec<String>,
+        lines: Vec<String>,
+    },
     DScan(Vec<Entry>),
 }
 
@@ -31,10 +36,19 @@ pub struct Entry {
 }
 
 impl Copied {
+    /// The pilots, if it's a list of them.
+    pub fn pilots(&self) -> Option<&[String]> {
+        match self {
+            Copied::Pilots(pilots) | Copied::Fleet { pilots, .. } => Some(pilots),
+            Copied::DScan(_) => None,
+        }
+    }
+
     /// It as the game copies it: only what was read, line by line.
     pub fn text(&self) -> String {
         match self {
             Copied::Pilots(names) => names.join("\n"),
+            Copied::Fleet { lines, .. } => lines.join("\n"),
             Copied::DScan(entries) => {
                 let line = |e: &Entry| {
                     let Entry {
@@ -67,7 +81,30 @@ pub fn read(text: &str) -> Option<Copied> {
         let entries: Option<Vec<Entry>> = lines.iter().map(|l| entry(l)).collect();
         return entries.map(Copied::DScan);
     }
-    pilots(&lines).map(Copied::Pilots)
+    let (headers, names): (Vec<&str>, Vec<&str>) = lines.iter().partition(|l| is_header(l));
+    let pilots = pilots(&names)?;
+    Some(match headers.is_empty() {
+        true => Copied::Pilots(pilots),
+        false => Copied::Fleet {
+            pilots,
+            lines: lines.iter().map(|l| l.trim_end().to_string()).collect(),
+        },
+    })
+}
+
+/// Whether a line of the Fleet window is no pilot's: a wing or a squad with
+/// how many are in it, "-Squad 2 (3)" or "Squad 4 (empty)", called what the
+/// fleet's boss likes, or "(no commander)". No pilot's name has parentheses.
+fn is_header(line: &str) -> bool {
+    let line = line.trim();
+    let count = |inside: &str| {
+        inside == "empty" || (!inside.is_empty() && inside.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let parts = line.strip_suffix(')').and_then(|l| l.rsplit_once('('));
+    line == "(no commander)"
+        || parts.is_some_and(|(name, inside)| {
+            name.ends_with(' ') && !name.trim_matches([' ', '-']).is_empty() && count(inside)
+        })
 }
 
 fn pilots(lines: &[&str]) -> Option<Vec<String>> {
@@ -165,6 +202,66 @@ mod tests {
             ["Ana Prime", "Jean-Luc O'Neill", "Drake"]
         );
         assert_eq!(names("Ana Prime").unwrap(), ["Ana Prime"]);
+    }
+
+    const FLEET: &str = "            Ana Prime
+            Bo Second
+    -Standing (18)
+     (no commander)
+        -Squad 2 (3)
+         Cy Third
+            Di Fourth
+            Ed Fifth
+        Squad 4 (empty)
+        -Logi (new) (2)
+         Fa Sixth
+            Gu Seventh
+    -Mining (4)
+     (no commander)
+        Squad 27 (empty)
+        -Squad 42 (1)
+         Ho Eighth
+    -AFK (0)
+     (no commander)
+        Squad 56 (empty)";
+
+    #[test]
+    fn the_fleet_window() {
+        for text in [FLEET.to_string(), FLEET.replace('\n', "\r\n") + "\r\n"] {
+            let fleet = read(&text).unwrap();
+            assert_eq!(
+                fleet.pilots().unwrap(),
+                [
+                    "Ana Prime",
+                    "Bo Second",
+                    "Cy Third",
+                    "Di Fourth",
+                    "Ed Fifth",
+                    "Fa Sixth",
+                    "Gu Seventh",
+                    "Ho Eighth"
+                ]
+            );
+            // To share it, as it was copied.
+            assert_eq!(fleet.text(), FLEET);
+        }
+        // What's taken for a wing is never a pilot.
+        for name in ["Ana (3)", "Ana Prime (empty)", "(no commander)"] {
+            assert!(is_header(name) && !is_pilot_name(name), "{name}");
+        }
+        for text in [
+            // Nobody's in it.
+            "-Standing (0)\n (no commander)\n    Squad 4 (empty)",
+            // Lines that are neither.
+            "-Standing (1)\n (no commander)\n  Ana Prime\n  hello, all",
+            "-Standing (1)\n (what)\n  Ana Prime",
+            "Ana Prime\n(3)",
+            "Ana Prime\nf(3)",
+            // Modules are no pilots.
+            "Hold (2)\nDamage Control II\nWarp Scrambler II",
+        ] {
+            assert_eq!(read(text), None, "{text:?}");
+        }
     }
 
     #[test]
