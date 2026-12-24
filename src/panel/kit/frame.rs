@@ -6,9 +6,9 @@
 use std::sync::Arc;
 
 use gpui::{
-    canvas, div, fill, point, prelude::*, App, Bounds, Context, ElementId, Entity, FocusHandle,
-    HitboxBehavior, Hsla, IntoElement, KeyDownEvent, MouseButton, PathBuilder, Pixels, RenderOnce,
-    Window,
+    canvas, div, fill, point, prelude::*, App, Bounds, ClickEvent, Context, ElementId, Entity,
+    FocusHandle, HitboxBehavior, Hsla, IntoElement, KeyDownEvent, MouseButton, PathBuilder, Pixels,
+    RenderOnce, Window,
 };
 
 use crate::panel::theme::size;
@@ -226,6 +226,19 @@ fn set(held: &mut bool, on: bool, cx: &mut Context<bool>) {
 /// Whether a key presses the control that has the focus.
 pub fn is_press(ev: &KeyDownEvent) -> bool {
     matches!(ev.keystroke.key.as_str(), "enter" | "space") && !ev.keystroke.modifiers.modified()
+}
+
+/// Whether a key follows the link that has the focus: once, however long
+/// it's held.
+pub fn follows(ev: &KeyDownEvent) -> bool {
+    is_press(ev) && !ev.is_held
+}
+
+/// Whether a click follows a link: not the second of two, as the first may
+/// have been on what was there before, nor the one gpui makes of a
+/// key that `follows` has done already.
+pub fn is_follow(ev: &ClickEvent) -> bool {
+    matches!(ev, ClickEvent::Mouse(_)) && ev.click_count() < 2
 }
 
 /// Whether `focus` shows its ring: focused from the keyboard, in the

@@ -6,8 +6,8 @@ use std::panic::Location;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, ClickEvent, Div, ElementId, Entity, Hsla, Role, SharedString,
-    Stateful, StyleRefinement, Window,
+    div, prelude::*, AnyElement, App, Div, ElementId, Entity, Hsla, Role, SharedString, Stateful,
+    StyleRefinement, Window,
 };
 use gpui_component::Icon;
 
@@ -468,14 +468,6 @@ fn more(each: &[(u32, &str, &str)]) -> String {
     some.collect::<Vec<_>>().join(", ")
 }
 
-/// Not by the second click of two: the first may have been on what was
-/// there before, such as the list of what was reported.
-pub fn open(ev: &ClickEvent, url: &str, cx: &mut App) {
-    if ev.click_count() < 2 {
-        cx.open_url(url);
-    }
-}
-
 /// Open a page by a click, or by the keyboard where that can get there,
 /// and whether that is what's on it now. `said` is what a screen reader
 /// says of it.
@@ -505,13 +497,17 @@ pub fn link_to(
             d.track_focus(&focus).on_key_down(move |ev, _, cx| {
                 if frame::is_press(ev) {
                     cx.stop_propagation();
-                    cx.open_url(&key);
+                    if frame::follows(ev) {
+                        cx.open_url(&key);
+                    }
                 }
             })
         })
         .on_click(move |ev, _, cx| {
             cx.stop_propagation();
-            open(ev, &url, cx);
+            if frame::is_follow(ev) {
+                cx.open_url(&url);
+            }
         })
         .when(ring, |d| {
             d.child(frame::edge_ring(color(look.t.border_primary)))
