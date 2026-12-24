@@ -664,7 +664,7 @@ taken:
 | Log In Again | opens the form of a website that logged one out, its key or cookie field empty | on its row, where Unlock Keyring is; on its card; after its message in Intel |
 | Share on dscan.info | puts a scan on that website, for anyone with its link, and copies the link | the Intel Scanner, right of Copy as Image |
 | Reload | reads or asks again for what's shown, with the turning arrow | next to what it reloads |
-| Close … ("Close V-3YG7") | puts away a window, a tab or a panel; one a Show … button opened is put away by Hide … ("Hide Intel List") | its cross, at its top right (on a tab, at its right end); a box opened by a button: where that button was ("Close the Box") |
+| Close … ("Close V-3YG7") | puts away a window, a tab or a panel; one a Show … button opened is put away by Hide … ("Hide Intel List") | its cross, at its top right (on a tab, at its right end); a box opened by a button: where that button was ("Close the Box"); several at once ("Close Other Scans", "Close All Scans"): the window's `⋮` |
 | Dismiss | puts away a message once read | its cross, or after the message |
 | Clear | empties a field, or an optional key binding | its `×`, at its right end, with the tooltip "Clear" |
 | Intel watcher ("Intel Watchers") | a thing, not an action: a website that says who is in Local where it watches; never "source" or "website" to the player, but in its form for the website at its address. Mining's websites are another thing | Settings' Intel tab, Intel's Sources list, Alerts |
@@ -753,7 +753,11 @@ ours: EVE's own menus differ in it after the first.
    in `text-secondary`, as the chat's ("Channel Settings"), not at header
    size as the Drones' one is.
 3. **Actions** on what's in the window, with an icon if there's one for it
-   elsewhere.
+   elsewhere. The Intel Scanner has only these: "Close Other Scans", which
+   keeps the one shown and is disabled with no other or while the options
+   are shown, then "Close All Scans". They ask nothing and can't be undone,
+   as a tab's `×`: a scan is read once and never kept. Without scans there's
+   no `⋮`, and the keyboard goes to Paste.
 4. **A dangerous one**, alone and last, with the `warning` icon ("Leave
    Fleet").
 

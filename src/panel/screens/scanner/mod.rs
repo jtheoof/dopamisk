@@ -17,14 +17,14 @@ use std::time::Duration;
 
 use futures::channel::mpsc;
 use futures::StreamExt as _;
-use gpui::{App, AppContext as _, Context, Entity, Task, WeakEntity, Window};
+use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Task, WeakEntity, Window};
 use gpui_kit_assets::IconName;
 
 use super::{Screen, Shared};
 use crate::clock::LocalTime;
 use crate::config::{Config, ScannerSettings};
 use crate::panel::history::{Arrival, Place};
-use crate::panel::kit::icons;
+use crate::panel::kit::{icons, Groups, MenuItem};
 use crate::panel_bridge::{self, UiRequest};
 use crate::pilots;
 use crate::scanner::clipboard::{Clipboard, Found, Pasted, Watched};
@@ -44,6 +44,8 @@ const GATHER: Duration = Duration::from_millis(200);
 
 pub struct Scanner {
     shared: Shared,
+    /// Itself, for its window's menu.
+    this: WeakEntity<Scanner>,
     /// Oldest first, as the tabs.
     scans: Vec<Scan>,
     /// The one shown, an index in `scans`.
@@ -67,6 +69,8 @@ pub struct Scanner {
     status: Option<Status>,
     /// What takes the status away, or brings it.
     status_task: Option<Task<()>>,
+    /// The Paste button's.
+    paste_focus: FocusHandle,
     /// The window's, while it's open.
     view: Option<WeakEntity<ScannerView>>,
 }
@@ -147,6 +151,7 @@ impl Screen for Scanner {
             .detach();
         Scanner {
             shared: shared.clone(),
+            this: cx.weak_entity(),
             scans: Vec::new(),
             active: 0,
             options: false,
@@ -160,6 +165,7 @@ impl Screen for Scanner {
             sharing: false,
             status: None,
             status_task: None,
+            paste_focus: cx.focus_handle(),
             view: None,
         }
     }
@@ -176,6 +182,30 @@ impl Screen for Scanner {
             s.held = false;
         });
         ScannerView::new(state, shared, window, cx)
+    }
+
+    fn menu(&self, _: &App) -> Groups {
+        if self.scans.is_empty() {
+            return Groups::new();
+        }
+        let (others, all) = (self.this.clone(), self.this.clone());
+        vec![vec![
+            MenuItem::new("Close Other Scans", move |_, cx| {
+                let _ = others.update(cx, Scanner::close_others);
+            })
+            // None is shown while the options are.
+            .disabled(self.options || self.scans.len() < 2),
+            MenuItem::new("Close All Scans", move |window, cx| {
+                // The button this menu opened from goes with the scans.
+                let paste = all.update(cx, |s, cx| {
+                    s.close_all(cx);
+                    s.paste_focus.clone()
+                });
+                if let Ok(paste) = paste {
+                    paste.focus(window, cx);
+                }
+            }),
+        ]]
     }
 
     fn place(&self, _: &App) -> Place {
@@ -565,6 +595,25 @@ impl Scanner {
         if self.active > index || self.active == self.scans.len() {
             self.active = self.active.saturating_sub(1);
         }
+        cx.notify();
+    }
+
+    /// All but the one shown.
+    fn close_others(&mut self, cx: &mut Context<Self>) {
+        if self.active >= self.scans.len() {
+            return;
+        }
+        self.moved_on();
+        let shown = self.scans.swap_remove(self.active);
+        self.scans = vec![shown];
+        self.active = 0;
+        cx.notify();
+    }
+
+    fn close_all(&mut self, cx: &mut Context<Self>) {
+        self.moved_on();
+        self.scans.clear();
+        self.active = 0;
         cx.notify();
     }
 
