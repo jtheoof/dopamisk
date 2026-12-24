@@ -35,6 +35,8 @@ use crate::source::keys::{self, Keys};
 /// How often it's looked whether there's something to ask, while there is
 /// a source. A timer that ends then would be late after the computer slept.
 const TICK: Duration = Duration::from_secs(1);
+/// How long what a watcher saw waits for EVE to say who new pilots fly for.
+const VETTING: Duration = Duration::from_secs(3);
 /// How often it's looked again whether an EVE client runs, in seconds.
 const LOOK: i64 = 5;
 
@@ -159,6 +161,9 @@ pub struct Doing {
     /// Whom it told of, and whether some are being looked up.
     who: Who,
     looking_up: bool,
+    /// So many waits for EVE to say who new pilots fly for: changes wait
+    /// for them too, so that a friend sets no alert off.
+    vetting: u32,
     /// The question before its first: another one may take its place.
     began: u32,
     /// What the keyring has for it, once read: it's asked every few
@@ -188,6 +193,7 @@ impl Doing {
             rested: false,
             who: Who::default(),
             looking_up: false,
+            vetting: 0,
             began,
             kept: None,
         }
@@ -792,16 +798,34 @@ impl IntelSources {
         let reads = doing.who.reads(&doing.watched);
         let new = doing.who.new_pilots(&reads, now());
         self.watched.tell(id, &name, reads, now());
-        if !new.is_empty() {
-            // One of them may be a friend of ours.
-            self.standings.update(cx, |s, cx| s.want(new, cx));
+        if new.is_empty() {
+            return;
         }
+        // One of them may be a friend of ours: what changed waits until EVE
+        // says, but not for long.
+        doing.vetting += 1;
+        let (id, began) = (id.to_string(), doing.began);
+        let answered = self.standings.update(cx, |s, cx| s.want_answered(new, cx));
+        cx.spawn(async move |this, cx| {
+            let late = cx.background_executor().timer(VETTING);
+            futures::future::select(answered, late).await;
+            let _ = this.update(cx, |s, cx| {
+                let doing = s.doing.get_mut(&id);
+                let Some(doing) = doing.filter(|d| d.began == began) else {
+                    return;
+                };
+                doing.vetting = doing.vetting.saturating_sub(1);
+                s.changed(&id, cx);
+            });
+        })
+        .detach();
     }
 
     /// Tell what changed, once the names in it were looked up.
     fn changed(&mut self, id: &str, cx: &mut Context<Self>) {
         let name = self.find(id, cx).map(|s| s.name).unwrap_or_default();
-        let Some(doing) = self.doing.get_mut(id).filter(|d| !d.looking_up) else {
+        let ready = |d: &&mut Doing| !d.looking_up && d.vetting == 0;
+        let Some(doing) = self.doing.get_mut(id).filter(ready) else {
             return;
         };
         let changed = std::mem::take(&mut doing.changed);
