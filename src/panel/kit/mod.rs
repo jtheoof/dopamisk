@@ -125,6 +125,7 @@ pub mod icons {
     pub const MINING: IconName = IconName::Pickaxe;
     pub const SCANNER: IconName = IconName::Radar;
     pub const PASTE: IconName = IconName::ClipboardPaste;
+    pub const HOME: IconName = IconName::House;
     pub const COPY: IconName = IconName::Copy;
     /// Opens a website's page.
     pub const PAGE: IconName = IconName::ExternalLink;
@@ -260,6 +261,7 @@ pub mod assets {
             Radar,
             ClipboardPaste,
             Copy,
+            House,
             ExternalLink,
             Image,
             Bell,

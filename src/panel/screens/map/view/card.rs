@@ -22,8 +22,9 @@ use crate::map::mining;
 use crate::map::popup::{contains, make_room, overlaps, place, Area, Room, Side, Spot, XY};
 use crate::mining::book::{Now, Site, Source};
 use crate::mining::time::span;
-use crate::panel::kit::{frame, icons, Button, ButtonRow, Truncated};
+use crate::panel::kit::{frame, icons, Button, ButtonRow, Link, Truncated};
 use crate::panel::screens::intel_card;
+use crate::panel::screens::map::own::{self, Own};
 use crate::panel::screens::map::popup::{self, rule, RULE};
 use crate::panel::screens::map::{canvas, Map, Tab};
 use crate::panel::theme::{color, size, text};
@@ -43,6 +44,9 @@ const ROWS: usize = 12;
 const FEW_ROWS: usize = 3;
 /// The same of sites, in pixels.
 const FEW_SITES: f32 = 88.0;
+
+/// What's known of a system: words for it, its icon on the map, and what.
+type Fact = (&'static str, Option<Own>, String);
 
 /// All the intel of the system picked: what's there now, and what was.
 pub(super) struct Details {
@@ -221,7 +225,7 @@ impl MapView {
     }
 
     /// What's known of a system besides its intel: words for it, and what.
-    fn facts(&self, system: usize, cx: &gpui::App) -> Vec<(&'static str, String)> {
+    fn facts(&self, system: usize, cx: &gpui::App) -> Vec<Fact> {
         let map = self.state.read(cx);
         let s = &map.data.systems[system];
         let mut facts = Vec::new();
@@ -239,6 +243,12 @@ impl MapView {
             facts.push(("Pods Destroyed", a.pods.to_string()));
             facts.push(("NPC Kills", a.npc_kills.to_string()));
         }
+        let mut facts: Vec<Fact> = (facts.into_iter())
+            .map(|(label, said)| (label, None, said))
+            .collect();
+        let places = &map.shared.places.read(cx).known;
+        let wanted = own::wanted(&map.settings);
+        facts.extend(own::facts(&wanted, system, places.known_in(system)));
         facts
     }
 
@@ -546,21 +556,44 @@ impl MapView {
                 .child(rows)
                 .vertical_scrollbar(&self.rows)
         });
-        let facts = self.facts(system, cx).into_iter().map(|(label, value)| {
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(size::S8)
-                .h(size::MAP_FACT)
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(color(t.text_secondary))
-                        .child(label),
-                )
-                .child(div().min_w_0().child(Truncated::new(label, value)))
-        });
+        // Alone in its process, the map has no Assets.
+        let alone = self.state.read(cx).shared.status.read(cx).one_window;
+        let id = self.state.read(cx).data.systems[system].id;
+        let facts = self
+            .facts(system, cx)
+            .into_iter()
+            .map(|(label, own, value)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(size::S8)
+                    .h(size::MAP_FACT)
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(color(t.text_secondary))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(size::S4)
+                            .min_w_0()
+                            .children(own.map(|own| own.drawn(t).flex_none().size(size::ICON)))
+                            .child(match own {
+                                Some(Own::Assets) if !alone => {
+                                    let show = move |_: &mut gpui::App| {
+                                        panel_bridge::request(UiRequest::ShowAssets(id));
+                                    };
+                                    let link = Link::to("show-assets", value, show);
+                                    div().min_w_0().child(link.tip("Show Assets"))
+                                }
+                                _ => div().min_w_0().child(Truncated::new(label, value)),
+                            }),
+                    )
+            });
         let facts: Vec<Div> = facts.collect();
         let sites = self.sites_of(system, cx);
         let sites = sites.map(|sites| {

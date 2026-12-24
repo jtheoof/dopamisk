@@ -162,7 +162,7 @@ impl Panel {
             logins: logins.clone(),
             structures: Structures::new(&logins, cx),
             waypoints: Waypoints::new(cx),
-            places: cx.new(|_| Places::default()),
+            places: Places::new(&logins, cx),
             pilots: cx.new(|_| Known::default()),
             regions: cx.new(|_| Regions::new(&store)),
         };

@@ -609,6 +609,15 @@ fn logging_out_revokes_and_forgets() {
 }
 
 #[test]
+fn a_log_out_elsewhere_counts_before_something_is_kept() {
+    let world = world();
+    assert!(world.logins.still_has(ANA));
+    lock(&world.drawer.records).clear();
+    assert!(!world.logins.still_has(ANA), "another Dopamisk did it");
+    assert!(!self::world().logins.still_has(ANA + 1));
+}
+
+#[test]
 fn a_refresh_does_not_undo_a_log_out_elsewhere() {
     let world = world();
     let drawer = world.drawer.clone();

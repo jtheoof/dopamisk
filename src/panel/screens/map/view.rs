@@ -20,11 +20,12 @@ use std::time::Duration;
 use gpui::{
     deferred, div, prelude::*, px, AnyElement, Context, CursorStyle, Div, Entity, FocusHandle,
     Focusable as _, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StyleRefinement, Task, WeakEntity,
-    Window,
+    Pixels, Point, ScrollEvent, ScrollHandle, SharedString, Stateful, StyleRefinement, Task,
+    WeakEntity, Window,
 };
 
-use super::canvas::{self, Hit, Linked, OnTop, Scene, Shaped, REACH};
+use super::canvas::{self, Hit, Linked, OnTop, Scene, Shaped, Shown, REACH};
+use super::own::{self, Face, Own};
 use super::ships::Ships;
 use super::{eyes, popup};
 use super::{Map, Shared, Tab, MOST_JUMPS};
@@ -50,7 +51,7 @@ use crate::panel::kit::{
     Choice, Choices, ContextMenu, Dropdown, Foot, HelpIcon, InputEvent, InputState, Link, Note,
     Tabs, TextInput, Tip as _, Tone,
 };
-use crate::panel::pilots::Viewer;
+use crate::panel::pilots::{Drawn, Viewer};
 use crate::panel::routes;
 use crate::panel::screens::alerts::durations;
 use crate::panel::screens::intel_rows::options_button;
@@ -59,6 +60,8 @@ use crate::panel::screens::ship_symbols as symbols;
 use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::{Rgb, Tokens};
 use crate::panel::waypoints;
+use crate::panel_bridge::{self, UiRequest};
+use crate::pilots::pictures::Picture;
 use crate::structures::kinds;
 use card::Card;
 use feed::FeedButton;
@@ -275,6 +278,11 @@ pub struct MapView {
     /// And the buttons at the bottom right.
     buttons_at: Rc<Cell<Option<Area>>>,
     drag: Option<Drag>,
+    /// The portraits of who's in each system, the main first.
+    faces: HashMap<usize, Vec<Face>>,
+    /// What the pointer is on of my characters: by which system, and where
+    /// in the window.
+    own: Option<(usize, Shown, Area)>,
     /// What a right click on a system opens, and the system it's of.
     menu: Entity<ContextMenu>,
     menu_of: Option<(usize, menu::From)>,
@@ -388,6 +396,8 @@ impl MapView {
             legend_at,
             buttons_at,
             drag: None,
+            faces: HashMap::new(),
+            own: None,
             menu_of: None,
             kinds: kinds.clone(),
             _subs: vec![
@@ -751,8 +761,9 @@ impl MapView {
             Some(Hit::Region(region)) => Some(region),
             _ => None,
         };
-        if (hovered, over_region) != (self.hovered, self.over_region) {
-            (self.hovered, self.over_region) = (hovered, over_region);
+        let own = map.lens.borrow().own(ev.position);
+        if (hovered, over_region, own) != (self.hovered, self.over_region, self.own) {
+            (self.hovered, self.over_region, self.own) = (hovered, over_region, own);
             cx.notify();
         }
     }
@@ -781,6 +792,7 @@ impl MapView {
         let at = self.on_map(window.mouse_position(), cx);
         self.pointer = None;
         self.over_region = None;
+        self.own = None;
         // Onto a popup: that one is pointed at now.
         let onto = self.popups.iter().find(|p| contains(p.area, at));
         self.hovered = onto.map(|p| p.system);
@@ -1126,6 +1138,51 @@ impl MapView {
             .child(stay)
     }
 
+    /// What's shown of my characters by the systems' names.
+    fn icon_options(&self, t: &Tokens, cx: &mut Context<Self>) -> Div {
+        let map = self.state.read(cx);
+        let settings = &map.settings;
+        let label = div()
+            .flex_none()
+            .w(size::OPTIONS_LABEL)
+            .text_size(text::DETAIL)
+            .text_color(color(t.text_secondary))
+            .child("Icons");
+        let known = &map.shared.logins.read(cx).known;
+        let lacks = lacks(settings, known);
+        // Alone in its process, the map has no settings.
+        let alone = map.shared.status.read(cx).one_window;
+        let lacks = lacks.map(|why| {
+            row()
+                .child(HelpIcon::new("no-icons", why).problem())
+                .when(!alone, |d| {
+                    d.child(Link::to("to-logins", "Log In on Characters", |cx| {
+                        show_screen("EVE Logins", cx)
+                    }))
+                })
+        });
+        row()
+            .child(label)
+            .child(self.option(
+                "portraits",
+                "Characters' Portraits",
+                settings.portraits,
+                |s, on| s.portraits = on,
+            ))
+            .child(self.option("assets", "Assets", settings.assets, |s, on| s.assets = on))
+            .child(
+                self.option("homes", "Home and Jump Clones", settings.homes, |s, on| {
+                    s.homes = on
+                }),
+            )
+            .child(
+                self.option("stations", "NPC Stations", settings.stations, |s, on| {
+                    s.stations = on
+                }),
+            )
+            .children(lacks)
+    }
+
     /// The field for which places the systems' menus list.
     fn show_kinds(&self, cx: &mut Context<Self>) {
         let left_out = self.state.read(cx).settings.left_out_places.clone();
@@ -1285,8 +1342,26 @@ impl MapView {
                 canvas::is_close(lens.camera(&map.chart).gap(&map.chart))
             });
         let eyes = (wanted && eyed).then(|| column(size::S2).children(eyes));
+        let close = {
+            let lens = map.lens.borrow();
+            canvas::is_close(lens.camera(&map.chart).gap(&map.chart))
+        };
+        // From afar only home stations are left, and on New Eden nothing.
+        let drawn = |own: &Own| close || (*own == Own::Home && map.chart.kind != Kind::NewEden);
+        let on_chart = |own: &Own| {
+            let mut there = map.own.iter().filter(|(_, icons)| icons.contains(own));
+            there.any(|(system, _)| map.chart.node(*system).is_some())
+        };
+        let own = Own::ALL
+            .into_iter()
+            .filter(|own| wanted && drawn(own) && on_chart(own));
+        let own = own.map(|own| {
+            let drawn = div().flex_none().size(size::ICON);
+            entry(drawn.child(own.drawn(t).size_full()), own.label().into())
+        });
+        let own: Vec<Div> = own.collect();
         let nothing = entries.is_empty() && hollow.is_none() && intel.is_empty();
-        if nothing && eyes.is_none() && missing.is_none() {
+        if nothing && eyes.is_none() && own.is_empty() && missing.is_none() {
             self.legend_at.set(None);
             return None;
         }
@@ -1374,6 +1449,7 @@ impl MapView {
             .text_color(color(t.text))
             .child(systems)
             .children(eyes)
+            .when(!own.is_empty(), |d| d.child(column(size::S2).children(own)))
             .when(!ships.is_empty(), |d| {
                 d.child(column(size::S2).children(around).children(left))
                     .children(sides)
@@ -1740,6 +1816,102 @@ impl MapView {
         }
     }
 
+    /// The portraits of my characters on the map, if they're wanted.
+    fn look_up_faces(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let map = self.state.read(cx);
+        let shared = map.shared.clone();
+        self.faces.clear();
+        if !map.settings.portraits {
+            shared.pilots.update(cx, |p, _| p.close(Viewer::MapFaces));
+            return;
+        }
+        let positions = shared.intel.read(cx).positions.clone();
+        let main = map.main(cx).map(|(name, _)| name);
+        let logins = shared.logins.read(cx).known.logins();
+        let id = |name: &str| logins.iter().find(|l| l.name == name).map(|l| l.id);
+        let side = (canvas::FACE * window.scale_factor()).round() as u32;
+        let pilots = shared.pilots.read(cx);
+        let mut pictures = Vec::new();
+        for (system, names) in own::there(&positions, main.as_deref()) {
+            let face = |name: &&str| {
+                let picture = Picture::Pilot(id(name)?);
+                pictures.push((picture, side));
+                match pilots.drawn(picture, side) {
+                    Drawn::There(face) => Some(face),
+                    _ => None,
+                }
+            };
+            self.faces.insert(system, names.iter().map(face).collect());
+        }
+        pictures.sort_by_key(|(picture, _)| format!("{picture:?}"));
+        if let Some(missing) = pilots.missing_pictures(Viewer::MapFaces, pictures) {
+            let pilots = shared.pilots.clone();
+            cx.defer(move |cx| {
+                pilots.update(cx, |p, cx| {
+                    p.open(Viewer::MapFaces, cx);
+                    p.want(Viewer::MapFaces, missing, cx);
+                })
+            });
+        }
+    }
+
+    /// What the pointer is on of my characters, in words.
+    fn own_tip(&self, t: &Tokens, cx: &gpui::App) -> Option<Stateful<Div>> {
+        let (system, shown, (from, to)) = self.own.filter(|_| self.drag.is_none())?;
+        let map = self.state.read(cx);
+        // Alone in its process, the map has no Assets.
+        let alone = map.shared.status.read(cx).one_window;
+        let leads = matches!(shown, Shown::Own(Own::Assets)) && !alone;
+        let id = map.data.systems[system].id;
+        let says = match shown {
+            Shown::Own(own) => {
+                let places = map.shared.places.read(cx).known.clone();
+                let says = own.says(system, places.known_in(system));
+                match leads {
+                    true => format!("{says}\nClick to show them in Assets."),
+                    false => says,
+                }
+            }
+            Shown::Faces => {
+                let main = map.main(cx).map(|(name, _)| name);
+                let positions = &map.shared.intel.read(cx).positions;
+                let there = own::there(positions, main.as_deref());
+                let name = |name: &&str| match Some(*name) == main.as_deref() {
+                    true => format!("{name} (your main)"),
+                    false => name.to_string(),
+                };
+                let names = there.get(&system)?.iter().map(name);
+                names.collect::<Vec<_>>().join("\n")
+            }
+        };
+        let (x, y) = map.lens.borrow().origin;
+        let tip = div()
+            .id(("own", system * 8 + shown.index()))
+            .absolute()
+            .left(px((from.0 - x).round()))
+            .top(px((from.1 - y).round()))
+            .w(px(to.0 - from.0))
+            .h(px(to.1 - from.1))
+            .when(leads, |d| {
+                // It's only there under the pointer. The icon again, as this
+                // lies over the map's.
+                let icon = gpui_component::Icon::new(icons::ASSETS).size(px(canvas::EYE));
+                d.cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(color(t.hover))
+                    .active(|s| s.bg(color(t.pressed)))
+                    .child(icon.text_color(color(t.text_strong)))
+                    // Not the start of a drag.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, _| {
+                        panel_bridge::request(UiRequest::ShowAssets(id));
+                    })
+            });
+        Some(tip.tip(says))
+    }
+
     fn scene(&self, t: &Tokens, cx: &gpui::App) -> Scene {
         let map = self.state.read(cx);
         let (data, mode) = (map.data, map.mode);
@@ -1778,6 +1950,8 @@ impl MapView {
                 .collect(),
             origin: map.lens.borrow().origin,
             ships_around: map.settings.ships_around,
+            own: map.own.clone(),
+            faces: self.faces.clone(),
             positions: map.shared.intel.read(cx).positions.clone(),
             main: map.main(cx).map(|(name, _)| name),
             hovered: (self.menu_of.map(|(system, _)| system).or(self.hovered))
@@ -1799,6 +1973,7 @@ impl MapView {
     fn under(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(window, cx);
         self.details = self.details(window, cx);
+        self.look_up_faces(window, cx);
         self.card = self.put_card(cx);
         if self.card.is_none() {
             self.over_card = false;
@@ -1869,6 +2044,7 @@ impl MapView {
                 .flex_col()
                 .child(list)
         });
+        let own_tip = self.own_tip(&t, cx);
         let map = self.state.read(cx);
         let lost = map.tab == Tab::Nearby && map.centre().is_none();
         let on_top = self.on_top.clone();
@@ -1883,6 +2059,7 @@ impl MapView {
             .when(frame::shows_ring(&self.focus, window), |d| {
                 d.child(frame::edge_ring(color(t.border_primary)))
             })
+            .children(own_tip)
             .children(legend)
             .child(buttons)
             .children(popups)
@@ -1983,6 +2160,7 @@ impl Render for MapView {
             .child(self.options(&t, cx))
             .when(self.state.read(cx).settings.options_open, |d| {
                 d.child(self.intel_options(&t, cx))
+                    .child(self.icon_options(&t, cx))
                     .child(self.place_options(&t, cx))
             });
         div()
@@ -2044,5 +2222,63 @@ mod search_tests {
         );
         assert_eq!(lacks_search(&Known::Read(Vec::new())), None);
         assert_eq!(lacks_search(&Known::Unread), None);
+    }
+}
+
+/// Whose logins don't let the icons that are on be drawn, if any.
+fn lacks(settings: &MapSettings, known: &Known) -> Option<String> {
+    let uses = [
+        (settings.assets, Use::Assets),
+        (settings.homes, Use::Clones),
+    ];
+    let uses: Vec<Use> = (uses.iter())
+        .filter_map(|(on, what)| on.then_some(*what))
+        .collect();
+    let Known::Read(logins) = known else {
+        return None;
+    };
+    let words = uses.iter().map(|u| u.words()).collect::<Vec<_>>();
+    if logins.is_empty() {
+        if uses.is_empty() {
+            return None;
+        }
+        let words = words.join(", ");
+        return Some(format!(
+            "Only a character that's logged in can tell of its {words}."
+        ));
+    }
+    let mut lines = Vec::new();
+    for what in uses {
+        let lack = logins.iter().filter(|l| !l.allows(what));
+        let lack: Vec<&str> = lack.map(|l| l.name.as_str()).collect();
+        if !lack.is_empty() {
+            let (who, words) = (lack.join(", "), what.words());
+            lines.push(format!("Log in again for {words}: {who}."));
+        }
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+#[cfg(test)]
+mod own_tests {
+    use super::*;
+    use crate::eve_login::Login;
+
+    #[test]
+    fn says_whose_login_lacks_what() {
+        let settings = MapSettings::default();
+        let known = |uses: &[Use]| Known::Read(vec![Login::made_up(1, "Ana Prime", uses)]);
+        assert_eq!(lacks(&settings, &known(&Use::ALL)), None);
+        let old = lacks(&settings, &known(&[Use::Assets]));
+        let want = "Log in again for home station and jump clones: Ana Prime.";
+        assert_eq!(old.as_deref(), Some(want));
+        assert!(lacks(&settings, &Known::Read(Vec::new())).is_some());
+        assert_eq!(lacks(&settings, &Known::Unread), None);
+        let off = MapSettings {
+            assets: false,
+            homes: false,
+            ..settings
+        };
+        assert_eq!(lacks(&off, &Known::Read(Vec::new())), None);
     }
 }

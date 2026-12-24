@@ -10,6 +10,7 @@
 mod alerts;
 mod assets;
 mod clock;
+mod clones;
 mod config;
 mod cycle_state;
 mod daemon;

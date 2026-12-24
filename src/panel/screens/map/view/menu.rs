@@ -4,15 +4,18 @@
 
 use gpui::{point, px, ClipboardItem, Context, Pixels, Point, SharedString, Window};
 
+use gpui_component::Icon;
+
 use super::MapView;
 use crate::alerts::docked::docks;
 use crate::eve_data;
 use crate::panel::kit::{icons, MenuItem};
 use crate::panel::routes::{Goal, Goals, Routes, To};
+use crate::panel::screens::map::own::Own;
 use crate::panel::screens::map::{canvas, Map};
 use crate::panel::screens::Shared;
 use crate::panel_bridge::{self, UiRequest};
-use crate::places::stations;
+use crate::places::{stations, Place};
 use crate::structures::kinds;
 
 /// Where the system was that the menu is of.
@@ -21,6 +24,16 @@ pub(super) enum From {
     Map,
     List,
     Card,
+}
+
+/// Why a place is listed: the first of its reasons.
+fn icon(place: &Place) -> Option<Icon> {
+    match place {
+        p if !p.home.is_empty() => Some(icons::HOME.into()),
+        p if !p.clones.is_empty() => Some(icons::CHARACTERS.into()),
+        p if p.items > 0 => Some(icons::ASSETS.into()),
+        _ => None,
+    }
 }
 
 /// What finds a place in a long list: its type, and its group's title, also
@@ -91,7 +104,7 @@ fn goals(system: usize, shared: &Shared, cx: &gpui::App) -> To {
     let mine = mine.into_iter().map(|place| Goal {
         finds: kind(place.id),
         id: place.id,
-        icon: (place.items > 0).then(|| icons::ASSETS.into()),
+        icon: icon(&place),
         why: place.why().into(),
         name: place.name.into(),
     });
@@ -140,6 +153,17 @@ impl MapView {
                 vec![MenuItem::new("Show on Map", show).icon(icons::MAP)]
             }
         };
+
+        let places = shared.places.read(cx).known.clone();
+        let here = places.known_in(system).iter();
+        let assets = here.filter(|p| Own::Assets.is_at(p)).count() > 0 && !alone;
+        let assets = assets.then(|| {
+            MenuItem::new("Show Assets", move |_, _| {
+                panel_bridge::request(UiRequest::ShowAssets(id));
+            })
+            .icon(icons::ASSETS)
+        });
+        let info: Vec<MenuItem> = info.into_iter().chain(assets).collect();
 
         let copied = name.to_string();
         let copy = MenuItem::new("Copy Name", move |_, cx| {

@@ -677,6 +677,13 @@ pub struct MapSettings {
     pub tags: bool,
     /// The ships reported, as symbols around the system.
     pub ships_around: bool,
+    /// What's by the systems' names of my characters: their portraits, and
+    /// where their assets, their home stations and jump clones are.
+    pub portraits: bool,
+    pub assets: bool,
+    pub homes: bool,
+    /// The same of NPC stations.
+    pub stations: bool,
     pub legend: bool,
     /// What a system's menu leaves out of the places to set a destination
     /// to: `NPC Stations`, or types such as `Ansiblex`.
@@ -737,6 +744,10 @@ impl Default for MapSettings {
             pictures: true,
             tags: true,
             ships_around: true,
+            portraits: true,
+            assets: true,
+            homes: true,
+            stations: false,
             legend: true,
             left_out_places: Vec::new(),
             tab: None,

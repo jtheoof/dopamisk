@@ -13,6 +13,7 @@
 
 mod canvas;
 mod eyes;
+mod own;
 mod popup;
 mod ships;
 mod view;
@@ -25,6 +26,7 @@ use std::time::{Duration, Instant};
 use gpui::{prelude::*, Context, Entity, Task, Window};
 use gpui_kit_assets::IconName;
 
+use self::own::Own;
 use super::intel_window::IntelWindow;
 use super::{Screen, Shared};
 use crate::config::{FeedAt, MapSettings};
@@ -48,6 +50,7 @@ use crate::panel::intel::News;
 use crate::panel::kit::icons;
 use crate::panel::motion;
 use crate::panel::pilots::Viewer;
+use crate::panel::places;
 use crate::panel::screens::intel_card::Look;
 use crate::panel::tokens::Tokens;
 use crate::panel_bridge::UiRequest;
@@ -209,6 +212,10 @@ pub struct Map {
     /// Only of what was reported: popups open by themselves for that. A
     /// system that's watched is read again and again.
     news: Rc<Layer>,
+    /// The icons by the systems, of what my characters have there.
+    own: Rc<HashMap<usize, Vec<Own>>>,
+    /// The window is open.
+    shown: bool,
     /// The systems whose popup was closed, and when what it said then was
     /// reported: it opens by itself again for what's newer.
     closed: HashMap<usize, i64>,
@@ -282,6 +289,10 @@ impl Screen for Map {
                 map.lay(cx);
                 map.changed(cx);
             }),
+            cx.observe(&shared.places, |map, _, cx| {
+                map.lay_own(cx);
+                cx.notify();
+            }),
             // More about the pilots shown.
             cx.observe(&shared.pilots, |_, _, cx| cx.notify()),
         ];
@@ -315,6 +326,8 @@ impl Screen for Map {
             intel: Rc::default(),
             eyes: Rc::default(),
             news: Rc::default(),
+            own: Rc::default(),
+            shown: false,
             closed: HashMap::new(),
             turned: HashMap::new(),
             listing: settings.feed_open,
@@ -329,6 +342,7 @@ impl Screen for Map {
             _subs: subs,
         };
         map.work_out();
+        map.lay_own(cx);
         map
     }
 
@@ -401,6 +415,8 @@ impl Screen for Map {
     }
 
     fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.shown = visible;
+        self.lay_own(cx);
         self.ticking = visible.then(|| {
             cx.spawn(async move |this, cx| {
                 let mut minute = 0;
@@ -436,7 +452,6 @@ impl Screen for Map {
         if visible {
             self.ask_status(cx);
             self.shared.logins.update(cx, |l, cx| l.look(cx));
-            self.shared.places.update(cx, |p, cx| p.read(cx));
             self.shared.waypoints.update(cx, |w, cx| w.look(cx));
         }
         self.shared.pilots.update(cx, |known, cx| match visible {
@@ -956,6 +971,7 @@ impl Map {
     fn set_option(&mut self, set: fn(&mut MapSettings, bool), on: bool, cx: &mut Context<Self>) {
         set(&mut self.settings, on);
         self.shared.edit(cx, move |c| set(&mut c.map, on));
+        self.lay_own(cx);
         cx.notify();
     }
 
@@ -1001,6 +1017,7 @@ impl Map {
             self.ship = Ship::from_key(&wanted.ship).unwrap_or(Ship::Capital);
             // Open tabs stay as they are: they're this window's.
             self.settings = wanted;
+            self.lay_own(cx);
             self.changed(cx);
         }
         let home = self.home;
@@ -1050,6 +1067,19 @@ impl Map {
         }));
         let shown: Vec<usize> = self.chart.nodes.iter().map(|n| n.system).collect();
         self.painted = Rc::new(Painted::new(self.mode, &self.inputs(), &shown));
+    }
+
+    /// What my characters have where, and what to keep up to date of it.
+    fn lay_own(&mut self, cx: &mut Context<Self>) {
+        let wanted = own::wanted(&self.settings);
+        let places = self.shared.places.clone();
+        self.own = Rc::new(own::icons(&wanted, &places.read(cx).known));
+        let wanted = self.shown.then_some(places::Wanted {
+            assets: self.settings.assets,
+            clones: self.settings.homes,
+        });
+        // This may be called because of a change there.
+        cx.defer(move |cx| places.update(cx, |p, cx| p.show(wanted, cx)));
     }
 
     fn inputs(&self) -> Inputs<'_> {
