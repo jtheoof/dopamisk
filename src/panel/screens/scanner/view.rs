@@ -195,6 +195,7 @@ impl ScannerView {
                     ButtonRow::new()
                         .button(
                             button("paste", icons::PASTE, "Paste")
+                                .focus(&state.paste_focus)
                                 .on_click(self.on(Scanner::paste)),
                         )
                         .button(
@@ -668,7 +669,7 @@ impl ScannerView {
         };
         let how = "In the game, click in Local's member list or the directional \
                    scanner's results, then press Ctrl+A and Ctrl+C.";
-        middle("Nothing Scanned Yet", [how, then], window, cx)
+        middle("No Scans", [how, then], window, cx)
     }
 }
 

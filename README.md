@@ -372,6 +372,7 @@ Intel used to be in two windows, Intel Reports and Feed. What you had chosen in 
 - **Copy as Image** puts the scan on the clipboard as a picture, for a chat. It doesn't show who's your friend. But if you leave your friends out of the table, they aren't in the picture either: whoever has the same list can tell who's missing.
 - **Share on dscan.info** puts the scan on [dscan.info](https://dscan.info), a website players share scans on, and its link on the clipboard, for an intel channel. It's all that you copied, your own characters and whom else you leave out included, and anyone with the link can see it. Nothing goes there before you click.
 - The options (**Show Options**) turn the opening off for either kind, leave out your own characters, your friends if you like, and the pilots, corporations and alliances you name, and pick the columns.
+- **Close All Scans**, behind the window's `⋮`, clears the tabs. **Close Other Scans** keeps the one you're looking at.
 
 To notice scans, Dopamisk looks at text as it's copied, on your computer only. A list of pilots is taken only while an EVE client has the focus. Anything that isn't a scan, nor about [sites to mine](docs/mining-sources.md), is dropped at once, never kept, logged or sent, and what password managers mark as secret isn't read. The pilots' names go to ESI and their IDs to zKillboard; the answers are kept in `~/.cache/dopamisk/scanner.json`. A d-scan is sent nowhere, unless you share it.
 
