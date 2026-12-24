@@ -95,7 +95,9 @@ impl Watched {
     fn wants(self, copied: &Copied, in_game: bool) -> bool {
         match copied {
             Copied::DScan(_) => self.dscans,
-            Copied::Pilots(names) => self.pilots && names.len() > 1 && in_game,
+            Copied::Pilots(names) | Copied::Fleet { pilots: names, .. } => {
+                self.pilots && names.len() > 1 && in_game
+            }
         }
     }
 }
