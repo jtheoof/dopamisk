@@ -189,6 +189,8 @@ pub mod size {
     /// What's left of it when the item's name needs the room.
     pub const MENU_RIGHT_MIN: Pixels = px(60.);
     pub const MENU_PORTRAIT: Pixels = px(18.);
+    /// Before each of the icons after an item's name.
+    pub const MENU_MARK: Pixels = px(6.);
     /// Where a window's menu begins: from the middle of its `⋮`.
     pub const WINDOW_MENU_LEFT: Pixels = px(10.);
     pub const WINDOW_MENU_DOWN: Pixels = px(12.);

@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    anchored, deferred, div, img, point, prelude::*, size as area, AnyElement, App, Bounds,
+    anchored, deferred, div, img, point, prelude::*, size as area, svg, AnyElement, App, Bounds,
     Context, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseMoveEvent,
     Pixels, Point, Render, RenderImage, Role, ScrollHandle, SharedString, Size, Subscription, Task,
     Toggled, Window,
@@ -44,6 +44,10 @@ pub struct MenuItem {
     /// At the right, and the widest text there may be in its place later.
     right: SharedString,
     widest: &'static str,
+    /// Small icons right after the label, as SVG: what `more` says of it.
+    marks: Vec<&'static [u8]>,
+    /// More about it, which only its tooltip and a screen reader say.
+    more: SharedString,
     /// It does nothing now, and what's at the right says why: the keys stop
     /// at it, for a screen reader to say so.
     blocked: bool,
@@ -162,7 +166,8 @@ impl MenuItem {
 
     /// Whether it says all of `words`, in lowercase.
     fn has(&self, words: &[String]) -> bool {
-        let says = format!("{} {} {}", self.label, self.right, self.finds).to_lowercase();
+        let says = [&self.label, &self.right, &self.more, &self.finds];
+        let says = says.map(|s| s.as_ref()).join(" ").to_lowercase();
         words.iter().all(|word| says.contains(word))
     }
 
@@ -174,6 +179,8 @@ impl MenuItem {
             portrait: None,
             right: SharedString::default(),
             widest: "",
+            marks: Vec::new(),
+            more: SharedString::default(),
             blocked: false,
             only: None,
             filters: false,
@@ -186,6 +193,18 @@ impl MenuItem {
     /// Words at its right: what's chosen in its submenu, or more about it.
     pub fn right(mut self, says: impl Into<SharedString>) -> Self {
         self.right = says.into();
+        self
+    }
+
+    /// Icons after its label, for what [`Self::more`] says.
+    pub fn marks(mut self, marks: Vec<&'static [u8]>) -> Self {
+        self.marks = marks;
+        self
+    }
+
+    /// More about it, in its tooltip and for screen readers.
+    pub fn more(mut self, says: impl Into<SharedString>) -> Self {
+        self.more = says.into();
         self
     }
 
@@ -244,6 +263,20 @@ impl MenuItem {
     /// Whether the keys pass it by.
     fn is_passed(&self) -> bool {
         matches!(self.does, Does::Nothing | Does::Heading) && !self.blocked
+    }
+
+    /// Its tooltip, if it needs one: all it says where that's `cut`, or
+    /// what's at its right with more about it.
+    fn tip(&self, cut: bool) -> Option<String> {
+        if !cut && self.more.is_empty() {
+            return None;
+        }
+        let about = [&self.right, &self.more].map(|s| s.as_ref());
+        let about = about.into_iter().filter(|s: &&str| !s.is_empty());
+        let about = about.collect::<Vec<_>>().join(" · ");
+        let says = [self.label.as_ref()].into_iter().filter(|_| cut);
+        let says = says.chain([about.as_str()]).filter(|s| !s.is_empty());
+        Some(says.collect::<Vec<_>>().join("\n"))
     }
 
     fn has_only(&self) -> bool {
@@ -492,15 +525,9 @@ impl ContextMenu {
         let Some(open) = &mut self.open else { return };
         if let Some(make) = open.make.clone() {
             let count = open.items().len();
-            let says = |groups: &Groups, of: usize| {
-                let item = groups.iter().flatten().nth(of);
-                let inside = item.map(|item| item.inside()).unwrap_or_default();
-                let says = inside.iter().map(|i| i.label.clone());
-                says.collect::<Vec<_>>()
-            };
             let new = without_empty(make(cx));
             let in_it = open.sub.filter(|(_, lit)| lit.is_some());
-            open.late = in_it.is_some_and(|(of, _)| says(&open.groups, of) != says(&new, of));
+            open.late = in_it.is_some_and(|(of, _)| rows_in(&open.groups, of) != rows_in(&new, of));
             if open.late {
                 return;
             }
@@ -1004,6 +1031,10 @@ impl ContextMenu {
             (_, true) => said,
             (_, false) => format!("{said}, {}", item.right).into(),
         };
+        let said: SharedString = match item.more.is_empty() || on_only {
+            true => said,
+            false => format!("{said}, {}", item.more).into(),
+        };
         let portrait = item.portrait.clone().map(|there| {
             let side = size::MENU_PORTRAIT;
             let icon = || Icon::new(icons::PILOT).size(size::ICON).into_any_element();
@@ -1057,6 +1088,17 @@ impl ContextMenu {
                 .ml(size::S16)
                 .max_w(size::MENU_RIGHT)
         });
+        // They stay whole: the name gives way.
+        let ink = match (disabled, on_it) {
+            (true, _) => t.text_disabled_label,
+            (_, true) => t.text_strong,
+            _ => t.text,
+        };
+        let marks = item.marks.iter().map(|mark| {
+            let mark = svg().data(mark).text_color(color(ink));
+            mark.flex_none().size(size::ICON).ml(size::MENU_MARK)
+        });
+        let marks: Vec<_> = marks.collect();
         let icon = div()
             .flex()
             .flex_none()
@@ -1103,13 +1145,7 @@ impl ContextMenu {
                     cx.listener(move |menu, _, window, cx| menu.pick(index, in_sub, window, cx)),
                 )
             })
-            .when(cut, |d| {
-                let says = [&item.label, &item.right].map(|s| s.as_ref());
-                d.tip(match item.right.is_empty() {
-                    true => says[0].to_string(),
-                    false => says.join("\n"),
-                })
-            })
+            .when_some(item.tip(cut), |d, says| d.tip(says))
             .when(!disabled, |d| {
                 d.cursor_pointer()
                     .active(|s| s.bg(color(t.pressed)))
@@ -1123,10 +1159,12 @@ impl ContextMenu {
             .children(portrait)
             .child(
                 div()
+                    .flex()
                     .flex_auto()
+                    .items_center()
                     .min_w_0()
-                    .truncate()
-                    .child(item.label.clone()),
+                    .child(div().min_w_0().truncate().child(item.label.clone()))
+                    .children(marks),
             )
             .children(right)
             .when(opens, |d| {
@@ -1173,6 +1211,15 @@ fn row_of(groups: &[Vec<MenuItem>], item: usize) -> usize {
     item + lines.count()
 }
 
+/// What the submenu of an item lists, by group: with the same, nothing in it
+/// moves.
+fn rows_in(groups: &Groups, item: usize) -> Vec<Vec<SharedString>> {
+    let item = groups.iter().flatten().nth(item);
+    let groups = item.map(|item| item.groups()).unwrap_or_default();
+    let labels = |group: &Vec<MenuItem>| group.iter().map(|i| i.label.clone()).collect();
+    groups.iter().map(labels).collect()
+}
+
 fn without_empty(groups: Groups) -> Groups {
     groups.into_iter().filter(|g| !g.is_empty()).collect()
 }
@@ -1199,6 +1246,7 @@ fn width(item: &MenuItem, most: Pixels, window: &Window, cx: &App) -> Pixels {
     if item.portrait.is_some() {
         width += size::MENU_PORTRAIT + size::S8;
     }
+    width += (size::ICON + size::MENU_MARK) * item.marks.len() as f32;
     let right = match item.widest {
         "" => item.right.clone(),
         widest => widest.into(),
@@ -1553,6 +1601,29 @@ mod tests {
         assert_eq!(open.sub, Some((0, Some(0))));
         open.typed = "sotiyo".into();
         assert_eq!(listed(&open), ["Nothing matches.", "2 left out"]);
+    }
+
+    #[test]
+    fn a_line_between_groups_moves_what_is_under_it() {
+        let rows = |groups| rows_in(&vec![vec![MenuItem::submenu_of("To", groups)]], 0);
+        let apart = rows(vec![vec![item("a")], vec![item("b")]]);
+        let together = rows(vec![vec![item("a"), item("b")]]);
+        assert_ne!(apart, together);
+        let typed = rows(vec![vec![item("a").right("Azbel"), item("b")]]);
+        assert_eq!(together, typed);
+    }
+
+    #[test]
+    fn a_tooltip_says_what_is_cut_and_more() {
+        let plain = item("Example Fort").right("Fortizar");
+        assert_eq!(plain.tip(false), None);
+        assert_eq!(plain.tip(true).unwrap(), "Example Fort\nFortizar");
+        let more = plain.more("2 items");
+        assert_eq!(more.tip(false).unwrap(), "Fortizar · 2 items");
+        let cut = "Example Fort\nFortizar · 2 items";
+        assert_eq!(more.tip(true).unwrap(), cut);
+        assert!(more.has(&["items".into(), "fort".into()]));
+        assert_eq!(item("a").more("Docked").tip(false).unwrap(), "Docked");
     }
 
     #[test]

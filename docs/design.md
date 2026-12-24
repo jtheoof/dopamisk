@@ -15,7 +15,8 @@ not be a copy of CCP's UI:
   binary. EVE Sans Neue is loaded at run time from the EVE shared
   cache, never bundled (the region map's font loader does this).
   Outlines drawn by us after the overview's are fine where players know
-  them by heart, such as those of ships on the map.
+  them by heart, such as those of ships on the map and of structures in
+  menus.
 - Same visual language (dark, quiet, dense, colour only where it means
   something), with our own layouts and our own words.
 
@@ -736,8 +737,8 @@ kept (Pin, Hide), and last the websites it opens. An item that can't be
 used now is grey, with the reason at its right in a few words ("No client
 open").
 
-At its right an item can say what it stands at ("2 in the Game") or why
-it's listed ("380 Items"), in `text-secondary`, mixed 15 % to `text` to
+At its right an item can say what it stands at ("2 in the Game") or its
+type ("Fortizar"), in `text-secondary`, mixed 15 % to `text` to
 read on `surface-menu`. A menu is 400 px wide at most: what's at the
 right is cut with "…" first, then the name, and a tooltip has all of it. A submenu too high for the window scrolls; with no room at either
 side it goes under its item, or over it.
@@ -750,15 +751,28 @@ main. "Only This", at the right of the item that's lit, leaves that one.
 Ticks leave the menu open. With one character logged in there's nothing to
 choose, and no Characters. Where a system has stations or structures,
 Set Destination and Add Waypoint list them: the system first, then the
-places of one's characters, then the other structures by kind, each with its
-type at the right, and the NPC stations by planet and moon.
+structures by kind and name, each with its type at the right, and the NPC
+stations by planet and moon. Before each name is an outline of its type, 14
+px in the icons' column: one for each size of citadel, engineering complex
+and refinery, one for each FLEX structure, a greyed square for an NPC
+station, an empty one for what Dopamisk doesn't know. They're inspired by
+EVE's overview and drawn by us of lines of 1 px, in the text's colour,
+without the overview's tags for standings. One's own places are among the
+others, and never left out. Right after their name are the map's icons for
+assets, a home station and a jump clone, 14 px and 6 apart, in the text's
+colour: a long name is cut before them. The tooltip has the type and the
+counts, "Azbel · Home station · 2 clones · 70 items", as screen readers do.
+That someone is docked there is only in the tooltip, and what's hidden in
+Assets isn't told. One whose type isn't known yet is under Other Structures,
+without an outline while EVE is asked; if EVE doesn't tell it, it has the
+empty square and "Structure" at its right.
 
 **A long submenu.** With more than 8 places the groups have a heading in
-`text-secondary`, which the keys pass by (Yours, Citadels, Engineering
-Complexes, Refineries, FLEX Structures, Other Structures, NPC Stations), and a field of 28 px
-stays above them, "Filter" until something is typed. It needs no press:
+`text-secondary`, which the keys pass by (Citadels, Engineering Complexes,
+Refineries, FLEX Structures, Other Structures, NPC Stations), and a field of
+28 px stays above them, "Filter" until something is typed. It needs no press:
 what's typed while the submenu is open goes there, and leaves the items with
-all the words in their name, their right side, their type or their heading,
+all the words in their name, their right side, their tooltip or their heading,
 without the headings. The only one left is lit, and Enter picks it. The
 arrows go into the list. Esc clears the field first, then closes the submenu:
 so it has no `×`, which a search field has.
@@ -1380,9 +1394,9 @@ few seconds, so they open no card by themselves.
 
 **What's mine, by a system's name.** After the security status, and a tower
 if there's one, icons of 14 px in `text`, in this order: `boxes` for assets,
-a house for a home station, two figures for a jump clone, a station for NPC
-stations (off at first: in empire space nearly every system has one). My
-characters there are on the line below: one has its portrait, round, 18 px,
+a house for a home station, two figures for a jump clone, the menus' square
+for NPC stations (off at first: in empire space nearly every system has
+one). My characters there are on the line below: one has its portrait, round, 18 px,
 and its name in `primary`; of several there are only portraits, the main
 first, four at most, then "+2". Without a portrait it's a plain pilot. They
 have a tooltip with what it is, where and whose, and the picked card has a

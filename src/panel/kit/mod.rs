@@ -39,6 +39,7 @@ mod checkbox;
 mod dropdown;
 mod flag;
 pub mod frame;
+pub mod glyphs;
 mod input;
 mod key_recorder;
 mod layout;
@@ -329,6 +330,9 @@ pub mod assets {
 
     impl AssetSource for Assets {
         fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+            if let Some(svg) = super::glyphs::at(path) {
+                return Ok(Some(Cow::Borrowed(svg)));
+            }
             if path == CARET_DOWN {
                 return Ok(Some(Cow::Borrowed(CARET_DOWN_SVG)));
             }

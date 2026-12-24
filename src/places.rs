@@ -7,7 +7,6 @@ use crate::assets::load::Spot;
 use crate::assets::tree::Tree;
 use crate::clones::{Clones, Spot as At};
 use crate::eve_data;
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// A station or a structure that's of interest to some of my characters.
@@ -16,6 +15,8 @@ pub struct Place {
     pub id: u64,
     /// Without its system's name: see [`short`].
     pub name: String,
+    /// A structure's type, if it was kept with the assets.
+    pub kind: Option<&'static str>,
     /// What's in it, as EVE counts it: not what's in that.
     pub items: usize,
     /// What that's worth, in ISK, and whose it is.
@@ -26,26 +27,28 @@ pub struct Place {
     /// Whose home station it is, and who has a jump clone there.
     pub home: Vec<String>,
     pub clones: Vec<String>,
+    /// How many jump clones that is: one may have several there.
+    pub clone_count: usize,
     /// Who is docked there.
     pub docked: Vec<String>,
 }
 
 impl Place {
-    /// Why it's listed, in a few words: "380 Items", "Docked".
+    /// Why it's of interest: "Home station · 2 clones · 380 items".
     pub fn why(&self) -> String {
-        let said = |who: &[String], what: &str| (!who.is_empty()).then(|| what.to_string());
-        let people = [
-            said(&self.home, "Home"),
-            said(&self.clones, "Jump Clone"),
-            said(&self.docked, "Docked"),
-        ];
-        let items = match self.items {
+        let count = |n: usize, one: &str| match n {
             0 => None,
-            1 => Some("1 Item".into()),
-            n => Some(format!("{} Items", crate::scanner::thousands(n as u64))),
+            1 => Some(format!("1 {one}")),
+            n => Some(format!("{} {one}s", crate::scanner::thousands(n as u64))),
         };
-        let why: Vec<String> = people.into_iter().flatten().chain(items).collect();
-        why.join(", ")
+        let why = [
+            (!self.home.is_empty()).then(|| "Home station".into()),
+            count(self.clone_count, "clone"),
+            (!self.docked.is_empty()).then(|| "Docked".into()),
+            count(self.items, "item").filter(|_| !self.hidden),
+        ];
+        let why: Vec<String> = why.into_iter().flatten().collect();
+        why.join(" · ")
     }
 }
 
@@ -77,6 +80,8 @@ impl Places {
             // Dopamisk knows the stations' names itself.
             let known = eve_data::universe().station_name(id);
             let there = places.place(system, id, known.unwrap_or(&place.name));
+            let kind = place.kind.and_then(|kind| eve_data::types().get(kind));
+            there.kind = kind.map(|k| k.name.as_str());
             there.items = place.inside.len();
             there.hidden = hidden.contains(&id);
             for thing in place.inside.iter().filter_map(|i| assets.things.get(*i)) {
@@ -85,13 +90,20 @@ impl Places {
             }
         }
         for theirs in clones {
-            let mut put = |at: &At, of: fn(&mut Place) -> &mut Vec<String>| {
+            let mut put = |at: &At, tell: fn(&mut Place, &String)| {
                 if let Some((name, system)) = theirs.place(*at) {
-                    add(of(places.place(system, at.id, name)), &theirs.name);
+                    tell(places.place(system, at.id, name), &theirs.name);
                 }
             };
-            theirs.home.iter().for_each(|at| put(at, |p| &mut p.home));
-            theirs.jump.iter().for_each(|at| put(at, |p| &mut p.clones));
+            if let Some(at) = &theirs.home {
+                put(at, |place, who| add(&mut place.home, who));
+            }
+            for at in &theirs.jump {
+                put(at, |place, who| {
+                    place.clone_count += 1;
+                    add(&mut place.clones, who);
+                });
+            }
         }
         places
     }
@@ -114,8 +126,9 @@ impl Places {
         &mut there[at]
     }
 
-    /// Those in a system: with who's docked there, as `docks` says of those
-    /// who are still in that system. A home station is first, then the one with the most in it.
+    /// Those in a system, in no order: with who's docked there, as `docks`
+    /// says of those who are still in that system. A structure known only
+    /// from there has no name.
     pub fn of(
         &self,
         system: usize,
@@ -131,23 +144,11 @@ impl Places {
         };
         let here = docks.iter().filter(|(_, dock)| dock.system == system);
         for (name, dock) in here.filter(|(name, _)| still(name)) {
-            let known = places.0[&system].iter().any(|p| p.id == dock.id);
             let station = eve_data::universe().station_name(dock.id);
-            // One without a name can't be told from others.
-            if known || station.is_some() {
-                let place = places.place(system, dock.id, station.unwrap_or_default());
-                place.docked.push(name.clone());
-            }
+            let place = places.place(system, dock.id, station.unwrap_or_default());
+            place.docked.push(name.clone());
         }
-        let mut places = places.0.remove(&system).unwrap_or_default();
-        places.sort_by(|a, b| {
-            let first = |p: &Place| {
-                let away = (p.home.is_empty(), p.clones.is_empty(), p.docked.is_empty());
-                (away, Reverse(p.items))
-            };
-            (first(a).cmp(&first(b))).then_with(|| order(&a.name).cmp(&order(&b.name)))
-        });
-        places
+        places.0.remove(&system).unwrap_or_default()
     }
 }
 
@@ -172,14 +173,13 @@ pub fn short_isk(value: f64) -> String {
     }
 }
 
-/// The NPC stations in a system but those `known` already, in the order of
-/// its planets and moons: their IDs and names.
-pub fn stations(system: usize, known: &[Place]) -> Vec<(u64, String)> {
+/// The NPC stations in a system, in the order of its planets and moons:
+/// their IDs and names.
+pub fn stations(system: usize) -> Vec<(u64, String)> {
     let universe = eve_data::universe();
     let name = &universe.systems[system].name;
     let ids = universe.stations_in(system).iter();
-    let others = ids.filter(|id| !known.iter().any(|p| p.id == **id));
-    let named = others.filter_map(|&id| Some((id, short(universe.station_name(id)?, name))));
+    let named = ids.filter_map(|&id| Some((id, short(universe.station_name(id)?, name))));
     let mut stations: Vec<(u64, String)> = named.collect();
     stations.sort_by_cached_key(|(_, name)| order(name));
     stations
@@ -248,14 +248,9 @@ mod tests {
             [Some(4), Some(19), None]
         );
         let jita = eve_data::universe().find("Jita").unwrap();
-        let all = stations(jita, &[]);
+        let all = stations(jita);
         let planets: Vec<u32> = all.iter().map(|(_, name)| order(name).0).collect();
         assert!(planets.is_sorted() && planets[0] < 10, "{planets:?}");
-        let known = Place {
-            id: JITA_4_4,
-            ..Place::default()
-        };
-        assert_eq!(stations(jita, &[known]).len(), all.len() - 1);
     }
 
     #[test]
@@ -266,11 +261,12 @@ mod tests {
     }
 
     #[test]
-    fn clones_come_before_what_is_only_stored() {
+    fn says_what_is_there_and_its_type() {
         let clones: Clones = serde_json::from_value(serde_json::json!({
             "id": 1, "name": "Ana Prime", "asked": 0,
             "home": {"location_id": JITA_4_4, "location_type": "station"},
             "jump": [
+                {"location_id": JITA_4_4, "location_type": "station"},
                 {"location_id": JITA_4_4, "location_type": "station"},
                 {"location_id": 7, "location_type": "structure"},
             ],
@@ -279,19 +275,20 @@ mod tests {
         .unwrap();
         let jita = eve_data::universe().find("Jita");
         let fort = Spot::Structure(8);
+        let mut held = Held::made_up(fort, "Jita - Example Fort", jita, vec![0; 40]);
+        held.kind = Some(35834);
         let tree = Tree {
-            places: vec![Held::made_up(
-                fort,
-                "Jita - Example Fort",
-                jita,
-                vec![0; 40],
-            )],
+            places: vec![held],
             ..Tree::default()
         };
         let places = Places::new(&tree, &BTreeSet::new(), &[clones]);
         let said = places.of(jita.unwrap(), &BTreeMap::new(), &[]);
-        let why: Vec<String> = said.iter().map(Place::why).collect();
-        assert_eq!(why, ["Home, Jump Clone", "40 Items"]);
+        let said: Vec<_> = said.iter().map(|p| (p.kind, p.why())).collect();
+        let want = [
+            (Some("Keepstar"), "40 items".to_string()),
+            (None, "Home station · 2 clones".to_string()),
+        ];
+        assert_eq!(said, want);
         assert_eq!(places.all().count(), 1, "none that can't be named");
     }
 
@@ -314,7 +311,7 @@ mod tests {
         let dock = |id, system| Dock { id, system };
         let docks = BTreeMap::from([
             ("Ana Prime".to_string(), dock(JITA_4_4, jita)),
-            // In a structure nobody has the name of; and gone since.
+            // In a structure that only EVE's search may name; and gone since.
             ("Ben Sample".to_string(), dock(1_000_000_000_002, jita)),
             ("Cid Solace".to_string(), dock(1_000_000_000_001, jita)),
         ]);
@@ -326,11 +323,13 @@ mod tests {
         let said = places.of(jita, &docks, &positions);
         let said: Vec<(&str, String)> = said.iter().map(|p| (p.name.as_str(), p.why())).collect();
         let want = [
+            // Hidden in Assets.
+            ("Example Fort", String::new()),
             (
                 "IV - Moon 4 - Caldari Navy Assembly Plant",
                 "Docked".to_string(),
             ),
-            ("Example Fort", "3 Items".to_string()),
+            ("", "Docked".to_string()),
         ];
         assert_eq!(said, want);
         assert!(places.of(amarr, &docks, &positions).is_empty());

@@ -8,6 +8,7 @@ use gpui::{svg, RenderImage, Styled as _, Svg};
 
 use crate::config::MapSettings;
 use crate::eve_data;
+use crate::panel::kit::glyphs;
 use crate::panel::theme::color;
 use crate::panel::tokens::Tokens;
 use crate::places::{short_isk, Place, Places};
@@ -52,10 +53,7 @@ impl Own {
                 "dopamisk/own-clone",
                 br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="5.700" cy="4.300" r="2.500"/><path d="M1.500 13.500c0-3.400 1.500-5.200 4.200-5.200s4.200 1.800 4.200 5.200z"/><path d="M9.700 2.100a2.500 2.500 0 0 1 0 4.500M11.400 8.700c2 .5 3.100 2.200 3.100 4.800" fill="none" stroke="black" stroke-width="1.500"/></svg>"#,
             ),
-            Own::Station => (
-                "dopamisk/own-station",
-                br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 1v14M3 5.500h10M4.500 10.500h7" stroke="black" stroke-width="1.500" fill="none"/><path d="M5.500 4h5v3h-5zM6 9h4v3H6z"/></svg>"#,
-            ),
+            Own::Station => glyphs::STATION,
         }
     }
 

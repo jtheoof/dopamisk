@@ -149,7 +149,11 @@ pub struct Goal {
     pub id: u64,
     pub name: SharedString,
     pub icon: Option<Icon>,
-    /// Why it's there, at its right.
+    /// What of mine is there, as small icons after its name.
+    pub marks: Vec<&'static [u8]>,
+    /// Its type, at its right.
+    pub kind: SharedString,
+    /// What of mine is there, in words, for its tooltip.
     pub why: SharedString,
     /// Words that find it in a long list, though it doesn't say them.
     pub finds: SharedString,
@@ -275,7 +279,8 @@ impl Routes {
             To::Several { groups, left_out } => {
                 let goal = |goal: &Goal| {
                     let item = self.item(goal.name.clone(), way(goal.id));
-                    let item = item.right(goal.why.clone()).finds(goal.finds.clone());
+                    let item = item.right(goal.kind.clone()).finds(goal.finds.clone());
+                    let item = item.marks(goal.marks.clone()).more(goal.why.clone());
                     match &goal.icon {
                         Some(icon) => item.icon(icon.clone()),
                         None => item,

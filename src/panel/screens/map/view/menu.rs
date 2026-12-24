@@ -4,19 +4,17 @@
 
 use gpui::{point, px, ClipboardItem, Context, Pixels, Point, SharedString, Window};
 
-use gpui_component::Icon;
-
 use super::MapView;
 use crate::alerts::docked::docks;
 use crate::eve_data;
-use crate::panel::kit::{icons, MenuItem};
+use crate::panel::kit::{glyphs, icons, MenuItem};
 use crate::panel::routes::{Goal, Goals, Routes, To};
 use crate::panel::screens::map::own::Own;
 use crate::panel::screens::map::{canvas, Map};
 use crate::panel::screens::Shared;
 use crate::panel_bridge::{self, UiRequest};
 use crate::places::{stations, Place};
-use crate::structures::kinds;
+use crate::structures::{self, kinds, Structure};
 
 /// Where the system was that the menu is of.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -26,16 +24,6 @@ pub(super) enum From {
     Card,
 }
 
-/// Why a place is listed: the first of its reasons.
-fn icon(place: &Place) -> Option<Icon> {
-    match place {
-        p if !p.home.is_empty() => Some(icons::HOME.into()),
-        p if !p.clones.is_empty() => Some(icons::CHARACTERS.into()),
-        p if p.items > 0 => Some(icons::ASSETS.into()),
-        _ => None,
-    }
-}
-
 /// What finds a place in a long list: its type, and its group's title, also
 /// for one of them.
 fn finds(kind: &str) -> SharedString {
@@ -43,15 +31,15 @@ fn finds(kind: &str) -> SharedString {
     format!("{kind} {title} {}", title.replace("ies", "y")).into()
 }
 
-/// The system first, then the places there: those of my characters, then the
-/// other structures that EVE's search found and the NPC stations, by kind.
-fn goals(system: usize, shared: &Shared, cx: &gpui::App) -> To {
-    let s = &eve_data::universe().systems[system];
-    let positions = &shared.intel.read(cx).positions;
-    let mine = (shared.places.read(cx).known).of(system, &docks(), positions);
-    let left_out = &shared.config(cx).map.left_out_places;
-    let found = shared.structures.read(cx).of(system);
-    let there = |id: u64| mine.iter().any(|p| p.id == id);
+/// The places in a system by kind, mine among them, and how many the map's
+/// options leave out: none of `mine`. `asked`: EVE may still tell more.
+fn places(
+    system: usize,
+    mine: &[Place],
+    found: &[Structure],
+    left_out: &[String],
+    asked: bool,
+) -> (Vec<Goals>, usize) {
     let mut kinds: Vec<Goals> = (kinds::GROUPS.iter())
         .map(|group| Goals {
             title: group.title,
@@ -59,60 +47,99 @@ fn goals(system: usize, shared: &Shared, cx: &gpui::App) -> To {
         })
         .collect();
     let mut left = 0;
-    for structure in found.iter().filter(|s| !there(s.id)) {
-        let (group, kind) = kinds::of(&structure.kind);
-        if kind.is_some_and(|kind| kinds::is_out(left_out, kind)) {
+    let stations = stations(system);
+    let own = |id: u64| mine.iter().find(|p| p.id == id);
+    let marks = |own: Option<&Place>| {
+        let marks = Own::ALL
+            .into_iter()
+            .filter(|m| own.is_some_and(|p| m.is_at(p)));
+        marks.map(|m| m.picture().1).collect()
+    };
+    let why = |own: Option<&Place>| own.map(Place::why).unwrap_or_default();
+
+    // Those EVE's search didn't find may be known from the assets or clones,
+    // but one that's only docked in has no name to list it by.
+    let known = |p: &&Place| {
+        let found = found.iter().any(|s| s.id == p.id);
+        !found && !p.name.is_empty() && !stations.iter().any(|(id, _)| *id == p.id)
+    };
+    let others = mine.iter().filter(known).map(|p| (p.id, &p.name, None));
+    let found = found.iter().map(|s| (s.id, &s.name, Some(s.kind.as_str())));
+    let mut structures: Vec<_> = found.chain(others).collect();
+    structures.sort_by_cached_key(|(id, name, _)| (name.to_lowercase(), *id));
+    for (id, name, kind) in structures {
+        let own = own(id);
+        // What was kept comes first, or it would move once EVE answers.
+        let kind = own.and_then(|p| p.kind).or(kind);
+        let (group, known) = kinds::of(kind.unwrap_or_default());
+        if own.is_none() && known.is_some_and(|kind| kinds::is_out(left_out, kind)) {
             left += 1;
             continue;
         }
+        // While it may still come, none beats the wrong one.
+        let kind = kind.or((!asked).then_some(structures::UNKNOWN));
         kinds[group].goals.push(Goal {
-            id: structure.id,
-            name: structure.name.clone().into(),
-            icon: None,
-            why: structure.kind.clone().into(),
-            finds: finds(&structure.kind),
+            id,
+            name: name.clone().into(),
+            icon: kind.map(glyphs::of),
+            marks: marks(own),
+            kind: kind.unwrap_or_default().to_string().into(),
+            why: why(own).into(),
+            finds: kind.map(finds).unwrap_or_default(),
         });
     }
-    let stations = stations(system, &mine);
-    if kinds::is_out(left_out, kinds::STATIONS) {
-        left += stations.len();
-    } else {
-        let stations = stations.into_iter().map(|(id, name)| Goal {
+
+    let out = kinds::is_out(left_out, kinds::STATIONS);
+    for (id, name) in stations {
+        let own = own(id);
+        if own.is_none() && out {
+            left += 1;
+            continue;
+        }
+        kinds[kinds::STATION_GROUP].goals.push(Goal {
             id,
             name: name.into(),
-            icon: None,
-            why: Default::default(),
+            icon: Some(glyphs::of(kinds::STATIONS)),
+            marks: marks(own),
+            kind: Default::default(),
+            why: match why(own) {
+                why if why.is_empty() => why.into(),
+                why => format!("NPC Station · {why}").into(),
+            },
             finds: finds(kinds::STATIONS),
         });
-        kinds[kinds::STATION_GROUP].goals.extend(stations);
     }
-    if mine.is_empty() && kinds.iter().all(|k| k.goals.is_empty()) {
+    (kinds, left)
+}
+
+/// The system first, then the places there by kind.
+fn goals(system: usize, shared: &Shared, cx: &gpui::App) -> To {
+    let s = &eve_data::universe().systems[system];
+    let positions = &shared.intel.read(cx).positions;
+    let mine = (shared.places.read(cx).known).of(system, &docks(), positions);
+    let left_out = &shared.config(cx).map.left_out_places;
+    let structures = shared.structures.read(cx);
+    let (found, asked) = (structures.of(system), structures.is_asked(system));
+    let (kinds, left_out) = places(system, &mine, &found, left_out, asked);
+    if kinds.iter().all(|k| k.goals.is_empty()) {
         return To::One(s.id.into());
     }
     let itself = Goal {
         id: s.id.into(),
         name: s.name.clone().into(),
         icon: Some(icons::SYSTEM.into()),
-        why: "System".into(),
+        marks: Vec::new(),
+        kind: "System".into(),
+        why: Default::default(),
         finds: Default::default(),
     };
-    // Why it's listed is said, so its type isn't: EVE's search tells it.
-    let kind = |id: u64| match found.iter().find(|s| s.id == id) {
-        Some(structure) => finds(&structure.kind),
-        None => Default::default(),
+    let first = Goals {
+        title: "",
+        goals: vec![itself],
     };
-    let mine = mine.into_iter().map(|place| Goal {
-        finds: kind(place.id),
-        id: place.id,
-        icon: icon(&place),
-        why: place.why().into(),
-        name: place.name.into(),
-    });
-    let first = [("", vec![itself]), ("Yours", mine.collect())];
-    let first = first.map(|(title, goals)| Goals { title, goals });
     To::Several {
-        groups: first.into_iter().chain(kinds).collect(),
-        left_out: left,
+        groups: [first].into_iter().chain(kinds).collect(),
+        left_out,
     }
 }
 
@@ -237,5 +264,78 @@ impl MapView {
             list.update(cx, |list, cx| list.set_menu_of(lit, cx));
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn my_places_are_among_those_of_their_kind() {
+        let jita = eve_data::universe().find("Jita").unwrap();
+        let mine = |id, name: &str, kind, items| Place {
+            id,
+            name: name.into(),
+            kind,
+            items,
+            ..Place::default()
+        };
+        let mut home = mine(60003760, "Unused", None, 3);
+        home.home = vec!["Ana Prime".into()];
+        home.clones = vec!["Ana Prime".into(), "Ben Sample".into()];
+        home.clone_count = 2;
+        // Only the search has its name, or nobody.
+        let docked = |id| Place {
+            docked: vec!["Ana Prime".into()],
+            ..mine(id, "", None, 0)
+        };
+        let mine = [
+            home,
+            mine(1, "Middle Fort", Some("Fortizar"), 70),
+            docked(4),
+            docked(6),
+            mine(5, "Not Told Yet", None, 1),
+        ];
+        let found = |id, name: &str, kind: &str| Structure {
+            id,
+            name: name.into(),
+            kind: kind.into(),
+        };
+        let found = [
+            found(2, "A Fort", "Fortizar"),
+            found(4, "Docked Only", "Raitaru"),
+            found(3, "Zed Fort", "Astrahus"),
+        ];
+        let named = |group: &Goals| -> Vec<String> {
+            group.goals.iter().map(|g| g.name.to_string()).collect()
+        };
+
+        let (kinds, left) = places(jita, &mine, &found, &[], true);
+        assert_eq!(left, 0);
+        assert_eq!(named(&kinds[0]), ["A Fort", "Middle Fort", "Zed Fort"]);
+        let fort = &kinds[0].goals[1];
+        assert_eq!((&fort.kind[..], &fort.why[..]), ("Fortizar", "70 items"));
+        assert_eq!(fort.marks, [Own::Assets.picture().1]);
+        assert!(kinds[0].goals[0].marks.is_empty());
+        let docked = &kinds[1].goals[0];
+        assert_eq!((&docked.why[..], docked.marks.len()), ("Docked", 0));
+        assert_eq!(named(&kinds[kinds::OTHERS]), ["Not Told Yet"]);
+        let unknown = &kinds[kinds::OTHERS].goals[0];
+        assert!(unknown.icon.is_none() && unknown.kind.is_empty());
+        let stations = &kinds[kinds::STATION_GROUP].goals;
+        assert_eq!(stations.len(), super::stations(jita).len(), "each once");
+        let home = stations.iter().find(|g| g.id == 60003760).unwrap();
+        assert_eq!(home.why, "NPC Station · Home station · 2 clones · 3 items");
+        assert_eq!(home.marks.len(), 3);
+
+        // Mine are never left out. And EVE has no more to say.
+        let out = ["Fortizar", "Raitaru", kinds::STATIONS].map(String::from);
+        let (kinds, left) = places(jita, &mine, &found, &out, false);
+        assert_eq!(left, 1 + stations.len() - 1);
+        assert_eq!(named(&kinds[0]), ["Middle Fort", "Zed Fort"]);
+        assert_eq!(named(&kinds[1]), ["Docked Only"]);
+        assert_eq!(kinds[kinds::OTHERS].goals[0].kind, structures::UNKNOWN);
+        assert_eq!(kinds[kinds::STATION_GROUP].goals.len(), 1);
     }
 }
