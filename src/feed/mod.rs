@@ -29,7 +29,7 @@ use crate::intel::kills::Kill;
 use crate::intel::range::Range;
 use crate::intel::source::{Mention, Source};
 use crate::intel::state::{merge, Found, Sense};
-use crate::intel::website::Watch;
+use crate::intel::website::{Sides, Watch};
 use crate::map::intel::NEW;
 use crate::notifications::{reason, Notification, Origin};
 use crate::standings::Standings;
@@ -431,11 +431,12 @@ impl History {
     /// The lines of what a watcher saw: where, when, and what. Friends never
     /// count, nor are they counted.
     fn watch_lines(&self, watcher: &str, watch: &Watch) -> Vec<(usize, i64, Watched)> {
-        let watched = |change, there, came| Watched {
+        let watched = |change, there, came, said: &Sides| Watched {
             watcher: watcher.to_string(),
             change,
             there,
             came,
+            said: said.clone(),
         };
         match watch {
             Watch::Local {
@@ -444,17 +445,25 @@ impl History {
                 before,
                 there,
                 came,
+                said,
             } => {
                 let hostiles_of = |found: &[Found]| self.who.without_friends(found, |_| false);
                 let (before, there, came) =
                     (hostiles_of(before), hostiles_of(there), hostiles_of(came));
                 let change = local_change(hostiles(&before), hostiles(&there), hostiles(&came));
                 change.map_or_else(Vec::new, |change| {
-                    vec![(*system, *read, watched(change, there, came))]
+                    vec![(*system, *read, watched(change, there, came, said))]
                 })
             }
             Watch::Blind { systems, since } => (systems.iter())
-                .map(|&s| (s, *since, watched(Sees::Blind, Vec::new(), Vec::new())))
+                .map(|&s| {
+                    let none = Sides::new();
+                    (
+                        s,
+                        *since,
+                        watched(Sees::Blind, Vec::new(), Vec::new(), &none),
+                    )
+                })
                 .collect(),
         }
     }
@@ -905,7 +914,26 @@ mod tests {
             },
             there: there.iter().map(|&id| pilot(id)).collect(),
             came: came.iter().map(|&id| pilot(id)).collect(),
+            said: Sides::new(),
         }
+    }
+
+    #[test]
+    fn a_watcher_line_tells_reds_from_neutrals() {
+        use crate::intel::website::Side;
+        let mut history = all_intel();
+        let mut watch = local(HERE, 100, 0, &[1, 2, 3], &[1, 2, 3]);
+        if let Watch::Local { said, .. } = &mut watch {
+            *said = Sides::from([(1, Side::Red), (2, Side::Neutral)]);
+        }
+        history.tell(|h| h.watched("Tower", &watch));
+        assert_eq!(
+            all(&history),
+            [(
+                100,
+                "1 red, 1 neutral, 1 other in Local:; Pilot 1; Pilot 2; Pilot 3".into()
+            )]
+        );
     }
 
     #[test]
@@ -929,6 +957,7 @@ mod tests {
             before: Vec::new(),
             there: vec![Found::Others(2)],
             came: Vec::new(),
+            said: Sides::new(),
         };
         saw(&mut history, unnamed);
         // Fewer, but not none: none of those changes.

@@ -5,9 +5,11 @@
 //! be read is unknown, never empty.
 
 mod news;
+mod sides;
 mod streams;
 
 pub use news::{Change, Seen, Watch, BLIND};
+pub use sides::{judged, Count, Side, Sides};
 
 use crate::eve_api::{is_pilot_name, Pilot};
 use crate::eve_data::{types, universe};
@@ -96,6 +98,8 @@ pub struct Named {
     pub name: String,
     pub id: Option<u64>,
     pub ship: Option<u32>,
+    /// What the website says they are, until EVE does.
+    pub side: Option<Side>,
 }
 
 /// Who was in a system's Local when it was last read.
@@ -279,6 +283,7 @@ fn named(pilot: Value) -> Option<Named> {
         // EVE has no higher ones, and refuses to be asked.
         id: id.filter(|&id| id > 0 && id <= i32::MAX as u64),
         ship,
+        side: None,
     })
 }
 
@@ -372,9 +377,19 @@ impl Who {
     /// `pilots` and so many `others`, as intel: whoever isn't known is one
     /// of the others. The ships of those it says what they fly are counted,
     /// as in a report.
+    /// What the website says those of `pilots` are who are known.
+    pub fn sides<'a>(&self, pilots: impl IntoIterator<Item = &'a Named>) -> Sides {
+        let id = |p: &Named| {
+            p.id.or_else(|| Some(self.names.get(&p.name)?.0.clone()??.id))
+        };
+        (pilots.into_iter())
+            .filter_map(|p| Some((id(p)?, p.side?)))
+            .collect()
+    }
+
     pub fn found(&self, pilots: &[Named], mut others: u32) -> Vec<Found> {
         let mut found: Vec<Found> = Vec::new();
-        for Named { name, id, ship } in pilots {
+        for Named { name, id, ship, .. } in pilots {
             let known = || self.names.get(name)?.0.clone()?;
             let pilot = match id {
                 Some(id) => Some((*id, name.clone())),
@@ -451,6 +466,7 @@ mod tests {
             name: name.into(),
             id,
             ship,
+            side: None,
         };
         assert_eq!(
             hed.pilots,
@@ -585,6 +601,7 @@ mod tests {
             name: name.into(),
             id: Some(id),
             ship,
+            side: None,
         };
         let pilots = [
             named("Ana Prime", 1, sabre),
@@ -611,7 +628,12 @@ mod tests {
         let hed = told.get_mut(&at("HED-GP")).unwrap();
         for name in ["Cleo Prime", "Dee Prime"] {
             let (name, id, ship) = (name.to_string(), None, None);
-            hed.pilots.push(Named { name, id, ship });
+            hed.pilots.push(Named {
+                name,
+                id,
+                ship,
+                side: None,
+            });
         }
         let mut who = Who::default();
         // Before EVE says who they are, they're there all the same.
@@ -662,7 +684,12 @@ mod tests {
             let pilot = |i: usize| {
                 let (name, ship) = (format!("Pilot {}", n * 1000 + i), None);
                 let id = (i >= 100).then_some((n * 1000 + i) as u64);
-                Named { name, id, ship }
+                Named {
+                    name,
+                    id,
+                    ship,
+                    side: None,
+                }
             };
             let local = Local {
                 read: SITE,
