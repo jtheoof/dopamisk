@@ -201,11 +201,12 @@ impl MapView {
     pub(super) fn keep_in_view(&mut self, window: &Window, cx: &mut Context<Self>) {
         let beside = self.beside(cx);
         let aside = self.middle_aside(cx);
-        // Held, a card is being read or a system's menu is open, submenus
+        // Held, a card or what's mined somewhere is being read or a system's menu is open, submenus
         // and all: nothing moves under them.
         let held = self.drag.is_some()
             || self.menu.read(cx).is_open()
             || self.over_card
+            || self.reads_sites(cx)
             || self.held.is_some()
             || self.card_focus.contains_focused(window, cx);
         let map = self.state.read(cx);

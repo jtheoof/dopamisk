@@ -89,6 +89,8 @@ pub enum Viewer {
     Routes,
     /// My characters' portraits on the map.
     MapFaces,
+    /// What's mined at the sites there.
+    MapOres,
 }
 
 /// Pictures came while [`Viewer::Assets`] shows any. Those who observe

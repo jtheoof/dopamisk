@@ -667,6 +667,8 @@ pub struct MapSettings {
     /// Which sites are shown, with `mining`: `all`, `ore`, `ice` or
     /// `mercoxit`.
     pub sites: Filter,
+    /// By a system's name, an icon of a site has the site's name after it.
+    pub site_labels: bool,
     /// New intel opens its popup by itself.
     pub popups: bool,
     /// For how long, in seconds.
@@ -760,6 +762,7 @@ impl Default for MapSettings {
             ship: "capital".into(),
             jump_calibration: 5,
             sites: Filter::All,
+            site_labels: true,
             popups: true,
             popup_secs: 60,
             pictures: true,
@@ -1504,6 +1507,18 @@ mod tests {
         let old = text.replace("popup_secs = 300\n", "");
         assert_ne!(old, text);
         assert_eq!(Config::parse(&old).unwrap().map, MapSettings::default());
+    }
+
+    #[test]
+    fn whether_sites_have_labels_is_kept() {
+        let mut c = Config::build_default(1920, 1080);
+        c.map.site_labels = false;
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert_eq!(Config::parse(&text).unwrap().map, c.map);
+        // A file from before: they have.
+        let old = text.replace("site_labels = false\n", "");
+        assert_ne!(old, text);
+        assert!(Config::parse(&old).unwrap().map.site_labels);
     }
 
     #[test]

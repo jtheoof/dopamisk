@@ -5,14 +5,15 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Div, MouseButton, MouseDownEvent, Stateful, Window,
+    div, img, prelude::*, px, AnyElement, Context, Div, ElementId, MouseButton, MouseDownEvent,
+    Role, Stateful, Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
 
 use super::menu::From;
 use super::MapView;
 use crate::clock::ago;
-use crate::eve_data::types::Types;
+use crate::eve_data::{self, types::Types};
 use crate::intel::popup::{Most, Popup};
 use crate::intel::positions::now;
 use crate::intel::state::{Dated, Replaced};
@@ -22,14 +23,17 @@ use crate::map::mining;
 use crate::map::popup::{contains, make_room, overlaps, place, Area, Room, Side, Spot, XY};
 use crate::mining::book::{Now, Site, Source};
 use crate::mining::time::span;
-use crate::panel::kit::{frame, icons, Button, ButtonRow, Link, Truncated};
+use crate::panel::kit::{frame, icons, square, Button, ButtonRow, HelpIcon, Link, Truncated};
+use crate::panel::pilots::Drawn;
 use crate::panel::screens::intel_card;
+use crate::panel::screens::map::canvas::Shown;
 use crate::panel::screens::map::own::{self, Own};
 use crate::panel::screens::map::popup::{self, rule, RULE};
 use crate::panel::screens::map::{canvas, Map, Tab};
 use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::Tokens;
 use crate::panel_bridge::{self, UiRequest};
+use crate::pilots::pictures::Picture;
 
 /// The most sites to mine in the card: a website could list any number.
 const SITES: usize = 40;
@@ -43,7 +47,14 @@ const IN_CARD: Most = Most {
 const ROWS: usize = 12;
 const FEW_ROWS: usize = 3;
 /// The same of sites, in pixels.
-const FEW_SITES: f32 = 88.0;
+const FEW_SITES: f32 = 96.0;
+/// The room for the caret of a site's row.
+const CARET: gpui::Pixels = size::S16;
+/// And for the scrollbar over their right end, also without one: nothing
+/// moves when it comes.
+const ASIDE: gpui::Pixels = size::S16;
+/// How much of the picture of what's mined out is left.
+const GONE: f32 = 0.55;
 
 /// What's known of a system: words for it, its icon on the map, and what.
 type Fact = (&'static str, Option<Own>, String);
@@ -115,6 +126,8 @@ pub(super) struct Card {
     pub area: Area,
     /// None in a corner, as there's no room by its system.
     spot: Option<Spot>,
+    /// How much higher it is for what's known of the site that's open.
+    more: f32,
 }
 
 /// What it has to find room in.
@@ -129,12 +142,36 @@ fn rows_high(rows: usize) -> f32 {
     rows as f32 * f32::from(size::POPUP_ROW)
 }
 
-/// How high so many sites are: two lines each.
+/// How high so many sites are, a row each.
 fn sites_high(sites: usize) -> f32 {
-    let (line, gap) = (f32::from(size::MAP_FACT), f32::from(size::S8));
-    let more = if sites > SITES { line + gap } else { 0.0 };
-    let shown = sites.min(SITES) as f32;
-    shown * (2.0 * line + gap) - gap + more
+    rows_high(sites.min(SITES) + usize::from(sites > SITES))
+}
+
+/// And what's known of one, under its row: two lines for each ore, one for
+/// each mineral, how long it takes to come back if that's known, and who
+/// told of it.
+fn site_high(site: &Site) -> f32 {
+    let sites = eve_data::sites();
+    let ores = site.ores.iter();
+    let ores: usize = ores
+        .map(|id| if sites.is_mineral(*id) { 1 } else { 2 })
+        .sum();
+    let lines = ores + usize::from(site.respawn.is_some()) + 1;
+    lines as f32 * f32::from(size::MAP_FACT) + f32::from(size::S4)
+}
+
+/// A site of a system: its name, and which of those so called.
+pub(super) type SiteKey = (String, usize);
+
+fn site_key(sites: &[Site], i: usize) -> SiteKey {
+    let name = &sites[i].name;
+    let before = sites[..i].iter().filter(|s| s.name == *name).count();
+    (name.clone(), before)
+}
+
+/// The same as [`mining::state`], alone on its line.
+pub(super) fn state(site: &Site, now: i64) -> String {
+    capital(&mining::state(site, now))
 }
 
 /// For what starts with a small letter after a site's name on the map, and
@@ -274,12 +311,12 @@ impl MapView {
         let lines = self
             .ways_of(system, cx)
             .len()
-            .div_ceil(self.ways_in_a_row());
+            .div_ceil(self.ways_in_a_row(system, cx));
         let buttons = lines as f32
             + if alone {
                 0.0
             } else {
-                self.intel_lines() as f32
+                self.intel_lines(system, cx) as f32
             };
         let ruled = [shown > 0.0, sites > 0.0, true];
         let rules = ruled.iter().filter(|r| **r).count() as f32;
@@ -296,11 +333,94 @@ impl MapView {
         (shown, sites, rest + shown + sites, least)
     }
 
-    /// Where the card goes: beside its system, over neither the list nor
+    /// Where the card goes, with a site open: it gets longer at its bottom,
+    /// so that its rows stay where they are, and the map stays in any case.
+    /// The sites scroll in what room there is, once that's enough for the
+    /// one that's open.
+    pub(super) fn put_card(&mut self, cx: &gpui::App) -> Option<Card> {
+        // Another system may have one of the same name.
+        if self.state.read(cx).picked != self.sites_of {
+            self.site_open = None;
+        }
+        let card = self.place_card(cx)?;
+        let (more, least) = self.open_high(card.system, cx);
+        if more <= 0.0 {
+            return Some(card);
+        }
+        let map = self.state.read(cx);
+        let (size, at, gap) = {
+            let lens = map.lens.borrow();
+            let (w, h) = lens.size;
+            let node = map.chart.node(card.system)?;
+            let camera = lens.camera(&map.chart);
+            let at = camera.to_screen(map.chart.nodes[node].at, w, h);
+            (lens.size, at, camera.gap(&map.chart))
+        };
+        let ships = map.settings.ships_around
+            && (map.intel.get(&card.system)).is_some_and(|i| !i.ships.is_empty());
+        let around = canvas::clearance(gap, ships);
+        let system = (
+            (at.0 - around, at.1 - around),
+            (at.0 + around, at.1 + around),
+        );
+        let taken = self.covered(size, cx).into_iter();
+        let taken = taken.chain(self.buttons_at.get());
+        let taken: Vec<Area> = taken.chain([self.feed_area(cx), system]).collect();
+        let (area, more) = grown(card.area, more, least, size.1, &taken);
+        Some(Card { area, more, ..card })
+    }
+
+    /// How much more room the sites take for the one that's open, and how
+    /// much it needs to be all in sight.
+    fn open_high(&self, system: usize, cx: &gpui::App) -> (f32, f32) {
+        let Some(sites) = self.sites_of(system, cx) else {
+            return (0.0, 0.0);
+        };
+        let Some(open) = self.open_site(sites) else {
+            return (0.0, 0.0);
+        };
+        let open = site_high(&sites[open]);
+        let (closed, most) = (sites_high(sites.len()), f32::from(size::PREVIEW_MAX));
+        let more = (closed + open).min(most) - closed.min(most);
+        let least = open + rows_high(1) - closed.min(most);
+        (more, least.clamp(0.0, more))
+    }
+
+    /// Whether what's mined somewhere is being read: the pointer is on a
+    /// system with sites or on the icon of one, or one is open in the card.
+    pub(super) fn reads_sites(&self, cx: &gpui::App) -> bool {
+        let pointed = self.hovered.and_then(|system| self.sites_of(system, cx));
+        let on_icon = matches!(self.own, Some((_, Shown::Site(_), _)));
+        let picked = self.state.read(cx).picked;
+        let card = (self.card).filter(|c| Some(c.system) == picked && picked == self.sites_of);
+        let open = card
+            .and_then(|c| self.sites_of(c.system, cx))
+            .and_then(|sites| self.open_site(sites));
+        pointed.is_some() || on_icon || open.is_some()
+    }
+
+    /// Which of the sites shown is open.
+    fn open_site(&self, sites: &[Site]) -> Option<usize> {
+        let key = self.site_open.as_ref()?;
+        (0..sites.len().min(SITES)).find(|i| site_key(sites, *i) == *key)
+    }
+
+    /// As wide as the system's popup, narrower when no pilot is named; not
+    /// with sites, whose names take room.
+    fn card_wide(&self, system: usize, cx: &gpui::App) -> gpui::Pixels {
+        let details = self.details.as_ref();
+        let wide = details.map_or(size::MAP_CARD, |(_, d)| d.width());
+        match self.sites_of(system, cx) {
+            Some(_) => wide.max(size::MAP_CARD),
+            None => wide,
+        }
+    }
+
+    /// Where it goes without a site open: beside its system, over neither the list nor
     /// the buttons, and where it was if it still can. The map moves for it
     /// when it's picked, or if what there is of the map is another; not when
     /// the map is dragged, which takes the card along.
-    pub(super) fn put_card(&mut self, cx: &gpui::App) -> Option<Card> {
+    fn place_card(&mut self, cx: &gpui::App) -> Option<Card> {
         let map = self.state.read(cx);
         let listing = map.listing;
         let picked = map.picked?;
@@ -334,11 +454,7 @@ impl MapView {
         let ships = map.settings.ships_around
             && (map.intel.get(&picked)).is_some_and(|i| !i.ships.is_empty());
         let aside = canvas::aside(gap, ships);
-        // As wide as its popup, narrower when no pilot is named.
-        let wide = self
-            .details
-            .as_ref()
-            .map_or(size::MAP_CARD, |(_, d)| d.width());
+        let wide = self.card_wide(picked, cx);
         // One with a pilot's ship is no wider than what the list leaves,
         // nor narrower than any other.
         let room = beside.map_or(w, |(beside, _)| w - beside);
@@ -380,6 +496,7 @@ impl MapView {
             system: picked,
             area,
             spot: Some(spot),
+            more: 0.0,
         };
 
         // Where it was, or its popup.
@@ -424,6 +541,7 @@ impl MapView {
                     system: picked,
                     area,
                     spot,
+                    more: 0.0,
                 });
             }
         }
@@ -465,6 +583,7 @@ impl MapView {
             system: picked,
             area: ((x, y), (x + wide, y + natural)),
             spot: None,
+            more: 0.0,
         })
     }
 
@@ -530,7 +649,9 @@ impl MapView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let Card { system, area, .. } = self.card?;
+        let Card {
+            system, area, more, ..
+        } = self.card?;
         if self.sites_of.replace(system) != Some(system) {
             self.sites_scroll.set_offset(gpui::Point::default());
             self.rows.set_offset(gpui::Point::default());
@@ -595,10 +716,11 @@ impl MapView {
                     )
             });
         let facts: Vec<Div> = facts.collect();
-        let sites = self.sites_of(system, cx);
+        let sites = self.sites_of(system, cx).cloned();
         let sites = sites.map(|sites| {
-            let sites = self.sites(sites, t, window, cx);
-            sites.h(px(sites_high)).mb(size::S4)
+            let high = sites_high + more;
+            let sites = self.sites(&sites, high, t, window, cx);
+            sites.h(px(high)).mb(size::S4)
         });
         let name = self.state.read(cx).data.systems[system].name.clone();
         let close = Button::icon_only("unpick", icons::REMOVE, format!("Close {name}"))
@@ -681,19 +803,17 @@ impl MapView {
     }
 
     /// How many of the ways to go fit in a row: two in a narrow card.
-    fn ways_in_a_row(&self) -> usize {
-        let narrow = |(_, d): &(usize, Rc<Details>)| d.width() < size::MAP_CARD;
-        if self.details.as_ref().is_some_and(narrow) {
-            2
-        } else {
-            3
+    fn ways_in_a_row(&self, system: usize, cx: &gpui::App) -> usize {
+        match self.card_wide(system, cx) < size::MAP_CARD {
+            true => 2,
+            false => 3,
         }
     }
 
     /// The lines of Show Messages and New Alert: one, or one each on a
     /// narrow card, which hasn't room for both.
-    fn intel_lines(&self) -> usize {
-        match self.ways_in_a_row() {
+    fn intel_lines(&self, system: usize, cx: &gpui::App) -> usize {
+        match self.ways_in_a_row(system, cx) {
             2 => 2,
             _ => 1,
         }
@@ -749,7 +869,7 @@ impl MapView {
         let mut rows = Vec::new();
         let mut row = ButtonRow::new();
         for (i, button) in self.ways_of(system, cx).into_iter().enumerate() {
-            if i > 0 && i % self.ways_in_a_row() == 0 {
+            if i > 0 && i % self.ways_in_a_row(system, cx) == 0 {
                 rows.push(std::mem::replace(&mut row, ButtonRow::new()));
             }
             row = row.button(button);
@@ -779,7 +899,7 @@ impl MapView {
                     panel_bridge::request(UiRequest::NewAlertFor(system_id));
                 }),
         };
-        let intel = match self.intel_lines() {
+        let intel = match self.intel_lines(system, cx) {
             1 => vec![ButtonRow::new().button(messages).button(alert)],
             _ => vec![
                 ButtonRow::new().button(messages),
@@ -797,65 +917,45 @@ impl MapView {
             .children(intel)
     }
 
-    /// All the sites of a system, with who told of each and when.
-    fn sites(&self, sites: &[Site], t: &Tokens, window: &Window, cx: &gpui::App) -> Div {
-        let map = self.state.read(cx);
-        let sources = &map.shared.config(cx).mining.sources;
-        let now = now();
-        let said = |site: &Site| {
-            let who = match &site.source {
-                Source::Scan => "Probe Scanner",
-                Source::Hub => "Sovereignty hub",
-                Source::Copied => "Copied table",
-                Source::Set(id) => (sources.iter().find(|s| s.id == *id))
-                    .map_or("A website", |source| source.name.as_str()),
-            };
-            let takes = site
-                .respawn
-                .map(|secs| format!(", returns after {}", span(secs)));
-            let when = ago(now - site.heard);
-            format!("{who}, {when} ago{}", takes.unwrap_or_default())
-        };
+    /// All the sites of a system, a row each that opens to what's known of
+    /// it, in room so `high`.
+    fn sites(
+        &mut self,
+        sites: &[Site],
+        high: f32,
+        t: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let more = sites.len().saturating_sub(SITES);
         let more = (more > 0).then(|| {
-            let said = div().flex_none().h(size::MAP_FACT);
-            let said = said.text_color(color(t.text_secondary));
+            let said = intel_card::line().text_color(color(t.text_secondary));
             said.child(format!("+{more} more"))
         });
-        let rows = sites.iter().take(SITES).enumerate().map(|(i, site)| {
-            let ink = match site.now {
-                Now::Mined(_) => t.text_secondary,
-                _ => t.text,
-            };
-            let state = capital(&mining::state(site, now));
-            div()
-                .flex_none()
-                .line_height(size::MAP_FACT)
-                .child(
-                    div()
-                        .flex()
-                        .h(size::MAP_FACT)
-                        .justify_between()
-                        .gap(size::S8)
-                        .child(
-                            div()
-                                .min_w_0()
-                                .text_color(color(t.text_strong))
-                                .child(Truncated::new(("site", i), site.name.clone())),
-                        )
-                        .child(div().flex_none().text_color(color(ink)).child(state)),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .h(size::MAP_FACT)
-                        .text_color(color(t.text_secondary))
-                        .child(Truncated::new(("site-source", i), said(site))),
-                )
-        });
+        if let Some(open) = self.site_shown.take().filter(|i| *i < sites.len()) {
+            let mut at = self.sites_scroll.offset();
+            // Only one is open: those before it are a row each.
+            let from = rows_high(open);
+            let to = from + rows_high(1) + site_high(&sites[open]);
+            let down = in_sight(-f32::from(at.y), from, to, high);
+            at.y = -px(down);
+            self.sites_scroll.set_offset(at);
+        }
+        let mut focused = None;
+        let mut rows = Vec::new();
+        for i in 0..sites.len().min(SITES) {
+            let (row, has_focus) = self.site(sites, i, t, window, cx);
+            focused = focused.or(has_focus.then_some(i));
+            rows.push(row);
+        }
+        if let Some(row) = focused.filter(|_| focused != self.site_focused) {
+            self.sites_scroll.scroll_to_item(row);
+        }
+        self.site_focused = focused;
         let list = div()
             .id("sites")
-            .track_focus(&self.sites_focus)
+            // From one of its rows: what's known of one may be longer than
+            // what's in sight.
             .on_key_down({
                 let scroll = self.sites_scroll.clone();
                 move |ev: &gpui::KeyDownEvent, window, cx| {
@@ -879,13 +979,10 @@ impl MapView {
             .flex()
             .flex_col()
             .min_h_0()
-            .gap(size::S8)
-            .px(size::S8)
             .overflow_y_scroll()
             .track_scroll(&self.sites_scroll)
             .children(rows)
             .children(more);
-        let ring = frame::shows_ring(&self.sites_focus, window);
         div()
             .relative()
             .flex()
@@ -893,8 +990,213 @@ impl MapView {
             .min_h_0()
             .child(list)
             .vertical_scrollbar(&self.sites_scroll)
-            .when(ring, |d| d.child(frame::edge_ring(color(t.border_primary))))
     }
+
+    /// The row of the site at `i`, with what's known of it if it's open, and
+    /// whether the keyboard is on it.
+    fn site(
+        &self,
+        sites: &[Site],
+        i: usize,
+        t: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Div, bool) {
+        let (site, key, now) = (&sites[i], site_key(sites, i), now());
+        let open = self.site_open.as_ref() == Some(&key);
+        let state = state(site, now);
+        let gone = matches!(site.now, Now::Mined(_));
+        let map = self.state.read(cx);
+        let sources = &map.shared.config(cx).mining.sources;
+        let who = match &site.source {
+            Source::Scan => "Probe Scanner",
+            Source::Hub => "Sovereignty hub",
+            Source::Copied => "Copied table",
+            Source::Set(id) => (sources.iter().find(|s| s.id == *id))
+                .map_or("A website", |source| source.name.as_str()),
+        };
+        let told = format!("{who}, {} ago", ago(now - site.heard));
+        // Its place is there without a picture: the names are in line.
+        let picture = |ore: Option<&u32>, gone: bool| {
+            let side = f32::from(size::POPUP_PICTURE) * window.scale_factor();
+            let pilots = map.shared.pilots.read(cx);
+            let there = ore.map(|ore| pilots.drawn(Picture::Ore(*ore), side.round() as u32));
+            let there = there.and_then(|drawn| match drawn {
+                Drawn::There(picture) => Some(picture),
+                _ => None,
+            });
+            square(size::POPUP_PICTURE).children(there.map(|there| {
+                let picture = img(there).size(size::POPUP_PICTURE).grayscale(gone);
+                picture.when(gone, |d| d.opacity(GONE))
+            }))
+        };
+        let pictures = map.settings.pictures;
+        let known = open.then(|| {
+            let line = || {
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .gap(size::S8)
+                    .h(size::MAP_FACT)
+            };
+            let label = |said: &'static str| {
+                let label = div().flex_none().text_color(color(t.text_secondary));
+                label.child(said)
+            };
+            let several = site.ores.len() > 1;
+            let picture_wide = size::POPUP_PICTURE + size::S4;
+            let inset = size::S8 + CARET + size::S4;
+            let inset = if pictures {
+                inset + picture_wide
+            } else {
+                inset
+            };
+            let ores = site.ores.iter().flat_map(|ore| {
+                let name = eve_data::types().get(*ore).map_or("", |t| t.name.as_str());
+                // Nobody mines a mineral, and by its m³ it'd be worth far
+                // more than any ore.
+                let mineral = eve_data::sites().is_mineral(*ore);
+                let called = match mineral {
+                    true => format!("For {name}"),
+                    false => name.to_string(),
+                };
+                let worth = mining::worth(*ore, &map.prices.each);
+                let help = match worth {
+                    Some(worth) if worth.compressed => format!(
+                        "EVE has no average price for {name}: this is the one of \
+                         Compressed {name}, for each m³ of ore as it's mined."
+                    ),
+                    _ => format!("EVE's average price of {name}, for each m³ of it."),
+                };
+                let said = match worth {
+                    Some(worth) => worth.said(),
+                    None if map.prices_next.is_none() => "Asking EVE…".into(),
+                    None => "Unknown".into(),
+                };
+                let named = div()
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .gap(size::S4)
+                    .children((several && pictures).then(|| picture(Some(ore), false)))
+                    .child(div().min_w_0().truncate().child(called));
+                let volume = mining::volume(*ore).unwrap_or_default();
+                let price = div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(size::S4)
+                    .child(label("Average Price"))
+                    .child(HelpIcon::new(("price-help", *ore as usize), help));
+                let price = line().child(price).child(said);
+                // Whose it is.
+                let price = price.when(several && pictures, |d| d.pl(picture_wide));
+                let what = line()
+                    .text_color(color(t.text_strong))
+                    .child(named)
+                    .child(div().flex_none().text_color(color(t.text)).child(volume));
+                std::iter::once(what).chain((!mineral).then_some(price))
+            });
+            let respawn = site.respawn.map(|secs| {
+                let after = line().child(label("Back After"));
+                after.child(span(secs))
+            });
+            let source = line().child(label("Source")).child(
+                div()
+                    .min_w_0()
+                    .child(Truncated::new("site-source", told.clone())),
+            );
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .h(px(site_high(site)))
+                // In line with its name.
+                .pl(inset)
+                .pr(ASIDE)
+                .children(ores)
+                .children(respawn)
+                .child(source)
+        });
+        let icon = pictures.then(|| picture(site.ores.first(), gone));
+
+        let id = ElementId::from(("site", i));
+        let focus =
+            window.use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle().tab_stop(true));
+        let focus = focus.read(cx).clone();
+        let keys = frame::KeyPress::new(&id, &focus, window, cx);
+        let ring = frame::shows_ring(&focus, window);
+        let caret = match open {
+            true => icons::caret_down(),
+            false => icons::caret_right(),
+        };
+        let row = keys.listen(intel_card::line().id(id).track_focus(&focus));
+        let row = row
+            .group(intel_card::ROW)
+            .relative()
+            .role(Role::Button)
+            .aria_label(format!("{}, {state}", site.name))
+            .aria_expanded(open)
+            .cursor_pointer()
+            .pr(ASIDE)
+            .hover(|s| s.bg(color(t.hover)))
+            .active(|s| s.bg(color(t.pressed)))
+            .when(keys.down, |d| d.bg(color(t.pressed)))
+            .on_click(cx.listener(move |view, _, _, cx| {
+                cx.stop_propagation();
+                view.site_open = match view.site_open.as_ref() == Some(&key) {
+                    true => None,
+                    false => {
+                        view.site_shown = Some(i);
+                        Some(key.clone())
+                    }
+                };
+                cx.notify();
+            }))
+            .child(
+                square(CARET)
+                    .text_color(color(t.text_secondary))
+                    .child(caret.size(size::ICON_SMALL)),
+            )
+            .children(icon)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_color(color(t.text_strong))
+                    .child(Truncated::new(("site-name", i), site.name.clone()).note(told)),
+            )
+            .child({
+                let ink = if gone { t.text_secondary } else { t.text };
+                let said = div().flex_none().ml(size::S4).child(state);
+                intel_card::inked(said, ink, t)
+            })
+            .when(ring, |d| d.child(frame::edge_ring(color(t.border_primary))));
+        let drawn = div().flex().flex_col().flex_none().child(row);
+        (drawn.children(known), ring)
+    }
+}
+
+/// How far down to scroll what's so `high` in sight, from `at`, to see all
+/// from `from` to `to`, or its start: no further than it takes.
+fn in_sight(at: f32, from: f32, to: f32, high: f32) -> f32 {
+    at.max(to - high).min(from)
+}
+
+/// `area` with `more` room at its bottom, as far as there's any in a map so
+/// high and off what's `taken`, and at its top only to have the `least` it
+/// needs: and how much more it has.
+fn grown(area: Area, more: f32, least: f32, high: f32, taken: &[Area]) -> (Area, f32) {
+    let ((left, top), (right, bottom)) = area;
+    let beside = taken.iter().filter(|(a, b)| a.0 < right && b.0 > left);
+    let below = beside.clone().map(|(a, _)| a.1).filter(|y| *y >= bottom);
+    let above = beside.map(|(_, b)| b.1).filter(|y| *y <= top);
+    let down = below.fold(high, f32::min) - bottom;
+    let down = down.clamp(0.0, more);
+    let up = (top - above.fold(0.0, f32::max)).clamp(0.0, (least - down).max(0.0));
+    (((left, top - up), (right, bottom + down)), down + up)
 }
 
 #[cfg(test)]
@@ -937,6 +1239,68 @@ mod tests {
             found.push(Dated::new(id as i64, kill));
         }
         found
+    }
+
+    #[test]
+    fn a_card_grows_down_and_up_only_if_it_must() {
+        use super::grown;
+        let card = ((100.0, 100.0), (400.0, 300.0));
+        let grown = |more, least, taken: &[_]| grown(card, more, least, 500.0, taken);
+        let down = ((100.0, 100.0), (400.0, 380.0));
+        assert_eq!(grown(80.0, 50.0, &[]), (down, 80.0));
+        // As far as the map goes, if that's enough: its rows stay.
+        let all = ((100.0, 100.0), (400.0, 500.0));
+        assert_eq!(grown(250.0, 200.0, &[]), (all, 200.0));
+        let both = ((100.0, 80.0), (400.0, 500.0));
+        assert_eq!(grown(250.0, 220.0, &[]), (both, 220.0));
+        // Over neither its system nor the buttons; those beside it are in
+        // nobody's way.
+        let system = ((200.0, 310.0), (220.0, 330.0));
+        let aside = ((0.0, 0.0), (90.0, 500.0));
+        let off = ((100.0, 60.0), (400.0, 310.0));
+        assert_eq!(grown(80.0, 50.0, &[system, aside]), (off, 50.0));
+        let list = ((300.0, 0.0), (500.0, 90.0));
+        let little = ((100.0, 90.0), (400.0, 310.0));
+        assert_eq!(grown(80.0, 50.0, &[system, list]), (little, 20.0));
+    }
+
+    #[test]
+    fn the_list_scrolls_no_further_than_it_takes() {
+        use super::in_sight;
+        // In sight already: it stays.
+        assert_eq!(in_sight(0.0, 24.0, 132.0, 144.0), 0.0);
+        assert_eq!(in_sight(20.0, 24.0, 132.0, 144.0), 20.0);
+        // Its end is below, or its start above.
+        assert_eq!(in_sight(0.0, 96.0, 204.0, 144.0), 60.0);
+        assert_eq!(in_sight(50.0, 24.0, 132.0, 144.0), 24.0);
+        // Too long: from its start.
+        assert_eq!(in_sight(0.0, 48.0, 300.0, 144.0), 48.0);
+    }
+
+    #[test]
+    fn a_site_is_known_by_its_name_and_which_of_them() {
+        use super::{site_high, site_key, Site};
+        use crate::eve_data::sites::Kind;
+        use crate::mining::book::{Now, Source};
+        let site = |name: &str, ores: Vec<u32>, respawn| Site {
+            name: name.into(),
+            kind: Kind::Ore,
+            ores,
+            now: Now::Available,
+            respawn,
+            source: Source::Copied,
+            heard: 0,
+        };
+        let sites = [
+            site("Omber Deposit", vec![1], None),
+            site("Small Asteroid Cluster", vec![], Some(60)),
+            site("Omber Deposit", vec![1, 2], Some(60)),
+        ];
+        let keys: Vec<_> = (0..3).map(|i| site_key(&sites, i)).collect();
+        assert_eq!(keys[0], ("Omber Deposit".into(), 0));
+        assert_eq!(keys[2], ("Omber Deposit".into(), 1));
+        // Its ore's two lines, its source; and when it's back.
+        assert_eq!(sites.map(|s| site_high(&s)), [64.0, 44.0, 124.0]);
     }
 
     #[test]

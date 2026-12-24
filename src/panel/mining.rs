@@ -99,7 +99,11 @@ impl Mining {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let path = self.path.clone();
-        let book = cx.background_spawn(async move { Book::load(&path) });
+        let book = cx.background_spawn(async move {
+            // They take a moment the first time.
+            crate::eve_data::sites();
+            Book::load(&path)
+        });
         cx.spawn(async move |this, cx| {
             let book = book.await;
             let _ = this.update(cx, |m, cx| {

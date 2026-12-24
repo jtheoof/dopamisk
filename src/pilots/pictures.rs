@@ -2,7 +2,7 @@
 //! disk: the same few are looked at again and again.
 
 use super::ask::Asker;
-use image::imageops::FilterType;
+use image::{imageops::FilterType, DynamicImage};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -25,6 +25,9 @@ pub enum Picture {
     Alliance(u64),
     /// A ship or any other item, by its type.
     Item(u32),
+    /// The same of ore, ice and gas, without the empty edges it has there: a
+    /// rock is small in its square, and nothing to see at 18 px.
+    Ore(u32),
     Blueprint(u32),
     BlueprintCopy(u32),
     /// What Triglavians and Sleepers left, which is taken apart.
@@ -44,7 +47,7 @@ impl Picture {
             Picture::Pilot(id) => format!("characters/{id}/portrait"),
             Picture::Corporation(id) => format!("corporations/{id}/logo"),
             Picture::Alliance(id) => format!("alliances/{id}/logo"),
-            Picture::Item(id) => format!("types/{id}/icon"),
+            Picture::Item(id) | Picture::Ore(id) => format!("types/{id}/icon"),
             Picture::Blueprint(id) => format!("types/{id}/bp"),
             Picture::BlueprintCopy(id) => format!("types/{id}/bpc"),
             Picture::Relic(id) => format!("types/{id}/relic"),
@@ -57,7 +60,7 @@ impl Picture {
             Picture::Pilot(id) => format!("pilot-{id}"),
             Picture::Corporation(id) => format!("corporation-{id}"),
             Picture::Alliance(id) => format!("alliance-{id}"),
-            Picture::Item(id) => format!("item-{id}"),
+            Picture::Item(id) | Picture::Ore(id) => format!("item-{id}"),
             Picture::Blueprint(id) => format!("blueprint-{id}"),
             Picture::BlueprintCopy(id) => format!("copy-{id}"),
             Picture::Relic(id) => format!("relic-{id}"),
@@ -78,6 +81,7 @@ impl Picture {
     /// The picture, `side` pixels a side. None: no answer, or there's none.
     pub fn load(self, side: u32, ask: &Asker) -> Option<Pixels> {
         let file = self.file(&folder());
+        let pixels = |bytes: &[u8], side| pixels(bytes, side, matches!(self, Picture::Ore(_)));
         let kept = || std::fs::read(&file).ok();
         if let Some(bytes) = self.is_fresh(&file).then(kept).flatten() {
             // An empty file: the server has none.
@@ -141,14 +145,39 @@ pub fn tidy() {
 }
 
 /// Made small here, once: drawn smaller than it is, a picture shimmers.
-fn pixels(bytes: &[u8], side: u32) -> Option<Pixels> {
-    let picture = image::load_from_memory(bytes).ok()?;
+fn pixels(bytes: &[u8], side: u32, trim: bool) -> Option<Pixels> {
+    let mut picture = image::load_from_memory(bytes).ok()?;
+    if trim {
+        picture = trimmed(picture);
+    }
     let picture = picture.resize_exact(side, side, FilterType::Triangle);
     let mut bytes = picture.into_rgba8().into_raw();
     for pixel in bytes.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Some(Pixels { side, bytes })
+}
+
+/// Without its empty edges, in the smallest square that has the rest.
+fn trimmed(picture: DynamicImage) -> DynamicImage {
+    /// What's fainter is its shadow.
+    const SEEN: u8 = 60;
+    let all = picture.to_rgba8();
+    let mut seen: Option<[u32; 4]> = None;
+    for (x, y, _) in all.enumerate_pixels().filter(|(.., p)| p[3] > SEEN) {
+        let [left, top, right, bottom] = seen.unwrap_or([x, y, x, y]);
+        seen = Some([left.min(x), top.min(y), right.max(x), bottom.max(y)]);
+    }
+    let Some([left, top, right, bottom]) = seen else {
+        return picture;
+    };
+    let (w, h) = (right - left + 1, bottom - top + 1);
+    let side = w.max(h);
+    let part = image::imageops::crop_imm(&all, left, top, w, h).to_image();
+    let mut square = image::RgbaImage::new(side, side);
+    let (x, y) = ((side - w) / 2, (side - h) / 2);
+    image::imageops::replace(&mut square, &part, x.into(), y.into());
+    square.into()
 }
 
 #[cfg(test)]
@@ -160,10 +189,31 @@ mod tests {
         let red = image::RgbaImage::from_pixel(64, 64, image::Rgba([200, 10, 20, 255]));
         let mut png = std::io::Cursor::new(Vec::new());
         red.write_to(&mut png, image::ImageFormat::Png).unwrap();
-        let small = pixels(png.get_ref(), 20).unwrap();
+        let small = pixels(png.get_ref(), 20, false).unwrap();
         assert_eq!((small.side, small.bytes.len()), (20, 1600));
         assert_eq!(small.bytes[..4], [20, 10, 200, 255]);
-        assert_eq!(pixels(b"not a picture", 20), None);
+        assert_eq!(pixels(b"not a picture", 20, true), None);
+    }
+
+    #[test]
+    fn an_ore_fills_its_square() {
+        let mut rock = image::RgbaImage::new(64, 64);
+        for (x, y) in (20..40).flat_map(|x| (30..40).map(move |y| (x, y))) {
+            rock.put_pixel(x, y, image::Rgba([9, 9, 9, 255]));
+        }
+        // Its shadow doesn't count.
+        rock.put_pixel(2, 2, image::Rgba([0, 0, 0, 40]));
+        let small = trimmed(rock.into()).to_rgba8();
+        assert_eq!(small.dimensions(), (20, 20));
+        let rows = (0..20).filter(|y| small.get_pixel(0, *y)[3] == 255);
+        assert_eq!(rows.collect::<Vec<_>>(), (5..15).collect::<Vec<_>>());
+        // Nothing to see: as it is.
+        let none = trimmed(image::RgbaImage::new(64, 64).into());
+        assert_eq!(none.width(), 64);
+        // It's the item's own, asked for and kept once.
+        let (ore, item) = (Picture::Ore(1230), Picture::Item(1230));
+        assert_eq!(ore.path(), item.path());
+        assert_eq!(ore.file(Path::new("/")), item.file(Path::new("/")));
     }
 
     #[test]

@@ -17,13 +17,14 @@ mod menu;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
     deferred, div, prelude::*, px, AnyElement, Context, CursorStyle, Div, Entity, FocusHandle,
     Focusable as _, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, ScrollEvent, ScrollHandle, SharedString, Stateful, StyleRefinement, Task,
-    WeakEntity, Window,
+    Pixels, Point, RenderImage, ScrollEvent, ScrollHandle, SharedString, Stateful, StyleRefinement,
+    Task, WeakEntity, Window,
 };
 
 use super::canvas::{self, Hit, Linked, OnTop, Scene, Shaped, Shown, REACH};
@@ -39,6 +40,7 @@ use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{age_color, notes, Inputs, Mode};
 use crate::map::intel::Age;
 use crate::map::jump_range::Ship;
+use crate::map::mining::{self, Icons};
 use crate::map::popup::{
     contains, left, on_the_way, overlaps, place, steps_in, Area, Room, Spot, STAYS, XY,
 };
@@ -83,6 +85,8 @@ const KEYS: &str = "Drag or the arrow keys move the map, the wheel or + and - zo
 const TAGS: &str = "What zKillboard says of the pilots.\n\
     Tags: what they're known for, such as Cyno, FC or Ganker.\n\
     Danger: its rating of them, from 0 (snuggly) to 100% (dangerous), red from 50%.";
+const SITE_LABELS: &str = "Name each site after its icon, where there's room.\n\
+    Needs Pictures, in the map's options.";
 /// The most the search lists.
 const RESULTS: usize = 10;
 /// The most popups that open by themselves, the nearest to my characters
@@ -270,8 +274,12 @@ pub struct MapView {
     to_choice: bool,
     /// The sites to mine in the card, and the system they're of.
     sites_scroll: ScrollHandle,
-    sites_focus: FocusHandle,
     sites_of: Option<usize>,
+    /// The site whose row is open, and the one the keyboard is on.
+    site_open: Option<card::SiteKey>,
+    site_focused: Option<usize>,
+    /// The one opened just now, to have all of in sight.
+    site_shown: Option<usize>,
     /// Where the list was drawn, from the map's corner.
     list_at: Rc<Cell<Option<Area>>>,
     /// What the keyboard is on inside the card.
@@ -283,8 +291,10 @@ pub struct MapView {
     drag: Option<Drag>,
     /// The portraits of who's in each system, the main first.
     faces: HashMap<usize, Vec<Face>>,
-    /// What the pointer is on of my characters: by which system, and where
-    /// in the window.
+    /// Pictures of what's mined at the sites, by its type, as big as by a
+    /// system's name.
+    ores: HashMap<u32, Arc<RenderImage>>,
+    /// What the pointer is on by a system's name, and where in the window.
     own: Option<(usize, Shown, Area)>,
     /// What a right click on a system opens, and the system it's of.
     menu: Entity<ContextMenu>,
@@ -399,14 +409,17 @@ impl MapView {
             list: None,
             to_choice: false,
             sites_scroll: ScrollHandle::new(),
-            sites_focus: cx.focus_handle().tab_stop(true),
             sites_of: None,
+            site_open: None,
+            site_focused: None,
+            site_shown: None,
             list_at: Rc::default(),
             card_focus: cx.focus_handle(),
             legend_at,
             buttons_at,
             drag: None,
             faces: HashMap::new(),
+            ores: HashMap::new(),
             own: None,
             menu_of: None,
             kinds: kinds.clone(),
@@ -1011,6 +1024,7 @@ impl MapView {
                     d.child(Note::new("No such system", Tone::Negative).dense())
                 })
         };
+        let labels = map.settings.site_labels;
         row()
             .child(label("Colours").w(size::OPTIONS_LABEL))
             .child(
@@ -1038,6 +1052,20 @@ impl MapView {
                 d.child(
                     wide(size::MAP_NUMBER)
                         .child(Dropdown::new(&self.filter).accessibility_label("Sites")),
+                )
+                .child(
+                    div()
+                        .id("site-labels-tip")
+                        .flex_none()
+                        // Apart from the next option, as Follow's are.
+                        .mr(size::S8)
+                        .tip(SITE_LABELS)
+                        .child(
+                            self.option("site-labels", "Site Labels", labels, |s, on| {
+                                s.site_labels = on
+                            })
+                            .disabled(!map.settings.pictures),
+                        ),
                 )
             })
             .when(map.tab == Tab::Nearby, |d| {
@@ -1875,7 +1903,55 @@ impl MapView {
         }
     }
 
-    /// What the pointer is on of my characters, in words.
+    /// The pictures of what's mined at the sites, if they're wanted.
+    fn look_up_ores(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let map = self.state.read(cx);
+        let shared = map.shared.clone();
+        self.ores.clear();
+        if map.mode != Mode::Mining || !map.settings.pictures {
+            shared.pilots.update(cx, |p, _| p.close(Viewer::MapOres));
+            return;
+        }
+        let side = |side: f32| (side * window.scale_factor()).round() as u32;
+        // The card's first, then what the map has most.
+        let card = map.picked.and_then(|picked| map.sites.get(&picked));
+        let card = card.into_iter().flatten().flat_map(|site| &site.ores);
+        let mut pictures: Vec<(Picture, u32)> = Vec::new();
+        for &ore in card {
+            let picture = (Picture::Ore(ore), side(size::POPUP_PICTURE.into()));
+            if !pictures.contains(&picture) {
+                pictures.push(picture);
+            }
+        }
+        let filter = map.settings.sites;
+        let sites = map.sites.values().flatten();
+        let sites = sites.filter(|site| filter.takes(site.kind));
+        let mut count: HashMap<u32, usize> = HashMap::new();
+        for ore in sites.filter_map(|site| site.ores.first()) {
+            *count.entry(*ore).or_default() += 1;
+        }
+        let mut ores: Vec<(usize, u32)> = count.into_iter().map(|(ore, n)| (n, ore)).collect();
+        ores.sort_unstable_by(|a, b| b.cmp(a));
+        let pilots = shared.pilots.read(cx);
+        for (_, ore) in ores {
+            let picture = Picture::Ore(ore);
+            pictures.push((picture, side(canvas::FACE)));
+            if let Drawn::There(there) = pilots.drawn(picture, side(canvas::FACE)) {
+                self.ores.insert(ore, there);
+            }
+        }
+        if let Some(missing) = pilots.missing_pictures(Viewer::MapOres, pictures) {
+            let pilots = shared.pilots.clone();
+            cx.defer(move |cx| {
+                pilots.update(cx, |p, cx| {
+                    p.open(Viewer::MapOres, cx);
+                    p.want(Viewer::MapOres, missing, cx);
+                })
+            });
+        }
+    }
+
+    /// What the pointer is on by a system's name, in words.
     fn own_tip(&self, t: &Tokens, cx: &gpui::App) -> Option<Stateful<Div>> {
         let (system, shown, (from, to)) = self.own.filter(|_| self.drag.is_none())?;
         let map = self.state.read(cx);
@@ -1903,10 +1979,30 @@ impl MapView {
                 let names = there.get(&system)?.iter().map(name);
                 names.collect::<Vec<_>>().join("\n")
             }
+            Shown::Site(i) => {
+                let site = map.sites.get(&system)?.get(i)?;
+                let state = card::state(site, now());
+                format!("{}\n{state}\nClick for the system's card.", site.name)
+            }
         };
+        // The icon again, as this lies over the map's.
+        let ore = match shown {
+            Shown::Site(i) => {
+                let site = map.sites.get(&system)?.get(i)?;
+                site.ores
+                    .first()
+                    .and_then(|ore| self.ores.get(ore))
+                    .cloned()
+            }
+            _ => None,
+        };
+        let state = self.state.clone();
         let (x, y) = map.lens.borrow().origin;
         let tip = div()
-            .id(("own", system * 8 + shown.index()))
+            .id(gpui::SharedString::from(format!(
+                "own-{system}-{}",
+                shown.index()
+            )))
             .absolute()
             .left(px((from.0 - x).round()))
             .top(px((from.1 - y).round()))
@@ -1928,6 +2024,16 @@ impl MapView {
                     .on_click(move |_, _, _| {
                         panel_bridge::request(UiRequest::ShowAssets(id));
                     })
+            })
+            .when_some(ore, |d, ore| {
+                d.cursor_pointer()
+                    .bg(color(t.hover))
+                    .active(|s| s.bg(color(t.pressed)))
+                    .child(gpui::img(ore).size_full())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, cx| {
+                        state.update(cx, |map, cx| map.pick(Some(system), cx));
+                    })
             });
         Some(tip.tip(says))
     }
@@ -1937,6 +2043,14 @@ impl MapView {
         let (data, mode) = (map.data, map.mode);
         let (status, intel, reach) = (map.status.clone(), map.intel.clone(), map.reach.clone());
         let (sites, filter) = (map.sites.clone(), map.settings.sites);
+        let pictured: Rc<Vec<u32>> = Rc::new(self.ores.keys().copied().collect());
+        let icons = {
+            let (sites, pictured) = (sites.clone(), pictured.clone());
+            move |system: usize| {
+                let there = sites.get(&system).filter(|_| mode == Mode::Mining);
+                there.map_or(Icons::default(), |s| mining::icons(s, filter, &pictured))
+            }
+        };
         let now = now();
         let notes = move |system: usize, all: bool| {
             let inputs = Inputs {
@@ -1946,6 +2060,7 @@ impl MapView {
                 reach: reach.as_ref().as_ref().map(|(from, reach)| (*from, reach)),
                 sites: &sites,
                 filter,
+                pictured: &pictured,
             };
             notes(mode, &inputs, system, all, now)
         };
@@ -1972,6 +2087,10 @@ impl MapView {
             ships_around: map.settings.ships_around,
             own: map.own.clone(),
             faces: self.faces.clone(),
+            icons: Box::new(icons),
+            site_labels: map.settings.site_labels,
+            sites: map.sites.clone(),
+            ores: self.ores.clone(),
             positions: map.shared.intel.read(cx).positions.clone(),
             main: map.main(cx).map(|(name, _)| name),
             hovered: (self.menu_of.map(|(system, _)| system).or(self.hovered))
@@ -1995,6 +2114,7 @@ impl MapView {
         self.keep_in_view(window, cx);
         self.details = self.details(window, cx);
         self.look_up_faces(window, cx);
+        self.look_up_ores(window, cx);
         self.card = self.put_card(cx);
         if self.card.is_none() {
             self.over_card = false;
