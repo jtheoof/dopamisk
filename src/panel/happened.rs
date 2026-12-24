@@ -108,7 +108,7 @@ impl Happened {
             self.history.restart(now() - HISTORY);
         }
         let now = now();
-        for heard in &news.heard {
+        for heard in news.heard.iter().chain(&news.scanned) {
             let system = heard.sense.moved_to.or(heard.system);
             if let Some(system) = system {
                 (self.history).report(message(heard), system, &heard.sense, now);

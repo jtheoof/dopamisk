@@ -5,15 +5,18 @@
 use super::chat_log::{ChatLogs, EVE_SYSTEM};
 use super::kills::{Kill, Watch};
 use super::positions::{self, now};
-use super::read;
+use super::read::{self, Kind};
+use super::scans::Scans;
 use super::state::{Earlier, Flown, Known, Report, Sense, State};
 use crate::config::IntelSettings;
+use crate::dscan_site::Link;
 use crate::eve_api::Api;
 use crate::eve_data;
 use crate::eve_settings::layout::Layout;
 use crate::local_scan::systems::SystemTracker;
 use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -43,11 +46,33 @@ impl Settings {
 /// A message of an intel channel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Heard {
+    /// Its own, which it keeps when a scan it links to is read.
+    pub id: u64,
     pub report: Report,
     /// What it means, with what was asked before it.
     pub sense: Sense,
     /// The system it's about.
     pub system: Option<usize>,
+}
+
+impl Heard {
+    pub fn new(report: Report, sense: Sense, system: Option<usize>) -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        Heard {
+            id: LAST.fetch_add(1, Ordering::Relaxed),
+            report,
+            sense,
+            system,
+        }
+    }
+}
+
+/// A message heard before, now with what's in the scan it links to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scanned {
+    pub heard: Heard,
+    /// The ships are there, as far as anyone said: nothing newer was.
+    pub counts: bool,
 }
 
 /// What's new, all of it at once.
@@ -59,6 +84,8 @@ pub struct Update {
     pub no_logs: bool,
     /// The oldest first.
     pub heard: Vec<Heard>,
+    /// Those of before whose links to scans were read since.
+    pub scanned: Vec<Scanned>,
     /// Those zKillboard got, which `known` has too.
     pub kills: Vec<Kill>,
     /// All of it, if it changed.
@@ -106,7 +133,9 @@ fn run(settings: &Mutex<Settings>, updates: &UnboundedSender<Update>) {
             match Layout::discover(wanted.eve_settings_dir.as_deref()) {
                 Ok(layout) => {
                     let logs = SystemTracker::chatlogs_dir(&layout.logs);
-                    follower = Some(Follower::new(logs, wanted.clone()));
+                    // What was read of the scans stays so.
+                    let scans = follower.take().map(|f| f.scans).unwrap_or_default();
+                    follower = Some(Follower::new(logs, wanted.clone(), scans));
                 }
                 Err(_) => {
                     let update = Update {
@@ -146,6 +175,9 @@ struct Follower {
     state: State,
     /// The last reports, for what comes after them.
     reports: Vec<Report>,
+    scans: Scans,
+    /// Those with a link to a scan that wasn't read yet.
+    linking: Vec<Heard>,
     /// As given last.
     known: Known,
     earlier: Earlier,
@@ -155,7 +187,7 @@ struct Follower {
 }
 
 impl Follower {
-    fn new(logs: PathBuf, settings: Settings) -> Self {
+    fn new(logs: PathBuf, settings: Settings, scans: Scans) -> Self {
         Follower {
             settings,
             logs: ChatLogs::new(logs.clone()),
@@ -163,6 +195,8 @@ impl Follower {
             watch: None,
             state: State::default(),
             reports: Vec::new(),
+            scans,
+            linking: Vec::new(),
             known: Known::new(),
             earlier: Earlier::new(),
             flown: Flown::new(),
@@ -208,20 +242,26 @@ impl Follower {
                     .filter(|c| c.name == m.channel)
                     .filter_map(|c| c.region.clone())
                     .collect();
-                let tokens = read::read(&m.text, &regions, &names);
+                let mut tokens = read::read(&m.text, &regions, &names);
+                for token in &mut tokens {
+                    if let Some(Kind::DScan { link, scan }) = &mut token.kind {
+                        *scan = self.scans.get(link, &m.author, now);
+                    }
+                }
                 let report = Report::new(m.time, m.channel, m.author, tokens);
                 let (sense, system) = self.state.report(&report, &self.reports);
                 self.reports.push(report.clone());
-                update.heard.push(Heard {
-                    report,
-                    sense,
-                    system,
-                });
+                let heard = Heard::new(report, sense, system);
+                if links(&heard.report).any(|(_, read)| !read) {
+                    self.linking.push(heard.clone());
+                }
+                update.heard.push(heard);
             }
             // The state looks at the last ten of a channel.
             let old = self.reports.partition_point(|r| r.time < now - HISTORY);
             self.reports.drain(..old);
         }
+        update.scanned = self.read_scans(now);
         for kill in kills {
             self.state.kill(kill);
         }
@@ -256,10 +296,60 @@ impl Follower {
     }
 }
 
+impl Follower {
+    /// Put what's in the scans read since in the messages that link to them.
+    fn read_scans(&mut self, now: i64) -> Vec<Scanned> {
+        let read = self.scans.poll(now);
+        self.linking.retain(|h| h.report.time >= now - HISTORY);
+        let mut scanned = Vec::new();
+        for heard in &mut self.linking {
+            let report = &mut heard.report;
+            let mut tokens = report.tokens.clone();
+            for token in &mut tokens {
+                if let Some(Kind::DScan { link, scan }) = &mut token.kind {
+                    let found = read.iter().find(|(l, _)| l == link);
+                    *scan = scan.take().or_else(|| Some(found?.1.clone()));
+                }
+            }
+            if tokens == report.tokens {
+                continue;
+            }
+            let Some(at) = self.reports.iter().position(|r| r.is_same(report)) else {
+                continue;
+            };
+            let Report {
+                time,
+                channel,
+                author,
+                ..
+            } = report.clone();
+            *report = Report::new(time, channel, author, tokens);
+            self.reports[at] = report.clone();
+            let (sense, system, counts) = self.state.scanned(&self.reports, at, heard.system);
+            (heard.sense, heard.system) = (sense, system);
+            scanned.push(Scanned {
+                heard: heard.clone(),
+                counts,
+            });
+        }
+        (self.linking).retain(|h| links(&h.report).any(|(_, read)| !read));
+        scanned
+    }
+}
+
+/// The scans a message links to, and whether they were read.
+fn links(report: &Report) -> impl Iterator<Item = (&Link, bool)> {
+    report.tokens.iter().filter_map(|t| match &t.kind {
+        Some(Kind::DScan { link, scan }) => Some((link, scan.is_some())),
+        _ => None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::IntelChannel;
+    use crate::intel::state::Found;
 
     fn log(dir: &std::path::Path, channel: &str, character: u64, lines: &str) {
         let text = format!(
@@ -302,7 +392,7 @@ mod tests {
             intel,
             eve_settings_dir: None,
         };
-        let mut follower = Follower::new(dir.to_path_buf(), settings);
+        let mut follower = Follower::new(dir.to_path_buf(), settings, Scans::default());
         // 2026-12-18 10:01:00 UTC
         let now = 1_797_588_060;
         let nobody = |_: &[String]| read::Names::new();
@@ -318,5 +408,68 @@ mod tests {
         let update = follower.poll(now + 600, &[], nobody);
         assert_eq!(update.known, Some(Known::new()), "expired");
         assert!(update.heard.is_empty());
+    }
+
+    #[test]
+    fn a_scan_comes_after_the_message_that_links_to_it() {
+        let dir = crate::test_dir::TestDir::new();
+        let link = "https://dscan.info/v/0123456789ab";
+        let lines = format!(
+            "[ 2026.12.18 10:00:00 ] Scout > HED-GP  {link}\n\
+             [ 2026.12.18 10:00:05 ] Scout > V-3YG7  {link}\n\
+             [ 2026.12.18 10:00:06 ] Scout > V-3YG7  clr\n"
+        );
+        log(&dir, "some intel", 1, &lines);
+        let mut intel = IntelSettings::default();
+        intel.channels = vec![IntelChannel {
+            name: "some intel".into(),
+            region: None,
+        }];
+        let settings = Settings {
+            intel,
+            eve_settings_dir: None,
+        };
+        let sabre = eve_data::types().ship("Sabre").unwrap().id;
+        let scans = Scans::reading(|_| {
+            let sabre = eve_data::types().ship("Sabre").unwrap().id;
+            Ok(crate::dscan_site::Scan {
+                ships: vec![(sabre, 3)],
+                others: 0,
+            })
+        });
+        let mut follower = Follower::new(dir.to_path_buf(), settings, scans);
+        let now = 1_797_588_060;
+        let nobody = |_: &[String]| read::Names::new();
+        let update = follower.poll(now, &[], nobody);
+        // At once, whatever the website does.
+        assert_eq!((update.heard.len(), update.scanned.len()), (3, 0));
+        let ids: Vec<u64> = update.heard.iter().map(|h| h.id).collect();
+        assert!(update.known.is_none_or(|known| known.is_empty()));
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        let update = loop {
+            let update = follower.poll(now, &[], nobody);
+            if !update.scanned.is_empty() || std::time::Instant::now() > end {
+                break update;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let ships = Found::Ship {
+            ship: sabre,
+            count: 3,
+        };
+        let [first, second] = &update.scanned[..] else {
+            panic!("{:?}", update.scanned)
+        };
+        assert!(first.counts && !second.counts, "one is clear since");
+        assert!(first.heard.report.is_same(&follower.reports[0]));
+        assert_eq!(first.heard.sense.found, std::slice::from_ref(&ships));
+        assert_eq!(second.heard.sense.found, std::slice::from_ref(&ships));
+        assert_eq!(first.heard.id, ids[0]);
+        let known = update.known.unwrap();
+        let hed = eve_data::universe().find("HED-GP").unwrap();
+        assert_eq!(known.keys().copied().collect::<Vec<_>>(), [hed]);
+        assert_eq!(known[&hed][0].found, ships);
+        assert!(follower.linking.is_empty());
+        assert_eq!(follower.poll(now, &[], nobody), Update::default());
     }
 }

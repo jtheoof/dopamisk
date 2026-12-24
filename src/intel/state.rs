@@ -45,6 +45,15 @@ impl Report {
             tokens,
         }
     }
+
+    /// Whether it's this message, whatever is known of it by now.
+    pub fn is_same(&self, other: &Report) -> bool {
+        let words = |r: &Report| r.tokens.iter().map(|t| t.text.clone()).collect::<Vec<_>>();
+        self.time == other.time
+            && self.channel == other.channel
+            && self.author == other.author
+            && words(self) == words(other)
+    }
 }
 
 /// Something in a system. Systems are indices in the universe.
@@ -151,6 +160,7 @@ impl Sense {
         let mut sense = Sense::default();
         let mut others = 0;
         let mut all = 0;
+        let mut scanned: Vec<(u32, u32)> = Vec::new();
         for Token { text, kind } in tokens {
             let Some(kind) = kind else { continue };
             let found = match kind {
@@ -188,6 +198,10 @@ impl Sense {
                     continue;
                 }
                 Kind::Url => continue,
+                Kind::DScan { scan, .. } => {
+                    scanned.extend(scan.iter().flat_map(|s| &s.ships));
+                    continue;
+                }
                 Kind::Keyword(Keyword::Clear) => {
                     sense.clear = true;
                     continue;
@@ -221,6 +235,17 @@ impl Sense {
         });
         if side_by_side {
             pair(&mut sense.found);
+        }
+        // One that's named as well, or in two scans, is there once.
+        for (ship, count) in scanned {
+            let there = sense.found.iter_mut().find_map(|f| match f {
+                Found::Ship { ship: s, count } if *s == ship => Some(count),
+                _ => None,
+            });
+            match there {
+                Some(there) => *there = count.max(*there),
+                None => sense.found.push(Found::Ship { ship, count }),
+            }
         }
         sense
     }
@@ -441,13 +466,7 @@ impl State {
     /// included, and the system it's about.
     pub fn report(&mut self, report: &Report, before: &[Report]) -> (Sense, Option<usize>) {
         self.latest = self.latest.max(report.time);
-        let context: Vec<&Report> = before
-            .iter()
-            .rev()
-            .filter(|r| r.channel == report.channel)
-            .take(CONTEXT)
-            .take_while(|r| report.time - r.time < CONTEXT_WITHIN)
-            .collect();
+        let context = context(report, before);
         let sense = in_context(report, &context);
         let system = sense.systems.first().copied();
         let about = system.or_else(|| last_seen(&sense, &context));
@@ -470,6 +489,61 @@ impl State {
         }
         self.tidy();
         (sense, about)
+    }
+
+    /// The scan linked in a report was read, after it was taken in:
+    /// `reports[i]` has it now. `at` is the system it was about then. Returns what it means
+    /// now, that system, and whether its ships are there: not if something
+    /// newer was said since.
+    pub fn scanned(
+        &mut self,
+        reports: &[Report],
+        i: usize,
+        at: Option<usize>,
+    ) -> (Sense, Option<usize>, bool) {
+        let (report, after) = (&reports[i], &reports[i + 1..]);
+        let context = context(report, &reports[..i]);
+        let sense = in_context(report, &context);
+        let system = sense.systems.first().copied();
+        let about = system.or_else(|| last_seen(&sense, &context)).or(at);
+        let Some(there) = sense.moved_to.or(about) else {
+            return (sense, about, false);
+        };
+        let who = |f: &Found| f.is_pilot() || f.is_ship() || matches!(f, Found::Others(_));
+        let since = |d: &Dated| {
+            d.cleared.is_some_and(|cleared| cleared > report.time)
+                || d.time > report.time && who(&d.found)
+        };
+        let known = || self.known.get(&there).into_iter().flatten();
+        // A clear leaves nothing known where nothing was.
+        let newer = |r: &Report| {
+            let says = r.sense.clear || r.sense.found.iter().any(who);
+            r.sense.systems.contains(&there) && r.sense.questions.is_empty() && says
+        };
+        let is_over = sense.clear
+            || !sense.questions.is_empty()
+            || known().any(since)
+            || after.iter().any(newer);
+        if is_over || !sense.found.iter().any(Found::is_ship) {
+            return (sense, about, false);
+        }
+        // Whoever left or was killed since isn't there again.
+        let is_there = |f: &Found| {
+            let same = |d: &&Dated| d.found.same(f);
+            let mut seen = self.known.values().flatten().filter(same);
+            !seen.any(|d| d.time > report.time) && (at.is_none() || known().any(|d| same(&d)))
+        };
+        let found = sense.found.iter().filter(|f| match f {
+            Found::Pilot { .. } => is_there(f),
+            f => sense.moved_to.is_none() || f.with_pilots(),
+        });
+        let found: Vec<Found> = found.cloned().collect();
+        let said = Mention::new(Source::channel(&report.channel), report.time);
+        let named = system.is_some() || sense.moved_to.is_some();
+        self.add(&said, there, named, &found);
+        self.leave_others(there, &found, &said.by, None);
+        self.tidy();
+        (sense, about, true)
     }
 
     /// Take in a kill: the attackers are there, and who was lost isn't
@@ -902,6 +976,17 @@ pub fn with_sights(known: &Known, sights: &Sights) -> Known {
     }
     state.tidy();
     state.known
+}
+
+/// The reports a report may follow on from, the last one first.
+fn context<'a>(report: &Report, before: &'a [Report]) -> Vec<&'a Report> {
+    before
+        .iter()
+        .rev()
+        .filter(|r| r.channel == report.channel)
+        .take(CONTEXT)
+        .take_while(|r| report.time - r.time < CONTEXT_WITHIN)
+        .collect()
 }
 
 /// What a report means after those before it (the last one first): an

@@ -4,25 +4,30 @@
 use gpui::{div, prelude::*, AnyElement, SharedString};
 use gpui_component::Icon;
 
-use super::model::{Message, Words};
+use super::model::{Message, Words, SCANNED};
 use super::systems::say_event;
 use super::Drawing;
 use crate::alerts::rules::Sees;
 use crate::clock::LocalTime;
+use crate::dscan_site::{Link as ScanLink, Scan};
 use crate::eve_data;
 use crate::feed::entry::{Entry, Watched, What};
 use crate::intel::kills::Kill;
 use crate::intel::read::{Keyword, Kind, Token};
 use crate::intel::state::Found;
 use crate::panel::intel_sources::mark;
-use crate::panel::kit::{flag, icons, Link};
+use crate::panel::kit::{flag, icons, Link, Tip as _};
 use crate::panel::screens::intel_card::bell;
 use crate::panel::screens::intel_pictures::{self, line, marked};
 use crate::panel::screens::intel_rows::{
-    self, alert, known_pilot, part, pilot_name, ship_name, source_mark, system,
+    self, alert, known_pilot, part, pilot_name, ship_name, so_many, source_mark, system,
 };
 use crate::panel::theme::{color, size};
 use crate::panel_bridge::{self, UiRequest};
+use crate::scanner::thousands;
+
+/// The most kinds of ship the tooltip of a scan's rest lists.
+const LISTED: usize = 20;
 
 /// EVE time, as in the game's chat.
 pub fn clock(time: i64) -> String {
@@ -263,9 +268,61 @@ impl Drawing<'_> {
             Some(Kind::Keyword(_)) => alert(text, t),
             Some(Kind::Question(_)) => part(strong, text).into_any_element(),
             Some(Kind::Kill { .. }) => part(color(t.negative), text).into_any_element(),
+            Some(Kind::DScan {
+                link,
+                scan: Some(scan),
+            }) => return self.scan(link, scan, words),
+            Some(Kind::DScan { link, .. }) => {
+                Link::new(("link", words.len()), link.url()).into_any_element()
+            }
             Some(Kind::Url) => Link::new(("link", words.len()), text).into_any_element(),
         };
         words.push(element);
+    }
+
+    /// "12 ships: 5 × Sabre, 4 × Loki, 2 × Drake +1": the first words are the
+    /// link, and what's counted is in a tooltip.
+    fn scan(&self, link: &ScanLink, scan: &Scan, words: &mut Vec<AnyElement>) {
+        let t = self.t;
+        let strong = color(t.text_strong);
+        let count = match scan.all() {
+            0 => "No ships".to_string(),
+            1 => "1 ship".to_string(),
+            n => format!("{} ships", thousands(n.into())),
+        };
+        let open = Link::new(("scan", words.len()), link.url())
+            .label(count)
+            .tip(format!("Open on {}", link.site.name()));
+        let colon = (!scan.ships.is_empty()).then(|| part(color(t.text), ":"));
+        let first = div().flex().flex_none().child(open).children(colon);
+        words.push(first.into_any_element());
+        let named = |ship: u32| ship_name(ship).unwrap_or("Unknown ship");
+        let (shown, rest) = scan.ships.split_at(scan.ships.len().min(SCANNED));
+        for &(ship, count) in shown {
+            let id = ("scanned", words.len());
+            let pictures = self.pictures();
+            let ship =
+                intel_pictures::ship(id, ship, named(ship), count, strong, pictures.as_ref());
+            words.push(ship.into_any_element());
+        }
+        let more = scan.others + rest.iter().map(|(_, count)| count).sum::<u32>();
+        if more == 0 || shown.is_empty() {
+            return;
+        }
+        let mut names: Vec<String> = (rest.iter().take(LISTED))
+            .map(|&(ship, count)| so_many(named(ship), count))
+            .collect();
+        let listed: u32 = rest.iter().take(LISTED).map(|(_, count)| count).sum();
+        if more > listed {
+            names.push(format!(
+                "{} of other types",
+                thousands((more - listed).into())
+            ));
+        }
+        let more = part(strong, format!("+{}", thousands(more.into())))
+            .id(("scanned-more", words.len()))
+            .tip(names.join("\n"));
+        words.push(more.into_any_element());
     }
 }
 

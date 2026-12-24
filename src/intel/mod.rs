@@ -5,6 +5,7 @@
 //! - `read` tells what each word of a message is.
 //! - `kills` follows the kills zKillboard gets.
 //! - `source` names where intel comes from.
+//! - `scans` reads the scans linked in the channels.
 //! - `state` keeps what's known of each system.
 //! - `website` reads who's in Local where a website has somebody watching, and
 //!   `watched` keeps it.
@@ -20,6 +21,7 @@ pub mod popup;
 pub mod positions;
 pub mod range;
 pub mod read;
+pub mod scans;
 pub mod source;
 pub mod state;
 pub mod watched;
