@@ -203,12 +203,14 @@ impl MapView {
         let aside = self.middle_aside(cx);
         // Held, a card or what's mined somewhere is being read or a system's menu is open, submenus
         // and all: nothing moves under them.
+        // A click leaves the focus where it was: that's not the keyboard.
+        let keys = window.last_input_was_keyboard();
         let held = self.drag.is_some()
             || self.menu.read(cx).is_open()
             || self.over_card
             || self.reads_sites(cx)
             || self.held.is_some()
-            || self.card_focus.contains_focused(window, cx);
+            || (keys && self.card_focus.contains_focused(window, cx));
         let map = self.state.read(cx);
         let kind = map.chart.kind;
         let still = map.still;
