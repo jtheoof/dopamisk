@@ -258,11 +258,11 @@ answer with it. Dopamisk reads this much of it, and ignores the rest:
   "streams": [
     {
       "name": "HED-GP",
-      "condition": "red",
+      "condition": "cyno",
       "live": true,
-      "local": { "age_s": 4, "counts": { "red": 2, "neut": 1 } },
+      "local": { "status": "ok", "age_s": 4, "counts": { "red": 2, "neut": 1 } },
       "pilots": [
-        { "name": "Ana Prime", "character_id": 1001, "flies": "Sabre" },
+        { "name": "Ana Prime", "character_id": 1001, "flies": { "name": "Sabre", "type_id": 22456 } },
         { "name": "Bob Prime", "standing": "red" },
         { "name": "Cleo Prime", "standing": "blue" }
       ]
@@ -278,16 +278,20 @@ Of each stream:
 | Field | |
 |---|---|
 | `name` | The system's name (or `system`). |
-| `condition` | `red` (or a word that starts with it) when hostiles are in Local, `green` or `clear` when nobody is. Anything else, or nothing, is unknown, and the system is left out. |
+| `condition` | `green` or `clear` when nobody is in Local. When hostiles are: `red`, `neut`, `cyno`, `hostile`, `blops`, `enemy`, `danger`, or a word that starts with one of them. Another word, or none, counts as hostile when `pilots` or `counts` say a hostile is there; otherwise the system is unknown, and left out. |
 | `live` | `false` when the stream isn't read now. Without `age_s` the system is then unknown. |
+| `status` | In `local` or in the stream. `idle`, `off`, `unread`, `unconf` or `nolist` say that Local isn't read now: the system is unknown, whatever else is said. |
 | `age_s` | How many seconds ago Local was read, in `local` or in the stream. Without it, now. |
-| `counts` | In `local` or in the stream: `red` and `neut`, how many hostiles and neutrals are in Local, named or not. |
-| `pilots` | Who they are: `name`, and if you know `character_id` (or `id`) and the ship they fly, `flies` (or `ship`), by its English name or its type ID. Leave out friends, or mark them with `standing` or `kind` `blue`, `friend`, `friendly` or `ours`, or `"ours": true`. |
+| `counts` | In `local` or in the stream: `red` and `neut`, how many hostiles and neutrals are in Local, named or not, or `hostiles`, all of them. |
+| `pilots` | Who they are: `name`, and if you know `character_id` (or `id`) and the ship they fly, `flies` (or `ship`), by its English name or its type ID, or as an object with `type_id` or `name`. Leave out friends, or mark them with `standing` or `kind` `blue`, `friend`, `friendly` or `ours`, or `"ours": true`. |
 
-A red stream has as many in Local as `counts` says, or as it names if that's
-more, and one at least. Dopamisk takes no `every` from this format:
-it's asked every 4 seconds, or as the player chose, and `Retry-After` is
-followed.
+A hostile stream has as many in Local as `counts` says, or as it names if
+that's more, and one at least. Dopamisk doesn't tell a cyno or black ops
+apart yet: they're hostiles like the others. When a stream is left out, it
+says why on its standard error, once until that changes.
+
+Dopamisk takes no `every` from this format: it's asked every 4 seconds, or
+as the player chose, and `Retry-After` is followed.
 
 Read as coming from strangers: a name or a word longer than 64 characters
 is left out, and so is a pilot whose name can't be one. Past 50 pilots in a

@@ -7,6 +7,9 @@ use super::{gather, Clock, Kind, Local, Named, Told, OTHERS};
 use crate::eve_api::is_pilot_name;
 use crate::eve_data::{types, universe};
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
+use std::sync::Mutex;
 
 /// The longest name or word read: a longer one isn't one.
 const TEXT: usize = 64;
@@ -15,10 +18,17 @@ const PILOTS: usize = 50;
 /// A read older than this, in seconds, is as old as this: it's long unknown.
 const OLDEST: f64 = 86_400.0;
 
+/// The lines said of the streams left out of an answer, and in all.
+const LINES: usize = 5;
+const ALL_LINES: u32 = 500;
+
 /// What `streams` tell, received at `now`, by our clock.
 pub fn read(streams: Vec<Value>, now: i64) -> Told {
     let all = streams.len();
-    let (watched, unread) = gather(streams.iter().map(|s| stream(s, now)), all);
+    let mut dropped = Vec::new();
+    let read = (streams.iter()).map(|s| stream(s, now).map_err(|d| dropped.push(d)).ok());
+    let (watched, unread) = gather(read, all);
+    log(&watched, &dropped);
     Told {
         watched,
         unread,
@@ -32,6 +42,88 @@ pub fn read(streams: Vec<Value>, now: i64) -> Told {
     }
 }
 
+/// Why a stream was left out, and of which system, when that's known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Dropped {
+    system: Option<usize>,
+    why: &'static str,
+}
+
+/// Why streams were left out, as was said last.
+#[derive(Default)]
+struct Said {
+    /// By system: until it's read, or left out for another reason.
+    systems: BTreeMap<usize, &'static str>,
+    /// Of no system Dopamisk knows.
+    unnamed: BTreeSet<&'static str>,
+    /// Lines said so far.
+    lines: u32,
+}
+
+/// Says why streams were left out, once for each system and reason, until
+/// that changes: a website is asked every few seconds. A few lines an
+/// answer, and so many in all: a website could change its reasons each time.
+fn log(watched: &BTreeMap<usize, Local>, dropped: &[Dropped]) {
+    static SAID: Mutex<Option<Said>> = Mutex::new(None);
+    let lines = {
+        let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+        let said = said.get_or_insert_with(Said::default);
+        let new = news(said, watched, dropped);
+        let room = (ALL_LINES - said.lines).min(LINES as u32) as usize;
+        if new.is_empty() || room == 0 {
+            return;
+        }
+        let mut lines: Vec<String> = (new.iter().take(room)).map(line).collect();
+        if new.len() > room {
+            lines.push(format!(
+                "Intel: and {} more streams left out",
+                new.len() - room
+            ));
+        }
+        said.lines += lines.len() as u32;
+        if said.lines >= ALL_LINES {
+            lines.push("Intel: nothing more said of streams left out".into());
+        }
+        lines
+    };
+    // Nothing to do when it can't be written.
+    let mut stderr = std::io::stderr().lock();
+    for line in lines {
+        let _ = writeln!(stderr, "{line}");
+    }
+}
+
+fn line(dropped: &Dropped) -> String {
+    match dropped.system {
+        Some(system) => {
+            let system = &universe().systems[system].name;
+            format!("Intel: a watcher's {system} left unknown: {}", dropped.why)
+        }
+        None => format!("Intel: a watcher's stream left out: {}", dropped.why),
+    }
+}
+
+/// Which of `dropped` weren't said already: not those of a system that's
+/// `watched` all the same, and only the first of each system.
+fn news(said: &mut Said, watched: &BTreeMap<usize, Local>, dropped: &[Dropped]) -> Vec<Dropped> {
+    for system in watched.keys() {
+        said.systems.remove(system);
+    }
+    let mut seen = BTreeSet::new();
+    let mut new = Vec::new();
+    for &d in dropped {
+        let fresh = match d.system {
+            Some(s) if watched.contains_key(&s) || !seen.insert(s) => false,
+            Some(s) => said.systems.insert(s, d.why) != Some(d.why),
+            None => said.unnamed.insert(d.why),
+        };
+        if fresh {
+            new.push(d);
+        }
+    }
+    new
+}
+
 /// Short text, without the spaces around it.
 fn text(value: Option<&Value>) -> Option<&str> {
     let text = value?.as_str()?.trim();
@@ -43,56 +135,90 @@ fn count(value: Option<&Value>) -> u32 {
     count.min(u64::from(OTHERS)) as u32
 }
 
+/// What a stream's condition says of its Local.
+#[derive(Debug, PartialEq)]
+enum Condition {
+    Clear,
+    Hostile,
+    /// Not a word Dopamisk knows, or none.
+    Unsaid,
+}
+
+fn condition(said: Option<&str>) -> Condition {
+    let Some(said) = said.map(str::to_ascii_lowercase) else {
+        return Condition::Unsaid;
+    };
+    if matches!(said.as_str(), "green" | "clear") {
+        return Condition::Clear;
+    }
+    let hostile = ["red", "neut", "cyno", "hostile", "blops", "enemy", "danger"];
+    match hostile.iter().any(|h| said.starts_with(h)) {
+        true => Condition::Hostile,
+        false => Condition::Unsaid,
+    }
+}
+
 /// Who is in a system's Local, and since when. Not what isn't read now and
 /// doesn't say when it was, nor what isn't said to be clear or not: it's
 /// unknown.
-fn stream(stream: &Value, now: i64) -> Option<(usize, Local)> {
-    let name = text(stream.get("name")).or_else(|| text(stream.get("system")))?;
-    let system = universe().find(name)?;
+fn stream(stream: &Value, now: i64) -> Result<(usize, Local), Dropped> {
+    let dropped = |system, why| Dropped { system, why };
+    let name = text(stream.get("name")).or_else(|| text(stream.get("system")));
+    let name = name.ok_or(dropped(None, "no system named"))?;
+    let system = (universe().find(name)).ok_or(dropped(None, "not a system Dopamisk knows"))?;
+    let dropped = |why| Dropped {
+        system: Some(system),
+        why,
+    };
     let local = (stream.get("local")).filter(|l| l.is_object());
     let field = |name: &str| local.and_then(|l| l.get(name)).or(stream.get(name));
+    // Its reader waits, is off, or doesn't see Local.
+    let status = text(field("status")).map(str::to_ascii_lowercase);
+    if let Some("idle" | "off" | "unread" | "unconf" | "nolist") = status.as_deref() {
+        return Err(dropped("its Local isn't read now"));
+    }
     let age = (field("age_s").and_then(Value::as_f64)).filter(|a| a.is_finite() && *a >= 0.0);
     let live = stream.get("live").and_then(Value::as_bool);
     if live == Some(false) && age.is_none() {
-        return None;
+        return Err(dropped("not live, and not said since when"));
     }
     let read = now - age.map_or(0, |age| age.min(OLDEST).ceil() as i64);
-    let condition = text(stream.get("condition"))?.to_ascii_lowercase();
-    if matches!(condition.as_str(), "green" | "clear") {
+    let condition = condition(text(stream.get("condition")));
+    if condition == Condition::Clear {
         let (pilots, others) = (Vec::new(), 0);
-        return Some((
-            system,
-            Local {
-                read,
-                pilots,
-                others,
-            },
-        ));
-    }
-    if !condition.starts_with("red") {
-        return None;
+        let local = Local {
+            read,
+            pilots,
+            others,
+        };
+        return Ok((system, local));
     }
     let sent: &[Value] =
         (stream.get("pilots").and_then(Value::as_array)).map_or(&[], Vec::as_slice);
     let hostile: Vec<&Value> = sent.iter().filter(|p| !is_friend(p)).collect();
+    let counts = field("counts");
+    let counted = |of: &str| count(counts.and_then(|c| c.get(of)));
+    let sent = hostile.len().min(OTHERS as usize) as u32;
+    let counted = (counted("red") + counted("neut")).max(counted("hostiles"));
+    // A word it doesn't know, but somebody hostile is there all the same.
+    if condition == Condition::Unsaid && sent == 0 && counted == 0 {
+        return Err(dropped("neither clear nor hostile"));
+    }
     let mut pilots: Vec<Named> = Vec::new();
     for pilot in hostile.iter().take(PILOTS).filter_map(|p| named(p)) {
         if !(pilots.iter()).any(|p| p.name.eq_ignore_ascii_case(&pilot.name)) {
             pilots.push(pilot);
         }
     }
-    let counts = field("counts");
-    let counted = |of: &str| count(counts.and_then(|c| c.get(of)));
-    let sent = hostile.len().min(OTHERS as usize) as u32;
-    // It's red: somebody is there, whether they're named or counted or not.
-    let there = (counted("red") + counted("neut")).max(sent).max(1);
+    // It's hostile: somebody is there, whether they're named or counted or not.
+    let there = counted.max(sent).max(1);
     let others = there.saturating_sub(pilots.len() as u32);
     let local = Local {
         read,
         pilots,
         others,
     };
-    Some((system, local))
+    Ok((system, local))
 }
 
 /// Whether the website says a pilot is one of its own.
@@ -119,11 +245,18 @@ fn named(pilot: &Value) -> Option<Named> {
     })
 }
 
-/// A ship by its English name or its type ID: not what isn't one.
+/// A ship by its English name or its type ID, or what has either: not what
+/// isn't one.
 fn ship(flies: &Value) -> Option<u32> {
-    match flies.as_u64() {
-        Some(id) => u32::try_from(id).ok().filter(|&id| types().is_ship(id)),
-        None => types().ship(text(Some(flies))?).map(|t| t.id),
+    let by_id = |id: &Value| {
+        u32::try_from(id.as_u64()?)
+            .ok()
+            .filter(|&id| types().is_ship(id))
+    };
+    let by_name = |name| types().ship(text(name)?).map(|t| t.id);
+    match flies.is_object() {
+        true => (flies.get("type_id").and_then(by_id)).or_else(|| by_name(flies.get("name"))),
+        false => by_id(flies).or_else(|| by_name(Some(flies))),
     }
 }
 
@@ -208,6 +341,137 @@ mod tests {
         // Red, and nobody said who: somebody is there.
         let told = streams(r#"{"name": "HED-GP", "condition": "red"}"#);
         assert_eq!(told.watched[&at("HED-GP")].others, 1);
+    }
+
+    #[test]
+    fn a_cyno_or_a_neutral_is_hostile() {
+        let told = streams(
+            r#"{"name": "HED-GP", "condition": "cyno", "live": true,
+                "kinds": {"blops": 1, "cyno": 1, "hostile": 1},
+                "local": {"age_s": 0.2, "status": "ok", "current": true, "empty": false,
+                          "counts": {"blue": 4, "hostiles": 5, "neut": 0, "red": 3, "total": 9}},
+                "pilots": [
+                  {"name": "Ana Prime", "kind": "cyno", "cyno": true, "standing": "red",
+                   "flies": {"name": "Sabre", "type_id": 22456, "seen": "anything"}},
+                  {"name": "Bo Second", "kind": "blops", "standing": "red",
+                   "flies": {"name": "Widow"}},
+                  {"name": "Cy Third", "kind": "hostile", "flies": null},
+                  {"name": "Di Fourth", "flies": {"type_id": 1, "name": "Bicycle"}}
+                ]}"#,
+        );
+        let local = &told.watched[&at("HED-GP")];
+        assert_eq!(local.read, NOW - 1);
+        let flies: Vec<_> = (local.pilots.iter())
+            .map(|p| (p.name.as_str(), p.ship))
+            .collect();
+        let ship = |name: &str| types().ship(name).map(|t| t.id);
+        assert_eq!(
+            flies,
+            [
+                ("Ana Prime", ship("Sabre")),
+                ("Bo Second", ship("Widow")),
+                ("Cy Third", None),
+                ("Di Fourth", None)
+            ]
+        );
+        // Hostiles counts 5, more than red and neutral together.
+        assert_eq!(local.others, 1);
+        for condition in ["neut", "Neutral", "hostile", "blops", "red_cyno"] {
+            let told = streams(&format!(
+                r#"{{"name": "HED-GP", "condition": "{condition}"}}"#
+            ));
+            assert_eq!(told.watched[&at("HED-GP")].others, 1, "{condition}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_word_with_hostiles_is_hostile() {
+        let told = streams(
+            r#"{"name": "HED-GP", "condition": "purple", "local": {"counts": {"hostiles": 2}}},
+               {"name": "GE-8JV", "pilots": [{"name": "Ana Prime", "standing": "red"}]},
+               {"name": "Jita", "condition": "purple",
+                "pilots": [{"name": "Cy Friend", "standing": "blue"}],
+                "local": {"counts": {"blue": 1, "red": 0}}},
+               {"name": "Amarr", "condition": "purple"}"#,
+        );
+        assert_eq!(told.watched[&at("HED-GP")].others, 2);
+        let named = &told.watched[&at("GE-8JV")];
+        assert_eq!(
+            (named.pilots[0].name.as_str(), named.others),
+            ("Ana Prime", 0)
+        );
+        // Only friends, or nobody: it can't be told.
+        assert_eq!(told.watched.len(), 2);
+        assert_eq!(told.unread, 2);
+    }
+
+    #[test]
+    fn a_reader_that_does_not_read_is_unknown() {
+        for status in ["idle", "off", "unread", "unconf", "nolist", "IDLE"] {
+            let told = streams(&format!(
+                r#"{{"name": "HED-GP", "condition": "cyno", "live": true,
+                     "local": {{"status": "{status}", "age_s": 1, "counts": {{"red": 3}}}}}}"#
+            ));
+            assert!(told.watched.is_empty(), "{status}");
+            assert_eq!(told.unread, 1);
+        }
+        let told = streams(
+            r#"{"name": "HED-GP", "condition": "green", "local": {"status": "ok", "age_s": 1}}"#,
+        );
+        assert_eq!(told.watched[&at("HED-GP")].others, 0);
+    }
+
+    #[test]
+    fn says_why_a_stream_is_left_out_once() {
+        let mut said = Said::default();
+        let (hed, jita) = (Some(at("HED-GP")), Some(at("Jita")));
+        let none = BTreeMap::new();
+        let off = Dropped {
+            system: hed,
+            why: "off",
+        };
+        let other = Dropped {
+            why: "other",
+            ..off
+        };
+        let jita_off = Dropped {
+            system: jita,
+            ..off
+        };
+        assert_eq!(news(&mut said, &none, &[off, jita_off]), [off, jita_off]);
+        assert_eq!(news(&mut said, &none, &[off]), []);
+        // Until it changes.
+        assert_eq!(news(&mut said, &none, &[other]), [other]);
+        let local = Local {
+            read: NOW,
+            pilots: Vec::new(),
+            others: 0,
+        };
+        let read = BTreeMap::from([(at("HED-GP"), local)]);
+        assert_eq!(news(&mut said, &read, &[]), []);
+        assert_eq!(news(&mut said, &none, &[other]), [other]);
+        assert_eq!(news(&mut said, &none, &[other]), []);
+        // A system read in the same answer, or left out twice in it, isn't
+        // news each time.
+        for _ in 0..3 {
+            assert_eq!(news(&mut said, &read, &[off]), []);
+        }
+        assert_eq!(news(&mut said, &none, &[off, other]), [off]);
+        assert_eq!(news(&mut said, &none, &[off, other]), []);
+        // Of no system: once for each reason.
+        let unknown = Dropped {
+            system: None,
+            why: "unknown",
+        };
+        let unnamed = Dropped {
+            why: "unnamed",
+            ..unknown
+        };
+        assert_eq!(
+            news(&mut said, &none, &[unknown, unnamed]),
+            [unknown, unnamed]
+        );
+        assert_eq!(news(&mut said, &none, &[unknown]), []);
     }
 
     #[test]
