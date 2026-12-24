@@ -21,7 +21,7 @@ use crate::intel::follow::Heard;
 use crate::intel::kills::Kill;
 use crate::intel::state::Found;
 use crate::intel::website::{judged, Count, Sides, Watch};
-use crate::notifications::{Notification, Origin, Own};
+use crate::notifications::{Nearest, Notification, Origin, Own};
 use crate::notify::Urgency;
 use crate::standings::Standings;
 use std::collections::{HashSet, VecDeque};
@@ -197,7 +197,7 @@ impl Engine {
                 }
                 for &system in &systems {
                     let near = intel.near(system, &self.positions);
-                    unsure.extend(near.map(|(_, name)| name.clone()));
+                    unsure.extend(near.map(|(_, (name, _))| name.clone()));
                 }
             }
         }
@@ -410,7 +410,8 @@ impl Engine {
         let first = hits.first()?;
         let system = &eve_data::universe().systems[first.system];
         note.title = format!("{} in {}", first.title, system.name);
-        note.place.clone_from(&first.from);
+        note.place.clone_from(&first.from.0);
+        note.nearest = Some(first.from.1.clone());
         note.system = Some(system.id);
         note.found.extend_from_slice(found);
         let asked = |f: &&Found| hits.iter().any(|h| h.rule.when.names(f));
@@ -514,7 +515,8 @@ impl Engine {
         let mut note = Notification {
             channel: Some(watcher.to_string()),
             title: first.title.clone(),
-            place: first.from.clone(),
+            place: first.from.0.clone(),
+            nearest: Some(first.from.1.clone()),
             system: Some(system.id),
             found: found.clone(),
             ..Notification::new(time, Origin::Website, text)
@@ -903,9 +905,11 @@ struct Hit {
     title: String,
     system: usize,
     jumps: u32,
-    /// "2 jumps from Ana Prime".
-    from: Option<String>,
+    from: From,
 }
+
+/// "2 jumps from Ana Prime", and who that is.
+type From = (Option<String>, Nearest);
 
 impl When {
     /// Whether it asks for `found` by name or by its class.
@@ -1026,7 +1030,7 @@ impl Intel {
         system: usize,
         positions: &[(String, usize)],
         docked: &HashSet<String>,
-    ) -> Option<(u32, Option<String>)> {
+    ) -> Option<(u32, From)> {
         let universe = eve_data::universe();
         match &self.near {
             Near::System(name) => {
@@ -1034,12 +1038,24 @@ impl Intel {
                 let jumps = *universe.jumps([system], self.to).get(&there)?;
                 let name = &universe.systems[there].name;
                 let words = (jumps > 0).then(|| from(name, jumps));
-                (jumps >= self.from).then_some((jumps, words))
+                let nearest = Nearest {
+                    name: name.clone(),
+                    system: there,
+                    character: false,
+                };
+                (jumps >= self.from).then_some((jumps, (words, nearest)))
             }
             _ => (self.near(system, positions))
-                .filter(|(_, name)| !(self.undocked && docked.contains(*name)))
+                .filter(|(_, (name, _))| !(self.undocked && docked.contains(*name)))
                 .min()
-                .map(|(jumps, name)| (jumps, Some(from(name, jumps)))),
+                .map(|(jumps, (name, at))| {
+                    let nearest = Nearest {
+                        name: name.clone(),
+                        system: at,
+                        character: true,
+                    };
+                    (jumps, (Some(from(name, jumps)), nearest))
+                }),
         }
     }
 
@@ -1049,7 +1065,7 @@ impl Intel {
         &self,
         system: usize,
         positions: &'a [(String, usize)],
-    ) -> impl Iterator<Item = (u32, &'a String)> + use<'a, '_> {
+    ) -> impl Iterator<Item = (u32, (&'a String, usize))> + use<'a, '_> {
         let jumps = eve_data::universe().jumps([system], self.to);
         let chosen = |name: &str| match &self.near {
             Near::AnyCharacter => true,
@@ -1058,7 +1074,7 @@ impl Intel {
         };
         (positions.iter())
             .filter(move |(name, _)| chosen(name))
-            .filter_map(move |(name, at)| Some((*jumps.get(at)?, name)))
+            .filter_map(move |(name, at)| Some((*jumps.get(at)?, (name, *at))))
             .filter(|(jumps, _)| *jumps >= self.from)
     }
 }
@@ -1329,6 +1345,13 @@ mod tests {
         place(&mut any);
         let alert = any.say(1001, "Scout", "HED-GP  Ana").unwrap();
         assert_eq!(alert.note.lines(0)[0], "4 jumps from Mia");
+        // Whose way it is, for the card.
+        let mia = Nearest {
+            name: "Mia".into(),
+            system: at(&far),
+            character: true,
+        };
+        assert_eq!(alert.note.nearest, Some(mia));
 
         let mut mia = intel(near(Near::Character("mia".into()), 0, 3));
         place(&mut mia);
