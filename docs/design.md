@@ -919,6 +919,10 @@ tooltip. Pictures are an option: without them the symbol alone is before the
 name, and nothing for a class that has none. In Intel's Systems both are in the name's
 colour: a friend's, or `text-secondary` once they're gone. A ship that was
 lost has them before its link.
+A link to a d-scan becomes what's in it, once its website was read: "21
+ships:" is the link, then come the three ships there are most of, as other
+ships, and "+6", whose tooltip has the rest. Until then, and if it can't be
+read, the address stays. The line may grow once, when the scan comes.
 A pilot's ship is on their row, after a `text-secondary` "·": "Ana Prime ·
 Sabre", its symbol and picture as above. It has no row or place of its own
 among the ships then, but it's counted as before. One only remembered from

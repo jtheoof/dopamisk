@@ -310,6 +310,8 @@ With **Kills from zKillboard** ticked, as it is to begin with, the kills zKillbo
 
 To tell pilots' names from other words, Dopamisk asks ESI, EVE's public API, about the words in these channels that could be one, and gets from zKillboard who was active lately. The answers are kept in `~/.cache/dopamisk/pilots.json`. Nothing is asked of either while no intel channel is set.
 
+A link in these channels to a scan on [dscan.info](https://dscan.info) or [adashboard.info](https://adashboard.info) is read from that website, once: its ships are in [Messages](#intel), and count like those of any other report. The website only sees that somebody asks for the scan. No other link in a message is ever opened by itself.
+
 **Intel Watchers**, on the same tab, are websites that tell who's in Local in the systems they watch, if your corporation or alliance has one that offers it: ask whoever runs it for the address and how to log in, with a key of your own or with your login's cookie, copied from your browser. The [map](#map) has a tower by each of those systems, and the Intel window lists those with somebody in Local, and an **Intel Watchers See** [alert](#alerts) tells you what they see. The key or cookie is kept in your system's keyring, and a watcher is only asked while an EVE client runs. When the website logs you out, Dopamisk tells you once, with **Log In Again**. See [docs/intel-sources.md](docs/intel-sources.md), also for the formats if you run such a website.
 
 #### Friends and hostiles

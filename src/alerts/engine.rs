@@ -226,6 +226,35 @@ impl Engine {
         if self.repeated(report.time, &report.author, &text) {
             return None;
         }
+        self.reported(heard, text, now)
+    }
+
+    /// A message heard before has the ships of the scan it links to now: it
+    /// may be what's asked for with them. What an alert did about it already
+    /// isn't done again.
+    pub fn scanned(&mut self, heard: &Heard, now: i64) -> Option<Alert> {
+        self.fits.clear();
+        let report = &heard.report;
+        if !self.is_news(report.time, now, FRESH) || report.author == EVE_SYSTEM {
+            return None;
+        }
+        let words: Vec<&str> = report.tokens.iter().map(|t| t.text.as_str()).collect();
+        let text = words.join(" ");
+        // Said again a moment later, it was left out.
+        let before = |(at, author, said): &(i64, String, String)| {
+            (1..=SAME_REPORT).contains(&(report.time - at))
+                && *author == report.author
+                && *said == text
+        };
+        if self.said.iter().any(before) {
+            return None;
+        }
+        self.reported(heard, text, now)
+    }
+
+    /// `text` is what `heard` says.
+    fn reported(&mut self, heard: &Heard, text: String, now: i64) -> Option<Alert> {
+        let report = &heard.report;
         // A question says nothing of what's there.
         if !heard.sense.questions.is_empty() {
             return None;
@@ -1229,11 +1258,7 @@ mod tests {
             let report = Report::new(time, "intel".into(), author.into(), tokens);
             let (sense, system) = self.state.report(&report, &self.reports);
             self.reports.push(report.clone());
-            Heard {
-                report,
-                sense,
-                system,
-            }
+            Heard::new(report, sense, system)
         }
 
         fn say(&mut self, time: i64, author: &str, text: &str) -> Option<Alert> {
@@ -1495,6 +1520,47 @@ mod tests {
         assert!(game.engine.heard(&later, 1061).is_some());
         assert_eq!(game.engine.heard(&heard, 1070), None);
         assert_eq!(game.engine.heard(&later, 1070), None);
+    }
+
+    #[test]
+    fn a_scan_read_later_alerts_once() {
+        let with_scan = |mut heard: Heard| {
+            let sabre = types().ship("Sabre").unwrap().id;
+            let ship = Found::Ship {
+                ship: sabre,
+                count: 3,
+            };
+            heard.sense.found.push(ship);
+            heard
+        };
+        let rules = || {
+            let mut each = rule(When::Intel(Intel {
+                of: vec![Reported::Pilots, Reported::Ships],
+                ..near(system("HED-GP"), 0, 0)
+            }));
+            each.repeat_secs = 0;
+            vec![each]
+        };
+        let link = "https://dscan.info/v/0123456789ab";
+        let mut game = game(rules());
+        let heard = game.hear(1001, "Scout", &format!("HED-GP  {link}"));
+        assert_eq!(game.engine.heard(&heard, 1001), None, "not known yet");
+        let alert = game.engine.scanned(&with_scan(heard), 1002).unwrap();
+        assert_eq!(alert.note.system, Some(universe().systems[at("HED-GP")].id));
+        // What it alerted on without the scan.
+        let heard = game.hear(1010, "Scout", &format!("HED-GP  Ana  {link}"));
+        assert!(game.engine.heard(&heard, 1010).is_some());
+        assert_eq!(game.engine.scanned(&with_scan(heard), 1011), None);
+        // Said twice before the scan was read.
+        let text = "HED-GP  https://dscan.info/v/ab0123456789";
+        let (first, again) = (
+            game.hear(1050, "Scout", text),
+            game.hear(1055, "Scout", text),
+        );
+        assert_eq!(game.engine.heard(&first, 1050), None);
+        assert_eq!(game.engine.heard(&again, 1055), None);
+        assert!(game.engine.scanned(&with_scan(first), 1056).is_some());
+        assert_eq!(game.engine.scanned(&with_scan(again), 1056), None);
     }
 
     #[test]

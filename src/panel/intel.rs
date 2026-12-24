@@ -62,6 +62,8 @@ pub struct News {
     /// before comes again.
     pub restart: bool,
     pub heard: Vec<Rc<Heard>>,
+    /// Those of before with a scan that was only read now, whose ships count.
+    pub scanned: Vec<Rc<Heard>>,
     pub kills: Vec<Kill>,
 }
 
@@ -132,9 +134,21 @@ impl Intel {
             self.earlier = Rc::default();
             self.flown = Rc::default();
         }
+        let mut scanned = Vec::new();
+        for one in update.scanned {
+            let heard = Rc::new(one.heard);
+            let same = |h: &Rc<Heard>| h.id == heard.id;
+            if let Some(at) = self.heard.iter().rposition(same) {
+                Rc::make_mut(&mut self.heard)[at] = heard.clone();
+            }
+            if one.counts {
+                scanned.push(heard);
+            }
+        }
         let news = News {
             restart: update.restart,
             heard: update.heard.into_iter().map(Rc::new).collect(),
+            scanned,
             kills: update.kills,
         };
         if !news.heard.is_empty() {
@@ -163,7 +177,8 @@ impl Intel {
         if let Some(channels) = update.channels {
             self.channels = Rc::new(channels);
         }
-        if news.restart || !news.heard.is_empty() || !news.kills.is_empty() {
+        let came = !news.heard.is_empty() || !news.scanned.is_empty() || !news.kills.is_empty();
+        if news.restart || came {
             cx.emit(news);
         }
         cx.notify();

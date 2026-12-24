@@ -474,7 +474,7 @@ impl Alerts {
             let Some(news) = self.queue.pop_front() else {
                 return;
             };
-            let heard = news.heard.iter().map(|h| h.as_ref());
+            let heard = news.heard.iter().chain(&news.scanned).map(|h| h.as_ref());
             let unsure = self.engine.unsure(heard, news.kills.iter(), now());
             self.engine.docked.clear();
             if unsure.is_empty() {
@@ -503,8 +503,12 @@ impl Alerts {
 
     fn tell(&mut self, news: &News, cx: &mut Context<Self>) {
         let now = now();
-        for heard in &news.heard {
-            let alert = self.engine.heard(heard, now);
+        let heard = news.heard.iter().map(|h| (h, false));
+        for (heard, scanned) in heard.chain(news.scanned.iter().map(|h| (h, true))) {
+            let alert = match scanned {
+                true => self.engine.scanned(heard, now),
+                false => self.engine.heard(heard, now),
+            };
             self.say_asked_for(|| Told::Heard(heard.clone()), cx);
             if let Some(alert) = alert {
                 self.alert(&alert, cx);

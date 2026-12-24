@@ -496,6 +496,10 @@ pub fn whose(entry: &Entry) -> Option<String> {
     }
 }
 
+/// The kinds of ship a message says of a scan it links to: the rest is
+/// counted.
+pub const SCANNED: usize = 3;
+
 impl Message {
     /// Tells it from the others.
     pub fn key(&self) -> usize {
@@ -503,7 +507,7 @@ impl Message {
         const KILL: usize = 1 << (usize::BITS - 1);
         const EVENT: usize = 1 << (usize::BITS - 2);
         match &self.what {
-            Words::Heard(heard) => Rc::as_ptr(heard) as usize,
+            Words::Heard(heard) => heard.id as usize,
             Words::Kill(kill) => KILL | kill.id as usize,
             Words::Event(entry) => EVENT | entry.id as usize,
         }
@@ -552,10 +556,16 @@ impl Message {
         match &self.what {
             Words::Heard(heard) => {
                 let kinds = heard.report.tokens.iter().filter_map(|t| t.kind.as_ref());
-                let named = kinds.filter_map(|kind| match kind {
-                    Word::Pilot(id) => Some(Picture::Pilot(*id)),
-                    Word::Ship { ship, .. } => Some(Picture::Item(*ship)),
-                    _ => None,
+                let named = kinds.flat_map(|kind| match kind {
+                    Word::Pilot(id) => vec![Picture::Pilot(*id)],
+                    Word::Ship { ship, .. } => vec![Picture::Item(*ship)],
+                    Word::DScan {
+                        scan: Some(scan), ..
+                    } => {
+                        let ships = scan.ships.iter().take(SCANNED);
+                        ships.map(|(ship, _)| Picture::Item(*ship)).collect()
+                    }
+                    _ => Vec::new(),
                 });
                 named.collect()
             }
@@ -585,6 +595,9 @@ impl Message {
                     || report.tokens.iter().any(|t| match &t.kind {
                         Some(Word::Gate { to, .. }) => has(&eve_data::universe().systems[*to].name),
                         Some(Word::Ship { ship, .. }) => ship_name(*ship).is_some_and(has),
+                        Some(Word::DScan {
+                            scan: Some(scan), ..
+                        }) => (scan.ships.iter()).any(|(s, _)| ship_name(*s).is_some_and(has)),
                         Some(Word::Pilot(id)) => asked.flying.has(*id),
                         Some(Word::Keyword(Keyword::Clear)) => has(CLEAR),
                         _ => false,
@@ -729,11 +742,7 @@ mod tests {
     fn heard(time: i64, author: &str, text: &str) -> Rc<Heard> {
         let report = Report::new(time, "test.intel".into(), author.into(), Vec::new());
         let system = at(text);
-        Rc::new(Heard {
-            sense: report.sense.clone(),
-            report,
-            system: Some(system),
-        })
+        Rc::new(Heard::new(report.clone(), report.sense, Some(system)))
     }
 
     fn event(id: u64, time: i64, system: Option<usize>, origin: Origin) -> Rc<Entry> {

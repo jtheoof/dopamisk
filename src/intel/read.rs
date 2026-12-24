@@ -6,9 +6,11 @@
 //! does: "3x Sabre HED" is three Sabres in HED-GP. What the game does
 //! leave is two spaces after a link.
 
+use crate::dscan_site::{Link, Scan};
 use crate::eve_api::{is_pilot_name, Activity, Pilot};
 use crate::eve_data::{self, words::is_word};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 /// The most words one thing takes.
 const MAX_WORDS: usize = 5;
@@ -64,6 +66,11 @@ pub enum Kind {
         ship: String,
     },
     Url,
+    /// A link to a scan somebody shared, and what's in it once it's read.
+    DScan {
+        link: Link,
+        scan: Option<Arc<Scan>>,
+    },
     /// At the gate to a system, or the Ansiblex.
     Gate {
         to: usize,
@@ -288,7 +295,11 @@ impl Reader<'_> {
         };
         let mut kinds = Vec::new();
         let clean = said.replace(['(', ')', ',', '.'], "");
-        if end == start + 1 && (said.starts_with("https://") || said.starts_with("http://")) {
+        let shared = (end == start + 1).then(|| Link::said(said)).flatten();
+        if let Some(link) = shared {
+            kinds.push(Kind::DScan { link, scan: None });
+        } else if end == start + 1 && (said.starts_with("https://") || said.starts_with("http://"))
+        {
             kinds.push(Kind::Url);
         } else if let Some(keyword) = keyword(&clean.to_lowercase()) {
             kinds.push(Kind::Keyword(keyword));
@@ -738,6 +749,7 @@ mod tests {
                 Kind::Question(q) => format!("{q:?}?"),
                 Kind::Kill { victim, ship, .. } => format!("Kill({victim}, {ship})"),
                 Kind::Url => "Url".into(),
+                Kind::DScan { link, .. } => format!("Scan({})", link.url()),
                 Kind::Gate { to, ansiblex } => {
                     format!(
                         "{}({})",
@@ -789,6 +801,10 @@ mod tests {
                 "Kill(Zo'e de-Lune Xqz, Sabre) in [HED-GP]",
             ),
             ("https://example.com/a HED-GP", "Url [HED-GP]"),
+            (
+                "HED-GP https://dscan.info/v/0123456789ab",
+                "[HED-GP] Scan(https://dscan.info/v/0123456789ab)",
+            ),
             ("J105934 wh", "[J105934] Wormhole"),
             ("сlr hed", "Clear [HED-GP]"),
             ("HED-GP*  Bob (剑齿虎级)", "[HED-GP] <Bob> {1 Sabre}"),
