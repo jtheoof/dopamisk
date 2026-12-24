@@ -10,6 +10,7 @@
 
 mod card;
 mod feed;
+mod menu;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -28,6 +29,7 @@ use super::ships::Ships;
 use super::{eyes, popup};
 use super::{Map, Shared, Tab, MOST_JUMPS};
 use crate::config::MapSettings;
+use crate::eve_login::{Known, Use};
 use crate::intel::popup::{Most, Popup};
 use crate::intel::positions::now;
 use crate::map::chart::{Camera, Chart, Kind};
@@ -44,16 +46,20 @@ use crate::mining::settings::Filter;
 use crate::panel::app::show_screen;
 use crate::panel::kit::frame;
 use crate::panel::kit::{
-    column, icons, row, set_text, Button, Checkbox, Choice, Choices, Dropdown, HelpIcon,
-    InputEvent, InputState, Link, Note, Tabs, TextInput, Tip as _, Tone,
+    column, icons, row, set_text, Button, CheckItem, CheckLine, CheckList, Checkbox, Checked,
+    Choice, Choices, ContextMenu, Dropdown, Foot, HelpIcon, InputEvent, InputState, Link, Note,
+    Tabs, TextInput, Tip as _, Tone,
 };
 use crate::panel::pilots::Viewer;
+use crate::panel::routes;
 use crate::panel::screens::alerts::durations;
 use crate::panel::screens::intel_rows::options_button;
 use crate::panel::screens::intel_window::{self, IntelWindowView};
 use crate::panel::screens::ship_symbols as symbols;
 use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::{Rgb, Tokens};
+use crate::panel::waypoints;
+use crate::structures::kinds;
 use card::Card;
 use feed::FeedButton;
 
@@ -67,7 +73,8 @@ const WHEEL: f32 = 250.0;
 const KEYS: &str = "Drag or the arrow keys move the map, the wheel or + and - zoom, \
     Space or 0 shows all of it. Enter shows where your main is, F follows them, Ctrl+F searches, Esc closes the cards \
     that opened by themselves, then the one of the system you picked, then the Intel list. \
-    Click a system for its card, or a region's name to open it. Drag the Intel List button to move it.";
+    Click a system for its card, or a region's name to open it. Right click a system, or press \
+    Shift+F10, for what else you can do with it. Drag the Intel List button to move it.";
 const TAGS: &str = "What zKillboard says of the pilots.\n\
     Tags: what they're known for, such as Cyno, FC or Ganker.\n\
     Danger: its rating of them, from 0 (snuggly) to 100% (dangerous), red from 50%.";
@@ -268,6 +275,11 @@ pub struct MapView {
     /// And the buttons at the bottom right.
     buttons_at: Rc<Cell<Option<Area>>>,
     drag: Option<Drag>,
+    /// What a right click on a system opens, and the system it's of.
+    menu: Entity<ContextMenu>,
+    menu_of: Option<(usize, menu::From)>,
+    /// The field for which places the systems' menus list.
+    kinds: Entity<CheckList>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -330,6 +342,8 @@ impl MapView {
             let off = (legend_at.clone(), buttons_at.clone());
             cx.new(|cx| FeedButton::new(state, view, off, window, cx))
         };
+        let menu = cx.new(|cx| ContextMenu::new(window, cx));
+        let kinds = cx.new(|cx| CheckList::new("Places in Menus", window, cx));
         let mut view = MapView {
             under: part(Self::under, cx),
             ships: cx.new(|_| Ships::new(ships)),
@@ -374,6 +388,8 @@ impl MapView {
             legend_at,
             buttons_at,
             drag: None,
+            menu_of: None,
+            kinds: kinds.clone(),
             _subs: vec![
                 pick_mode,
                 pick_ship,
@@ -391,8 +407,16 @@ impl MapView {
                 }),
                 // The colours may be others.
                 cx.observe(&shared.store, |_, _, cx| cx.notify()),
+                cx.observe(&menu, |view, _, cx| view.show_menu_of(cx)),
+                cx.subscribe(&kinds, |view, _, ev: &Checked, cx| {
+                    view.kind_checked(*ev, cx)
+                }),
+                routes::keep_up(&menu, shared, cx),
+                // How a route that was sent went.
+                cx.observe(&shared.waypoints, |_, _, cx| cx.notify()),
                 cx.observe_window_activation(window, |_, _, cx| cx.notify()),
             ],
+            menu,
         };
         view.sync(window, cx);
         view
@@ -400,6 +424,7 @@ impl MapView {
 
     /// State → widgets.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_kinds(cx);
         let map = self.state.read(cx);
         let (data, mode, ship) = (map.data, map.mode, map.ship);
         let (level, jumps) = (map.settings.jump_calibration, map.settings.nearby_jumps);
@@ -456,6 +481,9 @@ impl MapView {
             intel_window::Event::Pick(system) => {
                 let system = *system;
                 (self.state).update(cx, |map, cx| map.look_at(system, cx));
+            }
+            intel_window::Event::Menu(system, at, by_key) => {
+                self.open_menu(*system, menu::From::List, *at, *by_key, window, cx)
             }
             intel_window::Event::Close => self.show_list(false, window, cx),
         }
@@ -570,6 +598,10 @@ impl MapView {
         if modifiers.control || modifiers.alt || modifiers.platform {
             return;
         }
+        if key == "menu" || (key == "f10" && modifiers.shift) {
+            cx.stop_propagation();
+            return self.open_menu_by_key(window, cx);
+        }
         // Typed into the list's search.
         if self.list_has_focus(window, cx) {
             return;
@@ -670,6 +702,24 @@ impl MapView {
             on: self.hit(ev.position, cx),
         });
         cx.notify();
+    }
+
+    /// What's done with a system, not with a region or what's between them.
+    fn right(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drag.is_some() {
+            return;
+        }
+        window.focus(&self.focus, cx);
+        let map = self.state.read(cx);
+        let system = match self.hit(ev.position, cx) {
+            Some(Hit::Node(node)) => Some(map.chart.nodes[node].system),
+            // Its name too, but not one that opens a region.
+            None => map.lens.borrow().named(ev.position),
+            Some(Hit::Region(_)) => None,
+        };
+        if let Some(system) = system {
+            self.open_menu(system, menu::From::Map, ev.position, None, window, cx);
+        }
     }
 
     fn pointer(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -1076,6 +1126,70 @@ impl MapView {
             .child(stay)
     }
 
+    /// The field for which places the systems' menus list.
+    fn show_kinds(&self, cx: &mut Context<Self>) {
+        let left_out = self.state.read(cx).settings.left_out_places.clone();
+        let on = |kind: &str| !kinds::is_out(&left_out, kind);
+        let line = |label: &'static str, kinds: &[&str], inset| {
+            CheckItem::Line(CheckLine {
+                label: label.into(),
+                icon: None,
+                partly: kinds.iter().any(|kind| on(kind)),
+                inset,
+                on: kinds.iter().all(|kind| on(kind)),
+                count: 0,
+            })
+        };
+        let lines = kind_lines()
+            .into_iter()
+            .map(|(label, kinds, inset)| line(label, kinds, inset));
+        let foot = Foot {
+            notes: vec!["Where your characters have something is always listed.".into()],
+            ..Foot::default()
+        };
+        self.kinds.update(cx, |list, cx| {
+            list.set(kinds::says(&left_out), lines.collect(), foot, cx)
+        });
+    }
+
+    fn kind_checked(&self, checked: Checked, cx: &mut Context<Self>) {
+        let of = |line: usize| kind_lines()[line].1.to_vec();
+        self.state.update(cx, |map, cx| match checked {
+            Checked::Switch(line, on) => map.list_places(of(line), on, cx),
+            Checked::Only(line) => {
+                map.list_places(kinds::all().collect(), false, cx);
+                map.list_places(of(line), true, cx);
+            }
+            Checked::Link => {}
+        });
+    }
+
+    /// Which places are listed under Set Destination and Add Waypoint.
+    fn place_options(&self, t: &Tokens, cx: &mut Context<Self>) -> Div {
+        let shared = &self.state.read(cx).shared;
+        let lacks = lacks_search(&shared.logins.read(cx).known);
+        // Alone in its process, the map has no settings.
+        let alone = shared.status.read(cx).one_window;
+        let lacks = lacks.map(|why| {
+            let link = Link::to("search-logins", "Log In on Characters", |cx| {
+                show_screen("EVE Logins", cx)
+            });
+            row()
+                .child(HelpIcon::new("no-search", why).problem())
+                .children((!alone).then_some(link))
+        });
+        row()
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(text::DETAIL)
+                    .text_color(color(t.text_secondary))
+                    .child("Places in Menus"),
+            )
+            .child(div().w(size::CHECK_LIST).child(self.kinds.clone()))
+            .children(lacks)
+    }
+
     /// Keeps in `at` where its parent is drawn, from the map's corner.
     /// What keeps off it is drawn again when that changes.
     fn measured(&self, at: &Rc<Cell<Option<Area>>>, cx: &Context<Self>) -> impl IntoElement {
@@ -1408,7 +1522,11 @@ impl MapView {
         // one.
         let mut covered: Vec<Area> = list.into_iter().collect();
         covered.extend(self.card.map(|card| card.area));
-        let fits = |system: &usize| Some(*system) != map.picked && map.has_news(*system);
+        // Nor for the one whose menu is open, which it would be under.
+        let menu_of = self.menu_of.map(|(system, _)| system);
+        let fits = |system: &usize| {
+            Some(*system) != map.picked && Some(*system) != menu_of && map.has_news(*system)
+        };
         let pointed = self.hovered.filter(fits);
         let jumps = &map.shared.intel.read(cx).jumps;
         let now = now();
@@ -1662,7 +1780,8 @@ impl MapView {
             ships_around: map.settings.ships_around,
             positions: map.shared.intel.read(cx).positions.clone(),
             main: map.main(cx).map(|(name, _)| name),
-            hovered: self.hovered.and_then(|s| map.chart.node(s)),
+            hovered: (self.menu_of.map(|(system, _)| system).or(self.hovered))
+                .and_then(|s| map.chart.node(s)),
             picked: map.picked.and_then(|s| map.chart.node(s)),
             hovered_region: self.over_region,
             pressed: self
@@ -1809,6 +1928,7 @@ impl Render for MapView {
             _ => CursorStyle::Arrow,
         };
         let all = || StyleRefinement::default().absolute().size_full();
+        let said = waypoints::said(&self.state.read(cx).shared.waypoints, &t, cx);
         let chart = div()
             .id("chart")
             .relative()
@@ -1819,6 +1939,7 @@ impl Render for MapView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::right))
             .on_mouse_move(cx.listener(Self::pointer))
             .on_hover(cx.listener(Self::enter))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
@@ -1836,7 +1957,16 @@ impl Render for MapView {
             // Tab reaches the button after the toolbar, before what's in
             // the list or on a card, though it's drawn over them.
             .child(tab_group(1).child(self.over.clone().cached(all())))
-            .child(tab_group(0).child(self.feed.clone()));
+            .child(tab_group(0).child(self.feed.clone()))
+            .children(said.map(|said| {
+                // Over the buttons at the bottom, which stay in reach.
+                (div().absolute().left_0().right_0())
+                    .bottom(size::CONTROL + size::S8 * 2.)
+                    .flex()
+                    .justify_center()
+                    .px(size::S12)
+                    .child(said)
+            }));
         let bar = column(size::S8)
             .flex_none()
             .px(size::S12)
@@ -1853,6 +1983,7 @@ impl Render for MapView {
             .child(self.options(&t, cx))
             .when(self.state.read(cx).settings.options_open, |d| {
                 d.child(self.intel_options(&t, cx))
+                    .child(self.place_options(&t, cx))
             });
         div()
             .size_full()
@@ -1861,6 +1992,7 @@ impl Render for MapView {
             .on_key_down(cx.listener(Self::window_key))
             .child(bar)
             .child(chart)
+            .child(self.menu.clone())
     }
 }
 
@@ -1871,4 +2003,46 @@ fn tab_group(at: isize) -> Div {
         .tab_index(at)
         .tab_group()
         .tab_stop(false)
+}
+
+/// Whose logins don't let a system's structures be looked for, if any.
+fn lacks_search(known: &Known) -> Option<String> {
+    let Known::Read(logins) = known else {
+        return None;
+    };
+    let lack = logins.iter().filter(|l| !l.allows(Use::Search));
+    let lack: Vec<&str> = lack.map(|l| l.name.as_str()).collect();
+    let words = Use::Search.words();
+    (!lack.is_empty()).then(|| format!("Log in again for {words}: {}.", lack.join(", ")))
+}
+
+/// The lines of the list of places: a group, or one of its types.
+fn kind_lines() -> Vec<(&'static str, &'static [&'static str], bool)> {
+    let mut lines = Vec::new();
+    for group in kinds::GROUPS.iter().filter(|g| !g.kinds.is_empty()) {
+        lines.push((group.title, group.kinds, false));
+        if group.kinds.len() > 1 {
+            let each = group.kinds.chunks(1).map(|kind| (kind[0], kind, true));
+            lines.extend(each);
+        }
+    }
+    lines
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+    use crate::eve_login::Login;
+
+    #[test]
+    fn says_whose_login_lacks_the_search() {
+        let known = |uses: &[Use]| Known::Read(vec![Login::made_up(1, "Ana Prime", uses)]);
+        assert_eq!(lacks_search(&known(&Use::ALL)), None);
+        assert_eq!(
+            lacks_search(&known(&[Use::Assets])).as_deref(),
+            Some("Log in again for structures of a system: Ana Prime.")
+        );
+        assert_eq!(lacks_search(&Known::Read(Vec::new())), None);
+        assert_eq!(lacks_search(&Known::Unread), None);
+    }
 }

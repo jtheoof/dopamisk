@@ -144,6 +144,7 @@ def config_names():
     config = table(read(folder / "config.toml", tomllib.loads))
     add("config.toml: characters", *items(config.get("characters")))
     add("config.toml: main_character", config.get("main_character"))
+    add("config.toml: route_characters", *items(config.get("route_characters")))
     add("config.toml: character_hotkeys", *table(config.get("character_hotkeys")))
     add("config.toml: sync.skip", *items(table(config.get("sync")).get("skip")))
     for scan in ("local_scan", "grid_scan"):

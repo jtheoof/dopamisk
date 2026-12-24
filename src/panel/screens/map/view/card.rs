@@ -4,9 +4,12 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Div, Stateful, Window};
+use gpui::{
+    div, prelude::*, px, AnyElement, Context, Div, MouseButton, MouseDownEvent, Stateful, Window,
+};
 use gpui_component::scroll::ScrollableElement as _;
 
+use super::menu::From;
 use super::MapView;
 use crate::clock::ago;
 use crate::eve_data::types::Types;
@@ -570,6 +573,24 @@ impl MapView {
             .small()
             .tip("Close (Esc)")
             .on_click(cx.listener(|view, _, window, cx| view.unpick(window, cx)));
+        let menu_open = self.menu_of == Some((system, From::Card));
+        let menu = Button::icon_only("system-menu", icons::MENU, format!("Menu of {name}"))
+            .bare()
+            .small()
+            .selected(menu_open)
+            .tip("System Menu")
+            .on_click(cx.listener(move |view, ev: &gpui::ClickEvent, window, cx| {
+                let by_key = matches!(ev, gpui::ClickEvent::Keyboard(_));
+                let by_key = by_key.then_some(size::POPUP_ROW);
+                view.open_menu(system, From::Card, ev.position(), by_key, window, cx);
+            }));
+        let title = title.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |view, ev: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                view.open_menu(system, From::Card, ev.position, None, window, cx);
+            }),
+        );
         let dragged = self.drag.as_ref().is_some_and(|d| !d.is_click());
         let ((x, y), (right, bottom)) = area;
         let card = div()
@@ -600,8 +621,15 @@ impl MapView {
                     .flex()
                     .flex_none()
                     .child(title.flex_1().min_w_0())
-                    // Its focus ring has room.
-                    .child(div().flex_none().mr(size::S4).child(close)),
+                    // Their focus rings have room.
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .mr(size::S4)
+                            .child(menu)
+                            .child(close),
+                    ),
             )
             .child(summary)
             .children(rows.map(|rows| ruled(rows, t)).into_iter().flatten())

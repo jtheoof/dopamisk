@@ -21,7 +21,10 @@
 //! - `order`: the order of the features' icons, there and in the Main
 //!   Window.
 //! - `logins`: who is logged in with EVE, and logging in and out.
+//! - `structures`: the structures of the systems looked at on the map.
 //! - `waypoints`: setting destinations in the game, and how it went.
+//! - `places`: what my characters have where, for the map.
+//! - `routes`: what menus have for that, and whose routes it's about.
 //! - `mining`: sites to mine, from all their sources.
 //! - `layer`: windows over the game, and the screens they can be on.
 //! - `history`: back and forward in each window, from where its screens
@@ -106,10 +109,13 @@ mod mining;
 mod motion;
 mod order;
 mod pilots;
+mod places;
+mod routes;
 mod screens;
 mod sources;
 mod standings;
 mod store;
+mod structures;
 mod theme;
 mod tokens;
 mod waypoints;

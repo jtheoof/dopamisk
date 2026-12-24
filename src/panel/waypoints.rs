@@ -1,13 +1,16 @@
 //! Setting destinations, for the screens: `crate::waypoint` does it on a
 //! thread of its own, and this says how it went. Screens observe the
-//! entity. Only a click may call [`Waypoints::send`].
+//! entity. Only a click may call [`Waypoints::send`]. Who it's for is chosen
+//! in the menus: see `routes`.
 
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use gpui::{prelude::*, App, Context, Entity, SharedString};
+use gpui::{div, prelude::*, App, Context, Div, Entity, SharedString};
 
-use super::kit::Tone;
+use super::kit::{column, icons, Button, Note, Spinner, Tone};
+use super::theme::{color, size};
+use super::tokens::Tokens;
 use crate::eve_login::Logins;
 use crate::waypoint::{self, Ask, News};
 
@@ -22,6 +25,8 @@ pub struct Waypoints {
     asked: VecDeque<Ask>,
     /// It's been going on for long enough to show it.
     pub busy_shown: bool,
+    /// Who has a client open, as last looked: None if nobody knows.
+    pub clients: Option<Vec<String>>,
     /// How the last one went.
     pub said: Vec<(SharedString, Tone)>,
     /// Counts what was begun and said, to tell whether it's still the same.
@@ -43,6 +48,21 @@ impl Waypoints {
         if self.asked.len() == 1 {
             self.next(cx);
         }
+    }
+
+    /// See again who has a client open, for a menu that's being opened.
+    pub fn look(&mut self, cx: &mut Context<Self>) {
+        let clients = cx.background_spawn(async { waypoint::open_clients() });
+        cx.spawn(async move |this, cx| {
+            let clients = clients.await;
+            let _ = this.update(cx, |s, cx| {
+                if s.clients != clients {
+                    s.clients = clients;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// The user read it.
@@ -112,4 +132,48 @@ impl Waypoints {
         })
         .detach();
     }
+}
+
+/// How a click that set a destination went, to put over the bottom of what
+/// it's in: nothing moves for it.
+pub fn said(waypoints: &Entity<Waypoints>, t: &Tokens, cx: &App) -> Option<Div> {
+    let dismiss = waypoints.clone();
+    let waypoints = waypoints.read(cx);
+    let busy = waypoints.busy_shown;
+    if !busy && waypoints.said.is_empty() {
+        return None;
+    }
+    let said = waypoints.said.iter().filter(|_| !busy);
+    let said = said.map(|(says, tone)| Note::new(says.clone(), *tone).dense());
+    let dismiss = Button::icon_only("dismiss", icons::REMOVE, "Dismiss")
+        .bare()
+        .on_click(move |_, _, cx| dismiss.update(cx, |w, cx| w.dismiss(cx)));
+    let sending = busy.then(|| {
+        div()
+            .flex()
+            .items_center()
+            .gap(size::S8)
+            .child(Spinner::new())
+            .child(Note::new("Sending it to EVE", Tone::Normal).dense())
+    });
+    let said = div()
+        .flex()
+        .items_start()
+        .gap(size::S8)
+        .max_w_full()
+        .pl(size::S12)
+        .occlude()
+        .bg(color(t.surface_popup))
+        .border_1()
+        .border_color(color(t.border_popup))
+        .child(
+            column(size::S2)
+                .min_w_0()
+                .py(size::S4)
+                .children(sending)
+                .children(said),
+        )
+        .when(busy, |d| d.pr(size::S12))
+        .when(!busy, |d| d.child(dismiss));
+    Some(said)
 }

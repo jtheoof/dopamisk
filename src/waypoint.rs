@@ -1,4 +1,4 @@
-//! Setting a destination in the game, for one character or all of them:
+//! Setting a destination in the game, for some characters or all of them:
 //! the only thing that Dopamisk changes there. Only ever because of a
 //! click: nothing here, or that calls it, may do it by itself.
 //!
@@ -28,7 +28,7 @@ pub enum Way {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Who {
     /// By name.
-    One(String),
+    These(Vec<String>),
     /// Everyone who has a client open.
     All,
 }
@@ -89,7 +89,7 @@ pub fn send(logins: &Logins, ask: &Ask, clients: Option<&[String]>) -> Result<We
         return Err(problem);
     }
     let names: Vec<String> = match &ask.who {
-        Who::One(name) => vec![name.clone()],
+        Who::These(names) => names.clone(),
         Who::All => {
             let mut names: Vec<String> = known.logins().iter().map(|l| l.name.clone()).collect();
             let others = clients.unwrap_or_default().iter();
@@ -133,7 +133,7 @@ fn path(way: Way, here: impl Fn() -> Option<u64>) -> Option<String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum News {
     Good,
-    /// Only to know: of everyone, some aren't in the game.
+    /// Only to know: some of them aren't in the game.
     Aside,
     Bad,
 }
@@ -167,7 +167,7 @@ pub fn says(ask: &Ask, went: &Went) -> Vec<(String, News)> {
         match how {
             Ok(()) => (format!("{sent} {names}."), News::Good),
             Err(trouble) => {
-                let aside = some_did && ask.who == Who::All && *trouble == Trouble::NoClient;
+                let aside = some_did && *trouble == Trouble::NoClient;
                 let news = if aside { News::Aside } else { News::Bad };
                 // After good news, what it's about is clear.
                 let not = if some_did { "Not for" } else { not_sent };
@@ -265,7 +265,7 @@ mod tests {
         let alone = says(&all, &went[..1].to_vec());
         let words = "Destination not sent for Dan: no EVE client open.";
         assert_eq!(alone, [(words.into(), News::Bad)]);
-        let one = ask(Who::One("Dan".into()));
+        let one = ask(Who::These(vec!["Dan".into()]));
         assert_eq!(says(&one, &went[..1].to_vec())[0].1, News::Bad);
         assert_eq!(says(&all, &Vec::new())[0].1, News::Bad);
         let many = ["Ana", "Ben", "Cid", "Dan", "Eve", "Fay"];

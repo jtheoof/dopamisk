@@ -250,7 +250,8 @@ mod tests {
         assert_eq!(
             used,
             "Used for alerts and Overview Threats (whether it's docked), EVE's notifications, assets, \
-             names of structures, setting destinations and telling friends from hostiles."
+             names of structures, structures of a system, \
+             setting destinations and telling friends from hostiles."
         );
         assert!(tone == Tone::Secondary);
         // From before there was more to allow: it goes on working.
@@ -259,7 +260,8 @@ mod tests {
         assert_eq!(
             used,
             "Used for alerts and Overview Threats (whether it's docked). Log in again for EVE's \
-             notifications, assets, names of structures, setting destinations and telling friends from hostiles."
+             notifications, assets, names of structures, structures of \
+             a system, setting destinations and telling friends from hostiles."
         );
         assert!(tone == Tone::Normal);
         login.taken_back = true;

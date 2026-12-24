@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, IntoElement,
-    KeyDownEvent, MouseMoveEvent, Pixels, Render, SharedString, Subscription, Task, Window,
+    KeyDownEvent, MouseMoveEvent, Pixels, Point, Render, SharedString, Subscription, Task, Window,
 };
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
@@ -365,6 +365,9 @@ pub enum Place {
 pub enum Event {
     /// Show this system there.
     Pick(usize),
+    /// Open the menu of this system there, or under the row, which is so
+    /// high, by the keyboard.
+    Menu(usize, Point<Pixels>, Option<Pixels>),
     /// Put the list away.
     Close,
 }
@@ -413,6 +416,8 @@ pub struct IntelWindowView {
     answered: usize,
     /// The system picked on the map it's over.
     picked: Option<usize>,
+    /// The system whose menu is open there.
+    menu_of: Option<usize>,
     /// How high the rows were when last in sight, over the map.
     heights: HashMap<usize, Pixels>,
     /// What the keyboard is on inside it.
@@ -544,6 +549,7 @@ impl IntelWindowView {
             flying: Flying::default(),
             answered: 0,
             picked: None,
+            menu_of: None,
             heights: HashMap::new(),
             focus: cx.focus_handle(),
             ages: Vec::new(),
@@ -569,6 +575,13 @@ impl IntelWindowView {
     }
 
     /// The map shows this system.
+    pub fn set_menu_of(&mut self, system: Option<usize>, cx: &mut Context<Self>) {
+        if self.menu_of != system {
+            self.menu_of = system;
+            cx.notify();
+        }
+    }
+
     pub fn set_picked(&mut self, system: Option<usize>, cx: &mut Context<Self>) {
         if self.picked != system {
             self.picked = system;
@@ -842,7 +855,8 @@ impl IntelWindowView {
         let line = |source: &Source, inset| {
             CheckItem::Line(CheckLine {
                 label: source.name().to_string().into(),
-                icon: source_icon(source),
+                icon: Some(source_icon(source)),
+                partly: false,
                 inset,
                 on: source.is_shown(&self.own),
                 count: self.counts.of.get(source).copied().unwrap_or_default(),
@@ -1481,6 +1495,13 @@ fn draw_line(
         open: this.open == Some(row.system),
         picked: this.picked == Some(row.system),
         watch: watching(row.system, &shared, cx),
+        menu_open: this.menu_of == Some(row.system),
+        menu: (this.place == Place::Map).then(|| {
+            let (view, system) = (view.clone(), row.system);
+            Rc::new(move |at, by_key, cx: &mut App| {
+                view.update(cx, |_, cx| cx.emit(Event::Menu(system, at, by_key)));
+            }) as systems::OpenMenu
+        }),
     };
     let who = shared.standings.read(cx).known();
     let jumps = shared.intel.read(cx).jumps.clone();

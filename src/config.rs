@@ -302,6 +302,10 @@ pub struct Config {
     /// (the "main" box in the Characters tab).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub main_character: Option<String>,
+    /// Whose route Set Destination and the like change, by name. Unset:
+    /// everyone who has an EVE client open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_characters: Option<Vec<String>>,
     /// EVE's settings folder (`<install>_tq_tranquility`, holding the
     /// `settings_<profile>` folders) for the Sync tab. Unset: found
     /// automatically (the Proton prefix on Linux, %LOCALAPPDATA% on
@@ -674,6 +678,10 @@ pub struct MapSettings {
     /// The ships reported, as symbols around the system.
     pub ships_around: bool,
     pub legend: bool,
+    /// What a system's menu leaves out of the places to set a destination
+    /// to: `NPC Stations`, or types such as `Ansiblex`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_out_places: Vec<String>,
     /// The tab opened last: `new-eden`, `nearby`, or a region by its name.
     /// Unset, it's the main character's region.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -730,6 +738,7 @@ impl Default for MapSettings {
             tags: true,
             ships_around: true,
             legend: true,
+            left_out_places: Vec::new(),
             tab: None,
             follow: true,
             around: None,
@@ -1248,6 +1257,7 @@ impl Config {
             close_to_tray: false,
             start_in_tray: false,
             main_character: None,
+            route_characters: None,
             eve_settings_dir: None,
             sync: SyncSettings::default(),
             local_scan: ScanSettings::default(),
@@ -1694,6 +1704,7 @@ mod tests {
             close_to_tray: false,
             start_in_tray: false,
             main_character: None,
+            route_characters: None,
             eve_settings_dir: None,
             sync: SyncSettings::default(),
             local_scan: ScanSettings::default(),
@@ -1763,6 +1774,7 @@ mod tests {
             close_to_tray: false,
             start_in_tray: false,
             main_character: None,
+            route_characters: None,
             eve_settings_dir: None,
             sync: SyncSettings::default(),
             local_scan: ScanSettings::default(),
@@ -1831,6 +1843,7 @@ mod tests {
             close_to_tray: false,
             start_in_tray: false,
             main_character: None,
+            route_characters: None,
             eve_settings_dir: None,
             sync: SyncSettings::default(),
             local_scan: ScanSettings::default(),
@@ -2164,5 +2177,18 @@ mod tests {
         assert_eq!(s.tabs[1].span, None);
         let back: ScanSettings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn places_left_out_of_menus_are_kept() {
+        let before: MapSettings = toml::from_str("colors = \"jumps\"").unwrap();
+        assert!(before.left_out_places.is_empty(), "all are listed");
+        assert!(!toml::to_string(&before).unwrap().contains("left_out"));
+        let out = MapSettings {
+            left_out_places: vec!["Ansiblex".into(), "NPC Stations".into()],
+            ..before
+        };
+        let kept: MapSettings = toml::from_str(&toml::to_string(&out).unwrap()).unwrap();
+        assert_eq!(kept, out);
     }
 }

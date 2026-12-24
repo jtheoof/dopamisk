@@ -2,11 +2,13 @@
 //! source that said something of it, or once it's quiet, a dim line of what it
 //! was.
 
+use std::cell::Cell;
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Div, MouseButton, MouseDownEvent, Pixels, SharedString,
-    Window,
+    div, prelude::*, AnyElement, App, Bounds, Div, KeyDownEvent, MouseButton, MouseDownEvent,
+    Pixels, Point, SharedString, Window,
 };
 use gpui_component::Icon;
 
@@ -42,7 +44,14 @@ pub struct State {
     pub picked: bool,
     /// Who watches it, if somebody does.
     pub watch: Option<Watching>,
+    /// Its menu, if it has one, and whether it's open.
+    pub menu: Option<OpenMenu>,
+    pub menu_open: bool,
 }
+
+/// Opens a system's menu there; by the keyboard under its row, which is so
+/// high.
+pub type OpenMenu = Rc<dyn Fn(Point<Pixels>, Option<Pixels>, &mut App)>;
 
 /// A system's row, which a press opens, with what's `below` it then.
 pub fn row(
@@ -58,7 +67,7 @@ pub fn row(
     // gpui keeps the one the pointer was on when it left the window.
     let here = window.is_window_hovered();
     let over = window.use_keyed_state((id.clone(), "over"), cx, |_, _| false);
-    let lit = state.picked || (here && *over.read(cx));
+    let lit = state.picked || state.menu_open || (here && *over.read(cx));
     let ink = if lit { look.t.on_fill() } else { *look.t };
     let look = &Drawing { t: &ink, ..*look };
     let t = look.t;
@@ -121,6 +130,13 @@ pub fn row(
             .rounded_full()
             .bg(color(t.selected_bar))
     });
+    // Where it was drawn, for its menu.
+    let drawn = window.use_keyed_state((id.clone(), "drawn"), cx, |_, _| {
+        Rc::<Cell<Bounds<Pixels>>>::default()
+    });
+    let drawn = drawn.read(cx).clone();
+    let measured = drawn.clone();
+    let menu = state.menu.clone().map(|menu| (menu.clone(), menu));
     let head = keys
         .listen(div().id(id).track_focus(&focus))
         .role(gpui::Role::Button)
@@ -147,6 +163,29 @@ pub fn row(
         .when(keys.down, |d| d.bg(color(t.pressed)))
         // Also from the keyboard: gpui makes a click of its press.
         .on_click(move |_, window, cx| press(window, cx))
+        .when(state.menu_open, |d| d.bg(color(t.hover)))
+        .when_some(menu, |d, (by_pointer, by_key)| {
+            d.on_mouse_down(MouseButton::Right, move |ev, _, cx| {
+                cx.stop_propagation();
+                by_pointer(ev.position, None, cx);
+            })
+            .on_key_down(move |ev: &KeyDownEvent, _, cx| {
+                let keys = &ev.keystroke;
+                if keys.key == "menu" || (keys.key == "f10" && keys.modifiers.shift) {
+                    cx.stop_propagation();
+                    let row = drawn.get();
+                    let at = row.bottom_left() + gpui::point(size::S24, Pixels::ZERO);
+                    by_key(at, Some(row.size.height), cx);
+                }
+            })
+            .child(
+                gpui::canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| {})
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
+        })
         .children(dot)
         .child(when)
         .child(

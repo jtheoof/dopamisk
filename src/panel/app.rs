@@ -19,9 +19,11 @@ use super::intel_sources::IntelSources;
 use super::logins::Logins;
 use super::mining::Mining;
 use super::pilots::Known;
+use super::places::Places;
 use super::screens::{self, AnyScreen, Regions, Shared, Status};
 use super::standings::Standings;
 use super::store::Store;
+use super::structures::Structures;
 use super::waypoints::Waypoints;
 use super::windows::{Feature, FeatureId, Own, Owned};
 use super::{kit, layer, theme};
@@ -157,8 +159,10 @@ impl Panel {
             standings,
             mining,
             intel,
-            logins,
+            logins: logins.clone(),
+            structures: Structures::new(&logins, cx),
             waypoints: Waypoints::new(cx),
+            places: cx.new(|_| Places::default()),
             pilots: cx.new(|_| Known::default()),
             regions: cx.new(|_| Regions::new(&store)),
         };
