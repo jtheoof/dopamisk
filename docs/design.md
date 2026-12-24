@@ -931,7 +931,12 @@ Messages has only what a source really said, never what Dopamisk worked
 out. An intel watcher's changes are said: a line for each, never one for
 each read, after its tower and the system: "3 hostiles in Local: Ana Prime
 · Sabre, Bob Prime, +1", "4 hostiles in Local, 1 joined: " with whoever
-came first, "No hostiles in Local any more", "Not read for 2 minutes". The
+came first, "No hostiles in Local any more", "Not read for 2 minutes". When
+some are known to be reds or neutrals, the count says so: "1 red, 2
+neutrals, 1 other in Local", by EVE's flags, or the website's until EVE
+says, as the watcher's alerts do: the others are hostiles neither said
+anything of. It follows EVE once it answers, so it may differ from the
+alert's title, made before. The
 count is in `negative`, as a report's, and the pilots and their ships are
 drawn as on a report's line, symbols and pictures too. They're what alerts would go off
 for, with the same start and the same guard against pilots coming and

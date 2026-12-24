@@ -8,6 +8,7 @@ use crate::eve_data::{self, types::Types, universe::Universe};
 use crate::eve_notifications::message as eve;
 use crate::intel::source::Source;
 use crate::intel::state::{Dated, Found};
+use crate::intel::website::{judged, Count, Sides};
 use crate::map::intel::{self, friendly};
 use crate::notifications::{Notification, Origin};
 use crate::standings::Standings;
@@ -76,28 +77,30 @@ pub struct Watched {
     /// The hostiles there now, and those of them who came.
     pub there: Vec<Found>,
     pub came: Vec<Found>,
+    /// What the website says those pilots are, until EVE does.
+    pub said: Sides,
 }
 
 impl Watched {
-    fn said(&self) -> Said {
+    fn said(&self, who: &Standings) -> Said {
         let rest = match self.change {
             Sees::Clear | Sees::Blind => Vec::new(),
             _ => names(self.in_order()),
         };
-        let mut said = Said::new(self.first(), rest);
+        let mut said = Said::new(self.first(who), rest);
         if self.is_hostile() {
             said.mood = Mood::Hostiles;
         }
         said
     }
 
-    /// What changed, before who's there: "4 hostiles in Local, 1 joined:".
-    pub fn first(&self) -> String {
-        let so_many = |n: u32| match n {
-            1 => "1 hostile".to_string(),
-            n => format!("{n} hostiles"),
-        };
-        let count = hostiles(&self.there);
+    /// What changed, before who's there: "1 red, 3 neutrals in Local, 1
+    /// joined:". Reds and neutrals by EVE's flags, or as the website said
+    /// until EVE does; hostiles if neither said.
+    pub fn first(&self, who: &Standings) -> String {
+        let sides = judged(&self.there, &self.said, who);
+        let there = Count::of(&self.there, &sides).said();
+        let there = there.unwrap_or_else(|| "0 hostiles".into());
         // Who they are follows, if anybody's named.
         let colon = if self.is_named() { ":" } else { "" };
         match self.change {
@@ -108,9 +111,9 @@ impl Watched {
             }
             Sees::Joins => {
                 let came = hostiles(&self.came);
-                format!("{} in Local, {came} joined{colon}", so_many(count))
+                format!("{there} in Local, {came} joined{colon}")
             }
-            Sees::Hostiles | Sees::AtLeast => format!("{} in Local{colon}", so_many(count)),
+            Sees::Hostiles | Sees::AtLeast => format!("{there} in Local{colon}"),
         }
     }
 
@@ -382,7 +385,7 @@ impl Entry {
             What::Threat(threat) => threat.said(data, types, who),
             What::Eve(message) => Said::new(message.short.clone(), message.facts(who)),
             What::Dopamisk { title, text, .. } => Said::new(title, vec![text.clone()]),
-            What::Watch(watched) => watched.said(),
+            What::Watch(watched) => watched.said(who),
         }
     }
 
@@ -431,7 +434,7 @@ impl Entry {
                 Notification::new(self.time, Origin::Dopamisk, text.clone())
             }
             What::Watch(watched) => {
-                let said = watched.said();
+                let said = watched.said(who);
                 let text = [said.first.trim_end_matches(':').to_string()]
                     .into_iter()
                     .chain(said.rest)

@@ -812,6 +812,7 @@ impl IntelSources {
             before: who.found(&c.before, c.before_others),
             there: who.found(&c.pilots, c.others),
             came: who.found(&c.came, 0),
+            said: who.sides(c.before.iter().chain(&c.pilots)),
         };
         let watched: Vec<Watch> = changed.into_iter().map(watch).collect();
         if !watched.is_empty() {
@@ -1463,6 +1464,7 @@ mod tests {
             before: Vec::new(),
             there: Vec::new(),
             came: Vec::new(),
+            said: Default::default(),
         };
         assert!(source.for_alerts(&local(hed)).is_some());
         assert!(source.for_alerts(&local(ge)).is_none());

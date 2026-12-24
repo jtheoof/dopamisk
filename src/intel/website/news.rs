@@ -3,7 +3,7 @@
 //! system clear again, or one that isn't read any more. What it said again
 //! isn't news, nor what was there when it was first asked.
 
-use super::{Local, Named};
+use super::{Local, Named, Sides};
 use crate::intel::state::Found;
 use std::collections::{BTreeMap, HashMap};
 
@@ -52,6 +52,8 @@ pub enum Watch {
         before: Vec<Found>,
         there: Vec<Found>,
         came: Vec<Found>,
+        /// What the website says those pilots are, until EVE does.
+        said: Sides,
     },
     /// These systems aren't read any more, since then.
     Blind { systems: Vec<usize>, since: i64 },
@@ -206,6 +208,7 @@ mod tests {
             name: name.into(),
             id: None,
             ship: None,
+            side: None,
         }
     }
 

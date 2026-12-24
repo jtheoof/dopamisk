@@ -175,7 +175,7 @@ impl Drawing<'_> {
         });
         let first = (div().flex().items_center().gap(size::S4))
             .children(sign)
-            .child(part(color(ink), watched.first()));
+            .child(part(color(ink), watched.first(self.who)));
         words.push(first.into_any_element());
         let pictures = self.pictures();
         let strong = color(t.text_strong);

@@ -3,7 +3,7 @@
 //! it is trusted: names and words are short, and so many pilots of a system
 //! are, the others are counted.
 
-use super::{gather, Clock, Kind, Local, Named, Told, OTHERS};
+use super::{gather, Clock, Kind, Local, Named, Side, Told, OTHERS};
 use crate::eve_api::is_pilot_name;
 use crate::eve_data::{types, universe};
 use serde_json::Value;
@@ -242,6 +242,7 @@ fn named(pilot: &Value) -> Option<Named> {
         // EVE has no higher ones, and refuses to be asked.
         id: id.filter(|&id| id > 0 && id <= i32::MAX as u64),
         ship: flies.and_then(ship),
+        side: text(pilot.get("standing")).and_then(Side::said),
     })
 }
 
@@ -355,7 +356,7 @@ mod tests {
                    "flies": {"name": "Sabre", "type_id": 22456, "seen": "anything"}},
                   {"name": "Bo Second", "kind": "blops", "standing": "red",
                    "flies": {"name": "Widow"}},
-                  {"name": "Cy Third", "kind": "hostile", "flies": null},
+                  {"name": "Cy Third", "kind": "hostile", "standing": "purple", "flies": null},
                   {"name": "Di Fourth", "flies": {"type_id": 1, "name": "Bicycle"}}
                 ]}"#,
         );
@@ -374,6 +375,8 @@ mod tests {
                 ("Di Fourth", None)
             ]
         );
+        let sides: Vec<_> = local.pilots.iter().map(|p| p.side).collect();
+        assert_eq!(sides, [Some(Side::Red), Some(Side::Red), None, None]);
         // Hostiles counts 5, more than red and neutral together.
         assert_eq!(local.others, 1);
         for condition in ["neut", "Neutral", "hostile", "blops", "red_cyno"] {

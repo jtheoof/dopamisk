@@ -20,7 +20,7 @@ use crate::intel::chat_log::{Message, EVE_SYSTEM};
 use crate::intel::follow::Heard;
 use crate::intel::kills::Kill;
 use crate::intel::state::Found;
-use crate::intel::website::Watch;
+use crate::intel::website::{judged, Count, Sides, Watch};
 use crate::notifications::{Notification, Origin, Own};
 use crate::notify::Urgency;
 use crate::standings::Standings;
@@ -461,18 +461,25 @@ impl Engine {
                 system: Some(hit.system),
             });
         }
-        let (first, Saw { found, news, .. }, _) = hits.first()?;
+        let (
+            first,
+            Saw {
+                found, news, count, ..
+            },
+            _,
+        ) = hits.first()?;
         let minutes = crate::intel::website::BLIND / 60;
-        let text = match (watch, hostiles(found)) {
+        let text = match (watch, count.said()) {
             (Watch::Blind { systems, .. }, _) if systems.len() > 1 => {
                 format!("None read for {minutes} minutes: who's there is unknown.")
             }
             (Watch::Blind { .. }, _) => {
                 format!("Not read for {minutes} minutes: who's there is unknown.")
             }
-            (Watch::Local { .. }, 0) => format!("No hostiles in Local any more, says {watcher}."),
-            (Watch::Local { .. }, 1) => format!("1 hostile in Local, says {watcher}."),
-            (Watch::Local { .. }, n) => format!("{n} hostiles in Local, says {watcher}."),
+            (Watch::Local { .. }, None) => {
+                format!("No hostiles in Local any more, says {watcher}.")
+            }
+            (Watch::Local { .. }, Some(there)) => format!("{there} in Local, says {watcher}."),
         };
         let system = &eve_data::universe().systems[first.system];
         let mut note = Notification {
@@ -502,21 +509,23 @@ impl Engine {
     /// What of `watch` a rule about intel watchers is for, if anything.
     fn sees(&self, rule: &Watchers, intel: &Intel, watch: &Watch) -> Option<Saw> {
         let of = |s: Sees| rule.of.contains(&s);
-        let (before, there, came) = match watch {
+        let (before, there, came, said) = match watch {
             Watch::Blind { .. } => {
                 return of(Sees::Blind).then(|| Saw {
                     sees: Sees::Blind,
                     what: String::new(),
                     found: Vec::new(),
                     news: Vec::new(),
+                    count: Count::default(),
                 });
             }
             Watch::Local {
                 before,
                 there,
                 came,
+                said,
                 ..
-            } => (before, there, came),
+            } => (before, there, came, said),
         };
         // Friends don't count, nor are they counted: a system with only
         // friends in it is clear.
@@ -525,6 +534,9 @@ impl Engine {
         let there = self.who.without_friends(there, named);
         let came = self.who.without_friends(came, named);
         let now = hostiles(&there);
+        // Reds and neutrals, by EVE's flags or as the website said.
+        let sides = judged(&there, said, &self.who);
+        let count = Count::of(&there, &sides);
         let saw = |sees: Sees, what: Option<String>| {
             what.map(|what| Saw {
                 sees,
@@ -534,9 +546,10 @@ impl Engine {
                     Sees::Joins => came.clone(),
                     _ => Vec::new(),
                 },
+                count,
             })
         };
-        let who = |found: &[Found]| intel.what(found);
+        let who = |found: &[Found]| intel.what_of(found, &sides);
         let change = local_change(was, now, hostiles(&came));
         Sees::ALL
             .into_iter()
@@ -552,7 +565,11 @@ impl Engine {
                     saw(s, what.map(|what| format!("{what} joined Local")))
                 }
                 Sees::AtLeast if was < rule.hostiles && now >= rule.hostiles => {
-                    saw(s, who(&there).map(|_| format!("{now} hostiles")))
+                    let what = match count.is_told() {
+                        true => count.said(),
+                        false => Some(format!("{now} hostiles")),
+                    };
+                    saw(s, who(&there).and(what))
                 }
                 Sees::Clear if change == Some(s) => saw(s, Some(String::new())),
                 _ => None,
@@ -808,6 +825,8 @@ struct Saw {
     found: Vec<Found>,
     /// What the card shows first: who joined.
     news: Vec<Found>,
+    /// Reds, neutrals and hostiles there.
+    count: Count,
 }
 
 impl Saw {
@@ -891,6 +910,12 @@ impl Intel {
 
     /// What of `found` it's about, for a title. None if nothing is.
     fn what(&self, found: &[Found]) -> Option<String> {
+        self.what_of(found, &Sides::new())
+    }
+
+    /// The same, with reds and neutrals counted apart, if `sides` says
+    /// what some pilots are.
+    fn what_of(&self, found: &[Found], sides: &Sides) -> Option<String> {
         let named = || found.iter().filter(|f| self.names(f));
         let chosen = named().find_map(|f| match f {
             Found::Pilot { name, .. } => Some(name.clone()),
@@ -913,9 +938,11 @@ impl Intel {
                 })
                 .sum();
             let count = u32::try_from(named.count()).unwrap_or(u32::MAX);
+            let told = Some(Count::of(found, sides)).filter(Count::is_told);
             match count.saturating_add(others) {
                 0 if has(|f| matches!(f, Found::Spike)) => Some("Spike".to_string()),
                 0 => None,
+                _ if told.is_some() => told?.title(),
                 1 => Some("Hostile".into()),
                 n => Some(format!("{n} hostiles")),
             }
@@ -1897,6 +1924,7 @@ mod tests {
             before,
             there: found,
             came: came.iter().map(|&id| pilot(id)).collect(),
+            said: Sides::new(),
         }
     }
 
@@ -2068,6 +2096,7 @@ mod tests {
                 before,
                 mut there,
                 came,
+                said,
             } => {
                 if let Some(Found::Pilot { ship, .. }) = there.first_mut() {
                     *ship = Some(sabre);
@@ -2079,6 +2108,7 @@ mod tests {
                     before,
                     there,
                     came,
+                    said,
                 }
             }
             blind => blind,
@@ -2111,6 +2141,7 @@ mod tests {
                 .filter(|id| !before.contains(id))
                 .map(|&id| pilot(id))
                 .collect(),
+            said: Sides::new(),
         };
         let all = || {
             with_friends(watching(watchers(&[
@@ -2135,6 +2166,58 @@ mod tests {
         assert_eq!(
             saw(&mut game, &three).as_deref(),
             Some("3 hostiles in HED-GP")
+        );
+    }
+
+    #[test]
+    fn a_watcher_tells_reds_from_neutrals() {
+        use crate::intel::website::Side;
+        let said = Sides::from([(0, Side::Red), (1, Side::Neutral)]);
+        let told = |watch: Watch| match watch {
+            Watch::Local {
+                system,
+                read,
+                before,
+                there,
+                came,
+                ..
+            } => Watch::Local {
+                system,
+                read,
+                before,
+                there,
+                came,
+                said: said.clone(),
+            },
+            blind => blind,
+        };
+        let three = told(local("HED-GP", 0, &[0, 1, 2], 0, &[0, 1, 2]));
+        let mut game = watching(watchers(&[Sees::Hostiles]));
+        let alert = game.engine.watched("Tower", &three, 1002).unwrap();
+        assert_eq!(alert.note.title, "1 red, 1 neutral, 1 other in HED-GP");
+        assert_eq!(
+            alert.note.text,
+            "1 red, 1 neutral, 1 other in Local, says Tower."
+        );
+        // Unknown to the website: hostiles, as before.
+        let unsaid = local("HED-GP", 0, &[0, 1, 2], 0, &[0, 1, 2]);
+        let title = saw(&mut watching(watchers(&[Sees::Hostiles])), &unsaid);
+        assert_eq!(title.as_deref(), Some("3 hostiles in HED-GP"));
+        // EVE's flags go first: Ana and Bob are friends, whatever it says.
+        let mut game = with_friends(watching(watchers(&[Sees::Hostiles])));
+        assert_eq!(saw(&mut game, &three).as_deref(), Some("Hostile in HED-GP"));
+        let two = told(local("HED-GP", 0, &[0, 1], 0, &[]));
+        let rule = Watchers {
+            hostiles: 2,
+            ..watchers(&[Sees::AtLeast])
+        };
+        let title = saw(&mut watching(rule), &two);
+        assert_eq!(title.as_deref(), Some("1 red, 1 neutral in HED-GP"));
+        let joins = told(local("HED-GP", 1, &[0, 1, 3], 0, &[0, 1]));
+        let title = saw(&mut watching(watchers(&[Sees::Joins])), &joins);
+        assert_eq!(
+            title.as_deref(),
+            Some("1 red, 1 neutral joined Local in HED-GP")
         );
     }
 

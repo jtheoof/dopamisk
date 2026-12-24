@@ -283,7 +283,7 @@ Of each stream:
 | `status` | In `local` or in the stream. `idle`, `off`, `unread`, `unconf` or `nolist` say that Local isn't read now: the system is unknown, whatever else is said. |
 | `age_s` | How many seconds ago Local was read, in `local` or in the stream. Without it, now. |
 | `counts` | In `local` or in the stream: `red` and `neut`, how many hostiles and neutrals are in Local, named or not, or `hostiles`, all of them. |
-| `pilots` | Who they are: `name`, and if you know `character_id` (or `id`) and the ship they fly, `flies` (or `ship`), by its English name or its type ID, or as an object with `type_id` or `name`. Leave out friends, or mark them with `standing` or `kind` `blue`, `friend`, `friendly` or `ours`, or `"ours": true`. |
+| `pilots` | Who they are: `name`, and if you know `character_id` (or `id`) and the ship they fly, `flies` (or `ship`), by its English name or its type ID, or as an object with `type_id` or `name`. Leave out friends, or mark them with `standing` or `kind` `blue`, `friend`, `friendly` or `ours`, or `"ours": true`. A `standing` of `red` (or `bad`, `terrible`, `enemy`) or `neutral` (or `neut`, `none`) tells reds from neutrals in alerts and Messages until EVE says what they are. |
 
 A hostile stream has as many in Local as `counts` says, or as it names if
 that's more, and one at least. Dopamisk doesn't tell a cyno or black ops
