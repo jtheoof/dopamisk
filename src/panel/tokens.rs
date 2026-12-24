@@ -243,6 +243,15 @@ impl Tokens {
         }
     }
 
+    /// For what's written on `surface_menu`, which is a step lighter than the
+    /// other surfaces: so is dim text.
+    pub fn on_menu(self) -> Tokens {
+        Tokens {
+            text_secondary: self.text_secondary.mix(self.text, 0.15),
+            ..self
+        }
+    }
+
     /// The tokens of a focused window (or of every window when "Only tint
     /// active window's background" is off).
     pub fn tinted(seeds: &Seeds) -> Tokens {
@@ -434,6 +443,9 @@ mod tests {
         need(("positive", t.positive), &plain);
         need(("negative", t.negative), &plain);
         need(("friend", t.friend), &plain);
+        let menu = [("surface_menu", t.surface_menu)];
+        let dim = t.on_menu().text_secondary;
+        need(("text_secondary on a menu", dim), &menu);
         let t = t.on_fill();
         let fills = [("hover", t.hover), ("selected", t.selected)];
         need(("primary on a fill", t.primary), &fills);

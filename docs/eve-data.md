@@ -27,6 +27,9 @@ These tables are used, as JSON Lines:
 `position2D` is CCP's schematic 2D layout of the map, the one the game
 shows, not a projection of the 3D `position`. Only known space has one.
 
+The names of the NPC stations come from ESI, EVE's public API, as they
+aren't in the SDE.
+
 The SDE page states no licence of its own. CCP publishes the SDE for
 third-party tools, and Rift ships the same data, but check CCP's
 developer terms before relying on more of it.
@@ -47,8 +50,9 @@ with `source`: the SDE URL, `release` and `buildNumber`.
   `[x, y, z]` in light years
 - `gates`: `[solarSystemID, solarSystemID]`, each pair once, smaller ID
   first
-- `stations`: `[stationID, solarSystemID]` of the NPC stations. Their
-  names aren't in the SDE: ESI has them
+- `stations`: `[stationID, solarSystemID, name]` of the NPC stations. Their
+  names aren't in the SDE: the script asks ESI for them, at
+  `/universe/names`, which is public
 
 `types.json`, read by `src/eve_data/types.rs`:
 

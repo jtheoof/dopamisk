@@ -85,6 +85,8 @@ pub enum Viewer {
     Assets,
     /// What's searched for there, after all that's in sight.
     IntelSearch(u32),
+    /// The menus with the characters a route is for.
+    Routes,
 }
 
 /// Pictures came while [`Viewer::Assets`] shows any. Those who observe

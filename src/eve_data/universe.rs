@@ -88,7 +88,7 @@ struct File {
     regions: Vec<Region>,
     systems: Vec<System>,
     gates: Vec<(u32, u32)>,
-    stations: Vec<(u32, u32)>,
+    stations: Vec<(u32, u32, String)>,
 }
 
 pub struct Universe {
@@ -101,8 +101,10 @@ pub struct Universe {
     pub gates: Vec<(usize, usize)>,
     by_name: HashMap<String, usize>,
     by_id: HashMap<u32, usize>,
-    /// The system of each NPC station, by the station's ID.
-    stations: HashMap<u64, usize>,
+    /// The system of each NPC station and its name, by the station's ID.
+    stations: HashMap<u64, (usize, String)>,
+    /// The stations of each system that has any.
+    stations_in: HashMap<usize, Vec<u64>>,
     /// The first 2 to 4 letters of names like HED-GP, lowercase, to the
     /// systems that start so.
     by_start: HashMap<String, Vec<usize>>,
@@ -133,10 +135,12 @@ impl Universe {
             }
         }
         let mut stations = HashMap::with_capacity(file.stations.len());
-        for (station, system) in file.stations {
+        let mut stations_in: HashMap<usize, Vec<u64>> = HashMap::new();
+        for (station, system, name) in file.stations {
             let system = by_id.get(&system);
             let system = system.ok_or(format!("station {station} is in an unknown system"))?;
-            stations.insert(u64::from(station), *system);
+            stations_in.entry(*system).or_default().push(station.into());
+            stations.insert(u64::from(station), (*system, name));
         }
         let by_name = file
             .systems
@@ -171,6 +175,7 @@ impl Universe {
             by_name,
             by_id,
             stations,
+            stations_in,
             by_start,
             neighbours,
         })
@@ -188,7 +193,17 @@ impl Universe {
 
     /// The system an NPC station is in.
     pub fn of_station(&self, id: u64) -> Option<usize> {
-        self.stations.get(&id).copied()
+        self.stations.get(&id).map(|(system, _)| *system)
+    }
+
+    /// An NPC station's name.
+    pub fn station_name(&self, id: u64) -> Option<&str> {
+        self.stations.get(&id).map(|(_, name)| name.as_str())
+    }
+
+    /// The NPC stations in a system.
+    pub fn stations_in(&self, system: usize) -> &[u64] {
+        self.stations_in.get(&system).map_or(&[], Vec::as_slice)
     }
 
     /// The system a player means: its name in any case, with 0 and O
@@ -402,6 +417,15 @@ mod tests {
         // Jita IV - Moon 4 - Caldari Navy Assembly Plant.
         assert_eq!(of(60003760), Some("Jita"));
         assert_eq!(of(1), None);
+        let name = data.station_name(60003760).unwrap();
+        assert_eq!(name, "Jita IV - Moon 4 - Caldari Navy Assembly Plant");
+        assert!(data.stations_in(data.find("Jita").unwrap()).len() > 15);
+        assert!(data.stations_in(data.find("HED-GP").unwrap()).is_empty());
+        // What the menus cut off.
+        for (system, name) in data.stations.values() {
+            let system = &data.systems[*system].name;
+            assert!(name.starts_with(&format!("{system} ")), "{name}");
+        }
         assert_eq!(data.with_id(30000142), data.find("Jita"));
     }
 
@@ -413,7 +437,7 @@ mod tests {
         assert!(Universe::parse(json).is_err());
         let good = json.replace("[[10,11]]", "[]");
         assert!(Universe::parse(&good).is_ok());
-        let lost = good.replace(r#""stations":[]"#, r#""stations":[[60,11]]"#);
+        let lost = good.replace(r#""stations":[]"#, r#""stations":[[60,11,"S I - Dock"]]"#);
         assert!(Universe::parse(&lost).is_err());
     }
 }

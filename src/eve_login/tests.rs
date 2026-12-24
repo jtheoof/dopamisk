@@ -577,7 +577,7 @@ fn a_destination_is_set_for_those_in_the_game() {
     assert_eq!(sent().len(), 1);
     assert!(sent()[0].contains("destination_id=60003760&clear_other_waypoints=true"));
     // Cleared by going where she is, once that's known.
-    let one = |positions| ask(Way::Clear, Who::One(name("Ana Prime")), positions);
+    let one = |positions| ask(Way::Clear, Who::These(vec![name("Ana Prime")]), positions);
     let went = send(&world.logins, &one(Vec::new()), None).unwrap();
     assert_eq!(went[0].1, Err(Trouble::NobodyKnowsWhere));
     let jita = crate::eve_data::universe().find("Jita").unwrap();

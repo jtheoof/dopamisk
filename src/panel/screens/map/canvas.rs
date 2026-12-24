@@ -92,8 +92,16 @@ enum Stroke {
     Fade,
 }
 
-/// Where the gates to other regions end, by region.
-type Ends = Vec<(u32, XY)>;
+/// Where the names were drawn, in the window.
+#[derive(Default)]
+pub struct Names {
+    /// Those that open a region.
+    regions: Vec<(u32, Area)>,
+    /// And the ends of the gates to one.
+    ends: Vec<(u32, XY)>,
+    /// The systems', with what's said of them, the one pointed at first.
+    systems: Vec<(usize, Area)>,
+}
 
 /// A gate's colours, at its start and its end.
 type Inks = (Rgb, Rgb);
@@ -350,6 +358,8 @@ struct Label {
     /// At the end of the first line.
     eye: Option<(Eye, Rgb)>,
     size: XY,
+    /// The system it's of, if that's on the chart.
+    system: Option<usize>,
     /// The region it opens.
     region: Option<u32>,
     /// The end of a gate to there, if it's by one.
@@ -437,6 +447,7 @@ impl Label {
             together: 0,
             spot: 0,
             lines,
+            system: None,
             region: None,
             end: None,
             on_top,
@@ -825,11 +836,11 @@ impl Lens {
             (Hit::Node(n), length(place, on_map))
         });
         let far = |&(region, end): &(u32, XY)| (Hit::Region(region), length(end, at));
-        let dot = (self.ends.iter().map(far))
+        let dot = (self.names.ends.iter().map(far))
             .chain(node)
             .min_by(|a, b| a.1.total_cmp(&b.1));
         let over = |(_, area): &&(u32, Area)| contains(*area, at);
-        let name = self.regions.iter().find(over);
+        let name = self.names.regions.iter().find(over);
         let name = name.map(|(region, _)| Hit::Region(*region));
         // The names on New Eden are over many systems, and all there is to
         // press from afar.
@@ -837,6 +848,14 @@ impl Lens {
             return name;
         }
         dot_or_name(dot, name, radius(camera.gap(chart)))
+    }
+
+    /// The system whose name is there.
+    pub fn named(&self, at: Point<Pixels>) -> Option<usize> {
+        let at = (f32::from(at.x), f32::from(at.y));
+        let mut names = self.names.systems.iter();
+        let name = names.find(|(_, area)| contains(*area, at));
+        name.map(|(system, _)| *system)
     }
 }
 
@@ -875,12 +894,12 @@ impl Scene {
         }
         shaped.lines.next_frame();
         let mask = ContentMask { bounds };
-        let (regions, ends, over) = window.with_content_mask(Some(mask), |window| {
+        let (names, over) = window.with_content_mask(Some(mask), |window| {
             window.paint_quad(fill(bounds, color(self.tokens.map_background)));
             self.paint_chart(camera, origin, bounds, &mut shaped, window, cx)
         });
         let mut lens = lens.borrow_mut();
-        (lens.regions, lens.ends) = (regions, ends);
+        lens.names = names;
         *on_top.borrow_mut() = over;
     }
 
@@ -936,7 +955,7 @@ impl Scene {
         shaped: &mut Shaped,
         window: &mut Window,
         cx: &mut App,
-    ) -> (Vec<(u32, Area)>, Ends, OnTop) {
+    ) -> (Names, OnTop) {
         let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         let chart = &*self.chart;
         let t = &self.tokens;
@@ -1020,6 +1039,12 @@ impl Scene {
         // Without its name nothing says where a gate goes, or answers there.
         let end = |l: &Label| Some((l.region?, l.end?));
         let ends = labels.iter().filter_map(end).collect();
+        let of = |l: &Label| Some((l.system?, l.area()));
+        let names = Names {
+            regions: opens,
+            ends,
+            systems: pointed.iter().chain(&labels).filter_map(of).collect(),
+        };
         let (over, under): (Vec<Label>, Vec<Label>) = labels.into_iter().partition(|l| l.on_top);
         let new_eden = chart.kind == Kind::NewEden;
         let plate = |label: &Label| match (self.pressed, label.region == self.hovered_region) {
@@ -1085,8 +1110,7 @@ impl Scene {
         let ring = self.ring(&places, r);
         let marks = self.marks(&places, origin, gap);
         (
-            opens,
-            ends,
+            names,
             OnTop {
                 dots: self.dots_under(over.iter().chain(&pointed), &places, &seen, r),
                 labels: over,
@@ -1309,6 +1333,7 @@ impl Scene {
         };
         let on_top = new || always || eye.is_some();
         let mut label = Label::new(at, lines, on_top).with_eye(eye.map(|e| (e, ink(e))));
+        label.system = Some(system);
         label.always = always;
         label.aside = self.room_for_ships(system, gap);
         label.least = least;
@@ -1649,8 +1674,8 @@ mod tests {
         let (x, y) = (lens.camera(&chart)).to_screen(chart.nodes[node].at, 1200.0, 800.0);
         let (x, y) = (x + 30.0, y + 40.0);
         // A name over the dot, and the end of a gate further on.
-        lens.regions = vec![(7, ((x - 40.0, y - 15.0), (x + 40.0, y + 15.0)))];
-        lens.ends = vec![(8, (x + 30.0, y))];
+        lens.names.regions = vec![(7, ((x - 40.0, y - 15.0), (x + 40.0, y + 15.0)))];
+        lens.names.ends = vec![(8, (x + 30.0, y))];
         let hit = |x, y| lens.hit(pt((x, y)), &chart);
         assert_eq!(hit(x, y), Some(Hit::Node(node)));
         assert_eq!(hit(x + 30.0, y), Some(Hit::Region(8)));

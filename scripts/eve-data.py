@@ -23,6 +23,7 @@ import urllib.request
 from pathlib import Path
 
 SDE = "https://sde.evetech.net/tranquility/latest/"
+NAMES = "https://esi.evetech.net/latest/universe/names/"
 TABLES = (
     "mapRegions",
     "mapSolarSystems",
@@ -63,6 +64,23 @@ def fetch(url):
         if response.headers.get("Content-Encoding") == "gzip":
             body = gzip.decompress(body)
         return body.decode("utf-8")
+
+
+def station_names(ids):
+    """The names of NPC stations, which the SDE lacks: ESI has them, for anyone."""
+    names = {}
+    for start in range(0, len(ids), 1000):
+        request = urllib.request.Request(
+            NAMES,
+            data=json.dumps(ids[start : start + 1000]).encode(),
+            headers={"Content-Type": "application/json", "User-Agent": "dopamisk-eve-data"},
+        )
+        with urllib.request.urlopen(request, timeout=120) as response:
+            names.update((n["id"], n["name"]) for n in json.load(response))
+    missing = [i for i in ids if i not in names]
+    if missing:
+        sys.exit(f"ESI has no name for {len(missing)} stations, such as {missing[0]}")
+    return names
 
 
 def rows(text):
@@ -167,6 +185,7 @@ def build_sites(tables, source):
 
 
 def build(tables, source):
+    names = station_names(sorted(s["stationID"] for s in tables["npcStations"]))
     systems = tables["mapSolarSystems"]
     ids = {s["solarSystemID"] for s in systems}
     used_regions = {s["regionID"] for s in systems}
@@ -203,8 +222,11 @@ def build(tables, source):
         ),
         # [solarSystemID, solarSystemID], each pair once, smaller ID first.
         "gates": [list(g) for g in gates if g[0] in ids and g[1] in ids],
-        # [stationID, solarSystemID] of NPC stations: ESI has their names.
-        "stations": sorted([s["stationID"], s["solarSystemID"]] for s in tables["npcStations"]),
+        # [stationID, solarSystemID, name] of NPC stations.
+        "stations": sorted(
+            [s["stationID"], s["solarSystemID"], names[s["stationID"]]]
+            for s in tables["npcStations"]
+        ),
     }
 
 

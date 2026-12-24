@@ -64,14 +64,17 @@ pub enum Use {
     Contacts,
     /// What EVE notifies the character of, for the alerts and the Intel window.
     Notifications,
+    /// Which structures a system has, of those the character may see.
+    Search,
 }
 
 impl Use {
-    pub const ALL: [Use; 6] = [
+    pub const ALL: [Use; 7] = [
         Use::Docked,
         Use::Notifications,
         Use::Assets,
         Use::Structures,
+        Use::Search,
         Use::Waypoints,
         Use::Contacts,
     ];
@@ -81,6 +84,7 @@ impl Use {
             Use::Docked => &["esi-location.read_location.v1"],
             Use::Assets => &["esi-assets.read_assets.v1"],
             Use::Structures => &["esi-universe.read_structures.v1"],
+            Use::Search => &["esi-search.search_structures.v1"],
             Use::Waypoints => &["esi-ui.write_waypoint.v1"],
             Use::Contacts => &[
                 "esi-characters.read_contacts.v1",
@@ -109,6 +113,7 @@ impl Use {
             Use::Docked => "alerts and Overview Threats (whether it's docked)",
             Use::Assets => "assets",
             Use::Structures => "names of structures",
+            Use::Search => "structures of a system",
             Use::Waypoints => "setting destinations",
             Use::Contacts => "telling friends from hostiles",
             Use::Notifications => "EVE's notifications",

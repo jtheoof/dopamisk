@@ -45,8 +45,10 @@ use super::kit::Groups;
 use super::logins::Logins;
 use super::mining::Mining;
 use super::pilots::Known;
+use super::places::Places;
 use super::standings::Standings;
 use super::store::Store;
+use super::structures::Structures;
 use super::waypoints::Waypoints;
 use crate::config::{Config, LiveSettings};
 use crate::eve_settings::accounts::Accounts;
@@ -221,8 +223,12 @@ pub struct Shared {
     pub standings: Entity<Standings>,
     /// What EVE notifies my characters of.
     pub eve: Entity<EveNotifications>,
+    /// The structures of the systems that were looked at.
+    pub structures: Entity<Structures>,
     /// Setting destinations in the game.
     pub waypoints: Entity<Waypoints>,
+    /// The places of my characters, by system.
+    pub places: Entity<Places>,
     /// What was found out about the pilots shown.
     pub pilots: Entity<Known>,
     /// Sites to mine, and when they're back.

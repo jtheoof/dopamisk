@@ -80,10 +80,10 @@ pub fn actions(
         buttons.push(open);
     }
     if let Some(kill) = note.kill {
-        let open = Button::new("kill", "Open zKillboard").on_click(move |_, _, cx| {
+        let open = Button::new("kill", "Open on zKillboard").on_click(move |_, _, cx| {
             cx.open_url(&format!("https://zkillboard.com/kill/{kill}/"));
         });
-        buttons.push(open);
+        buttons.push(open.icon(icons::zkillboard()));
     }
     if let Some(website) = note.website.as_deref().map(mark) {
         let again = Button::new("log-in", "Log In Again").on_click(move |_, _, _| {

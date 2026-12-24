@@ -30,8 +30,11 @@ const ONLY: &str = "Only This";
 #[derive(Clone)]
 pub struct CheckLine {
     pub label: SharedString,
-    pub icon: Icon,
-    /// One of those under the title before it, which has the icon.
+    pub icon: Option<Icon>,
+    /// Off, but some of the lines under it are on.
+    pub partly: bool,
+    /// One of those under the title or the line before it, which has the
+    /// icon.
     pub inset: bool,
     pub on: bool,
     /// How many there are of it.
@@ -49,7 +52,7 @@ pub enum Item {
 /// What's below the lines.
 #[derive(Clone, Default)]
 pub struct Foot {
-    /// Leads to where they're set up.
+    /// Leads to where they're set up, unless it's empty.
     pub link: SharedString,
     pub notes: Vec<SharedString>,
 }
@@ -157,7 +160,7 @@ impl CheckList {
         self.open = true;
         self.held = false;
         self.scroll.set_offset(Default::default());
-        self.lit = by_key.then(|| step(None, true, self.lines().count()));
+        self.lit = by_key.then(|| self.step(None, true));
         cx.notify();
     }
 
@@ -183,12 +186,22 @@ impl CheckList {
         }
     }
 
+    fn step(&self, at: Option<At>, down: bool) -> At {
+        step(at, down, self.lines().count(), !self.foot.link.is_empty())
+    }
+
     /// Scroll to what the keys are on, with the title over the first line and
     /// the notes under the link.
     fn reveal(&self) {
         let is_line = |item: &(usize, &Item)| matches!(item.1, Item::Line(_));
         match self.lit {
             Some(At::Line(0) | At::Only(0)) => self.scroll.scroll_to_item(0),
+            // Then the notes come right after it.
+            Some(At::Line(i) | At::Only(i))
+                if self.foot.link.is_empty() && i + 1 == self.lines().count() =>
+            {
+                self.scroll.scroll_to_bottom()
+            }
             Some(At::Line(i) | At::Only(i)) => {
                 let mut lines = self.items.iter().enumerate().filter(is_line);
                 if let Some((row, _)) = lines.nth(i) {
@@ -216,13 +229,12 @@ impl CheckList {
             }
             return;
         }
-        let count = self.lines().count();
         match key {
             // On to the next field, as from any other.
             "tab" => return self.close(cx),
             "escape" => self.close(cx),
             "down" | "up" => {
-                self.lit = Some(step(self.lit, key == "down", count));
+                self.lit = Some(self.step(self.lit, key == "down"));
                 self.reveal();
             }
             "right" => {
@@ -330,7 +342,7 @@ impl CheckList {
                             .h(size::LINE)
                             .bg(color(t.divider)),
                     )
-                    .child(link)
+                    .when(!self.foot.link.is_empty(), |d| d.child(link))
                     .children(notes),
             )
             .vertical_scrollbar(&self.scroll)
@@ -368,6 +380,7 @@ impl CheckList {
             .aria_label(said)
             .aria_toggled(match line.on {
                 true => Toggled::True,
+                false if line.partly => Toggled::Mixed,
                 false => Toggled::False,
             })
             .flex()
@@ -392,10 +405,13 @@ impl CheckList {
                 cx.listener(move |list, _: &MouseMoveEvent, _, cx| list.light(At::Line(i), cx)),
             )
             .on_click(cx.listener(move |list, _, _, cx| list.pick(At::Line(i), cx)))
-            .child(checkbox::mark(line.on, false, t))
-            .when(!line.inset, |d| {
-                let icon = line.icon.clone().size(size::ICON);
-                d.child(icon.flex_none().text_color(color(t.text_secondary)))
+            .child(match line.partly && !line.on {
+                true => checkbox::mark_some(t),
+                false => checkbox::mark(line.on, false, t),
+            })
+            .when_some(line.icon.clone().filter(|_| !line.inset), |d, icon| {
+                let icon = icon.size(size::ICON).flex_none();
+                d.child(icon.text_color(color(t.text_secondary)))
             })
             .child(
                 div()
@@ -434,9 +450,13 @@ fn title_row(title: &SharedString, icon: &Icon, t: &Tokens) -> AnyElement {
         .into_any_element()
 }
 
-/// Where the keys go from `at`: around the ends, with the link last.
-fn step(at: Option<At>, down: bool, lines: usize) -> At {
-    let last = lines;
+/// Where the keys go from `at`: around the ends, with the link last, if
+/// there's one.
+fn step(at: Option<At>, down: bool, lines: usize, link: bool) -> At {
+    let last = match link {
+        true => lines,
+        false => lines.saturating_sub(1),
+    };
     let now = match at {
         Some(At::Line(i) | At::Only(i)) => Some(i),
         Some(At::Link) => Some(last),
@@ -448,7 +468,7 @@ fn step(at: Option<At>, down: bool, lines: usize) -> At {
         (Some(i), true) => (i + 1) % (last + 1),
         (Some(i), false) => i.checked_sub(1).unwrap_or(last),
     };
-    match to == last {
+    match link && to == last {
         true => At::Link,
         false => At::Line(to),
     }
@@ -542,12 +562,15 @@ mod tests {
 
     #[test]
     fn the_keys_go_around_with_the_link_last() {
-        assert_eq!(step(None, true, 2), At::Line(0));
-        assert_eq!(step(Some(At::Line(0)), true, 2), At::Line(1));
-        assert_eq!(step(Some(At::Only(1)), true, 2), At::Link);
-        assert_eq!(step(Some(At::Link), true, 2), At::Line(0));
-        assert_eq!(step(Some(At::Line(0)), false, 2), At::Link);
-        assert_eq!(step(None, false, 2), At::Link);
-        assert_eq!(step(None, true, 0), At::Link);
+        assert_eq!(step(None, true, 2, true), At::Line(0));
+        assert_eq!(step(Some(At::Line(0)), true, 2, true), At::Line(1));
+        assert_eq!(step(Some(At::Only(1)), true, 2, true), At::Link);
+        assert_eq!(step(Some(At::Link), true, 2, true), At::Line(0));
+        assert_eq!(step(Some(At::Line(0)), false, 2, true), At::Link);
+        assert_eq!(step(None, false, 2, true), At::Link);
+        assert_eq!(step(None, true, 0, true), At::Link);
+        // Without one.
+        assert_eq!(step(Some(At::Line(1)), true, 2, false), At::Line(0));
+        assert_eq!(step(Some(At::Line(0)), false, 2, false), At::Line(1));
     }
 }

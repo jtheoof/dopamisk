@@ -180,6 +180,15 @@ pub mod size {
     pub const MENU_ICONS: Pixels = px(34.);
     pub const MENU_PAD: Pixels = px(7.);
     pub const MENU_LINE: Pixels = px(6.);
+    /// The widest it gets, the widest what's at the right of an item does, and
+    /// a character's portrait before one.
+    pub const MENU_MAX: Pixels = px(400.);
+    pub const MENU_RIGHT: Pixels = px(180.);
+    /// The field over a submenu's items.
+    pub const MENU_FIELD: Pixels = px(28.);
+    /// What's left of it when the item's name needs the room.
+    pub const MENU_RIGHT_MIN: Pixels = px(60.);
+    pub const MENU_PORTRAIT: Pixels = px(18.);
     /// Where a window's menu begins: from the middle of its `⋮`.
     pub const WINDOW_MENU_LEFT: Pixels = px(10.);
     pub const WINDOW_MENU_DOWN: Pixels = px(12.);

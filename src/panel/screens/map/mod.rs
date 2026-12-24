@@ -51,6 +51,7 @@ use crate::panel::pilots::Viewer;
 use crate::panel::screens::intel_card::Look;
 use crate::panel::tokens::Tokens;
 use crate::panel_bridge::UiRequest;
+use crate::structures::kinds;
 
 /// How often the ages of the intel move on, and EVE may be asked again.
 const TICK: Duration = Duration::from_secs(5);
@@ -142,10 +143,7 @@ pub struct Lens {
     settle: Option<bool>,
     origin: (f32, f32),
     size: (f32, f32),
-    /// Where the names that open a region are in the window.
-    regions: Vec<(u32, canvas::Area)>,
-    /// And the ends of the gates to one.
-    ends: Vec<(u32, canvas::XY)>,
+    names: canvas::Names,
 }
 
 impl Lens {
@@ -437,6 +435,9 @@ impl Screen for Map {
         });
         if visible {
             self.ask_status(cx);
+            self.shared.logins.update(cx, |l, cx| l.look(cx));
+            self.shared.places.update(cx, |p, cx| p.read(cx));
+            self.shared.waypoints.update(cx, |w, cx| w.look(cx));
         }
         self.shared.pilots.update(cx, |known, cx| match visible {
             true => known.open(Viewer::Map, cx),
@@ -791,6 +792,10 @@ impl Map {
             let before = self.picked;
             self.picked = system;
             self.close_popups(before, cx);
+            // Its menu is a press away.
+            if let Some(system) = system {
+                (self.shared.structures).update(cx, |s, cx| s.look(system, cx));
+            }
         }
     }
 
@@ -951,6 +956,15 @@ impl Map {
     fn set_option(&mut self, set: fn(&mut MapSettings, bool), on: bool, cx: &mut Context<Self>) {
         set(&mut self.settings, on);
         self.shared.edit(cx, move |c| set(&mut c.map, on));
+        cx.notify();
+    }
+
+    /// List these kinds of places in the systems' menus, or don't.
+    fn list_places(&mut self, kinds: Vec<&'static str>, on: bool, cx: &mut Context<Self>) {
+        kinds::switch(&mut self.settings.left_out_places, &kinds, on);
+        self.shared.edit(cx, move |c| {
+            kinds::switch(&mut c.map.left_out_places, &kinds, on)
+        });
         cx.notify();
     }
 

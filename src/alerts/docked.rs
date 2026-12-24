@@ -12,12 +12,37 @@ use crate::eve_api::in_parallel;
 use crate::eve_data;
 use crate::eve_login::{Known, Logins, Use};
 use serde::Deserialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// How long an alert waits to know. EVE mostly answers in a fraction of it.
 const PATIENCE: Duration = Duration::from_secs(2);
+
+/// The station or structure each was docked in when EVE last said, by name:
+/// what's known of it without asking again.
+static DOCKED_IN: Mutex<BTreeMap<String, Dock>> = Mutex::new(BTreeMap::new());
+
+/// Where a character was docked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dock {
+    /// The station's or the structure's ID.
+    pub id: u64,
+    /// The index of its system.
+    pub system: usize,
+}
+
+/// Who was docked where when EVE last said, of those who are logged in and
+/// allow it. Doesn't wait.
+pub fn docks() -> BTreeMap<String, Dock> {
+    let docks = DOCKED_IN.lock().unwrap_or_else(PoisonError::into_inner);
+    let known = Logins::shared().known();
+    let allows = |name: &str| known.of(name).is_some_and(|l| l.allows(Use::Docked));
+    let mut docks = docks.clone();
+    docks.retain(|name, _| allows(name));
+    docks
+}
 
 /// Where EVE says that a character is.
 #[derive(Debug, Deserialize)]
@@ -28,6 +53,12 @@ struct Location {
 }
 
 impl Location {
+    fn dock(&self) -> Option<Dock> {
+        let id = self.station_id.or(self.structure_id)?;
+        let system = eve_data::universe().with_id(self.solar_system_id)?;
+        Some(Dock { id, system })
+    }
+
     /// Whether it's docked. None if it isn't in system `at` (an index) any
     /// more: that's newer, as it's from the game's own log, and a character
     /// undocks to leave.
@@ -52,6 +83,13 @@ fn ask(logins: &Logins, known: &Known, name: &str, at: usize) -> Option<bool> {
     let login = known.of(name).filter(|l| l.allows(Use::Docked))?;
     let path = format!("characters/{}/location", login.id);
     let place: Location = logins.get(login.id, Use::Docked, &path).ok()?;
+    {
+        let mut docks = DOCKED_IN.lock().unwrap_or_else(PoisonError::into_inner);
+        match place.dock() {
+            Some(dock) => docks.insert(login.name.clone(), dock),
+            None => docks.remove(&login.name),
+        };
+    }
     place.is_docked(at)
 }
 
@@ -106,6 +144,11 @@ mod tests {
         for dock in ["station_id", "structure_id"] {
             let docked = read(&format!(r#"{{"solar_system_id": {jita}, "{dock}": 1}}"#));
             assert_eq!(docked.is_docked(at("Jita")), Some(true), "{dock}");
+            let there = Dock {
+                id: 1,
+                system: at("Jita"),
+            };
+            assert_eq!(docked.dock(), Some(there));
             assert_eq!(docked.is_docked(at("HED-GP")), None, "gone since");
         }
     }

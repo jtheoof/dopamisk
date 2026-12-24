@@ -96,6 +96,12 @@ impl Checkbox {
     }
 }
 
+/// The box of what has others under it, only some of which are checked.
+pub fn mark_some(t: &Tokens) -> Div {
+    let dash = div().w(size::CHECK_MARK - size::S4).h(size::LINE * 2.);
+    mark(false, false, t).child(dash.bg(color(t.primary)))
+}
+
 /// The box, with its mark if it's checked.
 pub fn mark(checked: bool, disabled: bool, t: &Tokens) -> Div {
     let ink = if disabled {

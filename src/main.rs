@@ -35,11 +35,13 @@ mod panel;
 mod panel_bridge;
 mod paths;
 mod pilots;
+mod places;
 mod preview_common;
 mod preview_positions;
 mod scanner;
 mod source;
 mod standings;
+mod structures;
 mod sync_model;
 #[cfg(test)]
 mod test_dir;

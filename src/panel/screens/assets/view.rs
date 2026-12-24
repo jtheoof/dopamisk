@@ -33,12 +33,14 @@ use crate::panel::kit::{
     InputState, MenuItem, Note, Spinner, TextInput, Tip as _, Tone, Truncated,
 };
 use crate::panel::pilots::{Drawn, OfAssets, Viewer};
+use crate::panel::routes::{self, Routes, To};
 use crate::panel::screens::{intel_rows, logins, Shared};
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::{Rgb, Tokens};
+use crate::panel::waypoints;
 use crate::pilots::pictures::Picture;
 use crate::scanner::thousands;
-use crate::waypoint::{listed, Ask, Way, Who};
+use crate::waypoint::listed;
 
 /// The group of a row: what's faint isn't on one that's lit up.
 const ROW: &str = "asset-row";
@@ -296,6 +298,7 @@ impl AssetsView {
                 this.move_characters(cx);
             }),
             cx.observe(&shared.waypoints, |_, _, cx| cx.notify()),
+            routes::keep_up(&menu, shared, cx),
             cx.observe(&shared.logins, |_, _, cx| cx.notify()),
             cx.subscribe(&shared.pilots, |_, _, _: &OfAssets, cx| cx.notify()),
             // Pictures may be switched off, and filters be others.
@@ -792,68 +795,37 @@ impl AssetsView {
         let (pinned, hidden) = (choices.pinned.contains(&id), choices.hidden.contains(&id));
         let is_open = self.is_open(row, cx) == Some(true);
 
-        let set = self.send_to("Set Destination", to.map(Way::Set), cx);
-        let add = self.send_to("Add Waypoint", to.map(Way::Add), cx);
-        let clear = self.send_to("Clear Route", Some(Way::Clear), cx);
+        let routes = Routes::open(&self.shared, window, cx);
         let view = cx.weak_entity();
         let toggle = view.clone();
         let toggle = move |_: &mut Window, cx: &mut App| {
             let _ = toggle.update(cx, |v, cx| v.set_open(Key::Place(id), !is_open, cx));
         };
+        let toggle_says = if is_open { "Collapse" } else { "Expand" };
+        let toggle = MenuItem::new(toggle_says, toggle);
         let change = |pin: bool, on: bool| {
             let view = view.clone();
             move |_: &mut Window, cx: &mut App| {
                 let _ = view.update(cx, |v, cx| v.put(id, pin, on, cx));
             }
         };
-        let toggle_says = if is_open { "Collapse" } else { "Expand" };
         let pin_says = if pinned { "Unpin" } else { "Pin" };
         let hide_says = if hidden { "Unhide" } else { "Hide" };
-        let groups = vec![
-            vec![set.icon(icons::DESTINATION), add, clear],
-            vec![MenuItem::new(toggle_says, toggle)],
+        let pin = MenuItem::new(pin_says, change(true, !pinned)).icon(icons::PIN);
+        let hide = MenuItem::new(hide_says, change(false, !hidden)).icon(icons::HIDE);
+        let to = to.map_or(To::Nowhere, To::One);
+        let make = move |cx: &App| {
             vec![
-                MenuItem::new(pin_says, change(true, !pinned)).icon(icons::PIN),
-                MenuItem::new(hide_says, change(false, !hidden)).icon(icons::HIDE),
-            ],
-        ];
+                routes.items(&to, cx),
+                vec![toggle.clone()],
+                vec![pin.clone(), hide.clone()],
+            ]
+        };
         self.menu_of = Some(id);
         self.selected = Some(Key::Place(id));
         self.menu
-            .update(cx, |m, cx| m.open(groups, position, by_key, window, cx));
+            .update(cx, |m, cx| m.open_live(make, position, by_key, window, cx));
         cx.notify();
-    }
-
-    /// For one of those logged in, or all of them.
-    fn send_to(&self, label: &'static str, way: Option<Way>, cx: &App) -> MenuItem {
-        let logins = self.shared.logins.read(cx);
-        let names: Vec<String> = (logins.known.logins().iter())
-            .map(|l| l.name.clone())
-            .collect();
-        let item = |label: String, who: Who| {
-            let shared = self.shared.clone();
-            MenuItem::new(label, move |_, cx| {
-                let Some(way) = way else { return };
-                let positions = shared.intel.read(cx).positions.to_vec();
-                let who = who.clone();
-                let ask = Ask {
-                    way,
-                    who,
-                    positions,
-                };
-                shared.waypoints.update(cx, |w, cx| w.send(ask, cx));
-            })
-        };
-        let item = match &names[..] {
-            [] => MenuItem::new(label, |_, _| {}).disabled(true),
-            [only] => item(label.into(), Who::One(only.clone())),
-            names => {
-                let mut items = vec![item("Everyone in the Game".into(), Who::All)];
-                items.extend((names.iter()).map(|n| item(n.clone(), Who::One(n.clone()))));
-                MenuItem::submenu(label, items)
-            }
-        };
-        item.disabled(way.is_none())
     }
 
     fn put(&mut self, place: u64, pin: bool, on: bool, cx: &mut Context<Self>) {
@@ -1354,58 +1326,6 @@ impl AssetsView {
         columns.iter().map(cell).collect()
     }
 
-    /// How a click that set a destination went, over the end of the list:
-    /// nothing moves.
-    fn waypoints(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<Div> {
-        let waypoints = self.shared.waypoints.read(cx);
-        let busy = waypoints.busy_shown;
-        if !busy && waypoints.said.is_empty() {
-            return None;
-        }
-        let said = waypoints.said.iter().filter(|_| !busy);
-        let said = said.map(|(says, tone)| Note::new(says.clone(), *tone).dense());
-        let dismiss = self.shared.waypoints.clone();
-        let dismiss = Button::icon_only("dismiss", icons::REMOVE, "Dismiss")
-            .bare()
-            .on_click(move |_, _, cx| dismiss.update(cx, |w, cx| w.dismiss(cx)));
-        let sending = busy.then(|| {
-            div()
-                .flex()
-                .items_center()
-                .gap(size::S8)
-                .child(Spinner::new())
-                .child(Note::new("Sending it to EVE", Tone::Normal).dense())
-        });
-        let said = div()
-            .flex()
-            .items_start()
-            .gap(size::S8)
-            .max_w_full()
-            .pl(size::S12)
-            .occlude()
-            .bg(color(t.surface_popup))
-            .border_1()
-            .border_color(color(t.border_popup))
-            .child(
-                column(size::S2)
-                    .min_w_0()
-                    .py(size::S4)
-                    .children(sending)
-                    .children(said),
-            )
-            .when(busy, |d| d.pr(size::S12))
-            .when(!busy, |d| d.child(dismiss));
-        Some(
-            div()
-                .absolute()
-                .bottom(size::S8)
-                .left(size::S12)
-                .right(size::S24)
-                .flex()
-                .child(said),
-        )
-    }
-
     /// How much of it there is, and how old that is.
     fn footer(&self, t: &Tokens, window: &Window, cx: &App) -> Div {
         let state = self.state.read(cx);
@@ -1606,6 +1526,7 @@ impl Render for AssetsView {
         if self.settling.is_none() && !self.in_sight.is_empty() {
             self.want_pictures(cx);
         }
+        let said = waypoints::said(&self.shared.waypoints, &t, cx);
         let several = self.shown.tree.owners.len() > 1;
         let columns = Column::fitting(content_size(window).width, several);
         let nobody = matches!(
@@ -1642,7 +1563,13 @@ impl Render for AssetsView {
             .children(filters)
             .children(trouble)
             .when(!nobody, |d| d.child(self.header(&columns, &t, cx)))
-            .child(body.relative().children(self.waypoints(&t, cx)))
+            .child(body.relative().children(said.map(|said| {
+                (div().absolute().bottom(size::S8))
+                    .left(size::S12)
+                    .right(size::S24)
+                    .flex()
+                    .child(said)
+            })))
             .when(!nobody, |d| d.child(self.footer(&t, window, cx)))
             .child(self.menu.clone())
     }

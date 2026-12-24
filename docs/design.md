@@ -460,7 +460,7 @@ shown, or else "Could be there".
 | Dropdown list item | 32 |
 | Context menu item | 22, its label 34 in, 7 above the first and under the last |
 | Checkbox or radio button in a menu | 24, the box in the icons' column |
-| Heading in a menu | 34 |
+| Heading in a menu | 22, as its items |
 | Context menu separator | 13 with the room around it, 7 in from both sides |
 | Band of a place (assets) | 24, against the next one |
 | Item under it, with a picture | 42, the picture 32 |
@@ -651,6 +651,9 @@ taken:
 | New … ("New Alert") | starts making one, in a form | the screen's toolbar, or right of its section's title; also next to the line that says there's none, or the strip it adds to |
 | Add … ("Add Alert") | puts what was made, typed or picked in the list | the form's last button, or right of the field |
 | Edit | opens the form of one that's there | in a row, the pencil; where the row is only a checkbox, in its menu |
+| Show Info | opens the card of a system | in its menu, first |
+| Show on Map | goes to it on the map, with its card | in its menu, first |
+| Open on … ("Open on zKillboard") | opens its page on a website, with that site's icon if there's one | in its menu, last; under a message |
 | Remove | takes one out of its list | in a row, the cross, last; on a chip, the chip itself; where the row is only a checkbox, in its menu |
 | Apply … ("Apply Region", "Apply Graphics") | puts into effect what was set outside a form, and always says what | where the button that started it was |
 | Go Back to It | opens a form again that was left with changes | after the line over the list that says so |
@@ -666,6 +669,9 @@ taken:
 | Reload | reads or asks again for what's shown, with the turning arrow | next to what it reloads |
 | Close … ("Close V-3YG7") | puts away a window, a tab or a panel; one a Show … button opened is put away by Hide … ("Hide Intel List") | its cross, at its top right (on a tab, at its right end); a box opened by a button: where that button was ("Close the Box"); several at once ("Close Other Scans", "Close All Scans"): the window's `⋮` |
 | Dismiss | puts away a message once read | its cross, or after the message |
+| Set Destination, Add Waypoint, Clear Route | change the route in the game of the characters ticked under Characters | the menu of a system (map, its list, its card) and of a place in Assets, in that order; the first with the `map-pin` icon |
+| Copy Name | copies a system's name | a system's menu, with the `copy` icon |
+| Open on … | opens a website's page in the browser | last in a system's menu, named after the website |
 | Clear | empties a field, or an optional key binding | its `×`, at its right end, with the tooltip "Clear" |
 | Intel watcher ("Intel Watchers") | a thing, not an action: a website that says who is in Local where it watches; never "source" or "website" to the player, but in its form for the website at its address. Mining's websites are another thing | Settings' Intel tab, Intel's Sources list, Alerts |
 
@@ -715,15 +721,55 @@ holding an arrow keeps stepping, as holding the key does.
 **Context menu.** `surface-menu` with a 1 px `border-popup`, items at
 detail size 22 px high, an optional icon column on the left, `›` for
 submenus, separators as 1 px `divider`. The item under the pointer, or
-chosen with the arrow keys, is on `hover`. A dangerous item carries a
+chosen with the arrow keys, is on `hover`, also a grey one with its reason.
+A dangerous item carries a
 `warning` icon. It opens at the pointer, with a right click; what has one
 also has a `⋮` button that opens it, as nothing else says that it's
-there. With no room below it opens upwards, and to the left with none on
-the right. The row it's for stays lit while it's open. Items are in groups:
-what's done in the game first (Set Destination, Add Waypoint), then the
-row itself (Expand, Collapse), then what's kept (Pin, Hide). An item that
-can be for several characters has a submenu: all of them first, then
-each by name.
+there. Systems on the map and rows of the Intel List have none, for want of
+room: the `⋮` is on the system's card. With no room below it opens upwards, and to the left with none on
+the right. The row it's for stays lit while it's open; a system on the map
+keeps its ring, and its short card stays away. Items are in groups: what
+shows more of it in Dopamisk (Show Info, Show on Map), what's done in the
+game (Set Destination, Add Waypoint, Clear Route, and Characters, for
+whom), the thing itself (Expand, Collapse, Copy Name, New Alert), what's
+kept (Pin, Hide), and last the websites it opens. An item that can't be
+used now is grey, with the reason at its right in a few words ("No client
+open").
+
+At its right an item can say what it stands at ("2 in the Game") or why
+it's listed ("380 Items"), in `text-secondary`, mixed 15 % to `text` to
+read on `surface-menu`. A menu is 400 px wide at most: what's at the
+right is cut with "…" first, then the name, and a tooltip has all of it. A submenu too high for the window scrolls; with no room at either
+side it goes under its item, or over it.
+
+**Whose route.** Set Destination, Add Waypoint and Clear Route are for the
+characters ticked under Characters: one choice for all of Dopamisk, kept,
+and "Everyone in the Game" at first. Each has its portrait, name and system.
+Unticking one of everyone leaves the others; unticking everyone leaves the
+main. "Only This", at the right of the item that's lit, leaves that one.
+Ticks leave the menu open. With one character logged in there's nothing to
+choose, and no Characters. Where a system has stations or structures,
+Set Destination and Add Waypoint list them: the system first, then the
+places of one's characters, then the other structures by kind, each with its
+type at the right, and the NPC stations by planet and moon.
+
+**A long submenu.** With more than 8 places the groups have a heading in
+`text-secondary`, which the keys pass by (Yours, Citadels, Engineering
+Complexes, Refineries, FLEX Structures, Other Structures, NPC Stations), and a field of 28 px
+stays above them, "Filter" until something is typed. It needs no press:
+what's typed while the submenu is open goes there, and leaves the items with
+all the words in their name, their right side, their type or their heading,
+without the headings. The only one left is lit, and Enter picks it. The
+arrows go into the list. Esc clears the field first, then closes the submenu:
+so it has no `×`, which a search field has.
+What EVE answers while it's open joins at once, but never under the pointer
+or what the keys have lit: then it waits until they leave the submenu.
+"Places in Menus", in the map's options, is a field with a checkbox for each
+kind and its types, all on at first. ESI doesn't tell a structure's services,
+so there's nothing to filter by them. What's left out is told at the
+submenu's end, "2 left out by Places in Menus", also with something typed. A
+system with nothing else has no submenu, and so doesn't say it. A login that
+doesn't allow the search is told at the end of the option's line.
 
 An item with `›` is never an action: it opens its submenu, and that's all
 it does. It does so on hover, once the pointer has been on it for a moment
@@ -881,7 +927,10 @@ icon, and at the right how many rows it has, or "3 filtered" in `positive`
 when it's off. Some are under a heading that's
 no checkbox ("Chat Channels"). It stays open while one ticks. The line
 pointed at, or with the keyboard on it, has **Only This**, which leaves out
-the others. What's new is ticked. Below a `divider`, a link leads to where
+the others. What's new is ticked. A line may have others under it, indented
+(Refineries in the map's Places in Menus), which it ticks and unticks
+together: with only some of them on it has a dash in `primary`. Such a list
+needs no icons. Below a `divider`, a link, if there's one, leads to where
 the things are set up, with notes in `text-secondary`: where else the choice
 counts, and what can't be had, with why, a line each. It ends at the
 window's edge and scrolls, with a scrollbar. The arrows go through the lines
@@ -1741,6 +1790,8 @@ text).
 - zKillboard's icon is a bar over a triangle, drawn by us, and Local, the
   overview and what happens to the player's characters are Threats, with the
   shield (2026-12-22).
+- A heading in a menu is `text-secondary` mixed with a little of `text`: by
+  itself it's 4.48 on `surface-menu` in Nord, just under 4.5 (2026-12-24).
 
 ## Open questions
 
@@ -1749,5 +1800,3 @@ text).
    the eight switches EVE saved the file once, so only the last ID
    (SOE) was kept: switch to one preset, wait until the file changes,
    read it, then the next.
-3. The colour of a heading in a menu, when the first one is made:
-   `text-secondary` on `surface-menu` is 4.48 in Nord, just under 4.5.
