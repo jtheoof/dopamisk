@@ -18,7 +18,7 @@ const LONGEST_NAME: usize = 100;
 const MOST: usize = 300;
 /// The type of one that Dopamisk doesn't know, or it would look like an NPC
 /// station.
-const UNKNOWN: &str = "Structure";
+pub const UNKNOWN: &str = "Structure";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Structure {

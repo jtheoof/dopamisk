@@ -52,6 +52,11 @@ impl Structures {
         found.unwrap_or_default()
     }
 
+    /// Whether EVE is still to answer for a system.
+    pub fn is_asked(&self, system: usize) -> bool {
+        self.asking.contains(&system)
+    }
+
     /// Someone logged out may be the only one who saw some.
     fn logins_changed(&mut self, cx: &mut Context<Self>) {
         let logged = self.logins.read(cx).known.clone();

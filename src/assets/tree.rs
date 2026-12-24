@@ -68,6 +68,8 @@ pub struct Place {
     pub name: String,
     /// The index of the system it's in, if that's known.
     pub system: Option<usize>,
+    /// A structure's type, if it's known.
+    pub kind: Option<u32>,
     /// What's right in it: indices in [`Tree::things`].
     pub inside: Vec<usize>,
     words: String,
@@ -80,6 +82,7 @@ impl Place {
             spot,
             name: name.into(),
             system,
+            kind: None,
             inside,
             words: name.to_lowercase(),
         }
@@ -387,6 +390,10 @@ fn place(spot: Spot, kept: &Kept) -> Place {
             None => ("Unknown Structure".into(), None),
         },
     };
+    let kind = match spot {
+        Spot::Structure(id) => kept.names.structures.get(&id).and_then(|s| s.kind),
+        _ => None,
+    };
     let mut words = name.to_lowercase();
     if let Some(system) = system.map(|i| &universe.systems[i]) {
         let region = universe.region(system.region).map(|r| r.name.as_str());
@@ -399,6 +406,7 @@ fn place(spot: Spot, kept: &Kept) -> Place {
         spot,
         name,
         system,
+        kind,
         inside: Vec::new(),
         words,
     }
