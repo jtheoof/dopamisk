@@ -286,6 +286,8 @@ impl Alerts {
     /// An intel watcher saw something change. Messages has a line of it,
     /// which gets the alerts' bell.
     fn saw(&mut self, saw: &Saw, cx: &mut Context<Self>) {
+        // What EVE just said of its pilots counts.
+        self.engine.who = self.shared.standings.read(cx).known();
         let positions = self.shared.intel.read(cx).positions.clone();
         self.engine.positions = positions.to_vec();
         self.engine.docked.clear();

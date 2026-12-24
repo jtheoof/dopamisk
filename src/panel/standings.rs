@@ -9,6 +9,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
+use futures::channel::oneshot;
 use gpui::{prelude::*, App, Context, Entity, Subscription};
 
 use super::intel::{Intel, News};
@@ -168,8 +169,23 @@ impl Standings {
     /// These pilots are shown, and weren't in a report.
     pub fn want(&mut self, pilots: impl IntoIterator<Item = u64>, cx: &mut Context<Self>) {
         Rc::make_mut(&mut self.known).speak_of(pilots, now());
-        self.ask_pilots(false, cx);
+        self.ask_pilots(false, None, cx);
         self.ask(cx);
+    }
+
+    /// The same, told once EVE answered who those it was asked about fly
+    /// for, or didn't: at once if nobody's asked about. Those already asked
+    /// about aren't waited for.
+    pub fn want_answered(
+        &mut self,
+        pilots: impl IntoIterator<Item = u64>,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<()> {
+        let (answered, told) = oneshot::channel();
+        Rc::make_mut(&mut self.known).speak_of(pilots, now());
+        self.ask_pilots(false, Some(answered), cx);
+        self.ask(cx);
+        told
     }
 
     /// Who flies for whom is known already, and shown.
@@ -214,7 +230,7 @@ impl Standings {
             },
             cx,
         );
-        self.ask_pilots(false, cx);
+        self.ask_pilots(false, None, cx);
         self.ask(cx);
     }
 
@@ -223,9 +239,9 @@ impl Standings {
         if now >= self.again {
             self.again = now + AGAIN;
             Rc::make_mut(&mut self.known).forget_old(now);
-            self.ask_pilots(true, cx);
+            self.ask_pilots(true, None, cx);
         } else if now >= self.retry {
-            self.ask_pilots(false, cx);
+            self.ask_pilots(false, None, cx);
         }
         self.look_again(now, cx);
         self.ask(cx);
@@ -246,7 +262,12 @@ impl Standings {
 
     /// Ask who pilots fly for: those not known, or also those who may fly
     /// for another by now.
-    fn ask_pilots(&mut self, also_old: bool, cx: &mut Context<Self>) {
+    fn ask_pilots(
+        &mut self,
+        also_old: bool,
+        answered: Option<oneshot::Sender<()>>,
+        cx: &mut Context<Self>,
+    ) {
         let mut pilots = self.known.unknown(now(), also_old);
         pilots.retain(|id| !self.asking.contains(id));
         if pilots.is_empty() {
@@ -269,6 +290,9 @@ impl Standings {
                 }
                 s.change(|known| known.learn(who.into_values(), now), cx);
             });
+            if let Some(answered) = answered {
+                let _ = answered.send(());
+            }
         })
         .detach();
     }
