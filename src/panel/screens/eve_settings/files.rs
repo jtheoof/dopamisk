@@ -56,6 +56,19 @@ impl Owner {
         self.name != self.id.to_string()
     }
 
+    #[cfg(test)]
+    pub fn made_up(id: u64, name: &str, file: &str) -> Owner {
+        Owner {
+            id,
+            name: name.into(),
+            note: String::new(),
+            names: Vec::new(),
+            account: None,
+            face: Some(id),
+            file: file.into(),
+        }
+    }
+
     /// Whether EVE has settings of it on this computer.
     pub fn has_settings(&self) -> bool {
         !self.file.as_os_str().is_empty()
@@ -187,7 +200,6 @@ impl Files {
     }
 
     /// The folder of the launcher's settings profiles.
-    #[allow(dead_code)] // Until a page needs it.
     pub fn root(&self) -> Option<&PathBuf> {
         self.loaded.as_ref().map(|l| &l.root)
     }
