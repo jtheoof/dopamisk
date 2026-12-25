@@ -37,9 +37,9 @@ src/panel/
   screens/
     mod.rs      the Screen trait, Shared, and the list of tabs
     group.rs    a tab made of several screens, in columns
-    display.rs  characters.rs  hotkeys.rs  sync.rs  threats.rs
+    display.rs  characters.rs  shortcuts.rs  threats.rs
     intel.rs    alerts/
-    logins.rs   the "EVE Logins" section of the Characters tab
+    logins.rs   the "EVE Login" section of the Characters tab
     intel_card.rs  rows of pilots and ships, for the map and the alerts
 ```
 
@@ -200,7 +200,7 @@ the panel at it, as "Edit Alert" on a notification does.
 
 ## A tab of several screens
 
-Characters (with the hotkeys) and Intel (with the threats) are a `Group`
+Intel (with the threats) is a `Group`
 in `screens::all`: each part is a screen as above, in its own file, that
 draws its sections and doesn't scroll. The group scrolls, puts the parts
 in columns, and marks the part a link leads to. What a part has to say

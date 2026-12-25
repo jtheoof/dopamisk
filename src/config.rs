@@ -203,7 +203,7 @@ pub struct Config {
     pub constrain_aspect: bool,
     /// Optional global hotkey (platform key code — evdev on Linux, Win32
     /// VK on Windows) that toggles preview-window visibility, i.e. flips
-    /// `show_previews`. `None` = unbound. Bound via the panel's Hotkeys
+    /// `show_previews`. `None` = unbound. Bound via the panel's Shortcuts
     /// tab just like the cycle keys.
     #[serde(default)]
     pub toggle_previews_key: Option<u16>,

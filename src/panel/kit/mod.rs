@@ -90,7 +90,7 @@ pub mod icons {
 
     pub const DISPLAY: IconName = IconName::Monitor;
     pub const CHARACTERS: IconName = IconName::Users;
-    pub const HOTKEYS: IconName = IconName::Keyboard;
+    pub const SHORTCUTS: IconName = IconName::Keyboard;
     pub const THREATS: IconName = IconName::ShieldAlert;
     pub const MAP: IconName = IconName::Map;
     pub const HELP: IconName = IconName::CircleQuestionMark;
@@ -102,6 +102,9 @@ pub mod icons {
     /// Move a row up or down a list.
     pub const MOVE_UP: IconName = IconName::ChevronUp;
     pub const MOVE_DOWN: IconName = IconName::ChevronDown;
+    /// The same, along a row.
+    pub const MOVE_LEFT: IconName = IconName::ChevronLeft;
+    pub const MOVE_RIGHT: IconName = IconName::ChevronRight;
     pub const INTEL: IconName = IconName::Radio;
     pub const REPORTS: IconName = IconName::MessageSquareText;
     /// What EVE notifies of.

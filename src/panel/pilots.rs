@@ -85,6 +85,8 @@ pub enum Viewer {
     Assets,
     /// The accounts and characters whose EVE settings are shown.
     EveSettings,
+    /// The character picked in Characters.
+    Characters,
     /// What's searched for there, after all that's in sight.
     IntelSearch(u32),
     /// The characters settings are copied to.

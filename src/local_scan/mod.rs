@@ -512,7 +512,7 @@ pub fn toggle_paused() {
         println!("Threat watch paused via hotkey");
         notify::send(
             "Threat watch paused",
-            &format!("{what} alerts are off until you press the hotkey again."),
+            &format!("{what} alerts are off until you press the shortcut again."),
             Urgency::Normal,
         );
     } else {

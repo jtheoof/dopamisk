@@ -1,15 +1,13 @@
-//! "EVE Logins", on the Characters tab: who is logged in with EVE, what
-//! for, and logging in and out. What it shows is `panel::logins`.
+//! "EVE Login", on the Characters tab: what a character's login with EVE is
+//! used for, and logging in and out. More Details has all that EVE is asked
+//! to allow, and where it goes. What's going on is in `panel::logins`.
 
-use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, IntoElement, Render, Subscription, Window,
-};
-use gpui_kit_assets::IconName;
+use gpui::{div, prelude::*, relative, AnyElement, App, Entity, IntoElement, Window};
 
-use super::{Screen, Shared};
+use super::Shared;
 use crate::eve_login::{Known, Login, Problem, Use};
 use crate::panel::kit::{
-    column, icons, row, Button, ButtonRow, Link, Note, Section, Spinner, Tone,
+    column, row, Button, ButtonRow, Link, Note, Section, Spinner, Tip as _, Tone,
 };
 use crate::panel::logins::{Doing, Logins, ALLOWED};
 use crate::panel::theme::{color, size, text, tokens};
@@ -18,9 +16,64 @@ const HELP: &str = "Some things only a character can see, so EVE tells them to D
      you log in as that character. You do it on EVE's own page, in your browser, and choose the \
      character there: Dopamisk never sees your password, and can only do what that page lists. \
      It changes one thing in the game, the route of your autopilot, and only when you click to \
-     set a destination. The login is kept in your system's keyring, and nowhere else. Log Out removes it, \
-     and tells EVE that it doesn't count any more. You can also take it back on EVE's site, \
-     under Authorized Apps.";
+     set a destination. Log Out removes the login from this computer, and tells EVE that it \
+     doesn't count any more.";
+
+const SUMMARY: &str =
+    "Reads your location, contacts, notifications and assets, and sets destinations.";
+
+const STAYS: &str = "Your login stays on this computer, in your system's keyring. What EVE sends \
+     back is used only here: Dopamisk has no server, and sends none of it to us or anyone else. \
+     Every permission only reads, except setting destinations.";
+
+/// What EVE is asked to allow, as More Details lists it.
+struct Permission {
+    what: &'static str,
+    /// The features it's for, after "For:".
+    used_by: &'static str,
+    /// EVE's names for it, in short.
+    short: &'static str,
+    uses: &'static [Use],
+}
+
+const PERMISSIONS: [Permission; 6] = [
+    Permission {
+        what: "Where you are, and whether you're docked",
+        used_by: "Alerts, Overview Threats, Map",
+        short: "location",
+        uses: &[Use::Docked],
+    },
+    Permission {
+        what: "Your contacts, your corporation's and your alliance's",
+        used_by: "Telling friends from hostiles in Alerts, Intel, Intel Scanner and Map",
+        short: "contacts (3)",
+        uses: &[Use::Contacts],
+    },
+    Permission {
+        what: "EVE's notifications",
+        used_by: "Alerts, Intel",
+        short: "notifications",
+        uses: &[Use::Notifications],
+    },
+    Permission {
+        what: "Your assets, home station and jump clones",
+        used_by: "Assets, Map",
+        short: "assets, clones",
+        uses: &[Use::Assets, Use::Clones],
+    },
+    Permission {
+        what: "Names of structures, and which ones a system has",
+        used_by: "Assets, Map, Alerts, Intel",
+        short: "structures, structure search",
+        uses: &[Use::Structures, Use::Search],
+    },
+    Permission {
+        what: "Set destinations and waypoints",
+        used_by: "Set Destination in Assets and Map, only when you click it",
+        short: "waypoints",
+        uses: &[Use::Waypoints],
+    },
+];
 
 /// Do `act` on the logins when clicked.
 fn on(
@@ -31,106 +84,149 @@ fn on(
     move |_, _, cx| logins.update(cx, |l, cx| act(l, cx))
 }
 
-pub struct EveLogins {
-    shared: Shared,
-}
-
-impl Screen for EveLogins {
-    const TITLE: &'static str = "EVE Logins";
-    const ICON: IconName = icons::CHARACTERS;
-    type View = EveLoginsView;
-
-    fn new(shared: &Shared, _: &mut Context<Self>) -> Self {
-        EveLogins {
-            shared: shared.clone(),
-        }
-    }
-
-    fn view(
-        _: Entity<Self>,
-        shared: &Shared,
-        _: &mut Window,
-        cx: &mut Context<EveLoginsView>,
-    ) -> EveLoginsView {
-        EveLoginsView {
-            _sub: cx.observe(&shared.logins, |_, _, cx| cx.notify()),
-            shared: shared.clone(),
-        }
-    }
-
-    fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
-        if visible {
-            self.shared.logins.update(cx, |l, cx| l.look(cx));
-        }
-    }
-}
-
-pub struct EveLoginsView {
-    shared: Shared,
-    _sub: Subscription,
-}
-
-impl Render for EveLoginsView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        section(&self.shared, window, cx).into_any_element()
-    }
-}
-
-fn section(shared: &Shared, window: &Window, cx: &App) -> impl IntoElement {
+/// The login of the character `name`, and logging in or out. `open`: with
+/// what it's for, which `toggle` shows and hides.
+pub fn section(
+    name: &str,
+    open: bool,
+    toggle: impl Fn(&mut App) + 'static,
+    shared: &Shared,
+    window: &Window,
+    cx: &App,
+) -> Section {
     let entity = &shared.logins;
     let logins = entity.read(cx);
     let busy = logins.busy_shown;
-    let section = Section::new("EVE Logins")
-        .subtitle("For what only the character can see or do, such as its assets.")
-        .help(HELP)
-        .action(
-            Button::new("log-in", "Log In with EVE")
-                .disabled(busy)
-                .on_click(on(entity, Logins::log_in)),
-        )
-        // Next to the button, wherever the list ends.
-        .children(doing(entity, cx));
-    match &logins.known {
+    let section = Section::new("EVE Login").help(HELP);
+    let line = |says: String, tone: Tone, buttons: ButtonRow| {
+        div()
+            .flex()
+            .items_center()
+            .gap(size::S16)
+            .min_h(size::FORM_ROW)
+            .child(div().flex_1().min_w_0().child(Note::new(says, tone)))
+            .child(div().flex_none().child(buttons))
+    };
+    let log_in = || {
+        Button::new("log-in", "Log In with EVE")
+            .disabled(busy)
+            .on_click(on(entity, Logins::log_in))
+    };
+    let section = match &logins.known {
         Known::Unread => section,
         Known::Trouble(problem) => {
-            let locked = *problem == Problem::Locked;
-            section
-                .child(Note::new(problem.to_string(), Tone::Negative))
-                .when(locked, |s| {
-                    let unlock = Button::new("unlock", "Unlock Keyring")
-                        .disabled(busy)
-                        .on_click(on(entity, Logins::unlock));
-                    s.child(row().child(unlock))
-                })
+            let unlock = (*problem == Problem::Locked).then(|| {
+                Button::new("unlock", "Unlock Keyring")
+                    .disabled(busy)
+                    .on_click(on(entity, Logins::unlock))
+            });
+            let buttons = ButtonRow::new().buttons(unlock);
+            section.child(line(problem.to_string(), Tone::Negative, buttons))
         }
-        Known::Read(logins) if logins.is_empty() => {
-            section.child(Note::new("Nobody is logged in.", Tone::Secondary))
-        }
-        Known::Read(logins) => {
-            let t = tokens(window, cx);
-            let rows = logins
-                .iter()
-                .map(|login| one(login, entity, busy, window, cx));
-            let list = div()
-                .flex()
-                .flex_col()
-                .px(size::S8)
-                .py(size::S4)
-                .border_1()
-                .border_color(color(t.border_field))
-                .bg(color(t.surface_sunken))
-                .children(rows);
-            let without = without(&logins_of(&logins[..]), &shared.config(cx).characters);
-            section.child(list).when(!without.is_empty(), |s| {
-                let says = format!("Not logged in: {}.", without.join(", "));
-                s.child(Note::new(says, Tone::Secondary))
-            })
-        }
-    }
+        Known::Read(all) => match all.iter().find(|l| l.name.eq_ignore_ascii_case(name)) {
+            None => section.child(line(
+                "Not logged in: Dopamisk can't see its assets, or set its destination.".into(),
+                Tone::Secondary,
+                ButtonRow::new().button(log_in()),
+            )),
+            Some(login) => {
+                let (says, tone) = says(login);
+                let (id, name) = (login.id, login.name.clone());
+                let out = Button::new(("log-out", id), "Log Out")
+                    .accessibility_label(format!("Log Out {name}"))
+                    .disabled(busy)
+                    .on_click(on(entity, move |l, cx| l.log_out(id, name.clone(), cx)));
+                let again = Use::ALL.iter().any(|u| !login.allows(*u));
+                let buttons = ButtonRow::new().buttons(again.then(log_in)).button(out);
+                section.child(line(says, tone, buttons))
+            }
+        },
+    };
+    let label = match open {
+        true => "Hide Details",
+        false => "More Details",
+    };
+    let more = Link::to("login-details", label, toggle).open(open);
+    section
+        .children(doing(entity, cx))
+        .children(open.then(|| details(window, cx)))
+        .child(div().flex().py(size::S4).text_size(text::BODY).child(more))
 }
 
-fn logins_of(logins: &[Login]) -> Vec<&str> {
-    logins.iter().map(|l| l.name.as_str()).collect()
+/// All that EVE is asked to allow, and where what it says goes.
+fn details(window: &Window, cx: &App) -> impl IntoElement {
+    let t = tokens(window, cx);
+    let intro = "What you allow on EVE's page, for each character you log in:";
+    let rows = PERMISSIONS.iter().enumerate().map(|(i, p)| {
+        let scopes: Vec<_> = p.uses.iter().flat_map(|u| u.scopes()).copied().collect();
+        div()
+            .flex()
+            .items_center()
+            .gap(size::S16)
+            .px(size::S12)
+            .py(size::S4)
+            .when(i % 2 == 0, |d| d.bg(color(t.surface_raised)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(text::BODY)
+                            .text_color(color(t.text))
+                            .child(p.what),
+                    )
+                    .child(
+                        div()
+                            .text_size(text::DETAIL)
+                            .text_color(color(t.text_secondary))
+                            .child(format!("For: {}", p.used_by)),
+                    ),
+            )
+            .child(
+                div()
+                    .id(("permission", i))
+                    .flex_none()
+                    .max_w(relative(0.45))
+                    .text_right()
+                    .text_size(text::DETAIL)
+                    .text_color(color(t.text_secondary))
+                    .child(p.short)
+                    .tip(scopes.join("\n")),
+            )
+    });
+    let stays = div()
+        .pl(size::S12)
+        .border_l(size::CARD_EDGE)
+        .border_color(color(t.positive))
+        .child(
+            div()
+                .text_size(text::BODY)
+                .text_color(color(t.text_strong))
+                .child("Your data stays with you"),
+        )
+        .child(Note::new(STAYS, Tone::Secondary).dense());
+    let revoke = div()
+        .flex()
+        .flex_wrap()
+        .gap_x(size::S4)
+        .text_size(text::BODY)
+        .text_color(color(t.text_secondary))
+        .child("Take access back at any time on EVE's site:")
+        .child(
+            Link::new("allowed", ALLOWED)
+                .label("Authorized Apps ↗")
+                .tip(ALLOWED),
+        );
+    column(size::S12)
+        .pb(size::S8)
+        .child(
+            div()
+                .child(Note::new(intro, Tone::Secondary))
+                .children(rows),
+        )
+        .child(stays)
+        .child(revoke)
 }
 
 /// Those of `characters` who aren't among `logins`.
@@ -148,60 +244,21 @@ fn all_of(words: &[&str]) -> String {
     }
 }
 
-/// What a login is used for, or why it isn't.
+/// What a login is for, or what it isn't used for yet.
 fn says(login: &Login) -> (String, Tone) {
     if login.taken_back {
         let says = "EVE doesn't accept this login any more: log in again.";
         return (says.into(), Tone::Negative);
     }
-    let words = |allowed: bool| {
-        let uses = Use::ALL.iter().filter(|u| login.allows(**u) == allowed);
-        all_of(&uses.map(|u| u.words()).collect::<Vec<_>>())
-    };
-    match (words(true), words(false)) {
-        (used, lacks) if lacks.is_empty() => (format!("Used for {used}."), Tone::Secondary),
-        (used, lacks) if used.is_empty() => (format!("Log in again for {lacks}."), Tone::Normal),
-        (used, lacks) => (
-            format!("Used for {used}. Log in again for {lacks}."),
+    let lacks = Use::ALL.iter().filter(|u| !login.allows(**u));
+    let lacks: Vec<_> = lacks.map(|u| u.words()).collect();
+    match lacks.is_empty() {
+        true => (SUMMARY.into(), Tone::Secondary),
+        false => (
+            format!("Log in again for {}.", all_of(&lacks)),
             Tone::Normal,
         ),
     }
-}
-
-fn one(
-    login: &Login,
-    entity: &Entity<Logins>,
-    busy: bool,
-    window: &Window,
-    cx: &App,
-) -> AnyElement {
-    let t = tokens(window, cx);
-    let (says, tone) = says(login);
-    let (id, name) = (login.id, login.name.clone());
-    let out = Button::new(("log-out", id), "Log Out")
-        .accessibility_label(format!("Log Out {name}"))
-        .disabled(busy)
-        .on_click(on(entity, move |l, cx| l.log_out(id, name.clone(), cx)));
-    div()
-        .flex()
-        .items_center()
-        .gap(size::S8)
-        .py(size::S4)
-        .min_h(size::FORM_ROW)
-        .child(
-            column(size::S2)
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_size(text::DETAIL)
-                        .text_color(color(t.text_strong))
-                        .child(login.name.clone()),
-                )
-                .child(Note::new(says, tone).dense()),
-        )
-        .child(out)
-        .into_any_element()
 }
 
 /// What's going on, or what came of it.
@@ -247,20 +304,14 @@ mod tests {
     #[test]
     fn says_what_a_login_is_for() {
         let (used, tone) = says(&Login::made_up(7, "Ana Prime", &Use::ALL));
-        assert_eq!(
-            used,
-            "Used for alerts and Overview Threats (whether it's docked), EVE's notifications, assets, \
-             home station and jump clones, names of structures, structures of a system, \
-             setting destinations and telling friends from hostiles."
-        );
+        assert_eq!(used, SUMMARY);
         assert!(tone == Tone::Secondary);
         // From before there was more to allow: it goes on working.
         let mut login = Login::made_up(7, "Ana Prime", &[Use::Docked]);
         let (used, tone) = says(&login);
         assert_eq!(
             used,
-            "Used for alerts and Overview Threats (whether it's docked). Log in again for EVE's \
-             notifications, assets, home station and jump clones, names of structures, structures of \
+            "Log in again for EVE's notifications, assets, home station and jump clones, names of structures, structures of \
              a system, setting destinations and telling friends from hostiles."
         );
         assert!(tone == Tone::Normal);
@@ -268,5 +319,13 @@ mod tests {
         assert!(says(&login).0.contains("log in again"));
         let characters = ["ana prime".to_string(), "Ben".to_string()];
         assert_eq!(without(&["Ana Prime"], &characters), ["Ben"]);
+    }
+
+    #[test]
+    fn lists_all_that_eve_is_asked_to_allow() {
+        for what in Use::ALL {
+            let listed = PERMISSIONS.iter().filter(|p| p.uses.contains(&what));
+            assert_eq!(listed.count(), 1, "{what:?}");
+        }
     }
 }

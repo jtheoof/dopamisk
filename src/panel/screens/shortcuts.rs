@@ -1,4 +1,4 @@
-//! The Hotkeys screen: cycling through the EVE clients with the keyboard
+//! The Shortcuts screen: cycling through the EVE clients with the keyboard
 //! and the mouse, and the keys that toggle the previews and pause the
 //! threat watch.
 //!
@@ -14,10 +14,12 @@ use gpui_kit_assets::IconName;
 use super::{Screen, Shared};
 use crate::config::Config;
 use crate::keys::ModifierChoice;
+use crate::panel::app::show_screen;
 use crate::panel::kit::{
-    icons, modifier_items, Checkbox, Choices, Dropdown, FormRow, KeyRecorder, Section,
+    column, columns, icons, modifier_items, Checkbox, Choices, Dropdown, FormRow, KeyRecorder,
+    Link, Section,
 };
-use crate::panel::theme::size;
+use crate::panel::theme::{color, size, text, tokens};
 
 /// One of the bindings the screen edits: a key and its modifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,11 +124,11 @@ impl Binding {
     }
 }
 
-pub struct Hotkeys {
+pub struct Shortcuts {
     shared: Shared,
 }
 
-impl Hotkeys {
+impl Shortcuts {
     fn set_keyboard(&mut self, on: bool, cx: &mut Context<Self>) {
         self.shared
             .edit(cx, move |c| c.enable_keyboard_buttons = on);
@@ -155,13 +157,13 @@ impl Hotkeys {
     }
 }
 
-impl Screen for Hotkeys {
-    const TITLE: &'static str = "Hotkeys";
-    const ICON: IconName = icons::HOTKEYS;
-    type View = HotkeysView;
+impl Screen for Shortcuts {
+    const TITLE: &'static str = "Shortcuts";
+    const ICON: IconName = icons::SHORTCUTS;
+    type View = ShortcutsView;
 
     fn new(shared: &Shared, _cx: &mut Context<Self>) -> Self {
-        Hotkeys {
+        Shortcuts {
             shared: shared.clone(),
         }
     }
@@ -170,21 +172,21 @@ impl Screen for Hotkeys {
         state: Entity<Self>,
         shared: &Shared,
         window: &mut Window,
-        cx: &mut Context<HotkeysView>,
-    ) -> HotkeysView {
+        cx: &mut Context<ShortcutsView>,
+    ) -> ShortcutsView {
         let mut subs = vec![cx.observe_in(&shared.store, window, |this, _, window, cx| {
             this.show(window, cx)
         })];
         let modifiers = Binding::ALL.map(|binding| {
             let (choices, sub) =
-                Choices::new(window, cx, move |this: &mut HotkeysView, m, _, cx| {
+                Choices::new(window, cx, move |this: &mut ShortcutsView, m, _, cx| {
                     this.state
                         .update(cx, |s, cx| s.set_modifier(binding, m, cx))
                 });
             subs.push(sub);
             choices
         });
-        let mut view = HotkeysView {
+        let mut view = ShortcutsView {
             state,
             shared: shared.clone(),
             modifiers,
@@ -195,15 +197,15 @@ impl Screen for Hotkeys {
     }
 }
 
-pub struct HotkeysView {
-    state: Entity<Hotkeys>,
+pub struct ShortcutsView {
+    state: Entity<Shortcuts>,
     shared: Shared,
     /// The modifier dropdowns, in the order of `Binding::ALL`.
     modifiers: [Choices<ModifierChoice>; 4],
     _subs: Vec<Subscription>,
 }
 
-impl HotkeysView {
+impl ShortcutsView {
     /// Bring the dropdowns in line with the config.
     fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let config = self.shared.config(cx).clone();
@@ -256,8 +258,8 @@ impl HotkeysView {
     }
 }
 
-impl Render for HotkeysView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Render for ShortcutsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let config = self.shared.config(cx).clone();
         let keyboard = {
             let state = self.state.clone();
@@ -280,46 +282,51 @@ impl Render for HotkeysView {
                 .checked(config.enable_mouse_buttons)
                 .on_change(move |on, _, cx| state.update(cx, |s, cx| s.set_mouse(on, cx)))
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap(size::SECTION_GAP)
-            .child(
-                Section::new("Cycling Hotkeys")
-                    .subtitle("Switch EVE clients with a key or a mouse button.")
-                    .help(
-                        "Pick a key field, then press the new key; Esc cancels. Pick a modifier \
+        let cycling = Section::new("Cycling Shortcuts")
+            .subtitle("Switch EVE clients with a key or a mouse button.")
+            .help(
+                "Pick a key field, then press the new key; Esc cancels. Pick a modifier \
                          to require it with the key: Tab forward and Shift + Tab backward, \
                          for example. Cycle on Mouse Side Buttons uses the back and forward \
                          buttons: leave it off if a remapping tool (Solaar, Piper, \
                          input-remapper...) already gives them another job.",
-                    )
-                    .child(keyboard)
-                    .child(self.binding_row(Binding::Forward, &config))
-                    .child(self.binding_row(Binding::Backward, &config))
-                    .child(mouse),
             )
-            .child(
-                Section::new("Toggle Keys")
-                    .subtitle("One key to hide the previews, or to pause the threat watch.")
-                    .help(
-                        "Show or Hide Previews hides every preview, or shows them again. Pause \
+            .child(keyboard)
+            .child(self.binding_row(Binding::Forward, &config))
+            .child(self.binding_row(Binding::Backward, &config))
+            .child(mouse);
+        let toggles = Section::new("Toggle Shortcuts")
+            .subtitle("One key to hide the previews, or to pause the threat watch.")
+            .help(
+                "Show or Hide Previews hides every preview, or shows them again. Pause \
                          Threat Watch stops and restarts both threat watchers (Local and the \
                          overview), with a desktop notification each time; restarting Dopamisk \
                          resumes them. Both work with keyboard cycling off.",
-                    )
-                    .child(self.binding_row(Binding::TogglePreviews, &config))
-                    .child(self.binding_row(Binding::ToggleThreats, &config)),
             )
-            .child(
-                Section::new("All Hotkeys")
-                    .subtitle("Every keyboard hotkey, the character hotkeys included.")
-                    .help(
-                        "With this on, the keyboard hotkeys do nothing while another app \
+            .child(self.binding_row(Binding::TogglePreviews, &config))
+            .child(self.binding_row(Binding::ToggleThreats, &config));
+        let all = Section::new("All Shortcuts")
+            .subtitle("Every keyboard shortcut, the characters' own included.")
+            .help(
+                "With this on, the keyboard shortcuts do nothing while another app \
                          has focus, so the same keys stay free there.",
-                    )
-                    .child(focus_only),
             )
+            .child(focus_only)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .min_h(size::CHECK_ROW)
+                    .text_size(text::BODY)
+                    .text_color(color(tokens(window, cx).text_secondary))
+                    .child("A character's own shortcut is in\u{a0}")
+                    .child(Link::to("to-characters", "Characters", |cx| {
+                        show_screen("Characters", cx)
+                    }))
+                    .child("."),
+            );
+        let others = column(size::SECTION_GAP).child(toggles).child(all);
+        columns([cycling.into_any_element(), others.into_any_element()])
     }
 }
 

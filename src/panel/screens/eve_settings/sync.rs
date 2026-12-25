@@ -239,7 +239,7 @@ impl Page for SyncPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let state = files.read(cx).sync.clone();
+        let state = files.read(cx).sync().clone();
         let dir = cx.new(|cx| InputState::new(window, cx));
         let detect_name = cx.new(|cx| InputState::new(window, cx));
         let keep = cx.new(|cx| InputState::new(window, cx));

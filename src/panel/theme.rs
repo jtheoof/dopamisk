@@ -135,6 +135,13 @@ pub mod size {
     pub const CARD_EDGE: Pixels = px(3.);
     pub const CHARACTER_ROW: Pixels = px(52.);
     pub const CHARACTER_PICTURE: Pixels = px(44.);
+    /// The portrait of the character a page is about.
+    pub const PORTRAIT: Pixels = px(64.);
+    /// The portraits of the cycle order, and in a narrow window.
+    pub const PLACE_PICTURE: Pixels = px(40.);
+    pub const PLACE_PICTURE_SMALL: Pixels = px(28.);
+    /// A window narrower than this has the small ones.
+    pub const PLACES_NARROW: Pixels = px(900.);
     pub const CARD_FOOT: Pixels = px(22.);
     /// The grip at the left of a character that can be moved.
     pub const GRIP: Pixels = px(16.);

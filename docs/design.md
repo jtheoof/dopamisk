@@ -574,8 +574,8 @@ it runs, both open, with the settings on Characters.
 whether it's up to date, whose work it builds on, the licence, and a
 button to GitHub. It opens at its own size each time.
 
-**Settings.** Six tabs: Display, Characters, EVE, Intel, Alerts, Mining.
-EVE has what the game keeps in its own files, a page for each kind.
+**Settings.** Seven tabs: Characters, Display, Shortcuts, Intel, Alerts,
+Mining, EVE. The first time it opens on Characters. EVE has what the game keeps in its own files, a page for each kind.
 A tab that's wide enough, 960 px as it opens the first time, has its
 sections in two columns, and one under the other else: first those of the
 left column. What belongs together stays in one column, and what's about
@@ -730,7 +730,7 @@ taken:
 |---|---|---|
 | Try It | shows or plays one, as a notification or a sound would come | right of its section's title; in a row, the play icon |
 | Preview | says in a box what Apply would change | before Apply |
-| Previews ("Show Previews") | the live views of the EVE clients; never "preview windows" | Display, the tray menu and the hotkey |
+| Previews ("Show Previews") | the live views of the EVE clients; never "preview windows" | Display, the tray menu and the shortcut |
 | Card ("Cards for New Intel", "Card Duration") | what the map shows beside a system about it: a short one, opened by itself for new intel or by pointing at the system, and a fuller one for the system picked; never "popup" | the map |
 | New … ("New Alert") | starts making one, in a form | the screen's toolbar, or right of its section's title; also next to the line that says there's none, or the strip it adds to |
 | Add … ("Add Alert") | puts what was made, typed or picked in the list | the form's last button, or right of the field |
@@ -1140,7 +1140,9 @@ says so instead of "No message matches."
 message or on a map's card keep their own colour. The second click of two
 does nothing. A tab stop, but for those said to be for the mouse alone, the
 focus ring along its edge. It leads to a web page or to something in
-Dopamisk, and has a tooltip where its words don't say which.
+Dopamisk, and has a tooltip where its words don't say which. One that shows
+more in place ("More Details", then "Hide Details") has a caret after it, down
+while it's closed and up while it's open.
 
 **Notification.** Dopamisk's own, over the game; the desktop's is always
 called a "desktop notification". To the player ours is just the
@@ -1349,7 +1351,7 @@ Every window remembers where one has been in it, as EVE does for what
 one looks up in its information window. The mouse's side buttons go back
 and forward, anywhere in the window, and so do Alt+Left and Alt+Right.
 There are no arrows for it: they'd be clutter. A side button that switches
-EVE clients does only that, and so do the keys if they're a hotkey.
+EVE clients does only that, and so do the keys if they're a shortcut.
 
 - A **step** is going somewhere, whatever led there: another tab of
   the settings, a form that takes the whole room, a step of it, a tab, a
