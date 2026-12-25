@@ -297,6 +297,8 @@ pub mod assets {
             Funnel,
             // The pages of the EVE tab.
             Drone,
+            Star,
+            StarFill,
         ]
     );
 

@@ -255,6 +255,10 @@ pub mod size {
     pub const FILTER_HOW: Pixels = px(160.);
     pub const FILTER_FORM: Pixels = px(960.);
     pub const FILTER_WIDE: Pixels = px(900.);
+    /// What drones are called, beside their pictures.
+    pub const DRONE_NAME: Pixels = px(200.);
+    /// The window with room to say what a group's star means.
+    pub const DRONES_WIDE: Pixels = px(900.);
     /// A number as it was understood, beside its field.
     pub const FILTER_AMOUNT: Pixels = px(160.);
     /// With less, the filters have New Filter under them.

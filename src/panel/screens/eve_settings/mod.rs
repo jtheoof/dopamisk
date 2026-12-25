@@ -13,6 +13,7 @@
 //! what the last write did under the page.
 
 mod confirmations;
+mod drone_groups;
 pub mod files;
 pub mod picker;
 mod sync;
@@ -44,6 +45,7 @@ use crate::sync_model::SyncMsg;
 const PAGES: &[Entry] = &[
     entry::<confirmations::Confirmations>(),
     entry::<sync::SyncPage>(),
+    entry::<drone_groups::DroneGroups>(),
 ];
 
 /// [`PAGES`] by their [`Page::ORDER`].
