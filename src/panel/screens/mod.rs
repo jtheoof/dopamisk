@@ -9,7 +9,6 @@ mod display;
 mod eve_settings;
 mod find_characters;
 mod group;
-mod hotkeys;
 mod intel;
 mod intel_card;
 mod intel_pictures;
@@ -22,6 +21,7 @@ mod map;
 mod mining;
 mod scanner;
 mod ship_symbols;
+mod shortcuts;
 mod source_form;
 mod threats;
 
@@ -63,24 +63,18 @@ pub use threats::Regions;
 /// [`group`]).
 pub fn all(shared: &Shared, cx: &mut App) -> Vec<Rc<dyn AnyScreen>> {
     // Each a column.
-    let characters = vec![
-        vec![
-            new::<characters::Characters>(shared, cx),
-            new::<logins::EveLogins>(shared, cx),
-        ],
-        vec![new::<hotkeys::Hotkeys>(shared, cx)],
-    ];
     let intel = vec![
         vec![new::<intel::Intel>(shared, cx)],
         vec![new::<threats::Threats>(shared, cx)],
     ];
     vec![
+        new::<characters::Characters>(shared, cx),
         new::<display::Display>(shared, cx),
-        Group::tab("Characters", characters, cx),
-        new::<eve_settings::EveSettings>(shared, cx),
+        new::<shortcuts::Shortcuts>(shared, cx),
         Group::tab("Intel", intel, cx),
         new::<alerts::Alerts>(shared, cx),
         new::<mining::MiningSources>(shared, cx),
+        new::<eve_settings::EveSettings>(shared, cx),
     ]
 }
 
@@ -113,6 +107,9 @@ pub trait Screen: Sized + 'static {
     fn title(&self) -> SharedString {
         Self::TITLE.into()
     }
+
+    /// What else links call it: the titles of parts of it.
+    const ALSO: &'static [&'static str] = &[];
 
     /// The size of its window the first time, for a feature with one.
     const DEFAULT_SIZE: (u32, u32) = (480, 600);
@@ -344,7 +341,7 @@ impl<S: Screen> AnyScreen for Entity<S> {
     }
 
     fn holds(&self, title: &str, cx: &App) -> bool {
-        AnyScreen::title(self, cx) == title || S::has_page(title)
+        AnyScreen::title(self, cx) == title || S::ALSO.contains(&title) || S::has_page(title)
     }
 
     fn lead_to(&self, title: &str, cx: &mut App) {

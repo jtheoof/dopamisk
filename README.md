@@ -11,7 +11,7 @@ Your daily dose of ISK: a free EVE Online companion for Linux, Wayland first and
 - **Instant client cycling** with mouse buttons (forward/backward) or targeted switching (jump to client N)
 - **Live previews** per EVE client — XComposite + XRender
 - **List display mode** — compact roster window as an alternative to per-client previews
-- **Windows** styled after the EVE client, in your main character's colour theme, for character order, per-character jump hotkeys, preview sizing, and display mode
+- **Windows** styled after the EVE client, in your main character's colour theme, for character order, per-character jump shortcuts, preview sizing, and display mode
 - **Daemon architecture** for near-zero-latency window switching
 - **Auto-stack windows** to perfectly center multiple EVE clients
 - **Drag-to-position with snap-to-dock** on previews and the client list; lockable layout for play
@@ -157,7 +157,7 @@ Each window keeps its size, its tab, its filters, its order and its options, als
 
 ### Back and Forward
 
-`Alt+Left` and `Alt+Right` go back and forward in each of Dopamisk's windows: to the tab, form or system on the map where you were. So do the mouse's side buttons, unless they switch your clients, as they do to begin with: untick Cycle on Mouse Side Buttons under Characters in the settings (`enable_mouse_buttons = false`) to go back and forward with them. Keys that you made a hotkey stay one.
+`Alt+Left` and `Alt+Right` go back and forward in each of Dopamisk's windows: to the tab, form or system on the map where you were. So do the mouse's side buttons, unless they switch your clients, as they do to begin with: untick Cycle on Mouse Side Buttons under Shortcuts in the settings (`enable_mouse_buttons = false`) to go back and forward with them. Keys that you made a shortcut stay one.
 
 ### Keyboard Bindings
 
@@ -201,7 +201,7 @@ sudo evtest /dev/input/eventX # Replace X with the correct event number i.e even
 
 `dopamisk start` opens the **Main Window** and spawns one preview per running EVE client. The Main Window lists the features (Map, Intel, Intel Scanner, Assets), which open in windows of their own, then **Settings**, **About** and **Quit**. With the [dock](#dock) on, which has the same list, Dopamisk opens Settings instead; the Main Window is in its `⋮` menu. The first time, both open.
 
-Settings has six tabs: **Display** (display mode, previews, dock, system tray), **Characters** (cycle order, per-character jump hotkeys, the main character, [EVE logins](#eve-logins), hotkeys), **EVE** (what EVE itself keeps for an account or a character, and [settings sync](#settings-sync) between characters), **Intel** (the intel channels, zKillboard, [websites that watch systems](docs/intel-sources.md), and where Local and the overview are in the EVE window, see below), **Alerts** ([what to be told about](#alerts)) and **Mining** ([sites to mine](docs/mining-sources.md), for the map). Changes apply live and are saved on their own. The windows take the EVE colour theme of the character ticked **Main** (Photon without one); the previews and the client list keep the `theme` of `config.toml`.
+Settings has seven tabs: **Characters** (cycle order, per-character jump shortcuts, the main character, [EVE logins](#eve-logins)), **Display** (display mode, previews, dock, system tray), **Shortcuts** (the keys and mouse buttons for everything else), **Intel** (the intel channels, zKillboard, [websites that watch systems](docs/intel-sources.md), and where Local and the overview are in the EVE window, see below), **Alerts** ([what to be told about](#alerts)), **Mining** ([sites to mine](docs/mining-sources.md), for the map) and **EVE** (what EVE itself keeps for an account or a character, and [settings sync](#settings-sync) between characters). Changes apply live and are saved on their own. The windows take the EVE colour theme of the character ticked **Main** (Photon without one); the previews and the client list keep the `theme` of `config.toml`.
 
 Previews and the client list:
 - **Left-click-drag** to reposition; edges snap to adjacent windows
@@ -213,7 +213,7 @@ With **Keep Running in the Tray** on (Display tab → System Tray), closing the 
 
 #### EVE logins
 
-Some things only a character can see. To use them, log in with EVE on the **Characters** tab, under **EVE Logins**: your browser opens EVE's own login page, where you choose the character, once for each. Dopamisk never sees your password. It works without any login, too, apart from what needs one:
+Some things only a character can see. To use them, log in with EVE on the **Characters** tab, under **EVE Login**: your browser opens EVE's own login page, where you choose the character, once for each. Dopamisk never sees your password. **More Details** there lists all that EVE is asked to allow, and what for. Dopamisk works without any login, too, apart from what needs one:
 
 - **Alerts** [only near undocked characters](#alerts): Dopamisk asks EVE whether a character is docked (the scope `esi-location.read_location.v1`). The **Intel** tab asks the same, while it's open, about characters whose overview shows no tab, to say when that's only because they're docked.
 - [Assets](#assets): what the character has (`esi-assets.read_assets.v1`), the names of the structures it's in (`esi-universe.read_structures.v1`, also for those in EVE's notifications), and setting a destination there or from the [map](#map) (`esi-ui.write_waypoint.v1`). The last is the only thing that Dopamisk changes in the game, and only when you click it.
@@ -240,7 +240,7 @@ While a login waits, for five minutes at most, Dopamisk listens on port 17865 of
 
 - Click an icon to open its window, to bring it to the front if it's open, or to close it if it already has the focus. If your focus follows the mouse, crossing the game on the way gives it the focus, so closing can take a second click. Open windows have a line at the edge of the screen, and an icon's name shows when the pointer is over it. [Intel](#intel)'s has a number on it for what's new from your alerts, or a dot for other news.
 - Drag an icon along the dock to put the features in the order you like: the Main Window follows. A right click while you drag puts it back, and so does dropping it well away from the dock. Settings always stays last.
-- Right-click the dock for **Lock Dock**, which keeps the icons from being dragged, **Dock on the Left** or **Right**, **Reset Order**, **Stop EVE Clients**, and **Quit**, which stops all of Dopamisk: the dock, the previews and the hotkeys too.
+- Right-click the dock for **Lock Dock**, which keeps the icons from being dragged, **Dock on the Left** or **Right**, **Reset Order**, **Stop EVE Clients**, and **Quit**, which stops all of Dopamisk: the dock, the previews and the shortcuts too.
 - **Keep Other Windows Clear of It** (on by default) makes tiled and maximized windows leave 48 px for the dock, EVE clients included. Turn it off and the dock lies over them, and nothing moves or changes size; it then also covers the side of an alert's notification on the same edge, unless the alerts' **Distance from the Side** is at least 48 px.
 - Full screen windows and previews never move for the dock: it lies over them, and over floating windows. On Sway, making room also shifts floating windows, stacked clients included, by a few pixels; their size stays the same. The dock never takes the keyboard.
 - **Dock Monitor** picks the monitor. While that one isn't connected, the dock is on the first one from the left, and it goes back when the monitor does.
@@ -293,7 +293,7 @@ With an [In-Game Threat alert](#alerts) for the overview, Dopamisk watches the o
 - **What it needs**: EVE's UI Scaling at 100%, and a region that holds the names, not only the flags: in Local its compact list, on the overview the Name and Type columns. The Corporation and Alliance columns, with their tickers, help to be sure. EVE's font is taken from your EVE install. When names can't be read, the alert says so and the Intel tab why, as far as it can tell, and the alerts go on as they were.
 - **How sure it is**: a name is shown only if every letter is clear and EVE has a pilot of that very name, who flies for the corporation and the alliance shown next to it. One that the column cuts off is completed from those seen in Local, if it can only be one of them. Those it isn't sure about are counted as more pilots.
 
-**Pause Threat Watch** (Characters tab) pauses and resumes both watchers with one key, with a desktop notification each time; the Intel and Alerts tabs show a Resume button while paused. The pause isn't saved: Dopamisk starts watching. What was on the overview or in Local before the pause doesn't alert again when it resumes; what arrived during it does.
+**Pause Threat Watch** (Shortcuts tab) pauses and resumes both watchers with one key, with a desktop notification each time; the Intel and Alerts tabs show a Resume button while paused. The pause isn't saved: Dopamisk starts watching. What was on the overview or in Local before the pause doesn't alert again when it resumes; what arrived during it does.
 
 Wayland only for now, on compositors with `ext-image-copy-capture` (Hyprland; the region box needs Hyprland). Elsewhere, make the alert, take a snapshot with `dopamisk local-scan-snapshot` and write where the list is in it. In `config.toml`:
 
@@ -508,7 +508,7 @@ close_to_tray = false      # Closing the last window keeps Dopamisk running in t
 start_in_tray = false      # With close_to_tray: launch to the tray, no window
 ```
 
-Per-character jump hotkeys live under `[character_hotkeys."Name"]` with `vk` and optional `modifier`; the settings write them for you.
+Per-character jump shortcuts live under `[character_hotkeys."Name"]` with `vk` and optional `modifier`; the settings write them for you.
 
 ## Architecture
 

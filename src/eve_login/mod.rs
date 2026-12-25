@@ -82,7 +82,8 @@ impl Use {
         Use::Contacts,
     ];
 
-    fn scopes(self) -> &'static [&'static str] {
+    /// What EVE calls what the user allows for it.
+    pub fn scopes(self) -> &'static [&'static str] {
         match self {
             Use::Docked => &["esi-location.read_location.v1"],
             Use::Assets => &["esi-assets.read_assets.v1"],

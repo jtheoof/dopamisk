@@ -9,8 +9,8 @@ use gpui::{
     RenderOnce, Role, SharedString, Window,
 };
 
-use super::{frame, Tip};
-use crate::panel::theme::{color, tokens};
+use super::{frame, icons, Tip};
+use crate::panel::theme::{color, size, tokens};
 
 type Follow = Rc<dyn Fn(&mut App)>;
 
@@ -23,6 +23,7 @@ pub struct Link {
     follow: Option<Follow>,
     focus: Option<FocusHandle>,
     ink: Option<Hsla>,
+    open: Option<bool>,
 }
 
 impl Link {
@@ -35,6 +36,7 @@ impl Link {
             follow: None,
             focus: None,
             ink: None,
+            open: None,
         }
     }
 
@@ -64,6 +66,12 @@ impl Link {
     /// In another colour, on a fill that `primary` can't be read on.
     pub fn ink(mut self, ink: Hsla) -> Self {
         self.ink = Some(ink);
+        self
+    }
+
+    /// It shows or hides what's with it, which is `open` now: a caret says so.
+    pub fn open(mut self, open: bool) -> Self {
+        self.open = Some(open);
         self
     }
 
@@ -114,6 +122,17 @@ impl RenderOnce for Link {
                 }
             })
             .child(label)
+            .when_some(self.open, |d, open| {
+                let caret = match open {
+                    true => icons::caret_up(),
+                    false => icons::caret_down(),
+                };
+                d.flex()
+                    .items_center()
+                    .gap(size::S4)
+                    .aria_expanded(open)
+                    .child(caret.flex_none().size(size::ICON_SMALL))
+            })
             .when(ring, |d| d.child(frame::edge_ring(color(t.border_primary))))
             .when_some(self.tip, |d, tip| d.tip(tip))
     }

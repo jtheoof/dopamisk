@@ -175,7 +175,7 @@ pub fn paused(shared: &Shared) -> AnyElement {
     // What's wrong first, then the way out.
     row()
         .child(Note::new(
-            "Threat watch is paused (hotkey): no captures, no alerts.",
+            "Threat watch is paused (shortcut): no captures, no alerts.",
             Tone::Negative,
         ))
         .child(

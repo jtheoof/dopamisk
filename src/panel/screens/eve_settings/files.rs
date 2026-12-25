@@ -55,6 +55,11 @@ impl Owner {
     pub fn is_named(&self) -> bool {
         self.name != self.id.to_string()
     }
+
+    /// Whether EVE has settings of it on this computer.
+    pub fn has_settings(&self) -> bool {
+        !self.file.as_os_str().is_empty()
+    }
 }
 
 /// Changes of a page that aren't saved, to an account or a character.
@@ -67,6 +72,7 @@ pub struct Save {
 }
 
 /// What was found on the disk.
+#[derive(Default)]
 struct Loaded {
     /// The folder of the profiles, which backups are of.
     root: PathBuf,
@@ -77,8 +83,11 @@ struct Loaded {
 pub struct Files {
     shared: Shared,
     /// What the Sync page shows. It outlives the window: the tray's Stop EVE
-    /// Clients may sync too.
-    pub sync: Entity<Sync>,
+    /// Clients may sync too. A list of everyone has none.
+    sync: Option<Entity<Sync>>,
+    /// Also the characters without settings here, that the cycle order or a
+    /// login has.
+    everyone: bool,
     loaded: Option<Loaded>,
     /// Why nothing could be read.
     pub problem: Option<String>,
@@ -132,10 +141,15 @@ impl Files {
             }
         })
         .detach();
+        Files::with(shared, Some(sync))
+    }
+
+    fn with(shared: &Shared, sync: Option<Entity<Sync>>) -> Self {
         Files {
             shared: shared.clone(),
             sync,
             syncing: false,
+            everyone: false,
             loaded: None,
             problem: None,
             account: None,
@@ -155,6 +169,21 @@ impl Files {
             pointed: false,
             dragged: None,
         }
+    }
+
+    /// With every character Dopamisk knows, whether it has settings here or
+    /// not: only to look at.
+    pub fn of_everyone(shared: &Shared) -> Self {
+        Files {
+            everyone: true,
+            ..Files::with(shared, None)
+        }
+    }
+
+    /// What the Sync page shows: for the pages, whose files aren't
+    /// [of everyone](Files::of_everyone).
+    pub fn sync(&self) -> &Entity<Sync> {
+        self.sync.as_ref().expect("the EVE tab's files have it")
     }
 
     /// The folder of the launcher's settings profiles.
@@ -217,7 +246,9 @@ impl Files {
             // EVE saves on exit: they may have changed since.
             self.load(cx);
             self.ask_births(cx);
-            self.poll(cx);
+            if !self.everyone {
+                self.poll(cx);
+            }
         } else {
             let pilots = self.shared.pilots.clone();
             pilots.update(cx, |p, _| p.close(Viewer::EveSettings));
@@ -273,7 +304,9 @@ impl Files {
         match edited {
             Ok(_) => {
                 self.load(cx);
-                (self.sync).update(cx, |s, cx| s.accounts_changed_elsewhere(cx));
+                if let Some(sync) = &self.sync {
+                    sync.update(cx, |s, cx| s.accounts_changed_elsewhere(cx));
+                }
             }
             Err(e) => self.result = Some(Err(format!("Can't save the accounts: {e}"))),
         }
@@ -285,12 +318,24 @@ impl Files {
         let dir = self.shared.config(cx).eve_settings_dir.clone();
         let accounts = self.shared.accounts(cx);
         let births = self.births.clone();
+        let others = self.everyone.then(|| self.others(cx));
         if !self.loaded() {
             self.begin(cx);
         }
         let task = cx.background_spawn(async move {
-            let scan = Scan::new(Layout::discover(dir.as_deref())?);
-            Ok(found(&scan, &accounts?, &births))
+            let scan = Layout::discover(dir.as_deref()).map(Scan::new);
+            let Some(others) = others else {
+                return Ok(found(&scan?, &accounts?, &births));
+            };
+            // They're there without EVE's settings as well.
+            let accounts = accounts.unwrap_or_default();
+            let mut loaded = match scan {
+                Ok(scan) => found(&scan, &accounts, &births),
+                Err(_) => Loaded::default(),
+            };
+            loaded.add(&others, &accounts);
+            loaded.arrange(&births);
+            Ok(loaded)
         });
         cx.spawn(async move |this, cx| {
             let loaded: Result<Loaded, String> = task.await;
@@ -310,6 +355,15 @@ impl Files {
             });
         })
         .detach();
+    }
+
+    /// Those logged in and those in the cycle order, with their ID if it's
+    /// known.
+    fn others(&self, cx: &gpui::App) -> Vec<(Option<u64>, String)> {
+        let logins = self.shared.logins.read(cx).known.logins().iter();
+        let logins = logins.map(|l| (Some(l.id), l.name.clone()));
+        let cycled = self.shared.config(cx).characters.iter();
+        logins.chain(cycled.map(|n| (None, n.clone()))).collect()
     }
 
     /// Ask EVE when the characters were created, of those it wasn't asked
@@ -462,7 +516,9 @@ impl Files {
             let went_well = result.is_ok();
             let _ = this.update(cx, |f, cx| {
                 f.writing = None;
-                f.sync.update(cx, |s, cx| s.changed_elsewhere(cx));
+                if let Some(sync) = &f.sync {
+                    sync.update(cx, |s, cx| s.changed_elsewhere(cx));
+                }
                 // One that wrote nothing leaves the last one to undo.
                 if applied.is_some() || went_well {
                     f.applied = applied;
@@ -511,7 +567,43 @@ fn age(born: Option<i64>) -> (bool, Option<i64>) {
     (born.is_none(), born)
 }
 
+/// An ID for a character whose own isn't known: none of EVE's is as high.
+fn made_up_id(name: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    name.to_lowercase().hash(&mut hasher);
+    hasher.finish() | 1 << 63
+}
+
 impl Loaded {
+    /// Add the characters of `others` that have no settings here.
+    fn add(&mut self, others: &[(Option<u64>, String)], accounts: &Accounts) {
+        for (id, name) in others {
+            let account = accounts.of(name);
+            let (note, of) = match account {
+                Some(a) => (named(a.id, accounts), Some(a.id)),
+                None => (String::new(), None),
+            };
+            let same = |o: &&mut Owner| Some(o.id) == *id || o.name.eq_ignore_ascii_case(name);
+            if let Some(there) = self.characters.iter_mut().find(same) {
+                // No log names it, but its login does.
+                if !there.is_named() {
+                    (there.name, there.note, there.account) = (name.clone(), note, of);
+                }
+                continue;
+            }
+            self.characters.push(Owner {
+                id: id.unwrap_or_else(|| made_up_id(name)),
+                name: name.clone(),
+                note,
+                names: Vec::new(),
+                account: of,
+                face: *id,
+                file: PathBuf::new(),
+            });
+        }
+    }
+
     /// Put all in order: the accounts by when their oldest character was
     /// created, then by name, and an account's characters alike. The
     /// characters whose account isn't known go last.
@@ -645,6 +737,32 @@ mod tests {
 
     fn ids(all: &[Owner]) -> Vec<u64> {
         all.iter().map(|o| o.id).collect()
+    }
+
+    #[test]
+    fn characters_without_settings_are_there_too() {
+        let mut accounts = Accounts::default();
+        accounts.add(10);
+        accounts.assign(10, "Bram Testpilot");
+        let mut loaded = Loaded {
+            characters: vec![owner(1, "Ana Prime", None), owner(2, "2", None)],
+            ..Loaded::default()
+        };
+        for o in &mut loaded.characters {
+            o.file = "core_char.dat".into();
+        }
+        let others = [
+            (Some(2), "Cleo Prime".to_string()),
+            (None, "ana prime".into()),
+            (None, "Bram Testpilot".into()),
+            (None, "Cleo Prime".into()),
+        ];
+        loaded.add(&others, &accounts);
+        let names: Vec<_> = loaded.characters.iter().map(|o| o.name.as_str()).collect();
+        assert_eq!(names, ["Ana Prime", "Cleo Prime", "Bram Testpilot"]);
+        let bram = &loaded.characters[2];
+        assert_eq!((bram.account, bram.has_settings()), (Some(10), false));
+        assert!(loaded.characters[1].has_settings());
     }
 
     #[test]

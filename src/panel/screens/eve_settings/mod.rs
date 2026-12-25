@@ -13,8 +13,8 @@
 //! what the last write did under the page.
 
 mod confirmations;
-mod files;
-mod picker;
+pub mod files;
+pub mod picker;
 mod sync;
 
 use std::rc::{Rc, Weak};
@@ -233,13 +233,13 @@ impl EveSettings {
     /// Tell Sync whether it's seen.
     fn show_sync(&self, cx: &mut Context<Self>) {
         let seen = self.visible && SORTED[self.page].title == sync::SyncPage::TITLE;
-        let sync = self.files.read(cx).sync.clone();
+        let sync = self.files.read(cx).sync().clone();
         sync.update(cx, |s, cx| s.shown(seen, cx));
     }
 
     fn look(&mut self, cx: &mut Context<Self>) {
         let files = self.files.read(cx);
-        self.writing = files.writing.or(files.sync.read(cx).busy());
+        self.writing = files.writing.or(files.sync().read(cx).busy());
         cx.notify();
     }
 }
@@ -253,7 +253,7 @@ impl Screen for EveSettings {
     fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
         let files = cx.new(|cx| Files::new(shared, cx));
         let _sub = cx.observe(&files, |this, _, cx| this.look(cx));
-        let sync = files.read(cx).sync.clone();
+        let sync = files.read(cx).sync().clone();
         let sync = cx.observe(&sync, |this, _, cx| this.look(cx));
         let last = shared.config(cx).eve_settings_page.as_deref();
         let page = SORTED.iter().position(|p| Some(p.title) == last);
@@ -298,7 +298,7 @@ impl Screen for EveSettings {
     fn request(&mut self, request: &UiRequest, cx: &mut Context<Self>) {
         match request {
             UiRequest::ClientsStopping => {
-                let sync = self.files.read(cx).sync.clone();
+                let sync = self.files.read(cx).sync().clone();
                 sync.update(cx, |s, cx| s.dispatch(SyncMsg::ClientsStopping, cx));
             }
             UiRequest::ShowSync => self.show_page(sync::SyncPage::TITLE, cx),
