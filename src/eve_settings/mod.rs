@@ -15,6 +15,7 @@ pub mod brackets;
 pub mod choose;
 pub mod confirmations;
 pub mod detect;
+pub mod drones;
 pub mod edit;
 pub mod graphics;
 pub mod layout;

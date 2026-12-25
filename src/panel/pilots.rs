@@ -87,6 +87,8 @@ pub enum Viewer {
     EveSettings,
     /// The character picked in Characters.
     Characters,
+    /// The drones there.
+    Drones,
     /// What's searched for there, after all that's in sight.
     IntelSearch(u32),
     /// The characters settings are copied to.

@@ -57,7 +57,7 @@ const PERMISSIONS: [Permission; 7] = [
     },
     Permission {
         what: "Your assets, home station and jump clones",
-        used_by: "Assets, Map",
+        used_by: "Assets, Map, Drone Groups",
         short: "assets, clones",
         uses: &[Use::Assets, Use::Clones],
     },
