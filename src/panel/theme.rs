@@ -130,6 +130,10 @@ pub mod size {
     pub const NAV_ICON: Pixels = px(24.);
     /// The EVE tab of Settings: the accounts or characters.
     pub const PICKER: Pixels = px(260.);
+    /// Its window layouts: the squares a window is resized by, and the width
+    /// under which the page's lines are split in two.
+    pub const LAYOUT_HANDLE: Pixels = px(8.);
+    pub const LAYOUT_NARROW: Pixels = px(680.);
     /// An account's card in it: its left edge, a character's row and
     /// portrait, and the line with the account's name.
     pub const CARD_EDGE: Pixels = px(3.);

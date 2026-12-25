@@ -15,8 +15,11 @@
 mod confirmations;
 mod drone_groups;
 pub mod files;
+mod layout_draft;
 pub mod picker;
+mod ship_names;
 mod sync;
+mod window_layout;
 
 use std::rc::{Rc, Weak};
 use std::sync::LazyLock;
@@ -46,6 +49,7 @@ const PAGES: &[Entry] = &[
     entry::<confirmations::Confirmations>(),
     entry::<sync::SyncPage>(),
     entry::<drone_groups::DroneGroups>(),
+    entry::<window_layout::WindowLayout>(),
 ];
 
 /// [`PAGES`] by their [`Page::ORDER`].

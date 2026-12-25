@@ -202,7 +202,7 @@ sudo evtest /dev/input/eventX # Replace X with the correct event number i.e even
 
 `dopamisk start` opens the **Main Window** and spawns one preview per running EVE client. The Main Window lists the features (Map, Intel, Intel Scanner, Assets), which open in windows of their own, then **Settings**, **About** and **Quit**. With the [dock](#dock) on, which has the same list, Dopamisk opens Settings instead; the Main Window is in its `⋮` menu. The first time, both open.
 
-Settings has seven tabs: **Characters** (who is in the cycle order, per-character jump shortcuts, the main character, [EVE logins](#eve-logins)), **Display** (display mode, the preview layout, the cycle order, previews; on a page of their own the dock and the system tray), **Shortcuts** (the keys and mouse buttons for everything else), **Intel** (the intel channels, zKillboard, [websites that watch systems](docs/intel-sources.md), and where Local and the overview are in the EVE window, see below), **Alerts** ([what to be told about](#alerts)), **Mining** ([sites to mine](docs/mining-sources.md), for the map) and **EVE** (what EVE itself keeps for an account or a character, and [settings sync](#settings-sync) between characters). Changes apply live and are saved on their own. The windows take the EVE colour theme of the character ticked **Main** (Photon without one); the previews and the client list keep the `theme` of `config.toml`.
+Settings has seven tabs: **Characters** (who is in the cycle order, per-character jump shortcuts, the main character, [EVE logins](#eve-logins)), **Display** (display mode, the preview layout, the cycle order, previews; on a page of their own the dock and the system tray), **Shortcuts** (the keys and mouse buttons for everything else), **Intel** (the intel channels, zKillboard, [websites that watch systems](docs/intel-sources.md), and where Local and the overview are in the EVE window, see below), **Alerts** ([what to be told about](#alerts)), **Mining** ([sites to mine](docs/mining-sources.md), for the map) and **EVE** (what EVE itself keeps for an account or a character, see [EVE's own settings](#eves-own-settings), and [settings sync](#settings-sync) between characters). Changes apply live and are saved on their own, but for those to EVE's own files on the **EVE** tab: they wait for **Save** there, or for **Apply** in Sync. The windows take the EVE colour theme of the character ticked **Main** (Photon without one); the previews and the client list keep the `theme` of `config.toml`.
 
 Previews and the client list:
 - **Left-click-drag** to reposition; edges snap to adjacent windows
@@ -262,6 +262,18 @@ reserve = false    # lie over tiled and maximized windows (default: true, they m
 locked = true      # icons can't be dragged (default: false)
 order = ["intel", "map", "intel-scanner", "assets"]   # optional: features left out come last
 ```
+
+#### EVE's own settings
+
+**Settings > EVE** changes what EVE keeps in its files for each account or character, on these pages and in [Sync](#settings-sync):
+
+- **Window Layout** draws a character's screen in the game with its windows. Drag one to move it, or its edges to resize it; it snaps to the others, unless you hold Alt. **All Windows** lists those that are closed or under others too. **Also Save To** gives the whole layout to other characters.
+- **Drone Groups** has an account's drone groups, with the drones in the bay of one of its characters' ships: drag a drone to a group, or its name for all of them. Make, rename and remove groups, and star the favourite one for the ship. Which drones there are comes from the character's assets, so it needs an [EVE login](#eve-logins).
+- **Confirmations** lists the dialogs that have "Don't show again", with a column for each account: tick those that it shouldn't see.
+
+What you change waits for **Save**, and closing Settings asks about what isn't saved. Saving has to wait until every EVE client is closed, as EVE rewrites its files when it exits. All settings profiles are backed up first, as for Sync, and **Undo** takes back the last save. **Always Show Ship Names**, under Window Layout, is saved for all accounts as soon as you click it.
+
+To list your accounts and characters from the oldest on, Dopamisk asks ESI, EVE's public API, when each was created, by its ID. It asks once, without a login, and keeps the answers in `~/.cache/dopamisk/births.json`.
 
 #### Settings sync
 
