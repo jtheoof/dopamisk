@@ -279,6 +279,8 @@ mod tests {
                 hide_previews_unless_eve_focused: false,
                 preview_output: None,
                 outputs: Vec::new(),
+                monitors: Vec::new(),
+                running: Vec::new(),
             });
             let wm = focused(active);
             run_action(&wm, &state, Some(&live), &FORWARD, true).unwrap();

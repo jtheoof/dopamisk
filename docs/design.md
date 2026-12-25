@@ -1385,13 +1385,69 @@ left, by Back as by anything else.
 | Window | Its places |
 |---|---|
 | Dopamisk, About | one: nothing to go back to |
-| Settings | each tab; in EVE each page, not who is picked; in Alerts the list, a form, the steps of a new one; in Intel the tab and the form of a watcher; in Mining the tab and the form of a website |
+| Settings | each tab; in Display and in EVE each page, not who is picked; in Alerts the list, a form, the steps of a new one; in Intel the tab and the form of a watcher; in Mining the tab and the form of a website |
 | Map | a tab with the system picked, or none; for Nearby also what it's around |
 | Intel Scanner | each scan, also one that opens by a copy; the options |
 | Intel | Messages, and the messages of one system |
 | Assets | one: nothing to go back to |
 
 The dock and the notifications aren't windows one goes around in.
+
+## Preview Layout
+
+Settings > Display > Previews draws the monitors with a tile for each preview,
+to drag.
+
+- **Canvas**: `map-background` in a `border-field` frame, right under the
+  toolbar, as high as what it shows needs: 240 to 440 px. **Whole Monitor**, or
+  **Fit to Previews**, which shows only where the previews are. The − and +
+  buttons zoom on what's picked, or on all of them, and Ctrl+scroll at the
+  pointer; then the middle mouse button moves the view, or Space and the left
+  one, with a hand for a pointer. The monitor's
+  name and size are at the right of the toolbar, or on each monitor if several
+  are drawn. Under 1000 px of window, the previews' settings go under it
+  instead of beside it.
+- **Tile**: the client's live picture, or its portrait where the desktop
+  doesn't give one; the name on `surface-tooltip` along the bottom; its number
+  in the cycle order in the top left corner on `primary-fill`, none for one
+  that's not in it. Its edge is `positive` while its client runs. Picked, it's
+  as the active client's preview in the game: the name in the map's dark
+  colour on `primary`, and a 2 px `border-primary` edge. Under the pointer, a
+  step between: the name in `text-strong` on `primary-hover`. Whoever is at
+  its place has a face in a row under it, also one alone. Faces are as big on
+  every tile, a third of its width at most, 12 to 24 px, as an account has
+  three characters. A row ends 8 px before its tile does, to be told from the
+  next one's: where 12 px faces don't fit so, they're over each other in part,
+  the one running on top. It's over the tile where it'd cover another or leave
+  the monitor, and on it where neither has room, but for one alone whose
+  portrait is there already. The one running has a `positive` ring.
+- **Stack**: characters of one account at one place. The edges of up to two
+  more tiles show behind the first, and a face can be dragged out of its row.
+  Alts up to 16 px apart are a stack too. It shows who runs, or else the main,
+  or else the first. Characters of different accounts can overlap, but never
+  stack: those running are over the others, and another click on the one
+  picked picks the next under it.
+- **Several**: Ctrl+click picks one more, or one less. A drag that begins
+  beside the previews draws a box, `primary` with 15% of it inside, and picks
+  all it touches; with Ctrl, those picked before stay so. Each looks picked. A
+  drag of one moves them all, as far from each other as they were; a click on
+  one picks it alone. What's under the canvas says "3 previews", who they are,
+  and X and Y of their top left corner.
+- **Dragging**: a press is a drag after 4 px. The middle of the monitor has a
+  line each way, in `border-control`. Within 8 px, edges snap to the other
+  previews, to the monitor and to its middle, and the middle of what's dragged to
+  the monitor's, with a `primary` line; several snap by the box around them. Alt
+  places freely. Beside it, its position; over a tile of the same account,
+  "Stack with …", for one place only. Escape puts it back.
+- **Cycle order**: a line says which way Forward goes, over a turn for each
+  place: its number, who the tile shows, and the rest of the stack, small, under
+  them. It can't be clicked while it follows the layout; one's own can be
+  dragged. What's picked on the canvas isn't lit in it.
+- Changes apply at once, in the game too, and **Undo** takes them back one by
+  one. A slider's changes, or the arrow keys' for one tile, are one step.
+- **Keyboard**: each tile is a stop. Enter picks it, Ctrl+Enter adds it or
+  takes it out, Ctrl+A picks all and Escape none. The arrows move what's picked by
+  a pixel, by 10 with Shift. X and Y take numbers, and buttons split and stack.
 
 ## Friends and Hostiles
 

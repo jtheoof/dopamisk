@@ -32,9 +32,10 @@ use super::{logins, Screen, Shared};
 use crate::config::Config;
 use crate::eve_settings::accounts::Accounts;
 use crate::keys::ModifierChoice;
+use crate::panel::app::show_screen;
 use crate::panel::kit::{
-    column, frame, icons, modifier_items, picture, set_text, Button, ButtonRow, Checkbox, Choices,
-    Cut, Dropdown, InputEvent, InputState, KeyRecorder, Link, Note, Section, Spinner, TextInput,
+    column, icons, modifier_items, picture, set_text, Button, ButtonRow, Checkbox, Choices,
+    Dropdown, InputEvent, InputState, KeyRecorder, Link, Note, Section, Spinner, TextInput,
     Tip as _, Tone, Truncated,
 };
 use crate::panel::pilots::{Drawn, Viewer};
@@ -270,11 +271,6 @@ impl Characters {
         }
     }
 
-    /// Give `name` the place `to` in the cycle order.
-    fn move_to(&mut self, name: String, to: usize, cx: &mut Context<Self>) {
-        self.edit(cx, move |c| edit::move_to(c, &name, to));
-    }
-
     fn remove(&mut self, name: String, cx: &mut Context<Self>) {
         self.edit(cx, move |c| edit::remove(c, &name));
     }
@@ -322,16 +318,6 @@ mod edit {
         if !c.characters.iter().any(|n| n == name) {
             c.characters.push(name.to_string());
         }
-    }
-
-    /// Put `name` at `to` (clamped to the list).
-    pub fn move_to(c: &mut Config, name: &str, to: usize) {
-        let Some(from) = c.characters.iter().position(|n| n == name) else {
-            return;
-        };
-        let item = c.characters.remove(from);
-        let to = to.min(c.characters.len());
-        c.characters.insert(to, item);
     }
 
     pub fn remove(c: &mut Config, name: &str) {
@@ -548,12 +534,11 @@ impl CharactersView {
 
     fn cycling(&mut self, owner: &Owner, window: &mut Window, cx: &mut Context<Self>) -> Section {
         let section = Section::new("Cycling").help(
-            "Pick a portrait to see that character, and move this one with the arrows. Its \
-                 shortcut, with its modifier, jumps straight to its client: click the key, then \
+            "Its shortcut, with its modifier, jumps straight to its client: click the key, then \
                  press the new one (Esc keeps the old one). The keys for Forward and Backward \
                  are in Shortcuts. A character that isn't in the cycle order is skipped.",
         );
-        let Some((at, name)) = self.cycled(cx) else {
+        let Some((_, name)) = self.cycled(cx) else {
             if !owner.is_named() {
                 let says = "Its name isn't known yet: log in with it once, or in EVE Login.";
                 return section.child(Note::new(says, Tone::Secondary));
@@ -571,41 +556,10 @@ impl CharactersView {
                 .child(div().flex().py(size::S4).child(add));
         };
         let config = self.shared.config(cx);
-        let last = config.characters.len() - 1;
         let shortcut = config.character_hotkeys.get(&name);
         let key = shortcut.map(|h| h.vk).filter(|vk| *vk != 0);
         let modifier = shortcut.and_then(|h| h.modifier);
-        let places: Vec<_> = (0..=last)
-            .map(|i| self.place(i, i == at, window, cx))
-            .collect();
         (self.modifier).set(modifier_items(), Some(&modifier), window, cx);
-
-        let step = |id: &'static str, icon, says: String, to: Option<usize>| {
-            let (state, name) = (self.state.clone(), name.clone());
-            Button::icon_only(id, icon, says)
-                .disabled(to.is_none())
-                .on_click(move |_, _, cx| {
-                    let name = name.clone();
-                    if let Some(to) = to {
-                        state.update(cx, |s, cx| s.move_to(name, to, cx));
-                    }
-                })
-        };
-        let earlier = at.checked_sub(1);
-        let later = (at < last).then_some(at + 1);
-        let arrows = ButtonRow::new()
-            .button(step(
-                "earlier",
-                icons::MOVE_LEFT,
-                format!("Move {name} Earlier"),
-                earlier,
-            ))
-            .button(step(
-                "later",
-                icons::MOVE_RIGHT,
-                format!("Move {name} Later"),
-                later,
-            ));
 
         let (record, clear, remove) = (self.state.clone(), self.state.clone(), self.state.clone());
         let (to_record, to_clear, gone) = (name.clone(), name.clone(), name.clone());
@@ -621,10 +575,8 @@ impl CharactersView {
             });
         let remove = Button::new("remove", "Remove from Cycle Order")
             .on_click(move |_, _, cx| remove.update(cx, |s, cx| s.remove(gone.clone(), cx)));
-        let strip = div().flex().flex_wrap().gap(size::S4).children(places);
         section
-            .subtitle("Forward and Backward go through the characters in this order.")
-            .child(labelled("Place").child(strip).child(arrows))
+            .subtitle("Forward and Backward go through the clients of those in the cycle order.")
             .child(
                 labelled("Shortcut")
                     .child(
@@ -641,69 +593,19 @@ impl CharactersView {
                     ),
             )
             .child(labelled("").child(remove))
-    }
-
-    /// One in the cycle order: its portrait over its number, to pick it.
-    fn place(
-        &self,
-        i: usize,
-        is_picked: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let t = tokens(window, cx);
-        let name = self.shared.config(cx).characters[i].clone();
-        let files = self.state.read(cx).files.read(cx);
-        let mut all = files.owners(Who::Character).iter();
-        let owner = all.find(|o| o.name.eq_ignore_ascii_case(&name));
-        let face = owner.and_then(|o| face_of(o, face_side(window), self.shared.pilots.read(cx)));
-        let side = match window.viewport_size().width < size::PLACES_NARROW {
-            true => size::PLACE_PICTURE_SMALL,
-            false => size::PLACE_PICTURE,
-        };
-        let id = id("place", &name);
-        let focus = window
-            .use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
-        let keys = frame::KeyPress::new(&id, &focus, window, cx);
-        let (state, to_pick) = (self.state.clone(), name.clone());
-        gpui_base::Button::new(id)
-            .track_focus(&focus)
-            .accessibility_label(format!("{}, {name}", i + 1))
-            .aria_selected(is_picked)
-            .relative()
-            .flex()
-            .flex_col()
-            .items_center()
-            .flex_none()
-            .p(size::S2)
-            .border(size::LINE)
-            .cursor_pointer()
-            .text_size(text::DETAIL)
-            .map(|b| match is_picked {
-                true => b
-                    .border_color(color(t.border_primary))
-                    .bg(color(t.selected))
-                    .text_color(color(t.text_strong)),
-                false => b
-                    .border_color(gpui::transparent_black())
-                    .text_color(color(t.text_secondary))
-                    .hover(|s| s.bg(color(t.hover)).text_color(color(t.text))),
-            })
-            .map(|b| keys.listen(b))
-            .when(frame::shows_ring(&focus, window), |b| {
-                b.child(frame::focus_ring(Cut::None, color(t.border_primary)))
-            })
-            .child(picture(
-                face,
-                side,
-                icons::portrait(),
-                color(t.text_secondary),
-            ))
-            .child(format!("{}", i + 1))
-            .tip(name)
-            .on_click(move |_, _, cx| state.update(cx, |s, cx| s.pick(&to_pick, cx)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .min_h(size::CHECK_ROW)
+                    .text_size(text::BODY)
+                    .text_color(color(tokens(window, cx).text_secondary))
+                    .child("Its place in the order is set in\u{a0}")
+                    .child(Link::to("to-order", "Previews", |cx| {
+                        show_screen("Previews", cx)
+                    }))
+                    .child("."),
+            )
     }
 
     /// Adding one, by name or from those found.
@@ -985,21 +887,6 @@ mod tests {
         assert!(edit::check_name(&c, "A").is_err());
         assert!(edit::check_name(&c, "a").is_err());
         assert!(edit::check_name(&c, "B").is_ok());
-    }
-
-    #[test]
-    fn move_to_by_name() {
-        let mut c = config(&["A", "B", "C"]);
-        edit::move_to(&mut c, "A", 2);
-        assert_eq!(c.characters, ["B", "C", "A"]);
-        edit::move_to(&mut c, "A", 0);
-        assert_eq!(c.characters, ["A", "B", "C"]);
-        // Past the end: last.
-        edit::move_to(&mut c, "B", 9);
-        assert_eq!(c.characters, ["A", "C", "B"]);
-        // Someone else removed it meanwhile: nothing.
-        edit::move_to(&mut c, "Z", 0);
-        assert_eq!(c.characters, ["A", "C", "B"]);
     }
 
     #[test]

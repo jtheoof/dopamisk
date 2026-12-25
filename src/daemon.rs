@@ -95,11 +95,7 @@ impl Daemon {
         // both targeted cycling (switch N) and forward/backward cycling.
         // Stored on CycleState too so the cycle methods don't need it as
         // a parameter.
-        let character_order = if config.characters.is_empty() {
-            None
-        } else {
-            Some(config.characters.clone())
-        };
+        let character_order = crate::preview_positions::cycle_order(&config);
         match &character_order {
             Some(names) => println!("Loaded {} character(s) from config.toml", names.len()),
             None => println!(
@@ -145,11 +141,10 @@ impl Daemon {
         // within ~500ms — no daemon restart needed.
         let wm_clone = Arc::clone(&self.wm);
         let state_clone = Arc::clone(&self.state);
-        let mut last_order: Option<Vec<String>> = if self.config.characters.is_empty() {
-            None
-        } else {
-            Some(self.config.characters.clone())
-        };
+        let live_clone = Arc::clone(&self.live);
+        let mut last_order = (self.state.lock().unwrap())
+            .character_order()
+            .map(<[String]>::to_vec);
         // Shared listener-config mutexes; the hot-reload thread writes
         // fresh snapshots into them so the always-running listener
         // threads pick up panel-driven changes within ~200ms.
@@ -202,19 +197,20 @@ impl Daemon {
         std::thread::spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_millis(500));
             if let Ok(windows) = wm_clone.get_eve_windows() {
+                let running = windows.iter().map(|w| w.title.clone()).collect();
+                if let Ok(mut live) = live_clone.lock() {
+                    live.running = running;
+                }
                 state_clone.lock().unwrap().update_windows(windows);
             }
             // Re-read config.toml to detect changes to the characters list.
             if let Ok(fresh_config) = Config::load() {
-                let new_order = if fresh_config.characters.is_empty() {
-                    None
-                } else {
-                    Some(fresh_config.characters.clone())
-                };
+                // The layout of the previews may give it.
+                let new_order = crate::preview_positions::cycle_order(&fresh_config);
                 if new_order != last_order {
                     match &new_order {
                         Some(names) => {
-                            println!("Reloaded {} character(s) from config.toml", names.len())
+                            println!("New cycle order, of {} character(s)", names.len())
                         }
                         None => println!("Character list cleared in config.toml"),
                     }

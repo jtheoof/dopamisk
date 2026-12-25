@@ -2,6 +2,7 @@ use crate::alerts::rules::{AlertSettings, BuiltIn, Rule, Threat, When};
 use crate::assets::filter::AssetSettings;
 use crate::local_scan::Watch;
 use crate::mining::settings::{Filter, MiningSettings};
+use crate::preview_layout::Monitor;
 use crate::scanner::dscan;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -93,6 +94,11 @@ pub struct LiveSettings {
     /// preview manager for the panel's picker. Empty where per-monitor
     /// placement isn't supported (the panel hides the picker).
     pub outputs: Vec<OutputChoice>,
+    /// The monitors as the previews' positions have them, published by the
+    /// preview manager for the layout in the panel. Empty until it runs.
+    pub monitors: Vec<Monitor>,
+    /// The characters with an EVE client running, published by the daemon.
+    pub running: Vec<String>,
 }
 
 /// A monitor the preview manager can place previews on.
@@ -120,6 +126,8 @@ impl LiveSettings {
             hide_previews_unless_eve_focused: config.hide_previews_unless_eve_focused,
             preview_output: config.preview_output.clone(),
             outputs: Vec::new(),
+            monitors: Vec::new(),
+            running: Vec::new(),
         }))
     }
 }
