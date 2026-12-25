@@ -39,7 +39,7 @@
 
 pub mod alerts;
 #[cfg(unix)]
-mod capture_wayland;
+pub mod capture_wayland;
 pub mod detect;
 mod flag_colours;
 pub mod grid_alerts;

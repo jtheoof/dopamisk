@@ -1,6 +1,7 @@
-//! The Display screen: how Dopamisk shows the running clients (preview
-//! windows or the client list, on which monitor), the previews' options
-//! and size, opacity and frame rate, and keeping Dopamisk in the tray.
+//! The Display screen, in two pages. Previews: how Dopamisk shows the running
+//! clients (preview windows or the client list, on which monitor), where each
+//! preview is and the cycle order (`canvas`), and the previews' options, size,
+//! opacity and frame rate. Dock and Tray: what opens Dopamisk's windows.
 //!
 //! Each change goes to the running previews at once, through the shared
 //! `LiveSettings`, and to config.toml through the store.
@@ -15,14 +16,22 @@ use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, Focusable, IntoElement, Render,
     SharedString, Subscription, Window,
 };
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_kit_assets::IconName;
+
+mod canvas;
+mod layout;
 
 use super::{Screen, Shared};
 use crate::config::{Config, DisplayMode, DockSide, OutputChoice, MIN_PREVIEW_FPS};
+use canvas::Canvas;
+use layout::Layout;
+
+use crate::panel::history::{Arrival, Place};
 use crate::panel::kit::{
-    column, columns, icons, row, set_text, Button, ButtonRow, Checkbox, Choices, Dropdown, FormRow,
-    HelpIcon, InputEvent, InputState, Note, Radios, Section, SelectItem, Slider, SliderEvent,
-    SliderState, StepAction, TextInput, Tone,
+    column, columns, icons, row, set_text, Button, Checkbox, Choices, Dropdown, FormRow, HelpIcon,
+    InputEvent, InputState, Note, Radios, Section, SelectItem, Slider, SliderEvent, SliderState,
+    StepAction, Tabs, TextInput, Tone,
 };
 use crate::panel::layer;
 use crate::panel::theme::{color, size, text, tokens};
@@ -38,6 +47,9 @@ const MODES: [DisplayMode; 2] = [DisplayMode::Previews, DisplayMode::List];
 /// Where the dock can be, in the order of its radio buttons.
 const SIDES: [DockSide; 3] = [DockSide::Off, DockSide::Left, DockSide::Right];
 
+/// Its pages, and what links call them.
+const PAGES: [&str; 2] = ["Previews", "Dock and Tray"];
+
 /// What the preview manager publishes in the live settings for the
 /// panel: empty or `None` where it doesn't apply (the panel then hides
 /// the monitor dropdown or the Rate row).
@@ -50,6 +62,9 @@ struct Published {
 
 pub struct Display {
     shared: Shared,
+    /// The one shown, an index in [`PAGES`].
+    page: usize,
+    layout: Entity<Layout>,
     /// Width over height, kept while "Constrain aspect ratio" is on: the
     /// Size slider sets the width and the height follows.
     aspect: f64,
@@ -61,6 +76,18 @@ pub struct Display {
 }
 
 impl Display {
+    fn show(&mut self, page: usize, cx: &mut Context<Self>) {
+        self.page = page;
+        self.show_layout(cx);
+        cx.notify();
+    }
+
+    /// Tell the layout whether it's seen.
+    fn show_layout(&self, cx: &mut Context<Self>) {
+        let seen = self.visible && self.page == 0;
+        self.layout.update(cx, |l, cx| l.shown(seen, cx));
+    }
+
     fn set_mode(&mut self, mode: DisplayMode, cx: &mut Context<Self>) {
         self.shared.live(|l| l.display_mode = mode);
         self.shared.edit(cx, move |c| c.display_mode = mode);
@@ -156,6 +183,8 @@ impl Display {
     /// and in the config. With the aspect ratio constrained, the width is
     /// the Size slider: the height follows.
     fn set_field(&mut self, field: Field, value: u32, cx: &mut Context<Self>) {
+        let c = self.shared.config(cx);
+        let from = (c.preview_width, c.preview_height);
         let range = self.range(field, cx);
         let v = value.clamp(*range.start(), *range.end());
         match field {
@@ -186,6 +215,10 @@ impl Display {
                 self.shared.live(|l| l.preview_fps = v);
                 self.shared.edit(cx, move |c| c.preview_fps = v);
             }
+        }
+        if matches!(field, Field::Width | Field::Height) {
+            // Those side by side stay so.
+            self.layout.update(cx, |l, cx| l.resized(from, cx));
         }
     }
 
@@ -241,11 +274,15 @@ impl Display {
 impl Screen for Display {
     const TITLE: &'static str = "Display";
     const ICON: IconName = icons::DISPLAY;
+    const FILLS: bool = true;
     type View = DisplayView;
 
     fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
+        let layout = cx.new(|cx| Layout::new(shared, cx));
         let c = shared.config(cx);
         let mut display = Display {
+            page: 0,
+            layout,
             shared: shared.clone(),
             aspect: aspect_ratio_of(c.preview_width, c.preview_height),
             published: Published::default(),
@@ -272,6 +309,29 @@ impl Screen for Display {
             self.read_published(cx);
             self.poll(cx);
         }
+        self.show_layout(cx);
+    }
+
+    fn has_page(title: &str) -> bool {
+        PAGES.contains(&title)
+    }
+
+    fn show_page(&mut self, title: &str, cx: &mut Context<Self>) {
+        if let Some(page) = PAGES.iter().position(|p| *p == title) {
+            self.show(page, cx);
+        }
+    }
+
+    fn place(&self, _: &App) -> Place {
+        Place::new(self.page)
+    }
+
+    fn go(&mut self, to: &Place, cx: &mut Context<Self>) -> Arrival {
+        let Some(&page) = to.get::<usize>() else {
+            return Arrival::Gone;
+        };
+        self.show(page, cx);
+        Arrival::There
     }
 }
 
@@ -426,6 +486,7 @@ pub struct DisplayView {
     monitor: Choices<Monitor>,
     dock_monitor: Choices<Monitor>,
     fields: Vec<FieldWidgets>,
+    canvas: Entity<Canvas>,
     _subs: Vec<Subscription>,
 }
 
@@ -499,7 +560,10 @@ impl DisplayView {
                 input,
             });
         }
+        let layout = state.read(cx).layout.clone();
+        let canvas = cx.new(|cx| Canvas::new(&layout, shared, window, cx));
         let mut view = DisplayView {
+            canvas,
             state,
             shared: shared.clone(),
             monitor,
@@ -604,6 +668,7 @@ impl DisplayView {
         label: &'static str,
         field: Field,
         help: Option<Help>,
+        beside: bool,
         window: &Window,
         cx: &App,
     ) -> FormRow {
@@ -616,38 +681,40 @@ impl DisplayView {
             let v = field.value(state.read(cx).shared.config(cx)).to_string();
             set_text(&input, &v, window, cx);
         });
-        FormRow::new(label)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(size::NUMBER_FIELD)
-                    .flex()
-                    .child(Slider::new(&w.slider, label)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(size::S8)
-                    .child(div().w(size::NUMBER_FIELD).child(number))
-                    // A column of its own, so the inputs line up.
-                    .child(
-                        div()
-                            .w(size::S24)
-                            .text_size(text::BODY)
-                            .text_color(color(t.text_secondary))
-                            .child(field.unit()),
-                    )
-                    // A `?`, or its room when another row has one, so the
-                    // inputs line up.
-                    .map(|d| match help {
-                        Some(Help::Text(h)) => {
-                            d.child(HelpIcon::new(("display-field-help", field as usize), h))
-                        }
-                        Some(Help::Room) => d.child(div().flex_none().w(size::ICON)),
-                        None => d,
-                    }),
-            )
+        let form = FormRow::new(label);
+        // Too narrow for the labels too, beside the layout.
+        let form = if beside { form.stacked() } else { form };
+        form.child(
+            div()
+                .flex_1()
+                .min_w(size::NUMBER_FIELD)
+                .flex()
+                .child(Slider::new(&w.slider, label)),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(size::S8)
+                .child(div().w(size::NUMBER_FIELD).child(number))
+                // A column of its own, so the inputs line up.
+                .child(
+                    div()
+                        .w(size::S24)
+                        .text_size(text::BODY)
+                        .text_color(color(t.text_secondary))
+                        .child(field.unit()),
+                )
+                // A `?`, or its room when another row has one, so the
+                // inputs line up.
+                .map(|d| match help {
+                    Some(Help::Text(h)) => {
+                        d.child(HelpIcon::new(("display-field-help", field as usize), h))
+                    }
+                    Some(Help::Room) => d.child(div().flex_none().w(size::ICON)),
+                    None => d,
+                }),
+        )
     }
 
     fn mode_section(&self, config: &Config, cx: &App) -> Section {
@@ -660,55 +727,59 @@ impl DisplayView {
                  always-on-top window of names.",
             )
             .child(
-                FormRow::new("Mode").child(
-                    Radios::new("display-mode", ["Previews", "Client List"])
-                        .selected(mode)
-                        .on_select(move |i, _, cx| {
-                            state.update(cx, |s, cx| s.set_mode(MODES[i], cx))
-                        }),
-                ),
+                FormRow::new("Mode")
+                    .child(
+                        Radios::new("display-mode", ["Previews", "Client List"])
+                            .selected(mode)
+                            .on_select(move |i, _, cx| {
+                                state.update(cx, |s, cx| s.set_mode(MODES[i], cx))
+                            }),
+                    )
+                    .children(self.restack(cx)),
             );
         // Only where the preview manager publishes the monitors (the
         // Wayland previews).
         if !self.state.read(cx).published.outputs.is_empty() {
             sec = sec.child(FormRow::new("Preview Monitor").child(Dropdown::new(&self.monitor)));
         }
-        sec = sec.child(Self::with_help(
-            self.checkbox(
-                "lock-positions",
-                "Lock Positions",
-                config.positions_locked,
-                Display::set_locked,
-            ),
-            "lock-positions-help",
-            "Previews and the client list can't be dragged while this is on.",
-        ));
-        // Hidden on GNOME Wayland: the compositor doesn't let Dopamisk
-        // place windows, so restacking can't do anything.
-        if self.shared.status.read(cx).restack_supported {
-            let state = self.state.clone();
-            sec = sec.child(
-                ButtonRow::new()
-                    .button(
-                        Button::new("restack", "Restack EVE Windows")
-                            .on_click(move |_, _, cx| state.update(cx, |s, cx| s.restack(cx))),
-                    )
-                    .trailing(HelpIcon::new(
-                        "restack-help",
-                        "Stack every EVE client window on top of each other, centred.",
-                    )),
-            );
-            if let Some(e) = &self.state.read(cx).restack_error {
-                sec = sec.child(Note::new(
-                    format!("Couldn't restack the EVE windows: {e}"),
-                    Tone::Negative,
-                ));
-            }
+        if let Some(e) = &self.state.read(cx).restack_error {
+            sec = sec.child(Note::new(
+                format!("Couldn't restack the EVE windows: {e}"),
+                Tone::Negative,
+            ));
         }
         sec
     }
 
-    fn previews_section(&self, config: &Config, window: &Window, cx: &App) -> Section {
+    /// Not on GNOME Wayland: the compositor doesn't let Dopamisk place
+    /// windows, so restacking can't do anything.
+    fn restack(&self, cx: &App) -> Option<AnyElement> {
+        let supported = self.shared.status.read(cx).restack_supported;
+        let state = self.state.clone();
+        supported.then(|| {
+            row()
+                // At the end of the line, or on one of its own.
+                .flex_1()
+                .justify_end()
+                .child(
+                    Button::new("restack", "Restack EVE Windows")
+                        .on_click(move |_, _, cx| state.update(cx, |s, cx| s.restack(cx))),
+                )
+                .child(HelpIcon::new(
+                    "restack-help",
+                    "Stack every EVE client window on top of each other, centred.",
+                ))
+                .into_any_element()
+        })
+    }
+
+    fn previews_section(
+        &self,
+        config: &Config,
+        beside: bool,
+        window: &Window,
+        cx: &App,
+    ) -> Section {
         let published = &self.state.read(cx).published;
         let mut sec = Section::new("Previews")
             .subtitle("A live thumbnail of each EVE client.")
@@ -730,6 +801,17 @@ impl DisplayView {
                 config.hide_previews_unless_eve_focused,
                 Display::set_hide_unfocused,
             ))
+            .child(Self::with_help(
+                self.checkbox(
+                    "lock-positions",
+                    "Lock Positions",
+                    config.positions_locked,
+                    Display::set_locked,
+                ),
+                "lock-positions-help",
+                "Previews and the client list can't be dragged in the game while this is on. The \
+                 layout here still moves them.",
+            ))
             .child(self.checkbox(
                 "constrain-aspect",
                 "Constrain Aspect Ratio",
@@ -747,15 +829,16 @@ impl DisplayView {
                 Some(Help::Text(
                     "Sets the previews' width; their height follows, keeping their shape.",
                 )),
+                beside,
                 window,
                 cx,
             ));
         } else {
             sec = sec
-                .child(self.field_row("Width", Field::Width, room, window, cx))
-                .child(self.field_row("Height", Field::Height, room, window, cx));
+                .child(self.field_row("Width", Field::Width, room, beside, window, cx))
+                .child(self.field_row("Height", Field::Height, room, beside, window, cx));
         }
-        sec = sec.child(self.field_row("Opacity", Field::Opacity, room, window, cx));
+        sec = sec.child(self.field_row("Opacity", Field::Opacity, room, beside, window, cx));
         // Wayland previews only: elsewhere no maximum is published.
         if rate {
             sec = sec.child(self.field_row(
@@ -766,6 +849,7 @@ impl DisplayView {
                      is smoother, but costs GPU time and can make background clients draw \
                      more.",
                 )),
+                beside,
                 window,
                 cx,
             ));
@@ -885,13 +969,55 @@ impl DisplayView {
 impl Render for DisplayView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let config = self.shared.config(cx).clone();
-        let clients = column(size::SECTION_GAP)
-            .child(self.mode_section(&config, cx))
-            .child(self.previews_section(&config, window, cx));
-        let dopamisk = column(size::SECTION_GAP)
-            .child(self.dock_section(&config, cx))
-            .child(self.tray_section(&config, cx));
-        columns([clients, dopamisk])
+        let t = tokens(window, cx);
+        let page = self.state.read(cx).page;
+        let body = if page == 0 {
+            let beside = window.viewport_size().width >= size::LAYOUT_BESIDE;
+            let main = column(size::SECTION_GAP)
+                .child(self.mode_section(&config, cx))
+                .child(self.canvas.clone());
+            let settings = self.previews_section(&config, beside, window, cx);
+            match beside {
+                true => div()
+                    .flex()
+                    .items_start()
+                    .gap(size::S16)
+                    .child(main.flex_1().min_w_0())
+                    .child(div().flex_none().w(size::LAYOUT_SIDE).child(settings)),
+                false => main.child(settings),
+            }
+        } else {
+            columns([
+                self.dock_section(&config, cx),
+                self.tray_section(&config, cx),
+            ])
+        };
+        let state = self.state.clone();
+        let tabs = Tabs::new("display-pages", PAGES)
+            .selected(page)
+            .on_select(move |i, _, cx| state.update(cx, |s, cx| s.show(i, cx)));
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(
+                div()
+                    .flex_none()
+                    .px(size::S8)
+                    .border_b(size::LINE)
+                    .border_color(color(t.divider))
+                    .child(tabs),
+            )
+            .child(
+                div().flex_1().min_h_0().child(
+                    div()
+                        .id(PAGES[page])
+                        .size_full()
+                        .p(size::S16)
+                        .child(body)
+                        .overflow_y_scrollbar(),
+                ),
+            )
     }
 }
 

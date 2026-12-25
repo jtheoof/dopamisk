@@ -168,7 +168,7 @@ impl TestDaemon {
         }
         // Capture both stdout and stderr to log files. Stdout carries
         // the daemon's confirmation messages — including the
-        // "Reloaded N character(s) from config.toml" line that
+        // "New cycle order, of N character(s)" line that
         // `rewrite_config` polls on to know its config write was
         // actually picked up (instead of guessing with a sleep).
         // Stderr is dumped on send-failure for diagnostics.
@@ -305,7 +305,7 @@ impl TestDaemon {
     /// never reads a half-written file (Windows `std::fs::write`
     /// truncates before writing, which the daemon's hot-reload could
     /// race with and parse-fail silently). The completion handshake
-    /// polls the daemon's stdout log for "Reloaded N character(s)"
+    /// polls the daemon's stdout log for "New cycle order"
     /// — the daemon emits this line on every successful reload that
     /// changes the character list. Falls back to a plain sleep after
     /// a generous deadline so a non-character-changing config write
@@ -323,13 +323,13 @@ impl TestDaemon {
 
         // Any one of these log lines confirms the daemon's hot-reload
         // thread processed our new config:
-        //   - "Reloaded N character(s) ..."     — character_order changed
+        //   - "New cycle order, of N ..."       — character_order changed
         //   - "Character list cleared ..."      — character_order cleared
         //   - "Hot-reload: mouse config ..."    — mouse_device_path / buttons / enable_mouse
         //   - "Hot-reload: keyboard config ..." — keyboard_device_path / character_hotkeys / etc.
         //   - "Hot-reload: hotkey config ..."   — Windows-only RegisterHotKey rebind path
         const RELOAD_MARKERS: &[&str] = &[
-            "Reloaded ",
+            "New cycle order",
             "Character list cleared",
             "Hot-reload: mouse config",
             "Hot-reload: keyboard config",

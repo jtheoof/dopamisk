@@ -140,9 +140,18 @@ pub mod size {
     /// The portraits of the cycle order, and in a narrow window.
     pub const PLACE_PICTURE: Pixels = px(40.);
     pub const PLACE_PICTURE_SMALL: Pixels = px(28.);
-    /// A window narrower than this has the small ones.
-    pub const PLACES_NARROW: Pixels = px(900.);
     pub const CARD_FOOT: Pixels = px(22.);
+    /// The preview layout: how high its canvas gets, a face in a stack, how
+    /// far the ones behind the first come out, and what's picked, under it.
+    pub const LAYOUT_MIN_H: Pixels = px(240.);
+    pub const LAYOUT_MAX_H: Pixels = px(440.);
+    pub const LAYOUT_FACE: Pixels = px(24.);
+    pub const LAYOUT_FACE_MIN: Pixels = px(12.);
+    pub const LAYOUT_BEHIND: Pixels = px(3.);
+    pub const LAYOUT_STRIP: Pixels = px(66.);
+    /// The previews' settings beside it, and how wide the window is then.
+    pub const LAYOUT_SIDE: Pixels = px(340.);
+    pub const LAYOUT_BESIDE: Pixels = px(1000.);
     /// The grip at the left of a character that can be moved.
     pub const GRIP: Pixels = px(16.);
     /// A question over a window.

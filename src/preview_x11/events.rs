@@ -9,7 +9,9 @@ use x11rb::protocol::damage::ConnectionExt as _;
 use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt as _, EventMask, GrabMode};
 use x11rb::protocol::Event;
 
+use crate::eve_settings::accounts::Accounts;
 use crate::preview_common::{snap_position, DRAG_THRESHOLD_PX, SNAP_THRESHOLD_PX};
+use crate::preview_layout;
 
 use super::{DragTarget, MutexExt as _, PreviewManager};
 
@@ -332,8 +334,11 @@ impl PreviewManager {
                     let _ = self.conn.ungrab_pointer(ev.time);
                 }
                 if was_dragged {
+                    let accounts = Accounts::load().unwrap_or_default();
                     let mut positions = self.positions.lock_recover();
-                    positions.set(character_name, x as i32, y as i32);
+                    let (to, spots) = ((x.into(), y.into()), &mut positions.positions);
+                    // With the alts that share its place.
+                    preview_layout::move_place(&character_name, to, spots, &accounts);
                     positions.save();
                 } else {
                     let _ = self.activate_source(source_id);

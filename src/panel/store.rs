@@ -306,7 +306,7 @@ fn write_edits(path: &Path, fallback: &Config, edits: &[Edit]) -> Result<Config,
 /// a reader sees the old file or the new one, never half of one. A link
 /// (to a dotfiles repository, say) stays one: the file it leads to is
 /// replaced, and keeps its permissions.
-fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     let path = &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let dir = path.parent().ok_or("no folder")?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;

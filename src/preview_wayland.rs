@@ -35,7 +35,7 @@
 //! Chrome is rendered at scale 1.
 
 use anyhow::{Context, Result};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::os::fd::AsFd;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -109,11 +109,13 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::{
 
 use crate::config::{DisplayMode, LiveSettings, OutputChoice, MIN_PREVIEW_FPS};
 use crate::cycle_state::CycleState;
+use crate::eve_settings::accounts::Accounts;
 use crate::preview_common::{
     focus_keeps_previews, preview_should_hide, snap_position, DragRect, DragState, FocusGate,
     DRAG_THRESHOLD_PX, SNAP_THRESHOLD_PX,
 };
-use crate::preview_positions::PreviewPositions;
+use crate::preview_layout::{self, Monitor, Rect, Spots};
+use crate::preview_positions::{self, PreviewPositions};
 use crate::preview_x11::{
     list_window_height, thumbnail_size, BORDER_WIDTH, LIST_BORDER, LIST_ROW_HEIGHT,
     LIST_ROW_LEFT_PAD, LIST_ROW_RIGHT_PAD, LIST_ROW_TOP_PAD, LIST_TITLE_STRIP_HEIGHT, LIST_WIDTH,
@@ -633,10 +635,13 @@ struct Manager {
     state: Arc<Mutex<CycleState>>,
     live: Arc<Mutex<LiveSettings>>,
     positions: Arc<Mutex<PreviewPositions>>,
+    /// How many of the changes made elsewhere to them were looked at.
+    seen_changes: u64,
+    /// The positions as they were then.
+    seen_spots: Spots,
 
     previews: HashMap<u64, Preview>,
     next_id: u64,
-    next_offset: i32,
     /// Character name of the focused EVE client, if any.
     active_character: Option<String>,
     /// Whether focus is away from EVE (and the panel), for "hide
@@ -753,10 +758,11 @@ impl Manager {
             wm,
             state,
             live,
-            positions: Arc::new(Mutex::new(PreviewPositions::load())),
+            positions: preview_positions::shared(),
+            seen_changes: preview_positions::changes(),
+            seen_spots: preview_positions::shared().lock_recover().positions.clone(),
             previews: HashMap::new(),
             next_id: 1,
-            next_offset: 0,
             active_character: None,
             focus_gate: FocusGate::default(),
             capture_interval: Duration::from_secs(1) / FALLBACK_MAX_FPS,
@@ -867,6 +873,7 @@ impl Manager {
             self.last_reconcile = Instant::now();
         }
         self.apply_drag_moves();
+        self.follow_layout();
         self.start_captures(qh);
     }
 
@@ -915,7 +922,8 @@ impl Manager {
             .map(|w| w.title.clone())
             .collect();
 
-        let mut desired: HashMap<String, ExtForeignToplevelHandleV1> = HashMap::new();
+        // By name, so that new ones line up in the same order each time.
+        let mut desired: BTreeMap<String, ExtForeignToplevelHandleV1> = BTreeMap::new();
         for handle in self.toplevel_list.toplevels() {
             let Some(info) = self.toplevel_list.info(handle) else {
                 continue;
@@ -1016,6 +1024,72 @@ impl Manager {
         })
     }
 
+    /// The monitors, as the panel draws them.
+    fn monitors(&self) -> Vec<Monitor> {
+        (self.output_state.outputs())
+            .filter_map(|o| {
+                let info = self.output_state.info(&o)?;
+                let (at, size) = (info.logical_position?, info.logical_size?);
+                Some(Monitor {
+                    name: info.name?,
+                    rect: Rect::new(at, size),
+                })
+            })
+            .collect()
+    }
+
+    /// Move the previews to where the panel, or another Dopamisk, put them.
+    fn follow_layout(&mut self) {
+        let changes = preview_positions::changes();
+        if changes == self.seen_changes {
+            return;
+        }
+        self.seen_changes = changes;
+        let rects: Vec<OutRect> = self.output_rects().into_iter().map(|(_, r)| r).collect();
+        let mut elsewhere = Vec::new();
+        let spots: HashMap<u64, (i32, i32)> = {
+            let positions = self.positions.lock_recover();
+            let now = positions.positions.clone();
+            let before = std::mem::replace(&mut self.seen_spots, now);
+            // Only those that changed: one may be off its spot, for a monitor
+            // that's gone or because its client is on another.
+            (self.previews.values())
+                .filter(|p| !p.drag.active)
+                .filter_map(|p| Some((p, positions.get(&p.name)?)))
+                .filter(|(p, at)| before.get(&p.name) != Some(at))
+                .map(|(p, at)| (p.id, at))
+                .collect()
+        };
+        for (id, at) in spots {
+            let Some(p) = self.previews.get_mut(&id) else {
+                continue;
+            };
+            let here = OutRect {
+                x: p.output_origin.0,
+                y: p.output_origin.1,
+                w: p.output_size.0,
+                h: p.output_size.1,
+            };
+            let size = (p.width as i32, p.height as i32);
+            let on = output_index_at(&rects, at.0, at.1).map(|i| rects[i]);
+            if on.is_some_and(|on| on != here) {
+                // A layer surface's output is fixed when it's made.
+                elsewhere.push(id);
+                continue;
+            }
+            let (x, y) = here.clamp_box(at.0, at.1, size.0, size.1);
+            if (x, y) != (p.x, p.y) {
+                (p.x, p.y) = (x, y);
+                p.apply_margins();
+                p.layer.commit();
+            }
+        }
+        for id in elsewhere {
+            self.previews.remove(&id);
+            self.needs_reconcile = true;
+        }
+    }
+
     /// Share the connected monitors with the config panel's picker.
     fn publish_outputs(&self) {
         let mut outputs: Vec<(i32, i32, OutputChoice)> = self
@@ -1029,6 +1103,8 @@ impl Manager {
             })
             .collect();
         // Left-to-right, top-to-bottom, like the physical layout.
+        let mut monitors = self.monitors();
+        monitors.sort_by_key(|m| (m.rect.x, m.rect.y));
         outputs.sort_by_key(|(x, y, _)| (*x, *y));
         let fastest = self
             .output_state
@@ -1041,6 +1117,7 @@ impl Manager {
             .unwrap_or(FALLBACK_MAX_FPS);
         let mut live = self.live.lock_recover();
         live.outputs = outputs.into_iter().map(|(_, _, c)| c).collect();
+        live.monitors = monitors;
         live.preview_fps_max = Some(fastest);
     }
 
@@ -1074,14 +1151,25 @@ impl Manager {
         if moves.is_empty() {
             return;
         }
+        let accounts = Accounts::load().unwrap_or_default();
         let mut positions = self.positions.lock_recover();
-        for (id, name, (x, y)) in moves {
-            positions.set(name, x, y);
+        for (id, name, at) in moves {
+            // With the alts that share its place.
+            preview_layout::move_place(&name, at, &mut positions.positions, &accounts);
             self.previews.remove(&id);
         }
-        positions.save();
+        positions.save_own();
         drop(positions);
         self.needs_reconcile = true;
+    }
+
+    /// Room on `output` for a preview that has no position yet.
+    fn free_position(&self, output: OutRect, size: (i32, i32)) -> (i32, i32) {
+        let on = Rect::new((output.x, output.y), (output.w, output.h));
+        let shown = self.previews.values().map(|p| (p.x, p.y));
+        let positions = self.positions.lock_recover();
+        let taken: Vec<_> = positions.positions.values().copied().chain(shown).collect();
+        preview_layout::free_spot(on, size, &taken)
     }
 
     /// Output containing (x, y), else the first known output.
@@ -1115,7 +1203,13 @@ impl Manager {
         width: u32,
         height: u32,
     ) -> Result<()> {
-        let saved = self.positions.lock_recover().get(name);
+        // Its own spot, or its account's.
+        let own = self.positions.lock_recover().get(name);
+        let saved = own.or_else(|| {
+            let accounts = Accounts::load().ok()?;
+            let positions = self.positions.lock_recover();
+            preview_layout::spot_of(name, &positions.positions, &accounts)
+        });
         let rects: Vec<OutRect> = self.output_rects().into_iter().map(|(_, r)| r).collect();
         let (pw, ph) = (width as i32, height as i32);
         let placed = match self.target_output(name) {
@@ -1124,11 +1218,7 @@ impl Manager {
             Some(t) => Some(
                 saved
                     .and_then(|pos| carry_to_output(t, pos, &rects, pw, ph))
-                    .unwrap_or_else(|| {
-                        let off = self.next_offset;
-                        self.next_offset = (self.next_offset + 32) % 320;
-                        default_position(t, off)
-                    }),
+                    .unwrap_or_else(|| self.free_position(t, (pw, ph))),
             ),
             None => saved.filter(|(x, y)| output_index_at(&rects, *x, *y).is_some()),
         };
@@ -1141,11 +1231,15 @@ impl Manager {
                     .first()
                     .copied()
                     .ok_or_else(|| anyhow::anyhow!("no outputs with known geometry"))?;
-                let off = self.next_offset;
-                self.next_offset = (self.next_offset + 32) % 320;
-                default_position(base, off)
+                self.free_position(base, (pw, ph))
             }
         };
+        if own.is_none() {
+            // So that the layout in the panel has it.
+            let mut positions = self.positions.lock_recover();
+            positions.set(name.to_string(), x, y);
+            positions.save_own();
+        }
         let (output, output_origin, output_size) = self
             .pick_output(x, y)
             .ok_or_else(|| anyhow::anyhow!("no outputs with known geometry"))?;
@@ -1339,7 +1433,7 @@ impl Manager {
                 {
                     let mut positions = self.positions.lock_recover();
                     positions.list_position = Some(pos);
-                    positions.save();
+                    positions.save_own();
                     drop(positions);
                     self.list = None;
                 }
@@ -2016,8 +2110,9 @@ impl Manager {
             }
             return;
         }
+        let accounts = Accounts::load().unwrap_or_default();
         let mut positions = self.positions.lock_recover();
-        positions.set(name, x, y);
+        preview_layout::move_place(&name, (x, y), &mut positions.positions, &accounts);
         positions.save();
         drop(positions);
         self.set_cursor(CursorIcon::Pointer);
@@ -3124,6 +3219,8 @@ mod tests {
             hide_previews_unless_eve_focused: false,
             preview_output: None,
             outputs: Vec::new(),
+            monitors: Vec::new(),
+            running: Vec::new(),
         }));
         let (mut queue, mut m) = Manager::connect(
             Arc::new(NoWm),
@@ -3282,6 +3379,8 @@ mod tests {
             hide_previews_unless_eve_focused: false,
             preview_output: None,
             outputs: Vec::new(),
+            monitors: Vec::new(),
+            running: Vec::new(),
         }));
         let font = FontSettings {
             font: std::env::var("DOPAMISK_TEST_FONT").ok(),

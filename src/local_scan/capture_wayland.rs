@@ -7,6 +7,9 @@
 //! into a shm buffer, which the CPU reads. Windows covered by others, or
 //! on another workspace, are captured as long as the compositor keeps
 //! rendering them; a minimized client sends no frames.
+//!
+//! The live tiles of the preview layout (`crate::live_tiles`) take theirs the
+//! same way, on a connection of their own while they're seen: see [`Taker`].
 
 use anyhow::{Context, Result};
 use image::RgbImage;
@@ -95,18 +98,56 @@ struct Grabber {
     capture_manager: ExtImageCopyCaptureManagerV1,
     sessions: HashMap<u64, Session>,
     next_id: u64,
+    taker: Box<dyn Taker>,
+}
+
+/// What the frames are for: says when one is taken, and gets it.
+pub trait Taker: Send {
+    /// The EVE windows there are now, by character.
+    fn windows(&mut self, characters: Vec<String>);
+    /// Nobody needs frames any more: the thread ends.
+    fn over(&self) -> bool {
+        false
+    }
+    /// Whether every client's next frame is for a snapshot.
+    fn snapshot(&self) -> bool {
+        false
+    }
+    /// Whether to take one of `character`, `since` after the last, when its
+    /// turn is every `gap`.
+    fn due(&self, character: &str, since: Duration, gap: Duration) -> bool;
+    fn took(&mut self, frame: Frame);
+}
+
+/// A client's frame, while it's in the buffer.
+pub struct Frame<'a> {
+    pub character: &'a str,
+    pub width: u32,
+    pub height: u32,
+    /// B, G, R and one that's not used, by rows without gaps.
+    pub bgrx: &'a [u8],
+    snapshot: bool,
+}
+
+/// The threat watchers' frames.
+struct Watchers {
     shared: Arc<Shared>,
     shots: Sender<Shot>,
 }
 
-/// Start grabbing frames in a background thread. Fails when the
-/// compositor lacks the protocols (the scanner then can't run).
+/// Start grabbing the threat watchers' frames in a background thread. Fails
+/// when the compositor lacks the protocols (the scanner then can't run).
 pub fn spawn(shared: Arc<Shared>, shots: Sender<Shot>) -> Result<()> {
+    spawn_for(Box::new(Watchers { shared, shots }))
+}
+
+/// The same, for whoever takes them.
+pub fn spawn_for(taker: Box<dyn Taker>) -> Result<()> {
     let (tx, rx) = std::sync::mpsc::channel::<Result<()>>();
     std::thread::Builder::new()
         .name("local-scan-wayland".into())
         .spawn(move || {
-            let (mut queue, mut grabber) = match Grabber::connect(shared, shots) {
+            let (mut queue, mut grabber) = match Grabber::connect(taker) {
                 Ok(v) => {
                     let _ = tx.send(Ok(()));
                     v
@@ -128,8 +169,61 @@ pub fn spawn(shared: Arc<Shared>, shots: Sender<Shot>) -> Result<()> {
     })
 }
 
+impl Taker for Watchers {
+    fn windows(&mut self, characters: Vec<String>) {
+        *super::lock(&self.shared.windows) = characters.into_iter().collect();
+    }
+
+    fn snapshot(&self) -> bool {
+        self.shared.snapshot.swap(false, Ordering::Relaxed)
+    }
+
+    fn due(&self, character: &str, since: Duration, gap: Duration) -> bool {
+        if !self.shared.wanted() {
+            return false;
+        }
+        // Local: its turn in its system. The overview: every client.
+        let local = self.shared.watching(Watch::Local);
+        let local_due = local && since >= gap && !self.shared.resting(character);
+        local_due || self.shared.grid_gap().is_some_and(|gap| since >= gap)
+    }
+
+    fn took(&mut self, frame: Frame) {
+        let (width, height, bytes) = (frame.width, frame.height, frame.bgrx);
+        let shared = &self.shared;
+        let crop = |watch| {
+            shared.watching(watch).then(|| {
+                let region = shared.region_for(watch, frame.character);
+                let scale = match region.and_then(|(r, _)| r.client) {
+                    Some([cw, ch]) if cw > 0 && ch > 0 => {
+                        (width as f32 / cw as f32, height as f32 / ch as f32)
+                    }
+                    _ => (1.0, 1.0),
+                };
+                Crop {
+                    image: region
+                        .and_then(|(r, _)| r.in_frame(width, height))
+                        .map(|(x, y, w, h)| bgrx_to_rgb(bytes, width, x, y, w, h)),
+                    scale,
+                    trial: region.is_some_and(|(_, trial)| trial),
+                    region: region.map(|(r, _)| r),
+                }
+            })
+        };
+        let (local, grid) = (crop(Watch::Local), crop(Watch::Grid));
+        let full = (frame.snapshot).then(|| bgrx_to_rgb(bytes, width, 0, 0, width, height));
+        let _ = self.shots.send(Shot {
+            character: frame.character.to_string(),
+            size: (width, height),
+            local,
+            grid,
+            full,
+        });
+    }
+}
+
 impl Grabber {
-    fn connect(shared: Arc<Shared>, shots: Sender<Shot>) -> Result<(EventQueue<Self>, Self)> {
+    fn connect(taker: Box<dyn Taker>) -> Result<(EventQueue<Self>, Self)> {
         let conn = Connection::connect_to_env().context("connect to Wayland display")?;
         let (globals, queue) = registry_queue_init::<Self>(&conn).context("registry init")?;
         let qh = queue.handle();
@@ -155,14 +249,13 @@ impl Grabber {
             capture_manager,
             sessions: HashMap::new(),
             next_id: 0,
-            shared,
-            shots,
+            taker,
         };
         Ok((queue, grabber))
     }
 
     fn run(&mut self, queue: &mut EventQueue<Self>) -> Result<()> {
-        loop {
+        while !self.taker.over() {
             queue.dispatch_pending(self).context("dispatch")?;
             queue.flush().context("flush")?;
             if let Some(guard) = queue.prepare_read() {
@@ -195,6 +288,7 @@ impl Grabber {
             self.reconcile(&qh);
             self.start_captures(&qh);
         }
+        Ok(())
     }
 
     /// One session per "EVE - <name>" window.
@@ -208,14 +302,15 @@ impl Grabber {
                 windows.push((handle.clone(), name.to_string()));
             }
         }
-        *super::lock(&self.shared.windows) = windows.iter().map(|w| w.1.clone()).collect();
+        let names = windows.iter().map(|w| w.1.clone()).collect();
+        self.taker.windows(names);
         self.sessions.retain(|_, s| {
             !s.stopped
                 && windows
                     .iter()
                     .any(|(h, name)| *h == s.handle && *name == s.character)
         });
-        let snapshot = self.shared.snapshot.swap(false, Ordering::Relaxed);
+        let snapshot = self.taker.snapshot();
         for (handle, character) in windows {
             if !self.sessions.values().any(|s| s.handle == handle) {
                 let id = self.next_id;
@@ -251,20 +346,12 @@ impl Grabber {
     }
 
     fn start_captures(&mut self, qh: &QueueHandle<Self>) {
-        if !self.shared.wanted() {
-            return;
-        }
-        let local = self.shared.watching(Watch::Local);
-        let grid_gap = self.shared.grid_gap();
         for (id, s) in &mut self.sessions {
             if s.frame.is_some() {
                 continue;
             }
             let since = s.last_start.map_or(Duration::MAX, |t| t.elapsed());
-            // Local: its turn in its system. The overview: every client.
-            let local_due = local && since >= s.gap && !self.shared.resting(&s.character);
-            let grid_due = grid_gap.is_some_and(|gap| since >= gap);
-            if !local_due && !grid_due {
+            if !self.taker.due(&s.character, since, s.gap) {
                 continue;
             }
             let Some(buf) = &s.buffer else {
@@ -332,37 +419,12 @@ impl Grabber {
         let Some(buf) = s.buffer.as_mut() else {
             return;
         };
-        let (width, height) = (buf.width, buf.height);
-        let bytes: &[u8] = buf.pool.mmap();
-        let shared = &self.shared;
-        let crop = |watch| {
-            shared.watching(watch).then(|| {
-                let region = shared.region_for(watch, &s.character);
-                let scale = match region.and_then(|(r, _)| r.client) {
-                    Some([cw, ch]) if cw > 0 && ch > 0 => {
-                        (width as f32 / cw as f32, height as f32 / ch as f32)
-                    }
-                    _ => (1.0, 1.0),
-                };
-                Crop {
-                    image: region
-                        .and_then(|(r, _)| r.in_frame(width, height))
-                        .map(|(x, y, w, h)| bgrx_to_rgb(bytes, width, x, y, w, h)),
-                    scale,
-                    trial: region.is_some_and(|(_, trial)| trial),
-                    region: region.map(|(r, _)| r),
-                }
-            })
-        };
-        let (local, grid) = (crop(Watch::Local), crop(Watch::Grid));
-        let full =
-            std::mem::take(&mut s.snapshot).then(|| bgrx_to_rgb(bytes, width, 0, 0, width, height));
-        let _ = self.shots.send(Shot {
-            character: s.character.clone(),
-            size: (width, height),
-            local,
-            grid,
-            full,
+        self.taker.took(Frame {
+            character: &s.character,
+            width: buf.width,
+            height: buf.height,
+            bgrx: buf.pool.mmap(),
+            snapshot: std::mem::take(&mut s.snapshot),
         });
     }
 

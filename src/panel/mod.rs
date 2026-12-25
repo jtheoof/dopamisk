@@ -115,7 +115,7 @@ mod routes;
 mod screens;
 mod sources;
 mod standings;
-mod store;
+pub mod store;
 mod structures;
 mod theme;
 mod tokens;

@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
 use x11rb::protocol::composite::ConnectionExt as _;
 use x11rb::protocol::damage::ConnectionExt as _;
+use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::render::{ConnectionExt as _, CreatePictureAux as RenderCreatePictureAux};
 use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xproto::{
@@ -41,7 +42,8 @@ use crate::cycle_state::CycleState;
 use crate::preview_common::{
     focus_keeps_previews, preview_should_hide, DragRect, DragState, FocusGate,
 };
-use crate::preview_positions::PreviewPositions;
+use crate::preview_layout::{Monitor, Rect, Spots};
+use crate::preview_positions::{self, PreviewPositions};
 use crate::window_manager::WindowManager;
 
 /// `Mutex::lock().unwrap()` panics if the mutex was poisoned by a
@@ -241,7 +243,7 @@ fn run_manager(
 
     let active_id = current_active_window(&conn, root, atoms.net_active_window).unwrap_or(0);
     let cursors = Cursors::load(&conn, screen_num);
-    let positions = Arc::new(Mutex::new(PreviewPositions::load()));
+    let positions = preview_positions::shared();
 
     // Track the size we last applied to all previews so we don't issue
     // a no-op resize burst every reconcile tick. Initialized to (0, 0)
@@ -268,13 +270,15 @@ fn run_manager(
         previews: HashMap::new(),
         visual_format,
         argb32_format,
-        next_offset: 0,
         atoms,
         cursors,
         active_id,
         active_character: None,
         focus_gate: FocusGate::default(),
         positions,
+        seen_changes: preview_positions::changes(),
+        seen_spots: preview_positions::shared().lock_recover().positions.clone(),
+        monitors: Vec::new(),
         last_applied_size,
         last_applied_opacity,
         current_mode: initial_mode,
@@ -282,6 +286,7 @@ fn run_manager(
         needs_window_scan: true,
         last_window_scan: Instant::now(),
         last_focus_check: Instant::now(),
+        last_monitors: Instant::now(),
     };
     manager.run()
 }
@@ -366,7 +371,6 @@ struct PreviewManager {
     previews: HashMap<String, OwnedPreview>,
     visual_format: u32,
     argb32_format: u32,
-    next_offset: i32,
     atoms: Atoms,
     cursors: Cursors,
     /// X11 id of the current foreground window (any X11 window, not just
@@ -387,6 +391,12 @@ struct PreviewManager {
     /// it so background save calls from drag-end handlers can run
     /// without blocking the event loop.
     positions: Arc<Mutex<PreviewPositions>>,
+    /// How many of the changes made elsewhere to them were looked at.
+    seen_changes: u64,
+    /// The positions as they were then.
+    seen_spots: Spots,
+    /// The monitors, as last asked for.
+    monitors: Vec<Monitor>,
     /// Last size we applied to all preview windows. Diffed against
     /// LiveSettings on each reconcile to skip the resize work when the
     /// user hasn't touched the sliders.
@@ -416,10 +426,13 @@ struct PreviewManager {
     /// keeps the focus while it goes from character selection to a
     /// character, and that changes no `_NET_ACTIVE_WINDOW`.
     last_focus_check: Instant,
+    /// When the monitors were last asked for.
+    last_monitors: Instant,
 }
 
 impl PreviewManager {
     fn run(&mut self) -> Result<()> {
+        self.look_at_monitors();
         // Resolve the initial active state. PropertyNotify only fires
         // on _NET_ACTIVE_WINDOW *changes*, and the common case is the
         // user already has EVE focused when dopamisk starts — without
@@ -449,6 +462,7 @@ impl PreviewManager {
                 last_reconcile = Instant::now();
             }
 
+            self.follow_layout();
             if let Err(e) = self.repaint_thumbnails() {
                 eprintln!("Preview repaint error: {}", e);
             }
@@ -464,11 +478,80 @@ impl PreviewManager {
         }
     }
 
+    /// Ask for the monitors, and share them with the panel. One without RandR
+    /// is as big as the screen.
+    fn look_at_monitors(&mut self) {
+        self.last_monitors = Instant::now();
+        let screen = &self.conn.setup().roots[self.screen_num];
+        let asked = self.conn.randr_get_monitors(screen.root, true).ok();
+        let found = asked.and_then(|c| c.reply().ok());
+        let name = |atom| {
+            let reply = self.conn.get_atom_name(atom).ok()?.reply().ok()?;
+            String::from_utf8(reply.name).ok()
+        };
+        let mut monitors: Vec<Monitor> = (found.into_iter())
+            .flat_map(|f| f.monitors)
+            .map(|m| Monitor {
+                name: name(m.name).unwrap_or_default(),
+                rect: Rect::new((m.x.into(), m.y.into()), (m.width.into(), m.height.into())),
+            })
+            .collect();
+        if monitors.is_empty() {
+            let size = (
+                screen.width_in_pixels.into(),
+                screen.height_in_pixels.into(),
+            );
+            monitors.push(Monitor {
+                name: String::new(),
+                rect: Rect::new((0, 0), size),
+            });
+        }
+        monitors.sort_by_key(|m| (m.rect.x, m.rect.y));
+        if monitors != self.monitors {
+            self.live.lock_recover().monitors = monitors.clone();
+            self.monitors = monitors;
+        }
+    }
+
+    /// Move the previews to where the panel, or another Dopamisk, put them.
+    fn follow_layout(&mut self) {
+        let changes = preview_positions::changes();
+        if changes == self.seen_changes {
+            return;
+        }
+        self.seen_changes = changes;
+        let positions = self.positions.lock_recover();
+        let now = positions.positions.clone();
+        let before = std::mem::replace(&mut self.seen_spots, now);
+        for (name, preview) in &mut self.previews {
+            // Only those that changed: one may be off its spot, for a monitor
+            // that's gone.
+            if positions.get(name) == before.get(name).copied() {
+                continue;
+            }
+            let Some((x, y)) = positions.get(name).filter(|_| !preview.drag.active) else {
+                continue;
+            };
+            let side = |n: i32| n.clamp(i16::MIN.into(), i16::MAX.into()) as i16;
+            let (x, y) = (side(x), side(y));
+            if (x, y) != (preview.x, preview.y) {
+                (preview.x, preview.y) = (x, y);
+                let _ = self.conn.configure_window(
+                    preview.window,
+                    &ConfigureWindowAux::new().x(i32::from(x)).y(i32::from(y)),
+                );
+            }
+        }
+    }
+
     fn reconcile(&mut self) -> Result<()> {
         // Even while dark: who's flown is told from it.
         if self.active_id != 0 && self.last_focus_check.elapsed() >= WINDOW_SCAN_BACKSTOP {
             self.last_focus_check = Instant::now();
             self.update_active()?;
+        }
+        if self.last_monitors.elapsed() >= WINDOW_SCAN_BACKSTOP {
+            self.look_at_monitors();
         }
         // Panel show/hide toggle. Drop all surfaces when the user
         // unchecks "Show Previews" so the manager goes truly

@@ -26,6 +26,8 @@ mod feed;
 mod intel;
 mod ipc;
 mod keys;
+#[cfg(unix)]
+mod live_tiles;
 mod local_scan;
 mod lock;
 mod log_tail;
@@ -39,6 +41,7 @@ mod paths;
 mod pilots;
 mod places;
 mod preview_common;
+mod preview_layout;
 mod preview_positions;
 mod scanner;
 mod source;
@@ -375,11 +378,7 @@ fn run_cycle_direct(config: &Config, op: CycleOp) -> Result<()> {
         return Ok(());
     }
 
-    let character_order = if config.characters.is_empty() {
-        None
-    } else {
-        Some(config.characters.clone())
-    };
+    let character_order = preview_positions::cycle_order(config);
 
     let mut state = CycleState::new();
     state.set_character_order(character_order.clone());

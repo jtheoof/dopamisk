@@ -102,6 +102,8 @@ pub mod icons {
     /// Move a row up or down a list.
     pub const MOVE_UP: IconName = IconName::ChevronUp;
     pub const MOVE_DOWN: IconName = IconName::ChevronDown;
+    pub const ZOOM_IN: IconName = IconName::Plus;
+    pub const ZOOM_OUT: IconName = IconName::Minus;
     /// The same, along a row.
     pub const MOVE_LEFT: IconName = IconName::ChevronLeft;
     pub const MOVE_RIGHT: IconName = IconName::ChevronRight;

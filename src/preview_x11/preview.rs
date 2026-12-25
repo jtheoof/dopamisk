@@ -21,6 +21,9 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::COPY_DEPTH_FROM_PARENT;
 
+use crate::eve_settings::accounts::Accounts;
+use crate::preview_layout;
+
 use super::render::{
     apply_scale_transform, create_text_pixmap, jetbrains_mono, pick_visual_format, thumbnail_size,
     xcolor,
@@ -136,6 +139,18 @@ impl Drop for OwnedPreview {
 }
 
 impl PreviewManager {
+    /// Room on the first monitor for a preview that has no position yet.
+    fn free_position(&self, size: (i32, i32)) -> (i32, i32) {
+        let on = match self.monitors.first() {
+            Some(monitor) => monitor.rect,
+            None => preview_layout::Rect::new((0, 0), size),
+        };
+        let shown = (self.previews.values()).map(|p| (p.x.into(), p.y.into()));
+        let positions = self.positions.lock_recover();
+        let taken: Vec<_> = positions.positions.values().copied().chain(shown).collect();
+        preview_layout::free_spot(on, size, &taken)
+    }
+
     pub(super) fn create_preview(&mut self, source_id: Window, title: &str) -> Result<()> {
         let conn = &self.conn;
 
@@ -173,19 +188,13 @@ impl PreviewManager {
         let screen = &conn.setup().roots[self.screen_num];
         let our_window = conn.generate_id()?;
 
-        // Persisted position takes priority. Drop saved coords if they
-        // land off-screen (e.g., user disconnected a monitor); fall
-        // through to the diagonal-offset default which guarantees a
-        // visible spawn near the top-left of the primary display.
-        let saved = self.positions.lock_recover().get(title);
-        let (init_x, init_y) = saved
-            .filter(|(x, y)| self.position_on_screen(*x, *y))
-            .unwrap_or_else(|| {
-                let off = self.next_offset;
-                self.next_offset = (self.next_offset + 32) % 320;
-                (64 + off, 64 + off)
-            });
-
+        let own = self.positions.lock_recover().get(title);
+        // Or its account's.
+        let saved = own.or_else(|| {
+            let accounts = Accounts::load().ok()?;
+            let positions = self.positions.lock_recover();
+            preview_layout::spot_of(title, &positions.positions, &accounts)
+        });
         // Initial dimensions come from LiveSettings (so the panel
         // sliders' current value is honored on first spawn) falling
         // back to config and finally to the compile-time defaults.
@@ -199,6 +208,17 @@ impl PreviewManager {
         };
         let init_w = if init_w == 0 { PREVIEW_WIDTH } else { init_w };
         let init_h = if init_h == 0 { PREVIEW_HEIGHT } else { init_h };
+        // The saved spot goes first. One that's off the screen (a monitor
+        // that's gone) is dropped for the next free one, as if there was none.
+        let (init_x, init_y) = saved
+            .filter(|(x, y)| self.position_on_screen(*x, *y))
+            .unwrap_or_else(|| self.free_position((init_w.into(), init_h.into())));
+        if own.is_none() {
+            // So that the layout in the panel has it.
+            let mut positions = self.positions.lock_recover();
+            positions.set(title.to_string(), init_x, init_y);
+            positions.save_own();
+        }
 
         // override_redirect = true: WM doesn't manage this window. No
         // titlebar, no decorations, no entry in alt-tab / taskbar. We

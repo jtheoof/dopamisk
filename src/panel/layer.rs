@@ -33,6 +33,7 @@ use gpui::{
 };
 
 use crate::config::OutputChoice;
+use crate::preview_layout::{Monitor, Rect};
 
 /// What the compositor said, asked on a connection of our own: gpui
 /// doesn't give the screens' names.
@@ -41,8 +42,8 @@ struct Found {
     layer_shell: bool,
     /// Left to right, then top to bottom.
     screens: Vec<OutputChoice>,
-    /// How high each is, with its scale and the way it's turned.
-    heights: Vec<i32>,
+    /// Where each is and how big, with its scale and the way it's turned.
+    rects: Vec<Rect>,
 }
 
 /// Whether layer-shell works here, and the screens connected.
@@ -89,7 +90,20 @@ impl Screens {
     pub fn height(&self, name: &str) -> Option<Pixels> {
         let found = self.found.as_ref()?;
         let i = found.screens.iter().position(|s| s.name == name)?;
-        Some(gpui::px(*found.heights.get(i)? as f32))
+        Some(gpui::px(found.rects.get(i)?.h as f32))
+    }
+
+    /// The screens with their place on the desktop, left to right.
+    pub fn monitors(&self) -> Vec<Monitor> {
+        let Some(found) = &self.found else {
+            return Vec::new();
+        };
+        (found.screens.iter().zip(&found.rects))
+            .map(|(s, rect)| Monitor {
+                name: s.name.clone(),
+                rect: *rect,
+            })
+            .collect()
     }
 
     fn ask(&mut self, cx: &mut Context<Self>) {
@@ -208,6 +222,7 @@ mod probe {
     use wayland_client::{Connection, QueueHandle};
 
     use super::Found;
+    use crate::preview_layout::Rect;
     use crate::preview_wayland::output_choice;
 
     struct Probe {
@@ -232,15 +247,15 @@ mod probe {
             .filter_map(|o| {
                 let info = probe.outputs.info(&o)?;
                 let (at, size) = (info.logical_position?, info.logical_size?);
-                Some((at, size.1, output_choice(&info.name?, &info.model, size)))
+                Some((at, size, output_choice(&info.name?, &info.model, size)))
             })
             .collect();
         screens.sort_by_key(|(at, ..)| *at);
-        let heights = screens.iter().map(|s| s.1).collect();
+        let rects = screens.iter().map(|s| Rect::new(s.0, s.1)).collect();
         Ok(Found {
             layer_shell,
             screens: screens.into_iter().map(|s| s.2).collect(),
-            heights,
+            rects,
         })
     }
 
