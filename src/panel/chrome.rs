@@ -110,6 +110,7 @@ impl Render for Chrome {
         let labels: Vec<SharedString> = panel.screens.iter().map(|s| s.title(cx)).collect();
         let fills = panel.screens[active].fills();
         let update = panel.shared.status.read(cx).update.clone();
+        let leaving = panel.leaving.clone();
 
         let view = self.views[active].clone();
         let view = if fills {
@@ -178,8 +179,9 @@ impl Render for Chrome {
             .child(bar)
             .child(body)
             .children(update_bar(update, &t))
-            .children(resize_handles(window))
             .child(self.menu.clone())
+            .children(leaving)
+            .children(resize_handles(window))
     }
 }
 

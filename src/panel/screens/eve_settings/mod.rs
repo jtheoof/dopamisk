@@ -16,22 +16,23 @@ mod confirmations;
 mod files;
 mod picker;
 
+use std::rc::{Rc, Weak};
 use std::sync::LazyLock;
 
 use gpui::{
-    div, prelude::*, AnyView, App, Context, ElementId, Entity, IntoElement, Pixels, Render,
-    SharedString, Subscription, Toggled, Window,
+    div, prelude::*, AnyElement, AnyView, App, Context, ElementId, Entity, IntoElement, Pixels,
+    Render, SharedString, Subscription, Task, Toggled, Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
-pub use files::{Files, Who};
+pub use files::{Files, Save, Who};
 
 use super::{Screen, Shared};
 use crate::panel::history::{Arrival, Place};
 use crate::panel::kit::{
-    column, frame, frame::KeyPress, icons, row, Button, Note, Spinner, Tabs, Tone,
+    column, frame, frame::KeyPress, icons, row, Button, Note, Spinner, Tabs, Tip as _, Tone,
 };
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::Tokens;
@@ -62,13 +63,139 @@ pub trait Page: Render + Sized {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self;
+
+    /// What isn't saved, as "3 changes, on Miners": of every account and
+    /// character, as changes are kept until Settings closes. It's asked about
+    /// then.
+    fn unsaved(&self, _cx: &App) -> Option<String> {
+        None
+    }
+
+    /// Those changes, a [`Save`] for each account or character.
+    fn saves(&self, _cx: &App) -> Vec<Save> {
+        Vec::new()
+    }
+}
+
+/// A page behind its type.
+trait AnyPage {
+    fn view(&self) -> AnyView;
+    fn unsaved(&self, cx: &App) -> Option<String>;
+    fn saves(&self, cx: &App) -> Vec<Save>;
+}
+
+impl<P: Page> AnyPage for Entity<P> {
+    fn view(&self) -> AnyView {
+        self.clone().into()
+    }
+
+    fn unsaved(&self, cx: &App) -> Option<String> {
+        self.read(cx).unsaved(cx)
+    }
+
+    fn saves(&self, cx: &App) -> Vec<Save> {
+        self.read(cx).saves(cx)
+    }
+}
+
+/// "3 changes, on Main and Miners", of `count` changes to these. `kind`: what
+/// they are, when they're too many to name.
+fn changes_on(count: usize, names: &[&str], kind: &str) -> Option<String> {
+    let on = match names {
+        [] => return None,
+        [one] => one.to_string(),
+        [one, two] => format!("{one} and {two}"),
+        _ => format!("{} {kind}", names.len()),
+    };
+    Some(match count {
+        1 => format!("1 change, on {on}"),
+        n => format!("{n} changes, on {on}"),
+    })
+}
+
+/// The end of a page whose changes wait for Save: what they are, Discard and
+/// Save, the same on each.
+#[derive(Default)]
+struct SaveRow {
+    /// As [`changes_on`] says it.
+    changes: Option<String>,
+    /// Said instead: why something couldn't be done.
+    problem: Option<String>,
+    can_discard: bool,
+    can_save: bool,
+    /// After what the changes are.
+    beside: Option<AnyElement>,
+    /// Before the buttons.
+    before: Option<AnyElement>,
+    /// The buttons go under the words.
+    narrow: bool,
+}
+
+impl SaveRow {
+    fn draw(
+        self,
+        discard: impl Fn(&mut App) + 'static,
+        save: impl Fn(&mut App) + 'static,
+    ) -> gpui::Div {
+        let says = div().id("changes").min_w_0();
+        let says = match (self.problem, self.changes) {
+            (Some(problem), _) => says.child(Note::new(problem, Tone::Negative)),
+            (None, Some(changes)) => says
+                .child(Note::new(format!("{changes}."), Tone::Secondary))
+                .tip("Every settings profile is backed up first."),
+            (None, None) => says.child(Note::new("No changes.", Tone::Secondary)),
+        };
+        let line = || {
+            div()
+                .flex()
+                .items_center()
+                .gap(size::S8)
+                .min_h(size::CONTROL)
+        };
+        let says = line().min_w_0().child(says).children(self.beside);
+        let buttons = line()
+            .flex_none()
+            .justify_end()
+            .children(self.before)
+            .child(
+                Button::new("discard", "Discard")
+                    .disabled(!self.can_discard)
+                    .on_click(move |_, _, cx| discard(cx)),
+            )
+            .child(
+                Button::new("save", "Save")
+                    .primary()
+                    .disabled(!self.can_save)
+                    .on_click(move |_, _, cx| save(cx)),
+            );
+        match self.narrow {
+            true => column(size::S8).flex_none().child(says).child(buttons),
+            false => line().flex_none().child(says.flex_1()).child(buttons),
+        }
+    }
+}
+
+/// What the pages have that isn't saved.
+pub struct Unsaved {
+    pub files: Entity<Files>,
+    /// Each page's title, and what it has.
+    pub pages: Vec<(&'static str, String)>,
+    of: Vec<Rc<dyn AnyPage>>,
+}
+
+impl Unsaved {
+    /// Save it. Whether all of it was.
+    pub fn save(&self, cx: &mut App) -> Task<bool> {
+        let saves = self.of.iter().flat_map(|p| p.saves(cx)).collect();
+        self.files.update(cx, |f, cx| f.save_all(saves, cx))
+    }
 }
 
 struct Entry {
     title: &'static str,
     order: u8,
     who: Option<Who>,
-    open: fn(&Entity<Files>, &Shared, &mut Window, &mut App) -> AnyView,
+    open: fn(&Entity<Files>, &Shared, &mut Window, &mut App) -> Rc<dyn AnyPage>,
 }
 
 const fn entry<P: Page>() -> Entry {
@@ -76,7 +203,7 @@ const fn entry<P: Page>() -> Entry {
         title: P::TITLE,
         order: P::ORDER,
         who: P::WHO,
-        open: |files, shared, window, cx| cx.new(|cx| P::new(files, shared, window, cx)).into(),
+        open: |files, shared, window, cx| Rc::new(cx.new(|cx| P::new(files, shared, window, cx))),
     }
 }
 
@@ -85,6 +212,8 @@ pub struct EveSettings {
     files: Entity<Files>,
     /// The one shown, an index in [`SORTED`].
     page: usize,
+    /// Those built in the window, which has them.
+    open: Vec<(&'static str, Weak<dyn AnyPage>)>,
     writing: Option<&'static str>,
     _sub: Subscription,
 }
@@ -107,6 +236,7 @@ impl Screen for EveSettings {
             shared: shared.clone(),
             files,
             page: page.unwrap_or(0),
+            open: Vec::new(),
             writing: None,
             _sub,
         }
@@ -148,6 +278,19 @@ impl Screen for EveSettings {
         }
     }
 
+    fn unsaved_files(&self, cx: &App) -> Option<Unsaved> {
+        let (mut pages, mut of) = (Vec::new(), Vec::new());
+        for (title, page) in &self.open {
+            let Some(page) = page.upgrade() else { continue };
+            if let Some(says) = page.unsaved(cx) {
+                pages.push((*title, says));
+                of.push(page);
+            }
+        }
+        let files = self.files.clone();
+        (!of.is_empty()).then_some(Unsaved { files, pages, of })
+    }
+
     fn place(&self, _: &App) -> Place {
         Place::new(self.page)
     }
@@ -181,7 +324,7 @@ impl EveSettings {
 pub struct EveSettingsView {
     state: Entity<EveSettings>,
     shared: Shared,
-    pages: Vec<Option<AnyView>>,
+    pages: Vec<Option<Rc<dyn AnyPage>>>,
     _subs: Vec<Subscription>,
 }
 
@@ -222,9 +365,19 @@ impl Render for EveSettingsView {
         let t = tokens(window, cx);
         let state = self.state.read(cx);
         let (page, files) = (state.page, state.files.clone());
-        let shown = self.pages[page]
-            .get_or_insert_with(|| (SORTED[page].open)(&files, &self.shared, window, cx))
-            .clone();
+        let shown = match &self.pages[page] {
+            Some(shown) => shown.view(),
+            None => {
+                let entry = SORTED[page];
+                let new = (entry.open)(&files, &self.shared, window, cx);
+                let weak = Rc::downgrade(&new);
+                self.state.update(cx, |s, _| {
+                    s.open.retain(|(_, p)| p.strong_count() > 0);
+                    s.open.push((entry.title, weak));
+                });
+                self.pages[page].insert(new).view()
+            }
+        };
 
         let read = files.read(cx);
         let trouble = read.problem.clone();

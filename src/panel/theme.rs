@@ -132,6 +132,8 @@ pub mod size {
     pub const CARD_FOOT: Pixels = px(22.);
     /// The grip at the left of a character that can be moved.
     pub const GRIP: Pixels = px(16.);
+    /// A question over a window.
+    pub const DIALOG: Pixels = px(440.);
     /// Its table of dialogs: a row, its header, an account's column, and the
     /// least the words get.
     pub const DIALOG_ROW: Pixels = px(44.);

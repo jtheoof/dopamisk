@@ -11,9 +11,8 @@ use super::files::Owner;
 use super::*;
 use crate::eve_settings::confirmations::{self as dialogs, Kind};
 use crate::eve_settings::edit;
-use crate::panel::kit::{
-    picture, ButtonRow, Checkbox, InputEvent, InputState, Tabs, TextInput, Tip as _,
-};
+use crate::eve_settings::sync::Staged;
+use crate::panel::kit::{picture, Checkbox, InputEvent, InputState, Tabs, TextInput, Tip as _};
 
 const TABS: [&str; 6] = [
     "All",
@@ -106,6 +105,29 @@ impl Page for Confirmations {
         page.read(cx);
         page
     }
+
+    fn unsaved(&self, cx: &App) -> Option<String> {
+        self.changes(self.files.read(cx).owners(Who::Account))
+    }
+
+    fn saves(&self, cx: &App) -> Vec<Save> {
+        let one = |(file, changes)| Save {
+            reason: REASON,
+            make: Box::new(move || stage(&HashMap::from([(file, changes)]))),
+        };
+        self.by_file(cx).into_iter().map(one).collect()
+    }
+}
+
+/// What the backup is called by.
+const REASON: &str = "confirmations";
+
+/// Changes by file: whether a dialog is silenced.
+type Changes = HashMap<PathBuf, BTreeMap<String, bool>>;
+
+fn stage(changes: &Changes) -> Result<Staged, String> {
+    let paths: Vec<PathBuf> = changes.keys().cloned().collect();
+    edit::stage(&paths, |path, root| dialogs::change(root, &changes[path]))
 }
 
 /// What the accounts have silenced, or why that isn't known.
@@ -263,8 +285,8 @@ impl Confirmations {
         cx.notify();
     }
 
-    fn save(&mut self, cx: &mut Context<Self>) {
-        let mut changes: HashMap<PathBuf, BTreeMap<String, bool>> = HashMap::new();
+    fn by_file(&self, cx: &App) -> Changes {
+        let mut changes = Changes::new();
         for owner in self.files.read(cx).owners(Who::Account) {
             let its = self.edits.iter().filter(|((id, _), _)| *id == owner.id);
             let its: BTreeMap<_, _> = its.map(|((_, key), on)| (key.clone(), *on)).collect();
@@ -272,34 +294,26 @@ impl Confirmations {
                 changes.insert(owner.file.clone(), its);
             }
         }
+        changes
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let changes = self.by_file(cx);
         let accounts = match changes.len() {
             0 => return,
             1 => "1 account".to_string(),
             n => format!("{n} accounts"),
         };
         let done = format!("Saved the confirmations of {accounts}.");
-        let make = move || {
-            let paths: Vec<PathBuf> = changes.keys().cloned().collect();
-            edit::stage(&paths, |path, root| dialogs::change(root, &changes[path]))
-        };
-        (self.files).update(cx, |f, cx| f.write("confirmations", done, make, cx));
+        let make = move || stage(&changes);
+        (self.files).update(cx, |f, cx| f.write(REASON, done, make, cx));
     }
 
     /// "3 changes, on Main and Miners"
-    fn unsaved(&self, accounts: &[Owner]) -> String {
+    fn changes(&self, accounts: &[Owner]) -> Option<String> {
         let of = |o: &&Owner| self.edits.keys().any(|(id, _)| *id == o.id);
         let names: Vec<&str> = accounts.iter().filter(of).map(|o| &*o.name).collect();
-        let on = match names[..] {
-            [] => return "No changes.".into(),
-            [one] => one.to_string(),
-            [one, two] => format!("{one} and {two}"),
-            _ => format!("{} accounts", names.len()),
-        };
-        let changes = match self.edits.len() {
-            1 => "1 change".to_string(),
-            n => format!("{n} changes"),
-        };
-        format!("{changes}, on {on}. Every settings profile is backed up first.")
+        changes_on(self.edits.len(), &names, "accounts")
     }
 
     fn header(&self, accounts: &[Owner], window: &mut Window, cx: &mut App) -> gpui::Div {
@@ -486,7 +500,6 @@ impl Render for Confirmations {
                 })
             });
         let least = size::DIALOG_WORDS + size::DIALOG_ACCOUNT * (accounts.len() + 1) as f32;
-        let unsaved = self.unsaved(&accounts);
         let list = {
             let (page, accounts) = (page.clone(), accounts.clone());
             uniform_list("dialogs", self.seen.len(), move |range, window, cx| {
@@ -531,26 +544,23 @@ impl Render for Confirmations {
             )
             .vertical_scrollbar(&self.scroll);
         let any = !self.edits.is_empty();
-        let can = any && self.files.read(cx).can_write();
+        let row = SaveRow {
+            changes: self.changes(&accounts),
+            can_discard: any,
+            can_save: any && self.files.read(cx).can_write(),
+            ..SaveRow::default()
+        };
         let (save, discard) = (page.clone(), page);
-        let buttons =
-            ButtonRow::new()
-                .button(
-                    Button::new("save", "Save")
-                        .primary()
-                        .disabled(!can)
-                        .on_click(move |_, _, cx| save.update(cx, |p, cx| p.save(cx))),
-                )
-                .button(Button::new("discard", "Discard").disabled(!any).on_click(
-                    move |_, _, cx| {
-                        discard.update(cx, |p, cx| {
-                            p.edits.clear();
-                            p.sift(cx);
-                            cx.notify();
-                        })
-                    },
-                ))
-                .trailing(Note::new(unsaved, Tone::Secondary));
+        let row = row.draw(
+            move |cx| {
+                discard.update(cx, |p, cx| {
+                    p.edits.clear();
+                    p.sift(cx);
+                    cx.notify();
+                })
+            },
+            move |cx| save.update(cx, |p, cx| p.save(cx)),
+        );
         let search = TextInput::new(&self.search)
             .search()
             .placeholder("Search the dialogs");
@@ -578,10 +588,10 @@ impl Render for Confirmations {
                 div()
                     .flex_none()
                     .px(size::S16)
-                    .py(size::S4)
+                    .py(size::S8)
                     .border_t(size::LINE)
                     .border_color(color(t.divider))
-                    .child(buttons),
+                    .child(row),
             )
     }
 }

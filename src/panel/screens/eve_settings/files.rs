@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use gpui::{AppContext as _, Context};
+use gpui::{AppContext as _, Context, Task};
 
 use super::Shared;
 use crate::eve_match::running_client_pids;
@@ -56,6 +56,15 @@ impl Owner {
     }
 }
 
+/// Changes of a page that aren't saved, to an account or a character.
+pub struct Save {
+    /// What the backup is called by, as in [`Files::write`].
+    pub reason: &'static str,
+    /// Stages them. It runs when those before it are written, so it has to
+    /// read the file then.
+    pub make: Box<dyn FnOnce() -> Result<Staged, String> + Send>,
+}
+
 /// What was found on the disk.
 struct Loaded {
     /// The folder of the profiles, which backups are of.
@@ -86,6 +95,8 @@ pub struct Files {
     pub result: Option<Result<String, String>>,
     applied: Option<Applied>,
     visible: bool,
+    /// Whether to save is being asked, on any tab.
+    asked: bool,
     polling: bool,
     /// Asking when the characters were created.
     asking: bool,
@@ -113,6 +124,7 @@ impl Files {
             result: None,
             applied: None,
             visible: false,
+            asked: false,
             polling: false,
             asking: false,
             births: HashMap::new(),
@@ -185,6 +197,15 @@ impl Files {
         } else {
             let pilots = self.shared.pilots.clone();
             pilots.update(cx, |p, _| p.close(Viewer::EveSettings));
+        }
+    }
+
+    /// Whether to save is asked now, or no longer: it can't be done while a
+    /// client runs.
+    pub fn asked(&mut self, asked: bool, cx: &mut Context<Self>) {
+        self.asked = asked;
+        if asked {
+            self.poll(cx);
         }
     }
 
@@ -349,13 +370,39 @@ impl Files {
         let (root, reason, done) = (loaded.root.clone(), reason.to_string(), done.into());
         let store = self.shared.config(cx).sync.backups();
         self.run("Saving…", cx, move || {
-            let staged = make()?;
-            if staged.writes.is_empty() && staged.removes.is_empty() {
-                return Ok(("Nothing to change.".into(), None));
+            let (applied, result) = sync::apply_all(vec![make], &root, &reason, &store);
+            let said = match &applied {
+                Some(_) => done,
+                None => "Nothing to change.".into(),
+            };
+            (applied, result.map(|()| said).map_err(|(_, e)| e))
+        })
+        .detach();
+    }
+
+    /// Write what several pages have, one after the other, as they may be in
+    /// the same file, after one backup. Whether all of it was.
+    pub fn save_all(&mut self, saves: Vec<Save>, cx: &mut Context<Self>) -> Task<bool> {
+        let Some(loaded) = self.loaded.as_ref().filter(|_| self.can_write()) else {
+            return Task::ready(false);
+        };
+        let root = loaded.root.clone();
+        let store = self.shared.config(cx).sync.backups();
+        self.run("Saving…", cx, move || {
+            // They're only counted now and then.
+            if !running_client_pids().is_empty() {
+                let e = "Nothing was saved: an EVE client is running.";
+                return (None, Err(e.into()));
             }
-            let applied = sync::apply(&staged, &root, &reason, &store)?;
-            Ok((done, Some(applied)))
-        });
+            let all = saves.len();
+            let mut reasons: Vec<&str> = saves.iter().map(|s| s.reason).collect();
+            reasons.dedup();
+            let makes = saves.into_iter().map(|s| s.make).collect();
+            let (applied, result) = sync::apply_all(makes, &root, &reasons.join(", "), &store);
+            let result = result.map(|()| "Saved.".into());
+            let result = result.map_err(|(i, e)| format!("Saved {i} of {all}, then: {e}"));
+            (applied, result)
+        })
     }
 
     /// Take back the last write.
@@ -365,35 +412,39 @@ impl Files {
         };
         let store = self.shared.config(cx).sync.backups();
         self.run("Undoing…", cx, move || {
-            sync::undo(&applied, &store)?;
-            Ok(("Undone.".into(), None))
-        });
+            let undone = sync::undo(&applied, &store);
+            let left = undone.is_err().then_some(applied);
+            (left, undone.map(|_| "Undone.".into()))
+        })
+        .detach();
     }
 
     fn run(
         &mut self,
         label: &'static str,
         cx: &mut Context<Self>,
-        job: impl FnOnce() -> Result<(String, Option<Applied>), String> + Send + 'static,
-    ) {
+        job: impl FnOnce() -> (Option<Applied>, Result<String, String>) + Send + 'static,
+    ) -> Task<bool> {
         self.writing = Some(label);
         self.result = None;
         self.begin(cx);
         cx.notify();
         let task = cx.background_spawn(async move { job() });
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let (applied, result) = task.await;
+            let went_well = result.is_ok();
             let _ = this.update(cx, |f, cx| {
                 f.writing = None;
-                f.result = Some(result.map(|(said, applied)| {
+                // One that wrote nothing leaves the last one to undo.
+                if applied.is_some() || went_well {
                     f.applied = applied;
-                    said
-                }));
+                }
+                f.result = Some(result);
                 f.load(cx);
                 cx.notify();
             });
+            went_well
         })
-        .detach();
     }
 
     /// Count the clients while the window is open: off the UI thread, as it
@@ -415,8 +466,8 @@ impl Files {
                     f.clients = clients;
                     cx.notify();
                 }
-                f.polling = f.visible;
-                f.visible
+                f.polling = f.visible || f.asked;
+                f.polling
             });
             if !matches!(go_on, Ok(true)) {
                 break;
