@@ -631,7 +631,7 @@ pub fn no_intel(shared: &Shared, cx: &App) -> Option<AnyElement> {
     let note = match shared.intel.read(cx).reading {
         Reading::Started => "Reading the chat logs…",
         Reading::NoLogs => {
-            "EVE's chat logs weren't found. The Sync tab of the settings can set where EVE keeps its settings."
+            "EVE's chat logs weren't found. Settings > EVE > Sync can set where EVE keeps its settings."
         }
         Reading::Done => return None,
     };

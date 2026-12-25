@@ -93,6 +93,37 @@ pub fn picker(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
+    picker_of(
+        id,
+        who,
+        |_| true,
+        None,
+        files,
+        picked,
+        many,
+        on_pick,
+        shared,
+        window,
+        cx,
+    )
+}
+
+/// The same, of those `listed` alone. `source` is copied to the others: it has
+/// the main's crown for a checkbox, with this in its tooltip.
+#[allow(clippy::too_many_arguments)]
+pub fn picker_of(
+    id: &'static str,
+    who: Who,
+    listed: impl Fn(&Owner) -> bool,
+    source: Option<(u64, SharedString)>,
+    files: &Entity<Files>,
+    picked: &[u64],
+    many: bool,
+    on_pick: impl Fn(u64, &mut Window, &mut App) + 'static,
+    shared: &Shared,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
     let t = tokens(window, cx);
     let side = face_side(window);
     let on_pick = Rc::new(on_pick);
@@ -111,11 +142,20 @@ pub fn picker(
         false => size::GRIP + size::S8,
     };
     let rows: Vec<_> = (files.owners(who).iter())
+        .filter(|owner| listed(owner))
         .map(|owner| {
             let grouped = who == Who::Character;
             let face = face_of(owner, side, pilots);
             let is_main = grouped && main == Some(&owner.name);
             let is_picked = picked.contains(&owner.id);
+            let source = (source.as_ref()).filter(|(id, _)| *id == owner.id);
+            let crown = |tip: SharedString| {
+                div()
+                    .id((ElementId::from(id), format!("main-{}", owner.id)))
+                    .flex_none()
+                    .tip(tip)
+                    .child(icons::main().size(size::ICON).text_color(color(t.primary)))
+            };
             let words = div()
                 .flex()
                 .flex_col()
@@ -146,16 +186,8 @@ pub fn picker(
                                 })
                                 .child(Truncated::new((id, owner.id), owner.name.clone())),
                         )
-                        .when(is_main, |d| {
-                            d.child(
-                                div()
-                                    .id((ElementId::from(id), format!("main-{}", owner.id)))
-                                    .flex_none()
-                                    .tip("Main")
-                                    .child(
-                                        icons::main().size(size::ICON).text_color(color(t.primary)),
-                                    ),
-                            )
+                        .when(is_main && source.is_none(), |d| {
+                            d.child(crown("Main".into()))
                         }),
                 )
                 .when(!grouped && !owner.note.is_empty(), |d| {
@@ -202,8 +234,17 @@ pub fn picker(
                 .px(size::S8)
                 .when(grouped, |d| d.pl(inset))
                 .children(grip)
-                .when(many, |d| {
-                    d.child(crate::panel::kit::check_mark(is_picked, false, &t))
+                .when(many, |d| match source {
+                    // As wide as a checkbox, so the portraits line up.
+                    Some((_, tip)) => d.child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .justify_center()
+                            .w(size::CHECKBOX)
+                            .child(crown(format!("Main, {tip}").into())),
+                    ),
+                    None => d.child(crate::panel::kit::check_mark(is_picked, false, &t)),
                 })
                 .child(picture(
                     face,
@@ -226,16 +267,18 @@ pub fn picker(
             }
             let (on_pick, of) = (on_pick.clone(), owner.id);
             let row = ElementId::from((ElementId::from(id), owner.id.to_string()));
-            let pick = Pick::new(row, says, is_picked, line)
-                .ticks(many)
-                .lit(lit == Some(owner.id))
-                .on_pick(move |window, cx| on_pick(of, window, cx));
+            let pick = Pick::new(row, says, is_picked, line).lit(lit == Some(owner.id));
+            let pick = match source {
+                Some(_) => pick,
+                None => (pick.ticks(many)).on_pick(move |window, cx| on_pick(of, window, cx)),
+            };
             let row = div().flex_none().w_full();
             let row = match grouped {
                 true => row.child(movable(pick, id, owner, entity, &menu)),
                 false => row.child(pick),
             };
-            (owner, is_picked, row)
+            // The account of who's copied is lit as well.
+            (owner, is_picked || source.is_some(), row)
         })
         .collect();
     // Those of an account together, on its card.

@@ -23,7 +23,6 @@ mod mining;
 mod scanner;
 mod ship_symbols;
 mod source_form;
-mod sync;
 mod threats;
 
 use std::cell::Cell;
@@ -78,7 +77,6 @@ pub fn all(shared: &Shared, cx: &mut App) -> Vec<Rc<dyn AnyScreen>> {
     vec![
         new::<display::Display>(shared, cx),
         Group::tab("Characters", characters, cx),
-        new::<sync::Sync>(shared, cx),
         new::<eve_settings::EveSettings>(shared, cx),
         Group::tab("Intel", intel, cx),
         new::<alerts::Alerts>(shared, cx),

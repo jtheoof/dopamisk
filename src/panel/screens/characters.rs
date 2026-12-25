@@ -10,7 +10,7 @@
 //! `Config` (`edit`), tested below. [`CharactersView`] holds a name field
 //! and a modifier dropdown per row, and draws the list.
 //!
-//! The main character matters beyond this screen: the Sync screen copies
+//! The main character matters beyond this screen: the Sync page copies
 //! from it, and the panel takes its EVE colour theme (`theme::init`
 //! follows `main_character` in the store).
 
@@ -26,12 +26,12 @@ use super::{Screen, Shared};
 use crate::config::Config;
 use crate::eve_settings::accounts::Accounts;
 use crate::keys::ModifierChoice;
-use crate::panel::app::show_screen;
 use crate::panel::kit::{
     commit_typing, icons, modifier_items, set_text, Button, ButtonRow, Checkbox, Choices, Dropdown,
     InputEvent, InputState, KeyRecorder, Link, Note, Section, Spinner, TextInput, Tone, Truncated,
 };
 use crate::panel::theme::{color, font, size, text, tokens};
+use crate::panel_bridge::{self, UiRequest};
 
 pub struct Characters {
     shared: Shared,
@@ -96,7 +96,7 @@ impl Screen for Characters {
 
     fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
         if visible {
-            // The Sync screen, or Detect, may have changed them since.
+            // The Sync page, or Detect, may have changed them since.
             self.accounts = self.shared.accounts(cx);
             cx.notify();
         } else {
@@ -763,10 +763,10 @@ impl CharactersView {
         };
         if let Err(nothing) = s.found.as_ref()? {
             let sync = nothing.no_logs.then(|| {
-                let link = Link::to("find-in-sync", "Change in Sync Settings", |cx| {
-                    show_screen("Sync", cx)
+                let link = Link::to("find-in-sync", "Change in Sync Settings", |_| {
+                    panel_bridge::request(UiRequest::ShowSync);
                 })
-                .tip("EVE's logs are found from its Settings Folder, on the Sync tab.");
+                .tip("EVE's logs are found from its Settings Folder, in Settings > EVE > Sync.");
                 div().text_size(text::BODY).child(link)
             });
             let says = div()
@@ -871,7 +871,7 @@ impl Render for CharactersView {
             .help(
                 "Names must match the EVE window title exactly (the part after \"EVE - \"). \
                  Drag a row by its handle, or use the arrows, to reorder. Main is the \
-                 character the Sync tab copies from, and whose EVE colour theme \
+                 character Settings > EVE > Sync copies from, and whose EVE colour theme \
                  Dopamisk takes: one at most, so ticking it unticks the other. A hotkey, \
                  with its modifier, jumps straight to that character's client: click the \
                  key, then press the new one (Esc keeps the old one).",

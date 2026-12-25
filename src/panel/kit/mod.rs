@@ -91,7 +91,6 @@ pub mod icons {
     pub const DISPLAY: IconName = IconName::Monitor;
     pub const CHARACTERS: IconName = IconName::Users;
     pub const HOTKEYS: IconName = IconName::Keyboard;
-    pub const SYNC: IconName = IconName::RefreshCw;
     pub const THREATS: IconName = IconName::ShieldAlert;
     pub const MAP: IconName = IconName::Map;
     pub const HELP: IconName = IconName::CircleQuestionMark;

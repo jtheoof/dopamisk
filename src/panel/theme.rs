@@ -62,6 +62,12 @@ pub mod size {
     /// The pitch of checkbox and radio rows.
     pub const CHECK_ROW: Pixels = px(28.);
     pub const CHECKBOX: Pixels = px(16.);
+    /// Who gets which channel, in Sync: a channel's name at its narrowest,
+    /// and a character with its name, or its portrait alone.
+    pub const CHANNEL_MIN: Pixels = px(136.);
+    pub const CHANNEL_MAX: Pixels = px(240.);
+    pub const CHANNEL_NAMED: Pixels = px(60.);
+    pub const CHANNEL_FACE: Pixels = px(40.);
     /// The list of checkboxes a field opens: fits a name and "Only This" in
     /// the smallest window.
     pub const CHECK_LIST: Pixels = px(280.);

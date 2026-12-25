@@ -1,8 +1,8 @@
-//! The Sync tab's state and logic, with no UI toolkit: copy the main
+//! The Sync page's state and logic, with no UI toolkit: copy the main
 //! character's settings to the other characters, copy graphics between
 //! launcher settings profiles, map characters to their EVE accounts, and
 //! the backups made before each write. The file work is done by
-//! `crate::eve_settings`; the view (`panel::screens::sync`)
+//! `crate::eve_settings`; the view (`panel::screens::eve_settings::sync`)
 //! shows a `SyncTab` and sends it `SyncMsg`s.
 //!
 //! Characters, accounts and profiles are three different things here: a
@@ -22,10 +22,11 @@ use std::time::{Duration, Instant};
 use crate::config::Config;
 use crate::eve_settings::accounts::{Account, Accounts};
 use crate::eve_settings::backup::{self, Backup, Store, MAX_KEEP};
+use crate::eve_settings::choose::{Channel, Group, Own};
 use crate::eve_settings::detect::{self, Detected, Snapshot};
 use crate::eve_settings::graphics::{self, GraphicsPlan};
 use crate::eve_settings::layout::{Layout, DEFAULT_PROFILE};
-use crate::eve_settings::sync::{self, Applied, Plan, Scan, What};
+use crate::eve_settings::sync::{self, Applied, ChannelRule, Plan, Scan};
 
 /// How long Detect waits after the last client closed before looking at
 /// what was saved, to let the last writes land.
@@ -45,8 +46,12 @@ pub enum SyncMsg {
     DirReset,
     TargetToggled(String, bool),
     AllTargets(bool),
-    WhatChanged(What),
-    FullToggled(bool),
+    /// Copy these, or leave each one's own.
+    GroupsToggled(Vec<Group>, bool),
+    /// Whether these characters get a channel of the main's.
+    ChannelToggled(Channel, Vec<String>, bool),
+    /// Copy these too, though they're each character's own, or don't.
+    OwnToggled(Vec<Own>, bool),
     FixTagsToggled(bool),
     Preview,
     Apply,
@@ -79,6 +84,23 @@ pub enum SyncMsg {
     AddAccount(u64),
 }
 
+impl SyncMsg {
+    /// Whether it changes who's on which account, or what one is called.
+    pub fn changes_accounts(&self) -> bool {
+        use SyncMsg::*;
+        matches!(
+            self,
+            DetectSave
+                | AccountName(..)
+                | AccountProfile(..)
+                | AccountRemove(_)
+                | AccountAddCharacter(..)
+                | CharacterUnassign(_)
+                | AddAccount(_)
+        )
+    }
+}
+
 pub enum DetectState {
     Idle,
     /// Waiting for a client to start; the files as they were before.
@@ -108,6 +130,10 @@ pub struct SyncTab {
     pub accounts_error: Option<String>,
     /// `None` until the tab is first opened.
     pub scan: Option<Result<Scan, String>>,
+    /// The main's channels there is a choice of, as of the scan.
+    pub channels: Result<Vec<Channel>, String>,
+    /// The parts of what's each character's own are listed.
+    pub own_open: bool,
     /// The settings-folder text input.
     pub dir_input: String,
     pub plan: Option<Result<Plan, String>>,
@@ -208,6 +234,7 @@ pub struct Done(DoneKind);
 enum DoneKind {
     Scanned {
         scan: Result<Scan, String>,
+        channels: Result<Vec<Channel>, String>,
         backups: Vec<Backup>,
         clients: usize,
     },
@@ -243,6 +270,8 @@ impl SyncTab {
             accounts,
             accounts_error,
             scan: None,
+            channels: Ok(Vec::new()),
+            own_open: false,
             dir_input: config
                 .eve_settings_dir
                 .as_ref()
@@ -292,6 +321,14 @@ impl SyncTab {
         self.detecting() || !matches!(self.auto, AutoSync::Idle)
     }
 
+    /// The files were written by something else since: nothing here can be
+    /// taken back alone any more.
+    pub fn forget_undo(&mut self) {
+        (self.applied, self.result) = (None, None);
+        (self.gfx_applied, self.gfx_result) = (None, None);
+        (self.restore_applied, self.restore_result) = (None, None);
+    }
+
     pub fn scan(&self) -> Option<&Scan> {
         self.scan.as_ref()?.as_ref().ok()
     }
@@ -305,9 +342,16 @@ impl SyncTab {
         self.stale();
         self.gfx_plan = None;
         let dir = config.eve_settings_dir.clone();
+        let main = main_of(config).map(String::from);
+        let accounts = self.accounts.clone();
         self.start(Job::new("Scanning the EVE settings…", move || {
+            let scan = Layout::discover(dir.as_deref()).map(Scan::new);
+            let found = (scan.as_ref().ok()).and_then(|s| Some((s, s.id_of(main.as_deref()?)?)));
             Done(DoneKind::Scanned {
-                scan: Layout::discover(dir.as_deref()).map(Scan::new),
+                channels: found.map_or(Ok(Vec::new()), |(scan, main)| {
+                    sync::channels(scan, &accounts, main)
+                }),
+                scan,
                 backups: backup::list(&backup::root()),
                 clients: crate::eve_match::running_client_pids().len(),
             })
@@ -350,6 +394,13 @@ impl SyncTab {
     fn stale(&mut self) {
         self.plan = None;
         self.generation += 1;
+    }
+
+    /// The accounts as saved elsewhere; plans made before are stale.
+    pub fn accounts_are(&mut self, accounts: Accounts) {
+        self.accounts = accounts;
+        self.accounts_error = None;
+        self.stale();
     }
 
     /// Save the accounts after an edit; plans made before are stale.
@@ -431,89 +482,32 @@ pub fn target_names(config: &Config) -> impl Iterator<Item = &String> {
         .filter(move |c| Some(c.to_lowercase()) != main)
 }
 
-/// One target character in the To list.
+/// A character settings can go to.
 pub struct Target {
     pub name: String,
     /// It has settings, so it can be ticked.
     pub enabled: bool,
     pub ticked: bool,
-    pub status: &'static str,
 }
 
-/// Targets under one heading, grouped by profile then account.
-pub struct TargetGroup {
-    pub header: String,
-    pub targets: Vec<Target>,
-}
-
-/// The To list: the targets grouped by profile then account, in the
-/// profiles' order, with characters on no account last.
-pub fn target_groups(config: &Config, s: &SyncTab, scan: &Scan) -> Vec<TargetGroup> {
-    let main_account = main_of(config).and_then(|m| s.accounts.of(m)).map(|a| a.id);
-    let mut groups: Vec<((usize, u64), TargetGroup)> = Vec::new();
-    for name in target_names(config) {
-        let account = s.accounts.of(name);
-        let profile = account.map(|a| a.profile_name()).unwrap_or(DEFAULT_PROFILE);
-        let order = scan
-            .profiles
-            .iter()
-            .position(|p| p.eq_ignore_ascii_case(profile))
-            .unwrap_or(usize::MAX - 1);
-        let key = match account {
-            Some(a) => (order, a.id),
-            None => (usize::MAX, u64::MAX),
-        };
-        let header = match account {
-            Some(a) => {
-                let shared = (Some(a.id) == main_account).then_some(" · the main's account");
-                format!(
-                    "Profile {profile} · account {} ({}){}",
-                    a.label(),
-                    a.id,
-                    shared.unwrap_or("")
-                )
-            }
-            None => "No account".into(),
-        };
-        let has_settings = scan.id_of(name).is_some();
-        let status = if !has_settings {
-            "no settings yet: log in with it once"
-        } else if account.is_none() {
-            "character settings only (account unknown)"
-        } else if account.map(|a| a.id) == main_account {
-            "account settings shared with the main"
-        } else {
-            ""
-        };
-        let target = Target {
+pub fn targets(config: &Config, scan: &Scan) -> Vec<Target> {
+    let all = target_names(config).map(|name| {
+        let enabled = scan.id_of(name).is_some();
+        Target {
             name: name.clone(),
-            enabled: has_settings,
-            ticked: has_settings && !config.sync.skips(name),
-            status,
-        };
-        match groups.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, g)) => g.targets.push(target),
-            None => groups.push((
-                key,
-                TargetGroup {
-                    header,
-                    targets: vec![target],
-                },
-            )),
+            enabled,
+            ticked: enabled && !config.sync.skips(name),
         }
-    }
-    groups.sort_by_key(|(k, _)| *k);
-    groups.into_iter().map(|(_, g)| g).collect()
+    });
+    all.collect()
 }
 
 /// The From line after the main's name: its account and profile.
-pub fn main_details(s: &SyncTab, scan: &Scan, main: &str) -> String {
-    let acct = match s.accounts.of(main) {
+pub fn main_details(s: &SyncTab, main: &str) -> String {
+    match s.accounts.of(main) {
         Some(a) => format!("account {} · profile {}", a.label(), a.profile_name()),
         None => "account unknown (map it under Accounts)".into(),
-    };
-    let missing = scan.id_of(main).is_none().then_some(" · no settings yet");
-    format!("{acct}{}", missing.unwrap_or(""))
+    }
 }
 
 /// The profiles known: the scan's, or just Default before a scan.
@@ -582,7 +576,7 @@ fn build_plan(
         Some(Err(e)) => return Err(e.clone()),
         None => return Err("not scanned yet".into()),
     };
-    let main = main_of(config).ok_or("Tick Main on a character in the Characters tab first.")?;
+    let main = main_of(config).ok_or("Tick Main on a character in Settings > Characters first.")?;
     let source = scan.id_of(main).ok_or_else(|| {
         format!("No settings for {main} yet (no game log names it); log in with it once.")
     })?;
@@ -593,7 +587,11 @@ fn build_plan(
     if targets.is_empty() {
         return Err("No character with settings is ticked.".into());
     }
-    sync::plan(scan, accounts, source, &targets, config.sync.options())
+    let options = config.sync.options();
+    if !options.copies_characters() && !options.copies_accounts() {
+        return Err("Nothing is ticked under What.".into());
+    }
+    sync::plan(scan, accounts, source, &targets, options)
 }
 
 fn applied_summary(applied: &Applied) -> String {
@@ -611,6 +609,27 @@ fn undone_summary(undone: &Applied) -> String {
         undone.replaced + undone.created,
         undone.removed
     )
+}
+
+fn toggle_channel(rules: &mut Vec<ChannelRule>, of: Channel, characters: Vec<String>, on: bool) {
+    let at = rules.iter().position(|r| r.id == of.id).unwrap_or_else(|| {
+        rules.push(ChannelRule {
+            id: of.id,
+            name: String::new(),
+            skip: Vec::new(),
+        });
+        rules.len() - 1
+    });
+    let rule = &mut rules[at];
+    rule.name = of.name;
+    let named = |c: &String| characters.iter().any(|n| n.eq_ignore_ascii_case(c));
+    rule.skip.retain(|c| !named(c));
+    if !on {
+        rule.skip.extend(characters);
+    }
+    if rules[at].skip.is_empty() {
+        rules.remove(at);
+    }
 }
 
 /// Handle a message. A choice saved to config.toml makes the plan stale.
@@ -676,12 +695,22 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
             };
             saved(s)
         }
-        SyncMsg::WhatChanged(w) => {
-            config.sync.what = w;
+        SyncMsg::GroupsToggled(groups, on) => {
+            config.sync.leave_out.retain(|g| !groups.contains(g));
+            if !on {
+                config.sync.leave_out.extend(groups);
+            }
             saved(s)
         }
-        SyncMsg::FullToggled(v) => {
-            config.sync.full = v;
+        SyncMsg::ChannelToggled(channel, characters, on) => {
+            toggle_channel(&mut config.sync.channels, channel, characters, on);
+            saved(s)
+        }
+        SyncMsg::OwnToggled(parts, on) => {
+            config.sync.own.retain(|o| !parts.contains(o));
+            if on {
+                config.sync.own.extend(parts);
+            }
             saved(s)
         }
         SyncMsg::FixTagsToggled(v) => {
@@ -954,10 +983,12 @@ pub fn finish(config: &Config, s: &mut SyncTab, done: Done) -> Effect {
     match done.0 {
         DoneKind::Scanned {
             scan,
+            channels,
             backups,
             clients,
         } => {
             s.clients = clients;
+            s.channels = channels;
             s.scanned(config, scan, backups);
         }
         DoneKind::Planned(generation, plan) => {
@@ -1206,12 +1237,36 @@ mod tests {
         let (mut config, mut s) = tab();
         let job = update(&mut config, &mut s, SyncMsg::Preview).job.unwrap();
         assert!(s.busy.is_some());
-        let saved = update(&mut config, &mut s, SyncMsg::FullToggled(true)).saved;
+        let saved = update(
+            &mut config,
+            &mut s,
+            SyncMsg::OwnToggled(Own::ALL.to_vec(), true),
+        )
+        .saved;
         assert!(saved);
         let next = finish(&config, &mut s, job.run());
         assert!(next.job.is_none());
         assert!(s.busy.is_none());
         assert!(s.plan.is_none());
+    }
+
+    #[test]
+    fn a_channel_is_taken_away_and_given_back() {
+        let (mut config, mut s) = tab();
+        let ops = Channel {
+            id: "player_0a".into(),
+            name: "Ana's Ops".into(),
+        };
+        let all = || vec!["Bo Second".to_string(), "Cy Third".to_string()];
+        let mut toggle = |who: Vec<String>, on: bool| {
+            let msg = SyncMsg::ChannelToggled(ops.clone(), who, on);
+            assert!(update(&mut config, &mut s, msg).saved);
+            config.sync.channels.clone()
+        };
+        assert_eq!(toggle(all(), false)[0].skip, all());
+        let rules = toggle(vec!["bo second".into()], true);
+        assert!(rules[0].skips("Cy Third") && !rules[0].skips("Bo Second"));
+        assert!(toggle(all(), true).is_empty());
     }
 
     #[test]
@@ -1268,7 +1323,11 @@ mod tests {
         let (mut config, mut s) = tab();
         let planned = |s: &SyncTab| Done(DoneKind::GfxPlanned(s.gfx_generation, Err("x".into())));
         let done = planned(&s);
-        let _ = update(&mut config, &mut s, SyncMsg::FullToggled(true));
+        let _ = update(
+            &mut config,
+            &mut s,
+            SyncMsg::OwnToggled(Own::ALL.to_vec(), true),
+        );
         let _ = finish(&config, &mut s, done);
         assert!(s.gfx_plan.is_some());
         let done = planned(&s);

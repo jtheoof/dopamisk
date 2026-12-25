@@ -194,21 +194,35 @@ fn keep(
     items
 }
 
+#[cfg(test)]
 /// The result of a merge: the new file, and the settings kept from the
 /// target (`group/key/...`, each once).
 pub struct Merged {
     pub data: Vec<u8>,
     /// Checked against the Python script's output by the parity test.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub kept: Vec<String>,
 }
 
+#[cfg(test)]
 /// `src` with the settings in [`KEEP`] taken from `tgt` (or left out if
 /// `tgt` has none).
 pub fn merge(src: &[u8], tgt: &[u8]) -> Result<Merged, Error> {
     merge_keeping(src, tgt, KEEP)
 }
 
+/// `src` with the settings at `paths` taken from `tgt`, or left out if it
+/// has none.
+pub(super) fn take<'a>(
+    src: &[(Node, Node)],
+    tgt: &Vec<(Node, Node)>,
+    paths: impl Iterator<Item = &'a &'a [&'a str]>,
+) -> Vec<(Node, Node)> {
+    paths.fold(src.to_vec(), |items, path| {
+        keep(&items, Some(tgt), path, &[], &mut Vec::new())
+    })
+}
+
+#[cfg(test)]
 /// [`merge`], keeping the settings in `keep` instead.
 pub fn merge_keeping(src: &[u8], tgt: &[u8], keep: &[&[&str]]) -> Result<Merged, Error> {
     let (Node::Dict(mut items), Node::Dict(tgt)) = (marshal::load(src)?, marshal::load(tgt)?)

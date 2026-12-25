@@ -1,39 +1,34 @@
-//! The Sync screen: copy the main character's settings to the others,
-//! copy graphics between launcher profiles, back up and restore, and map
+//! The Sync page: copy the main character's settings to those ticked beside
+//! it, copy graphics between launcher profiles, back up and restore, and map
 //! characters to accounts. The state and logic are `crate::sync_model`'s;
 //! this file is the view.
 //!
 //! [`Sync`] (the state) holds the model and runs its jobs (scans, plans,
 //! Apply, Undo, Restore) on gpui's background executor. It outlives the
 //! window, so "sync after Stop EVE Clients" from the tray works with the
-//! window closed. [`SyncView`] holds the widgets that keep state of their
-//! own and draws the screen.
+//! window closed. [`SyncPage`] holds the widgets that keep state of their
+//! own and draws the page.
 
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gpui::{
-    div, prelude::*, uniform_list, AnyElement, App, ClickEvent, Context, Entity, Focusable,
-    IntoElement, Render, SharedString, Subscription, Window,
-};
-use gpui_component::scroll::ScrollableElement as _;
-use gpui_kit_assets::IconName;
+use gpui::{uniform_list, AnyElement, ClickEvent, Focusable, ScrollHandle};
 
-use super::{Screen, Shared};
+use super::*;
 use crate::config::Config;
 use crate::eve_match::running_client_pids;
 use crate::eve_settings::backup::{self, MAX_KEEP};
+use crate::eve_settings::choose::{Channel, Group, Own};
 use crate::eve_settings::graphics::Line;
-use crate::eve_settings::sync::{Base, Plan, Scan, What};
+use crate::eve_settings::sync::{Base, Plan, Scan};
 use crate::panel::kit::{
-    column, columns, icons, row, set_text, Button, ButtonRow, Checkbox, Choices, Dropdown, FormRow,
-    GroupHeader, HelpIcon, InputEvent, InputState, Note, Radios, Section, SelectItem, Spinner,
-    StepAction, TextInput, Tip, Tone,
+    picture, set_text, ButtonRow, Checkbox, Choices, Dropdown, FormRow, GroupHeader, HelpIcon,
+    InputEvent, InputState, Section, SelectItem, StepAction, TextInput, Tip,
 };
-use crate::panel::theme::{color, size, text, tokens};
-use crate::panel_bridge::UiRequest;
+use crate::panel::pilots::{Drawn, Viewer};
+use crate::pilots::pictures::Picture;
 use crate::sync_model::{self as model, AutoSync, BackupChoice, DetectState, Effect, SyncMsg};
 
 /// How often running EVE clients are counted (Apply gate, Detect, sync
@@ -43,66 +38,81 @@ const POLL: Duration = Duration::from_secs(1);
 /// A job still running after this long is shown, and the buttons that
 /// wait for it are greyed out.
 const BUSY_AFTER: Duration = Duration::from_millis(150);
-const WHATS: [What; 3] = [What::Both, What::CharOnly, What::UserOnly];
 
 pub struct Sync {
     shared: Shared,
     tab: model::SyncTab,
     visible: bool,
     polling: bool,
+    /// Counts what makes the other pages' files or accounts out of date.
+    changes: u64,
 }
 
-impl Screen for Sync {
-    const TITLE: &'static str = "Sync";
-    const ICON: IconName = icons::SYNC;
-    type View = SyncView;
-
-    fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
+impl Sync {
+    pub fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
         Sync {
             tab: model::SyncTab::new(shared.config(cx)),
             shared: shared.clone(),
             visible: false,
             polling: false,
+            changes: 0,
         }
     }
 
-    fn view(
-        state: Entity<Self>,
-        shared: &Shared,
-        window: &mut Window,
-        cx: &mut Context<SyncView>,
-    ) -> SyncView {
-        SyncView::new(state, shared, window, cx)
-    }
-
-    fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
+    /// The page was shown or hidden.
+    pub fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
         let was = self.visible;
         self.visible = visible;
+        if !visible && was {
+            self.shared.pilots.update(cx, |p, _| p.close(Viewer::Sync));
+        }
         if visible && !was {
-            // The files may have changed since: EVE saves on exit.
+            // The files may have changed since: EVE saves on exit, and the
+            // other pages write too.
             self.dispatch(SyncMsg::Rescan, cx);
         }
         self.poll(cx);
     }
 
-    fn request(&mut self, request: &UiRequest, cx: &mut Context<Self>) {
-        if let UiRequest::ClientsStopping = request {
-            self.dispatch(SyncMsg::ClientsStopping, cx);
-        }
-    }
-
-    fn busy(&self) -> Option<&'static str> {
+    /// What it's writing, while it is.
+    pub fn busy(&self) -> Option<&'static str> {
         self.tab.writing()
     }
-}
 
-impl Sync {
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    /// Another page wrote: an Undo from before would take that back too.
+    pub fn changed_elsewhere(&mut self, cx: &mut Context<Self>) {
+        self.tab.forget_undo();
+        if self.visible {
+            self.dispatch(SyncMsg::Rescan, cx);
+        }
+        cx.notify();
+    }
+
+    /// A character was moved to another account in a list of them. Nothing
+    /// of EVE's was written, so Undo stays.
+    pub fn accounts_changed_elsewhere(&mut self, cx: &mut Context<Self>) {
+        if let Ok(accounts) = self.shared.accounts(cx) {
+            self.tab.accounts_are(accounts);
+        }
+        if self.visible {
+            self.dispatch(SyncMsg::Rescan, cx);
+        }
+        cx.notify();
+    }
+
     pub fn dispatch(&mut self, msg: SyncMsg, cx: &mut Context<Self>) {
         // Someone may have saved the accounts since: edit those.
         if !matches!(msg, SyncMsg::Clients(_)) {
             if let Ok(accounts) = self.shared.accounts(cx) {
                 self.tab.accounts = accounts;
             }
+        }
+        if msg.changes_accounts() || matches!(msg, SyncMsg::DirSubmit | SyncMsg::DirReset) {
+            self.changes += 1;
         }
         let mut config = self.shared.config(cx).clone();
         let effect = model::update(&mut config, &mut self.tab, msg);
@@ -132,10 +142,12 @@ impl Sync {
                 });
             })
             .detach();
+            let writes = self.tab.writing().is_some();
             let task = cx.background_spawn(async move { job.run() });
             cx.spawn(async move |this, cx| {
                 let done = task.await;
                 let _ = this.update(cx, |s, cx| {
+                    s.changes += writes as u64;
                     let config = s.shared.config(cx).clone();
                     let effect = model::finish(&config, &mut s.tab, done);
                     s.apply(config, effect, cx);
@@ -199,8 +211,10 @@ struct AccountRow {
     _subs: [Subscription; 3],
 }
 
-pub struct SyncView {
+pub struct SyncPage {
+    files: Entity<Files>,
     state: Entity<Sync>,
+    scroll: ScrollHandle,
     shared: Shared,
     dir: Entity<InputState>,
     detect_name: Entity<InputState>,
@@ -212,13 +226,20 @@ pub struct SyncView {
     _subs: Vec<Subscription>,
 }
 
-impl SyncView {
+impl Page for SyncPage {
+    const TITLE: &'static str = "Sync";
+    const ORDER: u8 = 10;
+    const WHO: Option<Who> = None;
+    // The settings folder is chosen here.
+    const ALWAYS: bool = true;
+
     fn new(
-        state: Entity<Sync>,
+        files: &Entity<Files>,
         shared: &Shared,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let state = files.read(cx).sync.clone();
         let dir = cx.new(|cx| InputState::new(window, cx));
         let detect_name = cx.new(|cx| InputState::new(window, cx));
         let keep = cx.new(|cx| InputState::new(window, cx));
@@ -257,6 +278,9 @@ impl SyncView {
                 this.sync_widgets(window, cx);
             }),
         ];
+        // The portraits, and who there is.
+        subs.push(cx.observe(&shared.pilots, |_, _, cx| cx.notify()));
+        subs.push(cx.observe(files, |_, _, cx| cx.notify()));
         let (gfx_from, s1) = Choices::new(window, cx, |this: &mut Self, p, _, cx| {
             this.send(SyncMsg::GfxFrom(p), cx)
         });
@@ -270,8 +294,10 @@ impl SyncView {
             }
         });
         subs.extend([s1, s2, s3]);
-        let mut view = SyncView {
+        let mut view = SyncPage {
+            files: files.clone(),
             state,
+            scroll: ScrollHandle::new(),
             shared: shared.clone(),
             dir,
             detect_name,
@@ -285,7 +311,9 @@ impl SyncView {
         view.sync_widgets(window, cx);
         view
     }
+}
 
+impl SyncPage {
     fn send(&self, msg: SyncMsg, cx: &mut App) {
         self.state.update(cx, |s, cx| s.dispatch(msg, cx));
     }
@@ -413,7 +441,7 @@ fn after(line: Note, buttons: Option<ButtonRow>) -> AnyElement {
 
 /// Drawing: reads the state, builds kit widgets. Nothing here changes
 /// state; clicks send messages to `Sync`.
-impl SyncView {
+impl SyncPage {
     /// A button sending `msg`, disabled without one.
     fn button(
         &self,
@@ -428,25 +456,23 @@ impl SyncView {
         }
     }
 
-    /// Apply Settings or Apply Graphics, disabled while a client runs
-    /// (with a way to close them), or while there is nothing to apply.
+    /// Preview, and Apply Settings or Apply Graphics, disabled while a client
+    /// runs (with a way to close them), or while there is nothing to apply.
     fn apply_row(
         &self,
         s: &model::SyncTab,
         id: &'static str,
         label: &'static str,
         ready: bool,
+        preview: SyncMsg,
         apply: SyncMsg,
     ) -> AnyElement {
         let can = ready && s.clients == 0 && !s.busy_shown;
-        let mut r = ButtonRow::new().button(self.button(id, label, can.then_some(apply)));
+        let mut r = ButtonRow::new()
+            .button(self.button((id, 2usize), "Preview", Self::job(s, preview)))
+            .button(self.button(id, label, can.then_some(apply)));
         if s.clients > 0 {
-            r = r
-                .button(self.button((id, 1usize), "Stop EVE Clients", Some(SyncMsg::StopClients)))
-                .trailing(Note::new(
-                    format!("Close every EVE client to apply ({} running).", s.clients),
-                    Tone::Negative,
-                ));
+            r = r.button(self.button((id, 1usize), "Stop EVE Clients", Some(SyncMsg::StopClients)));
         }
         r.into_any_element()
     }
@@ -478,11 +504,10 @@ impl SyncView {
         s: &model::SyncTab,
         config: &Config,
         window: &Window,
-        cx: &App,
+        cx: &mut App,
     ) -> Section {
-        let t = tokens(window, cx);
         let mut sec = Section::new("Copy Settings")
-            .subtitle("Copy the main character's settings to the other characters.")
+            .subtitle("Copy the main character's settings to the characters ticked on the left.")
             .help(
                 "Character settings (windows, overview, UI layout) go to each character; \
                  account settings (keybinds, general settings, overview presets) go to each \
@@ -534,82 +559,42 @@ impl SyncView {
             return sec;
         };
 
-        let from = match model::main_of(config) {
-            None => Note::new(
-                "No main character: tick Main on one in the Characters tab.",
-                Tone::Negative,
-            )
-            .into_any_element(),
-            Some(m) => row()
-                .flex_1()
-                .min_w_0()
-                .child(div().text_color(color(t.text_strong)).child(m.to_string()))
-                .child(Note::new(model::main_details(s, scan, m), Tone::Secondary))
-                .into_any_element(),
-        };
-        sec = sec.child(FormRow::new("From").child(from));
-        sec = sec.child(
-            FormRow::new("To").child(
-                ButtonRow::new()
-                    .button(self.button("all", "All", Some(SyncMsg::AllTargets(true))))
-                    .button(self.button("none", "None", Some(SyncMsg::AllTargets(false)))),
-            ),
-        );
-        let groups = model::target_groups(config, s, scan);
-        if groups.is_empty() {
+        let targets = model::targets(config, scan);
+        if targets.is_empty() {
             sec = sec.child(Note::new(
-                "No other character in the cycle list (Characters tab).",
+                "No other character in the cycle list (Settings > Characters).",
                 Tone::Normal,
             ));
         }
-        let mut i = 0usize;
-        for group in groups {
-            sec = sec.child(GroupHeader::new(group.header));
-            for target in group.targets {
-                let name = target.name.clone();
-                let state = self.state.clone();
-                sec = sec.child(
-                    row()
-                        .pl(size::NESTED_INDENT)
-                        .child(
-                            Checkbox::new(("target", i))
-                                .label(target.name)
-                                .checked(target.ticked)
-                                .disabled(!target.enabled)
-                                .on_change(move |on, _, cx| {
-                                    let msg = SyncMsg::TargetToggled(name.clone(), on);
-                                    state.update(cx, |s, cx| s.dispatch(msg, cx));
-                                }),
-                        )
-                        .child(Note::new(target.status, Tone::Secondary).dense()),
-                );
-                i += 1;
-            }
+        // The picker only has those with settings.
+        let without: Vec<&str> = targets
+            .iter()
+            .filter(|t| !t.enabled)
+            .map(|t| &*t.name)
+            .collect();
+        if !without.is_empty() {
+            let say = format!(
+                "No settings yet, so nothing is copied to: {}. Log in with them once.",
+                without.join(", ")
+            );
+            sec = sec.child(Note::new(say, Tone::Secondary));
         }
+        // In the picker's order.
+        let ticked: Vec<&str> = targets
+            .iter()
+            .filter(|t| t.ticked)
+            .map(|t| &*t.name)
+            .collect();
+        let owners = self.files.read(cx).owners(Who::Character);
+        let to: Vec<String> = (owners.iter())
+            .filter_map(|o| ticked.iter().find(|t| t.eq_ignore_ascii_case(&o.name)))
+            .map(|t| t.to_string())
+            .collect();
 
-        let what = WHATS.iter().position(|w| *w == config.sync.what);
-        let state = self.state.clone();
-        sec = sec.child(
-            FormRow::new("What").stacked().child(
-                Radios::new("what", ["Both", "Character Only", "Account Only"])
-                    .selected(what)
-                    .on_select(move |ix, _, cx| {
-                        state.update(cx, |s, cx| s.dispatch(SyncMsg::WhatChanged(WHATS[ix]), cx))
-                    }),
-            ),
-        );
         sec = sec
-            .child(self.option(
-                "full",
-                "Copy Everything",
-                "Even what belongs to each character, which normally each keeps: its \
-                 ships' HUD module positions, weapon and drone groups, module auto-repeat, \
-                 default orbit, keep-at-range and warp-to distances, inventory state, \
-                 selected chat and intel tabs, autopilot route, read notifications, \
-                 industry jobs and tracked opportunities.",
-                config.sync.full,
-                SyncMsg::FullToggled,
-            ))
+            .children(self.channels(s, config, scan, &to, window, cx))
+            .child(self.groups(config, s.own_open));
+        sec = sec
             .child(self.option(
                 "fix-tags",
                 "Fix Overview Tags First",
@@ -638,27 +623,429 @@ impl SyncView {
                 sec = sec.child(Note::new("Clients closed. Syncing…", Tone::Normal))
             }
         }
-        sec = sec.child(ButtonRow::new().button(self.button(
-            "preview",
-            "Preview",
-            Self::job(s, SyncMsg::Preview),
-        )));
-        let mut ready = false;
+        let ready = matches!(&s.plan, Some(Ok(plan)) if !plan.is_empty());
+        sec = sec.child(self.apply_row(
+            s,
+            "apply",
+            "Apply Settings",
+            ready,
+            SyncMsg::Preview,
+            SyncMsg::Apply,
+        ));
         match &s.plan {
             None => {}
             Some(Err(e)) => sec = sec.child(Note::new(e.clone(), Tone::Negative)),
-            Some(Ok(plan)) => {
-                ready = !plan.is_empty();
-                sec = sec.child(plan_view(scan, plan, window, cx));
-            }
+            Some(Ok(plan)) => sec = sec.child(plan_view(scan, plan, window, cx)),
         }
-        sec = sec.child(self.apply_row(s, "apply", "Apply Settings", ready, SyncMsg::Apply));
         sec.children(self.result_row(
             s,
             "undo",
             &s.result,
             s.applied.is_some().then_some(SyncMsg::Undo),
         ))
+    }
+
+    /// Beside the page: whose settings are copied, and to whom.
+    fn who(&self, window: &mut Window, cx: &mut App) -> gpui::Div {
+        let t = tokens(window, cx);
+        let config = self.shared.config(cx).clone();
+        let tab = &self.state.read(cx).tab;
+        let main = model::main_of(&config);
+        let is_main = |o: &files::Owner| main.is_some_and(|m| m.eq_ignore_ascii_case(&o.name));
+        let owners = self.files.read(cx).owners(Who::Character).iter();
+        let source = (owners.clone().find(|o| is_main(o)).map(|o| o.id))
+            .zip(main.map(|main| model::main_details(tab, main).into()));
+        // Why nobody in the list is the main.
+        let missing = match main {
+            None => {
+                Some("No main character: tick Main on one in Settings > Characters.".to_string())
+            }
+            Some(main) => (source.is_none() && self.files.read(cx).loaded())
+                .then(|| format!("{main}, the main, has no settings yet: log in once.")),
+        };
+        // Those there's a choice of, and whether they're ticked.
+        let targets: Vec<(String, bool)> = (tab.scan().into_iter())
+            .flat_map(|scan| model::targets(&config, scan))
+            .filter(|t| t.enabled)
+            .map(|t| (t.name, t.ticked))
+            .collect();
+        let targets = std::rc::Rc::new(targets);
+        let target = |o: &files::Owner| {
+            let mut all = targets.iter();
+            all.find(|(name, _)| name.eq_ignore_ascii_case(&o.name))
+        };
+        let ticked: Vec<u64> = (self.files.read(cx).owners(Who::Character).iter())
+            .filter(|o| target(o).is_some_and(|(_, ticked)| *ticked))
+            .map(|o| o.id)
+            .collect();
+        let (all, none) = (SyncMsg::AllTargets(true), SyncMsg::AllTargets(false));
+        let (files, state, those) = (self.files.clone(), self.state.clone(), targets.clone());
+        let list = picker::picker_of(
+            "to",
+            Who::Character,
+            |o| is_main(o) || target(o).is_some(),
+            source,
+            &self.files,
+            &ticked,
+            true,
+            move |id, _, cx| {
+                let owners = files.read(cx).owners(Who::Character);
+                let name = owners.iter().find(|o| o.id == id).map(|o| o.name.clone());
+                let one = those.iter().find(|(n, _)| {
+                    name.as_ref()
+                        .is_some_and(|name| n.eq_ignore_ascii_case(name))
+                });
+                if let Some((name, ticked)) = one {
+                    let msg = SyncMsg::TargetToggled(name.clone(), !ticked);
+                    state.update(cx, |s, cx| s.dispatch(msg, cx));
+                }
+            },
+            &self.shared,
+            window,
+            cx,
+        );
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(size::PICKER)
+            .h_full()
+            .border_r(size::LINE)
+            .border_color(color(t.divider))
+            .child(
+                div()
+                    .flex_none()
+                    .px(size::S16)
+                    .pt(size::S8)
+                    .children(missing.map(|m| Note::new(m, Tone::Negative)))
+                    .child(
+                        ButtonRow::new()
+                            .button(self.button("all", "All", Some(all)))
+                            .button(self.button("none", "None", Some(none))),
+                    ),
+            )
+            .child(div().flex_1().min_h_0().child(list))
+    }
+
+    /// Which of the main's channels each of `to` gets.
+    fn channels(
+        &self,
+        s: &model::SyncTab,
+        config: &Config,
+        scan: &Scan,
+        to: &[String],
+        window: &Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let main = model::main_of(config)?;
+        if to.is_empty() {
+            return None;
+        }
+        let header =
+            row()
+                .child(GroupHeader::new("Chat Channels"))
+                .child(div().pt(size::S8).child(HelpIcon::new(
+                    "channels-help",
+                    "Which of the main's channels each character gets. One that isn't ticked is \
+                 closed on that character by the next sync. These are the channels the main \
+                 had open when its client last closed. Local, Corp, Alliance and Fleet aren't \
+                 here: EVE opens them by itself.",
+                )));
+        let col = div().flex().flex_col().child(header);
+        if config.sync.leave_out.contains(&Group::ChatChannels) {
+            let say = "Each character keeps its own: Chat Channels isn't ticked under What.";
+            return Some(
+                col.child(Note::new(say, Tone::Secondary))
+                    .into_any_element(),
+            );
+        }
+        let channels = match &s.channels {
+            Ok(channels) => channels,
+            Err(e) => {
+                let note = Note::new(e.clone(), Tone::Negative);
+                return Some(col.child(note).into_any_element());
+            }
+        };
+        if channels.is_empty() {
+            let say = format!("{main} has no channels of its own open.");
+            return Some(
+                col.child(Note::new(say, Tone::Secondary))
+                    .into_any_element(),
+            );
+        }
+        let room = room(window);
+        let named = size::CHANNEL_MIN + size::CHANNEL_NAMED * to.len() as f32 <= room;
+        let wide = match named {
+            true => size::CHANNEL_NAMED,
+            false => size::CHANNEL_FACE,
+        };
+        let least = size::CHANNEL_MIN + wide * to.len() as f32;
+        let everyone: Vec<String> = model::target_names(config).cloned().collect();
+        let heads = self.heads(scan, to, named, wide, window, cx);
+        let t = tokens(window, cx);
+        let rows = channels.iter().enumerate().map(|(i, channel)| {
+            let rule = config.sync.channels.iter().find(|r| r.id == channel.id);
+            let gets = |c: &str| !rule.is_some_and(|r| r.skips(c));
+            let some = to.iter().any(|c| gets(c));
+            let all = to.iter().all(|c| gets(c));
+            let cells = to.iter().enumerate().map(|(j, c)| {
+                let cell = Checkbox::new(SharedString::from(format!("channel-{i}-{j}")))
+                    .accessibility_label(format!("{} for {c}", channel.name))
+                    .checked(gets(c))
+                    .on_change(self.on_channel(channel, vec![c.clone()]));
+                div()
+                    .flex_none()
+                    .w(wide)
+                    .flex()
+                    .justify_center()
+                    .pl(size::S4)
+                    .child(cell)
+            });
+            div()
+                .id(("channel-row", i))
+                .flex()
+                .items_center()
+                .hover(|s| s.bg(color(t.hover)))
+                .child(
+                    div()
+                        .id(("channel", i))
+                        .flex_1()
+                        .min_w(size::CHANNEL_MIN)
+                        .max_w(size::CHANNEL_MAX)
+                        .child(
+                            Checkbox::new(("channel-all", i))
+                                .label(channel.name.clone())
+                                .truncate()
+                                .checked(all)
+                                .some(some)
+                                .on_change(self.on_channel(channel, everyone.clone())),
+                        )
+                        .tip(channel.name.clone()),
+                )
+                .children(cells)
+        });
+        let grid = div().min_w(least).pl(size::S4).child(heads).children(rows);
+        let grid = div()
+            .id("channels")
+            .ml(-size::S4)
+            .overflow_x_scroll()
+            .child(grid);
+        Some(col.child(grid).into_any_element())
+    }
+
+    fn on_channel(
+        &self,
+        channel: &Channel,
+        who: Vec<String>,
+    ) -> impl Fn(bool, &mut Window, &mut App) + 'static {
+        let (state, channel) = (self.state.clone(), channel.clone());
+        move |on, _, cx| {
+            let msg = SyncMsg::ChannelToggled(channel.clone(), who.clone(), on);
+            state.update(cx, |s, cx| s.dispatch(msg, cx))
+        }
+    }
+
+    /// The characters over the grid of channels, by portrait and, if there's
+    /// room, by name.
+    fn heads(
+        &self,
+        scan: &Scan,
+        to: &[String],
+        named: bool,
+        wide: gpui::Pixels,
+        window: &Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let t = tokens(window, cx);
+        let side = (f32::from(size::ASSET_PICTURE) * window.scale_factor()).round() as u32;
+        let faces: Vec<_> = (to.iter().filter_map(|c| scan.id_of(c)))
+            .map(|id| (Picture::Pilot(id), side))
+            .collect();
+        let pilots = self.shared.pilots.read(cx);
+        let heads: Vec<_> = (to.iter().enumerate())
+            .map(|(i, name)| {
+                let face =
+                    scan.id_of(name)
+                        .and_then(|id| match pilots.drawn(Picture::Pilot(id), side) {
+                            Drawn::There(face) => Some(face),
+                            _ => None,
+                        });
+                let words = named.then(|| {
+                    let (first, last) = name.split_once(' ').unwrap_or((name, ""));
+                    let word = |w: &str| div().w_full().truncate().child(w.to_string());
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .px(size::S2)
+                        .text_center()
+                        .text_size(text::DETAIL)
+                        .line_height(size::LIST_ROW)
+                        .child(word(first))
+                        .child(word(last))
+                });
+                column(size::S2)
+                    .id(("channel-head", i))
+                    .flex_none()
+                    .w(wide)
+                    .py(size::S4)
+                    .items_center()
+                    .child(picture(
+                        face,
+                        size::ASSET_PICTURE,
+                        icons::portrait(),
+                        color(t.text_secondary),
+                    ))
+                    .children(words)
+                    .tip(name.clone())
+            })
+            .collect();
+        if let Some(missing) = pilots.missing_pictures(Viewer::Sync, faces) {
+            let pilots = self.shared.pilots.clone();
+            cx.defer(move |cx| {
+                pilots.update(cx, |p, cx| {
+                    p.open(Viewer::Sync, cx);
+                    p.want(Viewer::Sync, missing, cx);
+                })
+            });
+        }
+        div()
+            .flex()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(size::CHANNEL_MIN)
+                    .max_w(size::CHANNEL_MAX),
+            )
+            .children(heads)
+            .into_any_element()
+    }
+
+    /// What's copied: the groups of a character's settings, and those of an
+    /// account's.
+    fn groups(&self, config: &Config, own_open: bool) -> AnyElement {
+        let left_out = &config.sync.leave_out;
+        let list =
+            |id: &'static str, label: &'static str, groups: &'static [Group]| {
+                let copied = |g: &Group| !left_out.contains(g);
+                let toggle = |groups: Vec<Group>| {
+                    let state = self.state.clone();
+                    move |on: bool, _: &mut Window, cx: &mut App| {
+                        let msg = SyncMsg::GroupsToggled(groups.clone(), on);
+                        state.update(cx, |s, cx| s.dispatch(msg, cx))
+                    }
+                };
+                div()
+                    .flex_1()
+                    .min_w(size::FIELD_MIN)
+                    .child(
+                        Checkbox::new(id)
+                            .label(label)
+                            .checked(groups.iter().all(copied))
+                            .some(groups.iter().any(copied))
+                            .on_change(toggle(groups.to_vec())),
+                    )
+                    .child(div().pl(size::S24).children(groups.iter().enumerate().map(
+                        |(i, group)| {
+                            Checkbox::new((id, i))
+                                .label(group.label())
+                                .checked(copied(group))
+                                .on_change(toggle(vec![*group]))
+                        },
+                    )))
+            };
+        let help = "Character settings go to each character, account settings to each account, \
+                    for all of its characters. Of what isn't ticked, each keeps its own.";
+        let header = row()
+            .child(GroupHeader::new("What"))
+            .child(div().pt(size::S8).child(HelpIcon::new("what-help", help)));
+        let lists = div()
+            .flex()
+            .gap(size::S16)
+            .items_start()
+            .child(list("character", "Character Settings", Group::CHARACTER))
+            .child(list("account", "Account Settings", Group::ACCOUNT));
+        div()
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(lists)
+            .child(self.own(config, own_open))
+            .pb(size::S8)
+            .into_any_element()
+    }
+
+    /// What each character has of its own, which is only copied if it's
+    /// ticked: under a caret, as it's seldom wanted.
+    fn own(&self, config: &Config, open: bool) -> AnyElement {
+        let copied = |o: &Own| config.sync.own.contains(o);
+        let toggle = |parts: Vec<Own>| {
+            let state = self.state.clone();
+            move |on: bool, _: &mut Window, cx: &mut App| {
+                let msg = SyncMsg::OwnToggled(parts.clone(), on);
+                state.update(cx, |s, cx| s.dispatch(msg, cx))
+            }
+        };
+        let (caret, says) = match open {
+            true => (icons::caret_down(), "Hide What's in It"),
+            false => (icons::caret_right(), "Show What's in It"),
+        };
+        let state = self.state.clone();
+        let caret = Button::icon_only("own-open", caret, says)
+            .bare()
+            .small()
+            .on_click(move |_, _, cx| {
+                state.update(cx, |s, cx| {
+                    s.tab.own_open = !s.tab.own_open;
+                    cx.notify();
+                })
+            });
+        let help = "What belongs to a character and its ships rather than to its layout. Each \
+                    keeps its own, unless it's ticked: then it gets the main's.";
+        let line = row()
+            .child(
+                Checkbox::new("own")
+                    .label("Each Character's Own")
+                    .checked(Own::ALL.iter().all(copied))
+                    .some(Own::ALL.iter().any(copied))
+                    .on_change(toggle(Own::ALL.to_vec())),
+            )
+            .child(HelpIcon::new("own-help", help));
+        // In the margin, so the ticks are in line with those above.
+        let line = line.relative().child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(-size::S24)
+                .flex()
+                .items_center()
+                .child(caret),
+        );
+        let half = Own::ALL.len().div_ceil(2);
+        let parts = open.then(|| {
+            let columns = Own::ALL.chunks(half).enumerate().map(|(c, parts)| {
+                let parts = parts.iter().enumerate().map(|(i, part)| {
+                    Checkbox::new(("own-part", c * half + i))
+                        .label(part.label())
+                        .checked(copied(part))
+                        .on_change(toggle(vec![*part]))
+                });
+                div()
+                    .flex_1()
+                    .min_w(size::FIELD_MIN)
+                    .pl(size::S24)
+                    .children(parts)
+            });
+            div().flex().gap(size::S16).items_start().children(columns)
+        });
+        div()
+            .flex()
+            .flex_col()
+            .pt(size::S8)
+            .child(line)
+            .children(parts)
+            .into_any_element()
     }
 
     /// A checkbox for one of the copy options, with its `?`.
@@ -702,18 +1089,20 @@ impl SyncView {
         }
         sec = sec
             .child(FormRow::new("From").child(Dropdown::new(&self.gfx_from)))
-            .child(FormRow::new("To").child(Dropdown::new(&self.gfx_to)))
-            .child(ButtonRow::new().button(self.button(
-                "gfx-preview",
-                "Preview",
-                Self::job(s, SyncMsg::GfxPreview),
-            )));
-        let mut ready = false;
+            .child(FormRow::new("To").child(Dropdown::new(&self.gfx_to)));
+        let ready = matches!(&s.gfx_plan, Some(Ok(plan)) if !plan.is_empty());
+        sec = sec.child(self.apply_row(
+            s,
+            "gfx-apply",
+            "Apply Graphics",
+            ready,
+            SyncMsg::GfxPreview,
+            SyncMsg::GfxApply,
+        ));
         match &s.gfx_plan {
             None => {}
             Some(Err(e)) => sec = sec.child(Note::new(e.clone(), Tone::Negative)),
             Some(Ok(plan)) => {
-                ready = !plan.is_empty();
                 if plan.is_empty() {
                     sec = sec.child(Note::new(
                         "Already the same, nothing to copy.",
@@ -746,7 +1135,6 @@ impl SyncView {
                 }
             }
         }
-        sec = sec.child(self.apply_row(s, "gfx-apply", "Apply Graphics", ready, SyncMsg::GfxApply));
         sec.children(self.result_row(
             s,
             "gfx-undo",
@@ -791,16 +1179,11 @@ impl SyncView {
                 can.then_some(SyncMsg::RestoreApply),
             ));
             if s.clients > 0 {
-                r = r
-                    .button(self.button(
-                        "restore-stop",
-                        "Stop EVE Clients",
-                        Some(SyncMsg::StopClients),
-                    ))
-                    .trailing(Note::new(
-                        format!("Close every EVE client to restore ({} running).", s.clients),
-                        Tone::Negative,
-                    ));
+                r = r.button(self.button(
+                    "restore-stop",
+                    "Stop EVE Clients",
+                    Some(SyncMsg::StopClients),
+                ));
             }
             sec = sec.child(r);
         }
@@ -848,6 +1231,11 @@ impl SyncView {
                 "EVE's files can't tell which account a character is on. Detect Account \
                  finds out from one client session, or add characters by hand.",
             );
+        let detect = (!s.detecting())
+            .then_some(SyncMsg::DetectStart)
+            .and_then(|m| Self::job(s, m));
+        // First, to be in view also when it's started from another page.
+        sec = sec.child(self.detect_view(s, detect));
         let has_free = !model::free_characters(config, s).is_empty();
         for a in &s.accounts.list {
             let id = a.id;
@@ -917,18 +1305,13 @@ impl SyncView {
             );
         }
 
-        let detect = (!s.detecting())
-            .then_some(SyncMsg::DetectStart)
-            .and_then(|m| Self::job(s, m));
-        sec = sec.child(div().pt(size::S8).child(self.detect_view(s, detect)));
         if let Some(e) = &s.accounts_error {
             sec = sec.child(Note::new(e.clone(), Tone::Negative));
         }
         sec
     }
 
-    /// The Detect Account button, and in its place (it's the last thing on
-    /// the screen: below it would be out of view) what Detect does.
+    /// The Detect Account button, and in its place what Detect does.
     fn detect_view(&self, s: &model::SyncTab, detect: Option<SyncMsg>) -> AnyElement {
         let start = || self.button("detect", "Detect Account", detect);
         let cancel = || self.button("detect-cancel", "Cancel", Some(SyncMsg::DetectCancel));
@@ -1015,19 +1398,18 @@ impl SyncView {
     }
 }
 
-impl Render for SyncView {
+impl Render for SyncPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let who = self.who(window, cx);
         let state = self.state.clone();
+        let config = self.shared.config(cx).clone();
+        let config = &config;
+        let copied = state.update(cx, |state, cx| {
+            self.copy_section(&state.tab, config, window, cx)
+        });
         let s = &state.read(cx).tab;
-        let config = self.shared.config(cx);
         let t = tokens(window, cx);
-        let copy = column(size::SECTION_GAP)
-            .child(self.copy_section(s, config, window, cx))
-            .child(self.graphics_section(s, window, cx));
-        let kept = column(size::SECTION_GAP)
-            .child(self.backups_section(s))
-            .child(self.accounts_section(s, config));
-        // Over the top of the screen, so nothing moves when it shows.
+        // Over the top of the page, so nothing moves when it shows.
         let busy = s.busy.filter(|_| s.busy_shown).map(|label| {
             div()
                 .absolute()
@@ -1041,8 +1423,40 @@ impl Render for SyncView {
                 .child(Spinner::new())
                 .child(Note::new(label, Tone::Secondary))
         });
-        div().relative().child(columns([copy, kept])).children(busy)
+        let sections = div()
+            .id("sections")
+            .flex()
+            .flex_col()
+            .gap(size::SECTION_GAP)
+            .size_full()
+            .p(size::S16)
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(div().flex_none().child(copied))
+            .child(
+                div()
+                    .flex_none()
+                    .child(self.graphics_section(s, window, cx)),
+            )
+            .child(div().flex_none().child(self.backups_section(s)))
+            .child(div().flex_none().child(self.accounts_section(s, config)));
+        let body = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(sections)
+            .vertical_scrollbar(&self.scroll)
+            .children(busy);
+        div().flex().size_full().child(who).child(body)
     }
+}
+
+/// How wide what's in a section is, beside the characters.
+fn room(window: &Window) -> Pixels {
+    let around = gpui_component::window_paddings(window);
+    let window = window.viewport_size().width - around.left - around.right;
+    window - size::PICKER - size::LINE * 3. - size::S16 * 2. - size::S8 * 2.
 }
 
 /// `path` with the home folder as `~`.
@@ -1101,13 +1515,34 @@ fn plan_view(scan: &Scan, plan: &Plan, window: &Window, cx: &App) -> AnyElement 
                 .indented(),
             );
         }
-        if !plan.full {
+        for c in plan.copies.iter().filter(|c| !c.without.is_empty()) {
+            let without = c.without.join(", ");
             lines.push(Note::new(
-                "Each target keeps its own ship HUD module positions, weapon groups, drone \
-                 groups and module auto-repeat.",
-                Tone::Secondary,
+                format!("{} doesn't get {without}.", c.label),
+                Tone::Normal,
             ));
         }
+        for (of, groups) in [("character", Group::CHARACTER), ("account", Group::ACCOUNT)] {
+            let out = plan.left_out.iter().filter(|g| groups.contains(g));
+            let out: Vec<_> = out.map(|g| g.label()).collect();
+            if !out.is_empty() {
+                let say = format!("Each {of} keeps its own: {}.", out.join(", "));
+                lines.push(Note::new(say, Tone::Secondary));
+            }
+        }
+        let kept: Vec<_> = (Own::ALL.iter())
+            .filter(|o| !plan.own.contains(o))
+            .map(|o| o.label())
+            .collect();
+        let say = match kept.len() {
+            0 => None,
+            n if n == Own::ALL.len() => Some("What's each character's own stays as it is.".into()),
+            _ => Some(format!(
+                "Each character keeps its own: {}.",
+                kept.join(", ")
+            )),
+        };
+        lines.extend(say.map(|say: String| Note::new(say, Tone::Secondary)));
     }
     for skip in &plan.skips {
         lines.push(Note::new(format!("Skip {skip}"), Tone::Secondary));

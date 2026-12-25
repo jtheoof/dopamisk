@@ -574,7 +574,7 @@ it runs, both open, with the settings on Characters.
 whether it's up to date, whose work it builds on, the licence, and a
 button to GitHub. It opens at its own size each time.
 
-**Settings.** Seven tabs: Display, Characters, Sync, EVE, Intel, Alerts, Mining.
+**Settings.** Six tabs: Display, Characters, EVE, Intel, Alerts, Mining.
 EVE has what the game keeps in its own files, a page for each kind.
 A tab that's wide enough, 960 px as it opens the first time, has its
 sections in two columns, and one under the other else: first those of the
@@ -632,7 +632,9 @@ the menu.
 them: a portrait and a name each, the one picked filled as a selected row. The
 main's name is in `primary`, but in `text` on a lit row and `text-strong` on
 the picked one, with a filled crown after it, 14 px in `primary`, whose
-tooltip is "Main"; a long name is cut off before it. Characters are on a card
+tooltip is "Main"; a long name is cut off before it. Where the others are
+ticked to be copied to, as in Sync, the crown is in place of the main's
+checkbox and its tooltip has the account and profile too. Characters are on a card
 for each account, `surface-raised` with a 3 px edge at its left, `primary` on
 the card of the one picked and `border-control` on the others, and the
 account's name at its bottom right, at detail size. "No account" is last, with
