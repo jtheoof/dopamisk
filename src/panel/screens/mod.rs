@@ -56,6 +56,7 @@ use crate::eve_settings::accounts::Accounts;
 use crate::feed::News;
 use crate::panel_bridge::UiRequest;
 use crate::version_check::UpdateStatus;
+pub use eve_settings::Unsaved;
 use group::Group;
 pub use threats::Regions;
 
@@ -212,6 +213,12 @@ pub trait Screen: Sized + 'static {
     fn busy(&self) -> Option<&'static str> {
         None
     }
+
+    /// Changes to EVE's files that would be gone with the window: it's asked
+    /// what to do with them before it closes.
+    fn unsaved_files(&self, _cx: &App) -> Option<Unsaved> {
+        None
+    }
 }
 
 /// What every screen gets: the config store, the settings the previews
@@ -317,6 +324,9 @@ pub trait AnyScreen {
     fn request(&self, request: &UiRequest, cx: &mut App);
     fn opens_for(&self, request: &UiRequest) -> bool;
     fn busy(&self, cx: &App) -> Option<&'static str>;
+    fn unsaved_files(&self, _cx: &App) -> Option<Unsaved> {
+        None
+    }
     fn menu(&self, cx: &App) -> Groups;
     fn place(&self, cx: &App) -> Place;
     fn go(&self, to: &Place, cx: &mut App) -> Arrival;
@@ -392,6 +402,10 @@ impl<S: Screen> AnyScreen for Entity<S> {
 
     fn busy(&self, cx: &App) -> Option<&'static str> {
         self.read(cx).busy()
+    }
+
+    fn unsaved_files(&self, cx: &App) -> Option<Unsaved> {
+        self.read(cx).unsaved_files(cx)
     }
 
     fn menu(&self, cx: &App) -> Groups {

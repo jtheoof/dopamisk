@@ -1234,8 +1234,18 @@ One that Try It shows comes at once, and says so in its title: "Example:" if it'
 **Tree.** Chevron, folder icon, label. Children indented 16 px.
 
 **Dialog.** Icon + question as title ("Join Fleet?"), body in `text`,
-then a full-width row of buttons at the bottom, the safe choice as the
-primary.
+then a row of buttons at the bottom, the safe choice as the
+primary. It's over the window it's about, which is dimmed, in
+`surface-popup` with a 1 px `border-popup`. The keyboard stays in it, and
+Escape is Cancel.
+
+**Unsaved changes.** Changes to EVE's own files wait for Save, and stay as
+they are while one goes to another page, tab, account or character. Only
+closing Settings or quitting asks: "Save Your Changes?", with what each page
+has, then Save All, Discard and Cancel. While an EVE client runs, it says why
+Save All is disabled. If saving fails, Settings stays open on the tab that
+says why. Each page ends in the same row: "3 changes, on Miners." or "No
+changes." at the left, and Discard, then Save, at the right.
 
 **Help.** A small round `?` icon next to a header opens a tooltip with
 the long explanation, on hover or when it takes keyboard focus (it's

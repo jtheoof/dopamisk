@@ -16,6 +16,7 @@ use super::eve_notifications::EveNotifications;
 use super::happened::Happened;
 use super::intel::Intel;
 use super::intel_sources::IntelSources;
+use super::leave::Leave;
 use super::logins::Logins;
 use super::mining::Mining;
 use super::pilots::Known;
@@ -98,6 +99,8 @@ pub struct Panel {
     pub screens: Vec<Rc<dyn AnyScreen>>,
     /// The tab shown, an index in `screens`.
     pub active: usize,
+    /// What's asked before Settings closes, over it.
+    pub leaving: Option<Entity<Leave>>,
     /// The features with windows of their own, in the default order: see
     /// `ordered_features`.
     pub features: Vec<Feature>,
@@ -195,6 +198,7 @@ impl Panel {
             shared,
             screens,
             active: last.unwrap_or(0),
+            leaving: None,
             features: (features.into_iter().enumerate())
                 .map(|(i, (key, screen))| Feature::new(FeatureId(i), key, screen))
                 .collect(),
@@ -459,7 +463,8 @@ impl Panel {
 
     /// Close Settings, its own button or the desktop's: refused while a
     /// screen writes (closing mid-Apply would leave the settings half
-    /// written). Saves first, what's being typed included.
+    /// written). Saves first, what's being typed included, and asks about
+    /// what's only saved by hand.
     pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(job) = self.busy(cx) {
             eprintln!("Panel: not closing while busy ({job})");
@@ -468,9 +473,53 @@ impl Panel {
         kit::commit_typing(window, cx);
         let panel = cx.entity();
         window.defer(cx, move |window, cx| {
-            panel.update(cx, |panel, cx| panel.flush(cx));
-            window.remove_window();
+            panel.update(cx, |panel, cx| {
+                if !panel.ask(false, window, cx) {
+                    panel.leave(false, window, cx);
+                }
+            });
         });
+    }
+
+    /// Ask what to do with changes to EVE's files that aren't saved, in
+    /// Settings' window. Whether there are any.
+    fn ask(&mut self, quits: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(leaving) = &self.leaving {
+            leaving.update(cx, |l, _| l.quits |= quits);
+            return true;
+        }
+        let all = self.screens.iter().enumerate();
+        let found = all
+            .filter_map(|(i, s)| Some((i, s.unsaved_files(cx)?)))
+            .next();
+        let Some((screen, unsaved)) = found else {
+            return false;
+        };
+        let panel = cx.entity();
+        let new = cx.new(|cx| Leave::new(panel, unsaved, screen, quits, window, cx));
+        self.leaving = Some(new);
+        cx.notify();
+        true
+    }
+
+    /// Close Settings, or quit: nothing is left to ask.
+    pub fn leave(&mut self, quits: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.leaving = None;
+        self.flush(cx);
+        match quits {
+            true => cx.quit(),
+            false => window.remove_window(),
+        }
+    }
+
+    /// Settings stays open after all, on the tab `at` if there's something to
+    /// see there.
+    pub fn stay(&mut self, at: Option<usize>, cx: &mut Context<Self>) {
+        self.leaving = None;
+        if let Some(at) = at {
+            self.select(at, cx);
+        }
+        cx.notify();
     }
 
     fn window_closed(&mut self, id: WindowId, cx: &mut Context<Self>) {
@@ -503,7 +552,7 @@ impl Panel {
     }
 
     /// Quit Dopamisk, unless a screen is writing: then show that one, which
-    /// says what it's doing.
+    /// says what it's doing. What isn't saved is asked about in Settings.
     pub fn quit(&mut self, cx: &mut Context<Self>) {
         if let Some(job) = self.busy(cx) {
             eprintln!("Panel: not quitting while busy ({job})");
@@ -516,11 +565,21 @@ impl Panel {
             }
             return;
         }
-        if let Some(handle) = self.own_window(Own::Settings) {
+        let settings = self.own_window(Own::Settings);
+        if let Some(handle) = settings {
             let _ = handle.update(cx, |_, window, cx| kit::commit_typing(window, cx));
         }
         let panel = cx.entity();
         cx.defer(move |cx| {
+            let asks = settings.is_some_and(|handle| {
+                let ask = |window: &mut Window, cx: &mut App| {
+                    panel.update(cx, |p, cx| p.ask(true, window, cx))
+                };
+                (handle.update(cx, |_, window, cx| ask(window, cx))).unwrap_or(false)
+            });
+            if asks {
+                return panel.update(cx, |p, cx| p.open_own(Own::Settings, cx));
+            }
             panel.update(cx, |panel, cx| panel.flush(cx));
             cx.quit();
         });

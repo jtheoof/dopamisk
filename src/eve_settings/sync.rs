@@ -452,88 +452,165 @@ pub fn apply(
     reason: &str,
     store: &Store,
 ) -> Result<Applied, String> {
-    check_clients()?;
-    if let Some(p) = staged.changed() {
-        return Err(format!(
-            "{} changed since the preview; preview again. Nothing changed.",
-            p.display()
-        ));
-    }
-    let rel = |path: &Path| {
-        profile_file(settings, path).ok_or_else(|| {
-            format!(
-                "{} isn't in a settings profile of {}. Nothing changed.",
-                path.display(),
-                settings.display()
-            )
-        })
-    };
-    let mut touched: Vec<PathBuf> = Vec::new();
-    let (mut created, mut replaced, mut removed) = (Vec::new(), 0, 0);
-    for (path, _) in &staged.writes {
-        let r = rel(path)?;
-        if touched.contains(&r) {
-            continue;
+    let change = Change::of(staged, settings)?;
+    let backup = take(&change, settings, reason, store)?;
+    change.write(staged, settings, backup)
+}
+
+fn take(change: &Change, settings: &Path, reason: &str, store: &Store) -> Result<Backup, String> {
+    store
+        .take(settings, reason, change.created.clone())
+        .map_err(|e| format!("{e}. Nothing changed."))
+}
+
+/// The same with several, one after the other, as each may stage what the one
+/// before it wrote, after one backup of how all of it was before. What was
+/// done, to undo it at once, and with which one it went wrong, if it did.
+pub fn apply_all<F: FnOnce() -> Result<Staged, String>>(
+    all: Vec<F>,
+    settings: &Path,
+    reason: &str,
+    store: &Store,
+) -> (Option<Applied>, Result<(), (usize, String)>) {
+    let mut done: Option<Applied> = None;
+    for (i, make) in all.into_iter().enumerate() {
+        let one = || {
+            let staged = make()?;
+            if staged.writes.is_empty() && staged.removes.is_empty() {
+                return Ok(());
+            }
+            let change = Change::of(&staged, settings)?;
+            let backup = match &done {
+                Some(done) => done.backup.clone(),
+                None => take(&change, settings, reason, store)?,
+            };
+            let applied = change.write(&staged, settings, backup)?;
+            match &mut done {
+                Some(done) => done.add(applied),
+                None => done = Some(applied),
+            }
+            Ok(())
+        };
+        if let Err(e) = one() {
+            return (done, Err((i, e)));
         }
-        if path.exists() {
-            replaced += 1;
-        } else {
-            created.push(r.clone());
-        }
-        touched.push(r);
     }
-    for path in &staged.removes {
-        let r = rel(path)?;
-        if path.exists() && !touched.contains(&r) {
-            removed += 1;
+    (done, Ok(()))
+}
+
+/// Which files something staged changes, relative to the settings folder.
+struct Change {
+    touched: Vec<PathBuf>,
+    created: Vec<PathBuf>,
+    replaced: usize,
+    removed: usize,
+}
+
+impl Change {
+    fn of(staged: &Staged, settings: &Path) -> Result<Change, String> {
+        check_clients()?;
+        if let Some(p) = staged.changed() {
+            return Err(format!(
+                "{} changed since the preview; preview again. Nothing changed.",
+                p.display()
+            ));
+        }
+        let rel = |path: &Path| {
+            profile_file(settings, path).ok_or_else(|| {
+                format!(
+                    "{} isn't in a settings profile of {}. Nothing changed.",
+                    path.display(),
+                    settings.display()
+                )
+            })
+        };
+        let mut touched: Vec<PathBuf> = Vec::new();
+        let (mut created, mut replaced, mut removed) = (Vec::new(), 0, 0);
+        for (path, _) in &staged.writes {
+            let r = rel(path)?;
+            if touched.contains(&r) {
+                continue;
+            }
+            if path.exists() {
+                replaced += 1;
+            } else {
+                created.push(r.clone());
+            }
             touched.push(r);
         }
-    }
-    let backup = store
-        .take(settings, reason, created.clone())
-        .map_err(|e| format!("{e}. Nothing changed."))?;
-    // Never change a file the backup doesn't hold.
-    if let Some(rel) = touched
-        .iter()
-        .find(|r| !created.contains(r) && !backup.files.contains(r))
-    {
-        return Err(format!(
-            "{} wasn't backed up. Nothing changed.",
-            settings.join(rel).display()
-        ));
-    }
-    // A client may have started since the preview: last check.
-    check_clients()?;
-    let fail = |done: usize, e: String| {
-        if done == 0 {
-            format!("{e}. Nothing changed.")
-        } else {
-            format!(
-                "{e}. {done} file(s) were already changed; the backup is in {}",
-                backup.dir.display()
-            )
+        for path in &staged.removes {
+            let r = rel(path)?;
+            if path.exists() && !touched.contains(&r) {
+                removed += 1;
+                touched.push(r);
+            }
         }
-    };
-    for (i, (path, data)) in staged.writes.iter().enumerate() {
-        write_file(path, data).map_err(|e| fail(i, e))?;
+        Ok(Change {
+            touched,
+            created,
+            replaced,
+            removed,
+        })
     }
-    for (i, path) in staged.removes.iter().enumerate() {
-        if path.exists() {
-            std::fs::remove_file(path).map_err(|e| {
-                fail(
-                    staged.writes.len() + i,
-                    format!("can't remove {}: {e}", path.display()),
+
+    fn write(self, staged: &Staged, settings: &Path, backup: Backup) -> Result<Applied, String> {
+        // Never change a file the backup doesn't hold.
+        if let Some(rel) = self
+            .touched
+            .iter()
+            .find(|r| !backup.created.contains(r) && !backup.files.contains(r))
+        {
+            return Err(format!(
+                "{} wasn't backed up. Nothing changed.",
+                settings.join(rel).display()
+            ));
+        }
+        // A client may have started since the preview: last check.
+        check_clients()?;
+        let fail = |done: usize, e: String| {
+            if done == 0 {
+                format!("{e}. Nothing changed.")
+            } else {
+                format!(
+                    "{e}. {done} file(s) were already changed; the backup is in {}",
+                    backup.dir.display()
                 )
-            })?;
+            }
+        };
+        for (i, (path, data)) in staged.writes.iter().enumerate() {
+            write_file(path, data).map_err(|e| fail(i, e))?;
         }
+        for (i, path) in staged.removes.iter().enumerate() {
+            if path.exists() {
+                std::fs::remove_file(path).map_err(|e| {
+                    fail(
+                        staged.writes.len() + i,
+                        format!("can't remove {}: {e}", path.display()),
+                    )
+                })?;
+            }
+        }
+        Ok(Applied {
+            backup,
+            touched: self.touched,
+            replaced: self.replaced,
+            created: self.created.len(),
+            removed: self.removed,
+        })
     }
-    Ok(Applied {
-        backup,
-        touched,
-        replaced,
-        created: created.len(),
-        removed,
-    })
+}
+
+impl Applied {
+    /// `next` was done after it, with the same backup.
+    fn add(&mut self, next: Applied) {
+        for path in next.touched {
+            if !self.touched.contains(&path) {
+                self.touched.push(path);
+            }
+        }
+        (self.created, self.removed) = (self.created + next.created, self.removed + next.removed);
+        self.replaced = (self.touched.len()).saturating_sub(self.created + self.removed);
+    }
 }
 
 /// Put back what [`apply`] changed, from the backup it made, and remove
@@ -839,6 +916,52 @@ mod tests {
         assert_eq!(std::fs::read(&main).unwrap(), good_main);
         sync();
         assert_eq!(std::fs::read(&alt).unwrap(), good_alt);
+    }
+
+    #[test]
+    fn several_saves_have_one_backup_and_one_undo() {
+        if !crate::eve_match::running_client_pids().is_empty() {
+            return; // apply refuses while a real client runs
+        }
+        let f = fixture("batch");
+        let settings = &f.scan.layout.root;
+        let dir = f.scan.layout.default_dir();
+        let (one, two) = (dir.join("core_user_10.dat"), dir.join("core_char_1.dat"));
+        let before = [&one, &two].map(|p| std::fs::read(p).unwrap());
+        // As many as are kept, of which the oldest mustn't go for a batch.
+        let store = Store::at(f.tmp.join("backups"), 3);
+        for _ in 0..2 {
+            store.take(settings, "before", Vec::new()).unwrap();
+        }
+        let write = |path: &Path, data: &'static [u8]| {
+            let path = path.to_path_buf();
+            move || {
+                let mut staged = Staged::default();
+                staged.write(path, data.to_vec());
+                Ok(staged)
+            }
+        };
+        // The third is of the first's file.
+        let all = vec![write(&one, b"a"), write(&two, b"b"), write(&one, b"c")];
+        let (applied, result) = apply_all(all, settings, "several", &store);
+        assert_eq!(result, Ok(()));
+        let applied = applied.unwrap();
+        assert_eq!((applied.touched.len(), applied.replaced), (2, 2));
+        assert_eq!(std::fs::read(&one).unwrap(), b"c");
+        assert_eq!(backup::list(&store.dir).len(), 3);
+        undo(&applied, &store).unwrap();
+        let after = [&one, &two].map(|p| std::fs::read(p).unwrap());
+        assert_eq!(after, before);
+
+        // What was written before it went wrong can be taken back.
+        let all: Vec<Box<dyn FnOnce() -> Result<Staged, String>>> = vec![
+            Box::new(write(&two, b"b")),
+            Box::new(|| Err("unreadable".into())),
+        ];
+        let (applied, result) = apply_all(all, settings, "several", &store);
+        assert_eq!(result, Err((1, "unreadable".into())));
+        undo(&applied.unwrap(), &store).unwrap();
+        assert_eq!(std::fs::read(&two).unwrap(), before[1]);
     }
 
     #[test]
