@@ -7,8 +7,9 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use gpui::{AppContext as _, Context, Task};
+use gpui::{AppContext as _, Context, Entity, Task};
 
+use super::sync::Sync;
 use super::Shared;
 use crate::eve_match::running_client_pids;
 use crate::eve_settings::accounts::Accounts;
@@ -75,6 +76,9 @@ struct Loaded {
 
 pub struct Files {
     shared: Shared,
+    /// What the Sync page shows. It outlives the window: the tray's Stop EVE
+    /// Clients may sync too.
+    pub sync: Entity<Sync>,
     loaded: Option<Loaded>,
     /// Why nothing could be read.
     pub problem: Option<String>,
@@ -85,6 +89,8 @@ pub struct Files {
     pub revision: u64,
     /// EVE clients running.
     pub clients: usize,
+    /// The Sync page writes.
+    syncing: bool,
     /// What's being written.
     pub writing: Option<&'static str>,
     /// Reading or writing takes long enough to show it.
@@ -109,9 +115,27 @@ pub struct Files {
 }
 
 impl Files {
-    pub fn new(shared: &Shared) -> Self {
+    pub fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
+        let sync = cx.new(|cx| Sync::new(shared, cx));
+        // What it wrote is newer than what's known here, and an Undo from
+        // before would take it back too.
+        let mut changes = 0;
+        cx.observe(&sync, move |f, sync, cx| {
+            let sync = sync.read(cx);
+            f.syncing = sync.busy().is_some();
+            if sync.changes() != changes {
+                changes = sync.changes();
+                (f.applied, f.result) = (None, None);
+                if f.visible {
+                    f.load(cx);
+                }
+            }
+        })
+        .detach();
         Files {
             shared: shared.clone(),
+            sync,
+            syncing: false,
             loaded: None,
             problem: None,
             account: None,
@@ -178,7 +202,7 @@ impl Files {
 
     /// Whether something may be written now.
     pub fn can_write(&self) -> bool {
-        self.loaded() && self.clients == 0 && self.writing.is_none()
+        self.loaded() && self.clients == 0 && self.writing.is_none() && !self.syncing
     }
 
     pub fn can_undo(&self) -> bool {
@@ -247,7 +271,10 @@ impl Files {
             edited
         });
         match edited {
-            Ok(_) => self.load(cx),
+            Ok(_) => {
+                self.load(cx);
+                (self.sync).update(cx, |s, cx| s.accounts_changed_elsewhere(cx));
+            }
             Err(e) => self.result = Some(Err(format!("Can't save the accounts: {e}"))),
         }
         cx.notify();
@@ -435,6 +462,7 @@ impl Files {
             let went_well = result.is_ok();
             let _ = this.update(cx, |f, cx| {
                 f.writing = None;
+                f.sync.update(cx, |s, cx| s.changed_elsewhere(cx));
                 // One that wrote nothing leaves the last one to undo.
                 if applied.is_some() || went_well {
                     f.applied = applied;

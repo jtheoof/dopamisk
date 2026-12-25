@@ -11,6 +11,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::eve_settings::choose::{Group, Own};
+use crate::eve_settings::sync::ChannelRule;
+
 static WAS_CREATED: AtomicBool = AtomicBool::new(false);
 
 /// Whether there was no config.toml until this process made one: Dopamisk
@@ -965,19 +968,19 @@ impl ScanSettings {
 
 /// `[sync]` table: what the Sync tab copies from the main.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "StoredSync")]
 pub struct SyncSettings {
     /// Sync automatically once every client has closed after Dopamisk's
     /// "Stop EVE Clients" (tray menu or Sync tab).
     #[serde(default)]
     pub after_stop: bool,
-    /// "both", "char-only" (windows, overview, UI layout) or "user-only"
-    /// (keybinds, general settings).
-    #[serde(default)]
-    pub what: crate::eve_settings::sync::What,
-    /// Copy whole files, also the ship and drone setup each target
-    /// normally keeps.
-    #[serde(default)]
-    pub full: bool,
+    /// What isn't copied: each character and account keeps its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leave_out: Vec<Group>,
+    /// What's copied too though it's each character's own: its ships' and
+    /// drones' setup, its route...
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub own: Vec<Own>,
     /// First unescape overview filter names saved with escaped tags in
     /// the main's own files.
     #[serde(default = "default_true")]
@@ -989,6 +992,66 @@ pub struct SyncSettings {
     /// one is made before each write.
     #[serde(default = "default_backups")]
     pub backups: usize,
+    /// Chat channels of the main's that not everybody gets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channels: Vec<ChannelRule>,
+}
+
+/// [`SyncSettings`] as read: also those of before 2.1, which had one choice
+/// between both files.
+#[derive(Deserialize)]
+struct StoredSync {
+    #[serde(default)]
+    after_stop: bool,
+    /// "both", "char-only" or "user-only".
+    what: Option<String>,
+    #[serde(default)]
+    leave_out: Vec<Group>,
+    /// All of what's now chosen by `own`.
+    #[serde(default)]
+    full: bool,
+    #[serde(default)]
+    own: Vec<Own>,
+    #[serde(default = "default_true")]
+    fix_tags: bool,
+    #[serde(default)]
+    skip: Vec<String>,
+    #[serde(default = "default_backups")]
+    backups: usize,
+    #[serde(default)]
+    channels: Vec<ChannelRule>,
+}
+
+impl From<StoredSync> for SyncSettings {
+    fn from(s: StoredSync) -> Self {
+        let leave_out = match s.what.as_deref() {
+            Some("char-only") => Group::ACCOUNT.to_vec(),
+            Some("user-only") => Group::CHARACTER.to_vec(),
+            _ => s.leave_out,
+        };
+        // Of the files that were copied alone.
+        let whole = Own::ALL
+            .iter()
+            .copied()
+            .filter(|o| match s.what.as_deref() {
+                Some("char-only") => !o.in_account(),
+                Some("user-only") => !o.in_character(),
+                _ => true,
+            });
+        let own = match s.full {
+            true => whole.collect(),
+            false => s.own,
+        };
+        SyncSettings {
+            after_stop: s.after_stop,
+            leave_out,
+            own,
+            fix_tags: s.fix_tags,
+            skip: s.skip,
+            backups: s.backups,
+            channels: s.channels,
+        }
+    }
 }
 
 fn default_backups() -> usize {
@@ -999,11 +1062,12 @@ impl Default for SyncSettings {
     fn default() -> Self {
         SyncSettings {
             after_stop: false,
-            what: Default::default(),
-            full: false,
+            leave_out: Vec::new(),
+            own: Vec::new(),
             fix_tags: true,
             skip: Vec::new(),
             backups: default_backups(),
+            channels: Vec::new(),
         }
     }
 }
@@ -1015,9 +1079,10 @@ impl SyncSettings {
 
     pub fn options(&self) -> crate::eve_settings::sync::Options {
         crate::eve_settings::sync::Options {
-            what: self.what,
-            full: self.full,
+            own: self.own.clone(),
             fix_tags: self.fix_tags,
+            left_out: self.leave_out.clone(),
+            channels: self.channels.clone(),
         }
     }
 
@@ -2094,21 +2159,41 @@ mod tests {
         config.main_character = Some("Main".into());
         config.sync = SyncSettings {
             after_stop: true,
-            what: crate::eve_settings::sync::What::CharOnly,
-            full: true,
+            leave_out: vec![Group::Sound],
+            own: vec![Own::Route],
             fix_tags: false,
             skip: vec!["Alt Two".into()],
             backups: 25,
+            channels: vec![ChannelRule {
+                id: "player_0a".into(),
+                name: "Ana's Ops".into(),
+                skip: vec!["Alt Two".into()],
+            }],
         };
         let text = toml::to_string_pretty(&config).unwrap();
         assert!(
-            text.contains("[sync]") && text.contains("what = \"char-only\""),
+            text.contains("[sync]") && text.contains("leave_out = [\"sound\"]"),
             "{text}"
         );
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(back.sync, config.sync);
         assert!(back.sync.skips("alt two"));
         assert_eq!(back.main_character.as_deref(), Some("Main"));
+
+        // One of before the groups.
+        let older = |what: &str| {
+            let old = format!("what = \"{what}\"\nfull = true");
+            toml::from_str::<SyncSettings>(&old).unwrap()
+        };
+        assert_eq!(older("both").leave_out, []);
+        assert_eq!(older("both").own, Own::ALL);
+        let characters = older("char-only");
+        assert_eq!(characters.leave_out, Group::ACCOUNT);
+        assert!(!characters.options().copies_accounts());
+        let accounts = older("user-only");
+        assert_eq!(accounts.leave_out, Group::CHARACTER);
+        assert_eq!(accounts.own, [Own::HudPositions, Own::WeaponGroups]);
+        assert!(!accounts.options().copies_characters());
 
         // An older config without [sync] gets the defaults: fix tags on,
         // nothing automatic.

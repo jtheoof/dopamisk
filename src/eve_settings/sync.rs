@@ -9,6 +9,7 @@ use std::time::SystemTime;
 
 use super::accounts::Accounts;
 use super::backup::{self, Backup, Store};
+use super::choose::{self, Channel, Choice, Group, Own};
 use super::layout::Layout;
 use super::merge;
 
@@ -92,24 +93,51 @@ impl Scan {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum What {
-    #[default]
-    Both,
-    /// Character settings only (windows, overview, UI layout).
-    CharOnly,
-    /// Account settings only (keyboard shortcuts, general settings).
-    UserOnly,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Options {
-    pub what: What,
-    /// Copy whole files, the settings each target keeps by default too.
-    pub full: bool,
+    /// What each character has of its own that's copied too.
+    pub own: Vec<Own>,
     /// First unescape names saved with escaped tags in the source's files.
     pub fix_tags: bool,
+    /// What each target keeps its own of. With all of a file's groups, that
+    /// file isn't copied.
+    pub left_out: Vec<Group>,
+    /// Channels of the source that not all targets get.
+    pub channels: Vec<ChannelRule>,
+}
+
+impl Options {
+    fn copies(&self, groups: &[Group]) -> bool {
+        groups.iter().any(|g| !self.left_out.contains(g))
+    }
+
+    /// Whether anything of the characters' files is copied.
+    pub fn copies_characters(&self) -> bool {
+        self.copies(Group::CHARACTER) || self.own.iter().any(|o| o.in_character())
+    }
+
+    /// Whether anything of the accounts' files is.
+    pub fn copies_accounts(&self) -> bool {
+        self.copies(Group::ACCOUNT) || self.own.iter().any(|o| o.in_account())
+    }
+}
+
+/// Who doesn't get a chat channel of the main's.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ChannelRule {
+    /// EVE's own, which stays when the channel is renamed.
+    pub id: String,
+    /// As it was called then, for who reads the file.
+    #[serde(default)]
+    pub name: String,
+    /// The characters that don't get it.
+    pub skip: Vec<String>,
+}
+
+impl ChannelRule {
+    pub fn skips(&self, character: &str) -> bool {
+        self.skip.iter().any(|s| s.eq_ignore_ascii_case(character))
+    }
 }
 
 /// Files to write (and remove), built in memory, with the state of every
@@ -169,8 +197,10 @@ pub struct CopyStep {
     pub label: String,
     /// Where the target's kept settings come from, when it isn't the
     /// target itself: its Default copy (`Some`), or nowhere with a new
-    /// file and `full` (`None`).
+    /// file that's copied whole (`None`).
     pub base: Base,
+    /// The source's channels it doesn't get, by name.
+    pub without: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,7 +221,10 @@ pub struct Plan {
     pub nothing_to_fix: bool,
     pub copies: Vec<CopyStep>,
     pub skips: Vec<String>,
-    pub full: bool,
+    /// What's copied of what each character has of its own.
+    pub own: Vec<Own>,
+    /// What each target keeps its own of, of the files copied.
+    pub left_out: Vec<Group>,
     pub staged: Staged,
 }
 
@@ -203,6 +236,17 @@ impl Plan {
 
 fn read(layout: &Layout, path: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("can't read {}: {e}", layout.show(path)))
+}
+
+/// The channels `id` has open that not everybody has to get, as EVE last
+/// saved them.
+pub fn channels(scan: &Scan, accounts: &Accounts, id: u64) -> Result<Vec<Channel>, String> {
+    let layout = &scan.layout;
+    let Some(file) = layout.existing(&scan.char_file(accounts, id)) else {
+        return Ok(Vec::new());
+    };
+    choose::channels(&read(layout, &file)?)
+        .map_err(|e| format!("can't read {}: {e}", layout.show(&file)))
 }
 
 /// Plan copying `source`'s settings to each of `targets` (character IDs).
@@ -217,8 +261,8 @@ pub fn plan(
 ) -> Result<Plan, String> {
     let layout = &scan.layout;
     let src_name = scan.name(source);
-    let do_char = opts.what != What::UserOnly;
-    let do_user = opts.what != What::CharOnly;
+    let do_char = opts.copies_characters();
+    let do_user = opts.copies_accounts();
 
     let src_char = layout.existing(&scan.char_file(accounts, source));
     if do_char && src_char.is_none() {
@@ -267,13 +311,41 @@ pub fn plan(
             }
         }
     }
+    // The channels there are to leave out. A file that can't be read fails
+    // when it's merged, unless it's copied whole.
+    let open = match &src_char {
+        Some(file) if do_char && opts.copies(&[Group::ChatChannels]) => {
+            let data = sources.iter().find(|(s, _)| s == file);
+            data.and_then(|(_, data)| choose::channels(data).ok())
+        }
+        _ => None,
+    }
+    .unwrap_or_default();
+    let not_for = |name: &str| -> Vec<&Channel> {
+        let skipped = |c: &&Channel| opts.channels.iter().any(|r| r.id == c.id && r.skips(name));
+        open.iter().filter(skipped).collect()
+    };
     let source_data =
         |p: &Path| -> &Vec<u8> { &sources.iter().find(|(s, _)| s == p).expect("read above").1 };
 
-    let mut copies: Vec<(CopyStep, Option<PathBuf>)> = Vec::new();
+    let mut copies: Vec<(CopyStep, Option<PathBuf>, Vec<String>)> = Vec::new();
     let mut skips = Vec::new();
     let mut planned: HashSet<PathBuf> = HashSet::new();
-    let mut add = |s: &Path, t: PathBuf, label: String, skips: &mut Vec<String>| {
+    // Whether nothing of a file is left out.
+    let whole = |t: &Path| {
+        let name = t.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let groups = match name.starts_with("core_char_") {
+            true => Group::CHARACTER,
+            false => Group::ACCOUNT,
+        };
+        !groups.iter().any(|g| opts.left_out.contains(g))
+            && Own::ALL.iter().all(|o| opts.own.contains(o))
+    };
+    let mut add = |s: &Path,
+                   t: PathBuf,
+                   label: String,
+                   not: Vec<&Channel>,
+                   skips: &mut Vec<String>| {
         let Some(dir) = t.parent() else { return };
         if !dir.is_dir() {
             skips.push(format!(
@@ -283,11 +355,12 @@ pub fn plan(
             return;
         }
         let base = layout.existing(&t);
-        if base.is_none() && !opts.full {
+        // Without a file there's nothing to keep.
+        if base.is_none() && !whole(&t) {
             skips.push(format!(
-                "{label}: no settings yet in {} (log in once, or copy everything)",
-                layout.show(&t)
-            ));
+                    "{label}: no settings yet in {} (log in once, or tick all under What, Each Character's Own too)",
+                    layout.show(&t)
+                ));
             return;
         }
         let kind = match &base {
@@ -301,8 +374,10 @@ pub fn plan(
                 target: t,
                 label,
                 base: kind,
+                without: not.iter().map(|c| c.name.clone()).collect(),
             },
             base,
+            not.iter().map(|c| c.id.clone()).collect(),
         ));
     };
 
@@ -317,6 +392,7 @@ pub fn plan(
                 src_char.as_ref().unwrap(),
                 scan.char_file(accounts, id),
                 name.clone(),
+                not_for(&name),
                 &mut skips,
             );
         }
@@ -347,7 +423,7 @@ pub fn plan(
                 Some(u) => {
                     if planned.insert(u.clone()) {
                         let label = label_of(&u);
-                        add(src_user.as_ref().unwrap(), u, label, &mut skips);
+                        add(src_user.as_ref().unwrap(), u, label, Vec::new(), &mut skips);
                     }
                 }
             }
@@ -356,23 +432,34 @@ pub fn plan(
 
     // Build every new file before replacing any.
     let mut steps = Vec::with_capacity(copies.len());
-    for (step, base) in copies {
+    for (step, base, closed) in copies {
         let src = source_data(&step.source);
-        let data = if opts.full {
+        let choice = Choice {
+            own: &opts.own,
+            left_out: &opts.left_out,
+            closed: &closed,
+        };
+        let data = if choice.is_whole() {
             src.clone()
         } else {
-            let base = base.expect("checked in add");
-            staged.watch(&base);
-            let tgt = read(layout, &base)?;
-            merge::merge(src, &tgt)
-                .map_err(|e| {
-                    format!(
-                        "can't merge {} into {}: {e}; nothing changed (copy everything copies whole files)",
-                        layout.show(&step.source),
-                        layout.show(&base)
-                    )
-                })?
-                .data
+            let own = match &base {
+                Some(base) => {
+                    staged.watch(base);
+                    Some(read(layout, base)?)
+                }
+                None => None,
+            };
+            let groups = match Some(&step.source) == src_char.as_ref() {
+                true => Group::CHARACTER,
+                false => Group::ACCOUNT,
+            };
+            choose::merge(src, own.as_deref(), groups, &choice).map_err(|e| {
+                format!(
+                    "can't merge {} into {}: {e}; nothing changed",
+                    layout.show(&step.source),
+                    layout.show(base.as_deref().unwrap_or(&step.target))
+                )
+            })?
         };
         staged.write(step.target.clone(), data);
         steps.push(step);
@@ -384,7 +471,14 @@ pub fn plan(
         fixes,
         copies: steps,
         skips,
-        full: opts.full,
+        own: opts.own.clone(),
+        left_out: [(do_char, Group::CHARACTER), (do_user, Group::ACCOUNT)]
+            .into_iter()
+            .filter(|(copied, _)| *copied)
+            .flat_map(|(_, groups)| groups)
+            .copied()
+            .filter(|g| opts.left_out.contains(g))
+            .collect(),
         staged,
     })
 }
@@ -763,7 +857,7 @@ mod tests {
             1,
             &[4],
             Options {
-                what: What::UserOnly,
+                left_out: Group::CHARACTER.to_vec(),
                 ..Options::default()
             },
         )
@@ -786,7 +880,7 @@ mod tests {
             1,
             &[2],
             Options {
-                what: What::CharOnly,
+                left_out: Group::ACCOUNT.to_vec(),
                 ..Options::default()
             },
         )
@@ -798,9 +892,10 @@ mod tests {
     fn full_copies_whole_files_and_fix_rewrites_the_source() {
         let f = fixture("full");
         let opts = Options {
-            what: What::CharOnly,
-            full: true,
+            left_out: Group::ACCOUNT.to_vec(),
+            own: Own::ALL.to_vec(),
             fix_tags: true,
+            channels: Vec::new(),
         };
         let plan = plan(&f.scan, &f.accounts, 1, &[2], opts).unwrap();
         assert_eq!(plan.fixes.len(), 1);
@@ -823,7 +918,7 @@ mod tests {
             1,
             &[2, 3],
             Options {
-                what: What::CharOnly,
+                left_out: Group::ACCOUNT.to_vec(),
                 ..Options::default()
             },
         )
@@ -892,11 +987,11 @@ mod tests {
         let settings = &f.scan.layout.root;
         let store = Store::at(f.tmp.join("backups"), 10);
         let opts = Options {
-            what: What::CharOnly,
+            left_out: Group::ACCOUNT.to_vec(),
             ..Options::default()
         };
         let sync = || {
-            let p = plan(&f.scan, &f.accounts, 1, &[2], opts).unwrap();
+            let p = plan(&f.scan, &f.accounts, 1, &[2], opts.clone()).unwrap();
             apply(&p.staged, settings, "copy settings", &store).unwrap()
         };
         let main = f.scan.layout.default_dir().join("core_char_1.dat");

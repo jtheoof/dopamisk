@@ -15,6 +15,7 @@
 mod confirmations;
 mod files;
 mod picker;
+mod sync;
 
 use std::rc::{Rc, Weak};
 use std::sync::LazyLock;
@@ -36,9 +37,14 @@ use crate::panel::kit::{
 };
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::Tokens;
+use crate::panel_bridge::UiRequest;
+use crate::sync_model::SyncMsg;
 
 /// The pages, in any order.
-const PAGES: &[Entry] = &[entry::<confirmations::Confirmations>()];
+const PAGES: &[Entry] = &[
+    entry::<confirmations::Confirmations>(),
+    entry::<sync::SyncPage>(),
+];
 
 /// [`PAGES`] by their [`Page::ORDER`].
 static SORTED: LazyLock<Vec<&'static Entry>> = LazyLock::new(|| {
@@ -56,6 +62,8 @@ pub trait Page: Render + Sized {
     /// Whether it's about the account or the character picked beside it.
     /// None if it shows all, or has a [`picker::picker`] of its own.
     const WHO: Option<Who>;
+    /// Whether it's shown when EVE's settings aren't found: it says so itself.
+    const ALWAYS: bool = false;
 
     fn new(
         files: &Entity<Files>,
@@ -195,6 +203,7 @@ struct Entry {
     title: &'static str,
     order: u8,
     who: Option<Who>,
+    always: bool,
     open: fn(&Entity<Files>, &Shared, &mut Window, &mut App) -> Rc<dyn AnyPage>,
 }
 
@@ -203,6 +212,7 @@ const fn entry<P: Page>() -> Entry {
         title: P::TITLE,
         order: P::ORDER,
         who: P::WHO,
+        always: P::ALWAYS,
         open: |files, shared, window, cx| Rc::new(cx.new(|cx| P::new(files, shared, window, cx))),
     }
 }
@@ -214,8 +224,24 @@ pub struct EveSettings {
     page: usize,
     /// Those built in the window, which has them.
     open: Vec<(&'static str, Weak<dyn AnyPage>)>,
+    visible: bool,
     writing: Option<&'static str>,
-    _sub: Subscription,
+    _subs: Vec<Subscription>,
+}
+
+impl EveSettings {
+    /// Tell Sync whether it's seen.
+    fn show_sync(&self, cx: &mut Context<Self>) {
+        let seen = self.visible && SORTED[self.page].title == sync::SyncPage::TITLE;
+        let sync = self.files.read(cx).sync.clone();
+        sync.update(cx, |s, cx| s.shown(seen, cx));
+    }
+
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let files = self.files.read(cx);
+        self.writing = files.writing.or(files.sync.read(cx).busy());
+        cx.notify();
+    }
 }
 
 impl Screen for EveSettings {
@@ -225,11 +251,10 @@ impl Screen for EveSettings {
     type View = EveSettingsView;
 
     fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
-        let files = cx.new(|_| Files::new(shared));
-        let _sub = cx.observe(&files, |this, files, cx| {
-            this.writing = files.read(cx).writing;
-            cx.notify();
-        });
+        let files = cx.new(|cx| Files::new(shared, cx));
+        let _sub = cx.observe(&files, |this, _, cx| this.look(cx));
+        let sync = files.read(cx).sync.clone();
+        let sync = cx.observe(&sync, |this, _, cx| this.look(cx));
         let last = shared.config(cx).eve_settings_page.as_deref();
         let page = SORTED.iter().position(|p| Some(p.title) == last);
         EveSettings {
@@ -237,8 +262,9 @@ impl Screen for EveSettings {
             files,
             page: page.unwrap_or(0),
             open: Vec::new(),
+            visible: false,
             writing: None,
-            _sub,
+            _subs: vec![_sub, sync],
         }
     }
 
@@ -264,7 +290,24 @@ impl Screen for EveSettings {
     }
 
     fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.visible = visible;
         self.files.update(cx, |f, cx| f.shown(visible, cx));
+        self.show_sync(cx);
+    }
+
+    fn request(&mut self, request: &UiRequest, cx: &mut Context<Self>) {
+        match request {
+            UiRequest::ClientsStopping => {
+                let sync = self.files.read(cx).sync.clone();
+                sync.update(cx, |s, cx| s.dispatch(SyncMsg::ClientsStopping, cx));
+            }
+            UiRequest::ShowSync => self.show_page(sync::SyncPage::TITLE, cx),
+            _ => {}
+        }
+    }
+
+    fn opens_for(request: &UiRequest) -> bool {
+        matches!(request, UiRequest::ShowSync)
     }
 
     fn has_page(title: &str) -> bool {
@@ -274,6 +317,7 @@ impl Screen for EveSettings {
     fn show_page(&mut self, title: &str, cx: &mut Context<Self>) {
         if let Some(page) = SORTED.iter().position(|p| p.title == title) {
             self.page = page;
+            self.show_sync(cx);
             cx.notify();
         }
     }
@@ -300,6 +344,7 @@ impl Screen for EveSettings {
             return Arrival::Gone;
         };
         self.page = page;
+        self.show_sync(cx);
         cx.notify();
         Arrival::There
     }
@@ -313,6 +358,7 @@ impl EveSettings {
     /// A page's tab was picked by hand: it's there again the next time.
     fn pick_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
         self.page = tab;
+        self.show_sync(cx);
         let title = SORTED[tab].title;
         if self.shared.config(cx).eve_settings_page.as_deref() != Some(title) {
             (self.shared).edit(cx, move |c| c.eve_settings_page = Some(title.into()));
@@ -406,13 +452,13 @@ impl Render for EveSettingsView {
                 .child(picker)
         });
         let body = match trouble {
-            Some(e) => div()
+            Some(e) if !SORTED[page].always => div()
                 .p(size::S16)
                 .child(Note::new(e, Tone::Negative))
                 .into_any_element(),
             // It's said over the page if it takes a while.
-            None if !loaded => div().into_any_element(),
-            None => shown.into_any_element(),
+            None if !loaded && !SORTED[page].always => div().into_any_element(),
+            _ => shown.into_any_element(),
         };
         let status = self.status(cx);
         let picks = self.state.clone();
@@ -533,7 +579,9 @@ impl RenderOnce for Pick {
             .relative()
             .flex_none()
             .w_full()
-            .cursor_pointer()
+            .when(self.on_pick.is_some(), |b| {
+                b.cursor_pointer().active(|s| s.bg(color(t.pressed)))
+            })
             .text_color(color(match filled {
                 true => t.text_strong,
                 false => t.text,
@@ -541,7 +589,6 @@ impl RenderOnce for Pick {
             .when(window.is_window_hovered(), |b| {
                 b.hover(|s| s.bg(color(t.hover)))
             })
-            .active(|s| s.bg(color(t.pressed)))
             .map(|b| keys.listen(b))
             .when(self.lit, |b| b.bg(color(t.hover)))
             .when(filled, |b| {

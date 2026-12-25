@@ -30,6 +30,8 @@ pub enum UiRequest {
     /// Show the Assets window, opened or raised, with what's in a system, by
     /// its EVE ID.
     ShowAssets(u32),
+    /// Show Settings > EVE > Sync, opened or raised.
+    ShowSync,
     /// Edit the alert that a notification is from, by its card's ID.
     EditAlert(usize),
     /// Edit the alert that an entry of the Intel window is from, by its ID.
@@ -45,7 +47,7 @@ pub enum UiRequest {
     NewThreatAlert(crate::local_scan::Watch),
     /// Quit Dopamisk.
     Quit,
-    /// "Stop EVE Clients" was sent from the tray: the Sync tab may sync
+    /// "Stop EVE Clients" was sent from the tray: Sync may copy settings
     /// once they have all closed. (Only the Linux tray has that entry.)
     #[cfg_attr(windows, allow(dead_code))]
     ClientsStopping,

@@ -87,6 +87,8 @@ pub enum Viewer {
     EveSettings,
     /// What's searched for there, after all that's in sight.
     IntelSearch(u32),
+    /// The characters settings are copied to.
+    Sync,
     /// The menus with the characters a route is for.
     Routes,
     /// My characters' portraits on the map.
