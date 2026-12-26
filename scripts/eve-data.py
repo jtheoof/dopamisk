@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Build universe.json, types.json and sites.json in assets/eve/ from CCP's SDE.
+"""Build universe.json, types.json, sites.json and overview.json in assets/eve/
+from CCP's SDE.
 
 Downloads the tables it needs from the latest SDE release
 (https://sde.evetech.net/), writes the systems, regions and gates to one
-compact JSON file, the item types to another and the places to mine to a
-third, and prints what changed against the files they replace. See docs/eve-data.md for the formats and
+compact JSON file, the item types to another, the places to mine to a third
+and the groups an overview lists to a fourth, and prints what changed against the files they replace. See docs/eve-data.md for the formats and
 how to update.
 
 Usage:
@@ -38,6 +39,7 @@ ASSETS = Path(__file__).resolve().parent.parent / "assets" / "eve"
 OUT = ASSETS / "universe.json"
 TYPES_OUT = ASSETS / "types.json"
 SITES_OUT = ASSETS / "sites.json"
+OVERVIEW_OUT = ASSETS / "overview.json"
 # position2D is in metres (about 1e17 across New Eden). Divided by this,
 # it fits in integers of a few thousand, which keeps the file small and
 # still separates every system.
@@ -53,6 +55,26 @@ ON_SCAN = {"Celestial", "Entity"}
 MINED = {27: "ore", 81: "ore", 28: "ice"}
 # CCP's own leftovers among them, which no player sees.
 UNUSED = re.compile(r"\bOLD$|^QA |^GREAD|Penalty|Prototype|Development|Tier2")
+
+# The categories of what an overview lists, whole: Celestial, Station, Ship,
+# Entity, Drone, Deployable, Starbase, Asteroid, Sovereignty Structures,
+# Orbitals, Structure, Fighter.
+OVERVIEW = (2, 3, 6, 11, 18, 22, 23, 25, 40, 46, 65, 87)
+# The SDE doesn't say which of their groups EVE leaves out. These aren't in
+# the filter of its own that shows all: regions, signatures, clouds, and
+# structures that are long gone.
+NOT_LISTED = {
+    3, 4, 5, 11, 13, 16, 97, 227, 299, 305, 312, 364, 368, 382, 414, 418, 445,
+    470, 480, 502, 519, 545, 710, 840, 877, 885, 903, 995, 1198, 1882, 1940,
+    1971, 1973, 1975, 1980, 1983, 4055, 4430, 4579, 4714,
+}
+# Groups that are listed, of categories that aren't: bombs, probes, mercenary
+# and capsuleer bases, and what homefront operations are about.
+ALSO_LISTED = {90, 479, 492, 548, 863, 864, 1081, 1082, 1548, 4088, 4575}
+# Types to name of each group, to say what it is.
+NAMED = 3
+# CCP's own leftovers among those: "Wei Todaki_", "TEST Structure".
+LEFT_OVER = re.compile(r"_|UNUSED|PLACEHOLDER|Do Not Translate|^(TEST|Test|testing) ")
 
 
 def fetch(url):
@@ -184,6 +206,51 @@ def build_sites(tables, source):
     }
 
 
+def in_groups(types):
+    """The names of what's in each group, by typeID. What isn't published only
+    where nothing else is, as NPCs."""
+    published, others = {}, {}
+    for t in sorted(types, key=lambda t: t["typeID"]):
+        name = " ".join(t["name"].get("en", "").split())
+        if name and not LEFT_OVER.search(name):
+            of = published if t.get("published") else others
+            of.setdefault(t["groupID"], {})[name] = True
+    return {group: list(names) for group, names in (others | published).items()}
+
+
+def build_overview(tables, source):
+    listed = lambda g: (
+        g["groupID"] in ALSO_LISTED
+        or (g["categoryID"] in OVERVIEW and g["groupID"] not in NOT_LISTED)
+    )
+    groups = [g for g in tables["groups"] if listed(g)]
+    used = {g["categoryID"] for g in groups}
+    types = in_groups(tables["types"])
+    return {
+        "source": source,
+        # [categoryID, name]
+        "categories": sorted(
+            [c["categoryID"], c["name"]["en"]]
+            for c in tables["categories"]
+            if c["categoryID"] in used
+        ),
+        # Those whose new groups are listed too.
+        "whole": list(OVERVIEW),
+        # [groupID, name, categoryID]
+        "groups": sorted([g["groupID"], g["name"]["en"], g["categoryID"]] for g in groups),
+        # Groups of these categories that EVE's overview doesn't have.
+        "not_listed": sorted(
+            g["groupID"] for g in tables["groups"] if g["categoryID"] in used and not listed(g)
+        ),
+        # [groupID, how many types are in it, the names of the first ones]
+        "types": sorted(
+            [g["groupID"], len(types[g["groupID"]]), types[g["groupID"]][:NAMED]]
+            for g in groups
+            if g["groupID"] in types
+        ),
+    }
+
+
 def build(tables, source):
     names = station_names(sorted(s["stationID"] for s in tables["npcStations"]))
     systems = tables["mapSolarSystems"]
@@ -296,6 +363,18 @@ def report_sites(old, new):
             print(f"  {label}: {len(names)} ({', '.join(sorted(names)[:20])})")
 
 
+def report_overview(old, new):
+    before = {g[0]: g[1] for g in old["groups"]} if old else {}
+    after = {g[0]: g[1] for g in new["groups"]}
+    print(f"groups on an overview: {len(before)} -> {len(after)}")
+    for label, some, names in (
+        ("added", after.keys() - before.keys(), after),
+        ("removed", before.keys() - after.keys(), before),
+    ):
+        if some and old:
+            print(f"  {label}: {len(some)} ({', '.join(sorted(names[i] for i in some)[:20])})")
+
+
 def write(path, data):
     """One row per line: diffs stay readable."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -322,6 +401,7 @@ def main():
         (OUT, build, report),
         (TYPES_OUT, build_types, report_types),
         (SITES_OUT, build_sites, report_sites),
+        (OVERVIEW_OUT, build_overview, report_overview),
     ):
         new = make(tables, source)
         tell(read(path), new)

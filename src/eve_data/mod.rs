@@ -1,13 +1,15 @@
 //! What EVE is made of, built into the binary: systems, regions and gates
-//! (`universe`), item types (`types`), places to mine (`sites`), and English words to tell names
-//! from plain talk (`words`). From `assets/eve/`, made by
+//! (`universe`), item types (`types`), places to mine (`sites`), what an overview lists
+//! (`overview`), and English words to tell names from plain talk (`words`). From `assets/eve/`, made by
 //! `scripts/eve-data.py`; see `docs/eve-data.md`.
 
+pub mod overview;
 pub mod sites;
 pub mod types;
 pub mod universe;
 pub mod words;
 
+use overview::Listed;
 use sites::Sites;
 use std::sync::OnceLock;
 pub use types::kinds;
@@ -30,4 +32,10 @@ pub fn types() -> &'static Types {
 pub fn sites() -> &'static Sites {
     static DATA: OnceLock<Sites> = OnceLock::new();
     DATA.get_or_init(|| Sites::load(types()).expect("assets/eve/sites.json"))
+}
+
+/// Every group an overview's filter can show. Read on first use.
+pub fn listed() -> &'static Listed {
+    static DATA: OnceLock<Listed> = OnceLock::new();
+    DATA.get_or_init(|| Listed::load().expect("assets/eve/overview.json"))
 }
