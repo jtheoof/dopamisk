@@ -5,8 +5,8 @@
 //! scripts.
 //!
 //! Nothing here writes while an EVE client runs: EVE rewrites its settings
-//! files when it exits. Every write is preceded by a backup of every
-//! settings profile, which can be restored.
+//! files about once a minute, and when it exits. Every write is preceded by a
+//! backup of every settings profile, which can be restored.
 
 pub mod accounts;
 pub mod backup;

@@ -537,3 +537,37 @@ fn the_same_overview_is_known_as_such() {
     *value_mut(&mut root, "shipLabels", bare(0x01)).unwrap() = i(1);
     assert!(!from.is_in(&whole(root)));
 }
+
+/// The game removes a tab, or Dopamisk: the others keep their IDs here, and
+/// get others when the file is read again.
+#[test]
+fn it_is_saved_again_after_a_tab_is_gone() {
+    let mut root = account();
+    let first = read(&root).unwrap();
+    let mut shown = first.clone();
+    assert!(shown.remove_tab(first.windows[0][0].id));
+    save(&mut root, &first, &shown).unwrap();
+    // As the page does.
+    let mut file = read(&root).unwrap();
+    rebase::keep_ids(&shown, &first, &mut file);
+    let mut next = file.clone();
+    next.windows[0][0].name = "Again".into();
+    save(&mut root, &file, &next).unwrap();
+    assert_eq!(read(&root).unwrap().windows[0][0].name, "Again");
+    // But not over another overview.
+    next.options[2] = !next.options[2];
+    assert!(save(&mut root, &file, &next).is_err());
+}
+
+#[test]
+fn a_colour_that_isnt_a_number_is_none() {
+    for odd in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(color(&seq(vec![f(0.5), f(odd), f(0.5)])), None);
+    }
+    assert!(color(&seq(vec![f(0.5), f(2.0), f(0.5)])).is_some());
+}
+
+#[test]
+fn a_name_hides_nothing_around_it() {
+    assert_eq!(label("Ta\u{202E}b\n\u{7}s"), "Tabs");
+}

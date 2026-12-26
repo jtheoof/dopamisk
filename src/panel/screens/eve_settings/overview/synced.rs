@@ -18,8 +18,12 @@ pub struct Synced {
     /// Whether there's something to copy, or why that can't be told. None
     /// until it's known.
     differs: Option<Result<bool, String>>,
-    /// The [`Files::revision`] that was looked at for it.
-    looked_at: Option<u64>,
+    /// The [`Files::revision`] that was looked at for it, and how often the
+    /// game had saved another overview by then.
+    looked_at: Option<(u64, usize)>,
+    /// The one `differs` was worked out for: until it's done again, the page
+    /// goes on showing what was found the last time.
+    told_at: Option<(u64, usize)>,
 }
 
 /// "Miners, Scout and 3 more".
@@ -62,7 +66,7 @@ impl Overview {
         let config = self.shared.config(cx);
         let found = files.scan();
         let sync = found.and_then(|(scan, accounts)| overview_sync(config, scan, accounts));
-        let revision = Some(files.revision);
+        let revision = Some((files.revision, self.follow.news));
         let changed = sync != self.synced.sync;
         if !changed && revision == self.synced.looked_at {
             return;
@@ -88,11 +92,20 @@ impl Overview {
                 let now = (&this.synced.sync, this.synced.looked_at);
                 if now == (&Some(of), revision) {
                     this.synced.differs = Some(differs);
+                    this.synced.told_at = revision;
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    /// A file was written: it's looked at again if it couldn't be read.
+    pub(super) fn see_sync_again(&mut self, cx: &mut Context<Self>) {
+        if let Some(Err(_)) = self.synced.differs {
+            self.synced.looked_at = None;
+        }
+        self.see_sync(cx);
     }
 
     /// Whose overview is copied, and to whom. None if it isn't, or if there's
@@ -103,6 +116,16 @@ impl Overview {
             Some(Ok(None) | Err(_)) => None,
             _ => Some(sync),
         }
+    }
+
+    /// Whether an account's overview is, or may be, still to be copied.
+    pub(super) fn may_copy(&self, account: u64) -> bool {
+        let its = |sync: &OverviewSync| sync.account == account;
+        let known = self.synced.looked_at.is_some();
+        // Not what was found before the files were written again.
+        let is_new = self.synced.told_at == self.synced.looked_at;
+        let same = is_new && matches!(self.synced.differs, Some(Ok(false)));
+        !known || (self.synced.sync.as_ref().is_some_and(its) && !same)
     }
 
     fn gets_it(&self, account: u64) -> bool {
@@ -320,6 +343,7 @@ impl Overview {
         self.forget_later(sync.account, cx);
         self.saving = save.is_some().then_some(sync.account);
         self.problem = None;
+        self.dropped.remove(&sync.account);
         let mut makes: Vec<Make> = save.map(|s| s.make).into_iter().collect();
         makes.push(copy.make);
         let reason = match self.saving {

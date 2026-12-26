@@ -7,7 +7,7 @@ use gpui::Focusable as _;
 
 use super::colours::says;
 use super::preview::sign;
-use super::tabs::{hex, parse, SwatchButton};
+use super::tabs::{hex, parse, types_in, SwatchButton};
 use super::*;
 use crate::eve_settings::overview_setup::groups::{
     self, parts, Count, Listed, Part as Category, NPC,
@@ -111,6 +111,12 @@ impl Filters {
             shut_rows: BTreeSet::new(),
             _subs,
         }
+    }
+
+    /// Whether a name or a colour is being typed.
+    pub fn typing(&self, window: &Window, cx: &App) -> bool {
+        let naming = self.naming.is_some() && types_in(&self.name, window, cx);
+        naming || (self.coloring && types_in(&self.ink, window, cx))
     }
 
     /// Another account is shown, or the file is another.
@@ -247,7 +253,7 @@ impl Overview {
     ) {
         let says = color_in(self.shown_filter(tab, setup)).map(hex);
         let field = &self.filters.ink;
-        if !field.read(cx).focus_handle(cx).is_focused(window) {
+        if !types_in(field, window, cx) {
             set_text(field, &says.unwrap_or_default(), window, cx);
         }
     }

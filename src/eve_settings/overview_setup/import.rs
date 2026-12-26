@@ -40,6 +40,23 @@ impl Whole {
         })
     }
 
+    /// Only the overview of it, to be kept in memory.
+    pub fn only(self) -> Whole {
+        let nothing = Node::Dict(Vec::new());
+        Whole {
+            root: choose::copy(&self.root, &nothing, Group::Overview),
+            ..self
+        }
+    }
+
+    /// The same, with its tabs known by other IDs.
+    pub fn known_as(&self, setup: Setup) -> Whole {
+        Whole {
+            root: self.root.clone(),
+            setup,
+        }
+    }
+
     /// Put it in a file, in the place of the one that's there.
     fn put(&self, root: &mut Node) {
         *root = choose::copy(&self.root, root, Group::Overview);

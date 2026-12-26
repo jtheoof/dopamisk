@@ -37,6 +37,29 @@ pub fn rebase(base: &Setup, now: &Setup, fresh: &Setup) -> (Setup, Vec<String>) 
     (on.to, on.lost)
 }
 
+/// Give the tabs of `fresh`, the same overview read again, the IDs they have
+/// in `known`. Those that are new get one that isn't in `other` either.
+pub fn keep_ids(known: &Setup, other: &Setup, fresh: &mut Setup) {
+    let mut on = On {
+        base: known,
+        now: known,
+        to: fresh.clone(),
+        names: BTreeMap::new(),
+        tabs: BTreeMap::new(),
+        lost: Vec::new(),
+    };
+    on.find_tabs();
+    let known_as: BTreeMap<usize, usize> = on.tabs.iter().map(|(id, to)| (*to, *id)).collect();
+    let used = known.tabs().chain(other.tabs()).map(|t| t.id + 1);
+    let mut next = used.max().unwrap_or(0);
+    for tab in fresh.windows.iter_mut().flatten() {
+        tab.id = known_as.get(&tab.id).copied().unwrap_or_else(|| {
+            next += 1;
+            next - 1
+        });
+    }
+}
+
 struct On<'a> {
     base: &'a Setup,
     now: &'a Setup,
@@ -406,8 +429,10 @@ impl<'a> On<'a> {
                 let brackets = new.brackets.as_deref().map(|b| self.filter_there(b));
                 let brackets = brackets.map(|b| b.unwrap_or_else(|| ALL_BRACKETS.into()));
                 let taken = |id: usize| self.tabs.values().any(|t| *t == id);
+                let next = self.to.tabs().map(|t| t.id + 1).max().unwrap_or(0);
                 let tab = Tab {
-                    id: self.to.tabs().map(|t| t.id + 1).max().unwrap_or(0),
+                    // The one it has here, if it's free.
+                    id: self.to.tab(new.id).map_or(new.id, |_| next),
                     key: None,
                     filter,
                     brackets,
@@ -470,6 +495,93 @@ mod tests {
         save(&mut root, &fresh, &to).unwrap();
         let done = read(&root).unwrap();
         (done, lost)
+    }
+
+    #[test]
+    fn a_tab_is_the_same_one_when_its_read_again() {
+        let known = base();
+        let mut now = known.clone();
+        let added = now.add_tab(0, "Mine", "").unwrap();
+        // In the game: another first, and the last one of the window renamed.
+        let mut fresh = base();
+        let there = fresh.add_tab(0, "Theirs", "").unwrap();
+        let first = fresh.windows[0][0].id;
+        fresh.move_tab(there, 0, Some(first));
+        let last = fresh.windows[0].len() - 1;
+        fresh.windows[0][last].name = "Another".into();
+        for (n, tab) in fresh.windows.iter_mut().flatten().enumerate() {
+            tab.id = 50 - n;
+        }
+        keep_ids(&known, &now, &mut fresh);
+        let ids = |s: &Setup| -> Vec<usize> { s.windows[0].iter().map(|t| t.id).collect() };
+        assert_eq!(ids(&fresh)[1..], ids(&known)[..]);
+        assert!(now.tab(ids(&fresh)[0]).is_none());
+        let (to, lost) = rebase(&known, &now, &fresh);
+        assert!(lost.is_empty(), "{lost:?}");
+        assert_eq!(to.tab(added).unwrap().name, "Mine");
+        assert_eq!(to.tab(ids(&fresh)[0]).unwrap().name, "Theirs");
+        assert_eq!(to.changes(&fresh), 1);
+    }
+
+    /// Three tabs, as their name and filter.
+    fn three(tabs: [(&str, &str); 3]) -> Setup {
+        let mut setup = base();
+        let mut all: Vec<Tab> = setup.tabs().cloned().collect();
+        for (n, (tab, (name, filter))) in all.iter_mut().zip(tabs).enumerate() {
+            (tab.id, tab.key) = (n, Some(n as i128));
+            (tab.name, tab.filter) = (name.into(), filter.into());
+            tab.brackets = None;
+        }
+        setup.windows = vec![all];
+        setup
+    }
+
+    #[test]
+    fn another_tab_isnt_taken_for_the_one_that_was_changed() {
+        let was = three([("Ores", "Everything"), ("Ores", PACK), ("All", PACK)]);
+        // As the game has them without one: with new numbers.
+        let without = |gone: usize| {
+            let mut fresh = was.clone();
+            fresh.windows[0].remove(gone);
+            for (n, tab) in fresh.windows[0].iter_mut().enumerate() {
+                (tab.id, tab.key) = (n, Some(n as i128));
+            }
+            fresh
+        };
+        let mut now = was.clone();
+        now.windows[0][0].name = "Mine".into();
+        // The other of the same name has its number now.
+        let (to, lost) = rebase(&was, &now, &without(0));
+        assert_eq!(names(&to), [["Ores", "All"]]);
+        assert_eq!(lost.len(), 1, "{lost:?}");
+        // This one is still there.
+        let (to, lost) = rebase(&was, &now, &without(1));
+        assert_eq!(
+            (names(&to), lost.len()),
+            (vec![vec!["Mine".into(), "All".into()]], 0)
+        );
+        // One removed, and the next renamed.
+        let mut now = was.clone();
+        now.windows[0][1].name = "Mine".into();
+        let mut fresh = without(1);
+        fresh.windows[0][1].name = "Theirs".into();
+        let (to, lost) = rebase(&was, &now, &fresh);
+        assert_eq!(names(&to), [["Ores", "Theirs"]]);
+        assert_eq!(
+            lost,
+            ["the tab \"Ores\" isn't changed: it isn't clear which one it is in the game"]
+        );
+        // Two alike, and one is gone: neither is removed.
+        let was = three([("Ores", PACK), ("Ores", PACK), ("All", PACK)]);
+        let mut now = was.clone();
+        now.windows[0].remove(0);
+        let mut fresh = was.clone();
+        fresh.windows[0].remove(1);
+        let (to, lost) = rebase(&was, &now, &fresh);
+        assert_eq!(
+            (names(&to), lost.len()),
+            (vec![vec!["Ores".into(), "All".into()]], 1)
+        );
     }
 
     fn names(setup: &Setup) -> Vec<Vec<String>> {

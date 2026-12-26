@@ -5,6 +5,7 @@
 mod blink;
 mod colours;
 mod filters;
+mod follow;
 mod import;
 mod later;
 mod pictures;
@@ -26,7 +27,7 @@ use crate::eve_settings::overview_setup::{
     self as setup, color_in, filter_label,
     groups::{Groups, Known},
     label,
-    rebase::rebase,
+    rebase::{keep_ids, rebase},
     Setup, Style, Surface, Tab,
 };
 use crate::panel::kit::{commit_typing, ContextMenu, MenuItem, Truncated};
@@ -34,6 +35,7 @@ use crate::panel::motion;
 use crate::panel::tokens::Rgb;
 
 /// An account's overview in the file, and as it was changed here.
+#[derive(Clone)]
 struct Draft {
     file: Setup,
     now: Setup,
@@ -80,6 +82,7 @@ pub struct Overview {
     was_saved: Vec<u64>,
     /// By account: nothing without an overview, or why it can't be read.
     drafts: BTreeMap<u64, Result<Option<Draft>, String>>,
+    follow: follow::Follow,
     /// The [`Files::revision`] they were read at.
     read_at: Option<u64>,
     /// An account whose changes are being saved.
@@ -105,6 +108,9 @@ pub struct Overview {
     wide_lists: bool,
     /// Why the last thing done here wasn't.
     problem: Option<String>,
+    /// By account: the changes that couldn't stay when the game saved another
+    /// overview.
+    dropped: HashMap<u64, Vec<String>>,
     /// The tab picked in each account.
     picked: HashMap<u64, usize>,
     /// What EVE's groups are.
@@ -146,9 +152,10 @@ impl Page for Overview {
         let sync = files.read(cx).sync().clone();
         let _subs = vec![
             cx.observe(&sync, |this, _, cx| this.see_later(cx)),
-            cx.observe(files, |this, _, cx| {
+            cx.observe_in(files, window, |this, _, window, cx| {
                 this.read(cx);
                 this.see_sync(cx);
+                this.follow(window, cx);
             }),
             // Its button is lit while it's open.
             cx.observe(&import_menu, |_, _, cx| cx.notify()),
@@ -159,6 +166,7 @@ impl Page for Overview {
             // What's ticked in Sync.
             cx.observe(&shared.store, |this, _, cx| this.see_sync(cx)),
             cx.observe(&me, |this, _, cx| {
+                this.drop_those_over(cx);
                 this.preview.update(cx, |_, cx| cx.notify());
                 this.lists.update(cx, |_, cx| cx.notify());
             }),
@@ -178,6 +186,7 @@ impl Page for Overview {
             waited: Vec::new(),
             was_saved: Vec::new(),
             drafts: BTreeMap::new(),
+            follow: follow::Follow::default(),
             saving: None,
             part: Part::Tabs,
             filters: filters::Filters::new(window, cx),
@@ -192,6 +201,7 @@ impl Page for Overview {
             to_name: None,
             wide_lists: false,
             problem: None,
+            dropped: HashMap::new(),
             read_at: None,
             picked: HashMap::new(),
             known: Arc::new(Groups::shared().known()),
@@ -210,6 +220,7 @@ impl Page for Overview {
         page.read(cx);
         page.see_sync(cx);
         page.learn(cx);
+        page.follow(window, cx);
         page
     }
 
@@ -252,113 +263,6 @@ impl Page for Overview {
 
 /// What it knows.
 impl Overview {
-    /// Read the accounts' overviews, if the files may have changed since.
-    fn read(&mut self, cx: &mut Context<Self>) {
-        cx.notify();
-        let files = self.files.read(cx);
-        let revision = files.revision;
-        if self.read_at == Some(revision) || !files.loaded() {
-            return;
-        }
-        self.read_at = Some(revision);
-        let owners = files.owners(Who::Account).iter();
-        let owners: Vec<_> = owners.map(|o| (o.id, o.file.clone())).collect();
-        let task = cx.background_spawn(async move {
-            let read = |(id, file): (u64, std::path::PathBuf)| {
-                (id, edit::read(&file).map(|root| setup::read(&root)))
-            };
-            owners.into_iter().map(read).collect::<Vec<_>>()
-        });
-        cx.spawn(async move |this, cx| {
-            let there = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.read_at == Some(revision) {
-                    this.take(there, cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn take(&mut self, there: Vec<(u64, Result<Option<Setup>, String>)>, cx: &mut Context<Self>) {
-        let saved = matches!(self.files.read(cx).result, Some(Ok(_)));
-        let saved = self.saving.take().filter(|_| saved);
-        let mut saved_now = std::mem::take(&mut self.was_saved);
-        saved_now.extend(saved);
-        let mut old = std::mem::take(&mut self.drafts);
-        for (id, file) in there {
-            let file = match file {
-                Ok(Some(file)) => file,
-                Ok(None) => {
-                    self.drafts.insert(id, Ok(None));
-                    continue;
-                }
-                Err(e) => {
-                    self.drafts.insert(id, Err(e));
-                    continue;
-                }
-            };
-            let before = old.remove(&id).and_then(|d| d.ok().flatten());
-            let saved = saved_now.contains(&id);
-            let draft = match before {
-                // Nothing of it changed in the game: the changes stand.
-                Some(draft) if !saved && draft.file == file => draft,
-                // What's imported doesn't mind what was there, unless it was
-                // saved with the changes of other pages.
-                Some(draft) if !saved && draft.import.is_some() && !draft.now.is_saved(&file) => {
-                    Draft { file, ..draft }
-                }
-                before => {
-                    if let Some(before) = before {
-                        let changed = !saved && before.changes() > 0;
-                        // Else they were saved, with those of other pages.
-                        if changed && !before.now.is_saved(&file) {
-                            let (now, lost) = rebase(&before.file, &before.now, &file);
-                            if !lost.is_empty() {
-                                let say = "EVE saved another overview meanwhile";
-                                self.problem = Some(format!("{say}: {}.", lost.join("; ")));
-                            }
-                            self.keep_place(id, &before.now, &now);
-                            let import = None;
-                            self.drafts
-                                .insert(id, Ok(Some(Draft { file, now, import })));
-                            continue;
-                        }
-                        self.keep_place(id, &before.now, &file);
-                        Draft {
-                            now: file.clone(),
-                            file,
-                            import: None,
-                        }
-                    } else {
-                        let (draft, lost) = self.kept(id, file, cx);
-                        if !lost.is_empty() {
-                            let say = "EVE saved another overview meanwhile";
-                            self.problem = Some(format!("{say}: {}.", lost.join("; ")));
-                        }
-                        draft
-                    }
-                }
-            };
-            self.drafts.insert(id, Ok(Some(draft)));
-        }
-        cx.notify();
-    }
-
-    /// The tabs have other IDs once they're read again: pick the one that's
-    /// in the place of the one that was.
-    fn keep_place(&mut self, account: u64, before: &Setup, now: &Setup) {
-        let picked = self.picked.remove(&account).and_then(|id| {
-            let window = before.window_of(id)?;
-            let at = before.windows[window].iter().position(|t| t.id == id)?;
-            Some(now.windows.get(window)?.get(at)?.id)
-        });
-        self.picked.extend(picked.map(|id| (account, id)));
-        if self.fields_of == Some(account) {
-            self.forget_fields();
-        }
-    }
-
     fn forget_fields(&mut self) {
         self.fields.clear();
         self.fields_of = None;
@@ -451,6 +355,7 @@ impl Overview {
         };
         let done = f(&mut draft.now);
         self.problem = done.as_ref().err().cloned().filter(|e| !e.is_empty());
+        self.dropped.remove(&account);
         self.wait_for_this(account, cx);
         done.ok()
     }
@@ -479,6 +384,7 @@ impl Overview {
         self.forget_later(account, cx);
         self.saving = Some(account);
         self.problem = None;
+        self.dropped.remove(&account);
         self.files.update(cx, |f, cx| {
             f.write(save.reason, "Overview saved.", save.make, cx)
         });
@@ -558,10 +464,14 @@ impl Overview {
         let waiting = self.waiting_says(account, cx);
         let changes = changed.and_then(|o| changes_on(count, &[&o.name], "accounts"));
         let problem = self.problem.clone();
+        let problem = problem.or_else(|| self.why_not_later(account, cx));
+        let dropped = self.dropped_line(account);
+        let updated = self.updated_line(account).filter(|_| problem.is_none());
         let row = SaveRow {
             changes: waiting.or(changes),
-            problem: problem.or_else(|| self.why_not_later(account, cx)),
+            problem,
             unchanged: self.is_same(account, cx),
+            beside: dropped.or(updated),
             ..SaveRow::default()
         };
         let row = row.with(self.buttons(account, draft, cx));

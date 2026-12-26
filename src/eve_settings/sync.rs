@@ -151,9 +151,10 @@ pub struct Staged {
     stamps: Vec<(PathBuf, Option<Stamp>)>,
 }
 
-type Stamp = (SystemTime, u64);
+/// When a file was written, and how long it is.
+pub type Stamp = (SystemTime, u64);
 
-fn stamp(path: &Path) -> Option<Stamp> {
+pub fn stamp(path: &Path) -> Option<Stamp> {
     let m = std::fs::metadata(path).ok()?;
     Some((m.modified().ok()?, m.len()))
 }
@@ -613,12 +614,12 @@ fn write_file(path: &Path, data: &[u8]) -> Result<(), String> {
 }
 
 /// Refuse to write while an EVE client runs: EVE rewrites its settings
-/// when it exits, undoing the copy.
+/// about once a minute, and when it exits, undoing the copy.
 fn check_clients() -> Result<(), String> {
     let n = crate::eve_match::running_client_pids().len();
     if n > 0 {
         return Err(format!(
-            "{n} EVE client(s) running; close every client first (EVE rewrites its settings on exit). Nothing changed."
+            "{n} EVE client(s) running; close every client first (EVE rewrites its settings while it runs). Nothing changed."
         ));
     }
     Ok(())

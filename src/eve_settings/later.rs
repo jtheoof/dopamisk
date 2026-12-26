@@ -465,8 +465,8 @@ impl Later {
         }
         if runs {
             says = format!(
-                "{says} An EVE client started meanwhile: it may save the overview from before \
-                 when it closes."
+                "{says} An EVE client started meanwhile: it may save the overview from \
+                 before."
             );
         }
         says
