@@ -38,7 +38,8 @@ pub use files::{Files, Make, Save, Who};
 use super::{Screen, Shared};
 use crate::panel::history::{Arrival, Place};
 use crate::panel::kit::{
-    column, frame, frame::KeyPress, icons, row, Button, Note, Spinner, Tabs, Tip as _, Tone,
+    column, frame, frame::KeyPress, icons, row, Button, ButtonRow, Note, Spinner, Tabs, Tip as _,
+    Tone,
 };
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::Tokens;
@@ -72,6 +73,9 @@ pub trait Page: Render + Sized {
     const WHO: Option<Who>;
     /// Whether it's shown when EVE's settings aren't found: it says so itself.
     const ALWAYS: bool = false;
+    /// Whether what's changed there can wait for the clients to close: it says
+    /// so itself.
+    const WAITS: bool = false;
 
     fn new(
         files: &Entity<Files>,
@@ -96,6 +100,9 @@ pub trait Page: Render + Sized {
     fn saves(&self, _cx: &App) -> Vec<Save> {
         Vec::new()
     }
+
+    /// Those are saved now, or discarded: nothing else is to come back to them.
+    fn let_go(&mut self, _cx: &mut Context<Self>) {}
 }
 
 /// What a page has beside it: nothing where there's no choice.
@@ -110,6 +117,7 @@ trait AnyPage {
     fn choice(&self, cx: &App) -> Option<Choice>;
     fn unsaved(&self, cx: &App) -> Option<String>;
     fn saves(&self, cx: &App) -> Vec<Save>;
+    fn let_go(&self, cx: &mut App);
 }
 
 impl<P: Page> AnyPage for Entity<P> {
@@ -127,6 +135,10 @@ impl<P: Page> AnyPage for Entity<P> {
 
     fn saves(&self, cx: &App) -> Vec<Save> {
         self.read(cx).saves(cx)
+    }
+
+    fn let_go(&self, cx: &mut App) {
+        self.update(cx, |page, cx| page.let_go(cx));
     }
 }
 
@@ -227,8 +239,17 @@ pub struct Unsaved {
 impl Unsaved {
     /// Save it. Whether all of it was.
     pub fn save(&self, cx: &mut App) -> Task<bool> {
+        if !self.files.read(cx).can_write() {
+            return Task::ready(false);
+        }
         let saves = self.of.iter().flat_map(|p| p.saves(cx)).collect();
+        self.discard(cx);
         self.files.update(cx, |f, cx| f.save_all(saves, cx))
+    }
+
+    /// Nothing of it is to be saved later either.
+    pub fn discard(&self, cx: &mut App) {
+        self.of.iter().for_each(|page| page.let_go(cx));
     }
 }
 
@@ -237,6 +258,7 @@ struct Entry {
     order: u8,
     who: Option<Who>,
     always: bool,
+    waits: bool,
     open: fn(&Entity<Files>, &Shared, &mut Window, &mut App) -> Rc<dyn AnyPage>,
 }
 
@@ -246,6 +268,7 @@ const fn entry<P: Page>() -> Entry {
         order: P::ORDER,
         who: P::WHO,
         always: P::ALWAYS,
+        waits: P::WAITS,
         open: |files, shared, window, cx| Rc::new(cx.new(|cx| P::new(files, shared, window, cx))),
     }
 }
@@ -414,7 +437,8 @@ impl EveSettingsView {
         let entity = self.state.read(cx).files.clone();
         let files = entity.read(cx);
         let line = row().px(size::S16).min_h(size::FORM_ROW);
-        let running = (files.clients > 0).then(|| {
+        let waits = SORTED[self.state.read(cx).page].waits;
+        let running = (files.clients > 0 && !waits).then(|| {
             let say = format!(
                 "Close every EVE client to save them ({} running).",
                 files.clients
@@ -429,6 +453,24 @@ impl EveSettingsView {
             return None;
         }
         let can = files.can_write();
+        if let Some(says) = files.undo_asks() {
+            let (undo, dont) = (entity.clone(), entity.clone());
+            let buttons = ButtonRow::new()
+                .button(
+                    Button::new("undo-anyway", "Undo Anyway")
+                        .disabled(!can)
+                        .on_click(move |_, _, cx| undo.update(cx, |f, cx| f.undo(cx))),
+                )
+                .button(
+                    Button::new("dont-undo", "Cancel")
+                        .on_click(move |_, _, cx| dont.update(cx, |f, cx| f.dont_undo(cx))),
+                );
+            let says = div()
+                .flex_1()
+                .min_w_0()
+                .child(Note::new(says, Tone::Negative));
+            return Some(line.child(says).child(div().flex_none().child(buttons)));
+        }
         let undo = files.can_undo().then(|| {
             let files = entity.clone();
             Button::new("undo", "Undo")

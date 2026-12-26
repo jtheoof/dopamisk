@@ -539,15 +539,48 @@ pub fn same(a: &Node, b: &Node) -> bool {
 }
 
 /// What an apply did, to undo it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Applied {
     /// The backup made just before.
     pub backup: Backup,
-    /// Every file written or removed, relative to the settings folder.
+    /// Every file written or removed with that backup, relative to the
+    /// settings folder.
     pub touched: Vec<PathBuf>,
     pub replaced: usize,
     pub created: usize,
     pub removed: usize,
+    /// What was written later on, after other backups: a file is only in the
+    /// one from just before it was written first.
+    #[serde(default)]
+    pub then: Vec<Part>,
+    /// What each file was left with, as [`print`] has it. None: removed.
+    #[serde(default)]
+    left: Vec<(PathBuf, Option<Vec<u8>>)>,
+}
+
+/// The files written after a backup.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Part {
+    pub backup: Backup,
+    pub touched: Vec<PathBuf>,
+}
+
+/// Tells what's in a file from anything else.
+fn print(data: &[u8]) -> Vec<u8> {
+    let print = ring::digest::digest(&ring::digest::SHA256, data);
+    print.as_ref().to_vec()
+}
+
+/// Have what was written be there also after a power cut: a folder's list
+/// of files.
+pub(super) fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    if let Ok(dir) = std::fs::File::open(dir) {
+        // Some filesystems can't.
+        let _ = dir.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
 }
 
 /// Write `data` to `path` through a temporary file in the same folder,
@@ -559,11 +592,20 @@ fn write_file(path: &Path, data: &[u8]) -> Result<(), String> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".dopamisk-tmp");
     let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, data).map_err(|e| format!("can't write {}: {e}", tmp.display()))?;
+    let written = std::fs::File::create(&tmp).and_then(|mut file| {
+        std::io::Write::write_all(&mut file, data)?;
+        // Else the name could be there before what's in it.
+        file.sync_all()
+    });
+    written.map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("can't write {}: {e}", tmp.display())
+    })?;
     std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("can't replace {}: {e}", path.display())
     })?;
+    path.parent().inspect(|dir| sync_dir(dir));
     match std::fs::read(path) {
         Ok(back) if back == data => Ok(()),
         _ => Err(format!("{} doesn't read back as written", path.display())),
@@ -621,6 +663,20 @@ pub fn apply_all<F: FnOnce() -> Result<Staged, String>>(
     reason: &str,
     store: &Store,
 ) -> (Option<Applied>, Result<(), (usize, String)>) {
+    apply_all_noted(all, settings, reason, store, None, |_| Ok(()))
+}
+
+/// The same, and `note` gets what each is about to change, just before it
+/// does: it may be cut short. Nothing is written if that fails. `before`:
+/// what was written just now, with a backup that does for this too.
+pub(super) fn apply_all_noted<F: FnOnce() -> Result<Staged, String>>(
+    all: Vec<F>,
+    settings: &Path,
+    reason: &str,
+    store: &Store,
+    before: Option<&Applied>,
+    note: impl Fn(Applied) -> Result<(), String>,
+) -> (Option<Applied>, Result<(), (usize, String)>) {
     let mut done: Option<Applied> = None;
     for (i, make) in all.into_iter().enumerate() {
         let one = || {
@@ -629,10 +685,12 @@ pub fn apply_all<F: FnOnce() -> Result<Staged, String>>(
                 return Ok(());
             }
             let change = Change::of(&staged, settings)?;
-            let backup = match &done {
-                Some(done) => done.backup.clone(),
+            let last = done.as_ref().or(before);
+            let backup = match last.and_then(|last| last.backup_for(&change, settings)) {
+                Some(backup) => backup,
                 None => take(&change, settings, reason, store)?,
             };
+            note(change.done(&staged, backup.clone()))?;
             let applied = change.write(&staged, settings, backup)?;
             match &mut done {
                 Some(done) => done.add(applied),
@@ -714,8 +772,15 @@ impl Change {
                 settings.join(rel).display()
             ));
         }
-        // A client may have started since the preview: last check.
+        // A client may have started since the preview, and something else
+        // may have written while the backup was made: last check.
         check_clients()?;
+        if let Some(p) = staged.changed() {
+            return Err(format!(
+                "{} changed meanwhile. Nothing changed.",
+                p.display()
+            ));
+        }
         let fail = |done: usize, e: String| {
             if done == 0 {
                 format!("{e}. Nothing changed.")
@@ -739,39 +804,217 @@ impl Change {
                 })?;
             }
         }
-        Ok(Applied {
-            backup,
-            touched: self.touched,
+        Ok(self.done(staged, backup))
+    }
+
+    /// What it is once it's written.
+    fn done(&self, staged: &Staged, backup: Backup) -> Applied {
+        let its = |path: &PathBuf| {
+            let is = |p: &Path| p.strip_prefix(&backup.settings).is_ok_and(|p| p == path);
+            let data = staged.writes.iter().rev().find(|(p, _)| is(p));
+            (path.clone(), data.map(|(_, data)| print(data)))
+        };
+        Applied {
+            touched: self.touched.clone(),
             replaced: self.replaced,
             created: self.created.len(),
             removed: self.removed,
-        })
+            then: Vec::new(),
+            left: self.touched.iter().map(its).collect(),
+            backup,
+        }
     }
 }
 
 impl Applied {
-    /// `next` was done after it, with the same backup.
-    fn add(&mut self, next: Applied) {
-        for path in next.touched {
-            if !self.touched.contains(&path) {
-                self.touched.push(path);
+    /// Files written after a backup, as they are now.
+    #[cfg(test)]
+    pub fn of(backup: Backup, touched: Vec<PathBuf>) -> Applied {
+        let now = |rel: &PathBuf| std::fs::read(backup.settings.join(rel)).ok();
+        Applied {
+            replaced: touched.len(),
+            created: 0,
+            removed: 0,
+            then: Vec::new(),
+            left: (touched.iter())
+                .map(|rel| (rel.clone(), now(rel).map(|data| print(&data))))
+                .collect(),
+            touched,
+            backup,
+        }
+    }
+
+    /// Its files by their backup, the oldest first.
+    fn parts(&self) -> impl Iterator<Item = (&Backup, &Vec<PathBuf>)> {
+        let then = self.then.iter().map(|p| (&p.backup, &p.touched));
+        std::iter::once((&self.backup, &self.touched)).chain(then)
+    }
+
+    /// Every file, whichever backup has it.
+    pub fn files(&self) -> impl Iterator<Item = &PathBuf> {
+        self.parts().flat_map(|(_, touched)| touched)
+    }
+
+    pub fn backups(&self) -> impl Iterator<Item = &Path> {
+        self.parts().map(|(backup, _)| backup.dir.as_path())
+    }
+
+    /// The last backup, if it has the files of `change` as they are: nothing
+    /// but this wrote them since.
+    fn backup_for(&self, change: &Change, settings: &Path) -> Option<Backup> {
+        let backup = self.parts().last()?.0;
+        let has = |rel: &PathBuf| {
+            let now = std::fs::read(settings.join(rel)).ok();
+            let then = std::fs::read(backup.dir.join(rel)).ok();
+            (now.is_some() && now == then) || self.is_left(rel)
+        };
+        (backup.settings == settings && change.touched.iter().all(has)).then(|| backup.clone())
+    }
+
+    /// Whether a file has what it was left with: the game didn't save it since.
+    fn is_left(&self, rel: &PathBuf) -> bool {
+        let Some((_, left)) = self.left.iter().find(|(path, _)| path == rel) else {
+            return false;
+        };
+        match std::fs::read(self.backup.settings.join(rel)) {
+            Ok(data) => left.as_ref() == Some(&print(&data)),
+            Err(e) => left.is_none() && e.kind() == std::io::ErrorKind::NotFound,
+        }
+    }
+
+    /// `next` was done after it: undo both. Each file goes back to the backup
+    /// from before it was written first.
+    /// Not if something else wrote it in between: that stays.
+    pub fn add(&mut self, next: Applied) {
+        for (backup, touched) in next.parts() {
+            for rel in touched {
+                let ours = self.left.iter().find(|(path, _)| path == rel);
+                let then = std::fs::read(backup.dir.join(rel)).ok();
+                let is_ours = ours.is_some_and(|(_, left)| *left == then.as_deref().map(print));
+                if !is_ours && !self.backups().any(|dir| dir == backup.dir) {
+                    self.touched.retain(|path| path != rel);
+                    for part in &mut self.then {
+                        part.touched.retain(|path| path != rel);
+                    }
+                }
             }
         }
+        for (backup, touched) in next.parts() {
+            let known: Vec<PathBuf> = self.files().cloned().collect();
+            let new = touched.iter().filter(|path| !known.contains(path));
+            let new: Vec<PathBuf> = new.cloned().collect();
+            if new.is_empty() {
+                continue;
+            }
+            if self.backup.dir == backup.dir {
+                self.touched.extend(new);
+            } else if let Some(its) = self.then.iter_mut().find(|p| p.backup.dir == backup.dir) {
+                its.touched.extend(new);
+            } else {
+                self.then.push(Part {
+                    backup: backup.clone(),
+                    touched: new,
+                });
+            }
+        }
+        for (path, left) in next.left {
+            self.left.retain(|(p, _)| *p != path);
+            self.left.push((path, left));
+        }
         (self.created, self.removed) = (self.created + next.created, self.removed + next.removed);
-        self.replaced = (self.touched.len()).saturating_sub(self.created + self.removed);
+        let all = self.files().count();
+        self.replaced = all.saturating_sub(self.created + self.removed);
     }
+
+    /// Only the files that have what they were left with, and whose backup is
+    /// still there. None if there are none.
+    pub fn still_left(&self) -> Option<Applied> {
+        let parts = self.parts().filter(|(backup, _)| backup.dir.is_dir());
+        let mut parts = parts.filter_map(|(backup, touched)| {
+            let its = touched.iter().filter(|rel| self.is_left(rel));
+            let touched: Vec<PathBuf> = its.cloned().collect();
+            let backup = backup.clone();
+            (!touched.is_empty()).then_some(Part { backup, touched })
+        });
+        let first = parts.next()?;
+        let then: Vec<Part> = parts.collect();
+        let mut its = Applied {
+            backup: first.backup,
+            touched: first.touched,
+            then,
+            ..self.clone()
+        };
+        let all: Vec<PathBuf> = its.files().cloned().collect();
+        its.left.retain(|(path, _)| all.contains(path));
+        its.removed = its.left.iter().filter(|(_, left)| left.is_none()).count();
+        let new = |(backup, touched): (&Backup, &Vec<PathBuf>)| {
+            let new = touched.iter().filter(|rel| !backup.files.contains(rel));
+            new.count()
+        };
+        its.created = its.parts().map(new).sum();
+        its.replaced = all.len().saturating_sub(its.removed + its.created);
+        Some(its)
+    }
+
+    /// The files that an Undo puts back although something else wrote them
+    /// since.
+    pub fn written_since(&self) -> Vec<PathBuf> {
+        let Some((backup, touched)) = self.parts().last() else {
+            return Vec::new();
+        };
+        let read = |dir: &Path, rel: &PathBuf| std::fs::read(dir.join(rel)).ok();
+        let differs = |rel: &&PathBuf| {
+            !self.is_left(rel) && read(&backup.settings, rel) != read(&backup.dir, rel)
+        };
+        touched.iter().filter(differs).cloned().collect()
+    }
+
+    /// Files to put back. What was written before the last backup may have
+    /// been played with since: only if it's as it was left.
+    pub(super) fn plan_undo(&self) -> Result<Staged, String> {
+        let mut all = Staged::default();
+        let last = self.then.len();
+        for (i, (backup, touched)) in self.parts().enumerate() {
+            let its = touched.iter().filter(|rel| i == last || self.is_left(rel));
+            let its: Vec<PathBuf> = its.cloned().collect();
+            if !its.is_empty() {
+                let plan = backup::plan_restore(backup, Some(&its))?.staged;
+                all.writes.extend(plan.writes);
+                all.removes.extend(plan.removes);
+                all.stamps.extend(plan.stamps);
+            }
+        }
+        Ok(all)
+    }
+}
+
+/// What came of an Undo.
+pub enum Undone {
+    Done(Box<Applied>),
+    /// Nothing yet: something else, as the game, wrote these since, and that
+    /// would be lost too.
+    Asks(Vec<PathBuf>),
+}
+
+/// [`undo`], unless a file was written since that isn't in `agreed`.
+pub fn undo_if(applied: &Applied, store: &Store, agreed: &[PathBuf]) -> Result<Undone, String> {
+    let since = applied.written_since();
+    if since.iter().any(|rel| !agreed.contains(rel)) {
+        return Ok(Undone::Asks(since));
+    }
+    undo(applied, store).map(|undone| Undone::Done(Box::new(undone)))
 }
 
 /// Put back what [`apply`] changed, from the backup it made, and remove
 /// what it created. Only those files: the others may have changed since.
 pub fn undo(applied: &Applied, store: &Store) -> Result<Applied, String> {
     check_clients()?;
-    let plan = backup::plan_restore(&applied.backup, Some(&applied.touched))?;
-    if plan.is_empty() {
+    let staged = applied.plan_undo()?;
+    if staged.writes.is_empty() && staged.removes.is_empty() {
         return Err("Nothing to undo: those files are as they were before.".into());
     }
     apply(
-        &plan.staged,
+        &staged,
         &applied.backup.settings,
         &format!("undo of: {}", applied.backup.reason),
         store,
@@ -1230,6 +1473,81 @@ mod tests {
         assert_eq!(std::fs::read(&main).unwrap(), good_main);
         sync();
         assert_eq!(std::fs::read(&alt).unwrap(), good_alt);
+    }
+
+    #[test]
+    fn undo_asks_before_it_takes_back_what_was_played() {
+        if !crate::eve_match::running_client_pids().is_empty() {
+            return;
+        }
+        let f = fixture("asks");
+        let settings = &f.scan.layout.root;
+        let store = Store::at(f.tmp.join("backups"), 5);
+        let rel = PathBuf::from("settings_Default/core_user_10.dat");
+        let write = |text: &str| std::fs::write(settings.join(&rel), text).unwrap();
+        let read = || std::fs::read_to_string(settings.join(&rel)).unwrap();
+        write("before");
+        let backup = store.take(settings, "save", Vec::new()).unwrap();
+        write("saved");
+        let applied = Applied::of(backup, vec![rel.clone()]);
+        assert!(applied.written_since().is_empty());
+        write("played");
+        let asks = undo_if(&applied, &store, &[]).unwrap();
+        assert!(matches!(asks, Undone::Asks(files) if files == [rel.clone()]));
+        assert_eq!(read(), "played");
+        let done = undo_if(&applied, &store, std::slice::from_ref(&rel)).unwrap();
+        assert!(matches!(done, Undone::Done(_)));
+        assert_eq!(read(), "before");
+    }
+
+    /// What's written between two saves stays when both are taken back.
+    #[test]
+    fn undo_of_two_saves_leaves_what_was_written_between() {
+        let f = fixture("between");
+        let settings = &f.scan.layout.root;
+        let store = Store::at(f.tmp.join("backups"), 5);
+        let rel = PathBuf::from("settings_Default/core_user_10.dat");
+        let write = |text: &str| std::fs::write(settings.join(&rel), text).unwrap();
+        let save = |text: &str| {
+            let backup = store.take(settings, "save", Vec::new()).unwrap();
+            write(text);
+            Applied::of(backup, vec![rel.clone()])
+        };
+        let first_of = |all: &Applied| {
+            let staged = all.plan_undo().unwrap();
+            assert_eq!(staged.writes.len(), 1);
+            String::from_utf8(staged.writes[0].1.clone()).unwrap()
+        };
+        write("before");
+        let mut all = save("one");
+        all.add(save("two"));
+        assert_eq!(first_of(&all), "before");
+        write("played");
+        all.add(save("three"));
+        assert_eq!(first_of(&all), "played");
+        assert_eq!(all.files().count(), 1);
+    }
+
+    /// Another page saves the same file while the backup is made.
+    #[test]
+    fn what_is_written_meanwhile_isnt_written_over() {
+        if !crate::eve_match::running_client_pids().is_empty() {
+            return;
+        }
+        let f = fixture("meanwhile");
+        let settings = &f.scan.layout.root;
+        let store = Store::at(f.tmp.join("backups"), 3);
+        let path = settings.join("settings_Default/core_user_10.dat");
+        let mut staged = Staged::default();
+        staged.watch(&path);
+        staged.writes.push((path.clone(), file(9, "mine")));
+        let all: Vec<Box<dyn FnOnce() -> Result<Staged, String>>> = vec![Box::new(|| Ok(staged))];
+        let theirs = file(8, "theirs, and longer");
+        let meanwhile = |_| std::fs::write(&path, &theirs).map_err(|e| e.to_string());
+        let (applied, result) = apply_all_noted(all, settings, "x", &store, None, meanwhile);
+        assert!(applied.is_none());
+        assert!(result.unwrap_err().1.contains("changed meanwhile"));
+        assert_eq!(std::fs::read(&path).unwrap(), theirs);
     }
 
     #[test]

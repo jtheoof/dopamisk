@@ -53,7 +53,7 @@ struct Manifest {
 }
 
 /// One backup.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Backup {
     pub dir: PathBuf,
     pub reason: String,
@@ -94,6 +94,11 @@ impl Backup {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default()
+    }
+
+    /// Its place among the others: the oldest is first.
+    pub fn order(&self) -> (String, u32) {
+        order(&self.name())
     }
 
     /// When it was made, if its folder still has the name it got.
@@ -195,12 +200,20 @@ pub struct Store {
     pub keep: usize,
     /// The main character, noted in each backup.
     pub main: Option<String>,
+    /// Where overviews are kept that wait to be saved: the backups that they
+    /// can be undone with aren't removed.
+    pub waiting: Option<PathBuf>,
+    /// Nor these.
+    pub spare: Vec<PathBuf>,
 }
 
 impl Store {
     /// The backups in [`root`], keeping `keep` of them.
     pub fn new(keep: usize) -> Store {
-        Store::at(root(), keep)
+        Store {
+            waiting: Some(super::later::file()),
+            ..Store::at(root(), keep)
+        }
     }
 
     pub fn at(dir: PathBuf, keep: usize) -> Store {
@@ -208,13 +221,15 @@ impl Store {
             dir,
             keep: keep.clamp(1, MAX_KEEP),
             main: None,
+            waiting: None,
+            spare: Vec::new(),
         }
     }
 
     /// Back up every profile in `settings`, then remove the oldest
     /// backups past `keep`. `created` lists the files (relative to
     /// `settings`) the write that follows creates.
-    pub(super) fn take(
+    pub fn take(
         &self,
         settings: &Path,
         reason: &str,
@@ -253,6 +268,7 @@ impl Store {
                 }
                 let from = settings.join(&rel);
                 std::fs::copy(&from, &to)
+                    .and_then(|_| std::fs::File::open(&to)?.sync_all())
                     .map_err(|e| format!("can't back up {}: {e}", from.display()))?;
             }
             let manifest = Manifest {
@@ -262,8 +278,19 @@ impl Store {
                 created,
             };
             let text = toml::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
-            std::fs::write(dir.join(MANIFEST), text)
-                .map_err(|e| format!("can't write {}: {e}", dir.display()))
+            let file = dir.join(MANIFEST);
+            std::fs::write(&file, text)
+                .and_then(|()| std::fs::File::open(&file)?.sync_all())
+                .map_err(|e| format!("can't write {}: {e}", dir.display()))?;
+            // It has to be there before anything is written.
+            for profile in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                if profile.path().is_dir() {
+                    super::sync::sync_dir(&profile.path());
+                }
+            }
+            super::sync::sync_dir(&dir);
+            super::sync::sync_dir(&self.dir);
+            Ok(())
         };
         if let Err(e) = fill() {
             let _ = std::fs::remove_dir_all(&dir);
@@ -276,13 +303,18 @@ impl Store {
     }
 
     /// Remove the oldest backups past `keep`, never `newest` (the one
-    /// just made, whatever the clock says).
+    /// just made, whatever the clock says), nor those that an overview
+    /// that waits can be undone with.
     fn prune(&self, newest: &Path) -> Result<(), String> {
         let others: Vec<Backup> = list(&self.dir)
             .into_iter()
             .filter(|b| b.dir != newest)
             .collect();
-        for old in others.iter().skip(self.keep.saturating_sub(1)) {
+        let spared = self.waiting.as_deref().map(super::later::backups);
+        let mut spared = spared.unwrap_or_default();
+        spared.extend(self.spare.iter().cloned());
+        let old = others.iter().skip(self.keep.saturating_sub(1));
+        for old in old.filter(|b| !spared.contains(&b.dir)) {
             std::fs::remove_dir_all(&old.dir)
                 .map_err(|e| format!("can't remove {}: {e}", old.dir.display()))?;
         }

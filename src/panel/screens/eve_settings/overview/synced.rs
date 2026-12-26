@@ -41,6 +41,19 @@ pub(super) fn accounts(count: usize) -> String {
     }
 }
 
+/// What a button does that waits for the clients.
+fn later_tip(saves: &str, to: Option<String>) -> String {
+    let does = match (saves, to) {
+        ("", Some(to)) => format!("copies the overview, and nothing else, to {to}"),
+        (saves, Some(to)) => format!("{saves}, and copies the overview to {to}"),
+        (saves, None) => saves.to_string(),
+    };
+    format!(
+        "Waits for the last EVE client to close, also with this window closed, then {does}. \
+         Every settings profile is backed up first."
+    )
+}
+
 impl Overview {
     /// See what's ticked in Sync, and whether the others have the main's
     /// overview already.
@@ -185,7 +198,14 @@ impl Overview {
         let to = sync.to.iter().copied();
         let unsaved: Vec<u64> = to.filter(|a| self.lists(*a)).collect();
         let on = some_of(&self.names_of(&unsaved, cx));
-        (!unsaved.is_empty()).then(|| format!("Save or discard the changes on {on} first."))
+        let wait = unsaved.iter().all(|a| self.waits(*a, cx));
+        (!unsaved.is_empty()).then(|| match wait {
+            true => format!(
+                "The changes on {on} wait to be saved, and a copy would replace them. First go \
+                 there, and Cancel and Discard them."
+            ),
+            false => format!("Save or discard the changes on {on} first."),
+        })
     }
 
     /// Said when the others that Sync copies this one to have it already.
@@ -205,21 +225,31 @@ impl Overview {
     }
 
     /// Discard's neighbour: saves what's changed, and copies it if Sync does.
-    pub(super) fn save_button(&self, account: u64, changes: usize, cx: &Context<Self>) -> Button {
+    pub(super) fn save_button(&self, account: u64, draft: &Draft, cx: &Context<Self>) -> Button {
         let files = self.files.read(cx);
         let sync = self.syncing().filter(|s| s.account == account);
         let blocked = sync.and_then(|sync| self.unsaved_there(sync, cx));
-        let ready = files.can_write() && self.saving.is_none() && blocked.is_none();
+        let idle = !self.is_saving(cx) && blocked.is_none();
+        let to = sync.map(|sync| some_of(&self.names_of(&sync.to, cx)));
+        let page = cx.entity();
+        if files.clients > 0 {
+            return Button::new("save-later", "Save When Clients Close")
+                .primary()
+                .disabled(!idle || draft.changes() == 0)
+                .tip(blocked.unwrap_or_else(|| later_tip("saves the changes", to)))
+                .on_click(move |_, window, cx| {
+                    commit_typing(window, cx);
+                    page.update(cx, |this, cx| this.save_later(account, cx))
+                });
+        }
         let tip = blocked.unwrap_or_else(|| {
-            let to = sync.map(|sync| some_of(&self.names_of(&sync.to, cx)));
             let copies = to.map(|to| format!(", and copies the overview to {to}"));
             let copies = copies.unwrap_or_default();
             format!("Saves the changes{copies}. Every settings profile is backed up first.")
         });
-        let page = cx.entity();
         Button::new("save", "Save")
             .primary()
-            .disabled(changes == 0 || !ready)
+            .disabled(!idle || draft.changes() == 0 || !files.can_write())
             .tip(tip)
             .on_click(move |_, _, cx| page.update(cx, |this, cx| this.save(account, cx)))
     }
@@ -235,19 +265,24 @@ impl Overview {
         };
         let files = self.files.read(cx);
         let blocked = self.unsaved_there(sync, cx).or(failed);
-        let ready = files.can_write() && self.saving.is_none() && blocked.is_none();
+        let idle = !self.is_saving(cx) && blocked.is_none();
         let names = some_of(&self.names_of(&sync.to, cx));
         let page = cx.entity();
-        let button = Button::new("sync-overview", "Sync Overview")
-            .disabled(!ready)
-            .tip(blocked.unwrap_or_else(|| {
-                format!(
-                    "Copies the overview, and nothing else, to {names}. Every settings profile \
-                     is backed up first."
-                )
-            }))
-            .on_click(move |_, _, cx| page.update(cx, |this, cx| this.sync_now(cx)));
-        Some(button)
+        Some(match files.clients {
+            0 => Button::new("sync-overview", "Sync Overview")
+                .disabled(!idle || !files.can_write())
+                .tip(blocked.unwrap_or_else(|| {
+                    format!(
+                        "Copies the overview, and nothing else, to {names}. Every settings \
+                         profile is backed up first."
+                    )
+                }))
+                .on_click(move |_, _, cx| page.update(cx, |this, cx| this.sync_now(cx))),
+            _ => Button::new("sync-later", "Sync When Clients Close")
+                .disabled(!idle)
+                .tip(blocked.unwrap_or_else(|| later_tip("", Some(names))))
+                .on_click(move |_, _, cx| page.update(cx, |this, cx| this.save_later(account, cx))),
+        })
     }
 
     /// Copy the main's overview to the others, as its file has it by then.
@@ -282,6 +317,7 @@ impl Overview {
             Some(_) => format!("Overview saved and copied to {to}."),
             None => format!("Overview copied to {to}."),
         };
+        self.forget_later(sync.account, cx);
         self.saving = save.is_some().then_some(sync.account);
         self.problem = None;
         let mut makes: Vec<Make> = save.map(|s| s.make).into_iter().collect();

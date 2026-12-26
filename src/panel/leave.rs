@@ -66,6 +66,7 @@ impl Leave {
 
     fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let quits = self.quits;
+        self.unsaved.discard(cx);
         self.panel.update(cx, |p, cx| p.leave(quits, window, cx));
     }
 

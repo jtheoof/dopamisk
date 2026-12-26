@@ -17,6 +17,7 @@ pub mod detect;
 pub mod drones;
 pub mod edit;
 pub mod graphics;
+pub mod later;
 pub mod layout;
 pub mod marshal;
 pub mod merge;

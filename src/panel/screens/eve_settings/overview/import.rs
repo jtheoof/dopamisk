@@ -25,15 +25,15 @@ const BUSY_AFTER: Duration = Duration::from_millis(150);
 #[derive(Clone)]
 pub(super) struct Import {
     pub whole: Arc<Whole>,
-    from: Origin,
+    pub from: Origin,
     /// When it was saved or backed up, as [`LocalTime::said`].
-    when: String,
+    pub when: String,
     /// The account has it already: a backup may have others for others.
     pub same: bool,
 }
 
 #[derive(Clone)]
-enum Origin {
+pub(super) enum Origin {
     Account(u64),
     Backup(Kept),
 }
@@ -50,8 +50,8 @@ enum Then {
 }
 
 /// A backup, and what it has of each account.
-#[derive(Clone)]
-struct Kept {
+#[derive(Clone, Default)]
+pub(super) struct Kept {
     /// "Sync Overview".
     before: String,
     when: String,
@@ -184,7 +184,7 @@ fn look_back(root: &Path, dir: &Path, accounts: &[(u64, PathBuf)]) -> Vec<Kept> 
 }
 
 /// "today at 14:05" and "on 24 December at 20:31", in a sentence.
-fn on(when: &str) -> String {
+pub(super) fn on(when: &str) -> String {
     match when.strip_prefix("Today") {
         Some(at) => format!("today{at}"),
         None => format!("on {when}"),
@@ -210,7 +210,7 @@ impl Overview {
         let button = Button::new("import-from", "Import From")
             .icon(icons::caret_down())
             .selected(self.import_menu.read(cx).is_open())
-            .disabled(self.saving.is_some())
+            .disabled(self.is_saving(cx))
             .on_click(move |ev, window, cx| {
                 let by_key = matches!(ev, ClickEvent::Keyboard(_));
                 commit_typing(window, cx);
@@ -264,13 +264,14 @@ impl Overview {
 
     fn import(&mut self, account: u64, import: Import, cx: &mut Context<Self>) {
         self.change(account, cx, |_| Ok(()));
-        if self.saving.is_some() {
+        if self.is_saving(cx) {
             return;
         }
         if let Some(Ok(Some(draft))) = self.drafts.get_mut(&account) {
             draft.now = import.whole.setup.clone();
             draft.import = Some(import);
         }
+        self.wait_for_this(account, cx);
         self.picked.remove(&account);
         self.forget_fields();
     }
@@ -328,7 +329,7 @@ impl Overview {
     }
 
     /// And of whom the backup has none.
-    fn with_notes(&self, mut says: String, kept: &Kept, cx: &App) -> String {
+    pub(super) fn with_notes(&self, mut says: String, kept: &Kept, cx: &App) -> String {
         let of = |is: Then| {
             let names = self.names_of(&kept.those(|then| then == is), cx);
             (!names.is_empty()).then(|| (synced::some_of(&names), names.len() == 1))
@@ -376,7 +377,7 @@ impl Overview {
             return None;
         }
         let names = self.names_of(&ids, cx).join(", ");
-        let disabled = blocked.is_some() || !files.can_write() || self.saving.is_some();
+        let disabled = blocked.is_some() || !files.can_write() || self.is_saving(cx);
         let tip = blocked.unwrap_or_else(|| {
             format!(
                 "Gives each account its own overview back, as it was {}, and nothing else of \
@@ -409,7 +410,7 @@ impl Overview {
         self.problem = None;
         let make = move || restore(&files);
         self.files
-            .update(cx, |f, cx| f.write("restore overviews", done, make, cx));
+            .update(cx, |f, cx| f.restore("restore overviews", done, make, cx));
     }
 
     /// Show the overview that an account had in a backup.

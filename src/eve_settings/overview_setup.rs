@@ -24,9 +24,12 @@
 
 pub mod groups;
 pub mod import;
+pub mod rebase;
 pub mod sample;
 
 use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
 
 use super::drones::{now, raw, setting, string};
 use super::marshal::{Key, Node};
@@ -136,7 +139,7 @@ const BLINKS: &str = "stateBlinks";
 const NAME: u8 = 52;
 const FLAG: u8 = 29;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tab {
     /// Tells it from the others, here only.
     pub id: usize,
@@ -152,13 +155,13 @@ pub struct Tab {
 }
 
 /// What a filter does with pilots in a state, whatever they fly.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Exception {
     Always,
     Never,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Filter {
     /// With its markup: what tabs know it by.
     pub name: String,
@@ -170,7 +173,7 @@ pub struct Filter {
 }
 
 /// What a state does to the ship: gives it a tag, or a background.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Look {
     pub state: i128,
     pub on: bool,
@@ -178,7 +181,7 @@ pub struct Look {
     pub blinks: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Setup {
     /// The tabs of each overview window.
     pub windows: Vec<Vec<Tab>>,
@@ -188,7 +191,15 @@ pub struct Setup {
     pub tags: Vec<Look>,
     pub backgrounds: Vec<Look>,
     /// As [`OPTIONS`] has them.
+    #[serde(deserialize_with = "options")]
     pub options: [bool; OPTIONS.len()],
+}
+
+/// Kept by a Dopamisk that knew fewer of them, or more.
+fn options<'de, D: serde::Deserializer<'de>>(from: D) -> Result<[bool; OPTIONS.len()], D::Error> {
+    let kept = Vec::<bool>::deserialize(from)?;
+    let own = |i: usize| kept.get(i).copied().unwrap_or(OPTIONS[i].is_on);
+    Ok(std::array::from_fn(own))
 }
 
 /// Put one where another is.
@@ -618,6 +629,24 @@ impl Setup {
                 .count()
     }
 
+    /// Whether both are what was read from the same settings. The IDs of the
+    /// tabs are only Dopamisk's, and the game may put filters in another order.
+    fn is_as_read(&self, other: &Setup) -> bool {
+        let tabs = |of: &Setup| -> Vec<Vec<Tab>> {
+            let its = |w: &Vec<Tab>| w.iter().map(|t| Tab { id: 0, ..t.clone() }).collect();
+            of.windows.iter().map(its).collect()
+        };
+        let filters = |of: &Setup| -> BTreeMap<String, Filter> {
+            let its = of.filters.iter();
+            its.map(|f| (f.name.clone(), f.clone())).collect()
+        };
+        tabs(self) == tabs(other)
+            && (self.filters.len() == other.filters.len() && filters(self) == filters(other))
+            && self.tags == other.tags
+            && self.backgrounds == other.backgrounds
+            && self.options == other.options
+    }
+
     /// Whether a file that now has `file` has all of this.
     pub fn is_saved(&self, file: &Setup) -> bool {
         let windows = self.windows.len() == file.windows.len()
@@ -929,7 +958,7 @@ fn is(name: &str) -> impl Fn(&Node) -> bool + '_ {
 /// Change a file that has `before` to have `after`.
 pub fn save(root: &mut Node, before: &Setup, after: &Setup) -> Result<(), String> {
     // It was changed since it was shown.
-    if read(root).as_ref() != Some(before) {
+    if !read(root).is_some_and(|there| there.is_as_read(before)) {
         return Err("EVE saved another overview meanwhile; nothing changed".into());
     }
     save_filters(root, before, after)?;
@@ -1161,4 +1190,4 @@ pub fn state_name(state: i128) -> Option<&'static str> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
