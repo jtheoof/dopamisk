@@ -154,17 +154,17 @@ impl Overview {
             .children(button);
         let tabs = setup.windows[window].iter().map(|its| {
             let (id, picked) = (its.id, its.id == tab.id);
-            let line = if picked {
-                t.tab_underline
+            let plain = if picked {
+                t.text_strong
             } else {
-                t.surface_sunken
+                t.text_secondary
             };
             let page = cx.entity();
             PreviewTab {
                 id,
                 says: label(&its.name).into(),
                 picked,
-                name: tab_name(its, t).when(picked, |d| d.border_b_1().border_color(color(line))),
+                name: tab_name(its, plain),
                 on_pick: Box::new(move |cx| page.update(cx, |this, cx| this.pick(account, id, cx))),
             }
         });
@@ -424,6 +424,19 @@ impl RenderOnce for PreviewTab {
                 b.child(frame::edge_ring(color(t.border_primary)))
             })
             .child(self.name)
+            // At the foot of the tab, as in EVE: well under the line of an
+            // underlined name.
+            .when(self.picked, |b| {
+                b.child(
+                    div()
+                        .absolute()
+                        .left(size::S8)
+                        .right(size::S8)
+                        .bottom_0()
+                        .h(size::LINE)
+                        .bg(color(t.tab_underline)),
+                )
+            })
             .on_click(move |_, _, cx| on_pick(cx))
     }
 }
