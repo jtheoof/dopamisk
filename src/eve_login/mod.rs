@@ -387,11 +387,20 @@ impl Logins {
     /// kept: another Dopamisk may have logged them out, which only the
     /// keyring tells. If it doesn't, nobody logged out.
     pub fn still_has(&self, character: u64) -> bool {
-        let here = match self.known() {
-            Known::Read(logins) => logins.iter().any(|l| l.id == character),
+        !self.still_in(&[character]).is_empty()
+    }
+
+    /// Those of these characters who are, reading the keyring once.
+    pub fn still_in(&self, characters: &[u64]) -> Vec<u64> {
+        let known = self.known();
+        let kept = self.keep.all();
+        let here = |id: &u64| match &known {
+            Known::Read(logins) => logins.iter().any(|l| l.id == *id),
             _ => true,
         };
-        here && (self.keep.all()).map_or(true, |all| all.iter().any(|r| r.id == character))
+        let there = |id: &u64| (kept.as_ref()).map_or(true, |all| all.iter().any(|r| r.id == *id));
+        let still = characters.iter().filter(|id| here(id) && there(id));
+        still.copied().collect()
     }
 
     /// Look in the keyring. It isn't unlocked for that.
