@@ -542,15 +542,20 @@ impl Overview {
             )
             .child(Note::new(counts, Tone::Normal).dense());
         let groups = open.then(|| {
+            let ink = color(match locked {
+                true => t.text_disabled_label,
+                false => t.text,
+            });
             let each = category.groups.iter().map(|group| {
                 let says = match group.is_new {
                     true => format!("{} (New)", group.name),
                     false => group.name.clone(),
                 };
-                div()
-                    .w(gpui::relative(0.5))
-                    .min_w(size::FILTER_PART)
-                    .pr(size::S8)
+                let holds = u32::try_from(group.id).ok();
+                let holds = holds.and_then(|id| crate::eve_data::listed().examples(id));
+                let check = div()
+                    .id(("group-types", group.id as u64))
+                    .min_w_0()
                     .child(
                         Checkbox::new(("group", group.id as u64))
                             .label(says)
@@ -559,6 +564,17 @@ impl Overview {
                             .disabled(locked)
                             .on_change(tick(vec![group.id])),
                     )
+                    .when_some(holds, |d, holds| d.tip(holds));
+                // The tooltip is by the name, not by the empty rest.
+                div()
+                    .w(gpui::relative(0.5))
+                    .min_w(size::FILTER_PART)
+                    .pr(size::S16)
+                    .flex()
+                    .items_center()
+                    .gap(size::S8)
+                    .child(div().flex_1().min_w_0().flex().child(check))
+                    .child(pictures::signs(group.id, ink))
             });
             div()
                 .flex()

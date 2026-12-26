@@ -119,6 +119,11 @@ pub fn of(name: &str) -> Icon {
     Icon::empty().path(drawing(name).0)
 }
 
+/// The same as a drawing, for an element that takes one.
+pub fn picture(name: &str) -> &'static [u8] {
+    drawing(name).1
+}
+
 fn drawing(name: &str) -> (&'static str, &'static [u8]) {
     match kinds::of(name).1 {
         Some(kinds::STATIONS) => STATION,

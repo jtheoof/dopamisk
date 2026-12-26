@@ -55,17 +55,22 @@ pub fn ink(ship: Ship, t: &Tokens) -> Rgb {
     }
 }
 
-/// Outlines a little filled, in a square of 16.
+/// Outlines a little filled, in a square of 16, and filled more.
 macro_rules! symbol {
+    (@filled $much:literal, $shape:literal) => {
+        concat!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><g stroke="black" stroke-width="1.3" fill-opacity=""#,
+            $much,
+            r#"">"#,
+            $shape,
+            "</g></svg>"
+        )
+        .as_bytes()
+    };
     ($name:literal, $shape:literal) => {
         (
             concat!("dopamisk/ship-", $name),
-            concat!(
-                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><g stroke="black" stroke-width="1.3" fill-opacity=".3">"#,
-                $shape,
-                "</g></svg>"
-            )
-            .as_bytes(),
+            [symbol!(@filled ".3", $shape), symbol!(@filled ".75", $shape)],
         )
     };
 }
@@ -83,6 +88,16 @@ pub const PLUS_EDGE: (&str, &[u8]) = (
 
 /// A symbol's name in gpui's cache, and its picture.
 pub fn of(class: Class) -> (&'static str, &'static [u8]) {
+    let (name, [picture, _]) = both(class);
+    (name, picture)
+}
+
+/// The picture of an NPC's: EVE fills theirs, and only outlines a player's.
+pub fn npc(class: Class) -> &'static [u8] {
+    both(class).1[1]
+}
+
+fn both(class: Class) -> (&'static str, [&'static [u8]; 2]) {
     match class {
         Class::Titan => symbol!(
             "titan",
