@@ -616,6 +616,7 @@ fn logging_out_revokes_and_forgets() {
 fn a_log_out_elsewhere_counts_before_something_is_kept() {
     let world = world();
     assert!(world.logins.still_has(ANA));
+    assert_eq!(world.logins.still_in(&[ANA + 1, ANA]), [ANA]);
     lock(&world.drawer.records).clear();
     assert!(!world.logins.still_has(ANA), "another Dopamisk did it");
     assert!(!self::world().logins.still_has(ANA + 1));

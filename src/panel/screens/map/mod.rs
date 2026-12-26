@@ -62,6 +62,8 @@ use crate::structures::kinds;
 
 /// How often the ages of the intel move on, and EVE may be asked again.
 const TICK: Duration = Duration::from_secs(5);
+/// How long someone is in a system before its structures are looked up.
+const STAYS: Duration = Duration::from_secs(20);
 /// Seconds before EVE is asked for prices again if it didn't answer.
 const PRICES_AGAIN: i64 = 300;
 
@@ -250,6 +252,8 @@ pub struct Map {
     /// yet. It's asked while the window is open.
     still: bool,
     watching: Option<Task<()>>,
+    /// Until the structures where they are get looked up.
+    staying: Option<Task<()>>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -368,6 +372,7 @@ impl Screen for Map {
             ticking: None,
             still: true,
             watching: None,
+            staying: None,
             _subs: subs,
         };
         map.work_out();
@@ -488,6 +493,7 @@ impl Screen for Map {
             // Shown again, it's where they are at once.
             self.lens.borrow_mut().keep.hidden();
         }
+        self.look_ahead(cx);
         self.shared.pilots.update(cx, |known, cx| match visible {
             true => known.open(Viewer::Map, cx),
             false => known.close(Viewer::Map),
@@ -673,7 +679,7 @@ impl Map {
             return;
         }
         let first = self.home.is_none();
-        self.home = home;
+        self.set_home(home, cx);
         if self.follow {
             let before = self.tab;
             // Unless it's as they left it.
@@ -683,6 +689,26 @@ impl Map {
             }
             self.keep_home();
         }
+    }
+
+    fn set_home(&mut self, home: Option<usize>, cx: &mut Context<Self>) {
+        if home != self.home {
+            self.home = home;
+            self.look_ahead(cx);
+        }
+    }
+
+    /// Have the menu of the system they're in ready, once they stay there:
+    /// EVE isn't asked about each one they fly through.
+    fn look_ahead(&mut self, cx: &mut Context<Self>) {
+        self.staying = self.home.filter(|_| self.shown).map(|home| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(STAYS).await;
+                let _ = this.update(cx, |map, cx| {
+                    (map.shared.structures).update(cx, |s, cx| s.look(home, cx));
+                });
+            })
+        });
     }
 
     /// Have the map keep where the character followed is in view, on a
@@ -742,7 +768,7 @@ impl Map {
     /// of it: on this chart if they're on it, else where following them
     /// would go. It doesn't switch that on.
     fn focus_main(&mut self, aside: (f32, f32), cx: &mut Context<Self>) {
-        self.home = self.main(cx).map(|(_, system)| system);
+        self.set_home(self.main(cx).map(|(_, system)| system), cx);
         let Some(home) = self.home.filter(|&h| self.is_on_map(h)) else {
             return;
         };
@@ -757,7 +783,7 @@ impl Map {
         self.by_hand(cx, |map, cx| {
             map.follow = on;
             // Whom, as following another than the main starts or stops.
-            map.home = map.main(cx).map(|(_, system)| system);
+            map.set_home(map.main(cx).map(|(_, system)| system), cx);
             if on {
                 map.go_home(true);
                 map.keep_home();

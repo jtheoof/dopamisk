@@ -867,6 +867,7 @@ all the words in their name, their right side, their tooltip or their heading,
 without the headings. The only one left is lit, and Enter picks it. The
 arrows go into the list. Esc clears the field first, then closes the submenu:
 so it has no `×`, which a search field has.
+What was found the last time is there when it opens, also after a restart.
 What EVE answers while it's open joins at once, but never under the pointer
 or what the keys have lit: then it waits until they leave the submenu.
 "Places in Menus", in the map's options, is a field with a checkbox for each
