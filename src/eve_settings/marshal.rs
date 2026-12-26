@@ -19,6 +19,13 @@ use std::fmt;
 const SHARED: u8 = 0x40;
 const MARKER: u8 = 0x2D;
 
+/// How deep a file may be nested, and how many nodes it may have, with each
+/// shared object counted wherever it's used: a small file can refer to so
+/// many that they don't fit in memory. The largest of EVE's seen had 11 levels
+/// and 27,000 nodes.
+const MAX_DEPTH: usize = 64;
+const MAX_NODES: usize = 1_000_000;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error(pub String);
 
@@ -210,8 +217,14 @@ struct Reader<'a> {
     d: &'a [u8],
     end: usize,
     slots: Vec<u32>,
-    saved: Vec<Option<Node>>,
+    /// The shared objects, with how many nodes and levels each has.
+    saved: Vec<Option<(Node, usize, usize)>>,
     count: usize,
+    /// How many nodes there are so far, and how deep this one is.
+    nodes: usize,
+    depth: usize,
+    /// The deepest that was read in the node that's read now.
+    reached: usize,
     p: usize,
 }
 
@@ -238,6 +251,9 @@ impl<'a> Reader<'a> {
             slots,
             saved: vec![None; n],
             count: 0,
+            nodes: 0,
+            depth: 0,
+            reached: 0,
             p: 5,
         })
     }
@@ -298,7 +314,28 @@ impl<'a> Reader<'a> {
         Ok(node)
     }
 
+    /// There are `nodes` more, down to `levels` under this one.
+    fn grow(&mut self, nodes: usize, levels: usize) -> Result<(), Error> {
+        self.nodes += nodes;
+        self.reached = self.reached.max(self.depth + levels);
+        if self.nodes > MAX_NODES || self.reached > MAX_DEPTH {
+            return err("too much in it for an EVE settings file");
+        }
+        Ok(())
+    }
+
     fn load(&mut self) -> Result<Node, Error> {
+        self.depth += 1;
+        let (nodes, reached) = (self.nodes, std::mem::take(&mut self.reached));
+        self.grow(1, 0)?;
+        let node = self.one(nodes)?;
+        self.reached = self.reached.max(reached);
+        self.depth -= 1;
+        Ok(node)
+    }
+
+    /// Read a node. There were `before` nodes up to it.
+    fn one(&mut self, before: usize) -> Result<Node, Error> {
         let op = self.byte()?;
         if op & 0x80 != 0 {
             return err(format!("unknown opcode {op:#x} at {}", self.p - 1));
@@ -312,7 +349,10 @@ impl<'a> Reader<'a> {
             if slot == 0 || slot > self.saved.len() {
                 return err(format!("bad shared slot {slot}"));
             }
-            self.saved[slot - 1] = Some(node.clone());
+            // It's kept as well.
+            let (its, levels) = (self.nodes - before, self.reached - self.depth);
+            self.grow(its, 0)?;
+            self.saved[slot - 1] = Some((node.clone(), its, levels));
             self.count += 1;
         }
         Ok(node)
@@ -414,9 +454,15 @@ impl<'a> Reader<'a> {
             }
             0x1B => {
                 let i = self.size()?;
-                match i.checked_sub(1).and_then(|i| self.saved.get(i)) {
-                    Some(Some(node)) => Ok(node.clone()),
-                    _ => err(format!("bad shared reference {i} at {}", self.p)),
+                let its = i.checked_sub(1).and_then(|i| self.saved.get(i));
+                let Some(Some((_, nodes, levels))) = its else {
+                    return err(format!("bad shared reference {i} at {}", self.p));
+                };
+                // Before it's copied.
+                self.grow(*nodes, *levels)?;
+                match &self.saved[i - 1] {
+                    Some((node, ..)) => Ok(node.clone()),
+                    None => err("bad shared reference"),
                 }
             }
             0x22 | 0x23 => {
@@ -745,5 +791,39 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(canon(&a), canon(&b));
         assert_ne!(canon(&a), canon(&dict(vec![(s("a"), i(1))])));
+    }
+
+    /// A file of these objects, `count` of them shared.
+    fn shares(objects: &[u8], count: u32) -> Vec<u8> {
+        let mut data = vec![b'~'];
+        data.extend(count.to_le_bytes());
+        data.extend(objects);
+        data.extend((1..=count).flat_map(u32::to_le_bytes));
+        data
+    }
+
+    #[test]
+    fn a_small_file_cant_take_all_memory() {
+        // Each pair has the one before it twice: 2^40 nodes.
+        let pairs = |n: u32| {
+            let mut all = vec![0x14, 1 + n as u8, 0x2C | SHARED, 0x09, 0x09];
+            for i in 1..=n as u8 {
+                all.extend([0x2C | SHARED, 0x1B, i, 0x1B, i]);
+            }
+            shares(&all, n + 1)
+        };
+        assert!(load(&pairs(4)).is_ok());
+        assert!(load(&pairs(40)).is_err());
+        // Nested too deep to be read, or let go, on the stack.
+        let deep = |n: usize| shares(&[vec![0x27; n], vec![0x09]].concat(), 0);
+        assert!(load(&deep(MAX_DEPTH - 1)).is_ok());
+        assert!(load(&deep(MAX_DEPTH)).is_err());
+        assert!(load(&deep(5_000_000)).is_err());
+        // Also with one shared object in the next.
+        let mut all = vec![0x14, 101, 0x27 | SHARED, 0x09];
+        for i in 1..=100 {
+            all.extend([0x27 | SHARED, 0x1B, i]);
+        }
+        assert!(load(&shares(&all, 101)).is_err());
     }
 }
