@@ -46,6 +46,8 @@ pub struct Button {
     room_for: Option<SharedString>,
     cut: Cut,
     accessibility_label: Option<SharedString>,
+    toggled: Option<bool>,
+    expanded: Option<bool>,
     focus: Option<FocusHandle>,
     on_click: Option<OnClick>,
 }
@@ -68,6 +70,8 @@ impl Button {
             room_for: None,
             cut: Cut::BottomRight,
             accessibility_label: None,
+            toggled: None,
+            expanded: None,
             focus: None,
             on_click: None,
         }
@@ -108,6 +112,18 @@ impl Button {
     /// What it shows is on: for a button that shows or hides something.
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// The same, for one that stays pressed: a screen reader says which it is.
+    pub fn pressed(mut self, pressed: bool) -> Self {
+        self.toggled = Some(pressed);
+        self.selected(pressed)
+    }
+
+    /// Whether what it opens is open, for a screen reader.
+    pub fn expanded(mut self, open: bool) -> Self {
+        self.expanded = Some(open);
         self
     }
 
@@ -222,6 +238,14 @@ impl RenderOnce for Button {
             .track_focus(&focus)
             .disabled(disabled)
             .accessibility_label(self.accessibility_label.unwrap_or(self.label.clone()))
+            .when_some(self.toggled, |b, on| {
+                b.aria_toggled(if on {
+                    gpui::Toggled::True
+                } else {
+                    gpui::Toggled::False
+                })
+            })
+            .when_some(self.expanded, |b, open| b.aria_expanded(open))
             .relative()
             .flex_none()
             .h(height)

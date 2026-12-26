@@ -301,7 +301,7 @@ fn drone(id: &Node) -> Option<u64> {
     }
 }
 
-fn raw(op: u8, payload: &[u8], key: Key) -> Node {
+pub(super) fn raw(op: u8, payload: &[u8], key: Key) -> Node {
     let mut bytes = vec![op];
     bytes.extend(payload);
     let key = Some(key);
@@ -309,14 +309,14 @@ fn raw(op: u8, payload: &[u8], key: Key) -> Node {
 }
 
 /// A string with its size: 0x13 as bytes, 0x2E as UTF-8.
-fn string(op: u8, text: &str) -> Node {
+pub(super) fn string(op: u8, text: &str) -> Node {
     let mut sized = Vec::new();
     marshal::size(text.len(), &mut sized);
     sized.extend(text.bytes());
     raw(op, &sized, Key::Str(text.into()))
 }
 
-fn setting(value: Node, now: i64) -> Node {
+pub(super) fn setting(value: Node, now: i64) -> Node {
     let mut time = vec![8];
     time.extend(now.to_le_bytes());
     Node::Seq {
@@ -326,7 +326,7 @@ fn setting(value: Node, now: i64) -> Node {
 }
 
 /// Now, as Windows and EVE count: in 100 ns since 1601.
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     let since = since.unwrap_or_default().as_nanos() / 100;
     since as i64 + 116_444_736_000_000_000

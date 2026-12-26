@@ -181,6 +181,21 @@ pub mod size {
     pub const SECTION_BAR: Pixels = px(32.);
     /// Icons in buttons and fields.
     pub const ICON: Pixels = px(14.);
+    /// The overview's preview: how far something is, a ticker, and the width
+    /// of the window with room for the alliances'.
+    pub const SAMPLE_DISTANCE: Pixels = px(64.);
+    pub const SAMPLE_TICKER: Pixels = px(88.);
+    pub const SAMPLE_WIDE: Pixels = px(900.);
+    /// What a window has besides the samples, with some room for the lists
+    /// under them.
+    pub const SAMPLE_REST: Pixels = px(620.);
+    /// The button that makes a tab's name bold.
+    pub const TAB_BOLD: Pixels = px(34.);
+    /// The list of filters, and the narrowest one of their types gets.
+    pub const FILTER_LIST: Pixels = px(240.);
+    /// A list of filters to pick from: a pack's have long names.
+    pub const FILTER_MENU: Pixels = px(300.);
+    pub const FILTER_PART: Pixels = px(180.);
     /// The flag before a pilot's name: the client's are 10.
     pub const FLAG: Pixels = px(12.);
     /// In a button that's only an icon, as big as the client's over the

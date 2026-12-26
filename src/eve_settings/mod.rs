@@ -21,6 +21,7 @@ pub mod layout;
 pub mod marshal;
 pub mod merge;
 pub mod overview;
+pub mod overview_setup;
 pub mod sync;
 pub mod windows;
 
