@@ -28,6 +28,7 @@ pub struct Checkbox {
     icon: Option<Icon>,
     accessibility_label: Option<SharedString>,
     checked: bool,
+    some: bool,
     disabled: bool,
     focus: Option<FocusHandle>,
     on_change: Option<OnChange>,
@@ -42,6 +43,7 @@ impl Checkbox {
             icon: None,
             accessibility_label: None,
             checked: false,
+            some: false,
             disabled: false,
             focus: None,
             on_change: None,
@@ -75,6 +77,12 @@ impl Checkbox {
 
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = checked;
+        self
+    }
+
+    /// Not checked, but some of what it's for is: a dash instead.
+    pub fn some(mut self, some: bool) -> Self {
+        self.some = some;
         self
     }
 
@@ -157,7 +165,10 @@ impl RenderOnce for Checkbox {
                 )
                 .when(keys.down, |c| c.bg(color(t.pressed)))
             })
-            .child(mark(self.checked, disabled, &t))
+            .child(match self.some && !self.checked {
+                true => mark_some(&t),
+                false => mark(self.checked, disabled, &t),
+            })
             .when(ring, |c| {
                 c.child(frame::focus_ring(Cut::None, color(t.border_primary)))
             });

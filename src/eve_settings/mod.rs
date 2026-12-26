@@ -10,7 +10,11 @@
 
 pub mod accounts;
 pub mod backup;
+#[allow(dead_code)] // Until a page has its checkbox.
+pub mod brackets;
+pub mod confirmations;
 pub mod detect;
+pub mod edit;
 pub mod graphics;
 pub mod layout;
 pub mod marshal;

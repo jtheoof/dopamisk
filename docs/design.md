@@ -33,7 +33,7 @@ from screenshots of the live client and cross-checked with Rift
    desktop's scale factor if the user sets one, but never add our own.
 2. **Quiet chrome, colour for meaning.** Surfaces are near-neutral greys.
    The accent marks state: selected, hovered, checked, primary action,
-   focus. Green, red and the warning colour carry meaning, never
+   focus, and who's the main. Green, red and the warning colour carry meaning, never
    decoration.
 3. **Outlined, not filled.** Buttons and fields are thin outlines over
    a faint tint. A filled accent block is rare and reserved for the
@@ -516,8 +516,9 @@ shown, or else "Could be there".
 | Column of a settings tab | 440 at least, two beside each other where they fit |
 | Stacked form row | label above, controls the whole width, when they can't fit beside it |
 | Window header | 44 |
+| List of accounts or characters | 260 wide; characters on cards 8 apart, rows 52 high, the portrait 44, after 16 for the grip and 8 between (or the checkbox, then 8), the line of the account's name 22; accounts in rows of 42, the portrait 32 |
 
-Nothing may overflow the settings at their narrowest, 640 px, nor a
+Nothing may overflow the settings at their narrowest, 720 px, nor a
 column of 440 px: controls take the
 width they're given (flex), with a minimum before they wrap, never a
 fixed width in a screen.
@@ -546,6 +547,13 @@ behind it (see Window menu).
 Features open in windows of their own, from the Main Window or the dock:
 the same header, with the feature's icon, and no action bar.
 
+A window with several pages has them as tabs in its header, as Settings does.
+Pages that belong together share a tab, and have a second line of tabs right
+under the header, as in Settings' EVE: never a third. Tabs that only filter a
+list, as in Confirmations, don't count: they're over the list, not under the
+header. A column at the left is for what the page is about, such as the accounts
+or characters, never for going from page to page.
+
 **Main Window.** What `dopamisk start` opens when there's no dock: a
 small window with the app's name and a list, the features first (Map,
 Intel, Intel Scanner, Assets, until the player changes it), a divider,
@@ -566,7 +574,8 @@ it runs, both open, with the settings on Characters.
 whether it's up to date, whose work it builds on, the licence, and a
 button to GitHub. It opens at its own size each time.
 
-**Settings.** Six tabs: Display, Characters, Sync, Intel, Alerts, Mining.
+**Settings.** Seven tabs: Display, Characters, Sync, EVE, Intel, Alerts, Mining.
+EVE has what the game keeps in its own files, a page for each kind.
 A tab that's wide enough, 960 px as it opens the first time, has its
 sections in two columns, and one under the other else: first those of the
 left column. What belongs together stays in one column, and what's about
@@ -619,10 +628,38 @@ the same place. Choosing the other side closes it, as the dock moves.
 There's no `⋮` in the bar: the `?` of Display's Dock section tells of
 the menu.
 
+**List of accounts or characters.** At the left of a page that's about one of
+them: a portrait and a name each, the one picked filled as a selected row. The
+main's name is in `primary`, but in `text` on a lit row and `text-strong` on
+the picked one, with a filled crown after it, 14 px in `primary`, whose
+tooltip is "Main"; a long name is cut off before it. Characters are on a card
+for each account, `surface-raised` with a 3 px edge at its left, `primary` on
+the card of the one picked and `border-control` on the others, and the
+account's name at its bottom right, at detail size. "No account" is last, with
+a grey edge. While somebody there can be moved, a line over its name says
+"Drag a character to its account." Dim text on a card is mixed 15 % to `text`,
+as in a menu, and is `text` while a character is dragged, as the main's name
+is. Accounts and characters are in the order they were created in EVE, an
+account by its oldest character, and by name until that's known. An account in
+a list of accounts has its characters' names under its own. The order doesn't
+change under the pointer.
+
+Each character that can be moved has a grip at the left of its row, always
+there, in `text-secondary` (`text` on the picked row, `text-strong` under the
+pointer), with the tooltip "Drag to another account, right click for more".
+The pointer is an open hand on it, a closed one during a drag, and the usual
+one on the rest of the row, where a click picks. The whole row can be dragged.
+One whose name isn't known has no grip, but its place. "Move to Account" in
+its menu (right click, the Menu key or Shift+F10) does the same. While one is
+dragged, the card it would go to is on `hover` with an edge in
+`border-primary`, and accounts without characters come up at the end, where
+nothing moves for them. It's saved at once, in Dopamisk's own accounts: EVE's
+files don't have it, so it works while EVE runs.
+
 **Tabs.** Text only. Selected: `text-strong` with a 1 px
 `tab-underline`. Others: `text-secondary`. No boxes around tabs. The
-settings' are in the window's header, after its title: the six of them
-fit at its narrowest. One that
+settings' are in the window's header, after its title, and
+fit at its narrowest. More than fit scroll sideways. One that
 can be closed has a `×` at its right end, and Delete closes it. One that
 can't be gone to yet is in `text-disabled`, with no hover (see Step by
 step).
@@ -770,9 +807,10 @@ chosen with the arrow keys, is on `hover`, also a grey one with its reason.
 A dangerous item carries a
 `warning` icon. It opens at the pointer, with a right click; what has one
 also has a `⋮` button that opens it, as nothing else says that it's
-there. Systems on the map and rows of the Intel List have none, for want of
-room: the `⋮` is on the system's card. With no room below it opens upwards, and to the left with none on
-the right. The row it's for stays lit while it's open; a system on the map
+there. Systems on the map, rows of the Intel List and characters in
+Settings' EVE have none, for want of room: a system has the `⋮` on its card, and a
+character is dragged too. With no room below it opens upwards, and to the
+left with none on the right. The row it's for stays lit while it's open; a system on the map
 keeps its ring, and its short card stays away. Items are in groups: what
 shows more of it in Dopamisk (Show Info, Show on Map, Show Assets), what's done in the
 game (Set Destination, Add Waypoint, Clear Route, and Characters, for
@@ -1333,7 +1371,7 @@ left, by Back as by anything else.
 | Window | Its places |
 |---|---|
 | Dopamisk, About | one: nothing to go back to |
-| Settings | each tab; in Alerts the list, a form, the steps of a new one; in Intel the tab and the form of a watcher; in Mining the tab and the form of a website |
+| Settings | each tab; in EVE each page, not who is picked; in Alerts the list, a form, the steps of a new one; in Intel the tab and the form of a watcher; in Mining the tab and the form of a website |
 | Map | a tab with the system picked, or none; for Nearby also what it's around |
 | Intel Scanner | each scan, also one that opens by a copy; the options |
 | Intel | Messages, and the messages of one system |
@@ -1826,8 +1864,9 @@ focused or not. Dopamisk must be usable from the keyboard, so:
   control's own shape (cut corners included), 1 px `border-primary`,
   3 px outside it, drawn over the layout so nothing moves. Rows (a
   checkbox, a radio button, a nav item) get a rectangle round the box
-  and the label. Text inputs and dropdowns show focus by their border
-  instead, since typing goes there. No ring while the window isn't
+  and the label. Rows that touch, as in a list of characters, have it
+  along their own edge. Text inputs and dropdowns show focus by their
+  border instead, since typing goes there. No ring while the window isn't
   focused, and none after a mouse click.
 - Text meant to be read keeps a contrast of at least 4.5 against its
   surface. `text-disabled` and decorative caps labels are exempt, and a

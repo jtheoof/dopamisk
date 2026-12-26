@@ -151,6 +151,15 @@ impl Node {
         Some(value)
     }
 
+    /// The same, to change it.
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut Node> {
+        let Node::Dict(items) = self else {
+            return None;
+        };
+        let (_, value) = items.iter_mut().find(|(k, _)| k.key_str() == Some(key))?;
+        Some(value)
+    }
+
     /// The value of a setting, which is stored as (last access time, value).
     pub fn value(&self) -> &Node {
         match self {

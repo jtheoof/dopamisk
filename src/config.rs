@@ -312,6 +312,9 @@ pub struct Config {
     /// Windows).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eve_settings_dir: Option<PathBuf>,
+    /// The page of the EVE tab opened last, by its title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eve_settings_page: Option<String>,
     /// The Sync tab's choices, kept so "sync after Stop EVE Clients" can
     /// run them with no one at the panel.
     #[serde(default)]
@@ -1295,6 +1298,7 @@ impl Config {
             main_character: None,
             route_characters: None,
             eve_settings_dir: None,
+            eve_settings_page: None,
             sync: SyncSettings::default(),
             local_scan: ScanSettings::default(),
             grid_scan: ScanSettings::default(),
@@ -1771,6 +1775,7 @@ mod tests {
             main_character: None,
             route_characters: None,
             eve_settings_dir: None,
+            eve_settings_page: None,
             sync: SyncSettings::default(),
             local_scan: ScanSettings::default(),
             grid_scan: ScanSettings::default(),
@@ -1841,6 +1846,7 @@ mod tests {
             main_character: None,
             route_characters: None,
             eve_settings_dir: None,
+            eve_settings_page: None,
             sync: SyncSettings::default(),
             local_scan: ScanSettings::default(),
             grid_scan: ScanSettings::default(),
@@ -1910,6 +1916,7 @@ mod tests {
             main_character: None,
             route_characters: None,
             eve_settings_dir: None,
+            eve_settings_page: None,
             sync: SyncSettings::default(),
             local_scan: ScanSettings::default(),
             grid_scan: ScanSettings::default(),
