@@ -25,8 +25,9 @@ use crate::eve_settings::backup::{self, Backup, Store, MAX_KEEP};
 use crate::eve_settings::choose::{Channel, Group, Own};
 use crate::eve_settings::detect::{self, Detected, Snapshot};
 use crate::eve_settings::graphics::{self, GraphicsPlan};
+use crate::eve_settings::later::{self, Later, Shelf};
 use crate::eve_settings::layout::{Layout, DEFAULT_PROFILE};
-use crate::eve_settings::sync::{self, Applied, ChannelRule, Plan, Scan};
+use crate::eve_settings::sync::{self, Applied, ChannelRule, Plan, Scan, Undone};
 
 /// How long Detect waits after the last client closed before looking at
 /// what was saved, to let the last writes land.
@@ -56,6 +57,8 @@ pub enum SyncMsg {
     Preview,
     Apply,
     Undo,
+    /// Don't undo, now that it's said what else that takes back.
+    DontUndo,
     /// The number of EVE clients running, counted every second by the
     /// panel, off its UI thread: it scans every process.
     Clients(usize),
@@ -82,6 +85,11 @@ pub enum SyncMsg {
     AccountAddCharacter(u64, String),
     CharacterUnassign(String),
     AddAccount(u64),
+    /// Save this overview when every client has closed, instead of the one of
+    /// the same account that waits, if one does.
+    Later(Box<Later>),
+    /// Don't, for this account.
+    NotLater(u64),
 }
 
 impl SyncMsg {
@@ -124,7 +132,39 @@ pub enum AutoSync {
     Syncing,
 }
 
+/// Where an overview is that waits for the clients to close.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LaterStep {
+    Waiting,
+    /// Every client closed at this time; waiting for the files to settle.
+    Settling(Instant),
+    Writing,
+}
+
+/// What an Undo is of.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Undoes {
+    Settings,
+    Graphics,
+    Restore,
+}
+
 pub struct SyncTab {
+    /// The overviews to save when every client has closed, or that couldn't
+    /// be, each of another account.
+    pub later: Vec<Later>,
+    pub later_step: LaterStep,
+    /// Where they're kept, and how often they changed: see [`Self::keeping`].
+    shelf: Shelf,
+    pub later_changes: u64,
+    /// One was added or dropped: that's written at once.
+    pub keeps_now: bool,
+    /// The Undo that was pressed and what else it would take back.
+    pub asks: Option<(Undoes, Vec<PathBuf>)>,
+    /// Another page writes: what waits for its moment waits on.
+    pub held: bool,
+    /// What became of them, until that's taken to be shown.
+    pub later_done: Option<(Result<String, String>, Option<Applied>)>,
     pub accounts: Accounts,
     /// Why the accounts file couldn't be read or written.
     pub accounts_error: Option<String>,
@@ -240,20 +280,21 @@ enum DoneKind {
     },
     Planned(u64, Result<Plan, String>),
     Applied(Result<Applied, String>),
-    Undone(Result<Applied, String>),
+    Undone(Result<Undone, String>),
     GfxPlanned(u64, Result<GraphicsPlan, String>),
     /// With the backups as they are after it.
     GfxApplied(Result<Applied, String>, Vec<Backup>),
-    GfxUndone(Result<Applied, String>, Vec<Backup>),
+    GfxUndone(Result<Undone, String>, Vec<Backup>),
     Restored {
         when: String,
         result: Result<Option<Applied>, String>,
     },
-    RestoreUndone(Result<Applied, String>),
+    RestoreUndone(Result<Undone, String>),
     /// The clients running, and the files as they were before Detect.
     DetectReady(usize, Snapshot),
     Detected(Result<Detected, String>),
     AutoSynced(Result<(String, Option<Applied>), String>),
+    Later(Vec<(Later, later::Outcome)>),
 }
 
 impl SyncTab {
@@ -262,11 +303,34 @@ impl SyncTab {
             Ok(a) => (a, None),
             Err(e) => (Accounts::default(), Some(e)),
         };
-        Self::with_accounts(config, accounts, accounts_error)
+        let mut s = Self::with_accounts(config, accounts, accounts_error);
+        let (kept, unreadable) = later::load(&s.shelf.file);
+        let unreadable = unreadable.map(|e| {
+            let e = format!("Not all overviews that waited to be saved can be read: {e}");
+            eprintln!("{e}");
+            (Err(e), None)
+        });
+        // Said again, with the Undo of what was written.
+        let why = |l: &Later| {
+            let why = not_saved(l, &s.accounts, l.problem.as_ref()?);
+            Some((Err(why), l.written()))
+        };
+        let all = unreadable.into_iter().chain(kept.iter().filter_map(why));
+        s.later_done = together(all.collect());
+        s.later = kept;
+        s
     }
 
     fn with_accounts(config: &Config, accounts: Accounts, accounts_error: Option<String>) -> Self {
         SyncTab {
+            later: Vec::new(),
+            later_step: LaterStep::Waiting,
+            shelf: Shelf::at(later::file()),
+            later_changes: 0,
+            held: false,
+            later_done: None,
+            keeps_now: false,
+            asks: None,
             accounts,
             accounts_error,
             scan: None,
@@ -318,12 +382,49 @@ impl SyncTab {
     /// Whether something needs the client poll even while another tab
     /// (or no window) is shown: Detect, or sync after stop.
     pub fn watching(&self) -> bool {
-        self.detecting() || !matches!(self.auto, AutoSync::Idle)
+        self.detecting() || !matches!(self.auto, AutoSync::Idle) || self.waits()
+    }
+
+    /// Whether an overview waits for the clients to close.
+    pub fn waits(&self) -> bool {
+        self.later.iter().any(Later::waits)
+    }
+
+    /// Write to their file what waits now: not on the UI thread, and not
+    /// each time. What's written later on stays, whichever is done first.
+    pub fn keeping(&self) -> impl FnOnce() -> Result<(), String> + Send + 'static {
+        let (shelf, all, changes) = (self.shelf.clone(), self.later.clone(), self.later_changes);
+        move || shelf.keep(&all, changes)
+    }
+
+    /// These files have again what they had before: what was saved in them
+    /// isn't there any more.
+    pub fn put_back(&mut self, undone: &Applied) {
+        let files: Vec<PathBuf> = undone.files().cloned().collect();
+        let mut any = false;
+        for later in &mut self.later {
+            any |= later.put_back(&files);
+        }
+        self.later_changes += u64::from(any);
+        self.keeps_now |= any;
+    }
+
+    /// What was agreed to be taken back too, by this Undo.
+    fn agreed(&mut self, of: Undoes) -> Vec<PathBuf> {
+        let asked = self.asks.take().filter(|(its, _)| *its == of);
+        asked.map(|(_, files)| files).unwrap_or_default()
+    }
+
+    /// That couldn't be done.
+    pub fn not_kept(&mut self, why: &str) {
+        let e = format!("It only waits while Dopamisk runs: it can't be kept: {why}");
+        self.later_done = Some((Err(e), None));
     }
 
     /// The files were written by something else since: nothing here can be
     /// taken back alone any more.
     pub fn forget_undo(&mut self) {
+        self.asks = None;
         (self.applied, self.result) = (None, None);
         (self.gfx_applied, self.gfx_result) = (None, None);
         (self.restore_applied, self.restore_result) = (None, None);
@@ -418,6 +519,9 @@ impl SyncTab {
     fn start(&mut self, job: Job) -> Job {
         self.busy = Some(job.label);
         self.writes = job.writes;
+        if job.writes {
+            self.asks = None;
+        }
         self.busy_shown = false;
         self.job += 1;
         job
@@ -649,6 +753,41 @@ fn applied_summary(applied: &Applied) -> String {
     )
 }
 
+/// What an Undo that was pressed takes back besides what Dopamisk wrote:
+/// everything that was set in the game since, in `files`.
+pub fn undo_asks(files: &[PathBuf], scan: Option<&Scan>, accounts: &Accounts) -> String {
+    let mut names: Vec<String> = Vec::new();
+    let mut overviews = false;
+    for file in files {
+        let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+        let id = |of: &str| stem.strip_prefix(of)?.parse::<u64>().ok();
+        let name = if let Some(id) = id("core_user_") {
+            overviews = true;
+            let its = accounts.get(id).map(|a| a.label());
+            its.unwrap_or_else(|| format!("account {id}"))
+        } else if let Some(id) = id("core_char_") {
+            scan.map_or_else(|| format!("character {id}"), |s| s.name(id))
+        } else {
+            "the graphics settings".into()
+        };
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let names = match names.split_last() {
+        Some((last, all)) if !all.is_empty() => format!("{} and {last}", all.join(", ")),
+        _ => names.concat(),
+    };
+    let mut says = format!(
+        "The game saved {names} since. Undo Anyway also takes back everything set in the game \
+         there since then."
+    );
+    if overviews {
+        says.push_str(" For an overview alone, use Overview > Import From > Before a Change.");
+    }
+    says
+}
+
 fn undone_summary(undone: &Applied) -> String {
     format!(
         "Undone: {} file(s) put back, {} removed.",
@@ -810,17 +949,52 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
             let Some(applied) = s.applied.clone() else {
                 return Effect::default();
             };
-            let store = store(config);
+            let (store, agreed) = (store(config), s.agreed(Undoes::Settings));
             Effect::job(s.start(Job::writing("Undoing…", move || {
-                Done(DoneKind::Undone(sync::undo(&applied, &store)))
+                let undone = sync::undo_if(&applied, &store, &agreed);
+                Done(DoneKind::Undone(undone))
             })))
+        }
+        SyncMsg::DontUndo => {
+            s.asks = None;
+            Effect::default()
         }
         SyncMsg::Clients(clients) => {
             s.clients = clients;
             if let Some(job) = step_detect(s) {
                 return Effect::job(job);
             }
+            // Before the other sync, which could copy over what this one reads.
+            if let Some(job) = step_later(config, s) {
+                return Effect::job(job);
+            }
             step_after_stop(config, s)
+        }
+        // While it's written it's too late.
+        SyncMsg::Later(_) | SyncMsg::NotLater(_) if s.later_step == LaterStep::Writing => {
+            Effect::default()
+        }
+        SyncMsg::Later(mut later) => {
+            let before = s.later.iter().position(|l| l.account == later.account);
+            // One that waits already changes with each letter that's typed.
+            s.keeps_now |= !before.is_some_and(|at| s.later[at].waits());
+            if let Some(before) = before {
+                later.instead_of(s.later.remove(before));
+            }
+            s.later.push(*later);
+            s.later_changes += 1;
+            Effect::default()
+        }
+        SyncMsg::NotLater(account) => {
+            let its = s.later.iter().find(|l| l.account == account);
+            if let Some(written) = its.filter(|l| l.waits()).and_then(Later::written) {
+                let says = "Cancelled. A part of it was written already.";
+                s.later_done = Some((Ok(says.into()), Some(written)));
+            }
+            s.later.retain(|l| l.account != account);
+            s.later_changes += 1;
+            s.keeps_now = true;
+            Effect::default()
         }
         SyncMsg::StopClients => {
             match crate::daemon::send_command("stop-clients") {
@@ -880,9 +1054,9 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
             let Some(applied) = s.gfx_applied.clone() else {
                 return Effect::default();
             };
-            let store = store(config);
+            let (store, agreed) = (store(config), s.agreed(Undoes::Graphics));
             Effect::job(s.start(Job::writing("Undoing…", move || {
-                let result = sync::undo(&applied, &store);
+                let result = sync::undo_if(&applied, &store, &agreed);
                 Done(DoneKind::GfxUndone(result, backup::list(&backup::root())))
             })))
         }
@@ -983,9 +1157,10 @@ pub fn update(config: &mut Config, s: &mut SyncTab, msg: SyncMsg) -> Effect {
             let Some(applied) = s.restore_applied.clone() else {
                 return Effect::default();
             };
-            let store = store(config);
+            let (store, agreed) = (store(config), s.agreed(Undoes::Restore));
             Effect::job(s.start(Job::writing("Undoing…", move || {
-                Done(DoneKind::RestoreUndone(sync::undo(&applied, &store)))
+                let undone = sync::undo_if(&applied, &store, &agreed);
+                Done(DoneKind::RestoreUndone(undone))
             })))
         }
         SyncMsg::AccountRemove(id) => {
@@ -1051,7 +1226,9 @@ pub fn finish(config: &Config, s: &mut SyncTab, done: Done) -> Effect {
             Err(e) => s.result = Some(Err(e)),
         },
         DoneKind::Undone(result) => match result {
-            Ok(undone) => {
+            Ok(Undone::Asks(files)) => s.asks = Some((Undoes::Settings, files)),
+            Ok(Undone::Done(undone)) => {
+                s.put_back(&undone);
                 s.result = Some(Ok(undone_summary(&undone)));
                 s.applied = None;
                 rescan = true;
@@ -1073,7 +1250,8 @@ pub fn finish(config: &Config, s: &mut SyncTab, done: Done) -> Effect {
             Err(e) => s.gfx_result = Some(Err(e)),
         },
         DoneKind::GfxUndone(result, backups) => match result {
-            Ok(_) => {
+            Ok(Undone::Asks(files)) => s.asks = Some((Undoes::Graphics, files)),
+            Ok(Undone::Done(_)) => {
                 s.gfx_result = Some(Ok("Undone.".into()));
                 s.gfx_applied = None;
                 s.gfx_plan = None;
@@ -1088,6 +1266,7 @@ pub fn finish(config: &Config, s: &mut SyncTab, done: Done) -> Effect {
                 )))
             }
             Ok(Some(applied)) => {
+                s.put_back(&applied);
                 s.restore_result = Some(Ok(format!(
                     "Restored the backup of {when}: {} file(s) put back, {} removed. \
                      The settings before were backed up first.",
@@ -1100,7 +1279,9 @@ pub fn finish(config: &Config, s: &mut SyncTab, done: Done) -> Effect {
             Err(e) => s.restore_result = Some(Err(e)),
         },
         DoneKind::RestoreUndone(result) => match result {
-            Ok(undone) => {
+            Ok(Undone::Asks(files)) => s.asks = Some((Undoes::Restore, files)),
+            Ok(Undone::Done(undone)) => {
+                s.put_back(&undone);
                 s.restore_result = Some(Ok(undone_summary(&undone)));
                 s.restore_applied = None;
                 rescan = true;
@@ -1145,6 +1326,11 @@ pub fn finish(config: &Config, s: &mut SyncTab, done: Done) -> Effect {
             });
             finish_after_stop(s, result);
         }
+        DoneKind::Later(went) => {
+            s.later_step = LaterStep::Waiting;
+            rescan = true;
+            finish_later(s, went);
+        }
     }
     if rescan {
         let job = s.rescan(config);
@@ -1154,6 +1340,105 @@ pub fn finish(config: &Config, s: &mut SyncTab, done: Done) -> Effect {
     } else {
         Effect::default()
     }
+}
+
+/// Move the overviews that wait on with the client count.
+fn step_later(config: &Config, s: &mut SyncTab) -> Option<Job> {
+    // Detect looks at what a session saves: that's not to be mixed with this.
+    if !s.waits() || s.detecting() {
+        return None;
+    }
+    s.later_step = match s.later_step {
+        LaterStep::Writing => LaterStep::Writing,
+        _ if s.clients > 0 => LaterStep::Waiting,
+        LaterStep::Waiting => LaterStep::Settling(Instant::now()),
+        // Another job runs: try again at the next poll.
+        LaterStep::Settling(at) if at.elapsed() < later::SETTLE || s.busy.is_some() || s.held => {
+            LaterStep::Settling(at)
+        }
+        LaterStep::Settling(_) => {
+            let waits = s.later.iter().filter(|l| l.waits());
+            let mut all: Vec<Later> = waits.cloned().collect();
+            s.later_step = LaterStep::Writing;
+            s.stale();
+            let (config, accounts) = (config.clone(), s.accounts.clone());
+            let file = s.shelf.file.clone();
+            // As they are now: they go on from the file.
+            let keep = s.keeping();
+            return Some(s.start(Job::writing("Saving the overview…", move || {
+                let clients = || crate::eve_match::running_client_pids().len();
+                let store = store(&config);
+                if let Err(e) = keep() {
+                    // It says so itself if it can't go on without.
+                    eprintln!("Can't keep the overviews to save: {e}");
+                }
+                let went = later::run_all(&mut all, &file, &config, &accounts, &store, &clients);
+                Done(DoneKind::Later(all.into_iter().zip(went).collect()))
+            })));
+        }
+    };
+    None
+}
+
+/// One line, and one Undo, for several.
+type Said = (Result<String, String>, Option<Applied>);
+
+fn not_saved(later: &Later, accounts: &Accounts, why: &str) -> String {
+    format!(
+        "The overview of {} wasn't saved: {why}",
+        later.name(accounts)
+    )
+}
+
+fn together(all: Vec<Said>) -> Option<Said> {
+    let well = all.iter().all(|(said, _)| said.is_ok());
+    let (said, applied): (Vec<_>, Vec<_>) = all.into_iter().unzip();
+    let said: Vec<String> = said.into_iter().map(|s| s.unwrap_or_else(|e| e)).collect();
+    let said = Some(said.join(" ")).filter(|s| !s.is_empty())?;
+    // The first backup is from before all of it.
+    let mut applied: Vec<Applied> = applied.into_iter().flatten().collect();
+    applied.sort_by_key(|a| a.backup.order());
+    let applied = applied.into_iter().reduce(|mut all, next| {
+        all.add(next);
+        all
+    });
+    Some((if well { Ok(said) } else { Err(said) }, applied))
+}
+
+/// What the log and the desktop get to know.
+fn said_outside(well: bool) -> &'static str {
+    match well {
+        true => "The overview was saved.",
+        false => "The overview wasn't saved: see Settings > EVE.",
+    }
+}
+
+fn finish_later(s: &mut SyncTab, went: Vec<(Later, later::Outcome)>) {
+    let mut done = Vec::new();
+    for (mut later, outcome) in went {
+        s.later.retain(|l| l.account != later.account);
+        match outcome {
+            later::Outcome::Wait => s.later.push(later),
+            later::Outcome::Done(says, applied) => done.push((Ok(says), applied)),
+            later::Outcome::Stopped(e, applied) => {
+                done.push((Err(not_saved(&later, &s.accounts, &e)), applied));
+                // It can be tried again, or discarded.
+                later.problem = Some(e);
+                s.later.push(later);
+            }
+        }
+    }
+    s.later_changes += 1;
+    s.keeps_now = true;
+    let Some(done) = together(done) else {
+        return;
+    };
+    // The names of accounts, tabs and filters stay in the window: an account
+    // may be called what its owner logs in with.
+    let says = said_outside(done.0.is_ok());
+    println!("{says}");
+    crate::notify::send("Dopamisk", says, crate::notify::Urgency::Normal);
+    s.later_done = Some(done);
 }
 
 /// Start watching for every client to close, if sync after stop is on.
@@ -1185,7 +1470,9 @@ fn step_after_stop(config: &Config, s: &mut SyncTab) -> Effect {
             AutoSync::Idle
         }
         // Another job runs: try again at the next poll.
-        AutoSync::Settling(at) if at.elapsed() >= DETECT_SETTLE && s.busy.is_none() => {
+        AutoSync::Settling(at)
+            if at.elapsed() >= DETECT_SETTLE && s.busy.is_none() && !s.held && !s.waits() =>
+        {
             s.auto = AutoSync::Syncing;
             s.stale();
             let (config, accounts) = (config.clone(), s.accounts.clone());
@@ -1313,6 +1600,110 @@ mod tests {
         let rules = toggle(vec!["bo second".into()], true);
         assert!(rules[0].skips("Cy Third") && !rules[0].skips("Bo Second"));
         assert!(toggle(all(), true).is_empty());
+    }
+
+    #[test]
+    fn a_cancelled_sync_offers_to_undo_what_was_written() {
+        use crate::eve_settings::{later::Source, overview_setup::Setup};
+        let dir = crate::test_dir::TestDir::new();
+        let root = dir.join("eve");
+        let its = PathBuf::from("settings_Default/core_user_1.dat");
+        std::fs::create_dir_all(root.join("settings_Default")).unwrap();
+        std::fs::write(root.join(&its), "before").unwrap();
+        let store = Store::at(dir.join("backups"), 5);
+        let backup = store.take(&root, "sync", Vec::new()).unwrap();
+        let (mut config, mut s) = tab();
+        s.shelf = Shelf::at(dir.join("later.json"));
+        let new = || {
+            Later::new(
+                1,
+                Source::Own,
+                String::new(),
+                Setup::default(),
+                Setup::default(),
+            )
+        };
+        let send = |config: &mut Config, s: &mut SyncTab, msg| drop(update(config, s, msg));
+        // Nothing was written yet: there's nothing to say.
+        send(&mut config, &mut s, SyncMsg::Later(Box::new(new())));
+        send(&mut config, &mut s, SyncMsg::NotLater(1));
+        assert!(s.later.is_empty() && s.later_done.is_none());
+
+        send(&mut config, &mut s, SyncMsg::Later(Box::new(new())));
+        std::fs::write(root.join(&its), "after").unwrap();
+        s.later[0].applied = Some(Applied::of(backup, vec![its]));
+        // Changed on while it waits: what was written is still known.
+        send(&mut config, &mut s, SyncMsg::Later(Box::new(new())));
+        s.keeping()().unwrap();
+        let kept = later::load(&s.shelf.file).0.remove(0);
+        assert!(kept.applied.is_some());
+        send(&mut config, &mut s, SyncMsg::NotLater(1));
+        let (says, applied) = s.later_done.take().unwrap();
+        assert!(says.unwrap().starts_with("Cancelled.") && applied.is_some());
+        s.keeping()().unwrap();
+        assert!(!s.shelf.file.exists());
+    }
+
+    /// `dopamisk stop` doesn't wait: only what's typed may be behind.
+    #[test]
+    fn a_new_one_and_a_cancel_are_kept_at_once() {
+        use crate::eve_settings::{later::Source, overview_setup::Setup};
+        let (mut config, mut s) = tab();
+        let setup = Setup::default;
+        let one = || Later::new(1, Source::Own, String::new(), setup(), setup());
+        let mut send = |s: &mut SyncTab, msg| {
+            drop(update(&mut config, s, msg));
+            std::mem::take(&mut s.keeps_now)
+        };
+        assert!(send(&mut s, SyncMsg::Later(Box::new(one()))));
+        assert!(!send(&mut s, SyncMsg::Later(Box::new(one()))));
+        assert!(send(&mut s, SyncMsg::NotLater(1)));
+        // One that couldn't be saved waits again.
+        let mut failed = one();
+        failed.problem = Some("Why".into());
+        s.later.push(failed);
+        assert!(send(&mut s, SyncMsg::Later(Box::new(one()))));
+    }
+
+    #[test]
+    fn undo_says_whose_play_it_takes_back() {
+        let mut accounts = Accounts::default();
+        accounts.record(1, "Miners", "Default", &[]).unwrap();
+        let files = ["core_user_1.dat", "core_user_2.dat"];
+        let files = files.map(|f| PathBuf::from("settings_Default").join(f));
+        let says = undo_asks(&files, None, &accounts);
+        assert!(says.starts_with("The game saved Miners and account 2 since."));
+        assert!(says.contains("Before a Change"));
+        // Another Undo doesn't take the answer.
+        let (_, mut s) = tab();
+        s.asks = Some((Undoes::Settings, files.to_vec()));
+        assert!(s.agreed(Undoes::Restore).is_empty() && s.asks.is_none());
+        s.asks = Some((Undoes::Settings, files.to_vec()));
+        assert_eq!(s.agreed(Undoes::Settings), files);
+    }
+
+    #[test]
+    fn what_waits_isnt_written_while_another_page_writes() {
+        use crate::eve_settings::{later::Source, overview_setup::Setup};
+        let dir = crate::test_dir::TestDir::new();
+        let (config, mut s) = tab();
+        s.shelf = Shelf::at(dir.join("later.json"));
+        let setup = Setup::default;
+        (s.later).push(Later::new(1, Source::Own, String::new(), setup(), setup()));
+        let long_ago = Instant::now().checked_sub(later::SETTLE).unwrap();
+        s.later_step = LaterStep::Settling(long_ago);
+        s.held = true;
+        assert!(step_later(&config, &mut s).is_none());
+        s.held = false;
+        assert!(step_later(&config, &mut s).is_some());
+    }
+
+    /// The names of accounts, tabs and filters stay in the window.
+    #[test]
+    fn names_arent_told_outside() {
+        assert_eq!(said_outside(true), "The overview was saved.");
+        let not = said_outside(false);
+        assert_eq!(not, "The overview wasn't saved: see Settings > EVE.");
     }
 
     #[test]

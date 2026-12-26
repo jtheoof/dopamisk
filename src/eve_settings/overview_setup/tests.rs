@@ -23,7 +23,7 @@ fn tab(fields: Vec<(Node, Node)>) -> Node {
 
 /// An account with an overview pack: two windows, and things that Dopamisk
 /// knows nothing of.
-fn account() -> Node {
+pub(in crate::eve_settings) fn account() -> Node {
     let tabs = dict(vec![
         (
             i(0),

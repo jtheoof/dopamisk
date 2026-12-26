@@ -22,6 +22,8 @@ use crate::eve_match::running_client_pids;
 use crate::eve_settings::backup::{self, MAX_KEEP};
 use crate::eve_settings::choose::{Channel, Group, Own};
 use crate::eve_settings::graphics::Line;
+use crate::eve_settings::later::Later;
+use crate::eve_settings::sync::Applied;
 use crate::eve_settings::sync::{Base, Plan, Scan};
 use crate::panel::kit::{
     picture, set_text, ButtonRow, Checkbox, Choices, Dropdown, FormRow, GroupHeader, HelpIcon,
@@ -29,7 +31,9 @@ use crate::panel::kit::{
 };
 use crate::panel::pilots::{Drawn, Viewer};
 use crate::pilots::pictures::Picture;
-use crate::sync_model::{self as model, AutoSync, BackupChoice, DetectState, Effect, SyncMsg};
+use crate::sync_model::{
+    self as model, AutoSync, BackupChoice, DetectState, Effect, LaterStep, SyncMsg, Undoes,
+};
 
 /// How often running EVE clients are counted (Apply gate, Detect, sync
 /// after stop), while the screen is seen or something waits on them.
@@ -39,6 +43,10 @@ const POLL: Duration = Duration::from_secs(1);
 /// wait for it are greyed out.
 const BUSY_AFTER: Duration = Duration::from_millis(150);
 
+/// What waits to be saved is written to its file once it stays the same for
+/// this long: a name that's typed changes with each letter.
+const KEEP_AFTER: Duration = Duration::from_millis(400);
+
 pub struct Sync {
     shared: Shared,
     tab: model::SyncTab,
@@ -46,17 +54,101 @@ pub struct Sync {
     polling: bool,
     /// Counts what makes the other pages' files or accounts out of date.
     changes: u64,
+    /// The [`model::SyncTab::later_changes`] whose writing is on its way.
+    kept: u64,
+    _keeping: Option<Task<()>>,
+    _quits: Subscription,
 }
 
 impl Sync {
     pub fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
-        Sync {
+        let mut sync = Sync {
             tab: model::SyncTab::new(shared.config(cx)),
             shared: shared.clone(),
             visible: false,
             polling: false,
             changes: 0,
+            kept: 0,
+            _keeping: None,
+            _quits: cx.on_app_quit(|this, _| {
+                if !this.writes_later() {
+                    if let Err(e) = this.tab.keeping()() {
+                        eprintln!("Can't keep the overviews to save: {e}");
+                    }
+                }
+                async {}
+            }),
+        };
+        // An overview may wait since Dopamisk ran last.
+        sync.poll(cx);
+        sync
+    }
+
+    /// The overviews that are saved once every client has closed, or that
+    /// couldn't be.
+    pub fn later(&self) -> &[Later] {
+        &self.tab.later
+    }
+
+    /// Whether they're written now.
+    pub fn writes_later(&self) -> bool {
+        self.tab.later_step == LaterStep::Writing
+    }
+
+    /// Another page writes, or is done.
+    pub fn hold(&mut self, held: bool) {
+        self.tab.held = held;
+    }
+
+    /// Write what waits to its file, in a moment.
+    fn keep_later(&mut self, cx: &mut Context<Self>) {
+        if self.kept == self.tab.later_changes {
+            return;
         }
+        self.kept = self.tab.later_changes;
+        if std::mem::take(&mut self.tab.keeps_now) {
+            // Dopamisk may be stopped any moment. Not one to drop, either.
+            let keep = self.tab.keeping();
+            let kept = cx.background_spawn(async move { keep() });
+            self._keeping = None;
+            cx.spawn(async move |this, cx| {
+                let kept = kept.await;
+                let _ = this.update(cx, |s, cx| s.was_kept(kept, cx));
+            })
+            .detach();
+            return;
+        }
+        self._keeping = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(KEEP_AFTER).await;
+            let Ok(keep) = this.update(cx, |s, _| s.tab.keeping()) else {
+                return;
+            };
+            let kept = cx.background_spawn(async move { keep() }).await;
+            let _ = this.update(cx, |s, cx| s.was_kept(kept, cx));
+        }));
+    }
+
+    fn was_kept(&mut self, kept: Result<(), String>, cx: &mut Context<Self>) {
+        if let Err(e) = kept {
+            self.tab.not_kept(&e);
+            cx.notify();
+        }
+    }
+
+    /// Another page put files back: its Undo, or from a backup.
+    pub fn put_back(&mut self, undone: &Applied, cx: &mut Context<Self>) {
+        self.tab.put_back(undone);
+        self.keep_later(cx);
+        cx.notify();
+    }
+
+    /// Whether what became of them is to be shown.
+    pub fn has_later_done(&self) -> bool {
+        self.tab.later_done.is_some()
+    }
+
+    pub fn take_later_done(&mut self) -> Option<(Result<String, String>, Option<Applied>)> {
+        self.tab.later_done.take()
     }
 
     /// The page was shown or hidden.
@@ -155,6 +247,7 @@ impl Sync {
             })
             .detach();
         }
+        self.keep_later(cx);
         self.poll(cx);
         cx.notify();
     }
@@ -482,16 +575,25 @@ impl SyncPage {
         s: &model::SyncTab,
         id: &'static str,
         result: &Option<Result<String, String>>,
-        undo: Option<SyncMsg>,
+        undo: Option<(Undoes, SyncMsg)>,
     ) -> Option<AnyElement> {
+        let can = s.clients == 0 && !s.busy_shown;
+        let asked = s.asks.as_ref().zip(undo.as_ref());
+        if let Some(((_, files), (_, msg))) = asked.filter(|((its, _), (of, _))| its == of) {
+            let says = model::undo_asks(files, s.scan(), &s.accounts);
+            let buttons = ButtonRow::new()
+                .button(self.button(id, "Undo Anyway", can.then(|| msg.clone())))
+                .button(self.button((id, 1usize), "Cancel", Some(SyncMsg::DontUndo)));
+            return Some(after(Note::new(says, Tone::Negative), Some(buttons)));
+        }
         let line = match result.as_ref()? {
             Ok(m) => Note::new(m.clone(), Tone::Positive),
             Err(e) => Note::new(e.clone(), Tone::Negative),
         };
         // Undo, after the line that says what it takes back. It writes
         // too: not while a client runs.
-        let can = s.clients == 0 && !s.busy_shown;
-        let undo = undo.map(|u| ButtonRow::new().button(self.button(id, "Undo", can.then_some(u))));
+        let undo =
+            undo.map(|(_, u)| ButtonRow::new().button(self.button(id, "Undo", can.then_some(u))));
         Some(after(line, undo))
     }
 
@@ -637,12 +739,16 @@ impl SyncPage {
             Some(Err(e)) => sec = sec.child(Note::new(e.clone(), Tone::Negative)),
             Some(Ok(plan)) => sec = sec.child(plan_view(scan, plan, window, cx)),
         }
-        sec.children(self.result_row(
-            s,
-            "undo",
-            &s.result,
-            s.applied.is_some().then_some(SyncMsg::Undo),
-        ))
+        sec.children(
+            self.result_row(
+                s,
+                "undo",
+                &s.result,
+                s.applied
+                    .is_some()
+                    .then_some((Undoes::Settings, SyncMsg::Undo)),
+            ),
+        )
     }
 
     /// Beside the page: whose settings are copied, and to whom.
@@ -1135,12 +1241,16 @@ impl SyncPage {
                 }
             }
         }
-        sec.children(self.result_row(
-            s,
-            "gfx-undo",
-            &s.gfx_result,
-            s.gfx_applied.is_some().then_some(SyncMsg::GfxUndo),
-        ))
+        sec.children(
+            self.result_row(
+                s,
+                "gfx-undo",
+                &s.gfx_result,
+                s.gfx_applied
+                    .is_some()
+                    .then_some((Undoes::Graphics, SyncMsg::GfxUndo)),
+            ),
+        )
     }
 
     fn backups_section(&self, s: &model::SyncTab) -> Section {
@@ -1187,12 +1297,16 @@ impl SyncPage {
             }
             sec = sec.child(r);
         }
-        sec.children(self.result_row(
-            s,
-            "restore-undo",
-            &s.restore_result,
-            s.restore_applied.is_some().then_some(SyncMsg::RestoreUndo),
-        ))
+        sec.children(
+            self.result_row(
+                s,
+                "restore-undo",
+                &s.restore_result,
+                s.restore_applied
+                    .is_some()
+                    .then_some((Undoes::Restore, SyncMsg::RestoreUndo)),
+            ),
+        )
     }
 
     /// The Keep number input, its spinner stepping through `Sync`.

@@ -747,7 +747,13 @@ taken:
 | Switch … Off ("Switch Filters Off") | switches off all that are on, and removes none | under the line that says nothing is left to show |
 | Import From | shows what another account has, or what was there before a change, in the place of what's shown, as a change that isn't saved yet | a menu button, right of the line on top that says whose it is |
 | Restore for All | gives every account its own back from the backup that's shown | right of the line that says what's imported, over the page's Save |
+| Duplicate | makes a copy under a new name, and picks it | beside Rename, over what it copies |
+| Pause Blinking, Resume Blinking | stops what blinks on this page, and goes on; no setting changes | right of the preview's title |
+| Save When Clients Close | waits for the last EVE client to close, then does what Save does | in Save's place while clients run, on the Overview page |
+| Sync Overview, Sync When Clients Close | copies the main's overview to the accounts Sync has, now or after the last EVE client closes | in the place of Discard and Save, when nothing is changed and another account's differs |
+| Cancel | also stops something that waits; what's changed stays | alone, in the place of the button that made it wait |
 | Undo | takes back the last thing done | after the line that says it was done |
+| Undo Anyway | takes back what was set in the game since, too | with Cancel, in Undo's place, once that's said |
 | Check | asks an address once, to see what it says | beside the key or the cookie, in the form of a source or a website |
 | Pause, Resume | stops asking a source, and goes on | on its row |
 | Replace | gives way to paste another key or cookie where one is saved | after "Saved", in the form, before Check |

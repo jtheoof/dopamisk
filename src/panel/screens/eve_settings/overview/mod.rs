@@ -6,6 +6,7 @@ mod blink;
 mod colours;
 mod filters;
 mod import;
+mod later;
 mod pictures;
 mod preview;
 mod signs;
@@ -24,7 +25,9 @@ use crate::eve_settings::edit;
 use crate::eve_settings::overview_setup::{
     self as setup, color_in, filter_label,
     groups::{Groups, Known},
-    label, Setup, Style, Surface, Tab,
+    label,
+    rebase::rebase,
+    Setup, Style, Surface, Tab,
 };
 use crate::panel::kit::{commit_typing, ContextMenu, MenuItem, Truncated};
 use crate::panel::motion;
@@ -71,6 +74,10 @@ pub struct Overview {
     files: Entity<Files>,
     shared: Shared,
     synced: synced::Synced,
+    /// The accounts whose overview waits for the clients to close.
+    waited: Vec<u64>,
+    /// Those whose overview was saved when they did, until it's read again.
+    was_saved: Vec<u64>,
     /// By account: nothing without an overview, or why it can't be read.
     drafts: BTreeMap<u64, Result<Option<Draft>, String>>,
     /// The [`Files::revision`] they were read at.
@@ -119,6 +126,7 @@ impl Page for Overview {
     const TITLE: &'static str = "Overview";
     const ORDER: u8 = 25;
     const WHO: Option<Who> = Some(Who::Account);
+    const WAITS: bool = true;
 
     fn new(
         files: &Entity<Files>,
@@ -135,7 +143,9 @@ impl Page for Overview {
         let import_menu = cx.new(|cx| ContextMenu::new(window, cx));
         let lists = cx.new(|_| Lists(page));
         let me = cx.entity();
+        let sync = files.read(cx).sync().clone();
         let _subs = vec![
+            cx.observe(&sync, |this, _, cx| this.see_later(cx)),
             cx.observe(files, |this, _, cx| {
                 this.read(cx);
                 this.see_sync(cx);
@@ -165,6 +175,8 @@ impl Page for Overview {
             files: files.clone(),
             shared: shared.clone(),
             synced: synced::Synced::default(),
+            waited: Vec::new(),
+            was_saved: Vec::new(),
             drafts: BTreeMap::new(),
             saving: None,
             part: Part::Tabs,
@@ -194,6 +206,7 @@ impl Page for Overview {
             _subs,
             _watching,
         };
+        page.see_later(cx);
         page.read(cx);
         page.see_sync(cx);
         page.learn(cx);
@@ -210,13 +223,13 @@ impl Page for Overview {
     }
 
     fn unsaved(&self, cx: &App) -> Option<String> {
-        let changed = self.changed(cx);
+        let changed = self.to_ask(cx);
         let names: Vec<&str> = changed.iter().map(|(o, _)| &*o.name).collect();
         changes_on(changed.iter().map(|(_, n)| n).sum(), &names, "accounts")
     }
 
     fn saves(&self, cx: &App) -> Vec<Save> {
-        let changed = self.changed(cx).into_iter();
+        let changed = self.to_ask(cx).into_iter();
         let (mut saves, mut copy) = (Vec::new(), None);
         for (owner, _) in changed {
             saves.extend(self.to_save(owner));
@@ -227,6 +240,13 @@ impl Page for Overview {
         }
         saves.extend(copy);
         saves
+    }
+
+    fn let_go(&mut self, cx: &mut Context<Self>) {
+        let all = self.files.read(cx).sync().read(cx).later();
+        for account in later::asked_about(all, |id| self.draft(id).is_some()) {
+            self.forget_later(account, cx);
+        }
     }
 }
 
@@ -263,6 +283,8 @@ impl Overview {
     fn take(&mut self, there: Vec<(u64, Result<Option<Setup>, String>)>, cx: &mut Context<Self>) {
         let saved = matches!(self.files.read(cx).result, Some(Ok(_)));
         let saved = self.saving.take().filter(|_| saved);
+        let mut saved_now = std::mem::take(&mut self.was_saved);
+        saved_now.extend(saved);
         let mut old = std::mem::take(&mut self.drafts);
         for (id, file) in there {
             let file = match file {
@@ -277,33 +299,44 @@ impl Overview {
                 }
             };
             let before = old.remove(&id).and_then(|d| d.ok().flatten());
+            let saved = saved_now.contains(&id);
             let draft = match before {
                 // Nothing of it changed in the game: the changes stand.
-                Some(draft) if saved != Some(id) && draft.file == file => draft,
+                Some(draft) if !saved && draft.file == file => draft,
                 // What's imported doesn't mind what was there, unless it was
                 // saved with the changes of other pages.
-                Some(draft)
-                    if saved != Some(id)
-                        && draft.import.is_some()
-                        && !draft.now.is_saved(&file) =>
-                {
+                Some(draft) if !saved && draft.import.is_some() && !draft.now.is_saved(&file) => {
                     Draft { file, ..draft }
                 }
                 before => {
                     if let Some(before) = before {
-                        let changed = saved != Some(id) && before.changes() > 0;
+                        let changed = !saved && before.changes() > 0;
                         // Else they were saved, with those of other pages.
                         if changed && !before.now.is_saved(&file) {
-                            let say = "EVE saved another overview meanwhile: your changes are \
-                                       gone.";
-                            self.problem = Some(say.into());
+                            let (now, lost) = rebase(&before.file, &before.now, &file);
+                            if !lost.is_empty() {
+                                let say = "EVE saved another overview meanwhile";
+                                self.problem = Some(format!("{say}: {}.", lost.join("; ")));
+                            }
+                            self.keep_place(id, &before.now, &now);
+                            let import = None;
+                            self.drafts
+                                .insert(id, Ok(Some(Draft { file, now, import })));
+                            continue;
                         }
                         self.keep_place(id, &before.now, &file);
-                    }
-                    Draft {
-                        now: file.clone(),
-                        file,
-                        import: None,
+                        Draft {
+                            now: file.clone(),
+                            file,
+                            import: None,
+                        }
+                    } else {
+                        let (draft, lost) = self.kept(id, file, cx);
+                        if !lost.is_empty() {
+                            let say = "EVE saved another overview meanwhile";
+                            self.problem = Some(format!("{say}: {}.", lost.join("; ")));
+                        }
+                        draft
                     }
                 }
             };
@@ -410,7 +443,7 @@ impl Overview {
     ) -> Option<T> {
         cx.notify();
         // They'd be lost once what's being saved is read again.
-        if self.saving.is_some() {
+        if self.is_saving(cx) {
             return None;
         }
         let Some(Ok(Some(draft))) = self.drafts.get_mut(&account) else {
@@ -418,10 +451,12 @@ impl Overview {
         };
         let done = f(&mut draft.now);
         self.problem = done.as_ref().err().cloned().filter(|e| !e.is_empty());
+        self.wait_for_this(account, cx);
         done.ok()
     }
 
     fn discard(&mut self, account: u64, cx: &mut Context<Self>) {
+        self.forget_later(account, cx);
         self.change(account, cx, |_| Ok(()));
         if let Some(Ok(Some(draft))) = self.drafts.get_mut(&account) {
             draft.now = draft.file.clone();
@@ -441,11 +476,17 @@ impl Overview {
         let Some(save) = save.filter(|_| files.can_write()) else {
             return;
         };
+        self.forget_later(account, cx);
         self.saving = Some(account);
         self.problem = None;
         self.files.update(cx, |f, cx| {
             f.write(save.reason, "Overview saved.", save.make, cx)
         });
+    }
+
+    /// Whether what's changed is being saved: nothing can be changed then.
+    fn is_saving(&self, cx: &App) -> bool {
+        self.saving.is_some() || !self.was_saved.is_empty() || self.is_writing(cx)
     }
 }
 
@@ -514,33 +555,44 @@ impl Overview {
         let owner = owners.iter().find(|o| o.id == account);
         let count = draft.changes();
         let changed = owner.filter(|_| count > 0);
-        let idle = self.saving.is_none();
-        let touched = draft.is_touched();
-        let syncs = self.syncing().is_some_and(|s| s.account == account);
-        let buttons = if syncs && !touched {
-            self.sync_button(account, cx).into_iter().collect()
-        } else {
-            let page = cx.entity();
-            let discard = Button::new("discard", "Discard")
-                .disabled(!touched || !idle)
-                .on_click(move |_, _, cx| page.update(cx, |this, cx| this.discard(account, cx)));
-            vec![discard, self.save_button(account, count, cx)]
-        };
+        let waiting = self.waiting_says(account, cx);
+        let changes = changed.and_then(|o| changes_on(count, &[&o.name], "accounts"));
+        let problem = self.problem.clone();
         let row = SaveRow {
-            changes: changed.and_then(|o| changes_on(count, &[&o.name], "accounts")),
-            problem: self.problem.clone(),
+            changes: waiting.or(changes),
+            problem: problem.or_else(|| self.why_not_later(account, cx)),
             unchanged: self.is_same(account, cx),
             ..SaveRow::default()
         };
-        let row = row.with(buttons);
+        let row = row.with(self.buttons(account, draft, cx));
         div()
             .flex_none()
             .px(size::S16)
             .py(size::S8)
             .border_t(size::LINE)
             .border_color(color(t.divider))
-            .children(self.import_line(account, draft, cx))
+            .children(match self.later_line(account, draft, cx) {
+                Some(later) => Some(later),
+                None => self.import_line(account, draft, cx),
+            })
             .child(row)
+    }
+
+    /// What can be done with an account's overview: one button writes it, now
+    /// or when the clients close.
+    fn buttons(&self, account: u64, draft: &Draft, cx: &Context<Self>) -> Vec<Button> {
+        if let Some(cancel) = self.cancel_button(account, cx) {
+            return vec![cancel];
+        }
+        let syncs = self.syncing().is_some_and(|s| s.account == account);
+        if syncs && !draft.is_touched() {
+            return self.sync_button(account, cx).into_iter().collect();
+        }
+        let page = cx.entity();
+        let discard = Button::new("discard", "Discard")
+            .disabled(!draft.is_touched() || self.is_saving(cx))
+            .on_click(move |_, _, cx| page.update(cx, |this, cx| this.discard(account, cx)));
+        vec![discard, self.save_button(account, draft, cx)]
     }
 
     /// Do something with the account shown and what's changed of it, which is

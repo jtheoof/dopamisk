@@ -14,9 +14,10 @@ use super::Shared;
 use crate::eve_match::running_client_pids;
 use crate::eve_settings::accounts::Accounts;
 use crate::eve_settings::layout::{Layout, DEFAULT_PROFILE};
-use crate::eve_settings::sync::{self, Applied, Scan, Staged};
+use crate::eve_settings::sync::{self, undo_if, Applied, Scan, Staged, Undone};
 use crate::panel::pilots::Viewer;
 use crate::pilots::{ask::Asker, births::Births};
+use crate::sync_model::undo_asks;
 
 /// How often running EVE clients are counted while the window is open.
 const POLL: Duration = Duration::from_secs(1);
@@ -128,6 +129,9 @@ pub struct Files {
     /// What the last write did, or why it didn't.
     pub result: Option<Result<String, String>>,
     applied: Option<Applied>,
+    /// Undo was pressed, but would also take back what the game saved in
+    /// these since.
+    asks: Option<Vec<PathBuf>>,
     visible: bool,
     /// Whether to save is being asked, on any tab.
     asked: bool,
@@ -148,14 +152,21 @@ impl Files {
         // What it wrote is newer than what's known here, and an Undo from
         // before would take it back too.
         let mut changes = 0;
-        cx.observe(&sync, move |f, sync, cx| {
-            let sync = sync.read(cx);
+        cx.observe(&sync, move |f, state, cx| {
+            let sync = state.read(cx);
             f.syncing = sync.busy().is_some();
-            if sync.changes() != changes {
-                changes = sync.changes();
-                (f.applied, f.result) = (None, None);
+            let (now, done) = (sync.changes(), sync.has_later_done());
+            if now != changes {
+                changes = now;
+                (f.applied, f.result, f.asks) = (None, None, None);
                 if f.visible {
                     f.load(cx);
+                }
+            }
+            if done {
+                if let Some((result, applied)) = state.update(cx, |s, _| s.take_later_done()) {
+                    (f.applied, f.result, f.asks) = (applied, Some(result), None);
+                    cx.notify();
                 }
             }
         })
@@ -180,6 +191,7 @@ impl Files {
             jobs: 0,
             result: None,
             applied: None,
+            asks: None,
             visible: false,
             asked: false,
             polling: false,
@@ -481,12 +493,35 @@ impl Files {
         makes: Vec<Make>,
         cx: &mut Context<Self>,
     ) {
+        self.write_all(reason, done.into(), makes, false, cx);
+    }
+
+    /// Write what `make` stages, which puts files back to what they were: one
+    /// that couldn't be saved after the clients is to be written all again.
+    pub fn restore(
+        &mut self,
+        reason: &str,
+        done: String,
+        make: impl FnOnce() -> Result<Staged, String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.write_all(reason, done, vec![Box::new(make)], true, cx);
+    }
+
+    fn write_all(
+        &mut self,
+        reason: &str,
+        done: String,
+        makes: Vec<Make>,
+        puts_back: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(loaded) = self.loaded.as_ref().filter(|_| self.can_write()) else {
             return;
         };
-        let (root, reason, done) = (loaded.root.clone(), reason.to_string(), done.into());
+        let (root, reason) = (loaded.root.clone(), reason.to_string());
         let store = self.shared.config(cx).sync.backups();
-        self.run("Saving…", cx, move || {
+        self.run("Saving…", puts_back, cx, move || {
             let (applied, result) = sync::apply_all(makes, &root, &reason, &store);
             let said = match &applied {
                 Some(_) => done,
@@ -513,7 +548,7 @@ impl Files {
         };
         let root = loaded.root.clone();
         let store = self.shared.config(cx).sync.backups();
-        self.run("Saving…", cx, move || {
+        self.run("Saving…", false, cx, move || {
             // They're only counted now and then.
             if !running_client_pids().is_empty() {
                 let e = "Nothing was saved: an EVE client is running.";
@@ -530,16 +565,49 @@ impl Files {
         })
     }
 
-    /// Take back the last write.
+    /// What Undo would take back besides, if that's asked.
+    pub fn undo_asks(&self) -> Option<String> {
+        let files = self.asks.as_ref()?;
+        let loaded = self.loaded.as_ref()?;
+        Some(undo_asks(files, loaded.scan.as_ref(), &loaded.known))
+    }
+
+    pub fn dont_undo(&mut self, cx: &mut Context<Self>) {
+        self.asks = None;
+        cx.notify();
+    }
+
+    /// Take back the last write. It's asked first if the game saved one of
+    /// the files since.
     pub fn undo(&mut self, cx: &mut Context<Self>) {
         let Some(applied) = self.applied.clone().filter(|_| self.can_write()) else {
             return;
         };
         let store = self.shared.config(cx).sync.backups();
-        self.run("Undoing…", cx, move || {
-            let undone = sync::undo(&applied, &store);
-            let left = undone.is_err().then_some(applied);
-            (left, undone.map(|_| "Undone.".into()))
+        let agreed = self.asks.take().unwrap_or_default();
+        self.start("Undoing…", cx);
+        let said = self.result.take();
+        let task = cx.background_spawn(async move { undo_if(&applied, &store, &agreed) });
+        cx.spawn(async move |this, cx| {
+            let undone = task.await;
+            let _ = this.update(cx, |f, cx| match undone {
+                Ok(Undone::Asks(files)) => {
+                    f.writing = None;
+                    (f.asks, f.result) = (Some(files), said);
+                    if let Some(sync) = &f.sync {
+                        sync.update(cx, |s, _| s.hold(false));
+                    }
+                    f.load(cx);
+                    cx.notify();
+                }
+                Ok(Undone::Done(undone)) => {
+                    if let Some(sync) = &f.sync {
+                        sync.update(cx, |s, cx| s.put_back(&undone, cx));
+                    }
+                    f.ran(None, Ok("Undone.".into()), cx);
+                }
+                Err(e) => f.ran(None, Err(e), cx),
+            });
         })
         .detach();
     }
@@ -547,32 +615,60 @@ impl Files {
     fn run(
         &mut self,
         label: &'static str,
+        puts_back: bool,
         cx: &mut Context<Self>,
         job: impl FnOnce() -> (Option<Applied>, Result<String, String>) + Send + 'static,
     ) -> Task<bool> {
-        self.writing = Some(label);
+        self.start(label, cx);
         self.result = None;
-        self.begin(cx);
-        cx.notify();
         let task = cx.background_spawn(async move { job() });
         cx.spawn(async move |this, cx| {
             let (applied, result) = task.await;
             let went_well = result.is_ok();
             let _ = this.update(cx, |f, cx| {
-                f.writing = None;
-                if let Some(sync) = &f.sync {
-                    sync.update(cx, |s, cx| s.changed_elsewhere(cx));
+                let back = applied.as_ref().filter(|_| puts_back);
+                if let Some((sync, back)) = f.sync.as_ref().zip(back) {
+                    sync.update(cx, |s, cx| s.put_back(back, cx));
                 }
-                // One that wrote nothing leaves the last one to undo.
-                if applied.is_some() || went_well {
-                    f.applied = applied;
-                }
-                f.result = Some(result);
-                f.load(cx);
-                cx.notify();
+                f.ran(applied, result, cx)
             });
             went_well
         })
+    }
+
+    /// It's written from here on.
+    fn start(&mut self, label: &'static str, cx: &mut Context<Self>) {
+        self.writing = Some(label);
+        // What waits for the clients isn't to be written at the same time.
+        if let Some(sync) = &self.sync {
+            sync.update(cx, |s, _| s.hold(true));
+        }
+        self.asks = None;
+        self.begin(cx);
+        cx.notify();
+    }
+
+    /// It's done.
+    fn ran(
+        &mut self,
+        applied: Option<Applied>,
+        result: Result<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.writing = None;
+        if let Some(sync) = &self.sync {
+            sync.update(cx, |s, cx| {
+                s.hold(false);
+                s.changed_elsewhere(cx)
+            });
+        }
+        // One that wrote nothing leaves the last one to undo.
+        if applied.is_some() || result.is_ok() {
+            self.applied = applied;
+        }
+        self.result = Some(result);
+        self.load(cx);
+        cx.notify();
     }
 
     /// Count the clients while the window is open: off the UI thread, as it

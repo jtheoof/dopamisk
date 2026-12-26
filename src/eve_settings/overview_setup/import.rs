@@ -6,7 +6,7 @@ use std::path::Path;
 
 use super::{read, Setup};
 use crate::eve_settings::choose::{self, Group};
-use crate::eve_settings::marshal::Node;
+use crate::eve_settings::marshal::{self, Node};
 use crate::eve_settings::{edit, sync};
 
 /// Whether `root` has the overview of `from`, or none if that has none.
@@ -43,6 +43,18 @@ impl Whole {
     /// Put it in a file, in the place of the one that's there.
     fn put(&self, root: &mut Node) {
         *root = choose::copy(&self.root, root, Group::Overview);
+    }
+
+    /// Only the overview of it, for a file of Dopamisk's own.
+    pub fn keep(&self) -> Vec<u8> {
+        let nothing = Node::Dict(Vec::new());
+        marshal::dump(&choose::copy(&self.root, &nothing, Group::Overview))
+    }
+
+    /// What [`Self::keep`] made.
+    pub fn kept(data: &[u8]) -> Result<Whole, String> {
+        let root = marshal::load(data).map_err(|e| e.to_string())?;
+        Whole::of(root).ok_or_else(|| "there's no overview in it".into())
     }
 
     /// Whether a file has the same already, whenever it was used last.
