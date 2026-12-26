@@ -16,6 +16,7 @@ mod confirmations;
 mod drone_groups;
 pub mod files;
 mod layout_draft;
+mod overview;
 pub mod picker;
 mod ship_names;
 mod sync;
@@ -49,6 +50,7 @@ const PAGES: &[Entry] = &[
     entry::<confirmations::Confirmations>(),
     entry::<sync::SyncPage>(),
     entry::<drone_groups::DroneGroups>(),
+    entry::<overview::Overview>(),
     entry::<window_layout::WindowLayout>(),
 ];
 

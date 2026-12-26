@@ -477,8 +477,13 @@ impl Api {
     /// Ask ESI anything else: `path` without the slash before it. None if
     /// it didn't answer, which is logged.
     pub fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Option<T> {
+        self.get_of(path, ESI_DATE)
+    }
+
+    /// The same, of ESI as it was on another day.
+    pub fn get_of<T: serde::de::DeserializeOwned>(&self, path: &str, date: &str) -> Option<T> {
         let request = self.client.get(format!("{}/{path}", self.esi));
-        self.json(request.header("X-Compatibility-Date", ESI_DATE))
+        self.json(request.header("X-Compatibility-Date", date))
     }
 
     /// The same, of zKillboard: `path` as in its API's documentation.

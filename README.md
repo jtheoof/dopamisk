@@ -268,12 +268,15 @@ order = ["intel", "map", "intel-scanner", "assets"]   # optional: features left 
 **Settings > EVE** changes what EVE keeps in its files for each account or character, on these pages and in [Sync](#settings-sync):
 
 - **Window Layout** draws a character's screen in the game with its windows. Drag one to move it, or its edges to resize it; it snaps to the others, unless you hold Alt. **All Windows** lists those that are closed or under others too. **Also Save To** gives the whole layout to other characters.
+- **Overview** shows an account's overview with made-up ships, in its tabs and colours, blinking as in EVE unless you pause it. Under it are the tabs of each overview window: drag one up, down or to another window, change its name, colour, filter and brackets, add one or remove it. EVE keeps 15 characters of a name, and bold takes 3 of them. A new overview window is made in EVE. **Filters** has the types that each filter shows and the pilots it always or never shows; copy, rename, recolour or remove them there. **Colours** has what gives a ship its tag and its background: tick them, drag them into order, and pick their colour and whether they blink.
 - **Drone Groups** has an account's drone groups, with the drones in the bay of one of its characters' ships: drag a drone to a group, or its name for all of them. Make, rename and remove groups, and star the favourite one for the ship. Which drones there are comes from the character's assets, so it needs an [EVE login](#eve-logins).
 - **Confirmations** lists the dialogs that have "Don't show again", with a column for each account: tick those that it shouldn't see.
 
 What you change waits for **Save**, and closing Settings asks about what isn't saved. Saving has to wait until every EVE client is closed, as EVE rewrites its files when it exits. All settings profiles are backed up first, as for Sync, and **Undo** takes back the last save. **Always Show Ship Names**, under Window Layout, is saved for all accounts as soon as you click it.
 
 To list your accounts and characters from the oldest on, Dopamisk asks ESI, EVE's public API, when each was created, by its ID. It asks once, without a login, and keeps the answers in `~/.cache/dopamisk/births.json`.
+
+Dopamisk comes with the names of all that an overview can list. EVE adds some now and then, so when you open **Overview** it asks ESI for the list of them, at most once a day and without a login, and keeps what's new in `~/.cache/dopamisk/overview-groups.json`. Nothing of yours is sent.
 
 #### Settings sync
 

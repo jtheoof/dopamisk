@@ -1,0 +1,578 @@
+//! An account's overview: a made-up one with its tabs and colours on top,
+//! then its tabs, those of each overview window in a card. What's read and
+//! written is `eve_settings::overview_setup`'s.
+
+mod blink;
+mod colours;
+mod filters;
+mod preview;
+mod tabs;
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+use gpui::WeakEntity;
+
+use super::files::Owner;
+use super::*;
+use crate::eve_settings::edit;
+use crate::eve_settings::overview_setup::{
+    self as setup, color_in, filter_label,
+    groups::{Groups, Known},
+    is_bold, label, Setup, Surface, Tab,
+};
+use crate::panel::kit::{commit_typing, ContextMenu, MenuItem, Truncated};
+use crate::panel::motion;
+use crate::panel::tokens::Rgb;
+
+/// An account's overview in the file, and as it was changed here.
+struct Draft {
+    file: Setup,
+    now: Setup,
+}
+
+/// What's under the preview.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Part {
+    Tabs,
+    Filters,
+    Colours,
+}
+
+const PARTS: [(&str, Part); 3] = [
+    ("Tabs", Part::Tabs),
+    ("Filters", Part::Filters),
+    ("Colours", Part::Colours),
+];
+
+pub struct Overview {
+    files: Entity<Files>,
+    /// By account: nothing without an overview, or why it can't be read.
+    drafts: BTreeMap<u64, Result<Option<Draft>, String>>,
+    /// The [`Files::revision`] they were read at.
+    read_at: Option<u64>,
+    /// An account whose changes are being saved.
+    saving: Option<u64>,
+    part: Part,
+    filters: filters::Filters,
+    /// Whether it's the tags or the backgrounds that are listed, the state
+    /// that was changed last there, and the one whose colours are open.
+    surface: Surface,
+    lit: Option<i128>,
+    coloring_look: Option<i128>,
+    /// Of the states.
+    grips: HashMap<i128, gpui::FocusHandle>,
+    /// Of the tabs of the account shown, by [`Tab::id`].
+    fields: HashMap<usize, tabs::Fields>,
+    fields_of: Option<u64>,
+    typing: Option<tabs::Typing>,
+    /// The tab whose colours are open.
+    coloring: Option<usize>,
+    /// A tab that was just added, for its name to be typed.
+    to_name: Option<usize>,
+    /// The filters' names have no room in lists as wide as their fields.
+    wide_lists: bool,
+    /// Why the last thing done here wasn't.
+    problem: Option<String>,
+    /// The tab picked in each account.
+    picked: HashMap<u64, usize>,
+    /// What EVE's groups are.
+    known: Arc<BTreeMap<i128, Known>>,
+    pulse: Entity<blink::Pulse>,
+    preview: Entity<preview::Preview>,
+    lists: Entity<Lists>,
+    places: blink::Places,
+    swatches: Entity<blink::Swatches>,
+    /// Of a tab.
+    menu: Entity<ContextMenu>,
+    _subs: Vec<Subscription>,
+    _watching: Task<()>,
+}
+
+impl Page for Overview {
+    const TITLE: &'static str = "Overview";
+    const ORDER: u8 = 25;
+    const WHO: Option<Who> = Some(Who::Account);
+
+    fn new(
+        files: &Entity<Files>,
+        _shared: &Shared,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let page = cx.weak_entity();
+        let pulse = cx.new(|_| blink::Pulse::new());
+        let preview = cx.new(|cx| preview::Preview::new(page.clone(), pulse.clone(), cx));
+        let places = blink::Places::default();
+        let swatches = cx.new(|cx| blink::Swatches::new(places.clone(), pulse.clone(), cx));
+        let menu = cx.new(|cx| ContextMenu::new(window, cx));
+        let lists = cx.new(|_| Lists(page));
+        let me = cx.entity();
+        let _subs = vec![
+            cx.observe(files, |this, _, cx| this.read(cx)),
+            cx.observe(&me, |this, _, cx| {
+                this.preview.update(cx, |_, cx| cx.notify());
+                this.lists.update(cx, |_, cx| cx.notify());
+            }),
+        ];
+        let _watching = cx.spawn(async move |this, cx| {
+            motion::watch(|less| {
+                let _ = this.update(cx, |this, cx| {
+                    this.pulse.update(cx, |p, cx| p.ask_less(less, cx));
+                });
+            })
+            .await
+        });
+        let mut page = Overview {
+            files: files.clone(),
+            drafts: BTreeMap::new(),
+            saving: None,
+            part: Part::Tabs,
+            filters: filters::Filters::new(window, cx),
+            surface: Surface::Tag,
+            lit: None,
+            coloring_look: None,
+            grips: HashMap::new(),
+            fields: HashMap::new(),
+            fields_of: None,
+            typing: None,
+            coloring: None,
+            to_name: None,
+            wide_lists: false,
+            problem: None,
+            read_at: None,
+            picked: HashMap::new(),
+            known: Arc::new(Groups::shared().known()),
+            pulse,
+            preview,
+            lists,
+            places,
+            swatches,
+            menu,
+            _subs,
+            _watching,
+        };
+        page.read(cx);
+        page.learn(cx);
+        page
+    }
+
+    fn unsaved(&self, cx: &App) -> Option<String> {
+        let changed = self.changed(cx);
+        let names: Vec<&str> = changed.iter().map(|(o, _)| &*o.name).collect();
+        changes_on(changed.iter().map(|(_, n)| n).sum(), &names, "accounts")
+    }
+
+    fn saves(&self, cx: &App) -> Vec<Save> {
+        let changed = self.changed(cx).into_iter();
+        changed.filter_map(|(o, _)| self.to_save(o)).collect()
+    }
+}
+
+/// What it knows.
+impl Overview {
+    /// Read the accounts' overviews, if the files may have changed since.
+    fn read(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        let files = self.files.read(cx);
+        let revision = files.revision;
+        if self.read_at == Some(revision) || !files.loaded() {
+            return;
+        }
+        self.read_at = Some(revision);
+        let owners = files.owners(Who::Account).iter();
+        let owners: Vec<_> = owners.map(|o| (o.id, o.file.clone())).collect();
+        let task = cx.background_spawn(async move {
+            let read = |(id, file): (u64, std::path::PathBuf)| {
+                (id, edit::read(&file).map(|root| setup::read(&root)))
+            };
+            owners.into_iter().map(read).collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let there = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.read_at == Some(revision) {
+                    this.take(there, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn take(&mut self, there: Vec<(u64, Result<Option<Setup>, String>)>, cx: &mut Context<Self>) {
+        let saved = matches!(self.files.read(cx).result, Some(Ok(_)));
+        let saved = self.saving.take().filter(|_| saved);
+        let mut old = std::mem::take(&mut self.drafts);
+        for (id, file) in there {
+            let file = match file {
+                Ok(Some(file)) => file,
+                Ok(None) => {
+                    self.drafts.insert(id, Ok(None));
+                    continue;
+                }
+                Err(e) => {
+                    self.drafts.insert(id, Err(e));
+                    continue;
+                }
+            };
+            let before = old.remove(&id).and_then(|d| d.ok().flatten());
+            let draft = match before {
+                // Nothing of it changed in the game: the changes stand.
+                Some(draft) if saved != Some(id) && draft.file == file => draft,
+                before => {
+                    if let Some(before) = before {
+                        let changed = saved != Some(id) && before.now.changes(&before.file) > 0;
+                        // Else they were saved, with those of other pages.
+                        if changed && !before.now.is_saved(&file) {
+                            let say = "EVE saved another overview meanwhile: your changes are \
+                                       gone.";
+                            self.problem = Some(say.into());
+                        }
+                        self.keep_place(id, &before.now, &file);
+                    }
+                    Draft {
+                        now: file.clone(),
+                        file,
+                    }
+                }
+            };
+            self.drafts.insert(id, Ok(Some(draft)));
+        }
+        cx.notify();
+    }
+
+    /// The tabs have other IDs once they're read again: pick the one that's
+    /// in the place of the one that was.
+    fn keep_place(&mut self, account: u64, before: &Setup, now: &Setup) {
+        let picked = self.picked.remove(&account).and_then(|id| {
+            let window = before.window_of(id)?;
+            let at = before.windows[window].iter().position(|t| t.id == id)?;
+            Some(now.windows.get(window)?.get(at)?.id)
+        });
+        self.picked.extend(picked.map(|id| (account, id)));
+        if self.fields_of == Some(account) {
+            self.forget_fields();
+        }
+    }
+
+    fn forget_fields(&mut self) {
+        self.fields.clear();
+        self.fields_of = None;
+        self.typing = None;
+        self.coloring = None;
+        self.to_name = None;
+        self.filters.forget();
+    }
+
+    fn draft(&self, account: u64) -> Option<&Draft> {
+        self.drafts.get(&account)?.as_ref().ok()?.as_ref()
+    }
+
+    /// The accounts with changes to save, and how many.
+    fn changed<'a>(&self, cx: &'a App) -> Vec<(&'a Owner, usize)> {
+        let owners = self.files.read(cx).owners(Who::Account).iter();
+        let changes = |o: &Owner| self.draft(o.id).map_or(0, |d| d.now.changes(&d.file));
+        let all = owners.map(|o| (o, changes(o)));
+        all.filter(|(_, n)| *n > 0).collect()
+    }
+
+    fn to_save(&self, account: &Owner) -> Option<Save> {
+        let draft = self.draft(account.id)?;
+        let (path, before, now) = (account.file.clone(), draft.file.clone(), draft.now.clone());
+        Some(Save {
+            reason: "overview",
+            make: Box::new(move || {
+                edit::stage(&[path], |_, root| setup::save(root, &before, &now))
+            }),
+        })
+    }
+
+    /// See whether EVE has groups that are newer than Dopamisk.
+    fn learn(&self, cx: &mut Context<Self>) {
+        let task = cx.background_spawn(async { Groups::shared().learn() });
+        cx.spawn(async move |this, cx| {
+            if task.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.known = Arc::new(Groups::shared().known());
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn account(&self, cx: &App) -> Option<u64> {
+        self.files.read(cx).picked(Who::Account).map(|o| o.id)
+    }
+
+    /// The tab shown: the first until one is picked.
+    fn shown<'a>(&self, account: u64, setup: &'a Setup) -> Option<&'a Tab> {
+        let picked = self.picked.get(&account);
+        let its = picked.and_then(|id| setup.tab(*id));
+        its.or_else(|| setup.tabs().next())
+    }
+
+    fn pick(&mut self, account: u64, tab: usize, cx: &mut Context<Self>) {
+        self.filters.forget();
+        self.picked.insert(account, tab);
+        cx.notify();
+    }
+
+    /// Change the overview of an account, and say why if it can't be.
+    fn change<T>(
+        &mut self,
+        account: u64,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Setup) -> Result<T, String>,
+    ) -> Option<T> {
+        cx.notify();
+        // They'd be lost once what's being saved is read again.
+        if self.saving.is_some() {
+            return None;
+        }
+        let Some(Ok(Some(draft))) = self.drafts.get_mut(&account) else {
+            return None;
+        };
+        let done = f(&mut draft.now);
+        self.problem = done.as_ref().err().cloned().filter(|e| !e.is_empty());
+        done.ok()
+    }
+
+    fn discard(&mut self, account: u64, cx: &mut Context<Self>) {
+        self.change(account, cx, |_| Ok(()));
+        if let Some(Ok(Some(draft))) = self.drafts.get_mut(&account) {
+            draft.now = draft.file.clone();
+        }
+        self.forget_fields();
+    }
+
+    fn save(&mut self, account: u64, cx: &mut Context<Self>) {
+        let files = self.files.read(cx);
+        let owner = files.owners(Who::Account).iter().find(|o| o.id == account);
+        let save = owner.and_then(|o| self.to_save(o));
+        let Some(save) = save.filter(|_| files.can_write()) else {
+            return;
+        };
+        self.saving = Some(account);
+        self.problem = None;
+        self.files.update(cx, |f, cx| {
+            f.write(save.reason, "Overview saved.", save.make, cx)
+        });
+    }
+}
+
+/// One of the overview's colours in the panel's.
+fn ink(c: setup::Color) -> Rgb {
+    let [r, g, b] = c.map(|part| (part * 255.0).round() as u8);
+    Rgb::from((r, g, b))
+}
+
+/// "Overview 2".
+fn window_name(window: usize) -> String {
+    match window {
+        0 => "Overview".into(),
+        n => format!("Overview {}", n + 1),
+    }
+}
+
+/// How a tab's name is written, in its colour.
+fn tab_name(tab: &Tab, t: &Tokens) -> gpui::Div {
+    let said = label(&tab.name);
+    div()
+        .text_color(color(tab.color.map_or(t.text, ink)))
+        .when(is_bold(&tab.name), |d| {
+            d.font_weight(gpui::FontWeight::BOLD)
+        })
+        .child(match said.is_empty() {
+            true => "(No Name)".to_string(),
+            false => said,
+        })
+}
+
+/// What a filter's name is written in.
+fn filter_ink(name: &str, t: &Tokens) -> gpui::Hsla {
+    color(color_in(name).map_or(t.text, ink))
+}
+
+/// Drawing.
+impl Overview {
+    /// Over the cards: what the columns are.
+    fn columns(&self) -> gpui::Div {
+        let cell = |says: &'static str| Note::new(says, Tone::Secondary).dense();
+        let grow = |says| div().flex_1().min_w_0().child(cell(says));
+        let bold = div().flex_none().w(size::TAB_BOLD);
+        // The card's edge and the row's.
+        div()
+            .flex()
+            .gap(size::S8)
+            .px(size::S8 + size::LINE * 2.0)
+            .child(div().flex_none().w(size::GRIP))
+            .child(div().flex_none().w(size::CHECK_ROW))
+            .child(grow("Name"))
+            .child(bold)
+            .child(grow("Filter"))
+            .child(grow("Brackets in Space"))
+            .child(div().flex_none().w(size::TABLE_ROW))
+    }
+
+    fn foot(&self, account: u64, draft: &Draft, t: &Tokens, cx: &Context<Self>) -> gpui::Div {
+        let owners = self.files.read(cx).owners(Who::Account);
+        let owner = owners.iter().find(|o| o.id == account);
+        let count = draft.now.changes(&draft.file);
+        let changed = owner.filter(|_| count > 0);
+        let idle = self.saving.is_none();
+        let row = SaveRow {
+            changes: changed.and_then(|o| changes_on(count, &[&o.name], "accounts")),
+            problem: self.problem.clone(),
+            can_discard: count > 0 && idle,
+            can_save: count > 0 && idle && self.files.read(cx).can_write(),
+            ..SaveRow::default()
+        };
+        let (discard, save) = (cx.entity(), cx.entity());
+        let row = row.draw(
+            move |cx| discard.update(cx, |this, cx| this.discard(account, cx)),
+            move |cx| save.update(cx, |this, cx| this.save(account, cx)),
+        );
+        div()
+            .flex_none()
+            .px(size::S16)
+            .py(size::S8)
+            .border_t(size::LINE)
+            .border_color(color(t.divider))
+            .child(row)
+    }
+
+    /// Do something with the account shown and what's changed of it, which is
+    /// too much to copy each time.
+    fn with_draft<T>(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Self, u64, &Draft, &mut Context<Self>) -> T,
+    ) -> Option<T> {
+        let drafts = std::mem::take(&mut self.drafts);
+        let account = self.account(cx);
+        let its = account.and_then(|a| Some((a, drafts.get(&a)?.as_ref().ok()?.as_ref()?)));
+        let done = its.map(|(account, draft)| f(self, account, draft, cx));
+        self.drafts = drafts;
+        done
+    }
+
+    /// Those under the preview.
+    fn parts(&self, t: &Tokens, cx: &Context<Self>) -> gpui::Div {
+        let page = cx.entity();
+        let parts = Tabs::new("overview-parts", PARTS.map(|(name, _)| name))
+            .selected(PARTS.iter().position(|p| p.1 == self.part).unwrap_or(0))
+            .on_select(move |i, window, cx| {
+                commit_typing(window, cx);
+                page.update(cx, |this, cx| {
+                    this.part = PARTS[i].1;
+                    this.filters.came_from = None;
+                    cx.notify();
+                })
+            });
+        div()
+            .flex_none()
+            .mx(size::S16)
+            .border_b(size::LINE)
+            .border_color(color(t.divider))
+            .child(parts)
+    }
+
+    fn part(
+        &mut self,
+        account: u64,
+        draft: &Draft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let t = tokens(window, cx);
+        let wide = window.viewport_size().width >= size::SAMPLE_WIDE;
+        // With a third of what the page has, each field is as wide by then.
+        self.wide_lists = window.viewport_size().width < size::FILTER_MENU * 5.0;
+        let setup = &draft.now;
+        if self.fields_of != Some(account) {
+            self.forget_fields();
+            self.fields_of = Some(account);
+        }
+        self.fill_fields(setup, window, cx);
+        self.places.clear();
+        let shown = self.shown(account, setup);
+        let id = shown.map(|t| t.id);
+        match self.part {
+            Part::Tabs => {
+                let cards = setup.windows.iter().enumerate();
+                let cards = cards.map(|(i, _)| self.card(account, setup, i, id, wide, &t, cx));
+                column(size::S8)
+                    .children(wide.then(|| self.columns()))
+                    .children(cards)
+            }
+            Part::Filters => match shown {
+                Some(tab) => {
+                    self.fill_filter_ink(tab, setup, window, cx);
+                    self.filters(account, setup, tab, wide, &t, cx)
+                }
+                None => div(),
+            },
+            Part::Colours => self.colours(account, setup, &t, cx),
+        }
+    }
+}
+
+/// What's under the preview: a view of its own, which stays as it was drawn
+/// while that blinks.
+struct Lists(WeakEntity<Overview>);
+
+impl Render for Lists {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let part = self.0.update(cx, |page, cx| {
+            page.with_draft(cx, |page, account, draft, cx| {
+                page.part(account, draft, window, cx)
+            })
+        });
+        let part = part.ok().flatten();
+        let body = column(size::S16).p(size::S16).children(part);
+        div().size_full().child(body.overflow_y_scrollbar())
+    }
+}
+
+impl Render for Overview {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(window, cx);
+        let page = div().flex().flex_col().size_full();
+        let account = self.account(cx);
+        let note = |says: String, tone| div().p(size::S16).child(Note::new(says, tone));
+        match account.and_then(|a| Some((a, self.drafts.get(&a)?))) {
+            Some((account, Ok(Some(draft)))) => page
+                .child(
+                    div()
+                        .flex_none()
+                        .px(size::S16)
+                        .pt(size::S16)
+                        .pb(size::S8)
+                        .child(self.preview.clone()),
+                )
+                .child(self.parts(&t, cx))
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.lists.clone().cached(whole()))
+                        .child(div().absolute().inset_0().child(self.swatches.clone())),
+                )
+                .child(self.foot(account, draft, &t, cx))
+                .child(self.menu.clone()),
+            Some((_, Ok(None))) => {
+                let say = "There's no overview in this account's settings yet.";
+                page.child(note(say.into(), Tone::Secondary))
+            }
+            Some((_, Err(e))) => page.child(note(e.clone(), Tone::Negative)),
+            None => page,
+        }
+    }
+}
+
+/// As big as what it's in.
+fn whole() -> gpui::StyleRefinement {
+    gpui::StyleRefinement::default().size_full()
+}

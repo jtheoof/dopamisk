@@ -42,8 +42,9 @@ from screenshots of the live client and cross-checked with Rift
    subtitle. Longer explanations go in a tooltip or a `?` icon.
 5. **Theme-driven.** Every colour derives from four theme colours, as
    in EVE's colour themes, so a theme change recolours everything.
-   The exceptions are pilots' tags, in zKillboard's colours, and their
-   flags, in those of the main's overview.
+   The exceptions are pilots' tags, in zKillboard's colours, their
+   flags, in those of the main's overview, and the colours to pick from on
+   the Overview page, which are EVE's own.
 6. **Snappy.** The window answers in the next frame, as the game does:
    no fades, no delays, no waiting. See Responsiveness.
 
@@ -1939,10 +1940,12 @@ late feels sluggish even when nothing is slow.
   at once: no fade, slide or show delay, a toolkit's defaults included.
   Only a submenu waits a moment on hover, or each one the pointer passes
   would open (Context menu).
-  Three things move, and all say something: the spinner, while a job
-  runs, the ships around a system with fresh intel on the map, and the
+  Four things move, and all say something: the spinner, while a job
+  runs, the ships around a system with fresh intel on the map, the
   map itself when it brings the character followed back into view (see
-  Map: a short glide says which way they went). One
+  Map: a short glide says which way they went), and what blinks in EVE, on
+  the Overview page: there it shows a setting, has a button that pauses it,
+  and stands still when the desktop asks for less motion. One
   thing fades, the map's cards that opened by themselves, to say that
   they're about to go.
 - **Nothing slow on the UI thread.** Writing files, reading more than a

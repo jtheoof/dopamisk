@@ -214,6 +214,15 @@ pub mod icons {
         gpui_component::Icon::empty().path(super::assets::FLAG_MINUS)
     }
 
+    /// Two more of the overview's: of one's fleet, and of who may be shot.
+    pub fn flag_dot() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::FLAG_DOT)
+    }
+
+    pub fn flag_triangle() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::FLAG_TRIANGLE)
+    }
+
     /// zKillboard, and a kill it told of: after its mark.
     pub fn zkillboard() -> gpui_component::Icon {
         gpui_component::Icon::empty().path(super::assets::ZKILLBOARD)
@@ -282,6 +291,7 @@ pub mod assets {
             Bell,
             BellOff,
             Play,
+            Pause,
             Pencil,
             EllipsisVertical,
             ChevronRight,
@@ -328,6 +338,12 @@ pub mod assets {
 
     pub const FLAG_EQUAL: &str = "icons/dopamisk/flag-equal.svg";
     const FLAG_EQUAL_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M1 2h8v2H1zM1 6h8v2H1z" fill="currentColor"/></svg>"#;
+
+    pub const FLAG_DOT: &str = "icons/dopamisk/flag-dot.svg";
+    const FLAG_DOT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="2.500" fill="currentColor"/></svg>"#;
+
+    pub const FLAG_TRIANGLE: &str = "icons/dopamisk/flag-triangle.svg";
+    const FLAG_TRIANGLE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M5 1.500l4 7H1z" fill="currentColor"/></svg>"#;
 
     pub const FLAG_MINUS: &str = "icons/dopamisk/flag-minus.svg";
     const FLAG_MINUS_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M1 4h8v2H1z" fill="currentColor"/></svg>"#;
@@ -377,6 +393,12 @@ pub mod assets {
             }
             if path == FLAG_EQUAL {
                 return Ok(Some(Cow::Borrowed(FLAG_EQUAL_SVG)));
+            }
+            if path == FLAG_DOT {
+                return Ok(Some(Cow::Borrowed(FLAG_DOT_SVG)));
+            }
+            if path == FLAG_TRIANGLE {
+                return Ok(Some(Cow::Borrowed(FLAG_TRIANGLE_SVG)));
             }
             if path == FLAG_MINUS {
                 return Ok(Some(Cow::Borrowed(FLAG_MINUS_SVG)));

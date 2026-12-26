@@ -92,7 +92,7 @@ impl State {
     ];
 
     /// Its number in EVE's settings.
-    fn id(self) -> i128 {
+    pub fn id(self) -> i128 {
         match self {
             State::SecurityBelowMinus5 => 9,
             State::SecurityBelow0 => 10,
@@ -126,7 +126,7 @@ impl State {
     /// EVE's own colour for its flag. Neutral standing and the corporation
     /// of non-capsuleers have never been seen without one in the settings:
     /// white, as no standing has in the overview that EVE starts with.
-    fn colour(self) -> Colour {
+    pub fn colour(self) -> Colour {
         match self {
             State::AtWar
             | State::SecurityBelowMinus5
@@ -161,7 +161,7 @@ impl State {
     }
 
     /// Whether its flag is switched on in an overview nobody has changed.
-    fn is_on(self) -> bool {
+    pub fn is_on(self) -> bool {
         self != State::RetributionTimer
     }
 }
