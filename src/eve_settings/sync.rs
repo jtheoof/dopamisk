@@ -509,12 +509,21 @@ pub fn plan_overview(
 
 /// Whether two files have the same settings, whenever each was used last.
 fn same_settings(a: &[u8], b: &[u8]) -> bool {
-    let settings = |data: &[u8]| -> Option<BTreeSet<Vec<Canon>>> {
-        let Node::Dict(groups) = marshal::load(data).ok()? else {
+    a == b
+        || match (marshal::load(a), marshal::load(b)) {
+            (Ok(a), Ok(b)) => same(&a, &b),
+            _ => false,
+        }
+}
+
+/// The same of files that were read.
+pub fn same(a: &Node, b: &Node) -> bool {
+    let settings = |root: &Node| -> Option<BTreeSet<Vec<Canon>>> {
+        let Node::Dict(groups) = root else {
             return None;
         };
         let mut all = BTreeSet::new();
-        for (group, its) in &groups {
+        for (group, its) in groups {
             match its {
                 Node::Dict(its) => all.extend(
                     (its.iter()).map(|(key, v)| vec![canon(group), canon(key), canon(v.value())]),

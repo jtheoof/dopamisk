@@ -303,6 +303,15 @@ pub fn merge(
     marshal::dump_checked(&root, "merged")
 }
 
+/// `tgt` with `group` as it is in `src`.
+pub fn copy(src: &Node, tgt: &Node, group: Group) -> Node {
+    let (Node::Dict(src), Node::Dict(tgt)) = (src, tgt) else {
+        return tgt.clone();
+    };
+    let paths = group.paths().into_iter().flatten();
+    Node::Dict(merge::take(tgt, src, paths))
+}
+
 /// One of a character's open channels.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Channel {

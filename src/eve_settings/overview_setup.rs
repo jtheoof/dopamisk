@@ -23,6 +23,7 @@
 //! what's another: what isn't understood stays as it was.
 
 pub mod groups;
+pub mod import;
 pub mod sample;
 
 use std::collections::{BTreeMap, BTreeSet};
