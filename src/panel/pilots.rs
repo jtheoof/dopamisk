@@ -83,6 +83,8 @@ pub enum Viewer {
     Intel(u32),
     IntelOpen(u32),
     Assets,
+    /// The accounts and characters whose EVE settings are shown.
+    EveSettings,
     /// What's searched for there, after all that's in sight.
     IntelSearch(u32),
     /// The menus with the characters a route is for.

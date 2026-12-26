@@ -264,6 +264,9 @@ impl Panel {
                 (theme::size::FEATURE_MIN_W, theme::size::FEATURE_MIN_H),
             ),
         };
+        // One kept from when it could be smaller.
+        let whole = |p: Pixels| f32::from(p) as u32;
+        let first = (first.0.max(whole(least.0)), first.1.max(whole(least.1)));
         let options = options(own.title(), first, size(least.0, least.1), cx);
         let panel = cx.entity();
         let opened = cx.open_window(options, move |window, cx| {

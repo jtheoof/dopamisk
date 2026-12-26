@@ -73,8 +73,9 @@ pub mod size {
     /// The dot of a selected radio button.
     pub const RADIO_DOT: Pixels = px(6.);
     pub const NESTED_INDENT: Pixels = px(8.);
-    /// The smallest Settings gets: its tabs fit.
-    pub const WINDOW_MIN_W: Pixels = px(640.);
+    /// The smallest Settings gets: its tabs fit, and a page beside the
+    /// accounts.
+    pub const WINDOW_MIN_W: Pixels = px(720.);
     pub const WINDOW_MIN_H: Pixels = px(420.);
     /// Under this height, a form keeps only its steps and its buttons in
     /// place.
@@ -121,6 +122,22 @@ pub mod size {
     pub const NAV_ROW: Pixels = px(44.);
     pub const NAV_INSET: Pixels = px(12.);
     pub const NAV_ICON: Pixels = px(24.);
+    /// The EVE tab of Settings: the accounts or characters.
+    pub const PICKER: Pixels = px(260.);
+    /// An account's card in it: its left edge, a character's row and
+    /// portrait, and the line with the account's name.
+    pub const CARD_EDGE: Pixels = px(3.);
+    pub const CHARACTER_ROW: Pixels = px(52.);
+    pub const CHARACTER_PICTURE: Pixels = px(44.);
+    pub const CARD_FOOT: Pixels = px(22.);
+    /// The grip at the left of a character that can be moved.
+    pub const GRIP: Pixels = px(16.);
+    /// Its table of dialogs: a row, its header, an account's column, and the
+    /// least the words get.
+    pub const DIALOG_ROW: Pixels = px(44.);
+    pub const DIALOG_HEADER: Pixels = px(64.);
+    pub const DIALOG_ACCOUNT: Pixels = px(68.);
+    pub const DIALOG_WORDS: Pixels = px(240.);
     /// On its corner, for news nobody asked for.
     pub const NEWS_DOT: Pixels = px(6.);
     /// The dock, its items as high as it's wide but for the gap between

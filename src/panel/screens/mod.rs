@@ -6,6 +6,7 @@ mod alerts;
 mod assets;
 mod characters;
 mod display;
+mod eve_settings;
 mod find_characters;
 mod group;
 mod hotkeys;
@@ -77,6 +78,7 @@ pub fn all(shared: &Shared, cx: &mut App) -> Vec<Rc<dyn AnyScreen>> {
         new::<display::Display>(shared, cx),
         Group::tab("Characters", characters, cx),
         new::<sync::Sync>(shared, cx),
+        new::<eve_settings::EveSettings>(shared, cx),
         Group::tab("Intel", intel, cx),
         new::<alerts::Alerts>(shared, cx),
         new::<mining::MiningSources>(shared, cx),
@@ -171,6 +173,14 @@ pub trait Screen: Sized + 'static {
     fn unsaved(&self, _cx: &App) -> Option<AnyElement> {
         None
     }
+
+    /// Whether it has a page of this title, for a screen with several.
+    fn has_page(_title: &str) -> bool {
+        false
+    }
+
+    /// A link leads to one of them: show it.
+    fn show_page(&mut self, _title: &str, _cx: &mut Context<Self>) {}
 
     /// What's in the menu behind its window's `⋮`, for a feature: how the
     /// window looks first (docs/design.md, Window menu). There's no `⋮`
@@ -323,6 +333,16 @@ fn new<S: Screen>(shared: &Shared, cx: &mut App) -> Rc<dyn AnyScreen> {
 impl<S: Screen> AnyScreen for Entity<S> {
     fn title(&self, cx: &App) -> SharedString {
         self.read(cx).title()
+    }
+
+    fn holds(&self, title: &str, cx: &App) -> bool {
+        AnyScreen::title(self, cx) == title || S::has_page(title)
+    }
+
+    fn lead_to(&self, title: &str, cx: &mut App) {
+        if S::has_page(title) {
+            self.update(cx, |s, cx| s.show_page(title, cx));
+        }
     }
 
     fn icon(&self) -> Icon {

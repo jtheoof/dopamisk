@@ -446,6 +446,13 @@ mod tests {
         let menu = [("surface_menu", t.surface_menu)];
         let dim = t.on_menu().text_secondary;
         need(("text_secondary on a menu", dim), &menu);
+        // An account's card, and who's the main on it.
+        let card = [("surface_raised", t.surface_raised)];
+        need(("text_secondary on a card", dim), &card);
+        need(("primary", t.primary), &card);
+        for on in [t.hover, t.pressed, t.selected] {
+            assert!(t.primary.contrast(on) >= 3.0, "{name}: an icon on a row");
+        }
         let t = t.on_fill();
         let fills = [("hover", t.hover), ("selected", t.selected)];
         need(("primary on a fill", t.primary), &fills);

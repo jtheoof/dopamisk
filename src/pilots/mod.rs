@@ -5,11 +5,13 @@
 //! - `tags`: what it tags them with, by its rules and in its colours.
 //! - `ask`: asks EVE's public API and zKillboard about one, gently, and
 //!   remembers the answers.
+//! - `births`: when characters were created, remembered for good.
 //! - `groups`: the names and tickers of corporations and alliances.
 //! - `pictures`: portraits, logos and ships, from EVE's image server.
 //! - `lookup`: finds all that out for those shown now, in the background.
 
 pub mod ask;
+pub mod births;
 pub mod groups;
 pub mod lookup;
 pub mod pictures;

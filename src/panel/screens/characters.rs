@@ -489,7 +489,7 @@ struct Dragged {
 }
 
 /// The row's name under the pointer while it's dragged.
-struct DragGhost(SharedString);
+pub struct DragGhost(pub SharedString);
 
 impl Render for DragGhost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

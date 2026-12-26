@@ -58,7 +58,7 @@ pub use badge::Badge;
 pub use beta::Beta;
 pub use button::{Button, ButtonRow};
 pub use check_list::{CheckLine, CheckList, Checked, Foot, Item as CheckItem};
-pub use checkbox::Checkbox;
+pub use checkbox::{mark as check_mark, Checkbox};
 pub use dropdown::{Choice, Choices, Dropdown, Group};
 pub use flag::flag;
 pub use frame::Cut;
@@ -215,6 +215,11 @@ pub mod icons {
         gpui_component::Icon::empty().path(super::assets::PORTRAIT)
     }
 
+    /// Who the main is: a crown, as a star is the flag of one's own.
+    pub fn main() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::CROWN)
+    }
+
     /// A website that watches systems: a tower with an eye on top.
     pub fn website() -> gpui_component::Icon {
         gpui_component::Icon::empty().path(super::assets::TOWER_EYE)
@@ -280,7 +285,9 @@ pub mod assets {
             EyeOff,
             RotateCw,
             FoldVertical,
-            Funnel
+            Funnel,
+            // The pages of the EVE tab.
+            Drone,
         ]
     );
 
@@ -319,6 +326,9 @@ pub mod assets {
 
     pub const PORTRAIT: &str = "icons/dopamisk/portrait.svg";
     const PORTRAIT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M1.700 1.700h12.600v12.600H1.700z" fill="none" stroke="currentColor" stroke-width="1.400"/><circle cx="8" cy="6.300" r="2.400" fill="currentColor"/><path d="M3.500 14c0-2.700 1.800-4 4.500-4s4.500 1.300 4.500 4z" fill="currentColor"/></svg>"#;
+
+    pub const CROWN: &str = "icons/dopamisk/crown.svg";
+    const CROWN_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14"><path d="M1 3l3 2.500L7 1l3 4.500L13 3l-1 6H2zM2 10h10v2H2z" fill="currentColor"/></svg>"#;
 
     pub const TOWER_EYE: &str = "icons/dopamisk/tower-eye.svg";
     const TOWER_EYE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4Q8 -.6 14 4Q8 8.600 2 4z"/><path d="M8 2.600v2.800" stroke-width="1.600"/><path d="M6.700 8.200 5.600 14.500M9.300 8.200l1.100 6.300M4 14.500h8"/></svg>"#;
@@ -365,6 +375,9 @@ pub mod assets {
             }
             if path == PORTRAIT {
                 return Ok(Some(Cow::Borrowed(PORTRAIT_SVG)));
+            }
+            if path == CROWN {
+                return Ok(Some(Cow::Borrowed(CROWN_SVG)));
             }
             if path == TOWER_EYE {
                 return Ok(Some(Cow::Borrowed(TOWER_EYE_SVG)));

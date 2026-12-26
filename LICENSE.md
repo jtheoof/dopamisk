@@ -3,6 +3,7 @@ MIT License
 Copyright (c) 2025 Isomerc
 Copyright (c) 2026 Jeremy Attali
 Copyright (c) 2026 Marcin Wisniowski (Nohus)
+Copyright (c) 2025 Tim Kunze (also known as Nicolas Kion)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
