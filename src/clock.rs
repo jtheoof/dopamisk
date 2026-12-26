@@ -18,7 +18,12 @@ pub struct LocalTime {
 impl LocalTime {
     /// Now.
     pub fn now() -> Self {
-        let secs = SystemTime::now()
+        Self::at(SystemTime::now())
+    }
+
+    /// When something was, as a file's date.
+    pub fn at(time: SystemTime) -> Self {
+        let secs = time
             .duration_since(SystemTime::UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
@@ -55,6 +60,31 @@ impl LocalTime {
             hour: rem / 3600,
             minute: rem % 3600 / 60,
             second: rem % 60,
+        }
+    }
+
+    /// "Today at 14:05", "24 December at 20:31" and "24 December 2025 at 20:31".
+    pub fn said(&self, now: &LocalTime) -> String {
+        const MONTHS: [&str; 12] = [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
+        ];
+        let at = format!("at {:02}:{:02}", self.hour, self.minute);
+        let month = MONTHS[(self.month - 1).clamp(0, 11) as usize];
+        match (self.year == now.year, self.month == now.month) {
+            (true, true) if self.day == now.day => format!("Today {at}"),
+            (true, _) => format!("{} {month} {at}", self.day),
+            (false, _) => format!("{} {month} {} {at}", self.day, self.year),
         }
     }
 
@@ -99,6 +129,22 @@ mod tests {
             [172_799, 172_800, 300_000].map(ago),
             ["47h 59m", "2d", "3d"]
         );
+    }
+
+    #[test]
+    fn says_when_something_was() {
+        let at = |month, day, year| LocalTime {
+            year,
+            month,
+            day,
+            hour: 9,
+            minute: 5,
+            second: 7,
+        };
+        let now = at(12, 26, 2026);
+        assert_eq!(now.said(&now), "Today at 09:05");
+        assert_eq!(at(11, 26, 2026).said(&now), "26 November at 09:05");
+        assert_eq!(at(12, 26, 2025).said(&now), "26 December 2025 at 09:05");
     }
 
     #[test]

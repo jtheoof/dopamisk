@@ -5,6 +5,7 @@
 mod blink;
 mod colours;
 mod filters;
+mod import;
 mod pictures;
 mod preview;
 mod signs;
@@ -33,6 +34,18 @@ use crate::panel::tokens::Rgb;
 struct Draft {
     file: Setup,
     now: Setup,
+    /// What takes the place of the file's, with the changes since.
+    import: Option<import::Import>,
+}
+
+impl Draft {
+    /// How many changes there are to save.
+    fn changes(&self) -> usize {
+        match &self.import {
+            Some(import) => 1 + self.now.changes(&import.whole.setup),
+            None => self.now.changes(&self.file),
+        }
+    }
 }
 
 /// What's under the preview.
@@ -91,6 +104,8 @@ pub struct Overview {
     swatches: Entity<blink::Swatches>,
     /// Of a tab.
     menu: Entity<ContextMenu>,
+    import_menu: Entity<ContextMenu>,
+    sources: Entity<import::Sources>,
     _subs: Vec<Subscription>,
     _watching: Task<()>,
 }
@@ -112,12 +127,19 @@ impl Page for Overview {
         let places = blink::Places::default();
         let swatches = cx.new(|cx| blink::Swatches::new(places.clone(), pulse.clone(), cx));
         let menu = cx.new(|cx| ContextMenu::new(window, cx));
+        let import_menu = cx.new(|cx| ContextMenu::new(window, cx));
         let lists = cx.new(|_| Lists(page));
         let me = cx.entity();
         let _subs = vec![
             cx.observe(files, |this, _, cx| {
                 this.read(cx);
                 this.see_sync(cx);
+            }),
+            // Its button is lit while it's open.
+            cx.observe(&import_menu, |_, _, cx| cx.notify()),
+            // The portraits in it.
+            cx.observe(&shared.pilots, |this, _, cx| {
+                this.import_menu.update(cx, |m, cx| m.renew(cx));
             }),
             // What's ticked in Sync.
             cx.observe(&shared.store, |this, _, cx| this.see_sync(cx)),
@@ -162,6 +184,8 @@ impl Page for Overview {
             places,
             swatches,
             menu,
+            import_menu,
+            sources: cx.new(|_| import::Sources::default()),
             _subs,
             _watching,
         };
@@ -251,9 +275,18 @@ impl Overview {
             let draft = match before {
                 // Nothing of it changed in the game: the changes stand.
                 Some(draft) if saved != Some(id) && draft.file == file => draft,
+                // What's imported doesn't mind what was there, unless it was
+                // saved with the changes of other pages.
+                Some(draft)
+                    if saved != Some(id)
+                        && draft.import.is_some()
+                        && !draft.now.is_saved(&file) =>
+                {
+                    Draft { file, ..draft }
+                }
                 before => {
                     if let Some(before) = before {
-                        let changed = saved != Some(id) && before.now.changes(&before.file) > 0;
+                        let changed = saved != Some(id) && before.changes() > 0;
                         // Else they were saved, with those of other pages.
                         if changed && !before.now.is_saved(&file) {
                             let say = "EVE saved another overview meanwhile: your changes are \
@@ -265,6 +298,7 @@ impl Overview {
                     Draft {
                         now: file.clone(),
                         file,
+                        import: None,
                     }
                 }
             };
@@ -303,7 +337,7 @@ impl Overview {
     /// The accounts with changes to save, and how many.
     fn changed<'a>(&self, cx: &'a App) -> Vec<(&'a Owner, usize)> {
         let owners = self.files.read(cx).owners(Who::Account).iter();
-        let changes = |o: &Owner| self.draft(o.id).map_or(0, |d| d.now.changes(&d.file));
+        let changes = |o: &Owner| self.draft(o.id).map_or(0, Draft::changes);
         let all = owners.map(|o| (o, changes(o)));
         all.filter(|(_, n)| *n > 0).collect()
     }
@@ -311,6 +345,13 @@ impl Overview {
     fn to_save(&self, account: &Owner) -> Option<Save> {
         let draft = self.draft(account.id)?;
         let (path, before, now) = (account.file.clone(), draft.file.clone(), draft.now.clone());
+        if let Some(import) = &draft.import {
+            let whole = import.whole.clone();
+            return Some(Save {
+                reason: "import overview",
+                make: Box::new(move || edit::stage(&[path], |_, root| whole.save(root, &now))),
+            });
+        }
         Some(Save {
             reason: "overview",
             make: Box::new(move || {
@@ -379,6 +420,7 @@ impl Overview {
         self.change(account, cx, |_| Ok(()));
         if let Some(Ok(Some(draft))) = self.drafts.get_mut(&account) {
             draft.now = draft.file.clone();
+            draft.import = None;
         }
         self.forget_fields();
     }
@@ -465,7 +507,7 @@ impl Overview {
     fn foot(&self, account: u64, draft: &Draft, t: &Tokens, cx: &Context<Self>) -> gpui::Div {
         let owners = self.files.read(cx).owners(Who::Account);
         let owner = owners.iter().find(|o| o.id == account);
-        let count = draft.now.changes(&draft.file);
+        let count = draft.changes();
         let changed = owner.filter(|_| count > 0);
         let idle = self.saving.is_none();
         let touched = count > 0;
@@ -492,6 +534,7 @@ impl Overview {
             .py(size::S8)
             .border_t(size::LINE)
             .border_color(color(t.divider))
+            .children(self.import_line(account, draft, cx))
             .child(row)
     }
 
@@ -596,7 +639,7 @@ impl Render for Overview {
         let note = |says: String, tone| div().p(size::S16).child(Note::new(says, tone));
         match account.and_then(|a| Some((a, self.drafts.get(&a)?))) {
             Some((account, Ok(Some(draft)))) => page
-                .children(self.sync_line(account, window, cx))
+                .child(self.top_line(account, window, cx))
                 .child(
                     div()
                         .flex_none()
@@ -615,7 +658,8 @@ impl Render for Overview {
                         .child(div().absolute().inset_0().child(self.swatches.clone())),
                 )
                 .child(self.foot(account, draft, &t, cx))
-                .child(self.menu.clone()),
+                .child(self.menu.clone())
+                .child(self.import_menu.clone()),
             Some((_, Ok(None))) => {
                 let say = "There's no overview in this account's settings yet.";
                 page.child(note(say.into(), Tone::Secondary))

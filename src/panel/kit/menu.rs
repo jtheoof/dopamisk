@@ -44,6 +44,8 @@ pub struct MenuItem {
     /// At the right, and the widest text there may be in its place later.
     right: SharedString,
     widest: &'static str,
+    /// Quieter, after the label: cut first where there's no room.
+    beside: SharedString,
     /// Small icons right after the label, as SVG: what `more` says of it.
     marks: Vec<&'static [u8]>,
     /// More about it, which only its tooltip and a screen reader say.
@@ -179,6 +181,7 @@ impl MenuItem {
             portrait: None,
             right: SharedString::default(),
             widest: "",
+            beside: SharedString::default(),
             marks: Vec::new(),
             more: SharedString::default(),
             blocked: false,
@@ -193,6 +196,13 @@ impl MenuItem {
     /// Words at its right: what's chosen in its submenu, or more about it.
     pub fn right(mut self, says: impl Into<SharedString>) -> Self {
         self.right = says.into();
+        self
+    }
+
+    /// Quieter words after its label, for what [`Self::more`] says too: they
+    /// give way to the label and to what's at the right.
+    pub fn beside(mut self, says: impl Into<SharedString>) -> Self {
+        self.beside = says.into();
         self
     }
 
@@ -518,6 +528,22 @@ impl ContextMenu {
     ) {
         let groups = make(cx);
         self.show(groups, Some(Rc::new(make)), at, by_key, false, window, cx);
+    }
+
+    /// The same, right under a button that's drawn at `button`. With no room at
+    /// its right it moves left, as far as it has to.
+    pub fn open_under(
+        &mut self,
+        make: impl Fn(&App) -> Groups + 'static,
+        button: Bounds<Pixels>,
+        by_key: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let groups = make(cx);
+        let (make, at) = (Rc::new(make), button.bottom_left());
+        let by_key = by_key.then_some(Pixels::ZERO);
+        self.show(groups, Some(make), at, by_key, true, window, cx);
     }
 
     /// What it says may be something else now.
@@ -1078,7 +1104,10 @@ impl ContextMenu {
                 let says = div().min_w_0().truncate().child(item.right.clone());
                 let mut right = div().flex().min_w(size::MENU_RIGHT_MIN);
                 // The name is what it's about: this gives way first.
-                right.style().flex_shrink = Some(1000.);
+                right.style().flex_shrink = Some(match item.beside.is_empty() {
+                    true => 1000.,
+                    false => 0.,
+                });
                 Some(right.text_color(color(ink)).child(says))
             }
         };
@@ -1087,6 +1116,15 @@ impl ContextMenu {
                 .justify_end()
                 .ml(size::S16)
                 .max_w(size::MENU_RIGHT)
+        });
+        let beside = (!item.beside.is_empty()).then(|| {
+            let says = div().min_w_0().truncate().ml(size::S8);
+            let mut says = says.child(item.beside.clone());
+            says.style().flex_shrink = Some(1000.);
+            says.text_color(color(match disabled {
+                true => t.text_disabled_label,
+                false => ink,
+            }))
         });
         // They stay whole: the name gives way.
         let ink = match (disabled, on_it) {
@@ -1164,6 +1202,7 @@ impl ContextMenu {
                     .items_center()
                     .min_w_0()
                     .child(div().min_w_0().truncate().child(item.label.clone()))
+                    .children(beside)
                     .children(marks),
             )
             .children(right)
@@ -1247,6 +1286,9 @@ fn width(item: &MenuItem, most: Pixels, window: &Window, cx: &App) -> Pixels {
         width += size::MENU_PORTRAIT + size::S8;
     }
     width += (size::ICON + size::MENU_MARK) * item.marks.len() as f32;
+    if !item.beside.is_empty() {
+        width += size::S8 + wide(item.beside.clone()).min(most);
+    }
     let right = match item.widest {
         "" => item.right.clone(),
         widest => widest.into(),

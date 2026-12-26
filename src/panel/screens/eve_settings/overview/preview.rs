@@ -104,7 +104,7 @@ impl Overview {
     ) -> gpui::Div {
         let t = &tokens(window, cx);
         let wide = window.viewport_size().width >= size::SAMPLE_WIDE;
-        let rows_shown = rows_in(window, self.sync_line_height());
+        let rows_shown = rows_in(window, size::FORM_ROW);
         let window = setup.window_of(tab.id).unwrap_or(0);
         let filter = self.shown_filter(tab, setup);
         let its = self.part == Part::Colours && setup.looks(self.surface).iter().any(|l| l.blinks);

@@ -23,7 +23,7 @@ pub struct Synced {
 }
 
 /// "Miners, Scout and 3 more".
-fn some_of(names: &[String]) -> String {
+pub(super) fn some_of(names: &[String]) -> String {
     let (first, more) = names.split_at(names.len().min(NAMED));
     match (first, more.len()) {
         ([], _) => String::new(),
@@ -99,68 +99,85 @@ impl Overview {
     /// Whether an account is beside the page: not one that gets the main's
     /// overview, unless there are changes to save or discard.
     pub(super) fn lists(&self, account: u64) -> bool {
-        let changed = |d: &Draft| d.now.changes(&d.file) > 0;
-        !self.gets_it(account) || self.draft(account).is_some_and(changed)
+        !self.gets_it(account) || self.draft(account).is_some_and(|d| d.changes() > 0)
     }
 
-    fn name_of(&self, account: u64, cx: &App) -> String {
+    pub(super) fn name_of(&self, account: u64, cx: &App) -> String {
         let owners = self.files.read(cx).owners(Who::Account);
         let its = owners.iter().find(|o| o.id == account);
         its.map_or_else(|| format!("Account {account}"), |o| o.name.clone())
     }
 
-    fn names_of(&self, accounts: &[u64], cx: &App) -> Vec<String> {
+    pub(super) fn names_of(&self, accounts: &[u64], cx: &App) -> Vec<String> {
         accounts.iter().map(|a| self.name_of(*a, cx)).collect()
     }
 
-    /// On top of the page: whose overview this is, and who gets it.
-    pub(super) fn sync_line(
+    /// On top of the page: whose overview this is, who gets it, and where
+    /// another can be had from.
+    pub(super) fn top_line(
         &self,
         account: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<gpui::Div> {
-        let sync = self.syncing()?;
+    ) -> gpui::Div {
         let t = tokens(window, cx);
-        let (its, main) = (self.name_of(account, cx), self.name_of(sync.account, cx));
-        let names = self.names_of(&sync.to, cx);
-        let (says, all) = if account == sync.account {
-            let says = format!("Overview of {its}. Sync copies it to {}.", some_of(&names));
-            (says, (names.len() > NAMED).then(|| names.join(", ")))
-        } else if self.gets_it(account) {
-            let says = format!("Overview of {its}. Sync replaces it with that of {main}.");
-            (
-                says,
-                Some("It's here until its changes are saved or discarded.".into()),
-            )
-        } else {
-            (format!("Overview of {its}. Sync doesn't change it."), None)
+        let mut says = format!("Overview of {}", self.name_of(account, cx));
+        if let Some(from) = self.imported_from(account, cx) {
+            says = format!("{says}, {from}");
+        }
+        let synced = self.synced_line(account, cx);
+        let (says, all) = match &synced {
+            Some((sync, all)) => (format!("{says}. {sync}"), all.clone()),
+            None => (format!("{says}."), None),
         };
         let words = Truncated::new("synced", says);
         let words = match all {
             Some(all) => words.note(all),
             None => words,
         };
-        let link = Link::to("change-in-sync", "Change in Sync", |_| {
-            panel_bridge::request(UiRequest::ShowSync);
+        let link = synced.map(|_| {
+            Link::to("change-in-sync", "Change in Sync", |_| {
+                panel_bridge::request(UiRequest::ShowSync);
+            })
         });
-        Some(
-            div()
-                .flex()
-                .flex_none()
-                .items_end()
-                .gap(size::S8)
-                .h(size::FORM_ROW)
-                .px(size::S16)
-                .text_size(text::BODY)
-                .text_color(color(t.text_secondary))
-                .child(div().min_w_0().child(words))
-                .child(div().flex_none().child(link)),
-        )
+        let words = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .gap(size::S8)
+            .child(div().min_w_0().child(words))
+            .children(link.map(|link| div().flex_none().child(link)));
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(size::S8)
+            .h(size::FORM_ROW)
+            .pt(size::S8)
+            .px(size::S16)
+            .text_size(text::BODY)
+            .text_color(color(t.text_secondary))
+            .child(words)
+            .child(self.import_button(account, cx))
     }
 
-    pub(super) fn sync_line_height(&self) -> Pixels {
-        self.syncing().map_or(Pixels::ZERO, |_| size::FORM_ROW)
+    /// What Sync does with it, and more about that. None if it does nothing.
+    fn synced_line(&self, account: u64, cx: &App) -> Option<(String, Option<String>)> {
+        let sync = self.syncing()?;
+        if account == sync.account {
+            let names = self.names_of(&sync.to, cx);
+            let all = (names.len() > NAMED).then(|| names.join(", "));
+            return Some((format!("Sync copies it to {}.", some_of(&names)), all));
+        }
+        if self.gets_it(account) {
+            let main = self.name_of(sync.account, cx);
+            let note = "It's here until its changes are saved or discarded.";
+            return Some((
+                format!("Sync replaces it with that of {main}."),
+                Some(note.into()),
+            ));
+        }
+        Some(("Sync doesn't change it.".into(), None))
     }
 
     /// Why the others can't get it: they have changes, which would be lost.

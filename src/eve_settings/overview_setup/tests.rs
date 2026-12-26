@@ -482,3 +482,58 @@ fn real_overviews() {
     println!("{all} files, {some} with an overview");
     assert!(some > 0);
 }
+
+/// Another account, with an overview and a setting of its own.
+fn another() -> Node {
+    let tabs = dict(vec![(
+        i(0),
+        tab(vec![(name(), s("Own")), (s("overview"), s("Everything"))]),
+    )]);
+    let overview = dict(vec![
+        (s("tabsettings_new"), setting(tabs)),
+        (s("overviewColumns"), setting(seq(vec![s("NAME")]))),
+    ]);
+    let ui = dict(vec![
+        (s("cameraOffset"), setting(i(7))),
+        (s("overviewWidth"), setting(i(3))),
+    ]);
+    dict(vec![(s("ui"), ui), (s("overview"), overview)])
+}
+
+fn whole(root: Node) -> import::Whole {
+    import::Whole::of(root).unwrap()
+}
+
+#[test]
+fn an_overview_is_imported_whole_with_changes_on_top() {
+    let from = whole(account());
+    let mut root = another();
+    let mut now = from.setup.clone();
+    now.tab_mut(1).unwrap().name = "Changed".into();
+    now.remove_tab(2);
+    from.save(&mut root, &now).unwrap();
+    let root = load(&dump_checked(&root, "test").unwrap()).unwrap();
+    assert!(now.is_saved(&read(&root).unwrap()));
+    // What isn't shown comes too, and nothing is left of the one before.
+    let its = |of: &Node, key: &str| stored(of, key).map(canon);
+    assert_eq!(its(&root, "shipLabels"), its(&account(), "shipLabels"));
+    assert!(its(&root, "overviewColumns").is_none());
+    let columns = |of: &Node| canon(stored(of, TABS).unwrap()).to_owned();
+    assert_ne!(columns(&root), columns(&account()));
+    let ui = root.get("ui").unwrap();
+    assert_eq!(ui.get("cameraOffset").unwrap().value().number(), Some(7.0));
+    // It's a setting of the overview's, and the other has none.
+    assert!(ui.get("overviewWidth").is_none());
+}
+
+#[test]
+fn the_same_overview_is_known_as_such() {
+    let (from, other) = (whole(account()), whole(another()));
+    assert!(!from.is_in(&other) && !other.is_in(&from));
+    let mut root = another();
+    from.save(&mut root, &from.setup).unwrap();
+    assert!(from.is_in(&whole(root.clone())));
+    // Not once anything is another, shown here or not.
+    *value_mut(&mut root, "shipLabels", bare(0x01)).unwrap() = i(1);
+    assert!(!from.is_in(&whole(root)));
+}
