@@ -859,6 +859,14 @@ Assets isn't told. One whose type isn't known yet is under Other Structures,
 without an outline while EVE is asked; if EVE doesn't tell it, it has the
 empty square and "Structure" at its right.
 
+**Signs of types.** In a filter's types (Settings > EVE > Overview) each has
+the signs that EVE's own list has for it, at the right end of its row, 16 px
+in the text's colour: the ship symbols and structure outlines as elsewhere,
+and more in their style. They keep EVE's idea of each, so that players know
+them, in our own strokes: never trace or copy EVE's. A group whose types look
+different has several, from left to right as in EVE, and one without any in
+EVE has none here. An NPC's ship is filled more than a player's.
+
 **A long submenu.** With more than 8 places the groups have a heading in
 `text-secondary`, which the keys pass by (Citadels, Engineering Complexes,
 Refineries, FLEX Structures, Other Structures, NPC Stations), and a field of

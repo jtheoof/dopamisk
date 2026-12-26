@@ -5,7 +5,9 @@
 mod blink;
 mod colours;
 mod filters;
+mod pictures;
 mod preview;
+mod signs;
 mod slanted;
 mod synced;
 mod tabs;

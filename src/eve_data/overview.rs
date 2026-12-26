@@ -14,6 +14,7 @@ struct File {
     whole: Vec<u32>,
     groups: Vec<Group>,
     not_listed: Vec<u32>,
+    types: Vec<(u32, usize, Vec<String>)>,
 }
 
 pub struct Listed {
@@ -23,6 +24,8 @@ pub struct Listed {
     pub groups: BTreeMap<u32, Group>,
     /// Groups of these categories that no overview has.
     pub not_listed: Vec<u32>,
+    /// How many types each group has, and the names of the first ones.
+    types: BTreeMap<u32, (usize, Vec<String>)>,
 }
 
 impl Listed {
@@ -34,6 +37,24 @@ impl Listed {
             whole: file.whole,
             groups: file.groups.into_iter().map(|g| (g.id, g)).collect(),
             not_listed: file.not_listed,
+            types: (file.types.into_iter())
+                .map(|(group, count, names)| (group, (count, names)))
+                .collect(),
+        })
+    }
+
+    /// What's in a group, to say what it is: "Bantam, Condor, Griffin and 48
+    /// more". Nothing if that's not known, or only says its name again.
+    pub fn examples(&self, group: u32) -> Option<String> {
+        let (count, names) = self.types.get(&group)?;
+        let same = |g: &Group| *names == [g.name.as_str()];
+        if self.groups.get(&group).is_some_and(same) {
+            return None;
+        }
+        Some(match (count - names.len(), names.split_last()?) {
+            (0, (only, [])) => only.clone(),
+            (0, (last, first)) => format!("{} and {last}", first.join(", ")),
+            (more, _) => format!("{} and {more} more", names.join(", ")),
         })
     }
 }
@@ -57,6 +78,27 @@ mod tests {
         assert!(of("Entity") > 400);
         // Bombs and probes, not every kind of ammunition.
         assert!((5..20).contains(&of("Charge")));
+    }
+
+    #[test]
+    fn a_group_is_told_by_its_types() {
+        let listed = listed();
+        let of = |name: &str| {
+            let group = listed.groups.values().find(|g| g.name == name).unwrap();
+            listed.examples(group.id)
+        };
+        let frigates = of("Frigate").unwrap();
+        assert!(
+            frigates.starts_with("Bantam, Condor, Griffin and "),
+            "{frigates}"
+        );
+        assert_eq!(of("Asteroid Belt").unwrap(), "Asteroid Belt and Ice Field");
+        assert_eq!(of("Capital Industrial Ship").unwrap(), "Rorqual");
+        // It would say Moon again.
+        assert_eq!(of("Moon"), None);
+        // Nothing is in it, and one EVE added since.
+        assert_eq!(of("Flashpoint"), None);
+        assert_eq!(listed.examples(99_001), None);
     }
 
     #[test]
