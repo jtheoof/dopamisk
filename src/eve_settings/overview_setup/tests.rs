@@ -383,6 +383,7 @@ fn names_as_eve_shows_them() {
     assert_eq!(label("a < b"), "a");
     assert_eq!(label(TWIN), PACK);
     assert_eq!(filter_label(PACK), "Tést One");
+    assert_eq!(filter_label("DefaultPreset_639442"), "Mining");
     assert_eq!(filter_label("DefaultPreset_1"), "EVE's own filter 1");
     assert_eq!(color_in(PACK), Some([0.4, 0.8, 1.0]));
     assert_eq!(color_in(TWIN), None);
