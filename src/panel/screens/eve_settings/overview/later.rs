@@ -38,7 +38,30 @@ pub(super) fn asked_about(all: &[Later], is_shown: impl Fn(u64) -> bool) -> Vec<
     all.map(|l| l.account).collect()
 }
 
+/// Whether one that couldn't be saved has nothing more to save: the page shows
+/// no change of it. `copies`: Sync still has it to copy.
+fn is_over(later: &Later, draft: &Draft, copies: bool) -> bool {
+    !later.waits() && !draft.is_touched() && !(later.copied && copies)
+}
+
 impl Overview {
+    /// Drop those that couldn't be saved and have nothing more to save: they'd
+    /// keep Sync from copying to their account, and there's nothing on the page
+    /// to discard.
+    pub(super) fn drop_those_over(&mut self, cx: &mut Context<Self>) {
+        if self.is_writing(cx) {
+            return;
+        }
+        let all = self.files.read(cx).sync().read(cx).later().iter();
+        let over = all.filter(|l| {
+            let copies = self.may_copy(l.account);
+            (self.draft(l.account)).is_some_and(|draft| is_over(l, draft, copies))
+        });
+        for account in over.map(|l| l.account).collect::<Vec<_>>() {
+            self.forget_later(account, cx);
+        }
+    }
+
     /// What waits of an account, or couldn't be saved.
     fn later<'a>(&self, account: u64, cx: &'a App) -> Option<&'a Later> {
         let all = self.files.read(cx).sync().read(cx).later().iter();
@@ -80,11 +103,7 @@ impl Overview {
     pub(super) fn kept(&self, account: u64, file: Setup, cx: &App) -> (Draft, Vec<String>) {
         match self.later(account, cx) {
             Some(later) => draft_of(later, file),
-            None => {
-                let now = file.clone();
-                let import = None;
-                (Draft { file, now, import }, Vec::new())
-            }
+            None => (Draft::of(file), Vec::new()),
         }
     }
     /// What's to wait, as it's shown now.
@@ -283,6 +302,18 @@ mod tests {
         let (draft, lost) = draft_of(&later, setup(&["Combat"]));
         assert_eq!(draft.changes(), 0);
         assert_eq!(lost, ["the tab \"Mining\" was removed in the game"]);
+    }
+
+    #[test]
+    fn a_failed_one_without_changes_is_over() {
+        let mut later = renamed(1);
+        let (changed, _) = draft_of(&later, setup(&["Combat", "Mining"]));
+        let same = Draft::of(setup(&["Combat", "Ore"]));
+        assert!(!is_over(&later, &same, false));
+        later.problem = Some("Why".into());
+        assert!(is_over(&later, &same, false) && !is_over(&later, &changed, false));
+        later.copied = true;
+        assert!(!is_over(&later, &same, true) && is_over(&later, &same, false));
     }
 
     /// Those that wait aren't asked about when the window closes.

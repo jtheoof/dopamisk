@@ -101,6 +101,12 @@ struct Loaded {
 }
 
 pub struct Files {
+    /// The page that's seen, by its title.
+    page: Option<&'static str>,
+    /// How many reads are under way.
+    loads: usize,
+    /// How often Dopamisk wrote: what's another without that is the game's.
+    pub writes: usize,
     shared: Shared,
     /// What the Sync page shows. It outlives the window: the tray's Stop EVE
     /// Clients may sync too. A list of everyone has none.
@@ -158,6 +164,7 @@ impl Files {
             let (now, done) = (sync.changes(), sync.has_later_done());
             if now != changes {
                 changes = now;
+                f.writes += 1;
                 (f.applied, f.result, f.asks) = (None, None, None);
                 if f.visible {
                     f.load(cx);
@@ -176,6 +183,9 @@ impl Files {
 
     fn with(shared: &Shared, sync: Option<Entity<Sync>>) -> Self {
         Files {
+            page: None,
+            loads: 0,
+            writes: 0,
             shared: shared.clone(),
             sync,
             syncing: false,
@@ -274,12 +284,29 @@ impl Files {
         self.applied.is_some()
     }
 
+    /// Another page is seen, or none.
+    pub fn see(&mut self, page: Option<&'static str>, cx: &mut Context<Self>) {
+        if self.page != page {
+            self.page = page;
+            cx.notify();
+        }
+    }
+
+    pub fn sees(&self, page: &str) -> bool {
+        self.page == Some(page)
+    }
+
+    /// Whether what's in the files is known, and Dopamisk isn't writing them.
+    pub fn settled(&self) -> bool {
+        self.loaded() && self.loads == 0 && self.writing.is_none() && !self.syncing
+    }
+
     pub fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.visible = visible;
         self.pointed = false;
         if visible {
             self.births = Births::shared().known();
-            // EVE saves on exit: they may have changed since.
+            // EVE saves while it runs: they may have changed since.
             self.load(cx);
             self.ask_births(cx);
             if !self.everyone {
@@ -358,6 +385,7 @@ impl Files {
         if !self.loaded() {
             self.begin(cx);
         }
+        self.loads += 1;
         let task = cx.background_spawn(async move {
             let scan = Layout::discover(dir.as_deref()).map(Scan::new);
             let Some(others) = others else {
@@ -376,6 +404,7 @@ impl Files {
         cx.spawn(async move |this, cx| {
             let loaded: Result<Loaded, String> = task.await;
             let _ = this.update(cx, |f, cx| {
+                f.loads -= 1;
                 f.revision += 1;
                 match loaded {
                     Ok(loaded) => {
@@ -639,6 +668,7 @@ impl Files {
     /// It's written from here on.
     fn start(&mut self, label: &'static str, cx: &mut Context<Self>) {
         self.writing = Some(label);
+        self.writes += 1;
         // What waits for the clients isn't to be written at the same time.
         if let Some(sync) = &self.sync {
             sync.update(cx, |s, _| s.hold(true));

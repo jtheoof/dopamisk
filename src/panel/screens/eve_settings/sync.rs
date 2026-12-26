@@ -159,8 +159,8 @@ impl Sync {
             self.shared.pilots.update(cx, |p, _| p.close(Viewer::Sync));
         }
         if visible && !was {
-            // The files may have changed since: EVE saves on exit, and the
-            // other pages write too.
+            // The files may have changed since: EVE saves while it runs,
+            // and the other pages write too.
             self.dispatch(SyncMsg::Rescan, cx);
         }
         self.poll(cx);

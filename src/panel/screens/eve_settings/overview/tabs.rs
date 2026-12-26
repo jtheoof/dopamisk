@@ -126,6 +126,18 @@ pub(super) fn hex(c: setup::Color) -> String {
     format!("#{r:02X}{g:02X}{b:02X}")
 }
 
+impl Fields {
+    /// Whether one that takes text has the focus.
+    pub fn typing(&self, window: &Window, cx: &App) -> bool {
+        types_in(&self.name, window, cx) || types_in(&self.ink, window, cx)
+    }
+}
+
+/// Whether a field is being typed in: not once another window is used.
+pub(super) fn types_in(field: &Entity<InputState>, window: &Window, cx: &App) -> bool {
+    window.is_window_active() && field.read(cx).focus_handle(cx).is_focused(window)
+}
+
 /// What the player does.
 impl Overview {
     fn fields(id: usize, window: &mut Window, cx: &mut Context<Self>) -> Fields {
@@ -368,10 +380,10 @@ impl Overview {
                 None => Self::fields(tab.id, window, cx),
             };
             let fields = self.fields.entry(tab.id).or_insert(fields);
-            if !fields.name.read(cx).focus_handle(cx).is_focused(window) {
+            if !types_in(&fields.name, window, cx) {
                 set_text(&fields.name, &label(&tab.name), window, cx);
             }
-            if !fields.ink.read(cx).focus_handle(cx).is_focused(window) {
+            if !types_in(&fields.ink, window, cx) {
                 let says = tab.color.map(hex).unwrap_or_default();
                 set_text(&fields.ink, &says, window, cx);
             }

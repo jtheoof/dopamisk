@@ -286,9 +286,11 @@ pub struct EveSettings {
 }
 
 impl EveSettings {
-    /// Tell Sync whether it's seen.
-    fn show_sync(&self, cx: &mut Context<Self>) {
-        let seen = self.visible && SORTED[self.page].title == sync::SyncPage::TITLE;
+    /// Tell the pages which of them is seen.
+    fn tell_seen(&self, cx: &mut Context<Self>) {
+        let page = self.visible.then(|| SORTED[self.page].title);
+        self.files.update(cx, |f, cx| f.see(page, cx));
+        let seen = page == Some(sync::SyncPage::TITLE);
         let sync = self.files.read(cx).sync().clone();
         sync.update(cx, |s, cx| s.shown(seen, cx));
     }
@@ -348,7 +350,7 @@ impl Screen for EveSettings {
     fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.visible = visible;
         self.files.update(cx, |f, cx| f.shown(visible, cx));
-        self.show_sync(cx);
+        self.tell_seen(cx);
     }
 
     fn request(&mut self, request: &UiRequest, cx: &mut Context<Self>) {
@@ -373,7 +375,7 @@ impl Screen for EveSettings {
     fn show_page(&mut self, title: &str, cx: &mut Context<Self>) {
         if let Some(page) = SORTED.iter().position(|p| p.title == title) {
             self.page = page;
-            self.show_sync(cx);
+            self.tell_seen(cx);
             cx.notify();
         }
     }
@@ -400,7 +402,7 @@ impl Screen for EveSettings {
             return Arrival::Gone;
         };
         self.page = page;
-        self.show_sync(cx);
+        self.tell_seen(cx);
         cx.notify();
         Arrival::There
     }
@@ -414,7 +416,7 @@ impl EveSettings {
     /// A page's tab was picked by hand: it's there again the next time.
     fn pick_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
         self.page = tab;
-        self.show_sync(cx);
+        self.tell_seen(cx);
         let title = SORTED[tab].title;
         if self.shared.config(cx).eve_settings_page.as_deref() != Some(title) {
             (self.shared).edit(cx, move |c| c.eve_settings_page = Some(title.into()));

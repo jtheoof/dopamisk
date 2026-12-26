@@ -1973,6 +1973,14 @@ late feels sluggish even when nothing is slow.
   keeps stepping while it's held, with the mouse as with the keyboard.
 - **Redraw only on a change.** A timer that polls compares first, and
   redraws when the value is another one.
+- **What EVE saves shows by itself.** EVE saves an account's settings about
+  once a minute while it runs. A page that follows them, as Overview does,
+  looks at the files' times once a second while it's seen, and reads only
+  those that changed. Nothing moves unless what's shown is another: the
+  focus, an open list and how far it's scrolled stay. What the player
+  changed stays on top, and a line says what of it couldn't. A field that's
+  typed in is left alone until the focus leaves it. "Updated from the game
+  at 13:21." is beside "No changes." for a few seconds.
 - **No flicker.** Work that's over in a moment doesn't move the layout,
   or grey controls out and back.
 

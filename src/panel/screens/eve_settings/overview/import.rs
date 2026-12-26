@@ -104,6 +104,8 @@ struct Found {
 pub(super) struct Sources {
     /// None while they're read.
     found: Option<Found>,
+    /// For which account.
+    of: u64,
     /// Another number each time they're read.
     asked: usize,
 }
@@ -234,9 +236,15 @@ impl Overview {
         let root = self.files.read(cx).root().cloned().unwrap_or_default();
         let store = self.shared.config(cx).sync.backups();
         let asked = self.sources.update(cx, |s, _| {
-            (s.found, s.asked) = (None, s.asked + 1);
+            // What was there the last time is shown meanwhile.
+            if s.of != account {
+                s.found = None;
+            }
+            (s.of, s.asked) = (account, s.asked + 1);
             s.asked
         });
+        let known: Vec<u64> = all.iter().map(|(id, _)| *id).collect();
+        self.renew_found(&known, &known, cx);
         let task = cx.background_spawn(async move {
             let backups = look_back(&root, &store.dir, &all);
             let others = all.into_iter().filter(|(id, _)| *id != account);
@@ -276,6 +284,89 @@ impl Overview {
         self.forget_fields();
     }
 
+    /// The game saved these again, `changed` those with another overview: the
+    /// menu says so if it's open. Each stays in its place.
+    pub(super) fn renew_sources(&mut self, saved: &[u64], changed: &[u64], cx: &mut Context<Self>) {
+        if self.import_menu.read(cx).is_open() {
+            self.renew_found(saved, changed, cx);
+            self.import_menu.update(cx, |m, cx| m.renew(cx));
+        }
+    }
+
+    /// What was read of the accounts, as the page has them by now.
+    fn renew_found(&mut self, saved: &[u64], changed: &[u64], cx: &mut Context<Self>) {
+        let now = LocalTime::now();
+        let follow = &self.follow;
+        self.sources.update(cx, |sources, _| {
+            let own = follow.whole(sources.of);
+            let own_changed = changed.contains(&sources.of);
+            let found = sources.found.iter_mut().flat_map(|f| &mut f.accounts);
+            for source in found {
+                if saved.contains(&source.id) {
+                    source.when = follow.when(source.id).map(|w| w.said(&now));
+                }
+                if changed.contains(&source.id) && follow.when(source.id).is_some() {
+                    source.whole = Ok(follow.whole(source.id));
+                }
+                if own_changed || changed.contains(&source.id) {
+                    let whole = source.whole.as_ref().ok().and_then(|w| w.as_ref());
+                    let both = whole.zip(own.as_ref());
+                    source.same = both.is_some_and(|(whole, own)| whole.is_in(own));
+                }
+            }
+        });
+    }
+
+    /// The accounts in `changed` have another overview now: so a backup that's
+    /// shown may have another of them, or the same.
+    pub(super) fn renew_backups(&mut self, changed: &[u64], cx: &mut Context<Self>) {
+        for (account, draft) in &self.drafts {
+            let Ok(Some(draft)) = draft else { continue };
+            let Some(Origin::Backup(kept)) = draft.import.as_ref().map(|i| &i.from) else {
+                continue;
+            };
+            let its = kept.accounts.iter().zip(&kept.files);
+            let its = its.filter(|((id, _), _)| changed.contains(id));
+            let its: Vec<_> = its
+                .map(|((id, _), (_, copy))| (*id, copy.clone(), self.follow.whole(*id)))
+                .collect();
+            let (account, when) = (*account, kept.when.clone());
+            let task = cx.background_spawn(async move {
+                let then = |(id, copy, now): (u64, PathBuf, Option<Arc<Whole>>)| {
+                    let then = match (Whole::read(&copy), now) {
+                        (Err(_), _) => Then::Damaged,
+                        (Ok(None), None) => Then::Same,
+                        (Ok(None), Some(_)) => Then::HadNone,
+                        (Ok(Some(then)), Some(now)) if then.is_in(&now) => Then::Same,
+                        _ => Then::Another,
+                    };
+                    (id, then)
+                };
+                its.into_iter().map(then).collect::<Vec<_>>()
+            });
+            cx.spawn(async move |this, cx| {
+                let now = task.await;
+                let _ = this.update(cx, |this, cx| {
+                    let Some(Ok(Some(draft))) = this.drafts.get_mut(&account) else {
+                        return;
+                    };
+                    let from = draft.import.as_mut().map(|i| &mut i.from);
+                    let Some(Origin::Backup(kept)) = from else {
+                        return;
+                    };
+                    if kept.when == when {
+                        for (id, then) in &mut kept.accounts {
+                            let its = now.iter().find(|(of, _)| of == id);
+                            *then = its.map_or(*then, |(_, then)| *then);
+                        }
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
     /// Where the one shown is from, on top of the page.
     pub(super) fn imported_from(&self, account: u64, cx: &App) -> Option<String> {
         let import = self.draft(account)?.import.as_ref()?;
@@ -297,6 +388,9 @@ impl Overview {
         let with = with_changes(draft.now.changes(&import.whole.setup));
         let (when, then) = (on(&import.when), import.same && with.is_empty());
         let mut says = match &import.from {
+            Origin::Account(of) if then => {
+                format!("{its} has the same overview as {}.", self.name_of(*of, cx))
+            }
             Origin::Account(of) => {
                 let of = self.name_of(*of, cx);
                 format!("The overview of {of}{with} replaces that of {its}.")
@@ -424,13 +518,17 @@ impl Overview {
             let whole = task.await;
             let _ = this.update(cx, |this, cx| match whole {
                 Ok(Some(whole)) => {
+                    let own = this.follow.whole(account);
+                    let all: Vec<u64> = kept.accounts.iter().map(|(id, _)| *id).collect();
                     let import = Import {
+                        // The menu may be from before the game saved it.
+                        same: own.is_some_and(|own| whole.is_in(&own)),
                         whole: Arc::new(whole),
                         when: kept.when.clone(),
-                        same: kept.of(account) == Then::Same,
                         from: Origin::Backup(kept),
                     };
                     this.import(account, import, cx);
+                    this.renew_backups(&all, cx);
                 }
                 Ok(None) => {}
                 Err(e) => {
