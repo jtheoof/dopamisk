@@ -132,6 +132,8 @@ pub enum Silent {
     NoAnswer,
     /// The character may not see it, such as a structure they can't dock at.
     Forbidden,
+    /// There's nothing there, such as the fleet of one who isn't in any.
+    Nothing,
 }
 
 /// What ESI last told a character.
@@ -667,6 +669,11 @@ impl Api {
                     *failed = Some((Instant::now(), Silent::Forbidden));
                     return Err(Silent::Forbidden.into());
                 }
+                // Whoever asked says it, if it isn't as it should be.
+                (404, _) => {
+                    *failed = Some((Instant::now(), Silent::Nothing));
+                    return Err(Silent::Nothing.into());
+                }
                 (status, _) => {
                     refused(status);
                     return Err(Silent::NoAnswer.into());
@@ -854,7 +861,7 @@ pub fn read<T: serde::de::DeserializeOwned>(body: &str) -> Result<T, Silent> {
 }
 
 /// Without the address: it says whose character it is.
-fn refused(status: u16) {
+pub fn refused(status: u16) {
     eprintln!("ESI answered {status} to a character");
 }
 

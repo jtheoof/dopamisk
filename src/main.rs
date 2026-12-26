@@ -63,6 +63,8 @@ mod eve_match;
 mod eve_monitor;
 
 #[cfg(unix)]
+mod fleet;
+#[cfg(unix)]
 mod input_actions;
 #[cfg(unix)]
 mod keyboard_listener;

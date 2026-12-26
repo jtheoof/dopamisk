@@ -133,6 +133,10 @@ impl Eve {
                 let max_age = format!("Cache-Control: max-age={}\r\n", self.max_age);
                 (200, max_age, place.to_string())
             }
+            "/characters/7/fleet" => match self.docked {
+                true => plain(404, r#"{"error":"Character is not in a fleet"}"#.into()),
+                false => plain(200, r#"{"role":"squad_commander"}"#.into()),
+            },
             way if way.starts_with("/ui/autopilot/waypoint?") => plain(204, String::new()),
             "/characters/7/assets/names" => plain(200, r#"[{"item_id":1,"name":"Box"}]"#.into()),
             "/universe/structures/1" => plain(403, r#"{"error":"Forbidden"}"#.into()),
@@ -813,4 +817,26 @@ fn a_token_signed_with_rsa_is_read() {
     assert!(matches!(late, Err(Problem::BadToken(_))));
     let none = keys.to_string().replace("RS256", "ES256");
     assert!(sso::who_by(&none, TOKEN, CLIENT, 2_000_000_000).is_err());
+}
+
+#[test]
+fn what_may_not_be_there_is_no_trouble() {
+    let world = world();
+    let find = |path| {
+        let found: Result<Option<serde_json::Value>, _> = world.logins.find(ANA, Use::Docked, path);
+        found
+    };
+    let other = world
+        .logins
+        .find::<serde_json::Value>(ANA, Use::Fleet, "characters/7/fleet");
+    assert_eq!(other, Err(Problem::Lacks(Use::Fleet)), "an old login");
+    assert_eq!(find("characters/7/fleet"), Ok(None));
+    // Those who count on it hear that there's no answer, as ever.
+    assert_eq!(
+        world
+            .logins
+            .get::<serde_json::Value>(ANA, Use::Docked, "characters/7/nowhere"),
+        Err(Problem::NoAnswer)
+    );
+    assert_eq!(find("universe/structures/1"), Err(Problem::Forbidden));
 }

@@ -22,6 +22,7 @@ use x11rb::wrapper::ConnectionExt as _;
 use x11rb::COPY_DEPTH_FROM_PARENT;
 
 use crate::eve_settings::accounts::Accounts;
+use crate::fleet::Mark;
 use crate::preview_layout;
 
 use super::render::{
@@ -30,8 +31,8 @@ use super::render::{
 };
 use super::{
     opacity_to_cardinal, DragState, MutexExt as _, PreviewManager, BORDER_WIDTH, CHROME_DARK,
-    DOPAMISK_CREAM, DOPAMISK_RED, PREVIEW_HEIGHT, PREVIEW_WIDTH, TITLE_FONT_PX, TITLE_STRIP_HEIGHT,
-    TITLE_TEXT_LEFT_PAD,
+    DOPAMISK_CREAM, DOPAMISK_RED, MARK_PAD, PREVIEW_HEIGHT, PREVIEW_WIDTH, TITLE_FONT_PX,
+    TITLE_STRIP_HEIGHT, TITLE_TEXT_LEFT_PAD,
 };
 
 /// Owns one preview window's resources. Drop releases everything in
@@ -86,6 +87,8 @@ pub(super) struct OwnedPreview {
     pub(super) x: i16,
     pub(super) y: i16,
     pub(super) is_active: bool,
+    /// Whether it commands a fleet, wing or squad.
+    pub(super) mark: Option<Mark>,
     /// True while this preview is unmapped because the "hide active
     /// client's preview" setting is on and this preview's source is the
     /// foreground client. Tracked so the reconcile/active-change passes
@@ -382,6 +385,7 @@ impl PreviewManager {
             x: init_x as i16,
             y: init_y as i16,
             is_active,
+            mark: None,
             // Created mapped; the reconcile pass right after this unmaps
             // it if the hide-active setting says it should start hidden.
             hidden: false,
@@ -449,6 +453,13 @@ impl PreviewManager {
         // OVER blends it onto the chrome strip we just filled.
         let baseline_y = (TITLE_STRIP_HEIGHT as i16 - preview.title_text_h as i16) / 2;
         let baseline_y = baseline_y.max(0);
+        let mut text_w = preview.title_text_w;
+        if let Some(mark) = preview.mark {
+            let right = preview.width as i16 - MARK_PAD as i16;
+            let strip = (0, TITLE_STRIP_HEIGHT);
+            let end = self.paint_mark(preview.render_picture, mark, right, strip)?;
+            text_w = text_w.min((end - TITLE_TEXT_LEFT_PAD).max(0) as u16);
+        }
         conn.render_composite(
             PictOp::OVER,
             preview.title_picture,
@@ -460,7 +471,7 @@ impl PreviewManager {
             0,
             TITLE_TEXT_LEFT_PAD,
             baseline_y,
-            preview.title_text_w,
+            text_w,
             preview.title_text_h,
         )?;
 

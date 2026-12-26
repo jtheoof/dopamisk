@@ -110,6 +110,7 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::{
 use crate::config::{DisplayMode, LiveSettings, OutputChoice, MIN_PREVIEW_FPS};
 use crate::cycle_state::CycleState;
 use crate::eve_settings::accounts::Accounts;
+use crate::fleet::{self, Mark};
 use crate::preview_common::{
     focus_keeps_previews, preview_should_hide, snap_position, DragRect, DragState, FocusGate,
     DRAG_THRESHOLD_PX, SNAP_THRESHOLD_PX,
@@ -119,7 +120,7 @@ use crate::preview_positions::{self, PreviewPositions};
 use crate::preview_x11::{
     list_window_height, thumbnail_size, BORDER_WIDTH, LIST_BORDER, LIST_ROW_HEIGHT,
     LIST_ROW_LEFT_PAD, LIST_ROW_RIGHT_PAD, LIST_ROW_TOP_PAD, LIST_TITLE_STRIP_HEIGHT, LIST_WIDTH,
-    TITLE_STRIP_HEIGHT, TITLE_TEXT_LEFT_PAD,
+    MARK_GAP, MARK_PAD, TITLE_STRIP_HEIGHT, TITLE_TEXT_LEFT_PAD,
 };
 use crate::text_render::{self, Antialias, TextFont, TextMask};
 use crate::theme::{ListPalette, PreviewTheme, Rgb};
@@ -342,6 +343,8 @@ struct Preview {
     /// Kept alive while the compositor shows it; sctk frees it on release.
     chrome_buf: Option<smithay_client_toolkit::shm::slot::Buffer>,
     title_mask: TextMask,
+    /// Whether it commands a fleet, wing or squad.
+    mark: Option<Mark>,
     is_active: bool,
     capture: Capture,
     drag: DragState,
@@ -406,6 +409,8 @@ struct ListWindow {
     buf: Option<smithay_client_toolkit::shm::slot::Buffer>,
     /// Character names, one row each, in cycle order.
     names: Vec<String>,
+    /// Those of them who command a fleet, wing or squad.
+    marks: Vec<Option<Mark>>,
     row_masks: Vec<TextMask>,
     drag: DragState,
     press_local: (f64, f64),
@@ -967,6 +972,17 @@ impl Manager {
             }
         }
 
+        // Who commands, as it changes.
+        let ink = self.live.lock_recover().commander_color;
+        let marked = self.previews.values_mut().filter_map(|p| {
+            let mark = fleet::mark(&p.name, ink);
+            (std::mem::replace(&mut p.mark, mark) != mark).then_some(p.id)
+        });
+        let marked: Vec<u64> = marked.collect();
+        for id in marked {
+            self.draw_chrome(id);
+        }
+
         if opacity != self.last_applied_opacity {
             self.last_applied_opacity = opacity;
             for p in self.previews.values() {
@@ -1314,6 +1330,7 @@ impl Manager {
                 self.antialias
                     .unwrap_or_else(|| self.output_antialias(&output)),
             ),
+            mark: fleet::mark(name, self.live.lock_recover().commander_color),
             is_active: self.active_character.as_deref() == Some(name),
             capture: Capture {
                 source,
@@ -1368,6 +1385,7 @@ impl Manager {
             text,
             self.theme.background,
             &p.title_mask,
+            p.mark,
         );
 
         let surface = p.layer.wl_surface();
@@ -1440,13 +1458,18 @@ impl Manager {
             }
         }
 
+        let marks = self.marks(&names);
         let Some(list) = &mut self.list else {
             if let Err(e) = self.create_list(qh, names, target) {
                 eprintln!("Create Wayland list window failed: {e:#}");
             }
             return;
         };
+        let is_marked = std::mem::replace(&mut list.marks, marks) != list.marks;
         if list.names == names {
+            if is_marked {
+                self.draw_list();
+            }
             return;
         }
         let row_px = self.title_font_px.min(LIST_ROW_MAX_EM_PX);
@@ -1521,6 +1544,7 @@ impl Manager {
             height: h,
             configured: false,
             buf: None,
+            marks: self.marks(&names),
             names,
             row_masks,
             drag: DragState::default(),
@@ -1532,6 +1556,12 @@ impl Manager {
         list.layer.commit();
         self.list = Some(list);
         Ok(())
+    }
+
+    /// The marks of these characters.
+    fn marks(&self, names: &[String]) -> Vec<Option<Mark>> {
+        let ink = self.live.lock_recover().commander_color;
+        names.iter().map(|n| fleet::mark(n, ink)).collect()
     }
 
     fn draw_list(&mut self) {
@@ -1560,6 +1590,7 @@ impl Manager {
             &self.list_palette,
             &self.list_title,
             &list.row_masks,
+            &list.marks,
             active,
         );
         let surface = list.layer.wl_surface();
@@ -2227,7 +2258,9 @@ fn list_row_at(y: f64, rows: usize) -> Option<usize> {
 /// Paint the list window: `subtle` border, `accent` title strip with the
 /// centred wordmark in `on_accent`, `background` body, rows in `text`,
 /// the active row in `accent` with a ▸ marker (drawn, so any row font
-/// works). `canvas` is ARGB8888 little-endian.
+/// works), commanders' marks at the rows' right end. `canvas` is ARGB8888
+/// little-endian.
+#[allow(clippy::too_many_arguments)]
 fn paint_list(
     canvas: &mut [u8],
     w: usize,
@@ -2235,6 +2268,7 @@ fn paint_list(
     pal: &ListPalette,
     title: &TextMask,
     rows: &[TextMask],
+    marks: &[Option<Mark>],
     active: Option<usize>,
 ) {
     let px = |c: Rgb| [c.2, c.1, c.0, 0xff];
@@ -2299,6 +2333,11 @@ fn paint_list(
         let clipped = TextMask {
             height: mask.height.min((row_top + row_h).saturating_sub(text_top)),
             ..mask.clone()
+        };
+        let right = w.saturating_sub(border + MARK_PAD);
+        let text_w = match marks.get(i).copied().flatten() {
+            Some(mark) => paint_mark(canvas, (w, h), mark, right, (row_top, row_h)) - left,
+            None => text_w,
         };
         text_render::blend_mask(canvas, w, h, left, text_top, text_w, &clipped, color);
     }
@@ -2389,12 +2428,11 @@ fn apply_opacity(p: &Preview, percent: u32) {
     }
 }
 
-/// Paint title strip + border in `chrome`, the thumbnail well in black,
-/// and blend the pre-rasterized title text in cream. `canvas` is
-/// ARGB8888 little-endian (B, G, R, A byte order).
 /// Paint title strip + border in `chrome`, the thumbnail well in
-/// `background`, and blend the title text in `text_color`. `canvas` is
+/// `background`, and blend the title text in `text_color`, with a
+/// commander's mark at the strip's right end. `canvas` is
 /// ARGB8888 little-endian (B, G, R, A byte order).
+#[allow(clippy::too_many_arguments)]
 fn paint_chrome(
     canvas: &mut [u8],
     w: usize,
@@ -2403,6 +2441,7 @@ fn paint_chrome(
     text_color: Rgb,
     background: Rgb,
     text: &TextMask,
+    mark: Option<Mark>,
 ) {
     let px = |c: Rgb| [c.2, c.1, c.0, 0xff];
     let chrome_px = px(chrome);
@@ -2428,16 +2467,42 @@ fn paint_chrome(
         height: text.height.min(title_h.saturating_sub(top)),
         ..text.clone()
     };
+    let end = match mark {
+        Some(mark) => paint_mark(
+            canvas,
+            (w, h),
+            mark,
+            w.saturating_sub(MARK_PAD),
+            (0, title_h),
+        ),
+        None => w.saturating_sub(left),
+    };
     text_render::blend_mask(
         canvas,
         w,
         h,
         left,
         top,
-        w.saturating_sub(left * 2),
+        end.saturating_sub(left),
         &clipped,
         text_color,
     );
+}
+
+/// Paint a commander's mark that ends at `right`, in the middle of a strip
+/// (its top and height). Where a name before it has to end.
+fn paint_mark(
+    canvas: &mut [u8],
+    size: (usize, usize),
+    mark: Mark,
+    right: usize,
+    (top, height): (usize, usize),
+) -> usize {
+    let picture = text_render::chevrons(mark.role.chevrons(), mark.ink);
+    let left = right.saturating_sub(picture.width);
+    let top = top + height.saturating_sub(picture.height) / 2;
+    text_render::blend_picture(canvas, size, (left, top), &picture);
+    left.saturating_sub(MARK_GAP)
 }
 
 // ============================================================================
@@ -3116,6 +3181,7 @@ mod tests {
                 &pal,
                 &TextMask::default(),
                 &masks,
+                &[None; 3],
                 Some(1),
             );
 
@@ -3216,6 +3282,7 @@ mod tests {
             positions_locked: true,
             show_previews: true,
             hide_active_preview: false,
+            commander_color: None,
             hide_previews_unless_eve_focused: false,
             preview_output: None,
             outputs: Vec::new(),
@@ -3376,6 +3443,7 @@ mod tests {
             positions_locked: true,
             show_previews: true,
             hide_active_preview: false,
+            commander_color: None,
             hide_previews_unless_eve_focused: false,
             preview_output: None,
             outputs: Vec::new(),
@@ -3492,6 +3560,7 @@ mod tests {
             t.active_text,
             t.background,
             &TextMask::default(),
+            None,
         );
         let at = |x: usize, y: usize| &canvas[(y * w + x) * 4..(y * w + x) * 4 + 4];
         let frost = [t.active.2, t.active.1, t.active.0, 0xff];
@@ -3502,6 +3571,38 @@ mod tests {
         // Thumbnail well is the theme background, opaque.
         let bg = [t.background.2, t.background.1, t.background.0, 0xff];
         assert_eq!(at(20, TITLE_STRIP_HEIGHT as usize + 2), bg);
+    }
+
+    #[test]
+    fn a_long_name_ends_before_the_mark() {
+        let (w, h) = (200usize, 100usize);
+        let t = crate::theme::Theme::NORD_DARK.preview;
+        let name = TextMask {
+            width: 300,
+            height: 8,
+            baseline: 8,
+            subpixel: false,
+            data: vec![255; 300 * 8],
+        };
+        let paint = |mark| {
+            let mut canvas = vec![0u8; w * h * 4];
+            let (chrome, text) = t.chrome(true);
+            paint_chrome(&mut canvas, w, h, chrome, text, t.background, &name, mark);
+            canvas
+        };
+        let (role, ink) = (crate::fleet::Role::Squad, crate::theme::COMMANDER);
+        let (plain, marked) = (paint(None), paint(Some(Mark { role, ink })));
+        let y = TITLE_STRIP_HEIGHT as usize / 2;
+        let ends = |canvas: &[u8]| {
+            (0..w)
+                .filter(|&x| pixel(canvas, w, x, y) == t.active_text)
+                .max()
+        };
+        assert_eq!(ends(&plain), Some(w - TITLE_TEXT_LEFT_PAD as usize - 1));
+        let mark = text_render::chevrons(1, ink).width;
+        assert_eq!(ends(&marked), Some(w - MARK_PAD - mark - MARK_GAP - 1));
+        let is_ink = |x| (0..TITLE_STRIP_HEIGHT as usize).any(|y| pixel(&marked, w, x, y) == ink);
+        assert!((0..w).any(is_ink));
     }
 
     #[test]
@@ -3516,7 +3617,16 @@ mod tests {
             data: vec![255; 4],
         };
         let t = crate::theme::Theme::DOPAMISK.preview;
-        paint_chrome(&mut canvas, w, h, t.inactive, t.text, t.background, &text);
+        paint_chrome(
+            &mut canvas,
+            w,
+            h,
+            t.inactive,
+            t.text,
+            t.background,
+            &text,
+            None,
+        );
         let top = (TITLE_STRIP_HEIGHT as usize - 2) / 2;
         let off = (top * w + TITLE_TEXT_LEFT_PAD as usize) * 4;
         assert_eq!(&canvas[off..off + 3], &[t.text.2, t.text.1, t.text.0]);

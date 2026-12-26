@@ -25,7 +25,7 @@ use super::{
     list_window_height, DragState, MutexExt as _, PreviewManager, DOPAMISK_CREAM, DOPAMISK_GOLD,
     DOPAMISK_RED, LIST_BORDER, LIST_ROW_FONT_PX, LIST_ROW_HEIGHT, LIST_ROW_LEFT_PAD,
     LIST_ROW_RIGHT_PAD, LIST_ROW_TOP_PAD, LIST_TEXT_BLACK, LIST_TITLE_FONT_PX,
-    LIST_TITLE_STRIP_HEIGHT, LIST_WIDTH,
+    LIST_TITLE_STRIP_HEIGHT, LIST_WIDTH, MARK_PAD,
 };
 
 /// Owned per-row text resources for the list-view window. Active and
@@ -385,6 +385,7 @@ impl PreviewManager {
         let max_text_w =
             (list.width as i16 - LIST_BORDER as i16 * 2 - LIST_ROW_LEFT_PAD - LIST_ROW_RIGHT_PAD)
                 .max(0) as u16;
+        let ink = self.live.lock_recover().commander_color;
         let mut row_top = LIST_BORDER as i16 + LIST_TITLE_STRIP_HEIGHT as i16 + LIST_ROW_TOP_PAD;
         for name in &list.last_names {
             if let Some(row) = list.rows.get(name) {
@@ -397,7 +398,18 @@ impl PreviewManager {
                 } else {
                     row.black_picture
                 };
-                let composite_w = row.text_w.min(max_text_w);
+                let left = LIST_BORDER as i16 + LIST_ROW_LEFT_PAD;
+                let room = match crate::fleet::mark(name, ink) {
+                    Some(mark) => {
+                        let right = (list.width - LIST_BORDER) as i16 - MARK_PAD as i16;
+                        // The text is at the top of its row: so is this.
+                        let strip = (row_top, row.text_h);
+                        let end = self.paint_mark(list.dst_picture, mark, right, strip)?;
+                        (end - left).max(0) as u16
+                    }
+                    None => max_text_w,
+                };
+                let composite_w = row.text_w.min(room);
                 conn.render_composite(
                     PictOp::OVER,
                     pic,

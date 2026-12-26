@@ -24,14 +24,18 @@ mod layout;
 
 use super::{Screen, Shared};
 use crate::config::{Config, DisplayMode, DockSide, OutputChoice, MIN_PREVIEW_FPS};
+use crate::eve_login::Problem;
+use crate::fleet::Reach;
+use crate::theme::{hex, parse_hex, Rgb, COMMANDER, COMMANDERS};
 use canvas::Canvas;
 use layout::Layout;
 
+use crate::panel::app::show_screen;
 use crate::panel::history::{Arrival, Place};
 use crate::panel::kit::{
-    column, columns, icons, row, set_text, Button, Checkbox, Choices, Dropdown, FormRow, HelpIcon,
-    InputEvent, InputState, Note, Radios, Section, SelectItem, Slider, SliderEvent, SliderState,
-    StepAction, Tabs, TextInput, Tone,
+    column, columns, icons, row, set_text, Button, Checkbox, Choices, Colors, Dropdown, FormRow,
+    HelpIcon, InputEvent, InputState, Link, Note, Radios, Section, SelectItem, Slider, SliderEvent,
+    SliderState, StepAction, Tabs, TextInput, Tip as _, Tone,
 };
 use crate::panel::layer;
 use crate::panel::theme::{color, size, text, tokens};
@@ -143,6 +147,18 @@ impl Display {
     fn set_hide_active(&mut self, on: bool, cx: &mut Context<Self>) {
         self.shared.live(|l| l.hide_active_preview = on);
         self.shared.edit(cx, move |c| c.hide_active_preview = on);
+    }
+
+    fn set_mark_commanders(&mut self, on: bool, cx: &mut Context<Self>) {
+        let ink = self.shared.config(cx).commander_color();
+        self.shared.live(|l| l.commander_color = on.then_some(ink));
+        self.shared.edit(cx, move |c| c.mark_fleet_commanders = on);
+    }
+
+    fn set_commander_color(&mut self, ink: Rgb, cx: &mut Context<Self>) {
+        let on = self.shared.config(cx).mark_fleet_commanders;
+        self.shared.live(|l| l.commander_color = on.then_some(ink));
+        self.shared.edit(cx, move |c| c.set_commander_color(ink));
     }
 
     fn set_hide_unfocused(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -261,6 +277,7 @@ impl Display {
                     return false;
                 }
                 s.read_published(cx);
+                s.shared.logins.update(cx, |l, cx| l.sync(cx));
                 true
             });
             if !matches!(go_on, Ok(true)) {
@@ -308,6 +325,8 @@ impl Screen for Display {
         if visible {
             self.read_published(cx);
             self.poll(cx);
+            // Who can be marked.
+            self.shared.logins.update(cx, |l, cx| l.look(cx));
         }
         self.show_layout(cx);
     }
@@ -486,6 +505,8 @@ pub struct DisplayView {
     monitor: Choices<Monitor>,
     dock_monitor: Choices<Monitor>,
     fields: Vec<FieldWidgets>,
+    /// The commanders' colour, as text.
+    ink: Entity<InputState>,
     canvas: Entity<Canvas>,
     _subs: Vec<Subscription>,
 }
@@ -560,6 +581,22 @@ impl DisplayView {
                 input,
             });
         }
+        let ink = cx.new(|cx| InputState::new(window, cx));
+        subs.push(
+            cx.subscribe_in(&ink, window, |this, input, ev: &InputEvent, window, cx| {
+                if let InputEvent::Blur | InputEvent::PressEnter { .. } = ev {
+                    if let Some(ink) = parse_hex(&input.read(cx).value()) {
+                        this.state
+                            .update(cx, |s, cx| s.set_commander_color(ink, cx));
+                    }
+                    // The one kept, or the old one.
+                    let ink = hex(this.shared.config(cx).commander_color());
+                    set_text(input, &ink, window, cx);
+                }
+            }),
+        );
+        // Who has to log in again.
+        subs.push(cx.observe(&shared.logins, |_, _, cx| cx.notify()));
         let layout = state.read(cx).layout.clone();
         let canvas = cx.new(|cx| Canvas::new(&layout, shared, window, cx));
         let mut view = DisplayView {
@@ -569,6 +606,7 @@ impl DisplayView {
             monitor,
             dock_monitor,
             fields,
+            ink,
             _subs: subs,
         };
         view.show(window, cx);
@@ -610,6 +648,9 @@ impl DisplayView {
             if !f.input.read(cx).focus_handle(cx).is_focused(window) {
                 self.show_number(f.field, &f.input, window, cx);
             }
+        }
+        if !self.ink.read(cx).focus_handle(cx).is_focused(window) {
+            set_text(&self.ink, &hex(config.commander_color()), window, cx);
         }
         let outputs = state.read(cx).published.outputs.clone();
         let configured = config.preview_output.clone();
@@ -773,6 +814,94 @@ impl DisplayView {
         })
     }
 
+    /// The mark of who commands a fleet, and its colour: on the previews and
+    /// in the client list. While no login allows it, it's disabled and looks
+    /// off, but what the player chose is kept: it comes back with a login.
+    fn commanders(&self, config: &Config, cx: &App) -> AnyElement {
+        let reach = Reach::of(&self.shared.logins.read(cx).known);
+        let can = reach.anybody();
+        let on = config.mark_fleet_commanders && can;
+        let ink = config.commander_color();
+        let pick = {
+            let state = self.state.clone();
+            move |ink, cx: &mut App| state.update(cx, |s, cx| s.set_commander_color(ink, cx))
+        };
+        let reset = pick.clone();
+        let colors = COMMANDERS.map(|(name, ink)| (name, ink.into()));
+        let choice = Colors::new("commander-color", colors)
+            .selected(COMMANDERS.iter().position(|c| c.1 == ink))
+            .disabled(!on)
+            .on_select(move |i, _, cx| pick(COMMANDERS[i].1, cx));
+        let own = row()
+            .flex_nowrap()
+            .child(
+                div().w(size::COLOR_FIELD).child(
+                    TextInput::new(&self.ink)
+                        .accessibility_label("Commander colour, as #RRGGBB")
+                        .disabled(!on),
+                ),
+            )
+            .child(
+                Button::new("reset-commander-color", "Reset")
+                    .disabled(!on || ink == COMMANDER)
+                    .on_click(move |_, _, cx| reset(COMMANDER, cx)),
+            );
+        let lacks = reach.says().filter(|_| on || !can).map(|says| {
+            let label = match reach {
+                Reach::Trouble(Problem::Locked) => "Unlock on Characters",
+                Reach::Trouble(_) => "Open Characters",
+                _ => "Log In on Characters",
+            };
+            let link = Link::to("commander-logins", label, |cx| {
+                show_screen("EVE Logins", cx)
+            });
+            let says = div()
+                .id("commander-lacks")
+                .child(Note::new(says, Tone::Secondary));
+            let says = match &reach {
+                Reach::Without(who, _) => says.tip(who.join("\n")),
+                _ => says,
+            };
+            column(size::S2)
+                .child(says)
+                .child(div().flex().text_size(text::BODY).child(link))
+        });
+        let color = can.then(|| {
+            column(size::S4)
+                .child(Note::new("Commander Colour", Tone::Secondary))
+                .child(choice)
+                .child(own)
+        });
+        let under = column(size::S4)
+            .pl(size::NESTED_INDENT)
+            .pb(size::S4)
+            .children(lacks)
+            .children(color);
+        let mark = self
+            .checkbox(
+                "mark-commanders",
+                "Mark Fleet Commanders",
+                on,
+                Display::set_mark_commanders,
+            )
+            .disabled(!can);
+        let mark = div().id("mark-commanders-why").child(mark);
+        let mark = match why_not(&reach, config.mark_fleet_commanders) {
+            Some(why) => mark.tip(why),
+            None => mark,
+        };
+        let help = HelpIcon::new(
+            "mark-commanders-help",
+            "On the previews and in the client list: one chevron for a squad commander, two for \
+             a wing commander, three for the fleet commander. EVE says it of characters logged \
+             in with it, up to a minute late, and up to three after they join a fleet.",
+        );
+        div()
+            .child(row().child(mark).child(help))
+            .child(under)
+            .into_any_element()
+    }
+
     fn previews_section(
         &self,
         config: &Config,
@@ -801,6 +930,7 @@ impl DisplayView {
                 config.hide_previews_unless_eve_focused,
                 Display::set_hide_unfocused,
             ))
+            .child(self.commanders(config, cx))
             .child(Self::with_help(
                 self.checkbox(
                     "lock-positions",
@@ -1019,6 +1149,30 @@ impl Render for DisplayView {
                 ),
             )
     }
+}
+
+/// Why fleet commanders can't be marked, for the tooltip. `chosen`: they are
+/// to be, once they can.
+fn why_not(reach: &Reach, chosen: bool) -> Option<String> {
+    let (why, once) = match reach {
+        Reach::All | Reach::Without(..) => return None,
+        Reach::OldLogins => (
+            "Your logins are from before EVE was asked who commands a fleet.",
+            "you log in again",
+        ),
+        Reach::NoLogin => (
+            "EVE tells who commands a fleet only to a character that's logged in.",
+            "you log in",
+        ),
+        Reach::Trouble(_) => (
+            "EVE tells who commands a fleet only with a login, and yours can't be read.",
+            "they can",
+        ),
+    };
+    Some(match chosen {
+        true => format!("{why} This turns on by itself once {once}."),
+        false => why.into(),
+    })
 }
 
 #[cfg(test)]

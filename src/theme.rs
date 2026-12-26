@@ -9,6 +9,7 @@
 //!
 //! [preview_colors]                # optional preview-chrome overrides
 //! active = "#88C0D0"
+//! commander = "#FFE02E"           # the mark of a fleet's commanders
 //! ```
 //!
 //! `preview_theme` is accepted as an older name for `theme`. Nord colours
@@ -19,6 +20,20 @@ use crate::config::PreviewColors;
 
 /// An sRGB colour.
 pub type Rgb = (u8, u8, u8);
+
+/// Who commands a fleet, wing or squad: the yellow of EVE's own chevrons.
+pub const COMMANDER: Rgb = (0xff, 0xe0, 0x2e);
+
+/// The colours to choose from for them. None is what a preview has already for
+/// something else: blue and red for the active client, green for one that runs.
+pub const COMMANDERS: [(&str, Rgb); 6] = [
+    ("Yellow", COMMANDER),
+    ("Orange", (0xff, 0x9d, 0x3c)),
+    ("Pink", (0xff, 0x86, 0xc8)),
+    ("Magenta", (0xe0, 0x4f, 0xe0)),
+    ("Violet", (0xb0, 0x8c, 0xff)),
+    ("White", (0xff, 0xff, 0xff)),
+];
 
 /// Colours of a preview's chrome.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,8 +212,12 @@ impl PreviewTheme {
     }
 }
 
+/// What parses back to it.
+pub fn hex((r, g, b): Rgb) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
 /// Parse `#RRGGBB`, `RRGGBB` or `#RGB`.
-#[cfg_attr(not(unix), allow(dead_code))]
 pub fn parse_hex(s: &str) -> Option<Rgb> {
     let hex = s.trim().strip_prefix('#').unwrap_or(s.trim());
     if !hex.chars().all(|c| c.is_ascii_hexdigit()) {

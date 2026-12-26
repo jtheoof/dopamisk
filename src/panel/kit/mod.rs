@@ -6,6 +6,7 @@
 //!   corner, hand cursor, focus ring).
 //! - [`Checkbox`], [`Radios`], [`Slider`]: ours, over gpui-base's
 //!   unstyled widgets (focus, keys, accessibility).
+//! - [`Colors`]: squares of colour to pick from.
 //! - [`Dropdown`] (with [`Choices`]) and [`TextInput`] (with a number
 //!   variant): GPUI Kit's `Select` and `Input` inside our field frame.
 //! - [`CheckList`]: a field that opens a list of checkboxes with counts.
@@ -36,6 +37,8 @@ mod beta;
 mod button;
 mod check_list;
 mod checkbox;
+mod chevrons;
+mod colors;
 mod dropdown;
 mod flag;
 pub mod frame;
@@ -59,6 +62,8 @@ pub use beta::Beta;
 pub use button::{Button, ButtonRow};
 pub use check_list::{CheckLine, CheckList, Checked, Foot, Item as CheckItem};
 pub use checkbox::{mark as check_mark, Checkbox};
+pub use chevrons::chevrons;
+pub use colors::Colors;
 pub use dropdown::{Choice, Choices, Dropdown, Group};
 pub use flag::flag;
 pub use frame::Cut;

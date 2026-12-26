@@ -5,7 +5,7 @@
 //! (`preview_positions::shared`): a drag here moves them at once. They're
 //! saved when it ends, and each change can be taken back.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,6 +13,7 @@ use gpui::{App, AppContext, Context, Entity, RenderImage, Subscription};
 
 use crate::config::Config;
 use crate::eve_settings::accounts::Accounts;
+use crate::fleet::{self, Mark, Role};
 use crate::live_tiles::{self, Tiles};
 use crate::panel::layer;
 use crate::panel::screens::eve_settings::files::{Files, Owner, Who};
@@ -100,6 +101,8 @@ pub struct Layout {
     pub pictures: HashMap<String, Arc<RenderImage>>,
     /// Who has a client running.
     pub running: Vec<String>,
+    /// Who commands a fleet, wing or squad.
+    roles: BTreeMap<String, Role>,
     pub monitors: Vec<Monitor>,
     /// The spots when they were last looked at.
     seen: Spots,
@@ -138,6 +141,7 @@ impl Layout {
             asked: false,
             pictures: HashMap::new(),
             running: Vec::new(),
+            roles: BTreeMap::new(),
             monitors: Vec::new(),
             seen: Spots::new(),
             visible: false,
@@ -247,6 +251,9 @@ impl Layout {
             }
             p.positions.clone()
         });
+        let roles = fleet::roles();
+        changed |= roles != self.roles;
+        self.roles = roles;
         changed |= monitors != self.monitors || running != self.running || spots != self.seen;
         (self.monitors, self.running, self.seen) = (monitors, running, spots);
         if changed {
@@ -267,6 +274,13 @@ impl Layout {
         if let Some(tiles) = &self.tiles {
             tiles.set_width(width);
         }
+    }
+
+    /// The mark that the character's preview has.
+    pub fn mark(&self, name: &str, cx: &App) -> Option<Mark> {
+        let ink = self.shared.config(cx).commander_mark()?;
+        let role = *self.roles.get(name)?;
+        Some(Mark { role, ink })
     }
 
     pub fn size(&self, cx: &App) -> (i32, i32) {

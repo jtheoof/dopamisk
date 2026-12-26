@@ -20,7 +20,7 @@
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, IntoElement, Render,
-    SharedString, Subscription, Window,
+    ScrollHandle, SharedString, Subscription, Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_kit_assets::IconName;
@@ -67,8 +67,13 @@ pub struct Characters {
     search: u64,
     /// Whether EVE Login shows what it's for.
     details: bool,
+    /// A link leads to EVE Login: scroll there, once there's somebody.
+    to_login: bool,
     _subs: Vec<Subscription>,
 }
+
+/// What links call the part of the page with the login.
+const LOGINS: &str = "EVE Logins";
 
 /// A search that's slower than this shows that it's looking.
 const BUSY_AFTER: std::time::Duration = std::time::Duration::from_millis(150);
@@ -84,7 +89,6 @@ enum Looking {
 
 impl Screen for Characters {
     const TITLE: &'static str = "Characters";
-    const ALSO: &'static [&'static str] = &["EVE Logins"];
     const ICON: IconName = icons::CHARACTERS;
     const FILLS: bool = true;
     type View = CharactersView;
@@ -109,6 +113,7 @@ impl Screen for Characters {
             found: None,
             search: 0,
             details: false,
+            to_login: false,
             _subs: subs,
         }
     }
@@ -122,6 +127,15 @@ impl Screen for Characters {
         CharactersView::new(state, shared, window, cx)
     }
 
+    fn has_page(title: &str) -> bool {
+        title == LOGINS
+    }
+
+    fn show_page(&mut self, _: &str, cx: &mut Context<Self>) {
+        self.to_login = true;
+        cx.notify();
+    }
+
     fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.visible = visible;
         if visible {
@@ -132,6 +146,7 @@ impl Screen for Characters {
             self.search += 1;
             self.looking = Looking::No;
             self.found = None;
+            self.to_login = false;
             (self.shared.pilots).update(cx, |p, _| p.close(Viewer::Characters));
         }
         self.files.update(cx, |f, cx| f.shown(visible, cx));
@@ -180,6 +195,23 @@ impl Characters {
         self.accounts = self.shared.accounts(cx);
         if let Some(added) = self.added.take() {
             self.pick(&added, cx);
+        }
+    }
+
+    /// The one picked, or the first who has to log in again if that one
+    /// needn't.
+    fn pick_for_login(&self, cx: &mut Context<Self>) {
+        let known = &self.shared.logins.read(cx).known;
+        let files = self.files.read(cx);
+        let needs = |o: &&Owner| logins::renew(&o.name, known).is_some();
+        let picked = files.picked(Who::Character);
+        let fine = picked.is_some_and(|o| known.logins().iter().any(|l| l.name == o.name));
+        if !fine || picked.as_ref().is_some_and(needs) {
+            return;
+        }
+        let first = files.owners(Who::Character).iter().find(needs);
+        if let Some(id) = first.map(|o| o.id) {
+            (self.files).update(cx, |f, cx| f.pick(Who::Character, id, cx));
         }
     }
 
@@ -389,6 +421,7 @@ pub struct CharactersView {
     /// row: the focus moves on as rows go.
     find_focus: FocusHandle,
     found_focus: Vec<FocusHandle>,
+    scroll: ScrollHandle,
     _subs: Vec<Subscription>,
 }
 
@@ -428,6 +461,7 @@ impl CharactersView {
             new_name,
             find_focus: cx.focus_handle(),
             found_focus: Vec::new(),
+            scroll: ScrollHandle::new(),
             _subs: subs,
         }
     }
@@ -804,6 +838,14 @@ impl Render for CharactersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(window, cx);
         let s = self.state.read(cx);
+        let lands = s.to_login && s.files.read(cx).loaded();
+        if lands {
+            self.state.update(cx, |s, cx| {
+                s.to_login = false;
+                s.pick_for_login(cx);
+            });
+        }
+        let s = self.state.read(cx);
         let found = s.to_add(cx).len();
         let files = s.files.clone();
         while self.found_focus.len() < found {
@@ -812,12 +854,14 @@ impl Render for CharactersView {
         let owner = self.picked(cx).cloned();
         let picked: Vec<u64> = owner.iter().map(|o| o.id).collect();
         let list = files.clone();
-        let picker = picker::picker(
+        let picker = picker::picker_with_logins(
             "characters",
-            Who::Character,
             &files,
             &picked,
-            false,
+            {
+                let known = self.shared.logins.read(cx).known.clone();
+                move |o: &Owner| logins::renew(&o.name, &known)
+            },
             move |id, _, cx| list.update(cx, |f, cx| f.pick(Who::Character, id, cx)),
             &self.shared,
             window,
@@ -826,27 +870,39 @@ impl Render for CharactersView {
         let loaded = files.read(cx).loaded();
         // Moving one to another account may have failed.
         let failed = files.read(cx).result.clone().and_then(Result::err);
+        if lands {
+            // After who it is and what went wrong.
+            self.scroll
+                .scroll_to_item(1 + usize::from(failed.is_some()));
+        }
+        let mut parts: Vec<AnyElement> = Vec::new();
+        parts.extend(failed.map(|e| Note::new(e, Tone::Negative).into_any_element()));
+        if let Some(owner) = owner {
+            let (open, state) = (self.state.read(cx).details, self.state.clone());
+            let toggle = move |cx: &mut App| {
+                state.update(cx, |s, cx| {
+                    s.details = !s.details;
+                    cx.notify();
+                })
+            };
+            let login = logins::section(&owner.name, open, toggle, &self.shared, window, cx);
+            let who = column(size::S12)
+                .child(self.who(&owner, window, cx))
+                .child(self.cycling(&owner, window, cx));
+            parts.push(who.into_any_element());
+            parts.push(login.into_any_element());
+        }
+        if loaded {
+            parts.push(self.adding(window, cx).into_any_element());
+        }
+        // Each a child of what scrolls, for a link to lead to one.
         let page = column(size::SECTION_GAP)
+            .id("character")
+            .size_full()
             .p(size::S16)
-            .children(failed.map(|e| Note::new(e, Tone::Negative)))
-            .children(owner.map(|owner| {
-                let (open, state) = (self.state.read(cx).details, self.state.clone());
-                let toggle = move |cx: &mut App| {
-                    state.update(cx, |s, cx| {
-                        s.details = !s.details;
-                        cx.notify();
-                    })
-                };
-                let login = logins::section(&owner.name, open, toggle, &self.shared, window, cx);
-                column(size::SECTION_GAP)
-                    .child(
-                        column(size::S12)
-                            .child(self.who(&owner, window, cx))
-                            .child(self.cycling(&owner, window, cx)),
-                    )
-                    .child(login)
-            }))
-            .when(loaded, |page| page.child(self.adding(window, cx)));
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .children(parts.into_iter().map(|p| div().flex_none().child(p)));
         div()
             .flex()
             .size_full()
@@ -861,10 +917,12 @@ impl Render for CharactersView {
             )
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .child(page.size_full().overflow_y_scrollbar()),
+                    .child(page)
+                    .vertical_scrollbar(&self.scroll),
             )
     }
 }

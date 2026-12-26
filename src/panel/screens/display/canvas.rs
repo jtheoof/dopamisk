@@ -14,8 +14,9 @@ use gpui::{
 use super::layout::{Layout, Lens};
 use crate::config::DisplayMode;
 use crate::panel::kit::{
-    column, frame, icons, picture, row, set_text, Button, Checkbox, Cut, HelpIcon, InputEvent,
-    InputState, Note, Radios, Section, StepAction, TextInput, Tip as _, Tone, Truncated,
+    chevrons, column, frame, icons, picture, row, set_text, Button, Checkbox, Cut, HelpIcon,
+    InputEvent, InputState, Note, Radios, Section, StepAction, TextInput, Tip as _, Tone,
+    Truncated,
 };
 use crate::panel::screens::characters::DragGhost;
 use crate::panel::screens::eve_settings::picker::{face_of, face_side, want_faces};
@@ -783,6 +784,7 @@ impl Canvas {
         let rect = Rect::new(place.at, size);
         let face = layout.face(place, cx).clone();
         let runs = layout.running.contains(&face);
+        let mark = layout.mark(&face, cx);
         let held = layout.held.as_ref();
         let is_held = held.is_some_and(|h| h.has(place));
         let onto = held.is_some_and(|h| h.onto == Some(place.at)) && is_held;
@@ -860,7 +862,9 @@ impl Canvas {
                             .text_color(color(t.text_strong))
                     }),
             })
-            .child(div().min_w_0().truncate().child(face.clone()));
+            .gap(size::S4)
+            .child(div().flex_1().min_w_0().truncate().child(face.clone()))
+            .children(mark.map(chevrons));
         let badge = number.map(|n| {
             div()
                 .absolute()
@@ -890,6 +894,10 @@ impl Canvas {
         let says = match number {
             Some(n) => format!("{n}, {}", place.who.join(", ")),
             None => place.who.join(", "),
+        };
+        let says = match mark {
+            Some(mark) => format!("{says}; {face}: {}", mark.role.words()),
+            None => says,
         };
         let (who, at, by_key) = (place.who.clone(), place.at, place.who[0].clone());
         let body = div()
