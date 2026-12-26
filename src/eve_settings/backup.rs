@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::sync::Staged;
+use crate::clock::LocalTime;
 
 /// How many backups are kept by default.
 pub const DEFAULT_KEEP: usize = 10;
@@ -93,6 +94,33 @@ impl Backup {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default()
+    }
+
+    /// When it was made, if its folder still has the name it got.
+    pub fn time(&self) -> Option<LocalTime> {
+        LocalTime::of_compact(&self.name())
+    }
+
+    /// What it was made before, in Title Case: "Sync Overview".
+    pub fn before(&self) -> String {
+        let is = |start: &str| self.reason.starts_with(start);
+        match self.reason.as_str() {
+            "overview" => "Overview Change".into(),
+            "import overview" => "Import".into(),
+            "restore overviews" => "Restore for All".into(),
+            _ if is("undo of: ") => "Undo".into(),
+            _ if is("restore of ") => "Restore".into(),
+            _ if is("copy graphics") => "Graphics Copy".into(),
+            _ if is("copy ") => "Sync".into(),
+            other => {
+                let word = |word: &str| {
+                    let mut rest = word.chars();
+                    let first = rest.next().map(char::to_uppercase);
+                    first.into_iter().flatten().chain(rest).collect::<String>()
+                };
+                other.split(' ').map(word).collect::<Vec<_>>().join(" ")
+            }
+        }
     }
 
     /// When it was made, as `YYYY-mm-dd HH:MM:SS` (from its folder name).
@@ -337,6 +365,28 @@ mod tests {
             std::fs::write(p, data).unwrap();
         }
         s
+    }
+
+    #[test]
+    fn says_what_it_was_made_before() {
+        let before = |reason: &str| {
+            let backup = Backup {
+                dir: PathBuf::from("20261226-103305-2"),
+                reason: reason.into(),
+                main: None,
+                settings: PathBuf::new(),
+                files: Vec::new(),
+                created: Vec::new(),
+            };
+            assert_eq!(backup.time().unwrap().compact(), "20261226-103305");
+            backup.before()
+        };
+        assert_eq!(before("sync overview"), "Sync Overview");
+        assert_eq!(before("overview"), "Overview Change");
+        assert_eq!(before("copy Ana Prime's settings"), "Sync");
+        assert_eq!(before("copy graphics from A to B"), "Graphics Copy");
+        assert_eq!(before("undo of: overview"), "Undo");
+        assert_eq!(before("drone groups, overview"), "Drone Groups, Overview");
     }
 
     #[test]

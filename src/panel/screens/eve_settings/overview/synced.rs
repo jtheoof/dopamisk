@@ -34,7 +34,7 @@ pub(super) fn some_of(names: &[String]) -> String {
 }
 
 /// "2 accounts".
-fn accounts(count: usize) -> String {
+pub(super) fn accounts(count: usize) -> String {
     match count {
         1 => "1 account".into(),
         n => format!("{n} accounts"),
@@ -99,7 +99,7 @@ impl Overview {
     /// Whether an account is beside the page: not one that gets the main's
     /// overview, unless there are changes to save or discard.
     pub(super) fn lists(&self, account: u64) -> bool {
-        !self.gets_it(account) || self.draft(account).is_some_and(|d| d.changes() > 0)
+        !self.gets_it(account) || self.draft(account).is_some_and(Draft::is_touched)
     }
 
     pub(super) fn name_of(&self, account: u64, cx: &App) -> String {
