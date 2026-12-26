@@ -1,7 +1,8 @@
 # EVE's game data
 
 Dopamisk has New Eden's systems and EVE's item types built in, for the
-map and for reading intel and d-scans, and the places to mine. They're generated from CCP's
+map and for reading intel and d-scans, the places to mine, and the groups
+an overview lists. They're generated from CCP's
 Static Data Export (SDE) by `scripts/eve-data.py` and committed in
 `assets/eve/`, so a build needs no network. This page says where the data
 comes from and how to update it after an EVE patch.
@@ -74,6 +75,22 @@ with `source`: the SDE URL, `release` and `buildNumber`.
   leftovers are left out by name (`UNUSED` in the script): look at what
   the report says was added for new ones
 
+`overview.json`, read by `src/eve_data/overview.rs`:
+
+- `categories`: `[categoryID, name]`
+- `groups`: `[groupID, name, categoryID]`, what a filter of the overview
+  can show. The SDE doesn't say that: they're the groups of whole
+  categories, but for a few that EVE leaves out (`NOT_LISTED` in the
+  script) and a few of others (`ALSO_LISTED`)
+- `whole`: the IDs of those whole categories: a new group of one is taken
+  as listed
+- `not_listed`: the IDs of the others in these categories
+- `types`: `[groupID, count, names]`, how many types a group has and the
+  names of its first three, as EVE describes types but not groups. Those
+  that aren't published count only where nothing else is in the group, as
+  with NPCs, and CCP's own leftovers never do (`LEFT_OVER` in the script:
+  look at the names after an update)
+
 `words.txt` isn't CCP's: common English words, from the English Speller
 Database, with its notice at the top, which must stay. It doesn't follow
 EVE's patches.
@@ -86,7 +103,7 @@ root:
 1. `python3 scripts/eve-data.py`
 
    It needs Python 3 and nothing else. It downloads the tables
-   (about 160 MB), rewrites the three files, and prints the release and what
+   (about 160 MB), rewrites the four files, and prints the release and what
    changed against the previous file: systems added, removed, renamed,
    moved to another region or constellation, or moved on the map, and
    gates added or removed, and the same for ships and places to mine. With `--from DIR` it reads
@@ -109,7 +126,7 @@ root:
    renamed or moved a landmark, update the test and say so in the
    commit.
 
-4. Commit only the three files in `assets/eve/` (and the script or tests, if they
+4. Commit only the four files in `assets/eve/` (and the script or tests, if they
    had to change, in their own commits), as
    `fix: update EVE's game data to SDE <release>`, with the script's
    report in the body. `fix` makes the next release carry it in its
