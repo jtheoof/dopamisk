@@ -9,6 +9,14 @@ pub struct EveFont {
     pub files: Vec<Vec<u8>>,
 }
 
+/// The same files, for what gpui can't draw with them.
+pub struct Outlines {
+    pub regular: Vec<u8>,
+    pub bold: Option<Vec<u8>>,
+}
+
+impl gpui::Global for Outlines {}
+
 /// Regular is required and names the family. Bold is optional: without
 /// it, bold labels may be drawn in regular.
 const REGULAR: &str = "evesansneue-regular";
@@ -47,13 +55,16 @@ pub fn register(font: Option<EveFont>, who: &str, cx: &mut gpui::App) -> gpui::S
     let Some(font) = font else {
         return ".SystemUIFont".into();
     };
-    let files = font
-        .files
-        .into_iter()
-        .map(std::borrow::Cow::Owned)
-        .collect();
-    match cx.text_system().add_fonts(files) {
-        Ok(()) => font.family.into(),
+    let files = font.files.iter().cloned().map(std::borrow::Cow::Owned);
+    match cx.text_system().add_fonts(files.collect()) {
+        Ok(()) => {
+            let mut files = font.files.into_iter();
+            if let Some(regular) = files.next() {
+                let bold = files.next();
+                cx.set_global(Outlines { regular, bold });
+            }
+            font.family.into()
+        }
         Err(e) => {
             eprintln!("{who}: couldn't load EVE's font ({e}); using the system font");
             ".SystemUIFont".into()

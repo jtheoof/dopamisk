@@ -11,9 +11,7 @@ use gpui_component::select::SelectItem;
 
 use super::blink::Places;
 use super::*;
-use crate::eve_settings::overview_setup::{
-    embolden, label_room, relabel, ALL_BRACKETS, TAB_COLORS,
-};
+use crate::eve_settings::overview_setup::{label_room, relabel, restyle, ALL_BRACKETS, TAB_COLORS};
 use crate::panel::kit::{
     commit_typing, set_text, Choices, Colors, Dropdown, InputEvent, InputState, TextInput,
 };
@@ -110,7 +108,7 @@ impl Render for Ghost {
             .border_1()
             .border_color(color(t.border_primary))
             .text_size(text::BODY)
-            .child(tab_name(&self.0, &t))
+            .child(tab_name(&self.0, t.text))
     }
 }
 
@@ -508,23 +506,37 @@ impl Overview {
         let name = div().flex_1().min_w_0().child(
             TextInput::new(&fields.name).accessibility_label(format!("Name of the tab {said}")),
         );
-        let bold = embolden(&tab.name, !is_bold(&tab.name));
-        let button = Button::new(("bold", id), "B")
-            .selected(is_bold(&tab.name))
-            .disabled(bold.is_none())
-            .accessibility_label("Bold")
-            .tip(match &bold {
-                Some(_) => "Bold",
-                None => "No room for bold: EVE keeps 15 characters, and it takes 3.",
-            })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                commit_typing(window, cx);
-                this.change_tab(id, cx, |tab| {
-                    if let Some(name) = embolden(&tab.name, !is_bold(&tab.name)) {
-                        tab.name = name;
-                    }
+        let styles = Style::ALL.map(|style| {
+            let (key, letter, says) = match style {
+                Style::Bold => ("bold", "B", "Bold"),
+                Style::Italic => ("italic", "I", "Italic"),
+                Style::Underlined => ("underlined", "U", "Underlined"),
+            };
+            let on = style.is_in(&tab.name);
+            let fits = restyle(&tab.name, style, !on).is_some();
+            Button::new((key, id), letter)
+                .pressed(on)
+                .disabled(!fits)
+                .accessibility_label(format!("{says}: {said}"))
+                .tip(match fits {
+                    true => says.to_string(),
+                    false => format!("{says}: no room. EVE keeps 15 characters; this takes 3."),
                 })
-            }));
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    commit_typing(window, cx);
+                    this.change_tab(id, cx, |tab| {
+                        let on = !style.is_in(&tab.name);
+                        if let Some(name) = restyle(&tab.name, style, on) {
+                            tab.name = name;
+                        }
+                    })
+                }))
+        });
+        let styles = div()
+            .flex()
+            .flex_none()
+            .w(size::TAB_STYLES)
+            .children(styles);
         let remove = Button::icon_only(("remove-tab", id), icons::REMOVE, format!("Remove {said}"))
             .bare()
             .small()
@@ -588,7 +600,7 @@ impl Overview {
         );
         let line = || div().flex().items_center().gap(size::S8).px(size::S8);
         let first = line().py(size::S4).child(grip).child(swatch).child(name);
-        let first = first.child(button);
+        let first = first.child(styles);
         let lines = match wide {
             true => vec![first.child(filter).child(brackets).child(remove)],
             false => vec![

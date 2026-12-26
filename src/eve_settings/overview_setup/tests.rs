@@ -401,17 +401,38 @@ fn a_tabs_name_keeps_its_markup_and_its_length() {
     assert_eq!(relabel("<b>  Tëst  </b>", "Everything"), "<b>Everything</");
     assert_eq!(relabel("Old", "a<b>c"), "abc");
     assert_eq!(label_room("<b>x</b>"), 12);
-    assert_eq!(embolden("Combat", true).as_deref(), Some("<b>Combat</b>"));
     assert_eq!(
-        embolden("Everything", true).as_deref(),
+        restyle("Sample", Style::Bold, true).as_deref(),
+        Some("<b>Sample</b>")
+    );
+    assert_eq!(
+        restyle("Everything", Style::Bold, true).as_deref(),
         Some("<b>Everything</")
     );
-    assert_eq!(embolden("Thirteen char", true), None);
+    assert_eq!(restyle("Thirteen char", Style::Bold, true), None);
     assert_eq!(
-        embolden("<b>  Combat  </", false).as_deref(),
-        Some("  Combat  ")
+        restyle("<b>  Sample  </", Style::Bold, false).as_deref(),
+        Some("  Sample  ")
     );
-    assert_eq!(embolden("All", false).as_deref(), Some("All"));
+    assert_eq!(restyle("All", Style::Bold, false).as_deref(), Some("All"));
+}
+
+#[test]
+fn styles_go_together() {
+    let both = restyle("<b>Sample</b>", Style::Italic, true).unwrap();
+    assert_eq!(both, "<i><b>Sample</b");
+    assert!(Style::Bold.is_in(&both) && Style::Italic.is_in(&both));
+    assert_eq!(label(&both), "Sample");
+    let back = restyle(&both, Style::Bold, false).unwrap();
+    assert_eq!(back, "<i>Sample</i>");
+    assert_eq!(restyle(&back, Style::Italic, false).unwrap(), "Sample");
+    let all = restyle(&both, Style::Underlined, true).unwrap();
+    assert_eq!(
+        (all.as_str(), label(&all).as_str()),
+        ("<u><i><b>Sample", "Sample")
+    );
+    assert_eq!(restyle("<i><b>Targets", Style::Underlined, true), None);
+    assert_eq!(relabel(&all, "Mine"), "<u><i><b>Mine");
 }
 
 /// On copies of real files, none of which is ever committed:

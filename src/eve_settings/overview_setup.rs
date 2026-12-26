@@ -308,8 +308,29 @@ pub fn recolor(name: &str, to: Option<Color>) -> String {
     }
 }
 
-pub fn is_bold(name: &str) -> bool {
-    name.contains("<b>")
+/// How a tab's name can be written, by its markup. CCP has all three in its
+/// guide to the client's text, though not for the overview's tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Style {
+    Bold,
+    Italic,
+    Underlined,
+}
+
+impl Style {
+    pub const ALL: [Style; 3] = [Style::Bold, Style::Italic, Style::Underlined];
+
+    fn tag(self) -> &'static str {
+        match self {
+            Style::Bold => "<b>",
+            Style::Italic => "<i>",
+            Style::Underlined => "<u>",
+        }
+    }
+
+    pub fn is_in(self, name: &str) -> bool {
+        name.contains(self.tag())
+    }
 }
 
 /// A tab's name in its parts: the markup before it, spaces, what's to be
@@ -354,29 +375,35 @@ pub fn relabel(name: &str, to: &str) -> String {
     all.chars().take(TAB_NAME.max(count(name))).collect()
 }
 
-/// `name` in bold, or not. None if there's no room for it.
-pub fn embolden(name: &str, bold: bool) -> Option<String> {
-    if bold == is_bold(name) {
+/// `name` in a style, or not. None if there's no room for it.
+pub fn restyle(name: &str, style: Style, on: bool) -> Option<String> {
+    if on == style.is_in(name) {
         return Some(name.into());
     }
-    if bold {
-        let trimmed = match count(name) + 3 <= TAB_NAME {
-            true => name,
-            false => name.trim(),
-        };
-        let fits = count(trimmed) + 3 <= TAB_NAME;
-        let all = format!("<b>{trimmed}</b>");
-        return fits.then(|| all.chars().take(TAB_NAME).collect());
+    let (before, says, after) = parts(name);
+    let before = match on {
+        true => format!("{}{before}", style.tag()),
+        false => before.replace(style.tag(), ""),
+    };
+    // The spaces around it only if there's room.
+    let says = match count(&before) + count(says) <= TAB_NAME {
+        true => says,
+        false => says.trim(),
+    };
+    if on && count(&before) + count(says) > TAB_NAME {
+        return None;
     }
-    let mut out = name.replace("<b>", "").replace("</b>", "");
-    // One that was cut.
-    for cut in ["</b", "</", "<"] {
-        if let Some(rest) = out.strip_suffix(cut) {
-            out = rest.into();
-            break;
-        }
-    }
-    Some(out)
+    // Each is closed again, as far as EVE keeps that: it cuts the end off.
+    let opened: Vec<&str> = before.split_inclusive('>').collect();
+    let known = |tag: &&str| Style::ALL.iter().any(|s| s.tag() == *tag);
+    let after = match opened.iter().all(known) {
+        true => (opened.iter().rev())
+            .map(|tag| tag.replace('<', "</"))
+            .collect(),
+        false => after.to_string(),
+    };
+    let all = format!("{before}{says}{after}");
+    Some(all.chars().take(TAB_NAME.max(count(name))).collect())
 }
 
 impl Tab {

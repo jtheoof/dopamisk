@@ -189,8 +189,8 @@ pub mod size {
     /// What a window has besides the samples, with some room for the lists
     /// under them.
     pub const SAMPLE_REST: Pixels = px(620.);
-    /// The button that makes a tab's name bold.
-    pub const TAB_BOLD: Pixels = px(34.);
+    /// The buttons for how a tab's name is written.
+    pub const TAB_STYLES: Pixels = px(100.);
     /// The list of filters, and the narrowest one of their types gets.
     pub const FILTER_LIST: Pixels = px(240.);
     /// A list of filters to pick from: a pack's have long names.

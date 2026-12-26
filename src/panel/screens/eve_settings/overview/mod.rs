@@ -6,6 +6,7 @@ mod blink;
 mod colours;
 mod filters;
 mod preview;
+mod slanted;
 mod tabs;
 
 use std::collections::{BTreeMap, HashMap};
@@ -19,7 +20,7 @@ use crate::eve_settings::edit;
 use crate::eve_settings::overview_setup::{
     self as setup, color_in, filter_label,
     groups::{Groups, Known},
-    is_bold, label, Setup, Surface, Tab,
+    label, Setup, Style, Surface, Tab,
 };
 use crate::panel::kit::{commit_typing, ContextMenu, MenuItem, Truncated};
 use crate::panel::motion;
@@ -375,18 +376,24 @@ fn window_name(window: usize) -> String {
     }
 }
 
-/// How a tab's name is written, in its colour.
-fn tab_name(tab: &Tab, t: &Tokens) -> gpui::Div {
+/// How a tab's name is written, in its colour or else in `plain`.
+fn tab_name(tab: &Tab, plain: Rgb) -> gpui::Div {
     let said = label(&tab.name);
-    div()
-        .text_color(color(tab.color.map_or(t.text, ink)))
-        .when(is_bold(&tab.name), |d| {
+    let said = match said.is_empty() {
+        true => "(No Name)".to_string(),
+        false => said,
+    };
+    let underlined = Style::Underlined.is_in(&tab.name);
+    let name = div()
+        .text_color(color(tab.color.map_or(plain, ink)))
+        .when(Style::Bold.is_in(&tab.name), |d| {
             d.font_weight(gpui::FontWeight::BOLD)
-        })
-        .child(match said.is_empty() {
-            true => "(No Name)".to_string(),
-            false => said,
-        })
+        });
+    if Style::Italic.is_in(&tab.name) {
+        let text = said.into();
+        return name.child(slanted::Slanted { text, underlined });
+    }
+    name.when(underlined, |d| d.underline()).child(said)
 }
 
 /// What a filter's name is written in.
@@ -400,7 +407,7 @@ impl Overview {
     fn columns(&self) -> gpui::Div {
         let cell = |says: &'static str| Note::new(says, Tone::Secondary).dense();
         let grow = |says| div().flex_1().min_w_0().child(cell(says));
-        let bold = div().flex_none().w(size::TAB_BOLD);
+        let styles = div().flex_none().w(size::TAB_STYLES);
         // The card's edge and the row's.
         div()
             .flex()
@@ -409,7 +416,7 @@ impl Overview {
             .child(div().flex_none().w(size::GRIP))
             .child(div().flex_none().w(size::CHECK_ROW))
             .child(grow("Name"))
-            .child(bold)
+            .child(styles)
             .child(grow("Filter"))
             .child(grow("Brackets in Space"))
             .child(div().flex_none().w(size::TABLE_ROW))
