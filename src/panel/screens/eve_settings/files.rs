@@ -81,8 +81,11 @@ pub struct Save {
     pub reason: &'static str,
     /// Stages them. It runs when those before it are written, so it has to
     /// read the file then.
-    pub make: Box<dyn FnOnce() -> Result<Staged, String> + Send>,
+    pub make: Make,
 }
+
+/// Stages something to write.
+pub type Make = Box<dyn FnOnce() -> Result<Staged, String> + Send>;
 
 /// What was found on the disk.
 #[derive(Default)]
@@ -91,6 +94,9 @@ struct Loaded {
     root: PathBuf,
     accounts: Vec<Owner>,
     characters: Vec<Owner>,
+    /// What Sync's plans are made from.
+    scan: Option<Scan>,
+    known: Accounts,
 }
 
 pub struct Files {
@@ -202,6 +208,12 @@ impl Files {
     /// The folder of the launcher's settings profiles.
     pub fn root(&self) -> Option<&PathBuf> {
         self.loaded.as_ref().map(|l| &l.root)
+    }
+
+    /// What Sync's plans are made from.
+    pub fn scan(&self) -> Option<(&Scan, &Accounts)> {
+        let loaded = self.loaded.as_ref()?;
+        Some((loaded.scan.as_ref()?, &loaded.known))
     }
 
     pub fn loaded(&self) -> bool {
@@ -457,18 +469,38 @@ impl Files {
         make: impl FnOnce() -> Result<Staged, String> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.write_each(reason, done, vec![Box::new(make)], cx);
+    }
+
+    /// The same, one after the other, as each may read what the one before it
+    /// wrote. There's one backup, and Undo takes all of it back.
+    pub fn write_each(
+        &mut self,
+        reason: &str,
+        done: impl Into<String>,
+        makes: Vec<Make>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(loaded) = self.loaded.as_ref().filter(|_| self.can_write()) else {
             return;
         };
         let (root, reason, done) = (loaded.root.clone(), reason.to_string(), done.into());
         let store = self.shared.config(cx).sync.backups();
         self.run("Saving…", cx, move || {
-            let (applied, result) = sync::apply_all(vec![make], &root, &reason, &store);
+            let (applied, result) = sync::apply_all(makes, &root, &reason, &store);
             let said = match &applied {
                 Some(_) => done,
                 None => "Nothing to change.".into(),
             };
-            (applied, result.map(|()| said).map_err(|(_, e)| e))
+            let result = result.map(|()| said).map_err(|(_, e)| match &applied {
+                // Of the one it went wrong with.
+                Some(_) => {
+                    let e = e.trim_end_matches(" Nothing changed.");
+                    format!("Only a part was saved, then: {e}")
+                }
+                None => e,
+            });
+            (applied, result)
         })
         .detach();
     }
@@ -718,6 +750,8 @@ fn found(scan: &Scan, accounts: &Accounts, births: &HashMap<u64, i64>) -> Loaded
         root: scan.layout.root.clone(),
         accounts: all,
         characters,
+        scan: Some(scan.clone()),
+        known: accounts.clone(),
     };
     loaded.arrange(births);
     loaded
@@ -794,6 +828,7 @@ mod tests {
                 owner(2, "Bram Testpilot", main),
                 owner(1, "Ana Prime", main),
             ],
+            ..Loaded::default()
         };
 
         // By name while nothing is known.

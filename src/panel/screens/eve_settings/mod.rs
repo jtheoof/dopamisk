@@ -33,7 +33,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
-pub use files::{Files, Save, Who};
+pub use files::{Files, Make, Save, Who};
 
 use super::{Screen, Shared};
 use crate::panel::history::{Arrival, Place};
@@ -80,6 +80,11 @@ pub trait Page: Render + Sized {
         cx: &mut Context<Self>,
     ) -> Self;
 
+    /// Which of the accounts or characters are beside the page, if not all.
+    fn choice(&self, _cx: &App) -> Option<Choice> {
+        None
+    }
+
     /// What isn't saved, as "3 changes, on Miners": of every account and
     /// character, as changes are kept until Settings closes. It's asked about
     /// then.
@@ -93,9 +98,16 @@ pub trait Page: Render + Sized {
     }
 }
 
+/// What a page has beside it: nothing where there's no choice.
+pub struct Choice {
+    pub listed: Vec<u64>,
+    pub picked: u64,
+}
+
 /// A page behind its type.
 trait AnyPage {
     fn view(&self) -> AnyView;
+    fn choice(&self, cx: &App) -> Option<Choice>;
     fn unsaved(&self, cx: &App) -> Option<String>;
     fn saves(&self, cx: &App) -> Vec<Save>;
 }
@@ -103,6 +115,10 @@ trait AnyPage {
 impl<P: Page> AnyPage for Entity<P> {
     fn view(&self) -> AnyView {
         self.clone().into()
+    }
+
+    fn choice(&self, cx: &App) -> Option<Choice> {
+        self.read(cx).choice(cx)
     }
 
     fn unsaved(&self, cx: &App) -> Option<String> {
@@ -145,6 +161,8 @@ struct SaveRow {
     before: Option<AnyElement>,
     /// The buttons go under the words.
     narrow: bool,
+    /// Said when there are no changes, if there's more to say.
+    unchanged: Option<String>,
 }
 
 impl SaveRow {
@@ -153,13 +171,30 @@ impl SaveRow {
         discard: impl Fn(&mut App) + 'static,
         save: impl Fn(&mut App) + 'static,
     ) -> gpui::Div {
+        let buttons = [
+            Button::new("discard", "Discard")
+                .disabled(!self.can_discard)
+                .on_click(move |_, _, cx| discard(cx)),
+            Button::new("save", "Save")
+                .primary()
+                .disabled(!self.can_save)
+                .on_click(move |_, _, cx| save(cx)),
+        ];
+        self.with(buttons)
+    }
+
+    /// The same, with other buttons.
+    fn with(self, buttons: impl IntoIterator<Item = Button>) -> gpui::Div {
         let says = div().id("changes").min_w_0();
         let says = match (self.problem, self.changes) {
             (Some(problem), _) => says.child(Note::new(problem, Tone::Negative)),
             (None, Some(changes)) => says
                 .child(Note::new(format!("{changes}."), Tone::Secondary))
                 .tip("Every settings profile is backed up first."),
-            (None, None) => says.child(Note::new("No changes.", Tone::Secondary)),
+            (None, None) => {
+                let says_so = self.unchanged.unwrap_or("No changes.".into());
+                says.child(Note::new(says_so, Tone::Secondary))
+            }
         };
         let line = || {
             div()
@@ -173,17 +208,7 @@ impl SaveRow {
             .flex_none()
             .justify_end()
             .children(self.before)
-            .child(
-                Button::new("discard", "Discard")
-                    .disabled(!self.can_discard)
-                    .on_click(move |_, _, cx| discard(cx)),
-            )
-            .child(
-                Button::new("save", "Save")
-                    .primary()
-                    .disabled(!self.can_save)
-                    .on_click(move |_, _, cx| save(cx)),
-            );
+            .children(buttons);
         match self.narrow {
             true => column(size::S8).flex_none().child(says).child(buttons),
             false => line().flex_none().child(says.flex_1()).child(buttons),
@@ -436,13 +461,21 @@ impl Render for EveSettingsView {
         let read = files.read(cx);
         let trouble = read.problem.clone();
         let loaded = read.loaded();
-        let who = SORTED[page].who.filter(|_| trouble.is_none()).map(|who| {
-            let picked = files.read(cx).picked(who);
-            let picked: Vec<u64> = picked.map(|o| o.id).into_iter().collect();
+        let choice = self.pages[page].as_ref().and_then(|p| p.choice(cx));
+        let one = choice.as_ref().is_some_and(|c| c.listed.len() < 2);
+        let who = SORTED[page].who.filter(|_| trouble.is_none() && !one);
+        let who = who.map(|who| {
+            let picked = match &choice {
+                Some(choice) => Some(choice.picked),
+                None => files.read(cx).picked(who).map(|o| o.id),
+            };
+            let picked: Vec<u64> = picked.into_iter().collect();
             let list = files.clone();
-            let picker = picker::picker(
+            let picker = picker::picker_of(
                 "who",
                 who,
+                |o| choice.as_ref().is_none_or(|c| c.listed.contains(&o.id)),
+                None,
                 &files,
                 &picked,
                 false,
