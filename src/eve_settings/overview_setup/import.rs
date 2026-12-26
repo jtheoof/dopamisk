@@ -9,6 +9,19 @@ use crate::eve_settings::choose::{self, Group};
 use crate::eve_settings::marshal::Node;
 use crate::eve_settings::{edit, sync};
 
+/// Whether `root` has the overview of `from`, or none if that has none.
+pub fn is_in(from: &Node, root: &Node) -> bool {
+    sync::same(&choose::copy(from, root, Group::Overview), root)
+}
+
+/// Give a file the overview of `from` as it is, or none if that has none.
+/// Nothing changes if it's the same.
+pub fn restore(from: &Node, root: &mut Node) {
+    if !is_in(from, root) {
+        *root = choose::copy(from, root, Group::Overview);
+    }
+}
+
 pub struct Whole {
     root: Node,
     pub setup: Setup,
@@ -34,9 +47,7 @@ impl Whole {
 
     /// Whether a file has the same already, whenever it was used last.
     pub fn is_in(&self, other: &Whole) -> bool {
-        let mut with = other.root.clone();
-        self.put(&mut with);
-        sync::same(&with, &other.root)
+        is_in(&self.root, &other.root)
     }
 
     /// Put it in a file, changed to `now`.

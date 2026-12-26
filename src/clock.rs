@@ -96,6 +96,25 @@ impl LocalTime {
         )
     }
 
+    /// What [`Self::compact`] wrote, with anything after it.
+    pub fn of_compact(text: &str) -> Option<Self> {
+        let part = |at: std::ops::Range<usize>| -> Option<i64> {
+            let part = text.get(at)?;
+            let digits = part.bytes().all(|b| b.is_ascii_digit());
+            part.parse().ok().filter(|_| digits)
+        };
+        let (month, day) = (part(4..6)?, part(6..8)?);
+        let there = (1..=12).contains(&month) && (1..=31).contains(&day);
+        (there && text.get(8..9) == Some("-")).then_some(LocalTime {
+            year: part(0..4)?,
+            month,
+            day,
+            hour: part(9..11)?,
+            minute: part(11..13)?,
+            second: part(13..15)?,
+        })
+    }
+
     /// `YYYY-mm-ddTHH-MM-SS`: ISO 8601 with dashes for colons, for file
     /// names.
     pub fn file_stamp(&self) -> String {
@@ -133,18 +152,17 @@ mod tests {
 
     #[test]
     fn says_when_something_was() {
-        let at = |month, day, year| LocalTime {
-            year,
-            month,
-            day,
-            hour: 9,
-            minute: 5,
-            second: 7,
-        };
-        let now = at(12, 26, 2026);
-        assert_eq!(now.said(&now), "Today at 09:05");
-        assert_eq!(at(11, 26, 2026).said(&now), "26 November at 09:05");
-        assert_eq!(at(12, 26, 2025).said(&now), "26 December 2025 at 09:05");
+        let at = |text: &str| LocalTime::of_compact(text).unwrap();
+        let now = at("20261226-153000");
+        assert_eq!(at("20261226-090507").said(&now), "Today at 09:05");
+        assert_eq!(at("20261126-203100").said(&now), "26 November at 20:31");
+        assert_eq!(
+            at("20251226-203100").said(&now),
+            "26 December 2025 at 20:31"
+        );
+        for odd in ["", "20261326-090507", "2026-12-26 09:05", "20261226-0905é"] {
+            assert_eq!(LocalTime::of_compact(odd), None, "{odd}");
+        }
     }
 
     #[test]

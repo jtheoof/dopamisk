@@ -745,6 +745,8 @@ taken:
 | Go Back to It | opens a form again that was left with changes | after the line over the list that says so |
 | Save, Cancel | keep or drop the changes of a form | under the form, Save last and primary |
 | Switch … Off ("Switch Filters Off") | switches off all that are on, and removes none | under the line that says nothing is left to show |
+| Import From | shows what another account has, or what was there before a change, in the place of what's shown, as a change that isn't saved yet | a menu button, right of the line on top that says whose it is |
+| Restore for All | gives every account its own back from the backup that's shown | right of the line that says what's imported, over the page's Save |
 | Undo | takes back the last thing done | after the line that says it was done |
 | Check | asks an address once, to see what it says | beside the key or the cookie, in the form of a source or a website |
 | Pause, Resume | stops asking a source, and goes on | on its row |

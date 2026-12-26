@@ -42,9 +42,14 @@ impl Draft {
     /// How many changes there are to save.
     fn changes(&self) -> usize {
         match &self.import {
-            Some(import) => 1 + self.now.changes(&import.whole.setup),
+            Some(import) => usize::from(!import.same) + self.now.changes(&import.whole.setup),
             None => self.now.changes(&self.file),
         }
+    }
+
+    /// Whether there's anything to discard.
+    fn is_touched(&self) -> bool {
+        self.import.is_some() || self.changes() > 0
     }
 }
 
@@ -510,7 +515,7 @@ impl Overview {
         let count = draft.changes();
         let changed = owner.filter(|_| count > 0);
         let idle = self.saving.is_none();
-        let touched = count > 0;
+        let touched = draft.is_touched();
         let syncs = self.syncing().is_some_and(|s| s.account == account);
         let buttons = if syncs && !touched {
             self.sync_button(account, cx).into_iter().collect()
