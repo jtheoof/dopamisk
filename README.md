@@ -616,6 +616,8 @@ sudo apt install libgbm-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev li
 
 Dopamisk is inspired by [Nicotine](https://github.com/isomerc/nicotine), the EVE multiboxing tool by [Isomerc](https://github.com/isomerc). It started as a fork of Nicotine, and its multiboxing features build on Isomerc's work. Thank you!
 
+The pages for EVE's own settings are inspired by [EVE Wrench](https://github.com/eve-wrench/eve-wrench-app), whose lists of confirmations and drones Dopamisk uses. Thank you!
+
 ## License
 
-MIT, see [LICENSE](LICENSE.md), which keeps Isomerc's copyright for the code from Nicotine, and Nohus's for the parts inspired by [Rift](https://riftforeve.online) (MIT).
+MIT, see [LICENSE](LICENSE.md), which keeps Isomerc's copyright for the code from Nicotine, Nohus's for the parts inspired by [Rift](https://riftforeve.online) (MIT), and Tim Kunze's for those from EVE Wrench (MIT).
