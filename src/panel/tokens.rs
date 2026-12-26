@@ -13,6 +13,12 @@ pub struct Rgb(pub u32);
 pub const WHITE: Rgb = Rgb(0xffffff);
 pub const BLACK: Rgb = Rgb(0x000000);
 
+impl From<crate::theme::Rgb> for Rgb {
+    fn from((r, g, b): crate::theme::Rgb) -> Rgb {
+        Rgb::from_channels([r, g, b])
+    }
+}
+
 impl Rgb {
     pub fn channels(self) -> [u8; 3] {
         [(self.0 >> 16) as u8, (self.0 >> 8) as u8, self.0 as u8]

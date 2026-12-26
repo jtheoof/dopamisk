@@ -276,6 +276,7 @@ mod tests {
                 positions_locked: false,
                 show_previews: true,
                 hide_active_preview: false,
+                commander_color: None,
                 hide_previews_unless_eve_focused: false,
                 preview_output: None,
                 outputs: Vec::new(),

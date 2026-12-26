@@ -20,7 +20,7 @@ const HELP: &str = "Some things only a character can see, so EVE tells them to D
      doesn't count any more.";
 
 const SUMMARY: &str =
-    "Reads your location, contacts, notifications and assets, and sets destinations.";
+    "Reads your location, contacts, notifications, assets and fleet role, and sets destinations.";
 
 const STAYS: &str = "Your login stays on this computer, in your system's keyring. What EVE sends \
      back is used only here: Dopamisk has no server, and sends none of it to us or anyone else. \
@@ -36,7 +36,7 @@ struct Permission {
     uses: &'static [Use],
 }
 
-const PERMISSIONS: [Permission; 6] = [
+const PERMISSIONS: [Permission; 7] = [
     Permission {
         what: "Where you are, and whether you're docked",
         used_by: "Alerts, Overview Threats, Map",
@@ -66,6 +66,12 @@ const PERMISSIONS: [Permission; 6] = [
         used_by: "Assets, Map, Alerts, Intel",
         short: "structures, structure search",
         uses: &[Use::Structures, Use::Search],
+    },
+    Permission {
+        what: "Your role in your fleet",
+        used_by: "Marking fleet commanders on previews and in the client list",
+        short: "fleet",
+        uses: &[Use::Fleet],
     },
     Permission {
         what: "Set destinations and waypoints",
@@ -235,6 +241,14 @@ pub fn without(logins: &[&str], characters: &[String]) -> Vec<String> {
     characters.iter().filter(has).cloned().collect()
 }
 
+/// Why the character `name` has to log in again, if it's logged in and does.
+pub fn renew(name: &str, known: &Known) -> Option<String> {
+    let mut all = known.logins().iter();
+    let login = all.find(|l| l.name.eq_ignore_ascii_case(name))?;
+    let (why, tone) = says(login);
+    (tone != Tone::Secondary).then_some(why)
+}
+
 /// "a, b and c", however many: it's what the player allows.
 fn all_of(words: &[&str]) -> String {
     match words {
@@ -312,11 +326,16 @@ mod tests {
         assert_eq!(
             used,
             "Log in again for EVE's notifications, assets, home station and jump clones, names of structures, structures of \
-             a system, setting destinations and telling friends from hostiles."
+             a system, setting destinations, telling friends from hostiles and marking fleet commanders."
         );
         assert!(tone == Tone::Normal);
         login.taken_back = true;
         assert!(says(&login).0.contains("log in again"));
+        let ben = Login::made_up(8, "Ben Sample", &Use::ALL);
+        let known = Known::Read(vec![login, ben]);
+        assert!(renew("ana prime", &known).is_some());
+        assert_eq!(renew("Ben Sample", &known), None);
+        assert_eq!(renew("Cid Solace", &known), None);
         let characters = ["ana prime".to_string(), "Ben".to_string()];
         assert_eq!(without(&["Ana Prime"], &characters), ["Ben"]);
     }

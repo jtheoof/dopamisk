@@ -68,10 +68,12 @@ pub enum Use {
     Clones,
     /// Which structures a system has, of those the character may see.
     Search,
+    /// What the character commands in its fleet, for the mark on its preview.
+    Fleet,
 }
 
 impl Use {
-    pub const ALL: [Use; 8] = [
+    pub const ALL: [Use; 9] = [
         Use::Docked,
         Use::Notifications,
         Use::Assets,
@@ -80,6 +82,7 @@ impl Use {
         Use::Search,
         Use::Waypoints,
         Use::Contacts,
+        Use::Fleet,
     ];
 
     /// What EVE calls what the user allows for it.
@@ -97,6 +100,7 @@ impl Use {
             ],
             Use::Notifications => &["esi-characters.read_notifications.v1"],
             Use::Clones => &["esi-clones.read_clones.v1"],
+            Use::Fleet => &["esi-fleets.read_fleet.v1"],
         }
     }
 
@@ -123,6 +127,7 @@ impl Use {
             Use::Contacts => "telling friends from hostiles",
             Use::Notifications => "EVE's notifications",
             Use::Clones => "home station and jump clones",
+            Use::Fleet => "marking fleet commanders",
         }
     }
 }
@@ -145,6 +150,8 @@ pub enum Problem {
     NoAnswer,
     /// The character may not see it, or do it.
     Forbidden,
+    /// There's nothing there.
+    Nothing,
     BadToken(&'static str),
     NotLoggedIn,
     /// The user took the access back, at EVE.
@@ -178,6 +185,7 @@ impl std::fmt::Display for Problem {
             Problem::Refused => "EVE didn't log you in: it was refused on its page.",
             Problem::NoAnswer => "EVE's server didn't answer. Try again in a minute.",
             Problem::Forbidden => "EVE doesn't allow this character to do that.",
+            Problem::Nothing => "EVE has nothing to say about that.",
             Problem::BadToken(why) => return write!(f, "EVE's answer can't be trusted: {why}."),
             Problem::NotLoggedIn => "This character isn't logged in.",
             Problem::TakenBack => "EVE doesn't accept this login any more. Log in again.",
@@ -192,6 +200,7 @@ impl From<Silent> for Problem {
         match why {
             Silent::NoAnswer => Problem::NoAnswer,
             Silent::Forbidden => Problem::Forbidden,
+            Silent::Nothing => Problem::Nothing,
         }
     }
 }
@@ -515,6 +524,21 @@ impl Logins {
     ) -> Result<T, Problem> {
         self.api
             .get_as(id, path, |again| self.access(id, what, again))
+            .map_err(missing)
+    }
+
+    /// The same, of what may not be there: None then.
+    pub fn find<T: serde::de::DeserializeOwned>(
+        &self,
+        id: u64,
+        what: Use,
+        path: &str,
+    ) -> Result<Option<T>, Problem> {
+        let token = |again| self.access(id, what, again);
+        match self.api.get_as(id, path, token) {
+            Err(Problem::Nothing) => Ok(None),
+            answer => answer.map(Some),
+        }
     }
 
     /// The same, of a list that comes in pages: all of it.
@@ -526,6 +550,7 @@ impl Logins {
     ) -> Result<Listed<T>, Problem> {
         self.api
             .list_as(id, path, |again| self.access(id, what, again))
+            .map_err(missing)
     }
 
     /// Send something to ESI as a character, such as IDs to ask about. What
@@ -654,6 +679,15 @@ impl Logins {
         }
         self.keep.write(&record)
     }
+}
+
+/// What should have been there isn't: as good as no answer.
+fn missing(problem: Problem) -> Problem {
+    if problem != Problem::Nothing {
+        return problem;
+    }
+    eve_api::refused(404);
+    Problem::NoAnswer
 }
 
 fn access(grant: Grant, who: Who) -> Access {

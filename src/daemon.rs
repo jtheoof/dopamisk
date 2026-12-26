@@ -135,6 +135,9 @@ impl Daemon {
         // while the scan is off, to know where everyone is).
         crate::local_scan::spawn(&self.config);
 
+        // Who commands a fleet, for the marks on the previews and the list.
+        crate::fleet::spawn(Arc::clone(&self.live));
+
         // Refresh window list AND character order periodically in
         // background. Re-reading config.toml on every tick means edits
         // (via the config panel or direct file edit) are picked up

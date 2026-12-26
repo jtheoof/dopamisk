@@ -210,6 +210,7 @@ Previews and the client list:
 - **Lock Positions** (Display tab) to freeze the layout during play
 - **Preview Layout** (Display tab) draws your monitors with a tile for each preview. Drag a tile to move its preview at once; it snaps to the others and to the monitor, unless you hold Alt. Drop one on another character of the same account to stack them: EVE runs one of an account's characters at a time, so they can share a place. Drag a face out of the stack to give that character its own. To move several together, Ctrl+click them, drag a box around them, or press Ctrl+A. **Fit to Previews** zooms in on where they are, Ctrl+scroll (or − and +) zooms anywhere (then drag with the middle mouse button, or with Space held, to move the view), and **Undo** (Ctrl+Z) takes back a change. The tiles are live on Hyprland and Sway, and portraits elsewhere. Dragging a preview in the game moves its whole stack.
 - **Cycle Order** (Display tab): **Follows the Layout** goes through the previews row by row, from left to right, a stack counting once; **My Own** is an order you drag yourself. If your order already differs from your layout when you update, it stays, as My Own. `dopamisk <N>` switches to the Nth character of the order, whether they share a place or not.
+- **Mark Fleet Commanders** (Display tab), on by default, puts chevrons on the previews, and on the client list's rows, of your characters who command: one for a squad, two for a wing, three for the fleet. They're yellow as in EVE, or in the **Commander Colour** you choose. It needs an [EVE login](#eve-logins) for each character to mark. Until one of them allows it, the setting is greyed out. EVE tells of a change up to a minute late, and of a character who joins a fleet up to three.
 - **Frame Rate** (Display tab, Wayland) sets how often previews refresh: 20 fps by default, up to your fastest monitor's refresh rate. A preview never refreshes faster than its client draws, and a higher rate can make background clients draw more. `DOPAMISK_PREVIEW_FPS` overrides it. X11 previews follow the client by themselves.
 
 With **Keep Running in the Tray** on (Display tab → System Tray), closing the last window leaves Dopamisk running behind a tray icon; click the icon for the Main Window (Settings, with the dock on), or right-click it for its menu: **Open Main Window** (without the dock), **Open Settings**, **Open Map**, **Hide Previews** (or **Show Previews**), **Restack EVE Windows**, **Stop EVE Clients** and **Quit**. **Start Hidden in the Tray** opens no window at launch, which suits autostart. On Linux the icon needs a StatusNotifierItem tray: KDE Plasma, waybar's `tray` module (Hyprland, Sway), or GNOME with the AppIndicator extension. Without one, closing the last window quits, unless the dock (below) is on.
@@ -224,6 +225,7 @@ Some things only a character can see. To use them, log in with EVE on the **Char
 - The structures in a system's menu on the [map](#map): EVE's search, for the system's name (`esi-search.search_structures.v1`), as each of your characters that allows it. It answers with numbers alone, so EVE is then asked for the name, the system and the type of each (`esi-universe.read_structures.v1`). All of it is kept in memory only.
 - **Alerts** and [Intel](#intel) on [what EVE notifies you of](#eves-notifications), such as a structure under attack: all of the character's notifications, those about applications, bills and insurance too (`esi-characters.read_notifications.v1`).
 - [Telling friends from hostiles](#friends-and-hostiles) by your contacts, too: those, with their standings, of the character (`esi-characters.read_contacts.v1`), its corporation (`esi-corporations.read_contacts.v1`) and its alliance (`esi-alliances.read_contacts.v1`).
+- The [mark on whoever commands](#windows--previews) in a fleet: the character's role in it (`esi-fleets.read_fleet.v1`), once a minute at most, only while its client runs and the previews or the client list are on. It's kept in memory only.
 
 A login from before one of these was added goes on working for the rest: Dopamisk says where you need to log in again.
 
@@ -503,6 +505,7 @@ preview_width = 320        # Preview width in px
 preview_height = 180       # Preview height in px
 display_mode = "Previews"  # "Previews" or "List"
 positions_locked = false   # Disable drag on previews + list
+mark_fleet_commanders = true  # Chevrons on whoever commands a fleet, wing or squad
 enable_mouse_buttons = true
 forward_button = 276       # Button 9
 backward_button = 275      # Button 8

@@ -28,7 +28,9 @@ use x11rb::connection::Connection;
 use x11rb::protocol::composite::ConnectionExt as _;
 use x11rb::protocol::damage::ConnectionExt as _;
 use x11rb::protocol::randr::ConnectionExt as _;
-use x11rb::protocol::render::{ConnectionExt as _, CreatePictureAux as RenderCreatePictureAux};
+use x11rb::protocol::render::{
+    ConnectionExt as _, CreatePictureAux as RenderCreatePictureAux, PictOp,
+};
 use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xproto::{
     AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConfigureWindowAux,
@@ -39,11 +41,14 @@ use x11rb::wrapper::ConnectionExt as _;
 
 use crate::config::{Config, DisplayMode, LiveSettings};
 use crate::cycle_state::CycleState;
+use crate::fleet::{self, Mark};
 use crate::preview_common::{
     focus_keeps_previews, preview_should_hide, DragRect, DragState, FocusGate,
 };
 use crate::preview_layout::{Monitor, Rect, Spots};
 use crate::preview_positions::{self, PreviewPositions};
+use crate::text_render::chevrons;
+use crate::theme::Rgb;
 use crate::window_manager::WindowManager;
 
 /// `Mutex::lock().unwrap()` panics if the mutex was poisoned by a
@@ -99,6 +104,9 @@ pub(crate) const TITLE_STRIP_HEIGHT: u16 = 24;
 pub(crate) const BORDER_WIDTH: u16 = 3;
 const TITLE_FONT_PX: f32 = 14.0;
 pub(crate) const TITLE_TEXT_LEFT_PAD: i16 = 10;
+/// From a commander's mark to the edge on its right, and to the name.
+pub(crate) const MARK_PAD: usize = 5;
+pub(crate) const MARK_GAP: usize = 3;
 
 // Drag / snap thresholds (DRAG_THRESHOLD_PX, SNAP_THRESHOLD_PX) live
 // in `preview_common` since both the X11 and Windows managers use
@@ -283,12 +291,19 @@ fn run_manager(
         last_applied_opacity,
         current_mode: initial_mode,
         list_window: None,
+        marks: None,
         needs_window_scan: true,
         last_window_scan: Instant::now(),
         last_focus_check: Instant::now(),
         last_monitors: Instant::now(),
     };
     manager.run()
+}
+
+/// The marks of one, two and three chevrons: a picture, its width and height.
+struct Marks {
+    ink: Rgb,
+    pictures: Vec<(u32, u16, u16)>,
 }
 
 /// Cached atoms so we don't re-intern on every tick.
@@ -413,6 +428,8 @@ struct PreviewManager {
     /// The single list-view window (Display Mode = List). `None` when
     /// the user is in Previews mode.
     list_window: Option<OwnedListWindow>,
+    /// The commanders' marks, in the colour they were last drawn in.
+    marks: Option<Marks>,
     /// Set when an _NET_CLIENT_LIST PropertyNotify fires (or on first
     /// tick) so the next reconcile knows it needs the sync round-trip
     /// window enumeration. Without this we'd re-enumerate every 100ms,
@@ -604,6 +621,7 @@ impl PreviewManager {
             self.current_mode = target_mode;
         }
 
+        self.draw_marks()?;
         match self.current_mode {
             DisplayMode::Previews => self.reconcile_previews()?,
             DisplayMode::List => self.reconcile_list()?,
@@ -637,6 +655,67 @@ impl PreviewManager {
                 &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
             );
         }
+    }
+
+    /// Have the commanders' marks in the colour of the settings.
+    fn draw_marks(&mut self) -> Result<()> {
+        let ink = self.live.lock_recover().commander_color;
+        if ink.is_none() || self.marks.as_ref().map(|m| m.ink) == ink {
+            return Ok(());
+        }
+        let root = self.conn.setup().roots[self.screen_num].root;
+        if let Some(old) = self.marks.take() {
+            for (picture, ..) in old.pictures {
+                self.conn.render_free_picture(picture)?;
+            }
+        }
+        if let Some(ink) = ink {
+            let mut pictures = Vec::new();
+            for count in 1..=3 {
+                let drawn = chevrons(count, ink);
+                let (w, h) = (drawn.width as u16, drawn.height as u16);
+                let (pixmap, picture) =
+                    create_pixmap(&self.conn, root, &drawn.data, (w, h), self.argb32_format)?;
+                // The picture keeps it.
+                self.conn.free_pixmap(pixmap)?;
+                pictures.push((picture, w, h));
+            }
+            self.marks = Some(Marks { ink, pictures });
+        }
+        Ok(())
+    }
+
+    /// Lay a commander's mark on `on`, to end at `right`, in the middle of a
+    /// strip (its top and height). Where a name before it has to end.
+    fn paint_mark(
+        &self,
+        on: u32,
+        mark: Mark,
+        right: i16,
+        (top, height): (i16, u16),
+    ) -> Result<i16> {
+        let marks = self.marks.as_ref().filter(|m| m.ink == mark.ink);
+        let drawn = marks.and_then(|m| m.pictures.get(mark.role.chevrons() - 1));
+        let Some(&(picture, w, h)) = drawn else {
+            return Ok(right);
+        };
+        let left = right - w as i16;
+        let top = top + (height as i16 - h as i16) / 2;
+        self.conn.render_composite(
+            PictOp::OVER,
+            picture,
+            x11rb::NONE,
+            on,
+            0,
+            0,
+            0,
+            0,
+            left,
+            top,
+            w,
+            h,
+        )?;
+        Ok(left - MARK_GAP as i16)
     }
 
     fn reconcile_previews(&mut self) -> Result<()> {
@@ -681,6 +760,15 @@ impl PreviewManager {
         // round-trips here, so safe on every 100ms tick.
         self.apply_live_size();
         self.apply_live_opacity();
+        // Who commands, as it changes.
+        let ink = self.live.lock_recover().commander_color;
+        for (name, preview) in &mut self.previews {
+            let mark = fleet::mark(name, ink);
+            if preview.mark != mark {
+                preview.mark = mark;
+                preview.dirty = true;
+            }
+        }
         // Catches the setting being toggled and previews created since
         // the last tick; the instant per-cycle response comes from the
         // same call at the end of update_active.

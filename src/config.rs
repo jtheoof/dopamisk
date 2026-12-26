@@ -4,6 +4,7 @@ use crate::local_scan::Watch;
 use crate::mining::settings::{Filter, MiningSettings};
 use crate::preview_layout::Monitor;
 use crate::scanner::dscan;
+use crate::theme::{self, Rgb};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -82,6 +83,10 @@ pub struct LiveSettings {
     /// away from reappears. Read live so the toggle takes effect without
     /// a restart.
     pub hide_active_preview: bool,
+    /// The colour of the mark on whoever commands a fleet, wing or squad;
+    /// `None` = they aren't marked. Read live.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub commander_color: Option<Rgb>,
     /// When true, previews (and the list) are hidden while neither an
     /// EVE client nor Dopamisk's own panel has focus. Read live.
     pub hide_previews_unless_eve_focused: bool,
@@ -123,6 +128,7 @@ impl LiveSettings {
             positions_locked: config.positions_locked,
             show_previews: config.show_previews,
             hide_active_preview: config.hide_active_preview,
+            commander_color: config.commander_mark(),
             hide_previews_unless_eve_focused: config.hide_previews_unless_eve_focused,
             preview_output: config.preview_output.clone(),
             outputs: Vec::new(),
@@ -198,6 +204,10 @@ pub struct Config {
     /// client.
     #[serde(default = "default_hide_active_preview")]
     pub hide_active_preview: bool,
+    /// Mark who commands a fleet, wing or squad, on the previews and in the
+    /// list, in `preview_colors.commander`.
+    #[serde(default = "default_mark_fleet_commanders")]
+    pub mark_fleet_commanders: bool,
     /// When true, hide the previews (and the list) while another app has
     /// focus, so they only float over EVE. Dopamisk's own panel counts
     /// as EVE here, so preview settings can still be tuned.
@@ -1123,6 +1133,9 @@ pub struct PreviewColors {
     /// Thumbnail area before the first frame arrives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    /// The mark of who commands a fleet, wing or squad.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commander: Option<String>,
 }
 
 #[cfg(unix)]
@@ -1230,6 +1243,10 @@ fn default_show_previews() -> bool {
     true
 }
 
+fn default_mark_fleet_commanders() -> bool {
+    true
+}
+
 fn default_hide_active_preview() -> bool {
     false
 }
@@ -1256,6 +1273,25 @@ fn default_preview_font_size() -> f32 {
 }
 
 impl Config {
+    /// The colour of who commands a fleet, wing or squad.
+    pub fn commander_color(&self) -> Rgb {
+        let own = self.preview_colors.as_ref();
+        let own = own.and_then(|c| theme::parse_hex(c.commander.as_ref()?));
+        own.unwrap_or(theme::COMMANDER)
+    }
+
+    /// The same, or None if they aren't marked.
+    pub fn commander_mark(&self) -> Option<Rgb> {
+        self.mark_fleet_commanders.then(|| self.commander_color())
+    }
+
+    /// The one that's there anyway isn't written down.
+    pub fn set_commander_color(&mut self, color: Rgb) {
+        let mut colors = self.preview_colors.take().unwrap_or_default();
+        colors.commander = (color != theme::COMMANDER).then(|| theme::hex(color));
+        self.preview_colors = (colors != PreviewColors::default()).then_some(colors);
+    }
+
     /// Resolve the directory holding `config.toml`. Production callers
     /// get the platform-standard config dir (XDG on Linux, Roaming
     /// APPDATA on Windows) under a `dopamisk` subdir.
@@ -1345,6 +1381,7 @@ impl Config {
             preview_fps: default_preview_fps(),
             show_previews: default_show_previews(),
             hide_active_preview: default_hide_active_preview(),
+            mark_fleet_commanders: default_mark_fleet_commanders(),
             hide_previews_unless_eve_focused: false,
             constrain_aspect: default_constrain_aspect(),
             toggle_previews_key: None,
@@ -1881,6 +1918,7 @@ mod tests {
             preview_fps: 20,
             show_previews: true,
             hide_active_preview: false,
+            mark_fleet_commanders: true,
             hide_previews_unless_eve_focused: false,
             constrain_aspect: false,
             toggle_previews_key: None,
@@ -1952,6 +1990,7 @@ mod tests {
             preview_fps: 20,
             show_previews: true,
             hide_active_preview: false,
+            mark_fleet_commanders: true,
             hide_previews_unless_eve_focused: false,
             constrain_aspect: false,
             toggle_previews_key: None,
@@ -2022,6 +2061,7 @@ mod tests {
             preview_fps: 72,
             show_previews: true,
             hide_active_preview: true,
+            mark_fleet_commanders: false,
             hide_previews_unless_eve_focused: true,
             constrain_aspect: true,
             toggle_previews_key: Some(67),
@@ -2045,6 +2085,10 @@ mod tests {
         // not silently masked by the serde default on load.
         assert_eq!(deserialized.preview_opacity, 55);
         assert_eq!(deserialized.preview_fps, 72);
+        assert!(
+            !deserialized.mark_fleet_commanders,
+            "mark_fleet_commanders must survive a save/load round-trip"
+        );
         assert!(
             deserialized.hide_active_preview,
             "hide_active_preview must survive a save/load round-trip"
@@ -2122,6 +2166,21 @@ mod tests {
         // Unset theme settings stay out of the file entirely.
         let plain = toml::to_string_pretty(&Config::build_default(2560, 1440)).unwrap();
         assert!(!plain.contains("theme") && !plain.contains("preview_colors"));
+    }
+
+    #[test]
+    fn the_commanders_colour_is_written_only_if_it_is_ones_own() {
+        let mut config = Config::build_default(2560, 1440);
+        assert_eq!(config.commander_mark(), Some(theme::COMMANDER));
+        config.set_commander_color((1, 2, 255));
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(text.contains("commander = \"#0102FF\""), "{text}");
+        let mut back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.commander_color(), (1, 2, 255));
+        back.set_commander_color(theme::COMMANDER);
+        assert_eq!(back.preview_colors, None);
+        back.mark_fleet_commanders = false;
+        assert_eq!(back.commander_mark(), None);
     }
 
     #[test]

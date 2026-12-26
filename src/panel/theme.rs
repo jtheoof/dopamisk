@@ -149,6 +149,8 @@ pub mod size {
     pub const LAYOUT_FACE_MIN: Pixels = px(12.);
     pub const LAYOUT_BEHIND: Pixels = px(3.);
     pub const LAYOUT_STRIP: Pixels = px(66.);
+    /// The field of a colour, "#RRGGBB".
+    pub const COLOR_FIELD: Pixels = px(96.);
     /// The previews' settings beside it, and how wide the window is then.
     pub const LAYOUT_SIDE: Pixels = px(340.);
     pub const LAYOUT_BESIDE: Pixels = px(1000.);

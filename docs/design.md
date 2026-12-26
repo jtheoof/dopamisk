@@ -784,6 +784,13 @@ black fill, 1 px `checkbox-border`. Selected: a 6 px `primary` dot in
 the middle. For two to four choices. More than that, use a dropdown.
 Hover and disabled as the checkbox's.
 
+**Colour choice.** 16 px squares of the colours to choose from, on 28 px
+places, with a 1 px `checkbox-border` edge; the one chosen has a 1 px
+`text-strong` frame, 2 px clear of it. Its tooltip is its name. The keyboard
+and the pointer are as with radio buttons. Under them a field takes any other
+colour, as "#RRGGBB", and **Reset** gives back the one it began with. Disabled:
+the squares at 35%.
+
 **Slider.** A 6 px high track across the control column: 1 px
 `checkbox-border`, near-black fill (`#0e0e0f`), no filled part. The
 handle is a 4 × 8 px `primary` tick. No hover fill: nothing changes
@@ -1448,6 +1455,28 @@ to drag.
 - **Keyboard**: each tile is a stop. Enter picks it, Ctrl+Enter adds it or
   takes it out, Ctrl+A picks all and Escape none. The arrows move what's picked by
   a pixel, by 10 with Shift. X and Y take numbers, and buttons split and stack.
+
+**Commander's mark.** Who commands in a fleet has chevrons, points up: one for
+a squad commander, two for a wing commander, three for the fleet commander. They
+are drawn by us after EVE's, 12 px wide and flat, in EVE's yellow (`#ffe02e`)
+unless the player chose another. A dark edge of 1.2 px, or a white one around a
+dark colour, keeps them seen on the active client's name bar, whatever the
+theme's accent. They're at the right end of the name bar, 5 px from its edge,
+and of the character's row in the client list; a name that's too long ends
+before them. A tile of the layout has the mark of the character it shows, so
+a stack's is that of the one in front. It says nothing of members, nor of who
+is a fleet's boss, which isn't who commands. The colours to choose from leave
+out those a preview has for something else: the theme's accent (blue or red)
+for the active client, `positive` for one that runs.
+
+**A setting that needs a login.** While no login allows what Mark Fleet
+Commanders needs, its checkbox is disabled and looks off, with why in its
+tooltip, a line for what's missing ("Needs a new login with EVE.") and a link to
+EVE Login on Characters; what depends on it is hidden. What the player chose is
+kept, so it comes back by itself with the login. Once some logins allow it, it
+works, and the line counts the rest ("4 of 6 characters need a new login."),
+their names in its tooltip. With all of them there's no line. On Characters, who
+has to log in again says so under their name.
 
 ## Friends and Hostiles
 

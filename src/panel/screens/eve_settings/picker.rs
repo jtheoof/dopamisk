@@ -19,6 +19,7 @@ use crate::panel::screens::characters::DragGhost;
 use crate::pilots::pictures::Picture;
 
 const NO_ACCOUNT: &str = "No account";
+const RENEW: &str = "Needs a new login";
 
 /// A character's row, for what changes in it under the pointer.
 const ROW: &str = "character";
@@ -124,6 +125,66 @@ pub fn picker_of(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
+    list(
+        id,
+        who,
+        listed,
+        source,
+        files,
+        picked,
+        many,
+        |_| None,
+        on_pick,
+        shared,
+        window,
+        cx,
+    )
+}
+
+/// All characters, to pick one. `renew`: why one has to log in again, if so.
+#[allow(clippy::too_many_arguments)]
+pub fn picker_with_logins(
+    id: &'static str,
+    files: &Entity<Files>,
+    picked: &[u64],
+    renew: impl Fn(&Owner) -> Option<String>,
+    on_pick: impl Fn(u64, &mut Window, &mut App) + 'static,
+    shared: &Shared,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    list(
+        id,
+        Who::Character,
+        |_| true,
+        None,
+        files,
+        picked,
+        false,
+        renew,
+        on_pick,
+        shared,
+        window,
+        cx,
+    )
+}
+
+/// What all of these draw.
+#[allow(clippy::too_many_arguments)]
+fn list(
+    id: &'static str,
+    who: Who,
+    listed: impl Fn(&Owner) -> bool,
+    source: Option<(u64, SharedString)>,
+    files: &Entity<Files>,
+    picked: &[u64],
+    many: bool,
+    renew: impl Fn(&Owner) -> Option<String>,
+    on_pick: impl Fn(u64, &mut Window, &mut App) + 'static,
+    shared: &Shared,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
     let t = tokens(window, cx);
     let side = face_side(window);
     let on_pick = Rc::new(on_pick);
@@ -148,6 +209,7 @@ pub fn picker_of(
             let face = face_of(owner, side, pilots);
             let is_main = grouped && main == Some(&owner.name);
             let is_picked = picked.contains(&owner.id);
+            let renew = renew(owner);
             let source = (source.as_ref()).filter(|(id, _)| *id == owner.id);
             let crown = |tip: SharedString| {
                 div()
@@ -201,6 +263,19 @@ pub fn picker_of(
                             )),
                     )
                 });
+            let words = words.children(renew.clone().map(|why| {
+                div()
+                    .id((ElementId::from(id), format!("renew-{}", owner.id)))
+                    // Not cut off: that takes the bottom of its letters, too.
+                    .whitespace_nowrap()
+                    .text_size(text::DETAIL)
+                    .text_color(color(match is_picked || lit == Some(owner.id) {
+                        true => t.text,
+                        false => t.on_menu().text_secondary,
+                    }))
+                    .tip(why)
+                    .child(RENEW)
+            }));
             // Its place is there also when it can't be moved.
             let grip = (grouped && owner.is_named()).then(|| {
                 div()
@@ -264,6 +339,9 @@ pub fn picker_of(
                 says = format!("{says}, {}", owner.note);
             } else if grouped {
                 says = format!("{says}, {NO_ACCOUNT}");
+            }
+            if renew.is_some() {
+                says = format!("{says}, {RENEW}");
             }
             let (on_pick, of) = (on_pick.clone(), owner.id);
             let row = ElementId::from((ElementId::from(id), owner.id.to_string()));

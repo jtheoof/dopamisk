@@ -219,6 +219,103 @@ pub fn rasterize(font: &TextFont, text: &str, em_px: f32, aa: Antialias) -> Text
     mask
 }
 
+/// The chevrons that mark a commander: how wide one is, how far its point is
+/// over its ends, how thick it is and how far they're apart, in pixels.
+pub const CHEVRON_WIDE: f32 = 12.0;
+pub const CHEVRON_RISE: f32 = 3.5;
+pub const CHEVRON_THICK: f32 = 2.4;
+pub const CHEVRON_PITCH: f32 = 4.5;
+/// Around them, for them to be seen on any colour.
+pub const CHEVRON_EDGE: f32 = 1.2;
+const DARK: (u8, u8, u8) = (0x14, 0x16, 0x1a);
+const LIGHT: (u8, u8, u8) = (0xff, 0xff, 0xff);
+
+/// What a colour is outlined in.
+pub fn edge_of(ink: (u8, u8, u8)) -> (u8, u8, u8) {
+    match luminance(ink) < 0.18 {
+        true => LIGHT,
+        false => DARK,
+    }
+}
+
+/// A small picture to lay over others: premultiplied B, G, R, A bytes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    pub width: usize,
+    pub height: usize,
+    pub data: Vec<u8>,
+}
+
+/// `count` chevrons over each other, points up, in `ink` with an edge.
+pub fn chevrons(count: usize, ink: (u8, u8, u8)) -> Picture {
+    const FINE: usize = 6;
+    let edge = edge_of(ink);
+    let of_one = CHEVRON_RISE + CHEVRON_THICK + 2.0 * CHEVRON_EDGE;
+    let width = (CHEVRON_WIDE + 2.0 * CHEVRON_EDGE).ceil() as usize;
+    let height = (of_one + CHEVRON_PITCH * count.saturating_sub(1) as f32).ceil() as usize;
+    let middle = width as f32 / 2.0;
+    // Whether a point is in one of them, made bigger by `more` all around.
+    let is_in = |x: f32, y: f32, more: f32| {
+        let from_middle = (x - middle).abs();
+        let top = CHEVRON_EDGE + from_middle * CHEVRON_RISE / (CHEVRON_WIDE / 2.0);
+        from_middle <= CHEVRON_WIDE / 2.0 + more
+            && (0..count).any(|n| {
+                let top = top + CHEVRON_PITCH * n as f32;
+                (top - more..=top + CHEVRON_THICK + more).contains(&y)
+            })
+    };
+    let mut data = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let (mut inked, mut edged) = (0, 0);
+            for i in 0..FINE * FINE {
+                let at = |n: usize| (n as f32 + 0.5) / FINE as f32;
+                let (px, py) = (x as f32 + at(i % FINE), y as f32 + at(i / FINE));
+                if is_in(px, py, 0.0) {
+                    inked += 1;
+                } else if is_in(px, py, CHEVRON_EDGE) {
+                    edged += 1;
+                }
+            }
+            let all = (FINE * FINE) as f32;
+            let part = |a: u8, b: u8| {
+                ((a as f32 * inked as f32 + b as f32 * edged as f32) / all).round() as u8
+            };
+            data.extend([
+                part(ink.2, edge.2),
+                part(ink.1, edge.1),
+                part(ink.0, edge.0),
+            ]);
+            data.push(part(255, 255));
+        }
+    }
+    Picture {
+        width,
+        height,
+        data,
+    }
+}
+
+/// Lay `picture` over an opaque canvas, as [`blend_mask`] has it.
+pub fn blend_picture(
+    canvas: &mut [u8],
+    (canvas_w, canvas_h): (usize, usize),
+    (x0, y0): (usize, usize),
+    picture: &Picture,
+) {
+    for y in 0..picture.height.min(canvas_h.saturating_sub(y0)) {
+        for x in 0..picture.width.min(canvas_w.saturating_sub(x0)) {
+            let from = (y * picture.width + x) * 4;
+            let to = ((y0 + y) * canvas_w + x0 + x) * 4;
+            let through = 255 - picture.data[from + 3] as u32;
+            for i in 0..3 {
+                let under = (canvas[to + i] as u32 * through + 127) / 255;
+                canvas[to + i] = (picture.data[from + i] as u32 + under).min(255) as u8;
+            }
+        }
+    }
+}
+
 /// Relative luminance (Rec. 709 weights on linear channels).
 fn luminance(c: (u8, u8, u8)) -> f32 {
     0.2126 * srgb_to_linear(c.0) + 0.7152 * srgb_to_linear(c.1) + 0.0722 * srgb_to_linear(c.2)
@@ -352,6 +449,34 @@ fn resolve_fontconfig(pattern: &str) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chevrons_have_their_colour_and_an_edge() {
+        let ink = (0xff, 0xe0, 0x2e);
+        let one = chevrons(1, ink);
+        let three = chevrons(3, ink);
+        assert_eq!(one.width, three.width);
+        assert!(three.height > one.height && three.height <= 20);
+        let bright = |p: &Picture, x: usize| {
+            let rows = (0..p.height).map(|y| p.data[(y * p.width + x) * 4 + 1] > 0x90);
+            let rows: Vec<bool> = rows.collect();
+            // How many times it begins, from the top.
+            (0..rows.len())
+                .filter(|&y| rows[y] && (y == 0 || !rows[y - 1]))
+                .count()
+        };
+        for count in 1..=3 {
+            assert_eq!(bright(&chevrons(count, ink), 4), count);
+        }
+        // On its own colour it's still seen, by its edge.
+        let mut canvas = [ink.2, ink.1, ink.0, 255].repeat(30 * 30);
+        blend_picture(&mut canvas, (30, 30), (5, 5), &one);
+        assert!(canvas.chunks(4).any(|p| p[1] < 0x40));
+        assert!(canvas.chunks(4).all(|p| p[3] == 255));
+        // Over the end of the canvas.
+        blend_picture(&mut canvas, (30, 30), (25, 28), &three);
+        assert_eq!(edge_of((0, 0, 0)), LIGHT);
+    }
 
     #[test]
     fn size_is_pixels_per_em() {

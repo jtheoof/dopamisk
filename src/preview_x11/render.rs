@@ -209,12 +209,25 @@ pub(super) fn create_text_pixmap(
         bgra.push(a);
     }
 
+    let (pixmap, picture) = create_pixmap(conn, parent_drawable, &bgra, (w, h), argb32_format)?;
+    Ok((pixmap, picture, w, h))
+}
+
+/// A depth-32 pixmap with `bgra` (premultiplied) in it, and its Picture.
+/// Caller owns both.
+pub(super) fn create_pixmap(
+    conn: &RustConnection,
+    parent_drawable: Window,
+    bgra: &[u8],
+    (w, h): (u16, u16),
+    argb32_format: u32,
+) -> Result<(u32, u32)> {
     let pixmap = conn.generate_id()?;
     conn.create_pixmap(32, pixmap, parent_drawable, w, h)?;
 
     let gc = conn.generate_id()?;
     conn.create_gc(gc, pixmap, &CreateGCAux::new())?;
-    conn.put_image(ImageFormat::Z_PIXMAP, pixmap, gc, w, h, 0, 0, 0, 32, &bgra)?;
+    conn.put_image(ImageFormat::Z_PIXMAP, pixmap, gc, w, h, 0, 0, 0, 32, bgra)?;
     conn.free_gc(gc)?;
 
     let picture = conn.generate_id()?;
@@ -225,5 +238,5 @@ pub(super) fn create_text_pixmap(
         &RenderCreatePictureAux::new(),
     )?;
 
-    Ok((pixmap, picture, w, h))
+    Ok((pixmap, picture))
 }
