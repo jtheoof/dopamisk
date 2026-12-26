@@ -31,6 +31,8 @@ use super::drones::{now, raw, setting, string};
 use super::marshal::{Key, Node};
 use super::overview::State;
 
+mod own_filters;
+
 /// Red, green and blue, from 0 to 1.
 pub type Color = [f64; 3];
 
@@ -222,7 +224,10 @@ pub fn label(name: &str) -> String {
 /// A filter's name as EVE shows it. Its own are only numbered in the file.
 pub fn filter_label(name: &str) -> String {
     match name.strip_prefix("DefaultPreset_") {
-        Some(number) => format!("EVE's own filter {number}"),
+        Some(number) => match own_filters::name(number) {
+            Some(name) => name.into(),
+            None => format!("EVE's own filter {number}"),
+        },
         None => label(name),
     }
 }
