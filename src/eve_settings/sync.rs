@@ -3,7 +3,7 @@
 //! backup of every settings profile (see `backup`). Ported from
 //! `eve-copy-settings`.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -11,6 +11,7 @@ use super::accounts::Accounts;
 use super::backup::{self, Backup, Store};
 use super::choose::{self, Channel, Choice, Group, Own};
 use super::layout::Layout;
+use super::marshal::{self, canon, Canon, Node};
 use super::merge;
 
 /// What a scan found: the settings layout, character names, and which
@@ -483,6 +484,51 @@ pub fn plan(
     })
 }
 
+/// Plan copying the overview of `source`'s account to those of `targets`, and
+/// nothing else. A file that has the same already isn't written.
+pub fn plan_overview(
+    scan: &Scan,
+    accounts: &Accounts,
+    source: u64,
+    targets: &[u64],
+    fix_tags: bool,
+) -> Result<Staged, String> {
+    let all = Group::CHARACTER.iter().chain(Group::ACCOUNT);
+    let options = Options {
+        fix_tags,
+        left_out: all.copied().filter(|g| *g != Group::Overview).collect(),
+        ..Options::default()
+    };
+    let mut staged = plan(scan, accounts, source, targets, options)?.staged;
+    staged.writes.retain(|(path, data)| {
+        let there = std::fs::read(path).ok();
+        !there.is_some_and(|there| same_settings(&there, data))
+    });
+    Ok(staged)
+}
+
+/// Whether two files have the same settings, whenever each was used last.
+fn same_settings(a: &[u8], b: &[u8]) -> bool {
+    let settings = |data: &[u8]| -> Option<BTreeSet<Vec<Canon>>> {
+        let Node::Dict(groups) = marshal::load(data).ok()? else {
+            return None;
+        };
+        let mut all = BTreeSet::new();
+        for (group, its) in &groups {
+            match its {
+                Node::Dict(its) => all.extend(
+                    (its.iter()).map(|(key, v)| vec![canon(group), canon(key), canon(v.value())]),
+                ),
+                other => {
+                    all.insert(vec![canon(group), canon(other)]);
+                }
+            }
+        }
+        Some(all)
+    };
+    a == b || settings(a).is_some_and(|a| Some(a) == settings(b))
+}
+
 /// What an apply did, to undo it.
 #[derive(Debug, Clone)]
 pub struct Applied {
@@ -725,7 +771,7 @@ pub fn undo(applied: &Applied, store: &Store) -> Result<Applied, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::marshal::{self, test_util::*};
+    use super::super::marshal::test_util::*;
     use super::*;
 
     struct Fixture {
@@ -805,8 +851,6 @@ mod tests {
             .clone()
     }
 
-    use super::super::marshal::Node;
-
     #[test]
     fn plans_by_account_and_profile() {
         let f = fixture("plan");
@@ -845,6 +889,172 @@ mod tests {
         let (_, data) = &plan.staged.writes[0];
         assert_eq!(slot(data), setting(i(2)));
         assert!(plan.fixes.is_empty());
+    }
+
+    /// An account's file: its overview, a shortcut, and when both were used.
+    fn account_file(tabs: i32, shortcut: i32, used: f64) -> Vec<u8> {
+        let set = |v: i32| Node::Seq {
+            op: 0x2C,
+            items: vec![marshal::test_util::f(used), i(v)],
+        };
+        marshal::dump(&dict(vec![
+            (s("overview"), dict(vec![(s("tabsettings"), set(tabs))])),
+            (
+                s("ui"),
+                dict(vec![
+                    (s("overviewColumns"), set(tabs)),
+                    (s("cameraOffset"), set(shortcut)),
+                ]),
+            ),
+            (s("cmd"), dict(vec![(s("customCmds"), set(shortcut))])),
+        ]))
+    }
+
+    #[test]
+    fn the_overview_is_synced_alone() {
+        let f = fixture("overview");
+        let (def, potato) = (
+            f.scan.layout.default_dir(),
+            f.scan.layout.profile_dir("Potato"),
+        );
+        let (main, alts) = (
+            def.join("core_user_10.dat"),
+            potato.join("core_user_20.dat"),
+        );
+        std::fs::write(&main, account_file(1, 1, 5.0)).unwrap();
+        std::fs::write(&alts, account_file(2, 2, 6.0)).unwrap();
+        let before = std::fs::read(&alts).unwrap();
+        let plan = || plan_overview(&f.scan, &f.accounts, 1, &[2, 3], true);
+
+        let staged = plan().unwrap();
+        // Two characters of one account: written once.
+        assert_eq!(staged.writes.len(), 1);
+        assert_eq!(staged.writes[0].0, alts);
+        // Its shortcut and its camera stay.
+        assert!(same_settings(&staged.writes[0].1, &{
+            let set = |v: i32| setting(i(v));
+            marshal::dump(&dict(vec![
+                (s("cmd"), dict(vec![(s("customCmds"), set(2))])),
+                (s("overview"), dict(vec![(s("tabsettings"), set(1))])),
+                (
+                    s("ui"),
+                    dict(vec![
+                        (s("cameraOffset"), set(2)),
+                        (s("overviewColumns"), set(1)),
+                    ]),
+                ),
+            ]))
+        }));
+
+        // Used since, but the same: nothing to do.
+        std::fs::write(&alts, account_file(1, 2, 7.0)).unwrap();
+        assert!(plan().unwrap().writes.is_empty());
+        std::fs::write(&alts, &before).unwrap();
+
+        // The main's own changes and the copies made of them, in one go.
+        let store = Store::at(f.tmp.join("backups"), 10);
+        let was = std::fs::read(&main).unwrap();
+        let file = main.clone();
+        type Make<'a> = Box<dyn FnOnce() -> Result<Staged, String> + 'a>;
+        let save: Make = Box::new(move || {
+            let mut staged = Staged::default();
+            staged.write(file, account_file(3, 1, 8.0));
+            Ok(staged)
+        });
+        let root = &f.scan.layout.root;
+        let (applied, done) = apply_all(vec![save, Box::new(plan)], root, "overview", &store);
+        if !crate::eve_match::running_client_pids().is_empty() {
+            assert!(applied.is_none() && done.is_err());
+            return; // apply refuses while a real client runs
+        }
+        done.unwrap();
+        let now = std::fs::read(&alts).unwrap();
+        assert!(same_settings(&now, &account_file(3, 2, 0.0)));
+        assert_eq!(backup::list(&store.dir).len(), 1);
+        undo(&applied.unwrap(), &store).unwrap();
+        assert_eq!(std::fs::read(&main).unwrap(), was);
+        assert_eq!(std::fs::read(&alts).unwrap(), before);
+    }
+
+    /// On copies of real files, none of which is ever committed:
+    ///
+    /// ```sh
+    /// EVE_PARITY_DIRS=<a copy>:<another> cargo test real_overviews -- --ignored
+    /// ```
+    #[test]
+    #[ignore]
+    fn real_overviews_are_synced_alone() {
+        let dirs = std::env::var("EVE_PARITY_DIRS").expect("set EVE_PARITY_DIRS");
+        let files = std::env::split_paths(&dirs).flat_map(|d| std::fs::read_dir(d).unwrap());
+        let files = files.map(|e| e.unwrap().path());
+        let ours = |p: &PathBuf| {
+            p.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("core_user_")
+        };
+        let files: Vec<_> = files
+            .filter(ours)
+            .map(|p| std::fs::read(p).unwrap())
+            .collect();
+        assert!(files.len() > 1);
+        let others = Group::ACCOUNT.iter().copied();
+        let others: Vec<_> = others.filter(|g| *g != Group::Overview).collect();
+        let merge = |src: &[u8], tgt: &[u8], left_out: &[Group]| {
+            let choice = Choice {
+                own: &[],
+                left_out,
+                closed: &[],
+            };
+            choose::merge(src, Some(tgt), Group::ACCOUNT, &choice).unwrap()
+        };
+        for (i, main) in files.iter().enumerate() {
+            for (_, alt) in files.iter().enumerate().filter(|(j, _)| *j != i) {
+                let synced = merge(main, alt, &others);
+                // With its own overview back, it's as it was.
+                assert!(same_settings(&merge(alt, &synced, &others), alt));
+                // A second time there's nothing to do.
+                assert!(same_settings(&merge(main, &synced, &others), &synced));
+            }
+        }
+        eprintln!("{} files", files.len());
+    }
+
+    #[test]
+    fn who_gets_the_mains_overview() {
+        use crate::config::Config;
+        use crate::sync_model::overview_sync;
+
+        let mut f = fixture("who-gets");
+        let mut config = Config::build_default(1920, 1080);
+        config.characters = ["Main", "Alt One", "Alt Two", "Loner"]
+            .map(String::from)
+            .into();
+        config.main_character = Some("Main".into());
+        let get = |config: &Config, f: &Fixture| overview_sync(config, &f.scan, &f.accounts);
+
+        let sync = get(&config, &f).unwrap();
+        assert_eq!((sync.main, sync.account), (1, 10));
+        // Loner's account isn't known.
+        assert_eq!((sync.targets, sync.to), (vec![2, 3], vec![20]));
+        // One of its characters is enough.
+        config.sync.skip = vec!["alt one".into()];
+        assert_eq!(get(&config, &f).unwrap().to, [20]);
+        config.sync.skip.push("Alt Two".into());
+        assert_eq!(get(&config, &f), None);
+        config.sync.skip.clear();
+        config.sync.leave_out = vec![Group::Overview];
+        assert_eq!(get(&config, &f), None);
+        config.sync.leave_out = vec![Group::Shortcuts];
+        assert!(get(&config, &f).is_some());
+        config.main_character = None;
+        assert_eq!(get(&config, &f), None);
+        // On the main's own account, there's nobody to copy to.
+        config.main_character = Some("Main".into());
+        f.accounts.assign(10, "Alt One");
+        f.accounts.assign(10, "Alt Two");
+        assert_eq!(get(&config, &f), None);
     }
 
     #[test]

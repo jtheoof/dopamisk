@@ -7,6 +7,7 @@ mod colours;
 mod filters;
 mod preview;
 mod slanted;
+mod synced;
 mod tabs;
 
 use std::collections::{BTreeMap, HashMap};
@@ -48,6 +49,8 @@ const PARTS: [(&str, Part); 3] = [
 
 pub struct Overview {
     files: Entity<Files>,
+    shared: Shared,
+    synced: synced::Synced,
     /// By account: nothing without an overview, or why it can't be read.
     drafts: BTreeMap<u64, Result<Option<Draft>, String>>,
     /// The [`Files::revision`] they were read at.
@@ -97,7 +100,7 @@ impl Page for Overview {
 
     fn new(
         files: &Entity<Files>,
-        _shared: &Shared,
+        shared: &Shared,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -110,7 +113,12 @@ impl Page for Overview {
         let lists = cx.new(|_| Lists(page));
         let me = cx.entity();
         let _subs = vec![
-            cx.observe(files, |this, _, cx| this.read(cx)),
+            cx.observe(files, |this, _, cx| {
+                this.read(cx);
+                this.see_sync(cx);
+            }),
+            // What's ticked in Sync.
+            cx.observe(&shared.store, |this, _, cx| this.see_sync(cx)),
             cx.observe(&me, |this, _, cx| {
                 this.preview.update(cx, |_, cx| cx.notify());
                 this.lists.update(cx, |_, cx| cx.notify());
@@ -126,6 +134,8 @@ impl Page for Overview {
         });
         let mut page = Overview {
             files: files.clone(),
+            shared: shared.clone(),
+            synced: synced::Synced::default(),
             drafts: BTreeMap::new(),
             saving: None,
             part: Part::Tabs,
@@ -154,8 +164,18 @@ impl Page for Overview {
             _watching,
         };
         page.read(cx);
+        page.see_sync(cx);
         page.learn(cx);
         page
+    }
+
+    fn choice(&self, cx: &App) -> Option<Choice> {
+        self.syncing()?;
+        let owners = self.files.read(cx).owners(Who::Account).iter();
+        Some(Choice {
+            listed: owners.map(|o| o.id).filter(|id| self.lists(*id)).collect(),
+            picked: self.account(cx)?,
+        })
     }
 
     fn unsaved(&self, cx: &App) -> Option<String> {
@@ -166,7 +186,16 @@ impl Page for Overview {
 
     fn saves(&self, cx: &App) -> Vec<Save> {
         let changed = self.changed(cx).into_iter();
-        changed.filter_map(|(o, _)| self.to_save(o)).collect()
+        let (mut saves, mut copy) = (Vec::new(), None);
+        for (owner, _) in changed {
+            saves.extend(self.to_save(owner));
+            // The others have it too, unless they'd lose changes of their own.
+            let sync = self.syncing().filter(|s| s.account == owner.id);
+            let sync = sync.filter(|s| self.unsaved_there(s, cx).is_none());
+            copy = copy.or_else(|| self.to_copy(sync?, cx));
+        }
+        saves.extend(copy);
+        saves
     }
 }
 
@@ -303,7 +332,12 @@ impl Overview {
     }
 
     fn account(&self, cx: &App) -> Option<u64> {
-        self.files.read(cx).picked(Who::Account).map(|o| o.id)
+        let picked = self.files.read(cx).picked(Who::Account)?.id;
+        // One that isn't listed may be picked on another page.
+        match self.syncing().filter(|_| !self.lists(picked)) {
+            Some(sync) => Some(sync.account),
+            None => Some(picked),
+        }
     }
 
     /// The tab shown: the first until one is picked.
@@ -347,7 +381,11 @@ impl Overview {
         self.forget_fields();
     }
 
+    /// Save an account's, and copy it to the others if Sync does.
     fn save(&mut self, account: u64, cx: &mut Context<Self>) {
+        if self.syncing().is_some_and(|s| s.account == account) {
+            return self.sync_now(cx);
+        }
         let files = self.files.read(cx);
         let owner = files.owners(Who::Account).iter().find(|o| o.id == account);
         let save = owner.and_then(|o| self.to_save(o));
@@ -428,18 +466,24 @@ impl Overview {
         let count = draft.now.changes(&draft.file);
         let changed = owner.filter(|_| count > 0);
         let idle = self.saving.is_none();
+        let touched = count > 0;
+        let syncs = self.syncing().is_some_and(|s| s.account == account);
+        let buttons = if syncs && !touched {
+            self.sync_button(account, cx).into_iter().collect()
+        } else {
+            let page = cx.entity();
+            let discard = Button::new("discard", "Discard")
+                .disabled(!touched || !idle)
+                .on_click(move |_, _, cx| page.update(cx, |this, cx| this.discard(account, cx)));
+            vec![discard, self.save_button(account, count, cx)]
+        };
         let row = SaveRow {
             changes: changed.and_then(|o| changes_on(count, &[&o.name], "accounts")),
             problem: self.problem.clone(),
-            can_discard: count > 0 && idle,
-            can_save: count > 0 && idle && self.files.read(cx).can_write(),
+            unchanged: self.is_same(account, cx),
             ..SaveRow::default()
         };
-        let (discard, save) = (cx.entity(), cx.entity());
-        let row = row.draw(
-            move |cx| discard.update(cx, |this, cx| this.discard(account, cx)),
-            move |cx| save.update(cx, |this, cx| this.save(account, cx)),
-        );
+        let row = row.with(buttons);
         div()
             .flex_none()
             .px(size::S16)
@@ -456,8 +500,8 @@ impl Overview {
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut Self, u64, &Draft, &mut Context<Self>) -> T,
     ) -> Option<T> {
-        let drafts = std::mem::take(&mut self.drafts);
         let account = self.account(cx);
+        let drafts = std::mem::take(&mut self.drafts);
         let its = account.and_then(|a| Some((a, drafts.get(&a)?.as_ref().ok()?.as_ref()?)));
         let done = its.map(|(account, draft)| f(self, account, draft, cx));
         self.drafts = drafts;
@@ -550,6 +594,7 @@ impl Render for Overview {
         let note = |says: String, tone| div().p(size::S16).child(Note::new(says, tone));
         match account.and_then(|a| Some((a, self.drafts.get(&a)?))) {
             Some((account, Ok(Some(draft)))) => page
+                .children(self.sync_line(account, window, cx))
                 .child(
                     div()
                         .flex_none()

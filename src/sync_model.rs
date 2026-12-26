@@ -594,6 +594,52 @@ fn build_plan(
     sync::plan(scan, accounts, source, &targets, options)
 }
 
+/// Whose overview Sync copies, and to whom.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverviewSync {
+    /// The main and its account.
+    pub main: u64,
+    pub account: u64,
+    /// The characters ticked, and the other accounts they're on.
+    pub targets: Vec<u64>,
+    pub to: Vec<u64>,
+    pub fix_tags: bool,
+}
+
+/// None if it doesn't: the overview isn't ticked, there's no main, or no
+/// other account gets it.
+pub fn overview_sync(config: &Config, scan: &Scan, accounts: &Accounts) -> Option<OverviewSync> {
+    if config.sync.leave_out.contains(&Group::Overview) {
+        return None;
+    }
+    // Its account, if that has settings.
+    let account_of = |id: u64| {
+        let file = scan.user_file(accounts, id)?;
+        scan.layout.existing(&file)?;
+        Some(accounts.of(scan.names.get(&id)?)?.id)
+    };
+    let main = scan.id_of(main_of(config)?)?;
+    let account = account_of(main)?;
+    let (mut targets, mut to) = (Vec::new(), Vec::new());
+    for name in target_names(config).filter(|n| !config.sync.skips(n)) {
+        let its = scan.id_of(name).and_then(|id| Some((id, account_of(id)?)));
+        let Some((id, of)) = its.filter(|(_, of)| *of != account) else {
+            continue;
+        };
+        targets.push(id);
+        if !to.contains(&of) {
+            to.push(of);
+        }
+    }
+    (!to.is_empty()).then_some(OverviewSync {
+        main,
+        account,
+        targets,
+        to,
+        fix_tags: config.sync.fix_tags,
+    })
+}
+
 fn applied_summary(applied: &Applied) -> String {
     format!(
         "Done: {} file(s) replaced, {} created. Every profile was backed up first to {}",

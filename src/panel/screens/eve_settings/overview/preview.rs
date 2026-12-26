@@ -61,13 +61,14 @@ impl Render for Preview {
     }
 }
 
-/// How many of the samples there's room for, before they scroll.
-fn rows_in(window: &Window) -> usize {
+/// How many of the samples there's room for, before they scroll. `over`: how
+/// high what's over them is.
+fn rows_in(window: &Window, over: Pixels) -> usize {
     let high = window.viewport_size().height;
     if high < size::SHORT {
         return 0;
     }
-    let room = high - size::SAMPLE_REST;
+    let room = high - size::SAMPLE_REST - over;
     let rows = (room / size::TABLE_ROW).floor() as isize;
     rows.clamp(3, SAMPLES.len() as isize) as usize
 }
@@ -103,7 +104,7 @@ impl Overview {
     ) -> gpui::Div {
         let t = &tokens(window, cx);
         let wide = window.viewport_size().width >= size::SAMPLE_WIDE;
-        let rows_shown = rows_in(window);
+        let rows_shown = rows_in(window, self.sync_line_height());
         let window = setup.window_of(tab.id).unwrap_or(0);
         let filter = self.shown_filter(tab, setup);
         let its = self.part == Part::Colours && setup.looks(self.surface).iter().any(|l| l.blinks);
