@@ -574,6 +574,18 @@ impl Mining {
         }
     }
 
+    /// Another Dopamisk takes over: write the sessions, to the last bit of
+    /// ore, and leave the port of the pages to it.
+    pub fn let_go(&mut self) {
+        self.write_sessions();
+        self.sources.stop_listening();
+    }
+
+    /// Whether the sites are being written, or a source's keys.
+    pub fn is_saving(&self) -> bool {
+        self.saving || self.sources.keeper.is_changing()
+    }
+
     fn write_sessions(&mut self) {
         if self.follows || self.locked {
             return;

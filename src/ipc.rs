@@ -34,6 +34,12 @@ fn socket_name() -> Result<interprocess::local_socket::Name<'static>> {
     }
 }
 
+/// Have nobody reach a Dopamisk that was stopped.
+#[cfg(unix)]
+pub fn remove_socket() {
+    let _ = std::fs::remove_file(socket_printname());
+}
+
 pub fn bind_listener() -> Result<interprocess::local_socket::Listener> {
     // Remove stale Unix socket file from a previous run (no-op on Windows named pipes).
     #[cfg(unix)]

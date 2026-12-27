@@ -30,6 +30,9 @@ pub enum Command {
     /// Show the map, at a system or region by its EVE ID or where the
     /// main character is; replies as `Show` does.
     Map(Option<u32>),
+    /// Save everything, as another Dopamisk is about to take over; replies
+    /// "ok" and the process ID once it's done, and nothing is done after it.
+    HandOver,
     Quit,
 }
 
@@ -45,6 +48,7 @@ impl Command {
             "local-scan-snapshot" => Some(Command::LocalScanSnapshot),
             "show" => Some(Command::Show),
             "map" => Some(Command::Map(None)),
+            "hand-over" => Some(Command::HandOver),
             "quit" => Some(Command::Quit),
             _ => {
                 if let Some(id) = s.strip_prefix("map:") {
@@ -452,6 +456,18 @@ impl Daemon {
                     let request = crate::panel_bridge::UiRequest::ShowOnMap(at);
                     let shown = crate::panel_bridge::request(request);
                     let reply = if shown { "ok" } else { "no-panel" };
+                    writeln!(reader.get_mut(), "{reply}")?;
+                }
+                Command::HandOver => {
+                    #[cfg(unix)]
+                    let saved = crate::panel_bridge::hand_over();
+                    #[cfg(not(unix))]
+                    let saved = crate::panel_bridge::Saved::No;
+                    let reply = match saved {
+                        crate::panel_bridge::Saved::Yes => format!("ok {}", std::process::id()),
+                        crate::panel_bridge::Saved::Busy => "busy".into(),
+                        crate::panel_bridge::Saved::No => "no".into(),
+                    };
                     writeln!(reader.get_mut(), "{reply}")?;
                 }
                 Command::Quit => {

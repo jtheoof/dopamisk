@@ -14,7 +14,7 @@ use gpui::{
 use gpui_component::Root;
 
 use super::about::About;
-use super::app::Panel;
+use super::app::{Mode, Panel};
 use super::chrome::{self, Chrome, TitleIcon, WindowMenu};
 use super::history::{Of, Walk};
 use super::kit::{self, ContextMenu};
@@ -132,11 +132,21 @@ impl Panel {
         self.features.iter_mut().find(|f| f.id == id)
     }
 
-    #[cfg(unix)]
     pub fn open_windows(&self) -> Vec<AnyWindowHandle> {
         let features = self.features.iter().map(|f| &f.at);
         let all = self.owned.0.iter().chain(features);
         all.filter_map(|at| at.window).collect()
+    }
+
+    /// What a window opened now is to the desktop at first: something else if
+    /// it was open when Dopamisk stopped.
+    fn first_app_id(&self) -> &'static str {
+        #[cfg(unix)]
+        if self.reopen.under_way {
+            let takes_over = matches!(self.mode, Mode::Restarted(Some(_)));
+            return crate::window_places::first_app_id(takes_over);
+        }
+        APP_ID
     }
 
     pub fn feature_by_key(&self, key: &str) -> Option<FeatureId> {
@@ -224,8 +234,8 @@ impl Panel {
         let (w, h) = (shared.config(cx).windows.get(&*title).copied())
             .unwrap_or_else(|| screen.default_size());
         let least = size(theme::size::FEATURE_MIN_W, theme::size::FEATURE_MIN_H);
-        let again = self.reopen.under_way;
-        let options = options(window_title(&title), (w, h), least, again, cx);
+        let app_id = self.first_app_id();
+        let options = options(window_title(&title), (w, h), least, app_id, cx);
         let opened = cx.open_window(options, move |window, cx| {
             let frame = cx.new(|cx| Frame::new(panel, id, screen, window, cx));
             cx.new(|cx| Root::new(frame, window, cx))
@@ -315,8 +325,8 @@ impl Panel {
         // One kept from when it could be smaller.
         let whole = |p: Pixels| f32::from(p) as u32;
         let first = (first.0.max(whole(least.0)), first.1.max(whole(least.1)));
-        let again = self.reopen.under_way;
-        let options = options(own.title(), first, size(least.0, least.1), again, cx);
+        let app_id = self.first_app_id();
+        let options = options(own.title(), first, size(least.0, least.1), app_id, cx);
         let panel = cx.entity();
         let opened = cx.open_window(options, move |window, cx| {
             let view: AnyView = match own {
@@ -373,23 +383,12 @@ impl Panel {
     }
 }
 
-/// What a window opened `again` is to the desktop at first.
-fn first_app_id(again: bool) -> &'static str {
-    #[cfg(unix)]
-    if again {
-        return crate::window_places::first_app_id();
-    }
-    let _ = again;
-    APP_ID
-}
-
-/// What all of these windows are opened with: `again` if it was open when
-/// Dopamisk stopped.
+/// What all of these windows are opened with.
 fn options(
     title: String,
     (w, h): (u32, u32),
     least: Size<Pixels>,
-    again: bool,
+    app_id: &'static str,
     cx: &App,
 ) -> WindowOptions {
     WindowOptions {
@@ -402,7 +401,7 @@ fn options(
             title: Some(title.into()),
             ..Default::default()
         }),
-        app_id: Some(first_app_id(again).into()),
+        app_id: Some(app_id.into()),
         window_min_size: Some(least),
         // Our own title bar, everywhere: no second one from KWin, and
         // one at all on GNOME.

@@ -1059,7 +1059,8 @@ isn't kept:
   command lasts until Dopamisk stops. Back and Forward are by hand.
 - **The window's place on the screen**, but on Hyprland: elsewhere Wayland
   leaves it to the desktop. There a window opens again on its workspace, and
-  a floating one at its place and size.
+  a floating one at its place and size. `dopamisk restart` keeps every
+  window's place, tiles too, on Hyprland and Sway.
 
 A choice that isn't there now, as a channel no longer read, counts as none
 until it's there again. One that leaves something out says so, as it may have

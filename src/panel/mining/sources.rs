@@ -227,6 +227,11 @@ impl Sources {
         }
     }
 
+    /// Leave the port to another Dopamisk.
+    pub fn stop_listening(&mut self) {
+        self.listener = None;
+    }
+
     pub fn doing(&self, id: &str) -> Option<&Doing> {
         self.doing.get(id)
     }

@@ -360,6 +360,7 @@ impl Screen for EveSettings {
                 sync.update(cx, |s, cx| s.dispatch(SyncMsg::ClientsStopping, cx));
             }
             UiRequest::ShowSync => self.show_page(sync::SyncPage::TITLE, cx),
+            UiRequest::HandOver => self.files.read(cx).sync().read(cx).keep_now(),
             _ => {}
         }
     }

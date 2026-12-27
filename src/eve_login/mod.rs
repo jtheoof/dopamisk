@@ -38,6 +38,7 @@ use crate::intel::positions::now;
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::sync::atomic::AtomicBool;
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -287,6 +288,8 @@ struct Held {
     /// A refresh token EVE gave and the keyring didn't take: the one there
     /// may not count any more.
     unkept: Option<Given>,
+    /// The one the keyring had then.
+    kept: Option<Token>,
     /// When EVE's login server last didn't answer.
     failed: Option<Instant>,
 }
@@ -594,6 +597,40 @@ impl Logins {
         lock(&self.held).entry(id).or_default().clone()
     }
 
+    /// Have nobody ask EVE for a new token, or log in or out, until `ended`
+    /// hangs up, or for `time` at most: this process may be stopped then, and
+    /// EVE's next refresh token would be lost with it. Tells `held` once those
+    /// under way are done, and what the keyring didn't take was tried again.
+    pub fn hold(&self, held: &mpsc::Sender<()>, ended: &mpsc::Receiver<()>, time: Duration) {
+        let all = lock(&self.held).clone();
+        let mut each: Vec<(u64, MutexGuard<Held>)> =
+            all.iter().map(|(id, one)| (*id, lock(one))).collect();
+        for (id, one) in &mut each {
+            self.keep_unkept(*id, one);
+        }
+        // Last, as the keyring may take its time. Nobody waits for one of
+        // those with this one locked.
+        let now = lock(&self.held);
+        let new = now.iter().filter(|(id, _)| !all.contains_key(id));
+        let _new: Vec<MutexGuard<Held>> = new.map(|(_, one)| lock(one)).collect();
+        let _ = held.send(());
+        let _ = ended.recv_timeout(time);
+    }
+
+    /// Try once more to keep what the keyring didn't take.
+    fn keep_unkept(&self, id: u64, held: &mut Held) {
+        let Some((client_id, token)) = held.unkept.clone() else {
+            return;
+        };
+        let Ok(Some(mut before)) = self.keep.read(id) else {
+            return;
+        };
+        before.refresh = held.kept.clone();
+        if self.keep_next(&before, &client_id, &token).is_ok() {
+            held.unkept = None;
+        }
+    }
+
     /// A token for `what`. `again`: the last one wasn't taken.
     fn access(&self, id: u64, what: Use, again: bool) -> Result<Token, Problem> {
         let held = self.held(id);
@@ -664,6 +701,7 @@ impl Logins {
         // Before anything else: the last one may not count any more.
         if record.refresh.as_ref() != Some(&grant.refresh) {
             held.unkept = Some((client_id.clone(), grant.refresh.clone()));
+            held.kept = record.refresh.clone();
             self.keep_next(&record, &client_id, &grant.refresh)?;
         }
         held.unkept = None;

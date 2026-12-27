@@ -219,7 +219,7 @@ With **Keep Running in the Tray** on (Display tab → System Tray), closing the 
 
 When it starts, Dopamisk asks GitHub whether there's a newer version. Untick **Check for New Versions** (Display tab → Dock, Tray, Startup) and it never asks.
 
-**Reopen Windows** (Display tab → Dock, Tray, Startup), on until you turn it off, opens the windows at the start that were open when Dopamisk stopped, however it stopped. On Hyprland (0.57 or later) each is on the workspace and monitor it was on, floating ones at their place and size, and the focus stays where it is; on Sway only the focus does. With **Start Hidden in the Tray**, only `dopamisk restart` opens them.
+**Reopen Windows** (Display tab → Dock, Tray, Startup), on until you turn it off, opens the windows at the start that were open when Dopamisk stopped, however it stopped. On Hyprland (0.57 or later) each is on the workspace and monitor it was on, floating ones at their place and size, and the focus stays where it is; on Sway only the focus does. `dopamisk restart` keeps every window in its very place on both, tiled ones too. With **Start Hidden in the Tray**, only `dopamisk restart` opens them.
 
 #### EVE logins
 

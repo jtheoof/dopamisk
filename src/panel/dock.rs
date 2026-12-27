@@ -92,6 +92,10 @@ impl Panel {
     /// Open, move or close the dock, if it isn't as it should be.
     pub fn sync_dock(&mut self, cx: &mut Context<Self>) {
         crate::tray::set_docked(self.has_dock(cx));
+        if matches!(self.mode, Mode::Restarted(Some(_))) {
+            // The old Dopamisk's is still there: see `wait_for_old`.
+            return;
+        }
         if self.dock.opening {
             // Looked at again once it's open.
             return;

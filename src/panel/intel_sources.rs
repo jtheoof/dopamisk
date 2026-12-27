@@ -681,7 +681,7 @@ impl IntelSources {
 
     /// Write those that are left when Dopamisk quits, which waits for it, but
     /// not for long.
-    fn save_last_cookies(&mut self, cx: &mut Context<Self>) -> Task<()> {
+    pub fn save_last_cookies(&mut self, cx: &mut Context<Self>) -> Task<()> {
         let unsaved = match self.keeper.is_changing() {
             true => Vec::new(),
             false => self.cookies.unsaved(),
