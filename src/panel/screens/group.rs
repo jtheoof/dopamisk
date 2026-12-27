@@ -7,12 +7,13 @@
 //!
 //! A form of one of them has the whole tab while it's open.
 
-use gpui::{canvas, div, AnyElement, AnyView, Bounds, Div, FocusHandle, Pixels, ScrollHandle};
+use gpui::{div, AnyElement, AnyView, Div, FocusHandle, ScrollHandle};
 use gpui_component::scroll::ScrollableElement as _;
 
+use super::landing::Landing;
 use super::*;
 use crate::panel::kit::{column, columns};
-use crate::panel::theme::{color, size, tokens};
+use crate::panel::theme::size;
 
 pub struct Group {
     title: &'static str,
@@ -154,8 +155,7 @@ impl AnyScreen for Group {
             screen: screen.clone(),
             column: *column,
             view: screen.view(shared, window, cx),
-            start: cx.focus_handle(),
-            drawn: Rc::default(),
+            landing: Landing::new(cx),
         });
         let parts: Vec<Part> = parts.collect();
         let led = self.led.clone();
@@ -163,7 +163,6 @@ impl AnyScreen for Group {
             _subs: vec![cx.observe(&led, |_, _, cx| cx.notify())],
             parts,
             led,
-            marked: None,
             form: None,
             form_start: cx.focus_handle(),
             scroll: ScrollHandle::new(),
@@ -241,18 +240,12 @@ struct Part {
     screen: Rc<dyn AnyScreen>,
     column: usize,
     view: AnyView,
-    /// At its top, without anything to see: where Tab goes on from.
-    start: FocusHandle,
-    /// Where it was drawn last.
-    drawn: Rc<Cell<Bounds<Pixels>>>,
+    landing: Landing,
 }
 
 struct GroupView {
     parts: Vec<Part>,
     led: Entity<Option<usize>>,
-    /// The part that a link led to, for as long as the keyboard is at its
-    /// start and nothing was pressed.
-    marked: Option<usize>,
     /// The part whose form was drawn last, and the start of the form.
     form: Option<usize>,
     form_start: FocusHandle,
@@ -269,7 +262,7 @@ impl GroupView {
             return;
         }
         let start = match (form, was) {
-            (None, Some(was)) => self.parts[was].start.clone(),
+            (None, Some(was)) => self.parts[was].landing.start.clone(),
             _ => self.form_start.clone(),
         };
         window.on_next_frame(move |window, cx| {
@@ -279,29 +272,17 @@ impl GroupView {
             }
         });
     }
-
-    /// Scroll to a part and put the keyboard at its start, once it's drawn.
-    fn go_to(&mut self, part: usize, window: &mut Window) {
-        let Some(Part { start, drawn, .. }) = self.parts.get(part) else {
-            return;
-        };
-        self.marked = Some(part);
-        let (start, drawn, scroll) = (start.clone(), drawn.clone(), self.scroll.clone());
-        window.on_next_frame(move |window, cx| {
-            let mut offset = scroll.offset();
-            let from_top = drawn.get().top() - scroll.bounds().top() - size::S16;
-            offset.y = (offset.y - from_top).clamp(-scroll.max_offset().y, Pixels::ZERO);
-            scroll.set_offset(offset);
-            start.focus(window, cx);
-            window.refresh();
-        });
-    }
 }
 
 impl Render for GroupView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(part) = self.led.update(cx, |led, _| led.take()) {
-            self.go_to(part, window);
+            self.parts.iter_mut().for_each(|p| {
+                p.landing.unmark();
+            });
+            if let Some(part) = self.parts.get_mut(part) {
+                part.landing.go_to(&self.scroll, window);
+            }
         }
         let form = self.parts.iter().position(|p| p.screen.has_the_tab(cx));
         self.follow_form(form, window);
@@ -315,24 +296,12 @@ impl Render for GroupView {
         let unsaved: Vec<AnyElement> = (self.parts.iter())
             .filter_map(|p| p.screen.unsaved(cx))
             .collect();
-        let t = tokens(window, cx);
         let above: Vec<AnyElement> = (self.parts.iter())
             .filter_map(|p| p.screen.above(cx))
             .collect();
         let mut each: Vec<Div> = Vec::new();
-        for (i, part) in self.parts.iter().enumerate() {
-            let drawn = part.drawn.clone();
-            let measure = canvas(move |bounds, _, _| drawn.set(bounds), |_, _, _, _| {});
-            let marked = self.marked == Some(i) && part.start.is_focused(window);
-            let part_view = div()
-                .relative()
-                .child(measure.absolute().inset_0())
-                .child(div().absolute().track_focus(&part.start))
-                .child(part.view.clone())
-                .when(marked, |d| {
-                    let bar = div().absolute().top_0().bottom_0().w(size::LINE);
-                    d.child(bar.left(-size::S8).bg(color(t.selected_bar)))
-                });
+        for part in &self.parts {
+            let part_view = part.landing.around(part.view.clone(), window, cx);
             each.resize_with(each.len().max(part.column + 1), || {
                 column(size::SECTION_GAP)
             });
@@ -360,8 +329,10 @@ impl Render for GroupView {
             .flex_col()
             .size_full()
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
-                if this.marked.take().is_some() {
-                    cx.notify();
+                for part in &mut this.parts {
+                    if part.landing.unmark() {
+                        cx.notify();
+                    }
                 }
             }))
             .children(unsaved)

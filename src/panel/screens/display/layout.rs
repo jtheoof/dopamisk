@@ -107,6 +107,10 @@ pub struct Layout {
     /// The spots when they were last looked at.
     seen: Spots,
     visible: bool,
+    /// Its canvas is: it may be scrolled out of view.
+    in_view: bool,
+    /// A link led to the cycle order, which wasn't scrolled to yet.
+    pub led: bool,
     looking: bool,
     /// Counts the changes of the size, to save the last.
     sizes: u64,
@@ -145,6 +149,8 @@ impl Layout {
             monitors: Vec::new(),
             seen: Spots::new(),
             visible: false,
+            in_view: false,
+            led: false,
             looking: false,
             sizes: 0,
             _subs: subs,
@@ -264,7 +270,7 @@ impl Layout {
     /// How wide the tiles are, in the screen's pixels: their pictures are taken
     /// as big, from the first time that's asked for.
     pub fn want_pictures(&mut self, width: u32) {
-        if self.visible && !self.asked {
+        if self.visible && self.in_view && !self.asked {
             self.asked = true;
             match live_tiles::watch() {
                 Ok(tiles) => self.tiles = Some(tiles),
@@ -272,8 +278,20 @@ impl Layout {
             }
         }
         if let Some(tiles) = &self.tiles {
-            tiles.set_width(width);
+            tiles.set_width(if self.in_view { width } else { 0 });
         }
+    }
+
+    /// Whether the canvas is in view: no pictures are taken else.
+    pub fn in_view(&mut self, is: bool, cx: &mut Context<Self>) {
+        if self.in_view == is {
+            return;
+        }
+        self.in_view = is;
+        if let Some(tiles) = self.tiles.as_ref().filter(|_| !is) {
+            tiles.set_width(0);
+        }
+        cx.notify();
     }
 
     /// The mark that the character's preview has.

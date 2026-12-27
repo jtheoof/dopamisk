@@ -17,6 +17,7 @@ mod intel_rows;
 mod intel_search;
 mod intel_sources;
 pub mod intel_window;
+mod landing;
 mod logins;
 mod map;
 mod mining;

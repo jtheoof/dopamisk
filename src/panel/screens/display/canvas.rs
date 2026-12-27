@@ -8,7 +8,8 @@ use std::rc::Rc;
 use gpui::{
     div, img, point, prelude::*, px, App, Bounds, Context, CursorStyle, Div, ElementId, Entity,
     FocusHandle, Focusable, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ObjectFit, Pixels, Point, Render, Role, ScrollEvent, SharedString, Subscription, Window,
+    ObjectFit, Pixels, Point, Render, Role, ScrollEvent, ScrollHandle, SharedString, Subscription,
+    Window,
 };
 
 use super::layout::{Layout, Lens};
@@ -20,6 +21,7 @@ use crate::panel::kit::{
 };
 use crate::panel::screens::characters::DragGhost;
 use crate::panel::screens::eve_settings::picker::{face_of, face_side, want_faces};
+use crate::panel::screens::landing::Landing;
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, size, text, tokens};
 use crate::preview_layout::{self, Monitor, Place, Rect, Spot};
@@ -225,6 +227,12 @@ pub struct Canvas {
     shared: Shared,
     /// Where it was drawn.
     room: Rc<Cell<Bounds<Pixels>>>,
+    /// The page's.
+    scroll: ScrollHandle,
+    /// The cycle order, which a link leads to.
+    order: Landing,
+    /// Which of what's said of the monitor fits in the toolbar.
+    said: Rc<Cell<Option<usize>>>,
     focus: FocusHandle,
     press: Option<Press>,
     pan: Option<Pan>,
@@ -246,6 +254,7 @@ impl Canvas {
     pub fn new(
         layout: &Entity<Layout>,
         shared: &Shared,
+        scroll: &ScrollHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -284,6 +293,9 @@ impl Canvas {
             layout: layout.clone(),
             shared: shared.clone(),
             room: Rc::default(),
+            scroll: scroll.clone(),
+            order: Landing::new(cx),
+            said: Rc::default(),
             focus: cx.focus_handle(),
             press: None,
             pan: None,
@@ -294,6 +306,13 @@ impl Canvas {
             fields,
             typed: None,
             _subs: subs,
+        }
+    }
+
+    /// Something was pressed: the cycle order isn't marked any more.
+    pub fn unmark(&mut self, cx: &mut Context<Self>) {
+        if self.order.unmark() {
+            cx.notify();
         }
     }
 
@@ -664,7 +683,7 @@ impl Canvas {
         }
     }
 
-    fn key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn key(&mut self, ev: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
         let (key, with) = (ev.keystroke.key.as_str(), &ev.keystroke.modifiers);
         if with.control && key == "z" {
             cx.stop_propagation();
@@ -701,6 +720,10 @@ impl Canvas {
             }
             _ => return,
         };
+        // A link led to the order: the layout may be out of view.
+        if self.order.start.is_focused(window) {
+            return;
+        }
         if self.layout.read(cx).held.is_none() && !self.layout.read(cx).picked.is_empty() {
             cx.stop_propagation();
             self.nudge(by, cx);
@@ -1060,8 +1083,11 @@ impl Canvas {
     ) -> impl IntoElement {
         let t = tokens(window, cx);
         let (view, room) = (cx.entity_id(), self.room.clone());
+        let (scroll, layout) = (self.scroll.clone(), self.layout.clone());
         let measure = gpui::canvas(
             move |bounds, _, cx| {
+                let in_view = bounds.intersects(&scroll.bounds());
+                cx.defer(move |cx| layout.update(cx, |l, cx| l.in_view(in_view, cx)));
                 // Scrolling moves it, which changes nothing in it.
                 if room.replace(bounds).size != bounds.size {
                     cx.defer(move |cx| cx.notify(view));
@@ -1184,16 +1210,38 @@ impl Canvas {
         let layout = self.layout.read(cx);
         let drawn = layout.drawn(places, cx);
         // Several are named on the canvas.
-        let monitor = drawn.first().filter(|_| drawn.len() == 1).map(|m| {
-            div()
-                .text_size(text::BODY)
-                .text_color(color(t.text_secondary))
-                .whitespace_nowrap()
-                .child(match window.viewport_size().width < size::LAYOUT_BESIDE {
-                    true => says_size(m),
-                    false => says_monitor(m),
-                })
-        });
+        let says = drawn.first().filter(|_| drawn.len() == 1);
+        let says = says.map(|m| [says_monitor(m), says_size(m)].map(SharedString::from));
+        let fits = says.clone().zip(self.said.get()).map(|(s, i)| s[i].clone());
+        // The first that fits in the room that's left, if any does.
+        let (view, said) = (cx.entity_id(), self.said.clone());
+        let measure = gpui::canvas(
+            move |bounds, window, cx| {
+                let style = window.text_style();
+                let fits = says.and_then(|says| {
+                    says.into_iter().position(|s| {
+                        let run = style.to_run(s.len());
+                        let line = window.text_system().shape_line(s, text::BODY, &[run], None);
+                        line.width.ceil() <= bounds.size.width
+                    })
+                });
+                if said.replace(fits) != fits {
+                    cx.defer(move |cx| cx.notify(view));
+                }
+            },
+            |_, _, _, _| {},
+        );
+        let monitor = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .justify_end()
+            .text_size(text::BODY)
+            .text_color(color(t.text_secondary))
+            .whitespace_nowrap()
+            .child(measure.absolute().inset_0())
+            .children(fits);
         let view = cx.entity();
         let step = |id: &'static str, icon, label: &'static str, times: f32| {
             let view = view.clone();
@@ -1249,8 +1297,7 @@ impl Canvas {
                          the monitor. Several do as one box. Hold Alt to place them freely.",
                     )),
             )
-            .child(div().flex_1())
-            .children(monitor)
+            .child(monitor)
             .child(
                 Button::new("layout-undo", "Undo")
                     .disabled(!layout.can_undo())
@@ -1680,6 +1727,15 @@ impl Render for Canvas {
         let numbers = preview_layout::numbers(&layout.order(cx), &places);
         let has_previews = self.shared.config(cx).display_mode == DisplayMode::Previews;
         let order = self.order_section(&places, &numbers, &without, window, cx);
+        if !has_previews {
+            self.layout.update(cx, |l, cx| l.in_view(false, cx));
+        }
+        // The canvas over it has its height once its width is known.
+        let is_laid_out = !has_previews || self.room.get().size.width > Pixels::ZERO;
+        if is_laid_out && self.layout.update(cx, |l, _| std::mem::take(&mut l.led)) {
+            self.order.go_to(&self.scroll, window);
+        }
+        let order = self.order.around(order, window, cx);
         let drawn = has_previews.then(|| {
             Section::new("Preview Layout")
                 .subtitle("Where each preview is, on your monitor.")
@@ -1709,7 +1765,7 @@ impl Render for Canvas {
                     cx.notify();
                 }
             }))
-            .on_key_down(cx.listener(|this, ev, _, cx| this.key(ev, cx)))
+            .on_key_down(cx.listener(|this, ev, window, cx| this.key(ev, window, cx)))
             .on_mouse_move(cx.listener(|this, ev, _, cx| this.moved(ev, cx)))
             .on_mouse_up(
                 MouseButton::Left,

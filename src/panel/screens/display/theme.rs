@@ -1,5 +1,5 @@
-//! The Theme page: the colours of Dopamisk's windows. A character's EVE theme,
-//! one of EVE's presets, or a custom one, edited beside them. The windows are
+//! Display's Theme section: the colours of Dopamisk's windows. A character's
+//! EVE theme, one of EVE's presets, or a custom one, edited under them. The windows are
 //! the preview: each change shows in all of them at once, and Cancel goes back
 //! to what it was before.
 
@@ -13,8 +13,8 @@ use gpui::{
 
 use crate::config::{theme_name, Config, CustomTheme, WindowTheme, THEME_NAME_MAX};
 use crate::panel::kit::{
-    colors, column, columns, row, set_text, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown,
-    FormRow, InputEvent, InputState, Note, Radios, Section, TextInput, Tip as _, Tone,
+    colors, column, row, set_text, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, FormRow,
+    InputEvent, InputState, Note, Radios, Section, TextInput, Tip as _, Tone,
 };
 use crate::panel::screens::Shared;
 use crate::panel::theme::{self, size, tokens, InGame};
@@ -63,7 +63,7 @@ pub struct ThemePage {
     removed: Option<(String, WindowTheme)>,
     problem: Option<Problem>,
     /// The page's, which is scrolled to the form when it opens.
-    pub scroll: ScrollHandle,
+    scroll: ScrollHandle,
     /// The form is to be scrolled to once it's laid out.
     reveal: Rc<Cell<bool>>,
     /// Those of the buttons that get the focus when a form closes: each
@@ -75,7 +75,12 @@ pub struct ThemePage {
 }
 
 impl ThemePage {
-    pub fn new(shared: &Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        shared: &Shared,
+        scroll: &ScrollHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let (who, pick) = Choices::new(window, cx, |this: &mut Self, name, window, cx| {
             this.finish(window, cx);
             this.change(cx, |theme| {
@@ -115,7 +120,7 @@ impl ThemePage {
             editing: None,
             removed: None,
             problem: None,
-            scroll: ScrollHandle::new(),
+            scroll: scroll.clone(),
             reveal: Rc::default(),
             edits: Vec::new(),
             new_theme: cx.focus_handle(),
@@ -684,11 +689,9 @@ impl Render for ThemePage {
             let reveal = revealed(self.reveal.clone(), self.scroll.clone());
             div().relative().child(form).child(reveal)
         });
-        columns(
-            [Some(div().child(self.choices(&config, cx))), editor]
-                .into_iter()
-                .flatten(),
-        )
+        column(size::SECTION_GAP)
+            .child(self.choices(&config, cx))
+            .children(editor)
     }
 }
 

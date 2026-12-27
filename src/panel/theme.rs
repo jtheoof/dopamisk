@@ -173,9 +173,10 @@ pub mod size {
     pub const COLOR_FIELD: Pixels = px(96.);
     /// The longest name of a ship.
     pub const SHIP_FIELD: Pixels = px(220.);
-    /// The previews' settings beside it, and how wide the window is then.
+    /// The previews' settings beside it, and the least its toolbar needs:
+    /// they get narrower first.
     pub const LAYOUT_SIDE: Pixels = px(340.);
-    pub const LAYOUT_BESIDE: Pixels = px(1000.);
+    pub const LAYOUT_MAIN: Pixels = px(570.);
     /// The grip at the left of a character that can be moved.
     pub const GRIP: Pixels = px(16.);
     /// A question over a window.

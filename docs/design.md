@@ -157,7 +157,7 @@ chosen):
 What's picked is shown as it is, unless something couldn't be read with it:
 text is a light grey in every theme. Then the background is darkened, and
 the others lightened, until every text has its 4.5; what's lit is toned down
-the same way. The page says which colour is shown as what. The presets and
+the same way. Edit Theme says which colour is shown as what. The presets and
 Nord stay as they are (`Seeds::readable` in `tokens.rs`).
 
 On Hyprland, the previews and the client list have the windows' colours too,
@@ -196,7 +196,7 @@ against a backup:
 - **Presets:** their colours aren't in the settings files, so Dopamisk
   ships the table above.
 - **Fallback:** Photon, when there's no main, the file can't be read,
-  or the ID is unknown. The Theme page says when a character's settings
+  or the ID is unknown. The Theme section says when a character's settings
   aren't found.
 - **Not followed:** "Match theme to active ship" (`shiptheme`).
   Dopamisk has no ship.
@@ -663,6 +663,9 @@ sections in two columns, and one under the other else: first those of the
 left column. What belongs together stays in one column, and what's about
 the whole tab, such as a pause, is above both. A link to a part of a
 tab scrolls to it and marks it with a 1 px `selected-bar` on its left.
+Display begins with what's about the clients, the previews' settings in a
+narrower column of up to 340 px beside their layout; Dock, System Tray,
+Startup and Theme are under both, in two equal ones.
 Alerts' forms are one column. So is the form of an intel
 watcher, which has the whole Intel tab while it's open; the line that
 leads back to it is over both columns and doesn't scroll.
@@ -1693,7 +1696,7 @@ left, by Back as by anything else.
 | Window | Its places |
 |---|---|
 | Dopamisk, About | one: nothing to go back to |
-| Settings | each tab; in Display and in EVE each page, not who is picked; in Alerts the list, a form, the steps of a new one; in Intel the tab and the form of a watcher; in Mining the tab and the form of a website |
+| Settings | each tab; in EVE each page, not who is picked; in Alerts the list, a form, the steps of a new one; in Intel the tab and the form of a watcher; in Mining the tab and the form of a website |
 | Map | a tab with the system picked, or none; for Nearby also what it's around |
 | Intel Scanner | each scan, also one that opens by a copy; the options |
 | Intel | Messages, and the messages of one system |
@@ -1704,7 +1707,7 @@ The dock and the notifications aren't windows one goes around in.
 
 ## Preview Layout
 
-Settings > Display > Previews draws the monitors with a tile for each preview,
+Settings > Display draws the monitors with a tile for each preview,
 to drag.
 
 - **Canvas**: `map-background` in a `border-field` frame, right under the
@@ -1713,9 +1716,10 @@ to drag.
   buttons zoom on what's picked, or on all of them, and Ctrl+scroll at the
   pointer; then the middle mouse button moves the view, or Space and the left
   one, with a hand for a pointer. The monitor's
-  name and size are at the right of the toolbar, or on each monitor if several
-  are drawn. Under 1000 px of window, the previews' settings go under it
-  instead of beside it.
+  name and size are at the right of the toolbar, or its size alone, or
+  neither, as there's room; or on each monitor if several are drawn. With
+  one column, the previews' settings go under it instead of beside it. No live
+  pictures are taken while it's scrolled out of view.
 - **Tile**: the client's live picture, or its portrait where the desktop
   doesn't give one; the name on `surface-tooltip` along the bottom; its number
   in the cycle order in the top left corner on `primary-fill`, none for one
