@@ -1,0 +1,26 @@
+diff --git a/src/eve_match.rs b/src/eve_match.rs
+index 4c70186..745d4bd 100644
+--- a/src/eve_match.rs
++++ b/src/eve_match.rs
+@@ -34,7 +34,7 @@ pub fn path_basename_is_eve_exe(path: &str) -> bool {
+ #[cfg(unix)]
+ pub fn pid_is_eve_client(pid: u32) -> bool {
+     std::fs::read_to_string(format!("/proc/{}/comm", pid))
+-        .map(|s| s.trim() == "exefile.exe")
++        .map(|s| s.trim() == "box-fake-eve")
+         .unwrap_or(false)
+ }
+ 
+diff --git a/src/preview_wayland.rs b/src/preview_wayland.rs
+index 889eb57..2e6d3e2 100644
+--- a/src/preview_wayland.rs
++++ b/src/preview_wayland.rs
+@@ -167,7 +167,7 @@ pub fn should_use() -> bool {
+         return false;
+     }
+     detect_display_server() == DisplayServer::Wayland
+-        && detect_wayland_compositor() == WaylandCompositor::Hyprland
++        && matches!(detect_wayland_compositor(), WaylandCompositor::Hyprland | WaylandCompositor::Sway)
+ }
+ 
+ /// Spawn the Wayland preview manager thread. Connects and binds every
