@@ -287,9 +287,7 @@ impl Shared {
     /// Push a change to the running previews now (they read
     /// `LiveSettings`, not config.toml). Save it with `edit` too.
     pub fn live(&self, f: impl FnOnce(&mut LiveSettings)) {
-        if let Ok(mut live) = self.live.lock() {
-            f(&mut live);
-        }
+        f(&mut self.live.lock().unwrap_or_else(|e| e.into_inner()));
     }
 
     /// The EVE accounts as they are on disk now.

@@ -654,6 +654,8 @@ struct Manager {
     title_font_px: f32,
     /// As the live settings had it last.
     theme: Theme,
+    /// Whether `theme` is the one to show: nothing is drawn before.
+    theme_known: bool,
     /// `None`: pick per output from its reported subpixel layout.
     antialias: Option<Antialias>,
     last_applied_opacity: u32,
@@ -673,6 +675,7 @@ impl Manager {
         font: FontSettings,
     ) -> Result<(EventQueue<Self>, Self)> {
         let theme = live.lock_recover().theme;
+        let (theme_known, theme) = (theme.is_some(), theme.unwrap_or(Theme::DOPAMISK));
         let title_font = TextFont::load_or_bundled(font.font.as_deref());
         let antialias = match font.antialias.as_deref() {
             None => None,
@@ -770,6 +773,7 @@ impl Manager {
             title_font,
             title_font_px: font.size_px,
             theme,
+            theme_known,
             antialias,
             last_applied_opacity: 0,
             needs_reconcile: true,
@@ -867,12 +871,12 @@ impl Manager {
     /// Periodic work: reconcile when due, then start any captures whose
     /// frame interval has elapsed.
     fn tick(&mut self, qh: &QueueHandle<Self>) {
+        self.follow_theme();
         if self.needs_reconcile || self.last_reconcile.elapsed() >= RECONCILE_INTERVAL {
             self.reconcile(qh);
             self.needs_reconcile = false;
             self.last_reconcile = Instant::now();
         }
-        self.follow_theme();
         self.apply_drag_moves();
         self.follow_layout();
         self.start_captures(qh);
@@ -880,7 +884,13 @@ impl Manager {
 
     /// Draw the previews or the client list again in a theme that was changed.
     fn follow_theme(&mut self) {
-        let theme = self.live.lock_recover().theme;
+        let Some(theme) = self.live.lock_recover().theme else {
+            return;
+        };
+        if !std::mem::replace(&mut self.theme_known, true) {
+            // What the previews wait for.
+            self.needs_reconcile = true;
+        }
         if theme == self.theme {
             return;
         }
@@ -899,7 +909,8 @@ impl Manager {
         let (show, mode, hide_active, hide_unfocused, width, height, opacity) = {
             let l = self.live.lock_recover();
             (
-                l.show_previews,
+                // Not in other colours first, while the theme is read.
+                l.show_previews && self.theme_known,
                 l.display_mode,
                 l.hide_active_preview,
                 l.hide_previews_unless_eve_focused,
@@ -3293,7 +3304,7 @@ mod tests {
             show_previews: true,
             hide_active_preview: false,
             commander_color: None,
-            theme: Theme::NORD_DARK,
+            theme: Some(Theme::NORD_DARK),
             hide_previews_unless_eve_focused: false,
             preview_output: None,
             outputs: Vec::new(),
@@ -3333,7 +3344,7 @@ mod tests {
         assert!(list.configured && list.buf.is_some());
         assert_eq!(list.names, ["List Smoke"]);
         // A theme that's changed meanwhile is taken in, without a preview.
-        m.live.lock_recover().theme = Theme::NORD_LIGHT;
+        m.live.lock_recover().theme = Some(Theme::NORD_LIGHT);
         m.tick(&queue.handle());
         assert_eq!(m.theme, Theme::NORD_LIGHT);
         m.list = None;
@@ -3457,7 +3468,9 @@ mod tests {
             show_previews: true,
             hide_active_preview: false,
             commander_color: None,
-            theme: Theme::named(std::env::var("DOPAMISK_TEST_THEME").ok().as_deref()),
+            theme: Some(Theme::named(
+                &std::env::var("DOPAMISK_TEST_THEME").unwrap_or_default(),
+            )),
             hide_previews_unless_eve_focused: false,
             preview_output: None,
             outputs: Vec::new(),

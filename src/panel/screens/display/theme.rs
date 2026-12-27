@@ -477,9 +477,8 @@ impl ThemePage {
         Section::new("Theme")
             .subtitle("The colours of Dopamisk's windows.")
             .help(
-                "On Hyprland, the previews and the client list take a theme that's chosen here \
-                 too, unless config.toml has a \"theme\" for them. They don't take a character's \
-                 in-game theme.",
+                "On Hyprland, the previews and the client list have these colours too, unless \
+                 config.toml has a \"theme\" for them.",
             )
             .child(radios)
             .child(

@@ -206,11 +206,12 @@ impl Panel {
                     previews = now;
                     config.log_preview_theme();
                 }
-                let theme = config.preview_theme();
-                panel.shared.live(|l| l.theme = theme);
+                panel.color_previews(cx);
                 panel.sync_tray(cx);
                 panel.sync_dock(cx);
             }),
+            // Another is picked, or it's changed in EVE.
+            cx.observe_global::<theme::Theme>(|panel, cx| panel.color_previews(cx)),
             cx.observe(&layer::screens(cx), |panel, _, cx| {
                 panel.sync_dock(cx);
                 if panel.first_waits {
@@ -223,7 +224,7 @@ impl Panel {
                 }
             }),
         ];
-        Panel {
+        let panel = Panel {
             shared,
             screens,
             active: last.unwrap_or(0),
@@ -240,7 +241,16 @@ impl Panel {
             reopen: Reopen::default(),
             last_live,
             _subs: subs,
-        }
+        };
+        panel.color_previews(cx);
+        panel
+    }
+
+    /// Give the previews and the client list the colours of the windows.
+    fn color_previews(&self, cx: &App) {
+        let config = self.shared.config(cx);
+        let theme = config.preview_theme(Some(&theme::shown(cx).seeds));
+        self.shared.live(|l| l.theme = theme);
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
