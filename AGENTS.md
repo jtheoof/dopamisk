@@ -137,6 +137,12 @@ them as plain review checklists:
   the keyring, the login's callback server, or what's done with text from
   strangers (chat, names, copied text), checks the diff for ways to leak
   or misuse them.
+- `docs-reviewer`: before a pull request that changes something a user
+  can see or set, says which pages and screenshots have to change,
+  whether the text is true in the code, and whether it reads well.
+- `privacy-reviewer`: before every push, and always when there's a
+  picture, looks for anything that tells who a contributor or a user is,
+  or where they play. It opens every picture.
 
 - Keep `Copyright (c) 2025 Isomerc` in `LICENSE.md`: Dopamisk is a fork of
   [Nicotine](https://github.com/isomerc/nicotine).
