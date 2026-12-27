@@ -20,6 +20,7 @@ use super::plates::{self, InTheWay, Plate, Ring, Sign};
 use super::{eyes, ships, Lens};
 use crate::clock::ago;
 use crate::eve_data::universe::Universe;
+use crate::map::bridges::Lines;
 use crate::map::chart::{Camera, Chart, Crosses, Kind, Stub};
 use crate::map::colors::{self, security_color, Note, Painted};
 use crate::map::intel::{Age, Intel, Layer};
@@ -89,6 +90,10 @@ const INTEL_LINES: usize = 3;
 /// A line from edge to edge of its square.
 const LINE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 3.25h8v1.5H0z"/></svg>"#;
 const LINE_WIDTH: f32 = 1.5;
+/// An Ansiblex's line, from afar too.
+const BRIDGE_WIDTH: f32 = 2.0;
+/// Each straight piece of it is about so long, in pixels.
+const BRIDGE_PIECE: f32 = 10.0;
 /// The same, there at one end and gone at the other: over a line of one
 /// colour it blends it into another. Longer, as a picture's last half pixel
 /// is drawn faint, and that shows the colour under it.
@@ -159,6 +164,8 @@ pub struct Scene {
     pub sites: Rc<mining::Sites>,
     /// What's mined there, by its type.
     pub ores: HashMap<u32, Arc<RenderImage>>,
+    /// The Ansiblexes, if they're wanted.
+    pub bridges: Rc<Lines>,
     /// Each character and their system.
     pub positions: Rc<Vec<(String, usize)>>,
     /// The one followed, named first.
@@ -1050,7 +1057,19 @@ fn ring(at: XY, r: f32, width: f32, ink: Hsla, window: &mut Window) {
 
 /// A straight line as one sprite: the picture of a line, stretched along
 /// and turned.
-fn line(stroke: Stroke, (ax, ay): XY, (bx, by): XY, ink: Rgb, window: &mut Window, cx: &App) {
+fn line(stroke: Stroke, a: XY, b: XY, ink: Rgb, window: &mut Window, cx: &App) {
+    line_of(GATE_WIDTH, stroke, a, b, ink, window, cx);
+}
+
+fn line_of(
+    width: f32,
+    stroke: Stroke,
+    (ax, ay): XY,
+    (bx, by): XY,
+    ink: Rgb,
+    window: &mut Window,
+    cx: &App,
+) {
     let (dx, dy) = (bx - ax, by - ay);
     let len = dx.hypot(dy);
     if len < 0.5 {
@@ -1066,7 +1085,7 @@ fn line(stroke: Stroke, (ax, ay): XY, (bx, by): XY, ink: Rgb, window: &mut Windo
     let (long, high) = ((size.0 * scale).round(), (size.1 * scale).round());
     let (ux, uy) = (dx / len, dy / len);
     let along = len * scale / long;
-    let across = GATE_WIDTH / LINE_WIDTH;
+    let across = width / LINE_WIDTH;
     let turn = [[ux * along, -uy * across], [uy * along, ux * across]];
     let middle = ((ax + dx / 2.0) * scale, (ay + dy / 2.0) * scale);
     let transformation = TransformationMatrix {
@@ -1384,7 +1403,10 @@ impl Scene {
         };
         let ends: Vec<(XY, XY, usize)> = chart.stubs.iter().map(stub).collect();
         let in_sight = |(a, b, _): &&(XY, XY, usize)| touches(*a, *b, &near);
-        let stubs: Vec<(XY, XY, usize)> = ends.iter().filter(in_sight).copied().collect();
+        // Of an Ansiblex with one end here, a piece with the other's name.
+        let bridge_ends: Vec<(XY, XY, usize)> = self.bridges.stubs.iter().map(stub).collect();
+        let stubs = ends.iter().chain(&bridge_ends).filter(in_sight);
+        let stubs: Vec<(XY, XY, usize)> = stubs.copied().collect();
 
         // What blends gates into the colour of their other end, over them.
         let mut blends: Vec<(XY, XY, Rgb)> = Vec::new();
@@ -1427,6 +1449,30 @@ impl Scene {
         window.paint_layer(|window| {
             for &(a, b, ink) in &blends {
                 line(Stroke::Fade, a, b, ink, window, cx);
+            }
+        });
+        // Over the gates, under the systems and the names.
+        window.paint_layer(|window| {
+            let air = if gap >= CLOSE { r + GATE_GAP } else { 0.0 };
+            let ink = t.map_bridge;
+            let mut paint = |a: XY, b: XY| {
+                if touches(a, b, &near) {
+                    line_of(BRIDGE_WIDTH, Stroke::Solid, a, b, ink, window, cx);
+                }
+            };
+            for way in &self.bridges.lines {
+                let long = length(place(way.a), place(way.b)).max(1.0);
+                // As gates, off the systems if there's room.
+                let cut = if long > 4.0 * air { air / long } else { 0.0 };
+                let pieces = (long / BRIDGE_PIECE).ceil().clamp(1.0, 64.0);
+                let at = |i: f32| place(way.at(cut + (1.0 - 2.0 * cut) * i / pieces));
+                for i in 0..pieces as usize {
+                    paint(at(i as f32), at(i as f32 + 1.0));
+                }
+            }
+            for &(a, b, _) in &bridge_ends {
+                let (a, b) = shorten(a, b, r + GATE_GAP);
+                paint(a, b);
             }
         });
 
@@ -1757,6 +1803,11 @@ impl Scene {
                     say_all(vec![(line.clone().into(), t.text)], shaped);
                 }
             }
+        }
+        // The card says it of the system picked.
+        for to in self.bridges.from(system).filter(|_| all && !picked) {
+            let to = format!("Ansiblex to {}", self.data.systems[to].name);
+            say_all(vec![(to.into(), t.map_bridge)], shaped);
         }
         let mut together = 0;
         let mut ores: Vec<Ore> = Vec::new();

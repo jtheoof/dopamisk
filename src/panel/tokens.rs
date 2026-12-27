@@ -284,6 +284,8 @@ pub struct Tokens {
     /// A system, when its colour says nothing.
     pub map_system: Rgb,
     pub map_gate: Rgb,
+    /// An Ansiblex, exactly as on the client's own map.
+    pub map_bridge: Rgb,
 
     /// What to act on, the same in every theme: a theme's `warning` can be too
     /// dark to read. And what's written on it.
@@ -460,6 +462,7 @@ impl Tokens {
             map_background: BLACK,
             map_system: Rgb(0x878787),
             map_gate: Rgb(0x767674),
+            map_bridge: Rgb(0x00ff00),
 
             act_on: Rgb(0xf39058),
             act_on_ink: Rgb(0x0b0e14),

@@ -538,6 +538,42 @@ for n, (home_at, jumps) in homes.items():
         ),
         open(K / f"{WHO[n]}.json", "w"),
     )
+# --- Ansiblexes, all of them made up: the file for those of every system
+bridges = [
+    ("SV5-8N", "MH9C-S"),
+    ("HED-GP", "WLAR-J"),
+    ("A-803L", "YHN-3K"),
+    ("36N-HZ", "CX65-5"),
+    ("8B-2YA", "K717-8"),
+    ("V-3YG7", "WQH-4K"),
+    ("JBY6-F", "KA6D-K"),
+    ("G-7WUF", "I-8D0G"),
+    ("9-8GBA", "R-K4QY"),
+    ("UL-7I8", "G7AQ-7"),
+]
+ends = [end for a, b in bridges for end in ((a, b), (b, a))]
+ana = WHO["Ana Prime"]
+(c / "structures").mkdir(mode=0o700, exist_ok=True)
+json.dump(
+    dict(
+        asked=now,
+        until=now + 86400,
+        by=[*WHO.values()],
+        seen={
+            str(1040000000001 + n): dict(
+                name=f"{a} » {b}",
+                kind=35841,
+                system=sysid[a],
+                who=[ana],
+                closed=[],
+                told=ana,
+                asked=now,
+            )
+            for n, (a, b) in enumerate(ends)
+        },
+    ),
+    open(c / "structures/0.json", "w"),
+)
 # --- how much each hold takes, as if it had been full once
 (home / ".local/state/dopamisk").mkdir(parents=True)
 json.dump(

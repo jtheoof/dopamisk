@@ -41,6 +41,7 @@ use crate::intel::kills::Kill;
 use crate::intel::positions::now;
 use crate::intel::state::{with_sights, Known};
 use crate::intel::watched::Sights;
+use crate::map::bridges::Lines;
 use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{Hollow, Inputs, Mode, Painted};
 use crate::map::intel::{self, Layer};
@@ -212,6 +213,9 @@ pub struct Map {
     chart: Rc<Chart>,
     /// Where the last chart of Nearby was moved to, if it was.
     nearby: Option<Camera>,
+    /// The lines of the Ansiblexes, and which chart they're on.
+    bridges: Rc<Lines>,
+    bridges_on: Option<Kind>,
     /// Kept: it takes longest to make.
     new_eden: Rc<Chart>,
     reach: Rc<Reach>,
@@ -318,6 +322,11 @@ impl Screen for Map {
                 map.lay_own(cx);
                 cx.notify();
             }),
+            // The Ansiblexes, which are lines.
+            cx.observe(&shared.structures, |map, _, cx| {
+                map.lay_bridges(cx);
+                cx.notify();
+            }),
             // More about the pilots shown.
             cx.observe(&shared.pilots, |_, _, cx| cx.notify()),
         ];
@@ -348,6 +357,8 @@ impl Screen for Map {
             home: None,
             chart: new_eden.clone(),
             nearby: None,
+            bridges: Rc::default(),
+            bridges_on: None,
             new_eden,
             reach: Rc::default(),
             sites: shared.mining.read(cx).sites.clone(),
@@ -381,6 +392,7 @@ impl Screen for Map {
             _subs: subs,
         };
         map.work_out();
+        map.lay_bridges(cx);
         map.lay_own(cx);
         map
     }
@@ -464,6 +476,7 @@ impl Screen for Map {
                     let there = this.update(cx, |map, cx| {
                         map.ask_status(cx);
                         map.ask_prices(cx);
+                        map.look_for_bridges(cx);
                         // When sites are back is said in minutes.
                         let sites = map.mode == Mode::Mining && !map.sites.is_empty();
                         let next = now() / 60 != std::mem::replace(&mut minute, now() / 60);
@@ -492,6 +505,7 @@ impl Screen for Map {
         if visible {
             self.ask_status(cx);
             self.ask_prices(cx);
+            self.look_for_bridges(cx);
             self.shared.logins.update(cx, |l, cx| l.look(cx));
             self.shared.waypoints.update(cx, |w, cx| w.look(cx));
         } else {
@@ -598,8 +612,7 @@ impl Map {
             (self.closed).retain(|system, _| news.contains_key(system));
         }
         self.arrived(cx);
-        self.work_out();
-        cx.notify();
+        self.changed(cx);
     }
 
     /// What's known, for the chart, by who's a friend now.
@@ -714,6 +727,26 @@ impl Map {
                 });
             })
         });
+    }
+
+    /// Have the Ansiblexes while they're shown: EVE is asked once an hour.
+    fn look_for_bridges(&mut self, cx: &mut Context<Self>) {
+        if self.shown && self.settings.ansiblex_routes {
+            (self.shared.structures).update(cx, |s, cx| s.look_for_bridges(cx));
+        }
+    }
+
+    /// Their lines on the chart, again if it or they changed.
+    fn lay_bridges(&mut self, cx: &App) {
+        let links = match self.settings.ansiblex_routes {
+            true => self.shared.structures.read(cx).bridges().links,
+            false => Rc::default(),
+        };
+        let same = self.bridges_on == Some(self.chart.kind) && self.bridges.links == *links;
+        if !same {
+            self.bridges = Rc::new(Lines::new(self.data, &self.chart, &links));
+            self.bridges_on = Some(self.chart.kind);
+        }
     }
 
     /// Have the map keep where the character followed is in view, on a
@@ -1033,6 +1066,7 @@ impl Map {
             heard: heard.is_some(),
             alerts: self.alerts_of(system, cx),
             watch: self.watch(system, cx),
+            bridge: self.bridge_of(system),
             holder: holder.map(|h| h.clone().into()),
             jumps: intel.jumps.get(&system).copied(),
             mine: (!mine.is_empty()).then(|| {
@@ -1040,6 +1074,13 @@ impl Map {
                 format!("{} {are}", mine.join(", ")).into()
             }),
         }
+    }
+
+    /// Where a system's Ansiblexes lead, while they're shown.
+    fn bridge_of(&self, system: usize) -> Option<gpui::SharedString> {
+        let to = self.bridges.from(system);
+        let to: Vec<&str> = to.map(|to| self.data.systems[to].name.as_str()).collect();
+        (!to.is_empty()).then(|| format!("Ansiblex to {}", to.join(", ")).into())
     }
 
     /// Whether there's something to say of a system: it's reported, or
@@ -1101,6 +1142,8 @@ impl Map {
     fn set_option(&mut self, set: fn(&mut MapSettings, bool), on: bool, cx: &mut Context<Self>) {
         set(&mut self.settings, on);
         self.shared.edit(cx, move |c| set(&mut c.map, on));
+        self.look_for_bridges(cx);
+        self.lay_bridges(cx);
         self.lay_own(cx);
         cx.notify();
     }
@@ -1166,6 +1209,7 @@ impl Map {
 
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.work_out();
+        self.lay_bridges(cx);
         cx.notify();
     }
 

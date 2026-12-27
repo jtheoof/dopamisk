@@ -371,6 +371,19 @@ Ours are thinner, so the dim ones are a little stronger. On New Eden,
 gates between regions are solid at 35%: they cross everything. A gate
 shorter than 20 px has the one colour halfway.
 
+**Ansiblexes** are lines in `#00ff00` (`map-bridge`), the client's own, measured
+on its map in December 2026: solid and opaque in every theme, as EVE's flag
+colours are. They're over the gates and under the systems and the names, 2 px
+wide at every zoom. A line is straight, or bent as little as
+it takes to keep off the systems between its ends. One with only one end on the
+chart is a piece of 70 px with the other system's name, as a gate out of the
+region has. The system pointed at says "Ansiblex to HED-GP" in the same green,
+and so do both of a system's cards, on a line after the count.
+"Ansiblex Routes", at the end of Show in the map's options, switches them off.
+It's on at first, and disabled without a login that finds structures. Its tooltip
+says that EVE tells neither which are online nor who may use them, and when they
+were read, if EVE answered everything. Jumps are counted by gates alone.
+
 **Sovereignty**: the client has a list of eleven colours and gives each
 alliance and faction the one at its ID modulo 11 (`HOLDERS`). Seven
 factions have a colour of their own instead (`FACTIONS`). ESI has none of
@@ -1917,9 +1930,10 @@ line for each kind with the same icon.
 A name never has less room for them: names are placed first, and each has its
 icons only if nothing is where they'd go; if not, they're on a plate near.
 The system pointed at shows them in any case. The options have a line for
-them, Icons, a checkbox each: Home Station, Characters' Portraits, Jump
-Clones, Assets, and the legend has the same order. If a login doesn't allow
-one that's on, a warning at its end says whose, with the way to Characters.
+them, Show, a checkbox each: Home Station, Characters' Portraits, Jump
+Clones, Assets, and the legend has the same order. Ansiblex Routes comes last, and is disabled without
+a login that allows it. If a login doesn't allow one of the others that's on, a
+warning at its end says whose, with the way to Characters.
 The icon for assets is the only one of them that a press does something with,
 so it alone has the `hover` and `pressed` fills.
 

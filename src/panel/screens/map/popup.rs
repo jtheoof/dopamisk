@@ -38,6 +38,8 @@ pub struct Head {
     pub alerts: Vec<String>,
     /// If somebody watches it.
     pub watch: Option<Watch>,
+    /// Where its Ansiblexes lead, while they're shown: "Ansiblex to HED-GP".
+    pub bridge: Option<SharedString>,
 }
 
 /// Somebody watches a system.
@@ -98,6 +100,12 @@ pub fn watch_line(watch: &Watch, look: &Look) -> Div {
     line().child(watch.line(look.now, look.t).flex_1().min_w_0())
 }
 
+/// Where the Ansiblexes lead, as the popup and the card have it.
+pub fn bridge_line(said: SharedString, t: &Tokens) -> Div {
+    let said = Truncated::new("bridge", said);
+    line().child(div().min_w_0().text_color(color(t.map_bridge)).child(said))
+}
+
 /// Narrower when no pilot is named, nor a source: there's nothing to put at
 /// the right. Wider when one is in a ship, which is on their row.
 pub fn width(popup: &Popup, watched: bool) -> Pixels {
@@ -113,14 +121,14 @@ pub fn width(popup: &Popup, watched: bool) -> Pixels {
 }
 
 /// How high a popup is: the same whatever is found out later. `watched`: it
-/// says when Local was read.
-pub fn height(popup: &Popup, watched: bool) -> Pixels {
+/// says when Local was read. `bridged`: where an Ansiblex leads.
+pub fn height(popup: &Popup, watched: bool, bridged: bool) -> Pixels {
     let rows = popup.rows.len() as f32;
     let line = match rows > 0. {
         true => size::LINE + size::S4,
         false => Pixels::ZERO,
     };
-    let head = if watched { 3. } else { 2. };
+    let head = 2. + f32::from(u8::from(watched) + u8::from(bridged));
     size::POPUP_ROW * (head + rows) + size::S4 * 2. + line + size::LINE * 2.
 }
 
@@ -135,7 +143,7 @@ pub fn popup(
     let t = look.t;
     div()
         .w(width(popup, head.watch.is_some()))
-        .h(height(popup, head.watch.is_some()))
+        .h(height(popup, head.watch.is_some(), head.bridge.is_some()))
         .flex()
         .flex_col()
         .py(size::S4)
@@ -153,6 +161,7 @@ pub fn popup(
         )
         .child(summary(head, &popup.pilots, look))
         .children(head.watch.as_ref().map(|watch| watch_line(watch, look)))
+        .children(head.bridge.clone().map(|said| bridge_line(said, t)))
         .when(!popup.rows.is_empty(), |d| d.child(rule(t)))
         .children(rows(popup, head.system, look, window, cx).0)
 }
