@@ -1,9 +1,8 @@
-//! The Display screen, in three pages. Previews: how Dopamisk shows the running
-//! clients (preview windows or the client list, on which monitor), where each
-//! preview is and the cycle order (`canvas`), and the previews' options, size,
-//! opacity and frame rate. Dock, Tray, Startup: what opens Dopamisk's
-//! windows, and what it does when it starts.
-//! Theme (`theme`): their colours.
+//! The Display screen, one page: how Dopamisk shows the running clients
+//! (preview windows or the client list, on which monitor), where each preview
+//! is and the cycle order (`canvas`), the previews' options, size, opacity and
+//! frame rate; under them what opens Dopamisk's windows, what it does when it
+//! starts, and their colours (`theme`).
 //!
 //! Each change goes to the running previews at once, through the shared
 //! `LiveSettings`, and to config.toml through the store.
@@ -16,9 +15,8 @@ use std::time::Duration;
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, Focusable, IntoElement, Render,
-    SharedString, Subscription, Window,
+    ScrollHandle, SharedString, Subscription, Window,
 };
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_kit_assets::IconName;
 
 mod canvas;
@@ -35,11 +33,10 @@ use canvas::Canvas;
 use layout::Layout;
 use theme::ThemePage;
 
-use crate::panel::history::{Arrival, Place};
 use crate::panel::kit::{
-    column, columns, icons, row, set_text, Button, Checkbox, Choices, Colors, Dropdown, FormRow,
-    HelpIcon, InputEvent, InputState, Note, Radios, Section, SelectItem, Slider, SliderEvent,
-    SliderState, StepAction, Tabs, TextInput, Tip as _, Tone,
+    column, columns, has_two_columns, icons, page_room, row, set_text, Button, Checkbox, Choices,
+    Colors, Dropdown, FormRow, HelpIcon, InputEvent, InputState, Note, Radios, Section, SelectItem,
+    Slider, SliderEvent, SliderState, StepAction, TextInput, Tip as _, Tone,
 };
 use crate::panel::layer;
 use crate::panel::theme::{color, size, text, tokens};
@@ -55,8 +52,8 @@ const MODES: [DisplayMode; 2] = [DisplayMode::Previews, DisplayMode::List];
 /// Where the dock can be, in the order of its radio buttons.
 const SIDES: [DockSide; 3] = [DockSide::Off, DockSide::Left, DockSide::Right];
 
-/// Its pages, and what links call them.
-const PAGES: [&str; 3] = ["Previews", "Dock, Tray, Startup", "Theme"];
+/// The part of it that a link leads to.
+const CYCLE_ORDER: &str = "Cycle Order";
 
 /// What the preview manager publishes in the live settings for the
 /// panel: empty or `None` where it doesn't apply (the panel then hides
@@ -70,8 +67,6 @@ struct Published {
 
 pub struct Display {
     shared: Shared,
-    /// The one shown, an index in [`PAGES`].
-    page: usize,
     layout: Entity<Layout>,
     /// Width over height, kept while "Constrain aspect ratio" is on: the
     /// Size slider sets the width and the height follows.
@@ -84,18 +79,6 @@ pub struct Display {
 }
 
 impl Display {
-    fn show(&mut self, page: usize, cx: &mut Context<Self>) {
-        self.page = page;
-        self.show_layout(cx);
-        cx.notify();
-    }
-
-    /// Tell the layout whether it's seen.
-    fn show_layout(&self, cx: &mut Context<Self>) {
-        let seen = self.visible && self.page == 0;
-        self.layout.update(cx, |l, cx| l.shown(seen, cx));
-    }
-
     fn set_mode(&mut self, mode: DisplayMode, cx: &mut Context<Self>) {
         self.shared.live(|l| l.display_mode = mode);
         self.shared.edit(cx, move |c| c.display_mode = mode);
@@ -311,7 +294,6 @@ impl Screen for Display {
         let layout = cx.new(|cx| Layout::new(shared, cx));
         let c = shared.config(cx);
         let mut display = Display {
-            page: 0,
             layout,
             shared: shared.clone(),
             aspect: aspect_ratio_of(c.preview_width, c.preview_height),
@@ -341,29 +323,18 @@ impl Screen for Display {
             // Who can be marked.
             self.shared.logins.update(cx, |l, cx| l.look(cx));
         }
-        self.show_layout(cx);
+        self.layout.update(cx, |l, cx| l.shown(visible, cx));
     }
 
     fn has_page(title: &str) -> bool {
-        PAGES.contains(&title)
+        title == CYCLE_ORDER
     }
 
-    fn show_page(&mut self, title: &str, cx: &mut Context<Self>) {
-        if let Some(page) = PAGES.iter().position(|p| *p == title) {
-            self.show(page, cx);
-        }
-    }
-
-    fn place(&self, _: &App) -> Place {
-        Place::new(self.page)
-    }
-
-    fn go(&mut self, to: &Place, cx: &mut Context<Self>) -> Arrival {
-        let Some(&page) = to.get::<usize>() else {
-            return Arrival::Gone;
-        };
-        self.show(page, cx);
-        Arrival::There
+    fn show_page(&mut self, _: &str, cx: &mut Context<Self>) {
+        self.layout.update(cx, |l, cx| {
+            l.led = true;
+            cx.notify();
+        });
     }
 }
 
@@ -522,6 +493,7 @@ pub struct DisplayView {
     ink: Entity<InputState>,
     canvas: Entity<Canvas>,
     theme: Entity<ThemePage>,
+    scroll: ScrollHandle,
     _subs: Vec<Subscription>,
 }
 
@@ -612,11 +584,13 @@ impl DisplayView {
         // Who has to log in again.
         subs.push(cx.observe(&shared.logins, |_, _, cx| cx.notify()));
         let layout = state.read(cx).layout.clone();
-        let canvas = cx.new(|cx| Canvas::new(&layout, shared, window, cx));
-        let theme = cx.new(|cx| ThemePage::new(shared, window, cx));
+        let scroll = ScrollHandle::new();
+        let canvas = cx.new(|cx| Canvas::new(&layout, shared, &scroll, window, cx));
+        let theme = cx.new(|cx| ThemePage::new(shared, &scroll, window, cx));
         let mut view = DisplayView {
             canvas,
             theme,
+            scroll,
             state,
             shared: shared.clone(),
             monitor,
@@ -1143,63 +1117,42 @@ impl DisplayView {
 impl Render for DisplayView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let config = self.shared.config(cx).clone();
-        let t = tokens(window, cx);
-        let page = self.state.read(cx).page;
-        let body = if page == 0 {
-            let beside = window.viewport_size().width >= size::LAYOUT_BESIDE;
-            let main = column(size::SECTION_GAP)
-                .child(self.mode_section(&config, cx))
-                .child(self.canvas.clone());
-            let settings = self.previews_section(&config, beside, window, cx);
-            match beside {
-                true => div()
-                    .flex()
-                    .items_start()
-                    .gap(size::S16)
-                    .child(main.flex_1().min_w_0())
-                    .child(div().flex_none().w(size::LAYOUT_SIDE).child(settings)),
-                false => main.child(settings),
-            }
-        } else if page == 1 {
-            columns([
-                column(size::SECTION_GAP).child(self.dock_section(&config, cx)),
-                column(size::SECTION_GAP)
-                    .child(self.tray_section(&config, cx))
-                    .child(self.startup_section(&config)),
-            ])
-        } else {
-            div().child(self.theme.clone())
+        let beside = has_two_columns(window);
+        let main = column(size::SECTION_GAP)
+            .child(self.mode_section(&config, cx))
+            .child(self.canvas.clone());
+        let previews = self.previews_section(&config, beside, window, cx);
+        let side = page_room(window) - size::S16 - size::LAYOUT_MAIN;
+        let clients = match beside {
+            true => div()
+                .flex()
+                .items_start()
+                .gap(size::S16)
+                .child(main.flex_1().min_w_0())
+                .child(
+                    div()
+                        .flex_none()
+                        .w(side.min(size::LAYOUT_SIDE))
+                        .child(previews),
+                ),
+            false => main.child(previews),
         };
-        let state = self.state.clone();
-        let tabs = Tabs::new("display-pages", PAGES)
-            .selected(page)
-            .on_select(move |i, _, cx| state.update(cx, |s, cx| s.show(i, cx)));
+        let itself = column(size::SECTION_GAP)
+            .child(self.dock_section(&config, cx))
+            .child(self.tray_section(&config, cx))
+            .child(self.startup_section(&config));
+        let page = column(size::SECTION_GAP)
+            .p(size::S16)
+            .child(clients)
+            .child(columns([itself, div().child(self.theme.clone())]));
         div()
             .flex()
             .flex_col()
             .size_full()
-            .child(
-                div()
-                    .flex_none()
-                    .px(size::S8)
-                    .border_b(size::LINE)
-                    .border_color(color(t.divider))
-                    .child(tabs),
-            )
-            .child(if page == 2 {
-                // It scrolls to its form by itself.
-                let scroll = self.theme.read(cx).scroll.clone();
-                scrolling(PAGES[page], &scroll, div().p(size::S16).child(body))
-            } else {
-                div().flex_1().min_h_0().child(
-                    div()
-                        .id(PAGES[page])
-                        .size_full()
-                        .p(size::S16)
-                        .child(body)
-                        .overflow_y_scrollbar(),
-                )
-            })
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                this.canvas.update(cx, |c, cx| c.unmark(cx));
+            }))
+            .child(scrolling("display", &self.scroll, page))
     }
 }
 

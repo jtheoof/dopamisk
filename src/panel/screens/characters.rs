@@ -635,8 +635,8 @@ impl CharactersView {
                     .text_size(text::BODY)
                     .text_color(color(tokens(window, cx).text_secondary))
                     .child("Its place in the order is set in\u{a0}")
-                    .child(Link::to("to-order", "Previews", |cx| {
-                        show_screen("Previews", cx)
+                    .child(Link::to("to-order", "Cycle Order", |cx| {
+                        show_screen("Cycle Order", cx)
                     }))
                     .child("."),
             )

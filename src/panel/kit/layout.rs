@@ -710,15 +710,28 @@ pub fn columns(each: impl IntoIterator<Item = impl IntoElement>) -> Div {
 /// How wide what's in a section is, in one of two [`columns`] that fill
 /// Settings.
 pub fn section_room(window: &Window) -> Pixels {
+    room_in(page_room(window)) - size::S8 * 2.
+}
+
+/// Whether there's room for two [`columns`] that fill Settings.
+pub fn has_two_columns(window: &Window) -> bool {
+    two_in(page_room(window))
+}
+
+/// How wide a page that fills Settings is, without its margins.
+pub fn page_room(window: &Window) -> Pixels {
     let around = window_paddings(window);
     let window = window.viewport_size().width - around.left - around.right;
-    room_in(window - size::LINE * 2. - size::S16 * 2.) - size::S8 * 2.
+    window - size::LINE * 2. - size::S16 * 2.
+}
+
+fn two_in(room: Pixels) -> bool {
+    room >= size::COLUMN * 2. + size::S16
 }
 
 /// How wide each of two [`columns`] is in `room`.
 fn room_in(room: Pixels) -> Pixels {
-    let two = room >= size::COLUMN * 2. + size::S16;
-    if two {
+    if two_in(room) {
         (room - size::S16) / 2.
     } else {
         room
