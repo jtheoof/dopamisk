@@ -14,6 +14,8 @@ struct File {
     whole: Vec<u32>,
     groups: Vec<Group>,
     not_listed: Vec<u32>,
+    npc: Vec<(String, Vec<u32>)>,
+    unseen: Vec<u32>,
     types: Vec<(u32, usize, Vec<String>)>,
 }
 
@@ -24,6 +26,10 @@ pub struct Listed {
     pub groups: BTreeMap<u32, Group>,
     /// Groups of these categories that no overview has.
     pub not_listed: Vec<u32>,
+    /// The rows of EVE's own list that are several groups, and those groups.
+    pub npc: Vec<(String, Vec<u32>)>,
+    /// Groups that filters can have, but EVE's own list doesn't show.
+    pub unseen: Vec<u32>,
     /// How many types each group has, and the names of the first ones.
     types: BTreeMap<u32, (usize, Vec<String>)>,
 }
@@ -37,6 +43,8 @@ impl Listed {
             whole: file.whole,
             groups: file.groups.into_iter().map(|g| (g.id, g)).collect(),
             not_listed: file.not_listed,
+            npc: file.npc,
+            unseen: file.unseen,
             types: (file.types.into_iter())
                 .map(|(group, count, names)| (group, (count, names)))
                 .collect(),
@@ -99,6 +107,29 @@ mod tests {
         // Nothing is in it, and one EVE added since.
         assert_eq!(of("Flashpoint"), None);
         assert_eq!(listed.examples(99_001), None);
+    }
+
+    /// As many as EVE's own list had when its rows were compared.
+    #[test]
+    fn eves_npc_rows_have_what_its_list_leaves_out() {
+        let listed = listed();
+        let npc: Vec<u32> = listed.npc.iter().flat_map(|(_, g)| g.clone()).collect();
+        let mut apart = npc.clone();
+        apart.extend(&listed.unseen);
+        apart.sort();
+        apart.dedup();
+        assert_eq!(apart.len(), npc.len() + listed.unseen.len());
+        for id in &apart {
+            assert!(listed.groups.contains_key(id), "{id}");
+        }
+        for (name, groups) in &listed.npc {
+            assert!(name.ends_with(" NPC") && !groups.is_empty(), "{name}");
+            for id in groups {
+                let category = listed.groups[id].category;
+                assert_eq!(listed.categories[&category], "Entity");
+            }
+        }
+        assert_eq!(listed.npc.len(), 6);
     }
 
     #[test]

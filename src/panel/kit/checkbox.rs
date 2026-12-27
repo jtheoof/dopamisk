@@ -15,6 +15,7 @@ use gpui_base::CheckboxState;
 use gpui_component::{Icon, IconName};
 
 use super::frame::{self, Cut, KeyPress};
+use super::layout::{cut_off, Tip};
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::Tokens;
 
@@ -25,6 +26,8 @@ pub struct Checkbox {
     id: ElementId,
     label: Option<SharedString>,
     truncate: bool,
+    /// For a tooltip of its own, with what's cut off before it.
+    told: Option<Option<SharedString>>,
     icon: Option<Icon>,
     accessibility_label: Option<SharedString>,
     checked: bool,
@@ -40,6 +43,7 @@ impl Checkbox {
             id: id.into(),
             label: None,
             truncate: false,
+            told: None,
             icon: None,
             accessibility_label: None,
             checked: false,
@@ -60,6 +64,13 @@ impl Checkbox {
     pub fn truncate(mut self) -> Self {
         self.truncate = true;
         self
+    }
+
+    /// The same, and a tooltip has all of the label then, and `note` in any
+    /// case.
+    pub fn truncate_told(mut self, note: Option<String>) -> Self {
+        self.told = Some(note.map(Into::into));
+        self.truncate()
     }
 
     /// Before the label: what stands for it elsewhere.
@@ -144,6 +155,9 @@ impl RenderOnce for Checkbox {
         let ring = frame::shows_ring(&focus, window);
         let keys = KeyPress::new(&self.id, &focus, window, cx);
         let disabled = self.disabled;
+        let tip_id: ElementId = (self.id.clone(), "tip").into();
+        let cut =
+            (self.told.is_some()).then(|| window.use_keyed_state(tip_id.clone(), cx, |_, _| false));
         let mut base = gpui_base::Checkbox::new(self.id)
             .track_focus(&focus)
             .checked(self.checked)
@@ -185,6 +199,9 @@ impl RenderOnce for Checkbox {
                 div()
                     .text_size(text::BODY)
                     .when(self.truncate, |d| d.min_w_0().truncate())
+                    .when_some(cut.clone(), |d, cut| {
+                        d.relative().child(cut_off(label.clone(), cut))
+                    })
                     .text_color(color(if disabled {
                         t.text_disabled_label
                     } else {
@@ -201,6 +218,13 @@ impl RenderOnce for Checkbox {
         }
         // Hug the box and label, not the column's width.
         let base = base.when(self.truncate, |c| c.min_w_0());
-        div().flex().child(base)
+        let Some((note, cut)) = self.told.zip(cut) else {
+            return div().flex().child(base).into_any_element();
+        };
+        let all = self.label.filter(|_| *cut.read(cx));
+        let tip: Vec<SharedString> = all.into_iter().chain(note).collect();
+        let base = div().id(tip_id).flex().min_w_0().child(base);
+        let base = base.when(!tip.is_empty(), |d| d.tip(tip.join("\n")));
+        div().flex().child(base).into_any_element()
     }
 }

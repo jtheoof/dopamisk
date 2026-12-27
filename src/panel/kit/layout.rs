@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use gpui::{
     anchored, canvas, deferred, div, point, prelude::*, px, relative, Anchor, Anchored, AnyElement,
-    AnyView, App, Bounds, Context, Div, ElementId, IntoElement, ParentElement, PathBuilder, Pixels,
-    Point, Render, RenderOnce, SharedString, Window,
+    AnyView, App, Bounds, Context, Div, ElementId, Entity, IntoElement, ParentElement, PathBuilder,
+    Pixels, Point, Render, RenderOnce, SharedString, Window,
 };
 use gpui_component::{window_paddings, Icon};
 use gpui_kit_assets::IconName;
@@ -348,34 +348,38 @@ impl RenderOnce for Truncated {
             .truncate()
             .when_some(tip, |d, tip| d.tip(tip))
             .child(self.text)
-            .child(
-                // Laid out with the text's own style, so measured as drawn.
-                canvas(
-                    move |bounds, window, cx| {
-                        let style = window.text_style();
-                        let font_size = style.font_size.to_pixels(window.rem_size());
-                        let run = style.to_run(text.len());
-                        let line = window
-                            .text_system()
-                            .shape_line(text, font_size, &[run], None);
-                        let now = line.width > bounds.size.width;
-                        if now != *cut.read(cx) {
-                            // After this frame: a change during it
-                            // wouldn't draw another.
-                            cx.defer(move |cx| {
-                                cut.update(cx, |cut, cx| {
-                                    *cut = now;
-                                    cx.notify();
-                                })
-                            });
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
+            .child(cut_off(text, cut))
     }
+}
+
+/// A child of a line that's cut off where there's no room: keeps in `cut`
+/// whether `text`, all of it, was.
+pub(super) fn cut_off(text: SharedString, cut: Entity<bool>) -> impl IntoElement {
+    // Laid out with the text's own style, so measured as drawn.
+    canvas(
+        move |bounds, window, cx| {
+            let style = window.text_style();
+            let font_size = style.font_size.to_pixels(window.rem_size());
+            let run = style.to_run(text.len());
+            let line = window
+                .text_system()
+                .shape_line(text, font_size, &[run], None);
+            // One as wide as its text may be rounded down.
+            let now = line.width > bounds.size.width + size::LINE;
+            if now != *cut.read(cx) {
+                // After this frame: a change during it wouldn't draw another.
+                cx.defer(move |cx| {
+                    cut.update(cx, |cut, cx| {
+                        *cut = now;
+                        cx.notify();
+                    })
+                });
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// `.tip(text)` on any element with an id: the panel's tooltip, shown
