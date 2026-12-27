@@ -6,12 +6,10 @@
 mod eve;
 mod threat;
 
-use std::path::PathBuf;
-
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _,
-    IntoElement, KeystrokeEvent, MouseButton, PathPromptOptions, Point, Render, ScrollHandle,
-    SharedString, Subscription, Window,
+    IntoElement, KeystrokeEvent, MouseButton, Point, Render, ScrollHandle, SharedString,
+    Subscription, Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
@@ -19,8 +17,7 @@ use gpui_component::Icon;
 use super::draft::{split, typed, Draft, Kind, Step};
 use super::popup::Popups;
 use super::{is_narrow, room, Alerts, Page};
-use crate::alerts::installed::{self, Theme};
-use crate::alerts::rules::{duration, BuiltIn, Happening, Near, Reported, Sees, Sound};
+use crate::alerts::rules::{duration, Happening, Near, Reported, Sees, Sound};
 use crate::alerts::sound;
 use crate::eve_data;
 use crate::eve_login::{Known, Use};
@@ -29,9 +26,10 @@ use crate::notify::Urgency;
 use crate::panel::app::show_screen;
 use crate::panel::kit::{
     column, icons, row, set_text, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, FormRow,
-    Group, HelpIcon, InputEvent, InputState, Link, Note, Radios, Section, Tabs, TextInput, Tone,
+    HelpIcon, InputEvent, InputState, Link, Note, Radios, Section, Tabs, TextInput, Tone,
     WideChoice,
 };
+use crate::panel::screens::sound_picker::{Picked, SoundPicker};
 use crate::panel::screens::threats::{model, Focuses};
 use crate::panel::screens::{logins::without, Shared};
 use crate::panel::theme::{color, size, text, tokens};
@@ -61,16 +59,6 @@ enum Place {
     Character(String),
 }
 
-#[derive(Debug, Clone, PartialEq)]
-enum Played {
-    Nothing,
-    BuiltIn(BuiltIn),
-    /// One that's installed.
-    Installed(PathBuf),
-    /// The user's own.
-    File,
-}
-
 pub struct Editor {
     /// Its draft's.
     pub id: usize,
@@ -84,21 +72,14 @@ pub struct Editor {
     channel: Choices<Choice<Option<String>>>,
     over: Choices<Choice<u32>>,
     pause: Choices<Choice<u32>>,
-    sound: Choices<Choice<Played>>,
+    sound: Entity<SoundPicker>,
     pilots: Entity<InputState>,
     system: Entity<InputState>,
     opponent: Entity<InputState>,
     decloaked: Entity<InputState>,
     sender: Entity<InputState>,
     words: Entity<InputState>,
-    file: Entity<InputState>,
     group: Entity<InputState>,
-    /// The sounds installed, once they're found.
-    installed: Vec<Theme>,
-    /// The sound is the user's own file, with a field for its path.
-    own_file: bool,
-    /// The desktop can't show a file dialog.
-    no_picker: bool,
     /// All of the form.
     root: FocusHandle,
     /// Where what's between the steps and the buttons starts.
@@ -194,23 +175,22 @@ impl Editor {
         let channel = choices!(|d: &mut Draft, channel| d.chat.channel = channel);
         let over = choices!(|d: &mut Draft, secs| d.game.over_secs = secs);
         let pause = choices!(|d: &mut Draft, secs| d.set_pause(secs));
-        let (sound, sub) = Choices::new(window, cx, |this: &mut Self, played, _, cx| {
-            let sound = match played {
-                Played::Nothing => None,
-                Played::BuiltIn(sound) => Some(Sound::BuiltIn(sound)),
-                Played::Installed(path) => Some(Sound::File(path)),
-                Played::File => {
-                    let typed = this.file.read(cx).value();
-                    this.own_file = true;
-                    this.change(cx, |d| d.set_sound(Some(Sound::File(typed.trim().into()))));
+        let kept = match &state.read(cx).page {
+            Page::Form(draft) if draft.id == id => draft.does().sound.clone(),
+            _ => None,
+        };
+        let sound = cx.new(|cx| SoundPicker::new(kept, true, window, cx));
+        subs.push(cx.observe(&sound, |_, _, cx| cx.notify()));
+        subs.push(
+            cx.subscribe(&sound, |this: &mut Self, _, ev: &Picked, cx| match ev {
+                Picked::Chosen(sound) => this.choose(sound.clone(), cx),
+                Picked::Typed(sound) => {
+                    this.change(cx, |d| d.set_sound(Some(sound.clone())));
                     sound::hush();
-                    return;
                 }
-            };
-            this.own_file = false;
-            this.choose(sound, cx);
-        });
-        subs.push(sub);
+                Picked::Left => this.state.update(cx, |s, cx| s.find_gone(cx)),
+            }),
+        );
         // A field whose text goes to the draft as it's typed.
         macro_rules! input {
             ($set:expr) => {{
@@ -236,16 +216,6 @@ impl Editor {
         let decloaked = input!(|d: &mut Draft, text| d.game.decloaked_not_by = split(text));
         let sender = input!(|d: &mut Draft, text| d.chat.sender = typed(text));
         let words = input!(|d: &mut Draft, text| d.chat.text = split(text));
-        let file = input!(|d: &mut Draft, text: &str| {
-            if let Some(Sound::File(path)) = &mut d.does_mut().sound {
-                *path = text.trim().into();
-            }
-        });
-        subs.push(cx.subscribe(&file, |this, _, ev: &InputEvent, cx| {
-            if let InputEvent::Blur | InputEvent::PressEnter { .. } = ev {
-                this.state.update(cx, |s, cx| s.find_gone(cx));
-            }
-        }));
         let group = input!(|d: &mut Draft, text| d.does_mut().group = typed(text));
         let mut editor = Editor {
             id,
@@ -266,11 +236,7 @@ impl Editor {
             decloaked,
             sender,
             words,
-            file,
             group,
-            installed: Vec::new(),
-            own_file: false,
-            no_picker: false,
             root: cx.focus_handle(),
             top: cx.focus_handle(),
             rows: cx.focus_handle(),
@@ -285,16 +251,6 @@ impl Editor {
         };
         editor.fill(window, cx);
         editor.sync(window, cx);
-        // Each time the form opens: a theme may be new.
-        let themes = cx.background_spawn(async { installed::themes() });
-        cx.spawn_in(window, async move |this, cx| {
-            let themes = themes.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.installed = themes;
-                this.sync(window, cx);
-            });
-        })
-        .detach();
         editor
     }
 
@@ -327,15 +283,6 @@ impl Editor {
             return;
         };
         let some = |text: &Option<String>| text.clone().unwrap_or_default();
-        self.own_file = match &d.does().sound {
-            Some(Sound::File(path)) => installed::locate(path).is_none(),
-            _ => false,
-        };
-        let file = if self.own_file {
-            path_of(&d)
-        } else {
-            String::new()
-        };
         let system = match &d.intel.near {
             Near::System(name) => name.clone(),
             _ => String::new(),
@@ -347,7 +294,6 @@ impl Editor {
             (&self.decloaked, d.game.decloaked_not_by.join(", ")),
             (&self.sender, some(&d.chat.sender)),
             (&self.words, d.chat.text.join(", ")),
-            (&self.file, file),
             (&self.group, some(&d.does().group)),
         ] {
             set_text(input, &text, window, cx);
@@ -421,51 +367,9 @@ impl Editor {
         self.pause
             .set(durations(&PAUSES, secs), Some(&secs), window, cx);
 
-        let played = match &d.does().sound {
-            None => Played::Nothing,
-            Some(Sound::BuiltIn(b)) => Played::BuiltIn(*b),
-            Some(Sound::File(_)) if self.own_file => Played::File,
-            Some(Sound::File(path)) => Played::Installed(path.clone()),
-        };
-        self.sound
-            .set_groups(sounds(&self.installed, &played), Some(&played), window, cx);
+        let kept = d.does().sound.clone();
+        self.sound.update(cx, |p, cx| p.show(kept, window, cx));
         cx.notify();
-    }
-
-    /// Ask for a sound file with the desktop's dialog.
-    fn pick_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Choose a Sound".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let picked = picked.await;
-            let _ = this.update_in(cx, |this, window, cx| match picked {
-                Ok(Ok(Some(paths))) => {
-                    if let Some(path) = paths.first() {
-                        let text = path.to_string_lossy().into_owned();
-                        set_text(&this.file, &text, window, cx);
-                        this.own_file = true;
-                        this.choose(Some(Sound::File(path.clone())), cx);
-                    }
-                }
-                Ok(Ok(None)) | Err(_) => {}
-                Ok(Err(e)) => {
-                    eprintln!("Alerts: couldn't open the file dialog: {e:#}");
-                    this.no_picker = true;
-                    // With the field to type its path in.
-                    if !this.own_file {
-                        this.own_file = true;
-                        let typed = this.file.read(cx).value();
-                        this.change(cx, |d| d.set_sound(Some(Sound::File(typed.trim().into()))));
-                    }
-                    this.sync(window, cx);
-                }
-            });
-        })
-        .detach();
     }
 
     /// Ctrl+Enter is the main button, from anywhere in the form. Whether
@@ -893,6 +797,8 @@ impl Editor {
 
     fn does(&self, d: &Draft, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
         let gone = self.state.read(cx).gone(d.does().sound.as_ref());
+        let picker = self.sound.read(cx);
+        let (field, trouble) = (picker.field(), picker.trouble());
         let groups = self.shared.config(cx).alerts.groups();
         let groups: Vec<String> = groups.into_iter().map(str::to_string).collect();
         let chosen = d.does().group.clone();
@@ -946,25 +852,12 @@ impl Editor {
             })
             .child(
                 line("Sound", narrow)
-                    .child(filling(Dropdown::new(&self.sound)))
-                    .child(
-                        Button::new("pick", "Use My Own File").on_click(
-                            cx.listener(|this, _, window, cx| this.pick_file(window, cx)),
-                        ),
-                    ),
+                    .child(filling(self.sound.read(cx).dropdown()))
+                    .child(SoundPicker::button(&self.sound)),
             )
-            .when(self.own_file, |s| {
-                s.child(line("Sound File", narrow).child(filling(
-                    TextInput::new(&self.file).placeholder("The file's whole path"),
-                )))
-            })
+            .children(field.map(|field| line("Sound File", narrow).child(filling(field))))
             .children(gone.map(|gone| Note::new(gone, Tone::Negative)))
-            .when(self.own_file && self.no_picker, |s| {
-                s.child(Note::new(
-                    "The desktop's file dialog couldn't be opened: type the file's path.",
-                    Tone::Negative,
-                ))
-            })
+            .children(trouble)
             .child(line("Don't Repeat For", narrow).child(filling(Dropdown::new(&self.pause))))
             .when(
                 d.kind() == Some(Kind::Eve) && d.does().repeat_secs > 0,
@@ -1128,47 +1021,6 @@ fn several(boxes: impl IntoIterator<Item = AnyElement>) -> Div {
         .into_iter()
         .map(|b| div().w(size::LABEL_COLUMN).child(b));
     div().flex().flex_wrap().pb(size::S4).children(boxes)
-}
-
-/// The sounds there are to choose from, with the one that's `chosen` even
-/// if it's gone.
-fn sounds(installed: &[Theme], chosen: &Played) -> Vec<Group<Choice<Played>>> {
-    let ours = BuiltIn::ALL.map(|b| Choice::new(Played::BuiltIn(b), b.label()));
-    let mut groups = vec![
-        Group::new(
-            "General",
-            vec![
-                Choice::new(Played::Nothing, "No Sound"),
-                Choice::new(Played::File, "My Own File"),
-            ],
-        ),
-        Group::new("Dopamisk", ours.into()),
-    ];
-    groups.extend(installed.iter().map(|theme| {
-        let sounds = theme.sounds.iter();
-        let sounds = sounds.map(|(p, n)| Choice::new(Played::Installed(p.clone()), n.clone()));
-        Group::new(theme.name.clone(), sounds.collect())
-    }));
-    let listed = groups
-        .iter()
-        .any(|g| g.items.iter().any(|c| c.value == *chosen));
-    if let (Played::Installed(path), false) = (chosen, listed) {
-        let (theme, name) = installed::locate(path).unwrap_or_default();
-        let choice = Choice::new(chosen.clone(), name);
-        match installed.iter().position(|t| t.name == theme) {
-            // After the two groups of our own.
-            Some(at) => groups[at + 2].items.push(choice),
-            None => groups.push(Group::new(theme, vec![choice])),
-        }
-    }
-    groups
-}
-
-fn path_of(d: &Draft) -> String {
-    match &d.does().sound {
-        Some(Sound::File(path)) => path.to_string_lossy().into_owned(),
-        _ => String::new(),
-    }
 }
 
 /// `choices` with the one that's set, even if it isn't among them.
@@ -1406,23 +1258,5 @@ mod tests {
         assert_eq!(tick("Spire", false), ["Spire"]);
         assert_eq!(tick("Eye", true), ["Eye", "Spire"]);
         assert!(tick("Tower", true).is_empty());
-    }
-
-    #[test]
-    fn sounds_are_in_groups_with_the_chosen_one() {
-        let theme = |name: &str, path: &str, sound: &str| Theme {
-            name: name.into(),
-            sounds: vec![(path.into(), sound.into())],
-        };
-        let installed = [theme("Ocean", "/sounds/ocean/bell.oga", "Bell")];
-        let chosen = Played::Installed("/sounds/ocean/bell.oga".into());
-        let groups = sounds(&installed, &chosen);
-        let titles: Vec<_> = groups.iter().map(Group::title).collect();
-        assert_eq!(titles, ["General", "Dopamisk", "Ocean"]);
-        assert_eq!(groups[2].items.len(), 1);
-        // Gone, or not found yet.
-        let groups = sounds(&[], &chosen);
-        assert_eq!(groups[2].items[0].value, chosen);
-        assert_eq!(sounds(&[], &Played::File).len(), 2);
     }
 }
