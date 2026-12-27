@@ -5,7 +5,8 @@
 use gpui::{div, prelude::*, relative, AnyElement, App, Entity, IntoElement, Window};
 
 use super::Shared;
-use crate::eve_login::{Known, Login, Problem, Use};
+use crate::eve_login::{Known, Login, Problem, Reach, Use};
+use crate::panel::app::show_screen;
 use crate::panel::kit::{
     column, row, Button, ButtonRow, Link, Note, Section, Spinner, Tip as _, Tone,
 };
@@ -233,6 +234,29 @@ fn details(window: &Window, cx: &App) -> impl IntoElement {
         )
         .child(stays)
         .child(revoke)
+}
+
+/// Which logins something lacks, and the way to them. `what` tells it from
+/// others on the page.
+pub fn lacks(what: &'static str, reach: &Reach) -> Option<impl IntoElement> {
+    let label = match reach {
+        Reach::Trouble(Problem::Locked) => "Unlock on Characters",
+        Reach::Trouble(_) => "Open Characters",
+        _ => "Log In on Characters",
+    };
+    let link = Link::to((what, 0usize), label, |cx| show_screen("EVE Logins", cx));
+    let says = div()
+        .id((what, 1usize))
+        .child(Note::new(reach.says()?, Tone::Secondary));
+    let says = match reach {
+        Reach::Without(who, _) => says.tip(who.join("\n")),
+        _ => says,
+    };
+    Some(
+        column(size::S2)
+            .child(says)
+            .child(div().flex().text_size(text::BODY).child(link)),
+    )
 }
 
 /// Those of `characters` who aren't among `logins`.

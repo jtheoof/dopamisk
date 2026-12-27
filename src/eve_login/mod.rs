@@ -20,11 +20,13 @@
 
 mod callback;
 mod keyring;
+mod reach;
 mod sso;
 #[cfg(test)]
 mod tests;
 mod token;
 
+pub use reach::Reach;
 pub use token::Token;
 
 use self::callback::Callback;
