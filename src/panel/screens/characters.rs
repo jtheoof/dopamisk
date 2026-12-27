@@ -203,7 +203,7 @@ impl Characters {
     fn pick_for_login(&self, cx: &mut Context<Self>) {
         let known = &self.shared.logins.read(cx).known;
         let files = self.files.read(cx);
-        let needs = |o: &&Owner| logins::renew(&o.name, known).is_some();
+        let needs = |o: &&Owner| logins::renew(&o.name, known, |_| true).is_some();
         let picked = files.picked(Who::Character);
         let fine = picked.is_some_and(|o| known.logins().iter().any(|l| l.name == o.name));
         if !fine || picked.as_ref().is_some_and(needs) {
@@ -860,7 +860,8 @@ impl Render for CharactersView {
             &picked,
             {
                 let known = self.shared.logins.read(cx).known.clone();
-                move |o: &Owner| logins::renew(&o.name, &known)
+                let config = self.shared.config(cx).clone();
+                move |o: &Owner| logins::renew(&o.name, &known, |u| logins::is_used(u, &config))
             },
             move |id, _, cx| list.update(cx, |f, cx| f.pick(Who::Character, id, cx)),
             &self.shared,

@@ -55,6 +55,7 @@ mod slider;
 mod spinner;
 mod table;
 mod tabs;
+mod text_area;
 mod wide_choice;
 
 pub use badge::Badge;
@@ -75,13 +76,14 @@ pub use layout::{
 };
 pub use link::{Link, NameLink};
 pub use menu::{content_size, ContextMenu, Groups, MenuItem};
-pub use picture::{picture, square};
+pub use picture::{picture, ringed_face, square};
 pub use radio::Radios;
 pub use side_buttons::{side_buttons, takes_input};
 pub use slider::Slider;
 pub use spinner::Spinner;
 pub use table::{fit_column, Table, TableCell, TableColumn, TableScroll};
 pub use tabs::Tabs;
+pub use text_area::TextArea;
 pub use wide_choice::WideChoice;
 
 pub use gpui_base::slider::{SliderEvent, SliderState, SliderValue};
@@ -137,6 +139,8 @@ pub mod icons {
     pub const PASTE: IconName = IconName::ClipboardPaste;
     pub const HOME: IconName = IconName::House;
     pub const COPY: IconName = IconName::Copy;
+    /// Brings a client to the front.
+    pub const TO_CLIENT: IconName = IconName::MonitorUp;
     /// Opens a website's page.
     pub const PAGE: IconName = IconName::ExternalLink;
     pub const COPY_IMAGE: IconName = IconName::Image;
@@ -264,6 +268,7 @@ pub mod assets {
         Extra,
         [
             Monitor,
+            MonitorUp,
             Users,
             Keyboard,
             Map,

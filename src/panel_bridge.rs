@@ -36,6 +36,8 @@ pub enum UiRequest {
     EditAlert(usize),
     /// Edit the alert that an entry of the Intel window is from, by its ID.
     EditAlertOf(u64),
+    /// The page of the Tackled alert.
+    EditTackled,
     /// Start an alert for intel in a system, by its EVE ID.
     NewAlertFor(u32),
     /// Open an intel website's form, ready for another key or cookie: by

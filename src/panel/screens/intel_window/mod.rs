@@ -483,6 +483,8 @@ impl IntelWindowView {
             cx.observe(&shared.happened, |this, _, cx| this.changed(cx)),
             // Who turned out to be a friend goes last. Their flags show at
             // once.
+            // How long ago one of mine was held.
+            cx.observe(&shared.tackled, |_, _, cx| cx.notify()),
             cx.observe(&shared.standings, |this, _, cx| {
                 this.changed(cx);
                 cx.notify();

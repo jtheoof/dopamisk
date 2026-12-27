@@ -91,6 +91,7 @@
 mod about;
 mod app;
 mod chrome;
+mod crew;
 mod dock;
 mod eve_flags;
 mod eve_notifications;
@@ -117,6 +118,7 @@ mod sources;
 mod standings;
 pub mod store;
 mod structures;
+mod tackled;
 mod theme;
 pub mod tokens;
 mod waypoints;

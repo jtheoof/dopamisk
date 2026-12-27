@@ -137,6 +137,7 @@ mod tests {
             seen: seen.map(|s| {
                 s.iter()
                     .map(|(name, ago)| Seen {
+                        id: 0,
                         name: name.to_string(),
                         at: at - Duration::from_secs(*ago),
                     })

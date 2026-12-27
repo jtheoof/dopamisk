@@ -23,16 +23,43 @@ static PLAYING: AtomicUsize = AtomicUsize::new(0);
 /// How many were tried: the last one is heard, not those before it.
 static TRIED: AtomicUsize = AtomicUsize::new(0);
 
+/// Which sound warns of a tackle: it stops once another does, or its card is
+/// closed.
+static WARNED: AtomicUsize = AtomicUsize::new(0);
+
+/// Those of which only the last one plays, and which it is.
+#[derive(Clone, Copy)]
+struct Turn(&'static AtomicUsize, usize);
+
+impl Turn {
+    fn next(of: &'static AtomicUsize) -> Turn {
+        Turn(of, of.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+
+    fn is_over(self) -> bool {
+        self.0.load(Ordering::Relaxed) != self.1
+    }
+}
+
 /// Play `sound` at `volume`, 0 to 100, without waiting for it. What's
 /// returned says why it couldn't be played, if so.
 pub fn play(sound: &Sound, volume: u8) -> oneshot::Receiver<String> {
-    start(sound, volume, None)
+    start(vec![sound.clone()], volume, None)
 }
 
 /// [`play`] for the user to hear what it's like, until the next one.
 pub fn try_out(sound: &Sound, volume: u8) -> oneshot::Receiver<String> {
-    let mine = TRIED.fetch_add(1, Ordering::Relaxed) + 1;
-    start(sound, volume, Some(mine))
+    start(vec![sound.clone()], volume, Some(Turn::next(&TRIED)))
+}
+
+/// [`play`] for a tackle, until [`hush_warning`]: the first of `from` that can
+/// be played.
+pub fn warn(from: Vec<Sound>, volume: u8) -> oneshot::Receiver<String> {
+    start(from, volume, Some(Turn::next(&WARNED)))
+}
+
+pub fn hush_warning() {
+    Turn::next(&WARNED);
 }
 
 /// Stop the one tried out.
@@ -40,31 +67,49 @@ pub fn hush() {
     TRIED.fetch_add(1, Ordering::Relaxed);
 }
 
-/// `tried`: which of those tried it is, if it's one.
-fn start(sound: &Sound, volume: u8, tried: Option<usize>) -> oneshot::Receiver<String> {
+/// `play` one of `sounds` after the other, until one could be. Why each of
+/// those before it couldn't.
+fn first_of(
+    sounds: Vec<Sound>,
+    mut play: impl FnMut(&Sound) -> std::io::Result<()>,
+) -> Vec<(Sound, std::io::Error)> {
+    let mut failed = Vec::new();
+    for sound in sounds {
+        match play(&sound) {
+            Ok(()) => break,
+            Err(e) => failed.push((sound, e)),
+        }
+    }
+    failed
+}
+
+/// The first of `sounds` that can be played. `turn`: it stops once that's over.
+fn start(sounds: Vec<Sound>, volume: u8, turn: Option<Turn>) -> oneshot::Receiver<String> {
     let (problem, receiver) = oneshot::channel();
     // Not from a unit test: the developer would hear it.
     if cfg!(test) || volume == 0 {
         return receiver;
     }
-    // One that's tried replaces another, and is what the user waits for.
-    if PLAYING.fetch_add(1, Ordering::Relaxed) >= AT_ONCE && tried.is_none() {
+    // One that has its turn replaces another, and has to be heard.
+    if PLAYING.fetch_add(1, Ordering::Relaxed) >= AT_ONCE && turn.is_none() {
         PLAYING.fetch_sub(1, Ordering::Relaxed);
         return receiver;
     }
-    let sound = sound.clone();
     let play = move || {
-        let played = match &sound {
-            Sound::BuiltIn(b) => file_of(*b).and_then(|path| play_file(&path, volume, tried)),
-            Sound::File(path) => play_file(path, volume, tried),
-        };
-        if let Err(e) = played {
+        let mut problem = Some(problem);
+        for (sound, e) in first_of(sounds, |sound| match sound {
+            Sound::BuiltIn(b) => file_of(*b).and_then(|path| play_file(&path, volume, turn)),
+            Sound::File(path) => play_file(path, volume, turn),
+        }) {
             // One without a player would say so at each alert.
             static SAID: AtomicBool = AtomicBool::new(false);
             if e.kind() != ErrorKind::Unsupported || !SAID.swap(true, Ordering::Relaxed) {
                 eprintln!("Alerts: couldn't play {}: {e}", sound.name());
             }
-            let _ = problem.send(format!("Couldn't play {}: {e}.", sound.name()));
+            // The one that was asked for.
+            if let Some(problem) = problem.take() {
+                let _ = problem.send(format!("Couldn't play {}: {e}.", sound.name()));
+            }
         }
         PLAYING.fetch_sub(1, Ordering::Relaxed);
     };
@@ -99,7 +144,7 @@ fn players(path: &Path, volume: u8) -> [Command; 2] {
     })
 }
 
-fn play_file(path: &Path, volume: u8, tried: Option<usize>) -> std::io::Result<()> {
+fn play_file(path: &Path, volume: u8, turn: Option<Turn>) -> std::io::Result<()> {
     if !path.is_absolute() {
         return Err(std::io::Error::new(
             ErrorKind::InvalidInput,
@@ -115,7 +160,7 @@ fn play_file(path: &Path, volume: u8, tried: Option<usize>) -> std::io::Result<(
     })?;
     for mut player in players(path, volume) {
         match player.spawn() {
-            Ok(child) => match wait(child, tried) {
+            Ok(child) => match wait(child, turn) {
                 Ok(true) => return Ok(()),
                 // It may not reach the server, or not know the format.
                 Ok(false) => continue,
@@ -132,13 +177,13 @@ fn play_file(path: &Path, volume: u8, tried: Option<usize>) -> std::io::Result<(
 }
 
 /// Whether it ended well, or was playing for long enough.
-fn wait(mut player: Child, tried: Option<usize>) -> std::io::Result<bool> {
+fn wait(mut player: Child, turn: Option<Turn>) -> std::io::Result<bool> {
     let start = Instant::now();
     loop {
         if let Some(status) = player.try_wait()? {
             return Ok(status.success());
         }
-        let replaced = tried.is_some_and(|mine| TRIED.load(Ordering::Relaxed) != mine);
+        let replaced = turn.is_some_and(Turn::is_over);
         if replaced || start.elapsed() >= LONGEST {
             player.kill()?;
             player.wait()?;
@@ -282,6 +327,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn one_that_can_not_be_played_leaves_it_to_the_next() {
+        let gone = Sound::File("/nowhere/at-all.wav".into());
+        let alarm = Sound::BuiltIn(BuiltIn::Alarm);
+        let mut played = Vec::new();
+        let failed = first_of(vec![gone.clone(), alarm.clone()], |sound| {
+            let done = match sound {
+                Sound::File(path) => play_file(path, 50, None),
+                Sound::BuiltIn(_) => Ok(()),
+            };
+            done.inspect(|_| played.push(sound.clone()))
+        });
+        assert_eq!(played, std::slice::from_ref(&alarm));
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].0, gone);
+        // Never both.
+        let bell = Sound::BuiltIn(BuiltIn::Bell);
+        let mut played = 0;
+        first_of(vec![bell, alarm], |_| {
+            played += 1;
+            Ok(())
+        });
+        assert_eq!(played, 1);
+    }
+
+    #[test]
     fn sounds_are_short_loud_and_end_in_silence() {
         for sound in BuiltIn::ALL {
             let all = samples(sound);
@@ -306,7 +376,10 @@ mod tests {
     fn one_tried_stops_for_the_next() {
         let sleep = || Command::new("sleep").arg("10").spawn().unwrap();
         let before = Instant::now();
-        assert!(wait(sleep(), Some(TRIED.load(Ordering::Relaxed) + 1)).unwrap());
+        let turn = Turn::next(&WARNED);
+        assert!(!turn.is_over());
+        hush_warning();
+        assert!(wait(sleep(), Some(turn)).unwrap());
         assert!(before.elapsed() < Duration::from_secs(5));
     }
 

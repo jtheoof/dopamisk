@@ -30,6 +30,7 @@ use crate::panel::screens::map::canvas::Shown;
 use crate::panel::screens::map::own::{self, Own};
 use crate::panel::screens::map::popup::{self, rule, RULE};
 use crate::panel::screens::map::{canvas, Map, Tab};
+use crate::panel::screens::tackled;
 use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::Tokens;
 use crate::panel_bridge::{self, UiRequest};
@@ -318,7 +319,8 @@ impl MapView {
             } else {
                 self.intel_lines(system, cx) as f32
             };
-        let ruled = [shown > 0.0, sites > 0.0, true];
+        let held = self.held_high(system, cx);
+        let ruled = [held > 0.0, shown > 0.0, sites > 0.0, true];
         let rules = ruled.iter().filter(|r| **r).count() as f32;
         // A line more where somebody watches.
         let watched = self.state.read(cx).eyes.contains_key(&system);
@@ -328,9 +330,19 @@ impl MapView {
             // Off the line below.
             + if sites > 0.0 { f32::from(size::S4) } else { 0.0 }
             + facts
+            + held
             + buttons * f32::from(size::FORM_ROW);
         let least = rest + shown.min(rows_high(FEW_ROWS)) + sites.min(FEW_SITES);
         (shown, sites, rest + shown + sites, least)
+    }
+
+    /// The room for those of mine who are held there, or were lately.
+    fn held_high(&self, system: usize, cx: &gpui::App) -> f32 {
+        let shared = &self.state.read(cx).shared;
+        let held = shared.tackled.read(cx).lately(system);
+        let held = held.iter().take(tackled::MOST);
+        held.map(|h| tackled::HIGH + tackled::others_high(h, shared, cx))
+            .sum()
     }
 
     /// Where the card goes, with a site open: it gets longer at its bottom,
@@ -410,9 +422,12 @@ impl MapView {
     fn card_wide(&self, system: usize, cx: &gpui::App) -> gpui::Pixels {
         let details = self.details.as_ref();
         let wide = details.map_or(size::MAP_CARD, |(_, d)| d.width());
-        match self.sites_of(system, cx) {
-            Some(_) => wide.max(size::MAP_CARD),
-            None => wide,
+        // Nor with the two buttons of one who's held.
+        let has_wide = self.sites_of(system, cx).is_some() || self.held_high(system, cx) > 0.0;
+        if has_wide {
+            wide.max(size::MAP_CARD)
+        } else {
+            wide
         }
     }
 
@@ -722,6 +737,8 @@ impl MapView {
             let sites = self.sites(&sites, high, t, window, cx);
             sites.h(px(high)).mb(size::S4)
         });
+        let held = tackled::lately(system, &self.state.read(cx).shared, t, cx);
+        let held = (!held.is_empty()).then(|| div().flex().flex_col().flex_none().children(held));
         let name = self.state.read(cx).data.systems[system].name.clone();
         let close = Button::icon_only("unpick", icons::REMOVE, format!("Close {name}"))
             .bare()
@@ -787,6 +804,7 @@ impl MapView {
                     ),
             )
             .child(summary)
+            .children(held.map(|held| ruled(held, t)).into_iter().flatten())
             .children(rows.map(|rows| ruled(rows, t)).into_iter().flatten())
             .children(sites.map(|sites| ruled(sites, t)).into_iter().flatten())
             .child(rule(t))

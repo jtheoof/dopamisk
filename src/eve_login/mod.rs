@@ -72,10 +72,12 @@ pub enum Use {
     Search,
     /// What the character commands in its fleet, for the mark on its preview.
     Fleet,
+    /// What ship the character is in, for the tackled alert.
+    Ship,
 }
 
 impl Use {
-    pub const ALL: [Use; 9] = [
+    pub const ALL: [Use; 10] = [
         Use::Docked,
         Use::Notifications,
         Use::Assets,
@@ -85,6 +87,7 @@ impl Use {
         Use::Waypoints,
         Use::Contacts,
         Use::Fleet,
+        Use::Ship,
     ];
 
     /// What EVE calls what the user allows for it.
@@ -103,6 +106,7 @@ impl Use {
             Use::Notifications => &["esi-characters.read_notifications.v1"],
             Use::Clones => &["esi-clones.read_clones.v1"],
             Use::Fleet => &["esi-fleets.read_fleet.v1"],
+            Use::Ship => &["esi-location.read_ship_type.v1"],
         }
     }
 
@@ -130,6 +134,7 @@ impl Use {
             Use::Notifications => "EVE's notifications",
             Use::Clones => "home station and jump clones",
             Use::Fleet => "marking fleet commanders",
+            Use::Ship => "the ship you fly (Tackled Alert)",
         }
     }
 }

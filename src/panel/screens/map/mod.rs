@@ -288,6 +288,8 @@ impl Screen for Map {
             cx.observe(&shared.intel, |map, _, cx| map.heard(cx)),
             cx.subscribe(&shared.intel, |map, _, news: &News, cx| map.came(news, cx)),
             cx.observe(&shared.happened, |_, _, cx| cx.notify()),
+            // Who of mine is held, on the card.
+            cx.observe(&shared.tackled, |_, _, cx| cx.notify()),
             cx.observe(&shared.store, |map, _, cx| map.configured(cx)),
             cx.observe(&shared.mining, |map, mining, cx| {
                 let sites = mining.read(cx).sites.clone();

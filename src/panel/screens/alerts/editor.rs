@@ -8,7 +8,7 @@ mod threat;
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _,
-    IntoElement, KeystrokeEvent, MouseButton, Point, Render, ScrollHandle, SharedString,
+    IntoElement, KeystrokeEvent, MouseButton, Pixels, Point, Render, ScrollHandle, SharedString,
     Subscription, Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
@@ -34,6 +34,7 @@ use crate::panel::screens::threats::{model, Focuses};
 use crate::panel::screens::{logins::without, Shared};
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::Tokens;
+use crate::tackled::Tackled;
 
 /// Jumps to choose from.
 const JUMPS: [u32; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 30, 50];
@@ -43,6 +44,9 @@ const PAUSES: [u32; 9] = [0, 10, 30, 60, 120, 300, 600, 1800, 3600];
 const OVER: [u32; 6] = [10, 20, 30, 60, 120, 300];
 /// How many hostiles at least, to choose from.
 const HOSTILES: [u32; 9] = [2, 3, 5, 10, 15, 20, 30, 50, 100];
+
+const LOGS_HELP: &str = "Dopamisk reads them from EVE's game logs, so \"Log Game Info to File\" \
+                         has to be on in the game's settings, and the game in English.";
 
 const URGENCY_HELP: &str = "How the desktop shows it. Critical usually stays until dismissed and \
                             gets through Do Not Disturb; Low and Normal usually close after a \
@@ -212,8 +216,8 @@ impl Editor {
                 *name = text.trim().to_string();
             }
         });
-        let opponent = input!(|d: &mut Draft, text| d.game.name = typed(text));
-        let decloaked = input!(|d: &mut Draft, text| d.game.decloaked_not_by = split(text));
+        let opponent = input!(|d: &mut Draft, text| d.both(|g| g.name = typed(text)));
+        let decloaked = input!(|d: &mut Draft, text| d.both(|g| g.decloaked_not_by = split(text)));
         let sender = input!(|d: &mut Draft, text| d.chat.sender = typed(text));
         let words = input!(|d: &mut Draft, text| d.chat.text = split(text));
         let group = input!(|d: &mut Draft, text| d.does_mut().group = typed(text));
@@ -290,8 +294,8 @@ impl Editor {
         for (input, text) in [
             (&self.pilots, d.intel.pilots.join(", ")),
             (&self.system, system),
-            (&self.opponent, some(&d.game.name)),
-            (&self.decloaked, d.game.decloaked_not_by.join(", ")),
+            (&self.opponent, some(&d.in_game().name)),
+            (&self.decloaked, d.in_game().decloaked_not_by.join(", ")),
             (&self.sender, some(&d.chat.sender)),
             (&self.words, d.chat.text.join(", ")),
             (&self.group, some(&d.does().group)),
@@ -438,9 +442,9 @@ impl Editor {
         match d.kind() {
             Some(Kind::Intel) => self.intel(d, narrow, cx),
             Some(Kind::Watchers) => self.watchers(d, narrow, cx),
-            Some(Kind::Game) => self.game(d, narrow),
+            Some(Kind::Game) => self.game(d, narrow, cx),
             Some(Kind::Chat) => self.chat(d, narrow),
-            Some(Kind::Threat) => self.threat(d, cx),
+            Some(Kind::Threat) => self.threat(d, narrow, cx),
             Some(Kind::Eve) => self.eve(d, window, cx),
             None => Vec::new(),
         }
@@ -724,37 +728,102 @@ impl Editor {
         )
     }
 
-    fn game(&self, d: &Draft, narrow: bool) -> Vec<AnyElement> {
-        let boxes =
-            Happening::ALL.map(|h| self.check(h.label(), h, &d.game.of, |d| &mut d.game.of));
-        let of = &d.game.of;
-        let section = Section::new("What Happens")
+    /// A checkbox for what happens to a character, with a line on it, and what
+    /// it asks for once it's ticked.
+    fn happening(
+        &self,
+        what: Happening,
+        d: &Draft,
+        off: bool,
+        narrow: bool,
+        list: fn(&mut Draft) -> &mut Vec<Happening>,
+    ) -> Div {
+        let of = &d.in_game().of;
+        let check = self.ticks(what.label(), what, of, list).disabled(off);
+        let says = match (what, d.kind()) {
+            // An alert from before that has both sorts.
+            (_, Some(Kind::Game)) if what.is_threat() => {
+                Some("Has a place under In-Game Threat now. It still counts here.")
+            }
+            (Happening::Attacked, _) => {
+                Some("Somebody shoots, jams or drains one of your characters.")
+            }
+            (Happening::Decloaked, _) => Some("Something came too close to a cloaked ship."),
+            (Happening::InCombat, _) => Some("They shoot, or are shot at."),
+            _ => None,
+        };
+        let ticked = of.contains(&what) && !off;
+        let except = (ticked && what == Happening::Decloaked).then(|| {
+            line("Except Decloaked By", narrow).child(filling(
+                TextInput::new(&self.decloaked).placeholder("Stargate, Wreck"),
+            ))
+        });
+        let over = (ticked && what == Happening::CombatOver)
+            .then(|| line("Over After", narrow).child(filling(Dropdown::new(&self.over))));
+        let has_more = says.is_some() || except.is_some() || over.is_some();
+        let under = column(size::S4)
+            .pl(size::S24)
+            .pb(size::S8)
+            .children(says.map(|says| Note::new(says, Tone::Secondary).dense()))
+            .children(except)
+            .children(over);
+        let row = div().flex().flex_col().items_stretch();
+        row.child(div().flex().child(check))
+            .when(has_more, |row| row.child(under))
+    }
+
+    /// Whom one fights, where that's what it's about.
+    fn by_whom(&self, d: &Draft, narrow: bool) -> Option<[AnyElement; 2]> {
+        let game = d.in_game();
+        if !game.of.iter().any(|h| h.is_combat()) {
+            return None;
+        }
+        let rats = Note::new("Rats don't set it off.", Tone::Secondary).dense();
+        let players = self
+            .flag("Only by Players", game.only_players, |d, on| {
+                d.both(|g| g.only_players = on)
+            })
+            .into_any_element();
+        let players = column(Pixels::ZERO)
+            .child(div().flex().child(players))
+            .child(div().pl(size::S24).pb(size::S8).child(rats));
+        let name = line("Only If Their Name Has", narrow).child(filling(
+            TextInput::new(&self.opponent).placeholder("A part of a name, ship or ticker"),
+        ));
+        Some([players.into_any_element(), name.into_any_element()])
+    }
+
+    /// What an alert from before has that isn't to be picked there any more.
+    fn had(d: &Draft, is_it: fn(Happening) -> bool) -> Vec<Happening> {
+        let had = d.original.as_ref().and_then(|o| o.when.happens());
+        let had = had.into_iter().flat_map(|game| game.of.iter().copied());
+        had.filter(|h| is_it(*h)).collect()
+    }
+
+    /// Tackled has its notification in the place of this one's.
+    fn beside_tackled(&self, had: &[Happening], cx: &App) -> Option<Note> {
+        let on = self.shared.config(cx).alerts.tackled.on;
+        (on && had.contains(&Happening::Scrambled)).then(|| {
+            let says = "While Tackled shows a notification of the same, this alert shows none of \
+                        its own. All else it does stays, and its sound plays instead of \
+                        Tackled's.";
+            Note::new(says, Tone::Secondary)
+        })
+    }
+
+    fn game(&self, d: &Draft, narrow: bool, cx: &App) -> Vec<AnyElement> {
+        let had = Self::had(d, Happening::is_threat);
+        let all = Happening::WHILE_PLAYING.iter().chain(&had);
+        let rows = all.map(|h| self.happening(*h, d, false, narrow, |d| &mut d.game.of));
+        let what = Section::new("What Happens")
             .subtitle("Any one of these sets it off, for any of your characters.")
-            .help(
-                "Dopamisk reads them from EVE's game logs, so \"Log Game Info to File\" has to \
-                 be on in the game's settings, and the game in English.",
-            )
+            .help(LOGS_HELP)
             .children(self.rows_start(d))
-            .child(several(boxes))
-            .when(of.contains(&Happening::CombatOver), |s| {
-                s.child(
-                    line("Combat Is Over After", narrow).child(filling(Dropdown::new(&self.over))),
-                )
-            })
-            .when(of.iter().any(|h| h.is_combat()), |s| {
-                s.child(
-                    line("Only With", narrow).child(filling(
-                        TextInput::new(&self.opponent)
-                            .placeholder("Part of a name, or empty for anyone"),
-                    )),
-                )
-            })
-            .when(of.contains(&Happening::Decloaked), |s| {
-                s.child(line("Except Decloaked By", narrow).child(filling(
-                    TextInput::new(&self.decloaked).placeholder("Stargate, Wreck"),
-                )))
-            });
-        vec![section.into_any_element()]
+            .children(rows)
+            .children(self.beside_tackled(&had, cx));
+        let whom = self.by_whom(d, narrow);
+        let whom = whom.map(|rows| Section::new("With Whom").children(rows).into_any_element());
+        [what.into_any_element()].into_iter().chain(whom).collect()
     }
 
     fn chat(&self, d: &Draft, narrow: bool) -> Vec<AnyElement> {
@@ -974,6 +1043,10 @@ pub fn needs_channels(shared: &Shared, cx: &App) -> Option<AnyElement> {
 /// as far as it goes. In `lines` at most: it can name any number of pilots.
 fn sentence(d: &Draft, t: &Tokens, lines: Option<usize>) -> Div {
     let rule = d.rule();
+    let when = match d.is_tackled() {
+        true => Tackled::default().sentence().to_string(),
+        false => rule.when.sentence(),
+    };
     let does = !d.is_new() || d.step() == Step::Does;
     column(size::S2)
         .child(
@@ -981,7 +1054,7 @@ fn sentence(d: &Draft, t: &Tokens, lines: Option<usize>) -> Div {
                 .text_size(text::BODY)
                 .text_color(color(t.text_strong))
                 .when_some(lines, |says, lines| says.line_clamp(lines).text_ellipsis())
-                .child(rule.when.sentence()),
+                .child(when),
         )
         .when(does, |says| {
             says.child(
@@ -1073,7 +1146,7 @@ impl Render for Editor {
         let (new, step) = (d.is_new(), d.step());
         // Then the sentence goes with the rest, for some of it to be in sight.
         let short = window.viewport_size().height < size::SHORT;
-        let says = !new || step > Step::Kind;
+        let says = (!new || step > Step::Kind) && !d.is_open();
         let parts = match step {
             _ if !new => {
                 let mut parts = self.details(&d, narrow, window, cx);

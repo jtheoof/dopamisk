@@ -26,6 +26,7 @@ struct Choice {
     help: Option<SharedString>,
     swatches: Option<[Rgb; 4]>,
     beside: Option<AnyElement>,
+    under: Option<AnyElement>,
 }
 
 #[derive(IntoElement)]
@@ -54,6 +55,7 @@ impl Radios {
                     help: None,
                     swatches: None,
                     beside: None,
+                    under: None,
                 })
                 .collect(),
             selected: None,
@@ -111,6 +113,14 @@ impl Radios {
         self
     }
 
+    /// One choice per line, each with a part of its own under it.
+    pub fn under(mut self, under: impl IntoIterator<Item = AnyElement>) -> Self {
+        for (choice, under) in self.options.iter_mut().zip(under) {
+            choice.under = Some(under);
+        }
+        self.vertical()
+    }
+
     /// Called with the index of the choice picked.
     pub fn on_select(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(f));
@@ -161,6 +171,7 @@ impl RenderOnce for Radios {
                 help,
                 swatches,
                 beside,
+                under,
             } = choice;
             let id = (self.id.clone(), i);
             let focus = window
@@ -261,7 +272,8 @@ impl RenderOnce for Radios {
                     .into_any_element(),
                 None => radio.into_any_element(),
             });
-            group = group.children(help);
+            let under = under.map(|under| div().pl(size::S24).pb(size::S8).child(under));
+            group = group.children(help).children(under);
         }
         group
     }

@@ -15,6 +15,7 @@ pub mod docked;
 pub mod engine;
 pub mod game_log;
 pub mod installed;
+pub mod overviews;
 pub mod rules;
 pub mod sound;
 pub mod watch;

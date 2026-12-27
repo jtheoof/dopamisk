@@ -4,6 +4,7 @@
 //! said here can't wait.
 
 use super::game_log::{GameLogs, Happened};
+use super::overviews::Overviews;
 use super::rules::{AlertSettings, When};
 use crate::eve_settings::layout::Layout;
 use crate::intel::chat_log::{ChatLogs, Message};
@@ -33,7 +34,7 @@ impl Wanted {
     pub fn by(settings: &AlertSettings, eve_settings_dir: Option<PathBuf>) -> Self {
         let any = |of: fn(&When) -> bool| settings.active().any(|r| of(&r.when));
         Wanted {
-            game: any(|w| matches!(w, When::Game(_))),
+            game: any(|w| w.happens().is_some()) || settings.tackled.on,
             chat: any(|w| matches!(w, When::Chat(_))),
             eve_settings_dir,
         }
@@ -60,12 +61,17 @@ pub fn start(wanted: Arc<Mutex<Wanted>>) -> UnboundedReceiver<Vec<News>> {
 }
 
 fn run(wanted: &Mutex<Wanted>, send: &UnboundedSender<Vec<News>>) {
-    let mut follower = Follower::default();
+    let overviews = Overviews::load(&crate::paths::log_dir().join("overviews-shown.json"));
+    let new = || Follower {
+        overviews: overviews.clone(),
+        ..Follower::default()
+    };
+    let mut follower = new();
     let mut dirs: Option<(Option<PathBuf>, PathBuf)> = None;
     while !send.is_closed() {
         let wanted = wanted.lock().map(|w| w.clone()).unwrap_or_default();
         if !wanted.game && !wanted.chat {
-            follower = Follower::default();
+            follower = new();
             std::thread::sleep(IDLE);
             continue;
         }
@@ -73,7 +79,7 @@ fn run(wanted: &Mutex<Wanted>, send: &UnboundedSender<Vec<News>>) {
             .as_ref()
             .is_none_or(|(of, _)| *of != wanted.eve_settings_dir)
         {
-            follower = Follower::default();
+            follower = new();
             match Layout::discover(wanted.eve_settings_dir.as_deref()) {
                 Ok(layout) => dirs = Some((wanted.eve_settings_dir.clone(), layout.logs)),
                 Err(_) => {
@@ -99,13 +105,14 @@ fn run(wanted: &Mutex<Wanted>, send: &UnboundedSender<Vec<News>>) {
 struct Follower {
     game: Option<GameLogs>,
     chat: Option<ChatLogs>,
+    overviews: Overviews,
 }
 
 impl Follower {
     fn poll(&mut self, wanted: &Wanted, logs: &std::path::Path, now: i64) -> Vec<News> {
         let mut news = Vec::new();
         if wanted.game {
-            let new = || GameLogs::new(logs.to_path_buf());
+            let new = || GameLogs::new(logs.to_path_buf(), self.overviews.clone());
             let happened = self.game.get_or_insert_with(new).poll();
             news.extend(happened.into_iter().map(News::Happened));
         } else {
@@ -130,17 +137,26 @@ impl Follower {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::alerts::rules::{BuiltIn, Chat, Game, Rule};
+    use crate::alerts::rules::{BuiltIn, Chat, Game, Happening, Rule};
     use std::io::Write;
 
     #[test]
     fn only_what_a_rule_needs() {
         let mut settings = AlertSettings::default();
+        // Its own is on from the start.
+        assert!(Wanted::by(&settings, None).game);
+        settings.tackled.on = false;
         assert_eq!(Wanted::by(&settings, None), Wanted::default());
         let chat = When::Chat(Chat::default());
         settings.rules = vec![
             Rule::new(chat, BuiltIn::Ping),
-            Rule::new(When::Game(Game::default()), BuiltIn::Ping),
+            Rule::new(
+                When::Game(Game {
+                    of: vec![Happening::Attacked],
+                    ..Default::default()
+                }),
+                BuiltIn::Ping,
+            ),
         ];
         settings.rules[0].enabled = false;
         let wanted = Wanted::by(&settings, None);

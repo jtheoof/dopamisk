@@ -21,16 +21,18 @@ use futures::future::{select, Either};
 use gpui::layer_shell::Anchor;
 use gpui::{
     canvas, div, prelude::*, px, AnyElement, AnyWindowHandle, App, Bounds, Context, Div, Edges,
-    Entity, IntoElement, Pixels, Render, RenderImage, ScrollHandle, SharedString, Subscription,
-    Task, WeakEntity, Window,
+    Entity, Hsla, IntoElement, Pixels, Render, RenderImage, ScrollHandle, SharedString,
+    Subscription, Task, WeakEntity, Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
 
 use super::details;
 use super::route::{self, Mark, Way};
+use super::tackled;
 use crate::alerts::engine::Alert;
 use crate::alerts::rules::{PopupSettings, Spot};
+use crate::alerts::sound;
 use crate::clock::ago;
 use crate::eve_data;
 use crate::eve_monitor;
@@ -40,7 +42,7 @@ use crate::intel::positions;
 use crate::local_scan::Watch;
 use crate::map::colors::rounded_security;
 use crate::notifications::{card, Notification, Origin};
-use crate::notify;
+use crate::notify::{self, Urgency};
 use crate::panel::intel_sources::mark;
 use crate::panel::kit::frame::{self, Cut};
 use crate::panel::kit::{icons, Truncated};
@@ -55,11 +57,14 @@ use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::Tokens;
 use crate::panel_bridge::{self, UiRequest};
 use crate::pilots::pictures::Picture;
+use crate::tackled::{Stage, Warning};
 
 /// Cards at once; the oldest goes when another comes.
 const CARDS: usize = 4;
 /// How often to look for those whose time is over.
 const TICK: Duration = Duration::from_millis(250);
+/// How long the edge of the screen stays red.
+const RED: Duration = Duration::from_secs(3);
 /// How long to wait to be told which monitor EVE is on.
 const ANSWER: Duration = Duration::from_millis(500);
 
@@ -101,6 +106,14 @@ pub struct Popups {
     shared: Shared,
     /// The oldest first.
     cards: Vec<Card>,
+    /// Who of mine is held: nearest the screen's edge, and never put away by
+    /// another.
+    tackled: Vec<Warning>,
+    /// Whose tackle was last warned of, until its card is closed: the sound and
+    /// the red edge are of that.
+    warned: Option<String>,
+    /// The red edge of the screen, for a moment.
+    edge: Option<AnyWindowHandle>,
     /// What EVE notified of that has no room yet: what's late already
     /// doesn't put away what isn't.
     waiting: VecDeque<Alert>,
@@ -151,12 +164,17 @@ impl Popups {
             }),
             // What's on the way.
             cx.observe(&shared.intel, |p, _, cx| p.mark(cx)),
+            // Who's held, and for how long.
+            cx.observe(&shared.tackled, |p, _, cx| p.look_at_tackled(cx)),
             // Who turned out to be a friend.
             cx.observe(&shared.standings, |p, _, cx| {
                 p.unsorted = true;
                 p.sort(cx);
             }),
             cx.observe(&shared.pilots, |p, _, cx| {
+                if !p.tackled.is_empty() {
+                    cx.notify();
+                }
                 if p.cards.iter().any(|c| c.intel.is_some()) {
                     p.unsorted = true;
                     p.sort(cx);
@@ -167,6 +185,9 @@ impl Popups {
         Popups {
             shared: shared.clone(),
             cards: Vec::new(),
+            tackled: Vec::new(),
+            warned: None,
+            edge: None,
             waiting: VecDeque::new(),
             next_id: 0,
             told: HashMap::new(),
@@ -288,6 +309,115 @@ impl Popups {
         }
         self.look_up(cx);
         self.mark(cx);
+        self.start(cx);
+    }
+
+    /// Who's held by now.
+    fn look_at_tackled(&mut self, cx: &mut Context<Self>) {
+        let is_held = self.is_held(cx);
+        self.place_tackled(self.tackled.clone(), is_held, cx);
+    }
+
+    /// The cards there are now, after those `before`: while the pointer is on
+    /// them (`is_held`), no other button is to come under it.
+    fn place_tackled(&mut self, before: Vec<Warning>, is_held: bool, cx: &mut Context<Self>) {
+        let cards = self.shared.tackled.read(cx).cards();
+        // Without a window for them the desktop has told it all.
+        let mut now = there_can_be(cards, Self::supported(cx));
+        if !before.is_empty() && is_held {
+            now = kept_in_place(&before, &now);
+        }
+        if now != self.tackled {
+            self.set_tackled(now, cx);
+        }
+    }
+
+    fn set_tackled(&mut self, now: Vec<Warning>, cx: &mut Context<Self>) {
+        self.tackled = now;
+        self.look_up(cx);
+        if !self.tackled.is_empty() {
+            self.start(cx);
+        } else if self.is_empty() {
+            self.close(cx);
+        }
+        cx.notify();
+    }
+
+    fn close_tackled(&mut self, pilot: &str, cx: &mut Context<Self>) {
+        let tackled = self.shared.tackled.clone();
+        tackled.update(cx, |t, cx| t.close(pilot, cx));
+        // All of it is over, for who closed it knows.
+        if self.warned.take_if(|warned| warned == pilot).is_some() {
+            sound::hush_warning();
+            if let Some(edge) = self.edge.take() {
+                layer::remove(edge, cx);
+            }
+        }
+        let others = self.tackled.iter().filter(|c| c.held.pilot() != pilot);
+        // Whoever closes one has the pointer on it. The window can't say so now:
+        // it's busy with the click.
+        self.place_tackled(others.cloned().collect(), true, cx);
+    }
+
+    /// `pilot` was just tackled: `red` for the edge of the screen, too.
+    pub fn warn_of(&mut self, pilot: String, red: bool, cx: &mut Context<Self>) {
+        self.warned = Some(pilot.clone());
+        if red {
+            self.redden(pilot, cx);
+        }
+    }
+
+    /// The edge of the screen they're on turns red, for a moment.
+    fn redden(&mut self, pilot: String, cx: &mut Context<Self>) {
+        if Self::supported(cx) != Some(true) {
+            return;
+        }
+        let chosen = self.shared.config(cx).alerts.popup.screen.clone();
+        let asked = cx.background_spawn(async move { chosen.or_else(eve_monitor::last_used) });
+        let late = cx.background_executor().timer(ANSWER);
+        cx.spawn(async move |this, cx| {
+            let screen = match select(asked, pin!(late)).await {
+                Either::Left((screen, _)) => screen,
+                Either::Right(_) => None,
+            };
+            let opened = this.update(cx, |p, cx| {
+                // Closed meanwhile.
+                p.warned.as_ref().filter(|warned| **warned == pilot)?;
+                let screens = layer::screens(cx).read(cx);
+                let name = screens.pick(screen.as_deref())?.name.clone();
+                let monitors = screens.monitors();
+                let on = monitors.iter().find(|m| m.name == name)?;
+                let options = layer::options_at(on, on.rect, cx)?;
+                Some(cx.open_window(options, |_, cx| cx.new(|_| tackled::Edge)))
+            });
+            let Ok(Some(opened)) = opened else { return };
+            let Ok(window) = opened.await else { return };
+            let window: AnyWindowHandle = window.into();
+            let _ = this.update(cx, |p, cx| {
+                let is_closed = p.warned.as_ref() != Some(&pilot);
+                if let Some(before) = p.edge.replace(window) {
+                    layer::remove(before, cx);
+                }
+                if let Some(edge) = p.edge.take_if(|_| is_closed) {
+                    layer::remove(edge, cx);
+                }
+            });
+            cx.background_executor().timer(RED).await;
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+            let _ = this.update(cx, |p, _| {
+                p.edge
+                    .take_if(|edge| edge.window_id() == window.window_id());
+            });
+        })
+        .detach();
+    }
+
+    fn is_empty(&self) -> bool {
+        self.cards.is_empty() && self.tackled.is_empty()
+    }
+
+    /// Open their window, and look for those whose time is over.
+    fn start(&mut self, cx: &mut Context<Self>) {
         if self.window.is_none() {
             self.open(cx);
         }
@@ -349,6 +479,7 @@ impl Popups {
     fn look_up(&self, cx: &mut Context<Self>) {
         let any = self.cards.iter().any(|c| c.intel.is_some());
         let faces = self.cards.iter().any(|c| c.way.is_some());
+        let tackled = !self.tackled.is_empty();
         self.shared.pilots.update(cx, |known, cx| {
             match any {
                 true => known.open(Viewer::Notifications, cx),
@@ -356,6 +487,9 @@ impl Popups {
             }
             if !faces {
                 known.close(Viewer::NotificationFaces);
+            }
+            if !tackled {
+                known.close(Viewer::NotificationTackled);
             }
         });
     }
@@ -425,6 +559,7 @@ impl Popups {
     /// Whether any is left.
     fn expire(&mut self, cx: &mut Context<Self>) -> bool {
         let before = self.cards.len();
+        self.look_at_tackled(cx);
         // They stay while the pointer is on them.
         if !self.is_held(cx) {
             self.sort(cx);
@@ -440,7 +575,7 @@ impl Popups {
             self.age = age;
             cx.notify();
         }
-        if self.cards.is_empty() {
+        if self.is_empty() {
             self.close(cx);
             self.tick = None;
         }
@@ -450,7 +585,7 @@ impl Popups {
         }
         // Intel on the way ages.
         self.mark(cx);
-        !self.cards.is_empty()
+        !self.is_empty()
     }
 
     fn dismiss(&mut self, id: usize, cx: &mut Context<Self>) {
@@ -464,7 +599,7 @@ impl Popups {
         self.open.take_if(|open| *open == id);
         self.show_waiting(cx);
         self.look_up(cx);
-        if self.cards.is_empty() {
+        if self.is_empty() {
             self.close(cx);
         }
         cx.notify();
@@ -485,7 +620,7 @@ impl Popups {
             return;
         }
         self.close(cx);
-        if !self.cards.is_empty() {
+        if !self.is_empty() {
             self.open(cx);
         }
     }
@@ -514,7 +649,7 @@ impl Popups {
             let _ = this.update(cx, |p, cx| {
                 p.opening = false;
                 // Changed, or dismissed, meanwhile.
-                if std::mem::take(&mut p.moved) || p.cards.is_empty() {
+                if std::mem::take(&mut p.moved) || p.is_empty() {
                     p.place(cx);
                 } else {
                     p.open_on(screen, settings, cx);
@@ -566,7 +701,7 @@ impl Popups {
                     Ok(window) => {
                         p.window = Some(window.into());
                         p.trouble = None;
-                        if p.cards.is_empty() || moved {
+                        if p.is_empty() || moved {
                             p.place(cx);
                         }
                     }
@@ -591,6 +726,15 @@ impl Popups {
         }
         for alert in self.waiting.drain(..).filter(|a| !a.desktop) {
             send_to_desktop(&alert);
+        }
+        let desktop = self.shared.config(cx).alerts.tackled.desktop;
+        for card in std::mem::take(&mut self.tackled) {
+            // Its sound has come: this says why.
+            if card.stage == Stage::Held && !desktop {
+                notify::send("Tackled", &tackled::label(&card), Urgency::Critical);
+            }
+            let pilot = card.held.pilot().to_string();
+            (self.shared.tackled).update(cx, |t, cx| t.close(&pilot, cx));
         }
         for card in self.cards.drain(..) {
             if card.sample {
@@ -707,6 +851,12 @@ fn face_side(window: &Window) -> u32 {
 /// Where the cards are, as last laid out.
 type Places = Rc<RefCell<Vec<Bounds<Pixels>>>>;
 
+/// The bar at a card's left.
+fn bar(ink: Hsla) -> Div {
+    let bar = div().absolute().left_0().top_0().bottom_0();
+    bar.w(size::S2).bg(ink)
+}
+
 /// Tells where the element it's put in is.
 fn note_place(places: &Places) -> impl IntoElement {
     let places = places.clone();
@@ -728,13 +878,85 @@ fn title(note: &Notification, system: usize, drawn: &card::Card) -> String {
     said.map_or_else(|| note.title.clone(), |said| format!("{said} in {system}"))
 }
 
+/// Those of `cards` there can be: `supported` as [`Popups::supported`] has it.
+fn there_can_be(cards: &[Warning], supported: Option<bool>) -> Vec<Warning> {
+    match supported {
+        Some(true) => cards.to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+/// The cards there were, as high and in the order they were, with what's known
+/// `now`. Whoever was caught since is after them, in short.
+fn kept_in_place(before: &[Warning], now: &[Warning]) -> Vec<Warning> {
+    let of = |old: &Warning| {
+        let now = now.iter().find(|c| c.held.pilot() == old.held.pilot());
+        Warning {
+            is_full: old.is_full,
+            has_line: old.has_line,
+            steps: old.steps.clone(),
+            ..now.unwrap_or(old).clone()
+        }
+    };
+    let is_new = |card: &&Warning| !(before.iter()).any(|b| b.held.pilot() == card.held.pilot());
+    let new = now.iter().filter(is_new).map(|card| Warning {
+        is_full: false,
+        has_line: card.stage == Stage::Away,
+        steps: Vec::new(),
+        ..card.clone()
+    });
+    before.iter().map(of).chain(new).collect()
+}
+
 impl PopupView {
+    /// Whether the cards that aren't open have two lines: one is, or somebody
+    /// is held.
+    fn is_cut_short(&self, cx: &App) -> bool {
+        let popups = self.popups.read(cx);
+        popups.open.is_some() || !popups.tackled.is_empty()
+    }
+
+    /// Who's held.
+    fn held(
+        &self,
+        i: usize,
+        card: &Warning,
+        places: &Places,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let t = tokens(window, cx);
+        let (inside, border) = (color(t.surface_popup), color(t.border_popup));
+        let frame = frame::backdrop(Cut::BottomRight, Some(inside), None, None, border);
+        let shared = self.popups.read(cx).shared.clone();
+        let content = tackled::content(card, &shared, &t, window, cx);
+        let pilot = card.held.pilot().to_string();
+        let cross = self.cross(
+            ("close-tackled", i),
+            &tackled::label(card),
+            &t,
+            move |p, cx| p.close_tackled(&pilot, cx),
+        );
+        div()
+            .id(("tackled", i))
+            .relative()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(note_place(places))
+            .child(frame)
+            .child(bar(tackled::ink(card, &t)))
+            .child(content)
+            .child(cross)
+            .into_any_element()
+    }
+
     fn card(&self, card: &Card, places: &Places, window: &mut Window, cx: &mut App) -> AnyElement {
         let t = tokens(window, cx);
         let open = self.popups.read(cx).open;
         let shows_details = open == Some(card.id);
-        // Room for the one that does.
-        let brief = open.is_some() && !shows_details;
+        // Room for the one that does, or for who's held.
+        let brief = !shows_details && self.is_cut_short(cx);
         let (popups, id) = (self.popups.clone(), card.id);
         let website = card.alert.note.website.as_deref().map(mark);
         let title = SharedString::from(match &card.intel {
@@ -809,17 +1031,13 @@ impl PopupView {
                         None => popups.update(cx, |p, cx| p.show_details(id, cx)),
                     })
             })
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(size::S2)
-                    .bg(color(t.warning)),
-            )
+            .child(bar(color(t.warning)))
             .child(content)
-            .child(self.cross(id, &title, &t))
+            .child(
+                // The card under it isn't hovered or pressed with it.
+                self.cross(("dismiss", id), &title, &t, move |p, cx| p.dismiss(id, cx))
+                    .block_mouse_except_scroll(),
+            )
             .into_any_element()
     }
 
@@ -845,6 +1063,7 @@ impl PopupView {
         let who = shared.standings.read(cx).known();
         let (t, map) = (tokens(window, cx), &shared.config(cx).map);
         let (tags, pictures) = (map.tags, map.pictures);
+        let cut_short = self.is_cut_short(cx);
         let way = card.way.as_deref();
         let face = way.and_then(|way| self.face(way, window, cx));
         // The strip says from where, and the words how far: from whom too,
@@ -956,7 +1175,7 @@ impl PopupView {
                     .children(friendly(crowd, &t).map(|f| f.ml_auto().pr(size::S4)))
             });
             let head = 1 + usize::from(summary.is_some());
-            let rows = match open.is_none() || shows_details {
+            let rows = match !cut_short || shows_details {
                 true => intel_card::rows(popup, system, &look, window, cx).0,
                 false => Vec::new(),
             };
@@ -1103,9 +1322,15 @@ impl PopupView {
     }
 
     /// What dismisses a card, at its top right.
-    fn cross(&self, id: usize, title: &str, t: &Tokens) -> impl IntoElement {
+    fn cross(
+        &self,
+        id: (&'static str, usize),
+        title: &str,
+        t: &Tokens,
+        dismiss: impl Fn(&mut Popups, &mut Context<Popups>) + 'static,
+    ) -> gpui_base::Button {
         let popups = self.popups.clone();
-        gpui_base::Button::new(("dismiss", id))
+        gpui_base::Button::new(id)
             .accessibility_label(format!("Dismiss: {title}"))
             .absolute()
             .top(size::S4)
@@ -1116,12 +1341,10 @@ impl PopupView {
             .size(size::POPUP_CLOSE)
             .cursor_pointer()
             .text_color(color(t.text))
-            // The card under it isn't hovered or pressed with it.
-            .block_mouse_except_scroll()
             .hover(|s| s.bg(color(t.selected)).text_color(color(t.text_strong)))
             .active(|s| s.bg(color(t.pressed)))
             .child(Icon::new(icons::REMOVE).size(size::ICON))
-            .on_click(move |_, _, cx| popups.update(cx, |p, cx| p.dismiss(id, cx)))
+            .on_click(move |_, _, cx| popups.update(cx, &dismiss))
     }
 }
 
@@ -1130,9 +1353,18 @@ impl Render for PopupView {
         let places = Places::default();
         let cards = self.popups.read(cx).cards.clone();
         self.look_up(&cards, window, cx);
-        let mut cards: Vec<AnyElement> = (cards.iter())
-            .map(|card| self.card(card, &places, window, cx))
+        let held = self.popups.read(cx).tackled.clone();
+        let shared = self.popups.read(cx).shared.clone();
+        tackled::look_up(&held, &shared, window, cx);
+        let held = held.iter().enumerate();
+        let held: Vec<AnyElement> = held
+            .map(|(i, card)| self.held(i, card, &places, window, cx))
             .collect();
+        let rest = cards
+            .iter()
+            .map(|card| self.card(card, &places, window, cx));
+        let mut cards: Vec<AnyElement> = held.into_iter().chain(rest).collect();
+        // Past those that wait for a click: it comes and goes by itself.
         // A new one comes at the far end: those there stay where they are,
         // for a click to land on the one it was meant for.
         if self.spot.is_bottom() {
@@ -1159,5 +1391,72 @@ impl Render for PopupView {
             .when(!window.is_window_hovered(), |d| {
                 d.child(div().absolute().inset_0().occlude())
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_card_of_a_tackle_where_there_can_be_none() {
+        let mut tackles = crate::tackled::Tackles::default();
+        tackles.held("Mia Hart", "Sabre [CORP] [Rook Dane]", None, 100);
+        let card = Warning {
+            held: crate::tackled::held::Held::new(tackles.of("Mia Hart").unwrap()),
+            stage: Stage::Held,
+            is_full: true,
+            has_line: true,
+            steps: Vec::new(),
+            when: String::new(),
+            is_in_front: false,
+        };
+        let cards = [card];
+        assert_eq!(there_can_be(&cards, Some(true)), cards);
+        assert_eq!(there_can_be(&cards, Some(false)), []);
+        assert_eq!(there_can_be(&cards, None), [], "not known yet");
+    }
+
+    #[test]
+    fn cards_stay_put_under_the_pointer() {
+        let mut tackles = crate::tackled::Tackles::default();
+        tackles.held("Ben Holt", "Rook Dane", None, 100);
+        tackles.held("Mia Hart", "Sabre [CORP] [Rook Dane]", None, 100);
+        let card = |pilot: &str, is_full: bool, step: &str| Warning {
+            held: crate::tackled::held::Held::new(tackles.of(pilot).unwrap()),
+            stage: Stage::Held,
+            is_full,
+            has_line: is_full,
+            steps: vec![step.into()],
+            when: "5s".into(),
+            is_in_front: false,
+        };
+        let before = [Warning {
+            has_line: false,
+            when: "4s".into(),
+            ..card("Ben Holt", true, "Any ship.")
+        }];
+        // Their ship is known now, and somebody else was caught.
+        let now = [card("Mia Hart", true, "Hulk."), card("Ben Holt", false, "")];
+        let kept = kept_in_place(&before, &now);
+        let of = |c: &Warning| {
+            let pilot = c.held.pilot().to_string();
+            (
+                pilot,
+                c.is_full,
+                c.has_line,
+                c.steps.clone(),
+                c.when.clone(),
+            )
+        };
+        let ben = (
+            "Ben Holt".into(),
+            true,
+            false,
+            vec!["Any ship.".into()],
+            "5s".into(),
+        );
+        let mia = ("Mia Hart".into(), false, false, Vec::new(), "5s".into());
+        assert_eq!(kept.iter().map(of).collect::<Vec<_>>(), [ben, mia]);
     }
 }

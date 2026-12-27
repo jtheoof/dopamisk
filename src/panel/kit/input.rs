@@ -289,10 +289,12 @@ fn repeat(action: StepAction, f: OnStep, window: &mut Window, cx: &mut App) -> T
 /// field tells the screen on blur, too late when the window closes.
 /// Screens have it once the current update is over (`cx.defer`).
 pub fn commit_typing(window: &mut Window, cx: &mut App) {
-    if let Some(AnyInputState::Input(input)) = window.focused_input(cx) {
-        input.update(cx, |_, cx| cx.emit(InputEvent::Blur));
-        window.blur(cx);
+    match window.focused_input(cx) {
+        Some(AnyInputState::Input(input)) => input.update(cx, |_, cx| cx.emit(InputEvent::Blur)),
+        Some(AnyInputState::Textarea(text)) => text.update(cx, |_, cx| cx.emit(InputEvent::Blur)),
+        _ => return,
     }
+    window.blur(cx);
 }
 
 /// Empty a search field, as if it had been typed: GPUI Kit tells nobody of a

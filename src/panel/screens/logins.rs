@@ -5,6 +5,7 @@
 use gpui::{div, prelude::*, relative, AnyElement, App, Entity, IntoElement, Window};
 
 use super::Shared;
+use crate::config::Config;
 use crate::eve_login::{Known, Login, Problem, Reach, Use};
 use crate::panel::app::show_screen;
 use crate::panel::kit::{
@@ -21,7 +22,8 @@ const HELP: &str = "Some things only a character can see, so EVE tells them to D
      doesn't count any more.";
 
 const SUMMARY: &str =
-    "Reads your location, contacts, notifications, assets and fleet role, and sets destinations.";
+    "Reads your location, ship, contacts, notifications, assets and fleet role, and sets \
+     destinations.";
 
 const STAYS: &str = "Your login stays on this computer, in your system's keyring. What EVE sends \
      back is used only here: Dopamisk has no server, and sends none of it to us or anyone else. \
@@ -37,7 +39,7 @@ struct Permission {
     uses: &'static [Use],
 }
 
-const PERMISSIONS: [Permission; 7] = [
+const PERMISSIONS: [Permission; 8] = [
     Permission {
         what: "Where you are, and whether you're docked",
         used_by: "Alerts, Overview Threats, Map",
@@ -73,6 +75,12 @@ const PERMISSIONS: [Permission; 7] = [
         used_by: "Marking fleet commanders on previews and in the client list",
         short: "fleet",
         uses: &[Use::Fleet],
+    },
+    Permission {
+        what: "Which ship you fly",
+        used_by: "Tackled Alert",
+        short: "ship type",
+        uses: &[Use::Ship],
     },
     Permission {
         what: "Set destinations and waypoints",
@@ -137,7 +145,7 @@ pub fn section(
                 ButtonRow::new().button(log_in()),
             )),
             Some(login) => {
-                let (says, tone) = says(login);
+                let (says, tone) = says(login, |_| true);
                 let (id, name) = (login.id, login.name.clone());
                 let out = Button::new(("log-out", id), "Log Out")
                     .accessibility_label(format!("Log Out {name}"))
@@ -265,12 +273,22 @@ pub fn without(logins: &[&str], characters: &[String]) -> Vec<String> {
     characters.iter().filter(has).cloned().collect()
 }
 
-/// Why the character `name` has to log in again, if it's logged in and does.
-pub fn renew(name: &str, known: &Known) -> Option<String> {
+/// Why the character `name` has to log in again, if it's logged in and does,
+/// for what `is_used`.
+pub fn renew(name: &str, known: &Known, is_used: impl Fn(Use) -> bool) -> Option<String> {
     let mut all = known.logins().iter();
     let login = all.find(|l| l.name.eq_ignore_ascii_case(name))?;
-    let (why, tone) = says(login);
+    let (why, tone) = says(login, is_used);
     (tone != Tone::Secondary).then_some(why)
+}
+
+/// Whether something that needs this permission is on. Most is always there.
+pub fn is_used(what: Use, config: &Config) -> bool {
+    match what {
+        Use::Ship => config.alerts.tackled.on,
+        Use::Fleet => config.mark_fleet_commanders,
+        _ => true,
+    }
 }
 
 /// "a, b and c", however many: it's what the player allows.
@@ -282,13 +300,15 @@ fn all_of(words: &[&str]) -> String {
     }
 }
 
-/// What a login is for, or what it isn't used for yet.
-fn says(login: &Login) -> (String, Tone) {
+/// What a login is for, or what of what `is_used` it doesn't allow yet.
+fn says(login: &Login, is_used: impl Fn(Use) -> bool) -> (String, Tone) {
     if login.taken_back {
         let says = "EVE doesn't accept this login any more: log in again.";
         return (says.into(), Tone::Negative);
     }
-    let lacks = Use::ALL.iter().filter(|u| !login.allows(**u));
+    let lacks = Use::ALL
+        .iter()
+        .filter(|u| !login.allows(**u) && is_used(**u));
     let lacks: Vec<_> = lacks.map(|u| u.words()).collect();
     match lacks.is_empty() {
         true => (SUMMARY.into(), Tone::Secondary),
@@ -341,27 +361,42 @@ mod tests {
 
     #[test]
     fn says_what_a_login_is_for() {
-        let (used, tone) = says(&Login::made_up(7, "Ana Prime", &Use::ALL));
+        let (used, tone) = says(&Login::made_up(7, "Ana Prime", &Use::ALL), |_| true);
         assert_eq!(used, SUMMARY);
         assert!(tone == Tone::Secondary);
         // From before there was more to allow: it goes on working.
         let mut login = Login::made_up(7, "Ana Prime", &[Use::Docked]);
-        let (used, tone) = says(&login);
+        let (used, tone) = says(&login, |_| true);
         assert_eq!(
             used,
             "Log in again for EVE's notifications, assets, home station and jump clones, names of structures, structures of \
-             a system, setting destinations, telling friends from hostiles and marking fleet commanders."
+             a system, setting destinations, telling friends from hostiles, marking fleet commanders and the ship you fly (Tackled Alert)."
         );
         assert!(tone == Tone::Normal);
         login.taken_back = true;
-        assert!(says(&login).0.contains("log in again"));
+        assert!(says(&login, |_| true).0.contains("log in again"));
         let ben = Login::made_up(8, "Ben Sample", &Use::ALL);
         let known = Known::Read(vec![login, ben]);
-        assert!(renew("ana prime", &known).is_some());
-        assert_eq!(renew("Ben Sample", &known), None);
-        assert_eq!(renew("Cid Solace", &known), None);
+        assert!(renew("ana prime", &known, |_| true).is_some());
+        assert_eq!(renew("Ben Sample", &known, |_| true), None);
+        assert_eq!(renew("Cid Solace", &known, |_| true), None);
         let characters = ["ana prime".to_string(), "Ben".to_string()];
         assert_eq!(without(&["Ana Prime"], &characters), ["Ben"]);
+    }
+
+    #[test]
+    fn asks_for_no_login_for_what_is_off() {
+        let old: Vec<Use> = Use::ALL.into_iter().filter(|u| *u != Use::Ship).collect();
+        let known = Known::Read(vec![Login::made_up(7, "Ana Prime", &old)]);
+        let mut config = Config::build_default(1920, 1080);
+        let why = |config: &Config| renew("Ana Prime", &known, |u| is_used(u, config));
+        config.alerts.tackled.on = false;
+        assert_eq!(why(&config), None);
+        config.alerts.tackled.on = true;
+        assert_eq!(
+            why(&config).as_deref(),
+            Some("Log in again for the ship you fly (Tackled Alert).")
+        );
     }
 
     #[test]

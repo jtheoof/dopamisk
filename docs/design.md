@@ -316,6 +316,8 @@ the shadow optional anyway.
 | `negative` | `#ff5056` | hostiles, losses, errors, blocking conditions (measured `#ff454b`, 4.4 on Nord's surface: a step lighter) |
 | `friend` | `#6ea8ff` | who's with the player, and how many: ours, as EVE's blues are too dark to read. Near `primary` in some themes, so a name in it always has its flag |
 | `warning` | theme `warning` seed | caution, destructive menu items (the orange `!` on Close) |
+| `act-on` | `#f39058` | what to act on, such as a rat's tackle; the same in every theme, as a theme's `warning` can be too dark to read. With a sign or words, never the colour alone |
+| `alarm` | `#ff5056` | one of the player's characters is held; the same in every theme |
 | standing colours | from the overview rows: blue `#141b2b`, green `#0b130c` row tints | threat lists |
 
 ### Security status (map, system names)
@@ -825,7 +827,8 @@ A line on what it does, if its label can't say it, is under the label:
 
 **Radio button.** Same as the checkbox, but round: 16 px circle,
 black fill, 1 px `checkbox-border`. Selected: a 6 px `primary` dot in
-the middle. For two to four choices. More than that, use a dropdown.
+the middle. For two to four choices, a line each if there's something under
+them. More than that, use a dropdown.
 The themes are the exception: they're chosen by their looks, so each is on a
 line of its own with its four colours, in 16 px squares 2 px apart, before
 its name, under headings at detail size in `text-secondary`. A line on what a
@@ -1222,6 +1225,36 @@ details in place: all that was said, then a line each for the rest, the
 label in `text-secondary`, and buttons for what can be done. It then
 stays until it's dismissed, while the other cards are cut down to a title
 and a line. The intel report it's about has the same bar.
+
+**Tackled.** The notification of a character who's held, the one that must not be
+missed, yet as calm as the others: it has their frame, width and place, and the
+system and its security at the left of its header, where they have them. Four things
+tell it apart: the bar at its left is `alarm`, the same red in every theme,
+"TACKLED" is in that red and bold at the right, with for how long, the portrait has a
+ring of it, and "held by" is in it. A sound and the red edge of the screen, for 3
+seconds, go with it. Then the ships and tickers in a line, what to do under a rule,
+five lines at the most, and the buttons: "Copy for Fleet", the primary one, "Copy for
+Discord", and an icon that brings the client to the front, not there if it is. A
+button says "Copied" in its own place. With several texts for Discord, an arrow after
+the two lists the others by name under them, in place, and "Edit Texts"; the buttons
+then go without their icons, for the room. It's nearest the edge of the screen, outside
+the count of the others, which have two lines while it's there. What isn't known
+leaves no gap; without a system, "TACKLED" is at the left. It never blinks.
+
+- **Quiet**, a minute after the last attempt: bar and ring at half strength,
+  "scrambled by" and "last 1m 20s ago" in grey, no steps. It never says that they're
+  free: only "Got away", if they jumped.
+- **Closed** by its cross, the sound and the red edge go with it. It comes back only for
+  a new tackle: another player's, one after a minute without any, or one behind the
+  gate they jumped through.
+- **Another one held** has the header, the names and the buttons, and grows once the
+  first is gone. The first keeps its place, and while the pointer is on the cards so do
+  all of them, with their lines and steps: whoever's caught then comes after them, for
+  no button to become another's under the pointer.
+- **A rat's** is the header and the names in `act-on`, without buttons, sound
+  or red edge. What may be a player is one.
+- **In a system's intel**, on the map's card or open in the list of systems, a line
+  says who's held and by whom, with the two buttons under it, for an hour.
 
 One of Dopamisk's own that asks for one thing, such as logging in to a
 website again, has that button on the card itself, and a click anywhere on

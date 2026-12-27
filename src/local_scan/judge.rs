@@ -105,7 +105,13 @@ mod tests {
 
     fn rule(of: &[Watch], sound: BuiltIn) -> Rule {
         let of = of.to_vec();
-        Rule::new(When::Threat(Threat { of, names: false }), sound)
+        Rule::new(
+            When::Threat(Threat {
+                of,
+                ..Default::default()
+            }),
+            sound,
+        )
     }
 
     fn settings(rules: Vec<Rule>) -> AlertSettings {
@@ -150,6 +156,7 @@ mod tests {
             When::Threat(Threat {
                 of: vec![Watch::Local],
                 names,
+                ..Default::default()
             })
         };
         let mut settings = settings(vec![

@@ -101,6 +101,8 @@ pub enum Viewer {
     MapOres,
     /// Theirs on the way to what a notification is about.
     NotificationFaces,
+    /// Who of mine is held, and the ships.
+    NotificationTackled,
 }
 
 /// Pictures came while [`Viewer::Assets`] shows any. Those who observe

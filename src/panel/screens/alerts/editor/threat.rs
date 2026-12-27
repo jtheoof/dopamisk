@@ -3,13 +3,14 @@
 
 use gpui::{div, prelude::*, AnyElement, Context, Window};
 
-use super::super::draft::{already, Draft};
+use super::super::draft::{already, Draft, Sort};
 use super::super::popup::Popups;
 use super::super::Alerts;
-use super::Editor;
+use super::{Editor, LOGS_HELP};
+use crate::alerts::rules::Happening;
 use crate::local_scan::{self, Watch};
 use crate::panel::app::show_screen;
-use crate::panel::kit::{column, row, Beta, HelpIcon, Link, Note, Section, Tone};
+use crate::panel::kit::{column, row, Beta, HelpIcon, Link, Note, Radios, Section, Tone};
 use crate::panel::screens::threats::{self, model};
 use crate::panel::screens::Screen;
 use crate::panel::theme::{size, text};
@@ -44,26 +45,52 @@ impl Editor {
         cx.notify();
     }
 
-    pub(super) fn threat(&self, d: &Draft, cx: &Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn threat(&self, d: &Draft, narrow: bool, cx: &Context<Self>) -> Vec<AnyElement> {
         let regions = self.shared.regions.read(cx);
-        let mut section = Section::new("What Is Seen")
-            .subtitle("Any one of these sets it off.")
-            .children(self.rows_start(d));
+        // One that's changed is of the other sort: this one has its page.
+        let sorts = d.is_new().then(|| self.sorts(d, cx));
+        // The ticks are there to be seen, whichever is chosen.
+        let off = d.is_new() && d.is_tackled();
+        let list: fn(&mut Draft) -> &mut Vec<Happening> = |d| {
+            d.sort = Some(Sort::Any);
+            &mut d.threat.happens.of
+        };
+        let had = Self::had(d, |h| h == Happening::Scrambled);
+        let happenings = Happening::THREATS.iter().chain(&had);
+        let mut ticks = div()
+            .flex()
+            .flex_col()
+            .when(d.is_new(), |ticks| ticks.pl(size::S24))
+            .children(happenings.map(|h| self.happening(*h, d, off, narrow, list)));
         for (watch, label, help) in [
             (Watch::Local, "A Hostile in Local", LOCAL_HELP),
             (Watch::Grid, "Something New on the Overview", GRID_HELP),
         ] {
-            let ticked = d.threat.of.contains(&watch);
-            let check = self.check(label, watch, &d.threat.of, |d| &mut d.threat.of);
+            let ticked = !off && d.threat.of.contains(&watch);
+            let check = self.ticks(label, watch, &d.threat.of, |d| {
+                d.sort = Some(Sort::Any);
+                &mut d.threat.of
+            });
             let check = row()
-                .child(check)
+                .child(check.disabled(off))
                 .child(HelpIcon::new((label, 1usize), help));
-            section = section.child(check).when(ticked, |s| {
+            ticks = ticks.child(check).when(ticked, |s| {
                 let watched = self.watched(watch, cx);
                 let under = column(size::S8).pl(size::S24).pt(size::S4).pb(size::S16);
                 s.when(!watched.is_empty(), |s| s.child(under.children(watched)))
             });
         }
+        let section = Section::new("What Threat")
+            .help(LOGS_HELP)
+            .when(!d.is_new(), |s| {
+                s.subtitle("Any one of these sets it off, for any of your characters.")
+            })
+            .children(self.rows_start(d))
+            .children(sorts)
+            .child(ticks)
+            .children(self.beside_tackled(&had, cx));
+        let whom = self.by_whom(d, narrow).filter(|_| !off);
+        let whom = whom.map(|rows| Section::new("By Whom").children(rows).into_any_element());
         let already = already(&self.shared.config(cx).alerts, d);
         let already = already.map(|(rule, of)| {
             let (state, rule) = (self.state.clone(), rule.clone());
@@ -76,14 +103,49 @@ impl Editor {
                 .child(Note::new(says, Tone::Normal).dense())
                 .child(div().text_size(text::BODY).child(edit))
         });
-        let blocked = local_scan::blocked().map(|why| Note::new(why, Tone::Negative));
-        let paused = regions.seen.paused.then(|| threats::paused(&self.shared));
+        // The game's logs tell of the others.
+        let watches = !off && !d.threat.of.is_empty();
+        let blocked = local_scan::blocked().filter(|_| watches);
+        let blocked = blocked.map(|why| Note::new(why, Tone::Negative));
+        let paused = (watches && regions.seen.paused).then(|| threats::paused(&self.shared));
         let top = column(size::S16)
             // In line with what's under the bar.
             .children(blocked.map(|note| div().px(size::S8).child(note)))
             .children(paused.map(|note| div().px(size::S8).child(note)))
             .child(section.children(already));
-        vec![top.into_any_element()]
+        [top.into_any_element()].into_iter().chain(whom).collect()
+    }
+
+    /// Tackled, which is an alert of its own, or any of the others.
+    fn sorts(&self, d: &Draft, cx: &Context<Self>) -> Radios {
+        let there = self.shared.config(cx).alerts.tackled.is_there();
+        let tackled = match there {
+            true => {
+                let state = self.state.clone();
+                let edit = Link::to("edit-tackled", "Edit It", move |cx| {
+                    state.update(cx, |s, cx| s.edit_tackled_instead(cx));
+                });
+                row()
+                    .child(Note::new("You have this one already.", Tone::Secondary).dense())
+                    .child(div().text_size(text::BODY).child(edit))
+                    .into_any_element()
+            }
+            false => {
+                let says = "Stays until it ends or you close it, with texts to copy and what to \
+                            do. An alert of its own.";
+                Note::new(says, Tone::Secondary).dense().into_any_element()
+            }
+        };
+        let any = Note::new("For any of your characters.", Tone::Secondary).dense();
+        let state = self.state.clone();
+        Radios::new("sort", ["Tackled", "Any of These"])
+            .selected(Sort::ALL.iter().position(|s| Some(*s) == d.sort))
+            .under([tackled, any.into_any_element()])
+            .on_select(move |i, _, cx| {
+                state.update(cx, |s, cx| {
+                    s.change(|d| d.sort = Some(Sort::ALL[i]), cx);
+                });
+            })
     }
 
     /// What `watch` still needs, to be set here. Once it's set up, where

@@ -292,6 +292,7 @@ impl Layout {
 /// A character seen in the logs, and when its log last changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seen {
+    pub id: u64,
     pub name: String,
     pub at: SystemTime,
 }
@@ -313,9 +314,10 @@ fn seen_in(dirs: &[&Path], since: SystemTime) -> Vec<Seen> {
         }
     }
     let mut seen: Vec<Seen> = newest
-        .into_values()
-        .filter_map(|(at, path)| {
+        .into_iter()
+        .filter_map(|(id, (at, path))| {
             Some(Seen {
+                id,
                 name: listener(&path)?,
                 at,
             })

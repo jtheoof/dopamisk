@@ -12,6 +12,7 @@ use crate::panel::tokens::{Rgb, Tokens};
 use crate::pilots;
 use crate::scanner::clipboard::{Clipboard, Put};
 use crate::scanner::dscan::{distance, Filter, Section};
+use crate::scanner::parse::Copied;
 use crate::scanner::picture::{Colours, Look, Picture, Table};
 use crate::scanner::pilots::{Column, Roster, Total};
 use crate::scanner::thousands;
@@ -124,6 +125,11 @@ impl Scanner {
                     Ok((link, copied)) => {
                         if !copied {
                             cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                        }
+                        let of_dscan = s.scans.iter().find(|scan| scan.id == id);
+                        if of_dscan.is_some_and(|scan| matches!(scan.copied, Copied::DScan(_))) {
+                            let link = link.clone();
+                            (s.shared.tackled).update(cx, |t, _| t.shared_dscan(link));
                         }
                         if let Some(scan) = s.scans.iter_mut().find(|scan| scan.id == id) {
                             scan.link = Some(link);

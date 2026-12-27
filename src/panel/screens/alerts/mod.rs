@@ -11,6 +11,8 @@ mod draft;
 mod editor;
 mod popup;
 mod route;
+mod tackled;
+mod tackled_page;
 mod view;
 
 use std::collections::{HashSet, VecDeque};
@@ -24,11 +26,12 @@ use futures::StreamExt as _;
 use gpui::{App, AppContext as _, Context, Entity, Pixels, Task, Window};
 use gpui_kit_assets::IconName;
 
-use self::draft::{Draft, Kind, Step};
+use self::draft::{Draft, Kind, Sort, Step};
 use self::popup::Popups;
 use super::{Screen, Shared};
 use crate::alerts::docked::docked;
 use crate::alerts::engine::{self, Alert, Engine};
+use crate::alerts::game_log::{Event, Happened};
 use crate::alerts::rules::{AlertSettings, Rule, Sound, When};
 use crate::alerts::sound;
 use crate::alerts::watch::{self, Wanted};
@@ -46,7 +49,7 @@ use crate::local_scan::who;
 use crate::local_scan::Watch;
 #[cfg(unix)]
 use crate::notifications::sighted;
-use crate::notifications::{Notification, Origin};
+use crate::notifications::{Notification, Origin, Own};
 use crate::notify::Urgency;
 use crate::panel::eve_notifications as eve;
 use crate::panel::history::{Arrival, Form, Forms, Place};
@@ -57,6 +60,8 @@ use crate::panel::layer;
 use crate::panel::theme::size;
 use crate::panel_bridge::UiRequest;
 use crate::standings::Standings;
+use crate::tackled::settings::Does;
+use crate::tackled::{Holder, New, Tackled as Settings};
 pub use editor::durations;
 pub use view::AlertsView;
 
@@ -77,8 +82,8 @@ pub struct Alerts {
     forms: Forms<Box<Draft>>,
     /// How often the form went to an earlier step.
     backs: usize,
-    /// The last rule removed, and its place, to put it back.
-    removed: Option<(usize, Rule)>,
+    /// The last one removed, to put it back.
+    removed: Option<Removed>,
     /// Why the last sound tried couldn't be played.
     trouble: Option<String>,
     /// The sound files of the rules, and of the form, that aren't there.
@@ -92,6 +97,14 @@ pub struct Alerts {
     /// for the one before it.
     queue: VecDeque<News>,
     asking: bool,
+}
+
+/// An alert that was removed.
+enum Removed {
+    /// A rule, and its place.
+    Rule(usize, Box<Rule>),
+    /// Tackled, and whether it was on.
+    Tackled(bool),
 }
 
 /// What my characters are found from. Finding them reads a file, which
@@ -110,6 +123,8 @@ pub enum Page {
     Rules,
     /// The form: for a new rule, or to change one.
     Form(Box<Draft>),
+    /// The alert that has a page of its own.
+    Tackled,
 }
 
 /// Where one is in the screen: the list, or a step of a form.
@@ -117,6 +132,7 @@ pub enum Page {
 enum At {
     Rules,
     Form(Form<Box<Draft>>, Step),
+    Tackled,
 }
 
 /// How wide the screen is.
@@ -172,6 +188,7 @@ impl Screen for Alerts {
                 let note = self.popups.read(cx).note(*id);
                 self.edit_for(note.map(|n| n.because.clone()), cx);
             }
+            UiRequest::EditTackled => self.show_tackled(cx),
             UiRequest::EditAlertOf(id) => {
                 let entries = self.shared.happened.read(cx).kept();
                 let entry = entries.iter().find(|e| e.id == *id);
@@ -203,7 +220,7 @@ impl Screen for Alerts {
         use UiRequest::*;
         matches!(
             request,
-            EditAlert(_) | EditAlertOf(_) | NewAlertFor(_) | NewThreatAlert(_)
+            EditAlert(_) | EditAlertOf(_) | EditTackled | NewAlertFor(_) | NewThreatAlert(_)
         )
     }
 
@@ -219,6 +236,7 @@ impl Screen for Alerts {
         let at = match &self.page {
             Page::Rules => At::Rules,
             Page::Form(draft) => At::Form(self.forms.open().clone(), draft.step()),
+            Page::Tackled => At::Tackled,
         };
         Place::new(at).back(self.backs)
     }
@@ -226,6 +244,11 @@ impl Screen for Alerts {
     fn go(&mut self, to: &Place, cx: &mut Context<Self>) -> Arrival {
         match to.get() {
             Some(At::Form(form, step)) => self.go_to(form, *step, cx),
+            Some(At::Tackled) if !self.shared.config(cx).alerts.tackled.is_there() => Arrival::Gone,
+            Some(At::Tackled) => {
+                self.show_tackled(cx);
+                Arrival::There
+            }
             _ => {
                 if self.page != Page::Rules {
                     self.show(Page::Rules, cx);
@@ -539,7 +562,28 @@ impl Alerts {
         let now = now();
         for new in news {
             let alert = match new {
-                watch::News::Happened(happened) => self.engine.happened(&happened, now),
+                watch::News::Happened(happened) => {
+                    let tackled = self.shared.tackled.clone();
+                    let told = match crate::tackled::is_news(happened.time, now) {
+                        true => tackled.update(cx, |t, cx| t.happened(&happened, cx)),
+                        false => crate::panel::tackled::Told::default(),
+                    };
+                    // Nor does the tackle hold back an alert of the user's: only
+                    // its card isn't shown twice.
+                    let alert = self.engine.happened(&happened, now);
+                    let does = told
+                        .new
+                        .map(|new| self.tackled(&happened, new, alert.as_ref(), cx));
+                    let (is_shown, sounds) = does.map_or((false, false), |does| {
+                        (does.desktop, !does.sounds.is_empty())
+                    });
+                    if told.new == Some(New::Player) {
+                        // It's kept already.
+                        self.engine.take_asked();
+                    }
+                    let has_card = told.has_card && Popups::supported(cx) == Some(true);
+                    alert.and_then(|a| a.beside_tackled(has_card || is_shown, sounds))
+                }
                 watch::News::Said(message) => self.engine.said(&message, now),
             };
             if let Some(note) = self.engine.take_asked() {
@@ -567,6 +611,98 @@ impl Alerts {
                 }
             }));
         }
+    }
+
+    /// One of my characters is held. Neither another alert's pause nor how
+    /// many came lately stops this one. `rule`: what one of the user's own
+    /// alerts does for the same. Whether the desktop shows this one.
+    fn tackled(
+        &mut self,
+        happened: &Happened,
+        new: New,
+        rule: Option<&Alert>,
+        cx: &mut Context<Self>,
+    ) -> Does {
+        let its_sound = self.engine.take_sound_of_tackle();
+        let settings = &self.shared.config(cx).alerts.tackled;
+        let by = match &happened.event {
+            Event::ScrambledBy(by) => by,
+            _ => "",
+        };
+        let does = settings.does(new, Popups::supported(cx) == Some(true), rule, its_sound);
+        let holder = Holder::read(by, happened.shows_more);
+        let ship = holder.ship.as_ref().map(|s| format!(", {}", s.name));
+        let tickers = holder.bracketed().map(|t| format!(" {t}"));
+        let text = [
+            format!("By {}", holder.name),
+            ship.unwrap_or_default(),
+            tickers.unwrap_or_default(),
+        ];
+        let mut note = Notification {
+            title: format!("{} is tackled", happened.character),
+            own: Some(Own {
+                character: happened.character.clone(),
+                danger: true,
+            }),
+            ..Notification::new(happened.time, Origin::Game, text.concat())
+        };
+        note.because = vec![settings.sentence().into()];
+        let note = note.tidied();
+        if new == New::Player {
+            self.keep(note.clone(), false, cx);
+        }
+        self.warn_of_tackle(happened.character.clone(), note, new, &does, cx);
+        does
+    }
+
+    /// What it does, but for the card: that's there as long as they're held.
+    fn warn_of_tackle(
+        &mut self,
+        pilot: String,
+        note: Notification,
+        new: New,
+        does: &Does,
+        cx: &mut Context<Self>,
+    ) {
+        if new == New::Player {
+            // As the sound, it goes with the card.
+            let red = self.shared.config(cx).alerts.tackled.red_edge;
+            self.popups.update(cx, |p, cx| p.warn_of(pilot, red, cx));
+        }
+        if does.desktop {
+            popup::send_to_desktop(&Alert {
+                note,
+                repeats: false,
+                popup: false,
+                desktop: true,
+                urgency: match new {
+                    New::Player => Urgency::Critical,
+                    New::Rat => Urgency::Normal,
+                },
+                sound: None,
+            });
+        }
+        if !does.sounds.is_empty() {
+            let volume = self.shared.config(cx).alerts.volume;
+            self.say_trouble(sound::warn(does.sounds.clone(), volume), cx);
+        }
+    }
+
+    /// Do what it does, as if one of my characters was held.
+    fn try_tackled(&mut self, cx: &mut Context<Self>) {
+        self.trouble = None;
+        let settings = &self.shared.config(cx).alerts.tackled;
+        let note = Notification {
+            title: "Alerts look like this".into(),
+            ..Notification::new(now(), Origin::Game, settings.sentence())
+        };
+        let does = settings.does(New::Player, Popups::supported(cx) == Some(true), None, None);
+        if settings.popup {
+            (self.shared.tackled).update(cx, |t, cx| t.show_sample(cx));
+        }
+        let cards = self.shared.tackled.read(cx).cards();
+        let pilot = cards.first().map(|c| c.held.pilot().to_string());
+        self.warn_of_tackle(pilot.unwrap_or_default(), note, New::Player, &does, cx);
     }
 
     /// Keep what an alert asks for with what happened lately.
@@ -626,10 +762,13 @@ impl Alerts {
     fn find_gone(&self, cx: &mut Context<Self>) {
         let drafted = match &self.page {
             Page::Form(draft) => draft.does().sound.clone(),
-            Page::Rules => None,
+            Page::Rules | Page::Tackled => None,
         };
-        let rules = self.shared.config(cx).alerts.rules.iter();
-        let sounds = rules.filter_map(|r| r.sound.clone()).chain(drafted);
+        let alerts = &self.shared.config(cx).alerts;
+        let sounds = alerts.rules.iter().map(|r| r.sound.clone());
+        let sounds = sounds
+            .chain([alerts.tackled.sound.clone(), drafted])
+            .flatten();
         let files = sounds.filter_map(|s| match s {
             Sound::File(path) if path.is_absolute() => Some(path),
             _ => None,
@@ -733,7 +872,7 @@ impl Alerts {
 
     /// Have shown what the watchers see, where the screen shows it.
     fn look(&self, cx: &mut Context<Self>) {
-        let threats = |r: &Rule| matches!(r.when, When::Threat(_));
+        let threats = |r: &Rule| matches!(&r.when, When::Threat(t) if !t.of.is_empty());
         let watches = self.watched();
         // Whether they're paused.
         let any =
@@ -745,7 +884,7 @@ impl Alerts {
         let details = |d: &Draft| !d.is_new() || d.step() == Step::Details;
         let lists = match &self.page {
             Page::Form(d) => self.visible && d.kind() == Some(Kind::Eve) && details(d),
-            Page::Rules => false,
+            Page::Rules | Page::Tackled => false,
         };
         self.shared.eve.update(cx, |eve, cx| eve.show(lists, cx));
     }
@@ -852,10 +991,27 @@ impl Alerts {
     /// Open the form for the rule with one of these reasons.
     fn edit_for(&mut self, because: Option<Vec<String>>, cx: &mut Context<Self>) {
         let alerts = &self.shared.config(cx).alerts;
+        if because.as_ref().is_some_and(|b| Settings::is_reason(b)) {
+            return self.show_tackled(cx);
+        }
         let Some(rule) = because.and_then(|because| alerts.rule_for(&because)) else {
             return;
         };
         self.lead_to(Draft::change(0, rule.clone()), cx);
+    }
+
+    /// Open the page of Tackled, or where it's to be had again. A form that's
+    /// open waits, as when one goes back from it.
+    fn show_tackled(&mut self, cx: &mut Context<Self>) {
+        if !self.shared.config(cx).alerts.tackled.is_there() {
+            let mut draft = Draft::blank(0);
+            draft.pick(Kind::Threat);
+            draft.sort = Some(Sort::Tackled);
+            return self.lead_to(draft, cx);
+        }
+        if self.page != Page::Tackled {
+            self.show(Page::Tackled, cx);
+        }
     }
 
     /// Open the form as [`Alerts::open`] does, from elsewhere: not over
@@ -887,16 +1043,9 @@ impl Alerts {
     /// form would.
     fn edit_instead(&mut self, rule: &Rule, cx: &mut Context<Self>) {
         let draft = Draft::change(0, rule.clone());
-        match &self.page {
-            // What was ticked is how one got here: that's not to go on with.
-            Page::Form(open) if open.only_ticks() => {
-                let ticks = std::mem::replace(&mut self.page, Page::Rules);
-                if let Page::Form(ticks) = ticks {
-                    self.forms.leave(ticks, false);
-                }
-                self.open(draft, cx);
-            }
-            _ => self.lead_to(draft, cx),
+        match self.drop_ticks() {
+            true => self.open(draft, cx),
+            false => self.lead_to(draft, cx),
         }
     }
 
@@ -933,6 +1082,7 @@ impl Alerts {
             return;
         };
         match draft.next() {
+            Some(Step::Does) if draft.is_tackled() => self.add_tackled(cx),
             Some(_) => self.change(Draft::forward, cx),
             None => self.save(cx),
         }
@@ -964,7 +1114,8 @@ impl Alerts {
     /// For who has none. It may be the one just removed.
     fn add_most_useful(&mut self, cx: &mut Context<Self>) {
         let rule = draft::most_useful();
-        self.removed.take_if(|(_, removed)| removed.same(&rule));
+        self.removed
+            .take_if(|r| matches!(r, Removed::Rule(_, removed) if removed.same(&rule)));
         self.set_alerts(move |a| draft::keep(a, None, &rule), cx);
         cx.notify();
     }
@@ -974,18 +1125,60 @@ impl Alerts {
         let Some(index) = rules.iter().position(|r| r.same(&rule)) else {
             return;
         };
-        self.removed = Some((index, rule.clone()));
+        self.removed = Some(Removed::Rule(index, Box::new(rule.clone())));
         self.shared
             .edit(cx, move |c| draft::remove(&mut c.alerts, &rule));
         cx.notify();
     }
 
     fn undo_remove(&mut self, cx: &mut Context<Self>) {
-        if let Some((index, rule)) = self.removed.take() {
-            self.shared
-                .edit(cx, move |c| draft::put_back(&mut c.alerts, index, &rule));
-            cx.notify();
+        match self.removed.take() {
+            Some(Removed::Rule(index, rule)) => self
+                .shared
+                .edit(cx, move |c| draft::put_back(&mut c.alerts, index, &rule)),
+            Some(Removed::Tackled(on)) => {
+                self.shared.edit(cx, move |c| c.alerts.tackled.put_back(on))
+            }
+            None => return,
         }
+        cx.notify();
+    }
+
+    /// Out of the list, with its texts kept: New Alert has it again.
+    fn remove_tackled(&mut self, cx: &mut Context<Self>) {
+        let on = self.shared.config(cx).alerts.tackled.on;
+        self.removed = Some(Removed::Tackled(on));
+        self.shared.edit(cx, |c| {
+            c.alerts.tackled.remove();
+        });
+        cx.notify();
+    }
+
+    /// Have it, on, and go on with its page.
+    fn add_tackled(&mut self, cx: &mut Context<Self>) {
+        self.shared.edit(cx, |c| c.alerts.tackled.put_back(true));
+        self.removed.take_if(|r| matches!(r, Removed::Tackled(_)));
+        // The form is done with.
+        self.page = Page::Rules;
+        self.show(Page::Tackled, cx);
+    }
+
+    /// Its page, from the form for a new one.
+    fn edit_tackled_instead(&mut self, cx: &mut Context<Self>) {
+        self.drop_ticks();
+        self.show(Page::Tackled, cx);
+    }
+
+    /// What was ticked is how one got to another alert: that's not to go on
+    /// with. Whether that was all.
+    fn drop_ticks(&mut self) -> bool {
+        if !matches!(&self.page, Page::Form(open) if open.only_ticks()) {
+            return false;
+        }
+        if let Page::Form(ticks) = std::mem::replace(&mut self.page, Page::Rules) {
+            self.forms.leave(ticks, false);
+        }
+        true
     }
 
     fn switch(&mut self, rule: Rule, on: bool, cx: &mut Context<Self>) {
