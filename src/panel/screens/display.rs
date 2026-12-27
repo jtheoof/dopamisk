@@ -24,21 +24,20 @@ mod canvas;
 mod layout;
 mod theme;
 
+use super::logins::lacks;
 use super::source_form::scrolling;
 use super::{Screen, Shared};
 use crate::config::{Config, DisplayMode, DockSide, OutputChoice, MIN_PREVIEW_FPS};
-use crate::eve_login::Problem;
-use crate::fleet::Reach;
+use crate::eve_login::{Reach, Use};
 use crate::theme::{hex, parse_hex, Rgb, COMMANDER, COMMANDERS};
 use canvas::Canvas;
 use layout::Layout;
 use theme::ThemePage;
 
-use crate::panel::app::show_screen;
 use crate::panel::history::{Arrival, Place};
 use crate::panel::kit::{
     column, columns, icons, row, set_text, Button, Checkbox, Choices, Colors, Dropdown, FormRow,
-    HelpIcon, InputEvent, InputState, Link, Note, Radios, Section, SelectItem, Slider, SliderEvent,
+    HelpIcon, InputEvent, InputState, Note, Radios, Section, SelectItem, Slider, SliderEvent,
     SliderState, StepAction, Tabs, TextInput, Tip as _, Tone,
 };
 use crate::panel::layer;
@@ -825,7 +824,7 @@ impl DisplayView {
     /// in the client list. While no login allows it, it's disabled and looks
     /// off, but what the player chose is kept: it comes back with a login.
     fn commanders(&self, config: &Config, cx: &App) -> AnyElement {
-        let reach = Reach::of(&self.shared.logins.read(cx).known);
+        let reach = Reach::of(&self.shared.logins.read(cx).known, Use::Fleet);
         let can = reach.anybody();
         let on = config.mark_fleet_commanders && can;
         let ink = config.commander_color();
@@ -853,26 +852,7 @@ impl DisplayView {
                     .disabled(!on || ink == COMMANDER)
                     .on_click(move |_, _, cx| reset(COMMANDER, cx)),
             );
-        let lacks = reach.says().filter(|_| on || !can).map(|says| {
-            let label = match reach {
-                Reach::Trouble(Problem::Locked) => "Unlock on Characters",
-                Reach::Trouble(_) => "Open Characters",
-                _ => "Log In on Characters",
-            };
-            let link = Link::to("commander-logins", label, |cx| {
-                show_screen("EVE Logins", cx)
-            });
-            let says = div()
-                .id("commander-lacks")
-                .child(Note::new(says, Tone::Secondary));
-            let says = match &reach {
-                Reach::Without(who, _) => says.tip(who.join("\n")),
-                _ => says,
-            };
-            column(size::S2)
-                .child(says)
-                .child(div().flex().text_size(text::BODY).child(link))
-        });
+        let lacks = (on || !can).then(|| lacks("commander", &reach)).flatten();
         let color = can.then(|| {
             column(size::S4)
                 .child(Note::new("Commander Colour", Tone::Secondary))
