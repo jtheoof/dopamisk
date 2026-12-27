@@ -155,14 +155,37 @@ pub struct Sense {
     pub clear: bool,
 }
 
+/// Whether what's said before "clear" turns it round: "not clear", "no longer
+/// clear", "isn't it clear".
+fn is_turned_round(before: &[&str]) -> bool {
+    /// How many words may be between: "not yet all clear".
+    const NEAR: usize = 3;
+    // What's before a comma or a full stop is another sentence.
+    let same = |w: &&&str| !w.ends_with([',', '.', ';', '!', ':']);
+    let near: Vec<String> = (before.iter().rev().take_while(same).take(NEAR))
+        .map(|w| w.to_lowercase().replace(['\'', '’', '`'], ""))
+        .collect();
+    let nots = ["not", "isnt", "aint", "wasnt", "never", "nowhere", "hardly"];
+    near.iter().any(|w| nots.contains(&w.as_str()))
+        || near.windows(2).any(|two| two == ["longer", "no"])
+}
+
 impl Sense {
     pub fn of(tokens: &[Token]) -> Sense {
         let mut sense = Sense::default();
         let mut others = 0;
         let mut all = 0;
         let mut scanned: Vec<(u32, u32)> = Vec::new();
+        let mut before: Vec<&str> = Vec::new();
+        // "HED-GP clear now?" asks, also with words between.
+        let asks = tokens
+            .iter()
+            .any(|t| t.kind.is_none() && t.text.contains('?'));
         for Token { text, kind } in tokens {
-            let Some(kind) = kind else { continue };
+            let Some(kind) = kind else {
+                before.extend(text.split_whitespace());
+                continue;
+            };
             let found = match kind {
                 Kind::System(i) => {
                     sense.systems.push(*i);
@@ -203,7 +226,7 @@ impl Sense {
                     continue;
                 }
                 Kind::Keyword(Keyword::Clear) => {
-                    sense.clear = true;
+                    sense.clear |= !asks && !is_turned_round(&before);
                     continue;
                 }
                 Kind::Keyword(Keyword::NoVisual) => Found::NoVisual,
@@ -248,6 +271,14 @@ impl Sense {
             }
         }
         sense
+    }
+
+    /// Whether it says that the system it's about is clear. Not if it names
+    /// several: the word may be of any of them. Whoever shows or tells of a
+    /// clear system asks this.
+    pub fn clears(&self) -> bool {
+        let one = self.systems.iter().all(|s| *s == self.systems[0]);
+        self.clear && one && self.moved_to.is_none() && self.questions.is_empty()
     }
 
     fn answers(&self, question: &Sense) -> bool {
@@ -642,7 +673,7 @@ impl State {
             return;
         }
         let mut found = sense.found.clone();
-        if sense.clear {
+        if sense.clears() {
             for dated in self.known.entry(at).or_default() {
                 if dated.found.clearable() && dated.cleared.is_none() {
                     dated.cleared = Some(said.time);
@@ -1357,6 +1388,42 @@ mod tests {
         chat.say(120, "Scout", "HED-GP  Ana  Bob");
         chat.say(130, "Scout", "Kill: Ana (Sabre)");
         assert_eq!(chat.at("HED-GP"), "GateCamp (cleared), Wormhole, Bob");
+    }
+
+    #[test]
+    fn clear_is_only_what_surely_is() {
+        for (says, is_clear) in [
+            ("HED-GP clr", true),
+            ("HED-GP  clear, he's not here", true),
+            ("he's not here, HED-GP clear", true),
+            ("HED-GP is all clear now", true),
+            ("HED-GP not clear", false),
+            ("HED-GP isn't clear", false),
+            ("HED-GP isn’t quite clear yet", false),
+            ("HED-GP no longer clear", false),
+            ("HED-GP clear?", false),
+            ("is HED-GP clear now?", false),
+            // Which one?
+            ("HED-GP  SV5-8N clear", false),
+            ("SV5-8N  HED-GP clr", false),
+        ] {
+            let mut chat = Chat::default();
+            chat.say(0, "Scout", "HED-GP  Ana");
+            chat.say(1, "Scout", "SV5-8N  Bob");
+            let (sense, _) = chat.say(600, "Scout", says);
+            assert_eq!(sense.clears(), is_clear, "{says}");
+            let shown = match is_clear {
+                true => ["Ana (cleared)", "Bob"],
+                false => ["Ana", "Bob"],
+            };
+            assert_eq!(["HED-GP", "SV5-8N"].map(|s| chat.at(s)), shown, "{says}");
+        }
+        // The answer to a question names what the question does.
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "HED-GP  Ana");
+        chat.say(5, "Asker", "HED-GP  status?");
+        assert!(chat.say(10, "Scout", "clr").0.clears());
+        assert_eq!(chat.at("HED-GP"), "Ana (cleared)");
     }
 
     #[test]

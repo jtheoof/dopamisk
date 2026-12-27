@@ -280,7 +280,7 @@ impl Engine {
             return None;
         }
         let mut found = heard.sense.found.clone();
-        if heard.sense.clear {
+        if heard.sense.clears() {
             found.retain(|f| !f.clearable());
         }
         found.retain(|f| !matches!(f, Found::Pilot { name, .. } if self.mine.contains(name)));

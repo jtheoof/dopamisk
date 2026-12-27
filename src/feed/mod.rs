@@ -552,7 +552,7 @@ impl History {
         if !sense.questions.is_empty() {
             return;
         }
-        if sense.clear {
+        if sense.clears() {
             self.clear(message, system);
             return;
         }
