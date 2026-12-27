@@ -29,6 +29,7 @@ pub mod listen;
 pub mod log;
 pub mod names;
 pub mod price;
+pub mod reminder;
 pub mod rows;
 pub mod script;
 pub mod sessions;

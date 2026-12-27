@@ -30,6 +30,7 @@ use gpui_component::Icon;
 use super::details;
 use super::route::{self, Mark, Way};
 use super::tackled;
+use super::whispers;
 use crate::alerts::engine::Alert;
 use crate::alerts::rules::{PopupSettings, Spot};
 use crate::alerts::sound;
@@ -43,6 +44,7 @@ use crate::local_scan::Watch;
 use crate::map::colors::rounded_security;
 use crate::notifications::{card, Notification, Origin};
 use crate::notify::{self, Urgency};
+use crate::panel::crew::Whisper;
 use crate::panel::intel_sources::mark;
 use crate::panel::kit::frame::{self, Cut};
 use crate::panel::kit::{icons, Truncated};
@@ -102,10 +104,19 @@ struct Card {
     marks: Vec<Option<Mark>>,
 }
 
+/// One that needs nothing done, for all of these: more that come meanwhile
+/// are added to it.
+#[derive(Clone)]
+struct Quiet {
+    lines: Vec<Whisper>,
+    until: Instant,
+}
+
 pub struct Popups {
     shared: Shared,
     /// The oldest first.
     cards: Vec<Card>,
+    quiet: Option<Quiet>,
     /// Who of mine is held: nearest the screen's edge, and never put away by
     /// another.
     tackled: Vec<Warning>,
@@ -172,7 +183,7 @@ impl Popups {
                 p.sort(cx);
             }),
             cx.observe(&shared.pilots, |p, _, cx| {
-                if !p.tackled.is_empty() {
+                if p.quiet.is_some() || !p.tackled.is_empty() {
                     cx.notify();
                 }
                 if p.cards.iter().any(|c| c.intel.is_some()) {
@@ -185,6 +196,7 @@ impl Popups {
         Popups {
             shared: shared.clone(),
             cards: Vec::new(),
+            quiet: None,
             tackled: Vec::new(),
             warned: None,
             edge: None,
@@ -312,6 +324,35 @@ impl Popups {
         self.start(cx);
     }
 
+    pub fn whisper(&mut self, lines: &[Whisper], cx: &mut Context<Self>) {
+        let mut quiet = self.quiet.take().map_or_else(Vec::new, |q| q.lines);
+        quiet.retain(|line| !lines.iter().any(|new| new.is_of(line)));
+        quiet.extend(lines.iter().cloned());
+        self.quiet = Some(Quiet {
+            lines: quiet,
+            until: self.until(cx),
+        });
+        self.start(cx);
+    }
+
+    /// The holds go on filling while it's there, or are emptied.
+    fn look_at_holds(&mut self, cx: &mut Context<Self>) {
+        let Some(quiet) = &mut self.quiet else {
+            return;
+        };
+        let crew = self.shared.crew.read(cx);
+        let now = quiet.lines.iter().filter_map(|line| match line {
+            Whisper::Hold(hold) => crew.still(hold, cx).map(Whisper::Hold),
+            says => Some(says.clone()),
+        });
+        let now: Vec<Whisper> = now.collect();
+        if now != quiet.lines {
+            quiet.lines = now;
+            cx.notify();
+        }
+        self.quiet.take_if(|quiet| quiet.lines.is_empty());
+    }
+
     /// Who's held by now.
     fn look_at_tackled(&mut self, cx: &mut Context<Self>) {
         let is_held = self.is_held(cx);
@@ -412,8 +453,17 @@ impl Popups {
         .detach();
     }
 
+    fn dismiss_quiet(&mut self, cx: &mut Context<Self>) {
+        self.quiet = None;
+        self.look_up(cx);
+        if self.is_empty() {
+            self.close(cx);
+        }
+        cx.notify();
+    }
+
     fn is_empty(&self) -> bool {
-        self.cards.is_empty() && self.tackled.is_empty()
+        self.cards.is_empty() && self.quiet.is_none() && self.tackled.is_empty()
     }
 
     /// Open their window, and look for those whose time is over.
@@ -479,7 +529,7 @@ impl Popups {
     fn look_up(&self, cx: &mut Context<Self>) {
         let any = self.cards.iter().any(|c| c.intel.is_some());
         let faces = self.cards.iter().any(|c| c.way.is_some());
-        let tackled = !self.tackled.is_empty();
+        let (holds, tackled) = (self.quiet.is_some(), !self.tackled.is_empty());
         self.shared.pilots.update(cx, |known, cx| {
             match any {
                 true => known.open(Viewer::Notifications, cx),
@@ -487,6 +537,9 @@ impl Popups {
             }
             if !faces {
                 known.close(Viewer::NotificationFaces);
+            }
+            if !holds {
+                known.close(Viewer::NotificationHolds);
             }
             if !tackled {
                 known.close(Viewer::NotificationTackled);
@@ -558,7 +611,8 @@ impl Popups {
 
     /// Whether any is left.
     fn expire(&mut self, cx: &mut Context<Self>) -> bool {
-        let before = self.cards.len();
+        let before = (self.cards.len(), self.quiet.is_some());
+        self.look_at_holds(cx);
         self.look_at_tackled(cx);
         // They stay while the pointer is on them.
         if !self.is_held(cx) {
@@ -566,6 +620,7 @@ impl Popups {
             let now = Instant::now();
             let open = self.open;
             self.cards.retain(|c| c.until > now || open == Some(c.id));
+            self.quiet.take_if(|quiet| quiet.until <= now);
             self.show_waiting(cx);
         }
         let open = self.cards.iter().find(|c| self.open == Some(c.id));
@@ -579,7 +634,7 @@ impl Popups {
             self.close(cx);
             self.tick = None;
         }
-        if self.cards.len() != before {
+        if (self.cards.len(), self.quiet.is_some()) != before {
             self.look_up(cx);
             cx.notify();
         }
@@ -727,6 +782,9 @@ impl Popups {
         for alert in self.waiting.drain(..).filter(|a| !a.desktop) {
             send_to_desktop(&alert);
         }
+        if let Some(quiet) = self.quiet.take() {
+            whisper_to_desktop(&quiet.lines);
+        }
         let desktop = self.shared.config(cx).alerts.tackled.desktop;
         for card in std::mem::take(&mut self.tackled) {
             // Its sound has come: this says why.
@@ -764,6 +822,12 @@ pub fn send_to_desktop(alert: &Alert) {
     let note = &alert.note;
     let lines = note.lines(positions::now()).join("\n");
     notify::send(&note.title, &lines, alert.urgency);
+}
+
+/// Where ours can't be shown.
+pub fn whisper_to_desktop(lines: &[Whisper]) {
+    let lines: Vec<String> = lines.iter().map(Whisper::says).collect();
+    notify::send("Mining", &lines.join("\n"), Urgency::Low);
 }
 
 fn anchor(spot: Spot) -> Anchor {
@@ -1038,6 +1102,42 @@ impl PopupView {
                 self.cross(("dismiss", id), &title, &t, move |p, cx| p.dismiss(id, cx))
                     .block_mouse_except_scroll(),
             )
+            .into_any_element()
+    }
+
+    /// The one that needs nothing done. A press on it does nothing, and its
+    /// cross is only there under the pointer.
+    fn quiet(
+        &self,
+        quiet: &Quiet,
+        places: &Places,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let t = tokens(window, cx);
+        let ink = match whispers::any_full(&quiet.lines) {
+            true => t.act_on,
+            false => t.primary,
+        };
+        let (inside, border) = (color(t.surface_popup), color(t.border_popup));
+        let frame = frame::backdrop(Cut::BottomRight, Some(inside), None, None, border);
+        let shared = self.popups.read(cx).shared.clone();
+        let content = whispers::content(&quiet.lines, &shared, &t, window, cx);
+        let title = whispers::label(&quiet.lines);
+        let cross = self.cross(("dismiss-quiet", 0), &title, &t, Popups::dismiss_quiet);
+        div()
+            .id("quiet")
+            .group(ROW)
+            .relative()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(note_place(places))
+            .child(frame)
+            .child(bar(color(ink)))
+            .child(content)
+            // The pointer is on the card there too, or it would go at once.
+            .child(cross.invisible().group_hover(ROW, |s| s.visible()))
             .into_any_element()
     }
 
@@ -1365,6 +1465,8 @@ impl Render for PopupView {
             .map(|card| self.card(card, &places, window, cx));
         let mut cards: Vec<AnyElement> = held.into_iter().chain(rest).collect();
         // Past those that wait for a click: it comes and goes by itself.
+        let quiet = self.popups.read(cx).quiet.clone();
+        cards.extend(quiet.map(|quiet| self.quiet(&quiet, &places, window, cx)));
         // A new one comes at the far end: those there stay where they are,
         // for a click to land on the one it was meant for.
         if self.spot.is_bottom() {

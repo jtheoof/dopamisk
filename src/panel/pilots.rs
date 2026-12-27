@@ -101,6 +101,8 @@ pub enum Viewer {
     MapOres,
     /// Theirs on the way to what a notification is about.
     NotificationFaces,
+    /// Whose holds are nearly full, what they fly and what's in them.
+    NotificationHolds,
     /// Who of mine is held, and the ships.
     NotificationTackled,
     /// The same in the Mining window.

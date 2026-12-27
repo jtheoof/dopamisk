@@ -287,7 +287,7 @@ impl Mining {
                 self.took(Source::Hub, what, undo, cx);
             }
             Copied::Survey(survey) => self.surveyed(survey, character, cx),
-            // `Crew` has those.
+            // The reminder counts those.
             Copied::Hold(_) => {}
             Copied::Unclear => tell(
                 "Not all of this table could be read",

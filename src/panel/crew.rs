@@ -1,6 +1,7 @@
 //! My characters in the game: what they fly, how full their holds are, who
 //! they are for their portraits, and EVE's prices for what they mine. Those
-//! who show them have it from here (the Mining window, the tackled alert).
+//! who show them have it from here (the Mining window, the tackled alert, the
+//! notifications), and it reminds the player to compress.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -13,27 +14,105 @@ use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription, Ta
 use super::logins::Logins;
 use super::mining::Mining;
 use super::store::Store;
+use crate::alerts::sound;
 use crate::assets::load::{self, Disk, Esi, Prices};
 use crate::eve_api::in_parallel;
-use crate::eve_data::types;
+use crate::eve_data::{sites, types};
 use crate::eve_focus;
 use crate::eve_login::{Logins as Kept, Problem};
 use crate::eve_settings::layout::Layout;
 use crate::intel::positions::now;
-use crate::mining::holds::{Holds, Inside, Not, Stacks};
+use crate::mining::full::ungraded;
+use crate::mining::holds::{self, Holds, Inside, Not, Stacks};
 use crate::mining::log::Mined;
 use crate::mining::price::{self, Terms};
+use crate::mining::reminder::{Reminder, Timer, When};
+use crate::mining::rows::room;
 use crate::mining::tally::Summary;
+use crate::mining::words::{name, percent};
 use crate::tackled::ships::{self, Ships};
 
+/// How often it's seen whether it's time to compress.
+const TICK: Duration = Duration::from_secs(1);
 /// Seconds before EVE is asked for prices again if it didn't answer.
 const PRICES_AGAIN: i64 = 60;
 /// How far back the logs are read for who a miner is.
 const PLAYED: Duration = Duration::from_secs(7 * 24 * 3600);
 /// How often EVE is asked what ship those with a client fly.
 const ROUND: Duration = Duration::from_secs(60);
+/// Holds that get there within this many seconds have one sound.
+const ONE_SOUND: i64 = 60;
 /// How long the Mining window offers to undo what was done to a hold.
 const HOLD_SAID: i64 = 600;
+/// What the reminder's card shows when it's tried: a Hulk.
+const SAMPLE_SHIP: u32 = 22544;
+
+/// What a small notification says, that nobody has to do something with.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Whisper {
+    Says(String),
+    Hold(HoldSays),
+}
+
+/// How full a hold is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HoldSays {
+    pub who: String,
+    /// By its type.
+    pub ship: Option<u32>,
+    /// In percent, and in m³: "~8.7k / 11.5k m³".
+    pub full: Option<(u32, String)>,
+    pub is_full: bool,
+    /// What takes most of its room, by its largest stack, and its name.
+    pub mostly: Option<(u32, String)>,
+    /// Only shows what one looks like: it stays as it is.
+    pub sample: bool,
+}
+
+impl Whisper {
+    /// In words alone, for the desktop's.
+    pub fn says(&self) -> String {
+        match self {
+            Whisper::Says(says) => says.clone(),
+            Whisper::Hold(hold) if hold.is_full => format!("{}'s hold is full", hold.who),
+            Whisper::Hold(hold) => format!("{}'s hold is nearly full", hold.who),
+        }
+    }
+
+    fn time_to_compress() -> Self {
+        Whisper::Says("Time to compress".into())
+    }
+
+    /// Whether it's about the same: the newer one counts.
+    pub fn is_of(&self, other: &Whisper) -> bool {
+        match (self, other) {
+            (Whisper::Hold(a), Whisper::Hold(b)) => a.who == b.who,
+            _ => self == other,
+        }
+    }
+}
+
+/// The ore that takes most of the room, in all its grades: how many others
+/// there are too, unless it's more than half.
+fn mostly(inside: &Inside) -> Option<(u32, String)> {
+    let mut all: Vec<(&str, u32, f64)> = Vec::new();
+    for (id, units) in &inside.stacks {
+        let of = ungraded(name(*id));
+        let m3 = holds::volume(&Stacks::from([(*id, *units)]));
+        match all.iter_mut().find(|(name, ..)| *name == of) {
+            Some((.., sum)) => *sum += m3,
+            // The largest stack comes first.
+            None => all.push((of, *id, m3)),
+        }
+    }
+    let (of, id, most) = *all.iter().max_by(|a, b| a.2.total_cmp(&b.2))?;
+    let sum = all.iter().map(|(.., m3)| m3).sum::<f64>() + inside.other;
+    let says = match all.len() - 1 {
+        n if n > 0 && most < sum / 2. => format!("{of} +{n}"),
+        _ => of.to_string(),
+    };
+    Some((id, says))
+}
 
 /// What was done to a hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +120,11 @@ pub struct HoldSaid {
     pub says: String,
     pub is_problem: bool,
 }
+
+/// Some came, for the notifications to show.
+pub struct Whispers(pub Vec<Whisper>);
+
+impl EventEmitter<Whispers> for Crew {}
 
 /// Something that was copied was taken.
 pub struct Took;
@@ -51,12 +135,16 @@ pub struct Crew {
     store: Entity<Store>,
     mining: Entity<Mining>,
     logins: Entity<Logins>,
-    /// How full the holds are.
+    /// When it's time to compress, by the minutes...
+    timer: Timer,
+    /// ...or by how full the holds are.
     holds: Holds,
     /// A copied hold nobody knows the pilot of: the player has to say.
     pub asking: Option<Stacks>,
     /// What was done to a hold last, and since when that's said.
     said: Option<(HoldSaid, i64)>,
+    /// When the sound last came for a hold.
+    sounded: i64,
     /// What my characters fly.
     ships: Ships,
     /// Asks about it now and then, while something needs it.
@@ -69,8 +157,9 @@ pub struct Crew {
     /// My characters by name, and those looked for in the logs.
     ids: HashMap<String, u64>,
     asked: HashSet<String>,
-    /// Not in a map that runs by itself, next to a Dopamisk.
+    /// Not in a map that runs by itself, next to a Dopamisk that reminds.
     enabled: bool,
+    tick: Option<Task<()>>,
     _store: Subscription,
 }
 
@@ -97,6 +186,7 @@ impl Crew {
                 store: store.clone(),
                 mining: mining.clone(),
                 logins: logins.clone(),
+                timer: Timer::default(),
                 // Small, and it has to be there before the logs are.
                 holds: match enabled {
                     true => Holds::load(&Self::holds_file()),
@@ -104,6 +194,7 @@ impl Crew {
                 },
                 asking: None,
                 said: None,
+                sounded: 0,
                 ships: Ships::default(),
                 round: None,
                 prices: Arc::default(),
@@ -112,6 +203,7 @@ impl Crew {
                 ids: HashMap::new(),
                 asked: HashSet::new(),
                 enabled,
+                tick: None,
                 _store: cx.observe(store, |c, _, cx| c.settings_changed(cx)),
             };
             crew.settings_changed(cx);
@@ -120,8 +212,17 @@ impl Crew {
     }
 
     fn settings_changed(&mut self, cx: &mut Context<Self>) {
+        if self.reminder(cx).when != When::Every {
+            self.timer = Timer::default();
+        }
         self.keep_asking(cx);
+        self.look(cx);
         cx.notify();
+    }
+
+    fn look(&mut self, cx: &mut Context<Self>) {
+        self.remind(cx);
+        self.keep_time(cx);
     }
 
     /// What was mined in the session that goes on and what's left, for all
@@ -129,7 +230,15 @@ impl Crew {
     pub fn summary(&self, now: i64, cx: &App) -> Summary {
         let sessions = &self.mining.read(cx).sessions;
         let prices = self.prices(sessions.terms(sessions.current()));
-        sessions.summary(now, prices)
+        let mut summary = sessions.summary(now, prices);
+        let reminder = self.reminder(cx);
+        if reminder.when == When::NearlyFull {
+            for miner in &mut summary.miners {
+                miner.nearly_full = reminder.is_for(&miner.name)
+                    && self.holds.is_nearly_full(&miner.name, reminder.share());
+            }
+        }
+        summary
     }
 
     pub fn hold(&self, who: &str) -> Option<Inside> {
@@ -175,6 +284,21 @@ impl Crew {
         self.find_ids(miners.iter(), cx);
     }
 
+    /// Look again each second: nobody tells of ore.
+    fn keep_time(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.enabled && self.reminder(cx).when != When::Off;
+        if !wanted {
+            self.tick = None;
+        } else if self.tick.is_none() {
+            self.tick = Some(cx.spawn(async move |this, cx| loop {
+                cx.background_executor().timer(TICK).await;
+                if this.update(cx, |c, cx| c.look(cx)).is_err() {
+                    break;
+                }
+            }));
+        }
+    }
+
     // ---- what's in the holds ----------------------------------------------
 
     /// All of a hold was copied, in `who`'s client if that's known.
@@ -182,7 +306,8 @@ impl Crew {
         let Some(who) = who else {
             cx.emit(Took);
             self.asking = Some(stacks);
-            // The window asks for itself.
+            self.tell("Whose hold is this? Say it in the Mining window", false, cx);
+            // It asks for itself there.
             self.said = None;
             self.show_holds(cx);
             return cx.notify();
@@ -192,7 +317,7 @@ impl Crew {
             Ok(()) => {
                 cx.emit(Took);
                 let says = format!("{who}'s hold set from what you copied");
-                self.tell(says);
+                self.tell(&says, false, cx);
                 self.show_holds(cx);
             }
             // Ore in a hangar, most likely: nobody asked for it to be taken.
@@ -229,7 +354,7 @@ impl Crew {
             [who] => format!("{who}'s hold counts from empty"),
             _ => format!("{} holds count from empty", who.len()),
         };
-        self.tell(says);
+        self.tell(&says, false, cx);
         self.holds_changed(cx);
     }
 
@@ -252,35 +377,114 @@ impl Crew {
         (now() - at < HOLD_SAID).then_some((said, can_undo))
     }
 
-    fn tell(&mut self, says: String) {
-        let is_problem = false;
+    /// In the Mining window, or in a small notification.
+    fn tell(&mut self, says: &str, is_problem: bool, cx: &mut Context<Self>) {
+        if !self.watched {
+            cx.emit(Whispers(vec![Whisper::Says(says.to_string())]));
+        }
+        let says = says.to_string();
         self.said = Some((HoldSaid { says, is_problem }, now()));
     }
 
     fn holds_changed(&mut self, cx: &mut Context<Self>) {
         self.save_holds();
+        self.look(cx);
         cx.notify();
+    }
+
+    // ---- the reminder to compress -----------------------------------------
+
+    pub fn reminder<'a>(&self, cx: &'a App) -> &'a Reminder {
+        &self.store.read(cx).config().mining.hold_reminder
     }
 
     fn holds_file() -> PathBuf {
         crate::paths::log_dir().join("holds.json")
     }
 
-    /// Something was mined just now, or compressed.
-    pub fn mined(&mut self, mined: &Mined) {
+    /// Something was mined just now, or compressed. What it leads to is
+    /// looked at with the rest, once a second.
+    pub fn mined(&mut self, mined: &Mined, cx: &mut Context<Self>) {
         if !self.enabled {
             return;
         }
+        // Also while it's off: it's known once it's on.
         self.holds.add(mined);
+        if self.reminder(cx).when == When::Every {
+            self.timer.add(mined);
+        }
     }
 
     /// What was mined before Dopamisk started, by time.
-    pub fn mined_earlier(&mut self, lines: &[Mined]) {
+    pub fn mined_earlier(&mut self, lines: &[Mined], cx: &mut Context<Self>) {
         if !self.enabled {
             return;
         }
         self.holds.restart();
         lines.iter().for_each(|line| self.holds.add(line));
+        let reminder = self.reminder(cx);
+        if reminder.when == When::Every {
+            self.timer.earlier(lines, reminder, now());
+        }
+    }
+
+    /// Say that it's time to compress, if it is.
+    fn remind(&mut self, cx: &mut Context<Self>) {
+        let (now, reminder) = (now(), self.reminder(cx).clone());
+        if !self.enabled || reminder.when == When::Off {
+            return;
+        }
+        if reminder.when == When::Every {
+            if self.timer.tick(&reminder, now) {
+                drop(sound::play(&reminder.sound, reminder.volume));
+                if reminder.card {
+                    cx.emit(Whispers(vec![Whisper::time_to_compress()]));
+                }
+            }
+            return;
+        }
+        let mut full = self.holds.newly_nearly_full(reminder.share(), now);
+        self.save_holds();
+        full.retain(|who| reminder.is_for(who));
+        if full.is_empty() {
+            return;
+        }
+        if now - self.sounded >= ONE_SOUND {
+            self.sounded = now;
+            drop(sound::play(&reminder.sound, reminder.volume));
+        }
+        if reminder.card {
+            self.find_ids(full.iter(), cx);
+            let said = full.iter().map(|who| Whisper::Hold(self.hold_says(who)));
+            let said = said.collect();
+            cx.emit(Whispers(said));
+        }
+    }
+
+    fn hold_says(&self, who: &str) -> HoldSays {
+        let inside = self.hold(who);
+        let full = inside.as_ref().and_then(|hold| {
+            let share = percent(hold.share()?, 1.);
+            Some((share, room(hold)? + " m³"))
+        });
+        HoldSays {
+            who: who.to_string(),
+            ship: self.holds.ship(who),
+            full,
+            is_full: inside.as_ref().is_some_and(|hold| hold.is_full),
+            mostly: inside.as_ref().and_then(mostly),
+            sample: false,
+        }
+    }
+
+    /// What there's to say of a hold by now: nothing once there's room in it.
+    pub fn still(&self, says: &HoldSays, cx: &App) -> Option<HoldSays> {
+        if says.sample {
+            return Some(says.clone());
+        }
+        let share = self.reminder(cx).share();
+        let now = self.hold_says(&says.who);
+        (now.is_full || self.holds.is_nearly_full(&says.who, share)).then_some(now)
     }
 
     fn save_holds(&mut self) {
@@ -291,6 +495,26 @@ impl Crew {
         if let Err(e) = Holds::save(&Self::holds_file(), &text) {
             eprintln!("Mining: what holds take can't be saved: {e}");
         }
+    }
+
+    /// The small notification, with the first of my characters.
+    pub fn try_card(&mut self, cx: &mut Context<Self>) {
+        let config = self.store.read(cx).config();
+        let who = config.characters.first();
+        let who = who.map_or("Ana Prime", |n| n.as_str()).to_string();
+        let whisper = match config.mining.hold_reminder.when {
+            When::Every => Whisper::time_to_compress(),
+            _ => Whisper::Hold(HoldSays {
+                who: who.clone(),
+                ship: Some(SAMPLE_SHIP),
+                full: Some((76, "~8.7k / 11.5k m³".to_string())),
+                is_full: false,
+                mostly: sites().ore("Veldspar").map(|id| (id, "Veldspar".into())),
+                sample: true,
+            }),
+        };
+        self.find_ids([who].iter(), cx);
+        cx.emit(Whispers(vec![whisper]));
     }
 
     // ---- what they need ---------------------------------------------------
@@ -346,14 +570,16 @@ impl Crew {
             }
             self.ships.told(pilot, answer, now());
         }
+        self.look(cx);
         cx.notify();
     }
 
     /// While something needs it, know what those with a client fly: before one
     /// is held, and how much their holds take.
     fn keep_asking(&mut self, cx: &mut Context<Self>) {
+        let reminds = self.reminder(cx).when == When::NearlyFull;
         let warns = self.store.read(cx).config().alerts.tackled.on;
-        let wanted = self.watched || warns;
+        let wanted = self.watched || reminds || warns;
         if !self.enabled || !wanted {
             self.round = None;
         } else if self.round.is_none() {

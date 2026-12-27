@@ -239,6 +239,8 @@ pub struct Mining {
     pub is_mining: bool,
     /// Its hold was full, and it neither mined nor compressed since.
     pub full: bool,
+    /// It will be soon, as far as that's known.
+    pub nearly_full: bool,
 }
 
 impl Mining {
@@ -568,6 +570,7 @@ impl Tally {
                     gathered: by_miner.remove(name).unwrap_or_default(),
                     is_mining,
                     full: miner.full,
+                    nearly_full: false,
                 }
             })
             .filter(|m| m.is_active() || m.gathered.m3 > 0.)
@@ -751,6 +754,7 @@ pub fn sum_up(all: &[Kept], prices: Prices) -> Summary {
             gathered: Amount::of(&units, prices),
             is_mining: false,
             full: false,
+            nearly_full: false,
         });
     Summary {
         since: all.iter().find_map(|kept| kept.since),

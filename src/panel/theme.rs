@@ -410,6 +410,9 @@ pub mod size {
     pub const POPUP_H_MIN: Pixels = px(240.);
     /// The cross that dismisses one.
     pub const POPUP_CLOSE: Pixels = px(24.);
+    /// How full a hold is, by one of many in a notification.
+    pub const HOLD_METER: Pixels = px(72.);
+    pub const HOLD_SHARE: Pixels = px(40.);
     /// The red edge of the screen when one of mine is held, and how far it
     /// shines inwards.
     pub const SCREEN_EDGE: Pixels = px(3.);

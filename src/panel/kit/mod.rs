@@ -79,7 +79,7 @@ pub use link::{Link, NameLink};
 pub use menu::{content_size, ContextMenu, Groups, MenuItem};
 pub use picture::{picture, ringed_face, square};
 pub use radio::Radios;
-pub use share::{meter, paint_ring, ring, small_ring};
+pub use share::{meter, paint_ring, ring, small_ring, thin_meter};
 pub use side_buttons::{side_buttons, takes_input};
 pub use slider::Slider;
 pub use spinner::Spinner;

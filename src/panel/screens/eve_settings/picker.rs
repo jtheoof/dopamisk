@@ -133,6 +133,7 @@ pub fn picker_of(
         files,
         picked,
         many,
+        false,
         |_| None,
         on_pick,
         shared,
@@ -161,7 +162,38 @@ pub fn picker_with_logins(
         files,
         picked,
         false,
+        false,
         renew,
+        on_pick,
+        shared,
+        window,
+        cx,
+    )
+}
+
+/// Those of `listed`, with a checkbox each, as a part of a form: as high as
+/// it gets, and scrolled with the rest.
+#[allow(clippy::too_many_arguments)]
+pub fn picker_in_form(
+    id: &'static str,
+    listed: impl Fn(&Owner) -> bool,
+    files: &Entity<Files>,
+    picked: &[u64],
+    on_pick: impl Fn(u64, &mut Window, &mut App) + 'static,
+    shared: &Shared,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    list(
+        id,
+        Who::Character,
+        listed,
+        None,
+        files,
+        picked,
+        true,
+        true,
+        |_| None,
         on_pick,
         shared,
         window,
@@ -179,6 +211,7 @@ fn list(
     files: &Entity<Files>,
     picked: &[u64],
     many: bool,
+    in_form: bool,
     renew: impl Fn(&Owner) -> Option<String>,
     on_pick: impl Fn(u64, &mut Window, &mut App) + 'static,
     shared: &Shared,
@@ -401,18 +434,18 @@ fn list(
     div()
         .id((id, 0usize))
         .on_hover(move |over, _, cx| still.update(cx, |f, cx| f.pointed(*over, cx)))
-        .size_full()
-        .min_h_0()
-        .child(
-            column(match who {
+        .when(!in_form, |d| d.size_full().min_h_0())
+        .child({
+            let all = column(match who {
                 Who::Account => size::S2,
                 Who::Character => size::S8,
-            })
-            .p(size::S8)
-            .children(empty)
-            .children(cards)
-            .overflow_y_scrollbar(),
-        )
+            });
+            let all = all.children(empty).children(cards);
+            match in_form {
+                true => all.into_any_element(),
+                false => all.p(size::S8).overflow_y_scrollbar().into_any_element(),
+            }
+        })
         .child(menu.read(cx).menu.clone())
 }
 

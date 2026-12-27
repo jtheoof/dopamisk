@@ -25,6 +25,7 @@ use super::{Screen, Shared};
 use crate::clock::LocalTime;
 use crate::config::{Config, ScannerSettings};
 use crate::mining::copied::Copied as Mined;
+use crate::mining::reminder::When;
 use crate::panel::history::{Arrival, Place};
 use crate::panel::kit::{icons, Groups, MenuItem};
 use crate::panel_bridge::{self, UiRequest};
@@ -259,11 +260,12 @@ impl Screen for Scanner {
 /// `mines`: the Mining window is open.
 fn watched(config: &Config, mines: bool) -> Watched {
     let mining = config.mining.watch_copies;
+    let reminds = config.mining.hold_reminder.when == When::NearlyFull;
     Watched {
         pilots: config.scanner.watch_pilots,
         dscans: config.scanner.watch_dscans,
         mining,
-        holds: mining && mines,
+        holds: mining && (mines || reminds),
         surveys: mining && mines,
     }
 }

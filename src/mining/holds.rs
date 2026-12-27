@@ -25,6 +25,8 @@ const SAID: i64 = 4 * 3600;
 const DAY: i64 = 24 * 3600;
 /// More than fits by this much: some of it was moved.
 const TOO_MUCH: f64 = 1.03;
+/// How far under the share a hold has to be, for it to be told of again.
+const EMPTIED: f64 = 0.1;
 
 /// Units by type, raw or compressed.
 pub type Stacks = BTreeMap<u32, u64>;
@@ -45,6 +47,8 @@ struct Hold {
     is_full: bool,
     /// As the player said, and nothing came in since.
     is_exact: bool,
+    /// It was told that it's nearly full, or EVE said it's full.
+    was_told: bool,
     last: i64,
 }
 
@@ -264,6 +268,7 @@ impl Holds {
         for hold in self.each.values_mut() {
             *hold = Hold {
                 ship: hold.ship,
+                was_told: hold.was_told,
                 ..Hold::default()
             };
         }
@@ -418,6 +423,7 @@ impl Holds {
         if std::mem::replace(&mut hold.is_full, true) {
             return;
         }
+        hold.was_told = true;
         let (known, m3, ship) = (hold.is_known, hold.m3(), hold.ship);
         if let Some(ship) = ship.filter(|_| known) {
             self.learn(who, ship, m3);
@@ -483,11 +489,73 @@ impl Holds {
             .filter(move |(_, h)| known(h))
             .map(|(who, _)| who)
     }
+
+    /// Whether `who`'s is full to this share (0 to 1), and not all.
+    pub fn is_nearly_full(&self, who: &str, share: f64) -> bool {
+        let inside = self.inside(who).filter(|inside| !inside.is_full);
+        inside
+            .and_then(|i| i.share())
+            .is_some_and(|full| full >= share)
+    }
+
+    /// Those that got to this share (0 to 1), once for each time it's filled.
+    /// Not of one that nothing came into for long, as after a new start:
+    /// nobody mines there any more.
+    pub fn newly_nearly_full(&mut self, share: f64, now: i64) -> Vec<String> {
+        let mut new = Vec::new();
+        let names: Vec<String> = self.each.keys().cloned().collect();
+        for who in names {
+            let hold = &self.each[&who];
+            let (m3, ship) = (hold.m3(), hold.ship);
+            let Some((ship, size)) = ship.and_then(|s| Some((s, self.size(&who, s)?))) else {
+                continue;
+            };
+            if hold.is_full {
+                continue;
+            }
+            // The player knows better than the count.
+            if m3 > size * TOO_MUCH && !hold.is_exact {
+                let most = types().mining_hold(ship).map(|(_, most)| most);
+                let most = most.filter(|_| hold.is_known);
+                match most {
+                    // It takes more than what was learned.
+                    Some(most) if size < most && m3 <= most * TOO_MUCH => {
+                        self.learn(&who, ship, m3);
+                    }
+                    _ => {
+                        if let Some(hold) = self.each.get_mut(&who) {
+                            hold.lose();
+                        }
+                        continue;
+                    }
+                }
+            }
+            if now - self.each[&who].last > BREAK {
+                continue;
+            }
+            let is_near = self.is_nearly_full(&who, share);
+            let size = self.size(&who, ship).unwrap_or(size);
+            if let Some(hold) = self.each.get_mut(&who) {
+                if is_near && !hold.was_told {
+                    hold.was_told = true;
+                    // The player was just looking at one that's exact.
+                    if !hold.is_exact {
+                        new.push(who);
+                    }
+                } else if m3 < (share - EMPTIED) * size {
+                    hold.was_told = false;
+                }
+            }
+        }
+        new
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SHARE: f64 = 0.75;
 
     fn ship(name: &str) -> u32 {
         types().ship(name).unwrap().id
@@ -509,21 +577,112 @@ mod tests {
         }
     }
 
-    fn add(holds: &mut Holds, time: i64, line: Line) {
+    fn add(holds: &mut Holds, time: i64, line: Line) -> Vec<String> {
         holds.add(&Mined {
             time: 1_800_000_000 + time,
             character: "Ana".into(),
             line,
         });
+        holds.newly_nearly_full(SHARE, 1_800_000_000 + time)
     }
 
     /// Ana's, empty but for what was compressed.
     fn empty(ship_name: &str) -> Holds {
         let mut holds = Holds::default();
         holds.flies("Ana", ship(ship_name));
-        add(&mut holds, 0, ore(1_000));
-        add(&mut holds, 1, compressed(1_000));
+        assert!(add(&mut holds, 0, ore(1_000)).is_empty());
+        assert!(add(&mut holds, 1, compressed(1_000)).is_empty());
         holds
+    }
+
+    #[test]
+    fn nothing_is_said_before_its_known() {
+        let mut holds = Holds::default();
+        holds.flies("Ana", ship("Hulk"));
+        assert!(add(&mut holds, 0, ore(5_000)).is_empty());
+        assert!(!holds.is_nearly_full("Ana", SHARE));
+        // Without a ship, neither.
+        let mut holds = Holds::default();
+        add(&mut holds, 0, compressed(100));
+        assert!(add(&mut holds, 1, ore(11_000)).is_empty());
+        holds.flies("Ana", ship("Hulk"));
+        assert_eq!(holds.newly_nearly_full(SHARE, 1_800_000_001), ["Ana"]);
+    }
+
+    #[test]
+    fn none_of_what_was_mined_hours_ago() {
+        let mut holds = empty("Hulk");
+        // All of it is read at once, after a new start.
+        holds.add(&Mined {
+            time: 1_800_000_010,
+            character: "Ana".into(),
+            line: ore(9_000),
+        });
+        let later = 1_800_000_010 + BREAK;
+        assert!(holds.newly_nearly_full(SHARE, later + 1).is_empty());
+        assert_eq!(holds.newly_nearly_full(SHARE, later), ["Ana"]);
+    }
+
+    #[test]
+    fn once_for_each_filling() {
+        let mut holds = empty("Hulk");
+        assert!(add(&mut holds, 10, ore(8_600)).is_empty());
+        assert_eq!(add(&mut holds, 20, ore(20)), ["Ana"], "10 are compressed");
+        assert!(holds.is_nearly_full("Ana", SHARE));
+        assert!(add(&mut holds, 30, ore(1_000)).is_empty());
+        assert!(add(&mut holds, 40, Line::HoldFull).is_empty());
+        assert!(!holds.is_nearly_full("Ana", SHARE), "it's full");
+        assert!(add(&mut holds, 50, compressed(9_620)).is_empty());
+        assert!(!add(&mut holds, 60, ore(8_000)).is_empty());
+        // A compression for others isn't in this hold.
+        let by = Some("Ben".into());
+        let line = Line::Compressed {
+            by,
+            ore: "Veldspar".into(),
+            units: 80_000,
+        };
+        add(&mut holds, 70, line);
+        assert!(holds.is_nearly_full("Ana", SHARE));
+    }
+
+    #[test]
+    fn compressed_ore_takes_room_too() {
+        let mut holds = empty("Hulk");
+        // 100 for each 10,000.
+        for i in 0..10 {
+            add(&mut holds, 10 + 2 * i, ore(10_000));
+            add(&mut holds, 11 + 2 * i, compressed(10_000));
+        }
+        assert!(add(&mut holds, 90, ore(7_600)).is_empty());
+        assert_eq!(add(&mut holds, 91, ore(50)), ["Ana"]);
+    }
+
+    #[test]
+    fn silent_once_ore_was_moved_by_hand() {
+        let mut holds = empty("Hulk");
+        add(&mut holds, 10, ore(9_000));
+        add(&mut holds, 20, Line::HoldFull);
+        assert!(add(&mut holds, 30, ore(5_000)).is_empty());
+        assert!(add(&mut holds, 40, ore(9_000)).is_empty());
+        // More than fits.
+        let mut holds = empty("Hulk");
+        assert_eq!(add(&mut holds, 10, ore(9_000)), ["Ana"]);
+        assert!(add(&mut holds, 20, ore(9_000)).is_empty());
+        assert!(!holds.is_nearly_full("Ana", SHARE));
+        // From another day.
+        let mut holds = empty("Hulk");
+        assert!(add(&mut holds, 5_000, ore(5_000)).is_empty());
+    }
+
+    #[test]
+    fn a_full_one_corrects_what_was_counted() {
+        let mut holds = empty("Hulk");
+        // 4,490 were in it that nobody counted.
+        add(&mut holds, 10, ore(7_000));
+        add(&mut holds, 20, Line::HoldFull);
+        add(&mut holds, 30, compressed(7_000));
+        assert!(add(&mut holds, 40, ore(4_000)).is_empty());
+        assert_eq!(add(&mut holds, 50, ore(100)), ["Ana"]);
     }
 
     #[test]
@@ -561,11 +720,27 @@ mod tests {
         std::fs::write(&path, kept).unwrap();
         assert_eq!(Holds::load(&path).size("Ana", mackinaw), Some(36_000.));
         std::fs::remove_file(&path).unwrap();
+        // Something was in it that wasn't counted: it takes more.
+        add(&mut holds, 30, compressed(35_990));
+        add(&mut holds, 40, ore(39_000));
+        assert!(holds.size("Ana", mackinaw).unwrap() > 39_000.);
         // One without skills to it is as in the data.
         let mut holds = empty("Hulk");
         add(&mut holds, 10, ore(5_000));
         add(&mut holds, 20, Line::HoldFull);
         assert_eq!(holds.size("Ana", ship("Hulk")), Some(11_500.));
+    }
+
+    #[test]
+    fn a_ship_that_is_new_in_the_game() {
+        let new = 4_000_000;
+        let mut holds = Holds::default();
+        holds.flies("Ana", new);
+        add(&mut holds, 0, compressed(0));
+        assert!(add(&mut holds, 10, ore(20_000)).is_empty());
+        add(&mut holds, 20, Line::HoldFull);
+        add(&mut holds, 30, compressed(20_000));
+        assert_eq!(add(&mut holds, 40, ore(15_000)), ["Ana"]);
     }
 
     #[test]
@@ -576,11 +751,15 @@ mod tests {
         let inside = holds.inside("Ana").unwrap();
         assert!(inside.is_at_least && inside.stacks.len() == 1);
         assert_eq!(inside.m3, Some(4_000.));
-        add(&mut holds, 20, ore(5_500));
+        // It's told of when even that is nearly full.
+        assert_eq!(add(&mut holds, 20, ore(5_500)), ["Ana"]);
         // More than it takes: some was moved, and nobody knows how much.
-        add(&mut holds, 30, ore(5_000));
+        assert!(add(&mut holds, 30, ore(5_000)).is_empty());
         let inside = holds.inside("Ana").unwrap();
         assert!(!inside.is_at_least && inside.m3.is_none() && inside.stacks.is_empty());
+        // What comes after that is the least again.
+        add(&mut holds, 35, ore(300));
+        assert_eq!(holds.inside("Ana").unwrap().m3, Some(300.));
         // Once it's known, it's no longer the least.
         add(&mut holds, 40, Line::HoldFull);
         assert!(!holds.inside("Ana").unwrap().is_at_least);
@@ -591,8 +770,9 @@ mod tests {
         let mut holds = empty("Hulk");
         add(&mut holds, 10, ore(9_000));
         holds.flies("Ana", ship("Hulk"));
+        assert!(holds.is_nearly_full("Ana", SHARE));
         holds.flies("Ana", ship("Mackinaw"));
-        assert_eq!(holds.inside("Ana").unwrap().m3, None);
+        assert!(!holds.is_nearly_full("Ana", SHARE));
         assert_eq!(holds.ship("Ana"), Some(ship("Mackinaw")));
     }
 
@@ -615,9 +795,10 @@ mod tests {
         // One from before the copy is in it.
         add(&mut holds, 9, ore(100));
         assert_eq!(holds.inside("Ana").unwrap().m3, Some(8_000.));
-        add(&mut holds, 12, ore(100));
+        // The reminder doesn't wait for a compression.
+        assert!(add(&mut holds, 12, ore(100)).is_empty());
         assert!(!holds.inside("Ana").unwrap().is_exact);
-        add(&mut holds, 13, ore(700));
+        assert_eq!(add(&mut holds, 13, ore(700)), ["Ana"]);
         // More than fits isn't in a hold, and some ships have none.
         let much = Stacks::from([(veldspar(), 200_000)]);
         assert_eq!(holds.set("Ana", much, at), Err(Not::TooMuch));
@@ -628,7 +809,7 @@ mod tests {
     #[test]
     fn emptied_and_taken_back() {
         let mut holds = empty("Hulk");
-        add(&mut holds, 10, ore(9_000));
+        assert_eq!(add(&mut holds, 10, ore(9_000)), ["Ana"]);
         holds.clear(&["Ana".into(), "Ben".into()], 1_800_000_020);
         assert_eq!(holds.inside("Ana").unwrap().m3, Some(0.));
         assert!(holds.inside("Ben").unwrap().said.unwrap().1);

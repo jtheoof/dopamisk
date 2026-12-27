@@ -461,6 +461,16 @@ impl MiningWindowView {
                                 .on_click(move |_, _, cx| {
                                     session.update(cx, |s, cx| s.new_session(cx))
                                 }),
+                        )
+                        .button(
+                            button("hold-reminder", icons::ALERTS, "Hold Reminder")
+                                .tip(named(
+                                    "Hold Reminder",
+                                    "A sound before a hold is full: in Settings, under Mining",
+                                ))
+                                .on_click(|_, _, cx| {
+                                    crate::panel::app::show_screen("Hold Reminder", cx)
+                                }),
                         ),
                 ),
             )
@@ -1158,7 +1168,7 @@ fn rock(picture: Option<&Arc<RenderImage>>, name: &str, t: Tokens) -> Div {
 fn ink(miner: &Miner, t: Tokens) -> Hsla {
     let of = &miner.of;
     match () {
-        () if of.full => color(t.act_on),
+        () if of.full || of.nearly_full => color(t.act_on),
         () if of.is_mining => color(t.positive),
         () => color(t.border_field),
     }
@@ -1179,6 +1189,7 @@ fn hold(miner: &Miner, says: String, chosen: bool, t: Tokens) -> AnyElement {
             .child(says)
             .into_any_element();
     }
+    let near = miner.of.nearly_full;
     let Some(share) = miner.share() else {
         let dash = div()
             .id(SharedString::from(format!("hold-{}", miner.of.name)))
@@ -1187,7 +1198,10 @@ fn hold(miner: &Miner, says: String, chosen: bool, t: Tokens) -> AnyElement {
         let why = miner.why(MinerColumn::Hold, false);
         return dash.tip(why.unwrap_or_default()).into_any_element();
     };
-    let ink = color(t.primary);
+    let ink = match near {
+        true => color(t.act_on),
+        false => color(t.primary),
+    };
     div()
         .id(SharedString::from(format!("hold-{}", miner.of.name)))
         .flex()
@@ -1195,9 +1209,16 @@ fn hold(miner: &Miner, says: String, chosen: bool, t: Tokens) -> AnyElement {
         .gap(size::S8)
         .size_full()
         .child(meter(share as f32, ink, t))
-        .child(div().flex_none().w(size::MINING_HOLD_SAYS).child(says))
+        .child(
+            div()
+                .flex_none()
+                .w(size::MINING_HOLD_SAYS)
+                .when(near, |d| on_row(d, ink, chosen, t))
+                .child(says),
+        )
         .map(|d| match miner.why(MinerColumn::Hold, false) {
             Some(why) => d.tip(why),
+            None if near => d.tip(format!("{}% full", (share * 100.).round() as u32)),
             None => d,
         })
         .into_any_element()
