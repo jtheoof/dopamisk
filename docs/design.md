@@ -1158,7 +1158,31 @@ A line under the tabs says once how it knows the site, with a `×`; if it can't 
 left edge is orange and it asks, with "It's Another Site" and "Same Site", and nothing
 is lost if nobody answers.
 
-**A full site** (Mining), opened from the map, has a tab with the `map` icon before its
+**Sites** (Mining) is the first tab, always there, without a `×` or a menu. It lists
+every site that's known, whoever told of it, and is what's open first unless a session
+goes on. The rows are in groups, a system each, the nearest to one of the player's
+characters first: its name, its security, and "3 jumps" in `text-secondary` or "2 of your
+characters are here" in `primary`, on `surface-raised`. In it come those that are there,
+the most ISK a m³ first, then those that come back, the next one first, and last what the
+own scan doesn't have. A row has the site's picture (grey and dimmed if it's gone), its ID, what a
+full one is worth, ISK per m³, how it is now and who knows of it, as on the map's card.
+In a narrower window the ID goes first, then ISK per m³ and the full site: then "up to
+3.02B" is where "Available" was. The titles go too, and in a low window as well. The
+tooltip of the name has the rest.
+
+One click opens a site, as there's nothing else to do with a row
+(`Table::opens_at_once`): its session, or a full one. A right click, the Menu key or
+Shift+F10 has the menu, also on a system. Only what was copied can be removed: with the
+`×` that comes under the pointer and on the selected row, with Delete, or in the menu,
+from one source or all of a system. What was copied or removed last is said in a line
+at the bottom, with **Undo** and a `×`, for ten minutes. Rows don't change places under
+the pointer.
+
+A Probe Scanner copy that nobody knows the system of is asked about in a line under the
+tabs, whichever is open, with the orange edge of a question: a field for the system, "Use"
+and "Don't Use".
+
+**A full site** (Mining), opened from the map or the Sites tab, has a tab with the `map` icon before its
 name, always last, and there's only one. It's no session: the ring is empty and says "Full",
 the title is "A Full Site, Not Scanned Yet", the number is "up to 3.02B ISK", and beside it
 "When You're There" says what to do. It can't be renamed, and its menu closes a tab, not a
@@ -1643,7 +1667,7 @@ left, by Back as by anything else.
 | Map | a tab with the system picked, or none; for Nearby also what it's around |
 | Intel Scanner | each scan, also one that opens by a copy; the options |
 | Intel | Messages, and the messages of one system |
-| Mining | each session, and the site opened from the map |
+| Mining | Sites, each session, and the site opened from the map |
 | Assets | one: nothing to go back to |
 
 The dock and the notifications aren't windows one goes around in.

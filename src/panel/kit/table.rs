@@ -10,7 +10,7 @@
 //! column's width from its text.
 //!
 //! A click selects a row, a double-click opens it, where the view has
-//! something to open. From the keyboard, the headers are buttons, and the
+//! something to open, or one click does ([`Table::opens_at_once`]). From the keyboard, the headers are buttons, and the
 //! rows take the focus: the arrows, Page Up and Down, Home and End move
 //! the selection, or scroll where there's none, and Enter opens. After them
 //! come the links in the selected row, one of each column: the arrows go on
@@ -21,8 +21,8 @@ use std::rc::Rc;
 
 use gpui::{
     canvas, div, prelude::*, uniform_list, AnyElement, App, ClickEvent, ElementId, FocusHandle,
-    IntoElement, KeyDownEvent, MouseButton, Pixels, RenderOnce, Role, ScrollHandle, ScrollStrategy,
-    SharedString, UniformListScrollHandle, Window,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, RenderOnce, Role,
+    ScrollHandle, ScrollStrategy, SharedString, UniformListScrollHandle, Window,
 };
 use gpui_base::{Scrollbar, ScrollbarMode};
 
@@ -199,8 +199,10 @@ type Cell = Rc<dyn Fn(usize, usize, &mut Window, &mut App) -> TableCell>;
 /// How long a row's bar is.
 type Bar = Rc<dyn Fn(usize, &App) -> f32>;
 type Whole = Rc<dyn Fn(usize, &mut Window, &mut App) -> Option<AnyElement>>;
+type Labels = Rc<dyn Fn(usize, &App) -> Option<SharedString>>;
 type OnSort = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type OnRow = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+type OnMenu = Rc<dyn Fn(usize, Point<Pixels>, Option<Pixels>, &mut Window, &mut App)>;
 type OnHover = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
@@ -215,7 +217,12 @@ pub struct Table {
     on_sort: Option<OnSort>,
     on_select: Option<OnRow>,
     on_open: Option<OnRow>,
+    on_menu: Option<OnMenu>,
+    on_remove: Option<OnRow>,
     on_hover: Option<OnHover>,
+    at_once: bool,
+    labels: Option<Labels>,
+    headless: bool,
     row: Pixels,
     bar: Option<Bar>,
     whole: Option<Whole>,
@@ -242,7 +249,12 @@ impl Table {
             on_sort: None,
             on_select: None,
             on_open: None,
+            on_menu: None,
+            on_remove: None,
             on_hover: None,
+            at_once: false,
+            labels: None,
+            headless: false,
             row: size::TABLE_ROW,
             bar: None,
             whole: None,
@@ -305,6 +317,40 @@ impl Table {
     /// A row was opened: a double-click, or Enter on the selected one.
     pub fn on_open(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_open = Some(Rc::new(f));
+        self
+    }
+
+    /// One click opens a row: there's nothing to do with one but that.
+    pub fn opens_at_once(mut self) -> Self {
+        self.at_once = true;
+        self
+    }
+
+    /// By the right button at a place in the window, or by a key: then under
+    /// a row this high.
+    pub fn on_menu(
+        mut self,
+        f: impl Fn(usize, Point<Pixels>, Option<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_menu = Some(Rc::new(f));
+        self
+    }
+
+    /// Delete was pressed on the selected row.
+    pub fn on_remove(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_remove = Some(Rc::new(f));
+        self
+    }
+
+    /// What a screen reader calls a row. Without it, the first text in it.
+    pub fn labels(mut self, f: impl Fn(usize, &App) -> Option<SharedString> + 'static) -> Self {
+        self.labels = Some(Rc::new(f));
+        self
+    }
+
+    /// Without the columns' titles, where the window has no room for them.
+    pub fn headless(mut self, headless: bool) -> Self {
+        self.headless = headless;
         self
     }
 
@@ -448,6 +494,8 @@ impl RenderOnce for Table {
 
         let (columns, cell, selected) = (self.columns.clone(), self.cell.clone(), self.selected);
         let (select, open) = (self.on_select.clone(), self.on_open.clone());
+        let (menu, at_once) = (self.on_menu.clone(), self.at_once);
+        let labels = self.labels.clone();
         let table = self.id.clone();
         let (high, bar, whole) = (self.row, self.bar.clone(), self.whole.clone());
         let focus = window
@@ -485,6 +533,12 @@ impl RenderOnce for Table {
             }
             range
                 .map(|row| {
+                    let on_menu = |menu: OnMenu| {
+                        move |ev: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                            cx.stop_propagation();
+                            menu(row, ev.position, None, window, cx)
+                        }
+                    };
                     if let Some(inside) = whole.as_ref().and_then(|w| w(row, window, cx)) {
                         return div()
                             .id(ElementId::NamedInteger(
@@ -498,10 +552,13 @@ impl RenderOnce for Table {
                             .on_mouse_down(MouseButton::Left, |_, window, _| {
                                 window.prevent_default()
                             })
+                            .when_some(menu.clone(), |d, menu| {
+                                d.on_mouse_down(MouseButton::Right, on_menu(menu))
+                            })
                             .child(inside);
                     }
                     let chosen = selected == Some(row);
-                    let mut label = None;
+                    let mut label = labels.as_ref().and_then(|f| f(row, cx));
                     let cells: Vec<_> = columns
                         .iter()
                         .enumerate()
@@ -569,6 +626,10 @@ impl RenderOnce for Table {
                             d.active(|s| s.bg(color(t.pressed))).on_click(
                                 move |ev: &ClickEvent, window, cx| {
                                     let f = match ev.click_count() {
+                                        // The second of a double-click is
+                                        // the first one's.
+                                        2 if at_once => &None,
+                                        _ if at_once => &open,
                                         2 => &open,
                                         _ => &select,
                                     };
@@ -577,6 +638,9 @@ impl RenderOnce for Table {
                                     }
                                 },
                             )
+                        })
+                        .when_some(menu.clone(), |d, menu| {
+                            d.on_mouse_down(MouseButton::Right, on_menu(menu))
                         })
                         .when_some(bar.as_ref(), |d, bar| {
                             d.relative().child(row_bar(bar(row, cx), t))
@@ -592,10 +656,24 @@ impl RenderOnce for Table {
         let (rows, scroll) = (self.rows, self.scroll.clone());
         let (page_of, all) = (self.page.clone(), high * self.rows as f32);
         let (select, open) = (self.on_select.clone(), self.on_open.clone());
+        let (menu, remove) = (self.on_menu.clone(), self.on_remove.clone());
         let here = focus.clone();
         let keys = move |ev: &KeyDownEvent, window: &mut Window, cx: &mut App| {
             // A field in a row has its own keys.
             let is_ours = here.is_focused(window);
+            let key = ev.keystroke.key.as_str();
+            if key == "menu" || (key == "f10" && ev.keystroke.modifiers.shift) {
+                if let (Some(menu), Some(row), true) = (&menu, selected, is_ours) {
+                    cx.stop_propagation();
+                    let mut at = {
+                        let handle = &scroll.rows.0.borrow().base_handle;
+                        handle.bounds().origin + handle.offset()
+                    };
+                    at.y += high * (row + 1) as f32;
+                    menu(row, at, Some(high), window, cx);
+                }
+                return;
+            }
             if ev.keystroke.modifiers.modified() || rows == 0 || !is_ours {
                 return;
             }
@@ -643,6 +721,13 @@ impl RenderOnce for Table {
                     }
                     return;
                 }
+                "delete" => {
+                    if let (Some(remove), Some(row)) = (&remove, selected) {
+                        cx.stop_propagation();
+                        remove(row, window, cx);
+                    }
+                    return;
+                }
                 _ => return,
             };
             let to = to.min(rows - 1);
@@ -686,6 +771,12 @@ impl RenderOnce for Table {
             .children(headers);
         // In a page it lies over the rows that went past it.
         let past = self.page.as_ref().map(|page| page.past(all));
+        let headless = self.headless;
+        let titles = if headless {
+            Pixels::ZERO
+        } else {
+            size::TABLE_ROW
+        };
         let (header, over) = match past {
             Some(past) => {
                 let header = header
@@ -728,7 +819,7 @@ impl RenderOnce for Table {
                             .min_w_full()
                             .w(width)
                             .when(wider, |d| d.pb(size::SCROLLBAR))
-                            .child(header)
+                            .when(!headless, |d| d.child(header))
                             .child(
                                 div()
                                     .id(id("body"))
@@ -751,7 +842,7 @@ impl RenderOnce for Table {
             .children(alone.then(|| {
                 div()
                     .absolute()
-                    .top(size::TABLE_ROW)
+                    .top(titles)
                     .bottom(across)
                     .right_0()
                     .w(size::SCROLLBAR)

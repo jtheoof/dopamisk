@@ -23,6 +23,16 @@ pub struct Renaming {
     _typed: Subscription,
 }
 
+/// The tab before them all.
+pub fn of_sites() -> TabName {
+    TabName {
+        icon: None,
+        text: "Sites".into(),
+        cut: None,
+        tip: "Sites\nAll that's known, the nearest first".into(),
+    }
+}
+
 pub fn on_tab(tab: &Tab) -> TabName {
     let title = tab.title.text.clone();
     let mut tip = title.clone();

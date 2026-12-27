@@ -29,11 +29,11 @@ use crate::panel::history::{Arrival, Form, Place};
 use crate::panel::kit::{
     column, columns, icons, row, set_text, unsaved_line, Button, ButtonRow, Checkbox, Choice,
     Choices, Dropdown, FormRow, GroupHeader, HelpIcon, InputEvent, InputState, Link, Note, Radios,
-    Section, TextInput, Tip as _, Tone,
+    Section, Tip as _, Tone,
 };
 use crate::panel::mining::sources::{Draft, Found, Trouble};
 use crate::panel::mining::{in_words, Mining, COPIES};
-use crate::panel::theme::{color, size, text, tokens};
+use crate::panel::theme::{size, text, tokens};
 
 /// Runs the script in Firefox and in Chromium's family.
 const EXTENSION: &str = "https://violentmonkey.github.io/get-it/";
@@ -146,8 +146,6 @@ pub struct MiningSourcesView {
     /// The user opened or closed the columns. Until then they're open if
     /// some weren't found.
     columns_open: Option<bool>,
-    /// Of a scan.
-    system: Entity<InputState>,
     /// The draft the fields are filled from.
     draft: Option<String>,
     /// The last form there was, and how far it and the list are.
@@ -168,7 +166,6 @@ impl MiningSourcesView {
         let name = cx.new(|cx| InputState::new(window, cx));
         let address = cx.new(|cx| InputState::new(window, cx));
         let key = cx.new(|cx| InputState::new(window, cx).masked(true));
-        let system = cx.new(|cx| InputState::new(window, cx));
         type Typed = fn(&mut Mining, String, &mut Context<Mining>);
         let fields: [(&Entity<InputState>, Typed); 3] = [
             (&name, Mining::draft_name),
@@ -184,13 +181,6 @@ impl MiningSourcesView {
                 }
             }));
         }
-        subs.push(
-            cx.subscribe_in(&system, window, |this, _, ev, window, cx| match ev {
-                InputEvent::PressEnter { .. } => this.use_system(window, cx),
-                InputEvent::Change => cx.notify(),
-                _ => {}
-            }),
-        );
         let mut columns = Vec::new();
         for role in Role::ALL {
             let (choices, sub) = Choices::new(window, cx, move |this: &mut Self, title, _, cx| {
@@ -260,7 +250,6 @@ impl MiningSourcesView {
             columns,
             meanings,
             columns_open: None,
-            system,
             draft: None,
             form: None,
             form_scroll: ScrollHandle::new(),
@@ -300,20 +289,6 @@ impl MiningSourcesView {
             }
         }
         cx.notify();
-    }
-
-    /// The scan is of the system that was typed.
-    fn use_system(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let typed = self.system.read(cx).value();
-        let Some(system) = universe().find(&typed) else {
-            return;
-        };
-        self.shared.mining.update(cx, |m, cx| {
-            if let Some(scan) = m.asking.take() {
-                m.scanned(scan, system, cx);
-            }
-        });
-        set_text(&self.system, "", window, cx);
     }
 
     /// Do `act` when it's clicked.
@@ -459,7 +434,6 @@ impl MiningSourcesView {
             .on_click(self.on(Mining::drop_draft));
         let form = column(size::SECTION_GAP)
             .p(size::S16)
-            .children(self.asking(cx))
             .child(section.child(self.found(draft, window, cx)));
         let form = source_form::scrolling("website", &self.form_scroll, form);
         let buttons = ButtonRow::new().button(cancel).button(save);
@@ -614,75 +588,15 @@ impl MiningSourcesView {
             .children(statuses)
     }
 
-    fn copied(&self, window: &Window, cx: &App) -> impl IntoElement {
-        let t = tokens(window, cx);
-        let mining = self.shared.mining.read(cx);
+    fn copied(&self, cx: &App) -> impl IntoElement {
         let on = self.shared.config(cx).mining.watch_copies;
         let shared = self.shared.clone();
-        let now = now();
-        let all = [
-            (Source::Scan, "Probe Scanner Results"),
-            (Source::Hub, "Sovereignty Hub Upgrades"),
-            (Source::Copied, "Copied Tables"),
-        ];
-        let mut rows = framed(t.border_field, t.surface_sunken);
-        let mut any = false;
-        for (i, (source, title)) in all.into_iter().enumerate() {
-            let told = mining.count(&source);
-            if told.0 == 0 {
-                continue;
-            }
-            any = true;
-            let heard = mining
-                .heard(&source)
-                .map_or(String::new(), |h| ago(now - h));
-            let what = match source {
-                Source::Hub => upgrades_in(told),
-                _ => sites_in(told),
-            };
-            let says = Note::new(format!("{what}{heard}."), Tone::Secondary).dense();
-            let remove = Button::icon_only(("forget", i), icons::REMOVE, format!("Remove {title}"))
-                .on_click(self.on(move |m, cx| m.forget(&source, cx)));
-            rows = rows.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(size::S8)
-                    .py(size::S4)
-                    .min_h(size::FORM_ROW)
-                    .child(
-                        column(size::S2)
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_size(text::DETAIL)
-                                    .text_color(color(t.text_strong))
-                                    .child(title),
-                            )
-                            .child(says),
-                    )
-                    .child(remove),
-            );
-        }
-        let last = mining.taken.as_ref().map(|taken| {
-            let says = format!("Copied last: {}{}.", taken.what, ago(now - taken.at));
-            let undo = Button::new("undo-copy", "Undo").on_click(self.on(Mining::undo));
-            row()
-                .min_h(size::FORM_ROW)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(size::FIELD_MIN)
-                        .child(Note::new(says, Tone::Normal)),
-                )
-                .child(undo)
-        });
         Section::new("Mining Data")
             .subtitle("What you copy in the game or on a page, for the map and your sessions.")
             .help(
                 "Probe Scanner results, a sovereignty hub's upgrades and a page's table of sites \
-                 go on the map. Survey scans and what's in a mining hold go to the Mining window: \
+                 go on the map and to the Sites tab of the Mining window, where they can be \
+                 removed again. Survey scans and what's in a mining hold go to the Mining window: \
                  scans while it's open, holds also while the Hold Reminder is on for a nearly \
                  full hold. Off, only the window's Paste takes \
                  them.",
@@ -701,56 +615,6 @@ impl MiningSourcesView {
                     )
                     .child(HelpIcon::new("watch-copies-help", COPIES)),
             )
-            .children(last)
-            .when(any, |s| s.child(rows))
-    }
-
-    /// A scan nobody knows the system of.
-    fn asking(&self, cx: &App) -> Option<impl IntoElement> {
-        let scan = self.shared.mining.read(cx).asking.as_ref()?;
-        let typed = self.system.read(cx).value();
-        let known = universe().find(&typed).is_some();
-        let view = self.system.clone();
-        let mining = self.shared.mining.clone();
-        let wrong = !known && typed.trim().len() > 2;
-        let use_it =
-            Button::new("use-system", "Use")
-                .disabled(!known)
-                .on_click(move |_, window, cx| {
-                    let typed = view.read(cx).value();
-                    if let Some(system) = universe().find(&typed) {
-                        mining.update(cx, |m, cx| {
-                            if let Some(scan) = m.asking.take() {
-                                m.scanned(scan, system, cx);
-                            }
-                        });
-                        set_text(&view, "", window, cx);
-                    }
-                });
-        let drop = Button::new("drop-scan", "Don't Use").on_click(self.on(Mining::drop_scan));
-        let sites = in_words(scan.sites.len());
-        Some(
-            Section::new("Which System Is This Scan Of?")
-                .subtitle("Dopamisk doesn't know where that character is.")
-                .child(Note::new(
-                    format!("Copied from the Probe Scanner: {sites}."),
-                    Tone::Normal,
-                ))
-                .child(
-                    FormRow::new("System")
-                        .child(
-                            div().flex_1().min_w(size::FIELD_MIN).child(
-                                TextInput::new(&self.system)
-                                    .accessibility_label("System")
-                                    .placeholder("The system's whole name"),
-                            ),
-                        )
-                        .child(ButtonRow::new().button(use_it).button(drop)),
-                )
-                .when(wrong, |s| {
-                    s.child(Note::new("No system has this name.", Tone::Negative))
-                }),
-        )
     }
 }
 
@@ -766,38 +630,35 @@ impl Render for MiningSourcesView {
                 mining.update(cx, |m, cx| m.reopen(&form, cx));
             })
         });
-        let screen = column(size::SECTION_GAP)
-            .p(size::S16)
-            .children(self.asking(cx))
-            .child(columns([
-                column(size::SECTION_GAP)
-                    .child(self.websites(window, cx))
-                    .child(self.copied(window, cx))
-                    .child(
-                        Section::new("Ore Prices")
-                            .subtitle("For new sessions: each can have its own.")
-                            .help(
-                                "The Mining window counts at these. Those \
+        let screen = column(size::SECTION_GAP).p(size::S16).child(columns([
+            column(size::SECTION_GAP)
+                .child(self.websites(window, cx))
+                .child(self.copied(cx))
+                .child(
+                    Section::new("Ore Prices")
+                        .subtitle("For new sessions: each can have its own.")
+                        .help(
+                            "The Mining window counts at these. Those \
                                  of a session that's there already are changed in the Mining \
                                  window. The map's ISK per m³ follow Prices, always at 100%.",
-                            )
-                            .child(self.prices.clone()),
-                    )
-                    .child(
-                        Section::new("Session Names")
-                            .subtitle("What the tabs of the Mining window are called.")
-                            .help(
-                                "Text, with parts in braces. Dopamisk knows the site and its ID \
+                        )
+                        .child(self.prices.clone()),
+                )
+                .child(
+                    Section::new("Session Names")
+                        .subtitle("What the tabs of the Mining window are called.")
+                        .help(
+                            "Text, with parts in braces. Dopamisk knows the site and its ID \
                                  once you copy the Probe Scanner's results while you're in it. A \
                                  part that isn't known is left out, and without a site it's the \
                                  system and the time. Double-click a tab to give it a name of its \
                                  own.",
-                            )
-                            .child(self.names.clone()),
-                    )
-                    .into_any_element(),
-                self.reminder.clone().into_any_element(),
-            ]));
+                        )
+                        .child(self.names.clone()),
+                )
+                .into_any_element(),
+            self.reminder.clone().into_any_element(),
+        ]));
         let list = source_form::scrolling("websites", &self.scroll, screen);
         div()
             .flex()
@@ -871,14 +732,6 @@ fn meanings() -> Vec<Meaning> {
 /// "17 sites in 9 systems".
 fn sites_in((sites, systems): (usize, usize)) -> String {
     format!("{} in {}", in_words(sites), systems_in_words(systems))
-}
-
-fn upgrades_in((upgrades, systems): (usize, usize)) -> String {
-    let upgrades = match upgrades {
-        1 => "1 upgrade".to_string(),
-        n => format!("{n} upgrades"),
-    };
-    format!("{upgrades} in {}", systems_in_words(systems))
 }
 
 fn systems_in_words(systems: usize) -> String {

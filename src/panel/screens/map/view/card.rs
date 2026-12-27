@@ -36,7 +36,7 @@ use crate::panel::screens::map::popup::{self, rule, RULE};
 use crate::panel::screens::map::{canvas, Map, Tab};
 use crate::panel::screens::site_sources::{self, Mark, Sources};
 use crate::panel::screens::tackled;
-use crate::panel::theme::{color, size, text};
+use crate::panel::theme::{color, size, text, GONE};
 use crate::panel::tokens::Tokens;
 use crate::panel_bridge::{self, UiRequest};
 use crate::pilots::pictures::Picture;
@@ -59,8 +59,6 @@ const CARET: gpui::Pixels = size::S16;
 /// And for the scrollbar over their right end, also without one: nothing
 /// moves when it comes.
 const ASIDE: gpui::Pixels = size::S16;
-/// How much of the picture of what's mined out is left.
-const GONE: f32 = 0.55;
 
 /// What's known of a system: words for it, its icon on the map, and what.
 type Fact = (&'static str, Option<Own>, String);

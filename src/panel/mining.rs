@@ -4,7 +4,7 @@
 
 pub mod sources;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -45,19 +45,24 @@ pub const COPIES: &str = "What to copy, in EVE or on a page:\n\
                           • Sovereignty hub: the upgrades in its window, Ctrl+A, Ctrl+C\n\
                           • Page with mining sites: select its table, Ctrl+C";
 
-/// What was copied last, to take it back.
+/// What was copied or removed last, to take it back.
 pub struct Taken {
-    pub source: Source,
-    /// "5 sites in Jita".
-    pub what: String,
-    pub at: i64,
+    /// "5 sites in Jita copied."
+    pub says: String,
+    at: i64,
     undo: Undo,
 }
+
+/// How long it can be.
+const UNDO: i64 = 10 * 60;
+
+/// The tab of all the sites: no session has this ID either.
+pub const SITES: u64 = u64::MAX - 1;
 
 /// The tab of a site from the map: no session has this ID.
 pub const FULL: u64 = u64::MAX;
 
-/// A site nobody of mine scanned yet.
+/// A site none of the player's characters scanned yet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FullSite {
     pub site: Site,
@@ -221,6 +226,9 @@ impl Mining {
             self.read = now;
             self.load(cx);
         }
+        if self.taken.take_if(|t| now - t.at >= UNDO).is_some() {
+            cx.notify();
+        }
         if self.next.is_some_and(|next| next <= now) {
             if self.book.expire(now) {
                 self.save(cx);
@@ -283,7 +291,7 @@ impl Mining {
                         self.asking = Some(scan);
                         tell(
                             "Which system is this scan of?",
-                            "Say it in Dopamisk's settings, under Mining.",
+                            "Say it in the Mining window.",
                         );
                         cx.notify();
                     }
@@ -301,7 +309,7 @@ impl Mining {
                 };
                 let what = format!("{what} in {}", name_of(system));
                 let undo = self.book.replace_in(&Source::Hub, &[system], reports);
-                self.took(Source::Hub, what, undo, cx);
+                self.took(what, undo, cx);
             }
             Copied::Survey(survey) => self.surveyed(survey, character, cx),
             // The reminder counts those.
@@ -321,13 +329,16 @@ impl Mining {
                 systems.sort_unstable();
                 systems.dedup();
                 let undo = self.book.replace_in(&Source::Copied, &systems, reports);
-                self.took(Source::Copied, what, undo, cx);
+                self.took(what, undo, cx);
             }
         }
     }
 
     pub fn watch(&mut self, watched: bool, cx: &mut Context<Self>) {
         self.watched = watched;
+        if watched {
+            self.picked = first(self.picked, self.sessions.is_over(now()));
+        }
         cx.notify();
     }
 
@@ -355,6 +366,44 @@ impl Mining {
         cx.notify();
     }
 
+    /// Of the systems with something the player copied, by their EVE IDs.
+    pub fn copied_in(&self) -> HashSet<u32> {
+        self.book.copied_in()
+    }
+
+    /// Take `site` out of what was copied: from this source, or from all.
+    pub fn remove_site(
+        &mut self,
+        site: &Site,
+        place: u32,
+        source: Option<&Source>,
+        cx: &mut Context<Self>,
+    ) {
+        let words = site.words.iter();
+        let words = words.filter(|w| source.is_none_or(|source| w.source == *source));
+        let undo = self.book.remove(place, &words.cloned().collect::<Vec<_>>());
+        self.removed(format!("{} removed.", site.name), undo, cx);
+    }
+
+    /// Take all that was copied in a system out.
+    pub fn remove_in(&mut self, place: u32, cx: &mut Context<Self>) {
+        let undo = self.book.remove_in(place);
+        self.removed(
+            format!("Data copied in {} removed.", name_of(place)),
+            undo,
+            cx,
+        );
+    }
+
+    fn removed(&mut self, says: String, undo: Undo, cx: &mut Context<Self>) {
+        self.taken = Some(Taken {
+            says,
+            at: now(),
+            undo,
+        });
+        self.changed(cx);
+    }
+
     /// The sessions, oldest first, and then the site from the map.
     pub fn tabs(&self, now: i64) -> Vec<sessions::Tab> {
         let mut tabs = self.sessions.tabs(now);
@@ -374,7 +423,7 @@ impl Mining {
 
     /// The site from the map, if it's what's shown.
     pub fn shown_full(&self) -> Option<&FullSite> {
-        self.full.as_ref().filter(|_| self.shown() == Some(FULL))
+        self.full.as_ref().filter(|_| self.shown() == FULL)
     }
 
     /// The session of a site of the map, by its system's EVE ID.
@@ -402,14 +451,16 @@ impl Mining {
         }
     }
 
-    /// The session shown, if there's any.
-    pub fn shown(&self) -> Option<u64> {
+    /// The tab shown.
+    pub fn shown(&self) -> u64 {
+        if self.picked == Some(SITES) {
+            return SITES;
+        }
         let tabs = self.tabs(now());
         let picked = tabs.iter().find(|tab| Some(tab.id) == self.picked);
-        // Unless it's picked, the site from the map is only there without
-        // any session.
-        let newest = tabs.iter().rfind(|tab| tab.id != FULL).or(tabs.last());
-        picked.or(newest).map(|tab| tab.id)
+        // Unless it's picked, the site from the map isn't it.
+        let newest = tabs.iter().rfind(|tab| tab.id != FULL);
+        picked.or(newest).map_or(SITES, |tab| tab.id)
     }
 
     /// See [`Sessions::rename`].
@@ -453,7 +504,7 @@ impl Mining {
     pub fn close_sessions(&mut self, ids: &[u64], cx: &mut Context<Self>) {
         let tabs = self.tabs(now());
         // The one left of it is shown next, as in the Intel Scanner.
-        if let Some(shown) = self.shown().filter(|id| ids.contains(id)) {
+        if let Some(shown) = Some(self.shown()).filter(|id| ids.contains(id)) {
             let at = tabs.iter().position(|tab| tab.id == shown).unwrap_or(0);
             let stays = |tab: &&sessions::Tab| !ids.contains(&tab.id);
             let next = tabs[..at].iter().rev().chain(&tabs[at..]).find(stays);
@@ -557,7 +608,7 @@ impl Mining {
             self.book.is_whole(&Source::Scan, id, scan.heard);
         }
         self.asking = None;
-        self.took(Source::Scan, what, undo, cx);
+        self.took(what, undo, cx);
     }
 
     /// The scan waiting for a system isn't wanted.
@@ -566,21 +617,20 @@ impl Mining {
         cx.notify();
     }
 
-    fn took(&mut self, source: Source, what: String, undo: Undo, cx: &mut Context<Self>) {
+    fn took(&mut self, what: String, undo: Undo, cx: &mut Context<Self>) {
         tell(
             &what,
-            "On the map, as copied. Undo it in the settings, under Mining.",
+            "On the map, as copied. Undo it in the Mining window, under Sites.",
         );
         self.taken = Some(Taken {
-            source,
-            what,
+            says: format!("{what} copied."),
             at: now(),
             undo,
         });
         self.changed(cx);
     }
 
-    /// Take back what was copied last.
+    /// Take back what was copied or removed last.
     pub fn undo(&mut self, cx: &mut Context<Self>) {
         if let Some(taken) = self.taken.take() {
             self.book.take_back(taken.undo);
@@ -588,10 +638,10 @@ impl Mining {
         }
     }
 
-    pub fn forget(&mut self, source: &Source, cx: &mut Context<Self>) {
-        self.taken.take_if(|t| t.source == *source);
-        self.book.forget(source);
-        self.changed(cx);
+    /// It stays as it is.
+    pub fn keep(&mut self, cx: &mut Context<Self>) {
+        self.taken = None;
+        cx.notify();
     }
 
     /// When `source` last told something.
@@ -602,6 +652,15 @@ impl Mining {
     /// How many sites `source` told of, and in how many systems.
     pub fn count(&self, source: &Source) -> (usize, usize) {
         self.book.count(source)
+    }
+}
+
+/// The tab that's shown first as the window opens: `picked`, by the map or
+/// before, or else the session, and once it's over the sites.
+fn first(picked: Option<u64>, is_over: bool) -> Option<u64> {
+    match picked {
+        None | Some(SITES) => is_over.then_some(SITES),
+        picked => picked,
     }
 }
 
@@ -649,6 +708,15 @@ mod tests {
         let together = at(&[("Ana Prime", 4), ("Bob Prime", 4)]);
         assert_eq!(system_of(None, &together), Some(4));
         assert_eq!(system_of(None, &[]), None);
+    }
+
+    #[test]
+    fn the_sites_are_first_without_a_session() {
+        assert_eq!(first(None, false), None);
+        assert_eq!(first(None, true), Some(SITES));
+        assert_eq!(first(Some(SITES), false), None);
+        assert_eq!(first(Some(FULL), true), Some(FULL));
+        assert_eq!(first(Some(7), false), Some(7));
     }
 
     #[test]
