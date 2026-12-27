@@ -67,6 +67,8 @@ mod eve_monitor;
 #[cfg(unix)]
 mod fleet;
 #[cfg(unix)]
+mod hand_over;
+#[cfg(unix)]
 mod input_actions;
 #[cfg(unix)]
 mod keyboard_listener;
@@ -310,6 +312,8 @@ fn running_panel_takes(request: String) -> bool {
 /// `dopamisk start` / no-argument launch: reuse a running instance's panel
 /// if there is one, otherwise start the daemon and panel.
 fn launch(config: Config) -> Result<()> {
+    #[cfg(unix)]
+    hand_over::clear_left();
     if reopen_running_panel() {
         println!("Dopamisk is already running; showing its window");
         return Ok(());
@@ -366,13 +370,27 @@ fn stop_command() {
 }
 
 /// `dopamisk restart`: stop whatever runs, then start the daemon and panel.
-fn restart_command() -> Result<()> {
+fn restart_command(config: &Config) -> Result<()> {
     // First, so a compositor that can't be reached leaves the app running.
     let wm = create_window_manager()?;
     println!("Restarting Dopamisk");
+    #[cfg(unix)]
+    match hand_over::ask_to_save() {
+        hand_over::Answer::Saved(old) if config.reopen_windows => match hand_over::swap(old) {
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            Err(e) => eprintln!("The windows can't keep their places: {e:#}"),
+        },
+        hand_over::Answer::Busy => {
+            anyhow::bail!("Dopamisk still writes EVE's settings, so it wasn't stopped. Try again.")
+        }
+        _ => {}
+    }
+    #[cfg(not(unix))]
+    let _ = config;
     stop_command();
     // Read after the stop, to get the last settings the panel saved.
-    start_command(wm, Config::load()?, panel::Mode::Restarted)
+    start_command(wm, Config::load()?, panel::Mode::Restarted(None))
 }
 
 /// Fallback cycle when no daemon answers IPC: a one-shot window manager
@@ -443,6 +461,12 @@ fn main() -> Result<()> {
 
     let args: Vec<String> = env::args().collect();
     let command = args.get(1).map(|s| s.as_str()).unwrap_or("");
+
+    // The old one saved its settings, and changes nothing more after this.
+    #[cfg(unix)]
+    if command == hand_over::COMMAND {
+        hand_over::freeze(hand_over::old_one(args.get(2))?)?;
+    }
 
     let config = Config::load()?;
 
@@ -571,7 +595,15 @@ fn main() -> Result<()> {
         }
 
         "restart" => {
-            restart_command()?;
+            restart_command(&config)?;
+        }
+
+        // From `dopamisk restart`, for itself.
+        #[cfg(unix)]
+        hand_over::COMMAND => {
+            let old = hand_over::old_one(args.get(2))?;
+            let mode = panel::Mode::Restarted(Some(old));
+            start_command(create_window_manager()?, config, mode)?;
         }
 
         "init-config" => {

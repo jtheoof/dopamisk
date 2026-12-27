@@ -49,6 +49,9 @@ pub enum UiRequest {
     TogglePreviews,
     /// Make an alert for what a watcher sees.
     NewThreatAlert(crate::local_scan::Watch),
+    /// Save everything, then tell [`handed_over`].
+    #[cfg_attr(windows, allow(dead_code))]
+    HandOver,
     /// Quit Dopamisk.
     Quit,
     /// "Stop EVE Clients" was sent from the tray: Sync may copy settings
@@ -78,6 +81,40 @@ pub fn request(req: UiRequest) -> bool {
     SENDER
         .get()
         .is_some_and(|tx| tx.unbounded_send(req).is_ok())
+}
+
+/// How long the panel has to save everything.
+pub const SAVING: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// Whether everything is saved, for another Dopamisk to take over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Saved {
+    Yes,
+    /// Something is being written that mustn't be left half done.
+    Busy,
+    /// Not in time.
+    #[cfg_attr(windows, allow(dead_code))]
+    No,
+}
+
+/// Whoever waits for the panel to save everything.
+static SAVED: Mutex<Option<std::sync::mpsc::Sender<Saved>>> = Mutex::new(None);
+
+/// Have the panel save everything, for another Dopamisk to take over.
+#[cfg(unix)]
+pub fn hand_over() -> Saved {
+    let (tx, rx) = std::sync::mpsc::channel();
+    *SAVED.lock().unwrap() = Some(tx);
+    if !request(UiRequest::HandOver) {
+        return Saved::No;
+    }
+    rx.recv_timeout(SAVING).unwrap_or(Saved::No)
+}
+
+/// Answer that. False if nobody waits for it any more.
+pub fn handed_over(saved: Saved) -> bool {
+    let waits = SAVED.lock().unwrap().take();
+    waits.is_some_and(|tx| tx.send(saved).is_ok())
 }
 
 /// The panel's side of the channel. The receiver can only be taken once;

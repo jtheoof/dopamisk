@@ -71,11 +71,7 @@ impl Sync {
             kept: 0,
             _keeping: None,
             _quits: cx.on_app_quit(|this, _| {
-                if !this.writes_later() {
-                    if let Err(e) = this.tab.keeping()() {
-                        eprintln!("Can't keep the overviews to save: {e}");
-                    }
-                }
+                this.keep_now();
                 async {}
             }),
         };
@@ -93,6 +89,16 @@ impl Sync {
     /// Whether they're written now.
     pub fn writes_later(&self) -> bool {
         self.tab.later_step == LaterStep::Writing
+    }
+
+    /// Write what waits to its file now, as Dopamisk ends.
+    pub fn keep_now(&self) {
+        if self.writes_later() {
+            return;
+        }
+        if let Err(e) = self.tab.keeping()() {
+            eprintln!("Can't keep the overviews to save: {e}");
+        }
     }
 
     /// Another page writes, or is done.

@@ -19,18 +19,24 @@ use crate::window_manager::{
 /// What Sway sees for a moment instead, to leave the focus where it is: its
 /// rules can't be taken back, so they mustn't fit a window opened by hand.
 const APP_ID_AGAIN: &str = "dopamisk-again";
+/// The same for one that takes the place of another, out of view until then:
+/// see `hand_over`.
+pub const APP_ID_RESTART: &str = "dopamisk-restart";
+/// Hyprland's workspace for those: no window is to be opened there again.
+pub const HIDDEN: &str = "special:dopamisk-restart";
 /// How long Hyprland's rules are for at most, in ms, if [`wait_for`]
 /// never ends them: for windows opened by hand later they would be wrong.
 const RULES_MS: u32 = 20_000;
 
-fn compositor() -> Option<WaylandCompositor> {
+pub fn compositor() -> Option<WaylandCompositor> {
     (detect_display_server() == DisplayServer::Wayland).then(detect_wayland_compositor)
 }
 
-/// What a window opened again starts as. If it's not [`APP_ID`], it's to be
-/// that once it's open.
-pub fn first_app_id() -> &'static str {
+/// What a window opened again starts as, or one that `takes_over` another's
+/// place. If it's not [`APP_ID`], it's to be that once it's in its place.
+pub fn first_app_id(takes_over: bool) -> &'static str {
     match compositor() {
+        Some(WaylandCompositor::Sway) if takes_over => APP_ID_RESTART,
         Some(WaylandCompositor::Sway) => APP_ID_AGAIN,
         _ => APP_ID,
     }
@@ -60,7 +66,7 @@ fn places(windows: &[Value], monitors: &[Value], pid: u32) -> HashMap<String, Pl
         // Full screen, it has another place and size than when it's not.
         let full = window["fullscreen"].as_u64() != Some(0);
         let floats = window["floating"].as_bool()?;
-        if workspace.is_empty() || (floats && full) {
+        if workspace.is_empty() || workspace == HIDDEN || (floats && full) {
             return None;
         }
         let floating = match floats {
@@ -92,10 +98,7 @@ pub fn open_again(windows: &[(String, Option<Place>)]) -> Result<()> {
     match compositor() {
         Some(WaylandCompositor::Hyprland) => eval(&rules(windows)),
         Some(WaylandCompositor::Sway) => {
-            let rule = format!(r#"no_focus [app_id="^{APP_ID_AGAIN}$"]"#);
-            let done = std::process::Command::new("swaymsg").arg(rule).output()?;
-            anyhow::ensure!(done.status.success(), "swaymsg failed");
-            Ok(())
+            swaymsg(&format!(r#"no_focus [app_id="^{APP_ID_AGAIN}$"]"#))
         }
         _ => Ok(()),
     }
@@ -121,12 +124,13 @@ pub fn wait_for(count: usize) -> bool {
     if compositor == Some(WaylandCompositor::Hyprland) {
         end_rules();
     }
-    first_app_id() != APP_ID
+    first_app_id(false) != APP_ID
 }
 
 /// How many windows of this process in Sway's tree are opened again.
 fn again_in(node: &Value) -> usize {
-    let is = node["app_id"] == APP_ID_AGAIN && node["pid"] == std::process::id();
+    let again = [APP_ID_AGAIN, APP_ID_RESTART];
+    let is = again.iter().any(|id| node["app_id"] == *id) && node["pid"] == std::process::id();
     let below = [&node["nodes"], &node["floating_nodes"]];
     let below = below.into_iter().filter_map(Value::as_array).flatten();
     usize::from(is) + below.map(again_in).sum::<usize>()
@@ -138,9 +142,21 @@ fn end_rules() {
     }
 }
 
+/// Have Sway do something.
+pub fn swaymsg(what: &str) -> Result<()> {
+    let done = std::process::Command::new("swaymsg")
+        .args(["--", what])
+        .output()?;
+    let said = String::from_utf8_lossy(&done.stderr);
+    anyhow::ensure!(done.status.success(), "swaymsg failed: {}", said.trim());
+    Ok(())
+}
+
 /// Run Lua in Hyprland. An error from before 0.57, which had none.
 pub fn eval(lua: &str) -> Result<()> {
-    let out = run_hyprctl(&["eval".into(), lua.into()])?;
+    let out = run_hyprctl(&["eval".into(), lua.into()]);
+    // Without the whole script in it.
+    let out = out.map_err(|e| anyhow::anyhow!(e.to_string().replace(lua, "...")))?;
     let said = String::from_utf8_lossy(&out);
     anyhow::ensure!(said.trim() == "ok", "Hyprland said {:?}", said.trim());
     Ok(())
@@ -248,6 +264,10 @@ mod tests {
                 json!({ "floating": true, "fullscreen": 2 }),
             ),
             window("Dopamisk", json!({ "pid": 8 })),
+            window(
+                "Dopamisk - Assets",
+                json!({ "workspace": { "name": HIDDEN } }),
+            ),
         ];
         let found = places(&windows, &monitors, 7);
         assert_eq!(found.len(), 2);

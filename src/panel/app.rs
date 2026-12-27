@@ -47,8 +47,9 @@ pub enum Mode {
     /// `dopamisk start`: with the daemon, the tray icon and its settings.
     WithDaemon,
     /// `dopamisk restart`: the same, going on where it was, so with its
-    /// windows also when it starts hidden.
-    Restarted,
+    /// windows also when it starts hidden. With the process ID of the old
+    /// one while `hand_over` puts these windows in the places of its own.
+    Restarted(Option<i32>),
     /// `dopamisk panel`: the window alone, for development. No tray
     /// (it would show on the desktop's real tray), and closing quits.
     Alone,
@@ -59,7 +60,7 @@ pub enum Mode {
 
 impl Mode {
     pub fn with_daemon(self) -> bool {
-        matches!(self, Mode::WithDaemon | Mode::Restarted)
+        matches!(self, Mode::WithDaemon | Mode::Restarted(_))
     }
 }
 
@@ -261,6 +262,7 @@ impl Panel {
             }
         }
         self.keep_open(cx);
+        self.wait_for_old(cx);
         self.listen(cx);
         self.tick(cx);
     }
@@ -302,6 +304,7 @@ impl Panel {
                 self.last_live = show;
                 self.shared.edit(cx, move |c| c.show_previews = show);
             }
+            UiRequest::HandOver => self.hand_over(cx),
             UiRequest::Quit => self.quit(cx),
             other => {
                 for screen in self.all_screens() {
@@ -629,7 +632,7 @@ impl Panel {
     }
 
     /// Write an edit still waiting for its debounce.
-    fn flush(&self, cx: &mut App) {
+    pub fn flush(&self, cx: &mut App) {
         self.shared.store.update(cx, |s, _| {
             let _ = s.flush();
         });

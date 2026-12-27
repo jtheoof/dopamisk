@@ -294,6 +294,58 @@ impl World {
     }
 }
 
+/// Another Dopamisk is about to stop this one: a refresh token EVE gives now
+/// would be lost.
+#[test]
+fn no_token_is_renewed_while_the_logins_are_held() {
+    let world = &world();
+    world.ask().unwrap();
+    let mine = || lock(&world.logins.held)[&ANA].clone();
+    let one = mine();
+    let (held, is_held) = mpsc::channel();
+    let (go_on, ended) = mpsc::channel::<()>();
+    std::thread::scope(|threads| {
+        // One that's asking EVE is waited for.
+        let asking = lock(&one);
+        let long = Duration::from_secs(60);
+        threads.spawn(move || world.logins.hold(&held, &ended, long));
+        let soon = Duration::from_millis(100);
+        assert!(is_held.recv_timeout(soon).is_err());
+        drop(asking);
+        is_held.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(one.try_lock().is_err() && world.logins.held.try_lock().is_err());
+        drop(go_on);
+    });
+    world.ask().unwrap();
+}
+
+#[test]
+fn the_logins_are_not_held_for_good() {
+    let world = world();
+    let (held, _is_held) = mpsc::channel();
+    let (_go_on, ended) = mpsc::channel();
+    world.logins.hold(&held, &ended, Duration::from_millis(10));
+    world.ask().unwrap();
+}
+
+#[test]
+fn what_the_keyring_did_not_take_is_tried_again_before_a_restart() {
+    // What the keyring has by then: the same, or a login made elsewhere.
+    for (has, keeps) in [("refresh0", "unkept"), ("elsewhere", "elsewhere")] {
+        let world = world();
+        let one = world.logins.held(ANA);
+        lock(&one).unkept = Some((CLIENT.into(), Token::new("unkept".into())));
+        lock(&one).kept = Some(Token::new("refresh0".into()));
+        lock(&world.drawer.records)[0].refresh = Some(Token::new(has.into()));
+        let (held, _is_held) = mpsc::channel();
+        let (go_on, ended) = mpsc::channel();
+        drop(go_on);
+        world.logins.hold(&held, &ended, Duration::ZERO);
+        assert_eq!(world.kept().unwrap().reveal(), keeps);
+        assert!(lock(&one).unkept.is_none());
+    }
+}
+
 /// Log in as the browser and the user would: the page, then the callback.
 fn log_in(world: &World, code: &str) -> Result<Login, Problem> {
     let callback = Callback::open(0).unwrap();
