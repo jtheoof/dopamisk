@@ -25,7 +25,7 @@ use crate::panel::kit::{icons, Button, ButtonRow, Link};
 use crate::panel::pilots::Viewer;
 use crate::panel::screens::intel_card::{self, Look};
 use crate::panel::screens::intel_rows::{part, source_icon};
-use crate::panel::screens::Shared;
+use crate::panel::screens::{tackled, Shared};
 use crate::panel::theme::{color, size, text};
 use crate::panel_bridge::{self, UiRequest};
 
@@ -192,6 +192,9 @@ impl Details {
             let lines = all.iter().map(|said| self.line(said, drawing));
             div().flex().flex_col().child(title).children(lines)
         });
+        let held = tackled::lately(self.system, shared, t, cx);
+        // Level with the rest.
+        let held = held.into_iter().map(|held| div().mx(-size::S8).child(held));
         div()
             .flex()
             .flex_col()
@@ -200,6 +203,7 @@ impl Details {
             .pr(size::S16)
             .pb(size::S12)
             .text_size(text::DETAIL)
+            .children(held)
             .children(there)
             .children(said)
             .child(div().pt(size::S8).child(self.buttons(shared, messages, cx)))

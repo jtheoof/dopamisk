@@ -24,6 +24,7 @@ mod ship_symbols;
 mod shortcuts;
 mod sound_picker;
 mod source_form;
+mod tackled;
 mod threats;
 
 use std::cell::Cell;
@@ -37,6 +38,7 @@ use gpui::{
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
+use super::crew::Crew;
 use super::eve_notifications::EveNotifications;
 use super::happened::Happened;
 use super::history::{Arrival, Place};
@@ -50,6 +52,7 @@ use super::places::Places;
 use super::standings::Standings;
 use super::store::Store;
 use super::structures::Structures;
+use super::tackled::Tackled;
 use super::waypoints::Waypoints;
 use crate::config::{Config, LiveSettings};
 use crate::eve_settings::accounts::Accounts;
@@ -246,6 +249,10 @@ pub struct Shared {
     pub pilots: Entity<Known>,
     /// Sites to mine, and when they're back.
     pub mining: Entity<Mining>,
+    /// What my characters fly, and who they are.
+    pub crew: Entity<Crew>,
+    /// Who of mine is held.
+    pub tackled: Entity<Tackled>,
     /// Where the threat watchers look, and what they see there.
     pub regions: Entity<Regions>,
 }

@@ -54,6 +54,8 @@ pub mod size {
     pub const INTEL_NARROW: Pixels = px(480.);
     /// A line of a list of messages: a compact one's whole row.
     pub const MESSAGE_LINE: Pixels = px(24.);
+    /// A line of a text area.
+    pub const TEXT_LINE: Pixels = px(20.);
     /// A picture in a message, and in a compact row's, which stays as high.
     pub const MESSAGE_PICTURE: Pixels = px(28.);
     pub const MESSAGE_PICTURE_SMALL: Pixels = px(20.);
@@ -157,6 +159,8 @@ pub mod size {
     pub const LAYOUT_STRIP: Pixels = px(66.);
     /// The field of a colour, "#RRGGBB".
     pub const COLOR_FIELD: Pixels = px(96.);
+    /// The longest name of a ship.
+    pub const SHIP_FIELD: Pixels = px(220.);
     /// The previews' settings beside it, and how wide the window is then.
     pub const LAYOUT_SIDE: Pixels = px(340.);
     pub const LAYOUT_BESIDE: Pixels = px(1000.);
@@ -337,6 +341,9 @@ pub mod size {
     /// The scanner's buttons are icons alone in a narrower window: the tabs
     /// need room beside them.
     pub const SCANNER_LABELS: Pixels = px(900.);
+    /// A picture in a row, and the ring of a portrait.
+    pub const ROW_PICTURE: Pixels = px(24.);
+    pub const FACE_RING: Pixels = px(2.);
     /// The narrowest a column of the d-scan's parts gets.
     pub const PART_MIN: Pixels = px(280.);
     /// Its lines' amounts ("3", "12.1 AU") and "2 on grid" before them,
@@ -350,6 +357,10 @@ pub mod size {
     pub const POPUP_H_MIN: Pixels = px(240.);
     /// The cross that dismisses one.
     pub const POPUP_CLOSE: Pixels = px(24.);
+    /// The red edge of the screen when one of mine is held, and how far it
+    /// shines inwards.
+    pub const SCREEN_EDGE: Pixels = px(3.);
+    pub const SCREEN_EDGE_SHINE: Pixels = px(34.);
     /// The words before each of a notification's details.
     pub const NOTE_LABEL: Pixels = px(76.);
     /// Rift's spacing steps.

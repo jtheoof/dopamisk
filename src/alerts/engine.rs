@@ -24,6 +24,7 @@ use crate::intel::website::{judged, Count, Sides, Watch};
 use crate::notifications::{Nearest, Notification, Origin, Own};
 use crate::notify::Urgency;
 use crate::standings::Standings;
+use crate::tackled::Holder;
 use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
@@ -64,11 +65,21 @@ struct Rest {
     rule: Rule,
     /// Of my characters, for what happens in the game.
     character: Option<String>,
-    /// For what EVE notifies of: the type, and what it's about. For what
+    /// For what happens in the game: its sort. For what EVE notifies of: the
+    /// type, and what it's about. For what
     /// an intel watcher sees: what, and the system.
     event: Option<(String, u64)>,
     at: i64,
     system: Option<usize>,
+}
+
+impl Rest {
+    fn lasts(&self) -> i64 {
+        i64::from(match self.character {
+            Some(_) => self.rule.pause_in_game(),
+            None => self.rule.repeat_secs,
+        })
+    }
 }
 
 /// A character in combat, whose end a rule waits for.
@@ -113,6 +124,8 @@ pub struct Engine {
     fits: Vec<String>,
     /// What was last said or happened, if a rule asks for it, also then.
     asked: Option<Notification>,
+    /// See [`Engine::take_sound_of_tackle`].
+    of_tackle: Option<Sound>,
 }
 
 impl Engine {
@@ -134,6 +147,7 @@ impl Engine {
             sounded: None,
             fits: Vec::new(),
             asked: None,
+            of_tackle: None,
         }
     }
 
@@ -148,6 +162,12 @@ impl Engine {
     /// asks for it, whether it alerted or was held back.
     pub fn take_asked(&mut self) -> Option<Notification> {
         self.asked.take()
+    }
+
+    /// The sound of what just [`Engine::happened`], if one of those that alert
+    /// asks for being scrambled itself, not for any attack.
+    pub fn take_sound_of_tackle(&mut self) -> Option<Sound> {
+        self.of_tackle.take()
     }
 
     /// The rules that count from now on. One that was changed starts
@@ -631,18 +651,29 @@ impl Engine {
 
     /// Something happened to one of my characters.
     pub fn happened(&mut self, happened: &Happened, now: i64) -> Option<Alert> {
-        self.asked = None;
+        (self.asked, self.of_tackle) = (None, None);
         if !self.is_news(happened.time, now, FRESH) {
             return None;
         }
+        self.fight(happened, now);
         let character = &happened.character;
-        if let Some(opponent) = happened.event.opponent() {
-            self.fight(character, opponent, now);
-        }
-        let rules: Vec<Rule> = (self.rules.iter())
-            .filter(|r| matches!(&r.when, When::Game(game) if game.matches(&happened.event)))
+        let mut rules: Vec<Rule> = (self.rules.iter())
+            .filter(|r| {
+                let game = r.when.happens();
+                game.is_some_and(|game| game.matches(happened))
+            })
             .cloned()
             .collect();
+        let mut of_tackle = Vec::new();
+        if let Event::ScrambledBy(_) = &happened.event {
+            let asks = |r: &Rule| {
+                let game = r.when.happens();
+                game.is_some_and(|game| game.of.contains(&Happening::Scrambled))
+            };
+            // The first one's sound is played.
+            rules.sort_by_key(|r| !asks(r));
+            of_tackle.extend(rules.iter().filter(|r| asks(r)).map(|r| r.sound.clone()));
+        }
         let (title, line) = happened.event.words(character);
         let note = Notification {
             title,
@@ -652,7 +683,12 @@ impl Engine {
             }),
             ..Notification::new(happened.time, Origin::Game, line)
         };
-        self.unless_resting(rules, Some(character), note, now)
+        // What's of another sort is news, also right after this.
+        let sort = (happened.event.sort().to_string(), 0);
+        let alert = self.unless_resting(rules, Some((character, sort)), note, now);
+        let sound = alert.as_ref().map(|a| a.sound.clone());
+        self.of_tackle = sound.filter(|s| of_tackle.contains(s)).flatten();
+        alert
     }
 
     /// The alert of those of `rules`, which all ask for this, that don't
@@ -660,7 +696,7 @@ impl Engine {
     fn unless_resting(
         &mut self,
         mut rules: Vec<Rule>,
-        character: Option<&String>,
+        character: Option<(&String, (String, u64))>,
         note: Notification,
         now: i64,
     ) -> Option<Alert> {
@@ -674,12 +710,13 @@ impl Engine {
         if !self.has_room(now) {
             return None;
         }
-        rules.retain(|r| !self.rests(r, character, now));
+        let (character, event) = character.unzip();
+        rules.retain(|r| !self.rests(r, character, &event, now));
         for rule in &rules {
             self.rest(Rest {
                 rule: rule.clone(),
                 character: character.cloned(),
-                event: None,
+                event: event.clone(),
                 at: now,
                 system: None,
             });
@@ -688,15 +725,21 @@ impl Engine {
     }
 
     /// A character fights: the rules that wait for the end of it.
-    fn fight(&mut self, character: &str, opponent: &str, now: i64) {
+    fn fight(&mut self, happened: &Happened, now: i64) {
+        let Some(opponent) = happened.event.opponent() else {
+            return;
+        };
+        let character = &happened.character;
         for rule in &self.rules {
-            let When::Game(game) = &rule.when else {
+            let Some(game) = rule.when.happens() else {
                 continue;
             };
-            if !game.of.contains(&Happening::CombatOver) || !game.chooses(opponent) {
+            if !game.of.contains(&Happening::CombatOver)
+                || !game.chooses(opponent, happened.shows_more)
+            {
                 continue;
             }
-            let same = |f: &&mut Fight| f.rule == *rule && f.character == character;
+            let same = |f: &&mut Fight| f.rule == *rule && f.character == *character;
             match self.fights.iter_mut().find(same) {
                 Some(fight) => {
                     fight.last = now;
@@ -704,7 +747,7 @@ impl Engine {
                 }
                 None => self.fights.push(Fight {
                     rule: rule.clone(),
-                    character: character.into(),
+                    character: character.clone(),
                     last: now,
                     opponent: opponent.into(),
                 }),
@@ -723,9 +766,9 @@ impl Engine {
         if !self.has_room(now) {
             return Vec::new();
         }
-        let over = |f: &mut Fight| match &f.rule.when {
-            When::Game(game) => now - f.last >= i64::from(game.over_secs),
-            _ => true,
+        let over = |f: &mut Fight| match f.rule.when.happens() {
+            Some(game) => now - f.last >= i64::from(game.over_secs),
+            None => true,
         };
         let over: Vec<Fight> = self.fights.extract_if(.., over).collect();
         let mut alerts = Vec::new();
@@ -749,11 +792,18 @@ impl Engine {
         alerts
     }
 
-    fn rests(&self, rule: &Rule, character: Option<&String>, now: i64) -> bool {
+    fn rests(
+        &self,
+        rule: &Rule,
+        character: Option<&String>,
+        event: &Option<(String, u64)>,
+        now: i64,
+    ) -> bool {
         self.rests.iter().any(|r| {
             r.rule == *rule
                 && r.character.as_ref() == character
-                && now - r.at < i64::from(rule.repeat_secs)
+                && r.event == *event
+                && now - r.at < r.lasts()
         })
     }
 
@@ -763,7 +813,7 @@ impl Engine {
             (&r.character, &r.event) == (&rest.character, &rest.event) && r.rule == rest.rule
         };
         // Nor does that of an event once it's over: there are ever new ones.
-        let over = |r: &Rest| r.event.is_some() && rest.at - r.at >= i64::from(r.rule.repeat_secs);
+        let over = |r: &Rest| r.event.is_some() && rest.at - r.at >= r.lasts();
         self.rests.retain(|r| !same(r) && !over(r));
         self.rests.push(rest);
     }
@@ -825,6 +875,14 @@ pub fn urgency(rules: &[&Rule]) -> Urgency {
 impl Alert {
     fn does_something(&self) -> bool {
         self.popup || self.desktop || self.sound.is_some()
+    }
+
+    /// The rest of it, where the tackled alert does a part of it: there's a
+    /// card, or a sound.
+    pub fn beside_tackled(mut self, card: bool, sound: bool) -> Option<Alert> {
+        self.popup &= !card;
+        self.sound.take_if(|_| sound);
+        self.does_something().then_some(self)
     }
 }
 
@@ -1115,26 +1173,28 @@ impl Chat {
 
 impl Game {
     /// Whether the rule is about a fight with them.
-    fn chooses(&self, opponent: &str) -> bool {
+    fn chooses(&self, opponent: &str, shows_more: bool) -> bool {
         let has = |name: &String| opponent.to_lowercase().contains(&name.to_lowercase());
-        self.name.as_ref().is_none_or(has)
+        let is_rat = || self.only_players && Holder::read(opponent, shows_more).is_rat;
+        self.name.as_ref().is_none_or(has) && !is_rat()
     }
 
-    fn matches(&self, event: &Event) -> bool {
+    fn matches(&self, happened: &Happened) -> bool {
+        let chooses = |who: &str| self.chooses(who, happened.shows_more);
         let any = |of: &[Happening]| of.iter().any(|h| self.of.contains(h));
-        match event {
+        match &happened.event {
             // Being held is being attacked, too.
             Event::ScrambledBy(who) => {
                 any(&[
                     Happening::Scrambled,
                     Happening::Attacked,
                     Happening::InCombat,
-                ]) && self.chooses(who)
+                ]) && chooses(who)
             }
             Event::AttackedBy(who) => {
-                any(&[Happening::Attacked, Happening::InCombat]) && self.chooses(who)
+                any(&[Happening::Attacked, Happening::InCombat]) && chooses(who)
             }
-            Event::Attacking(whom) => any(&[Happening::InCombat]) && self.chooses(whom),
+            Event::Attacking(whom) => any(&[Happening::InCombat]) && chooses(whom),
             Event::DecloakedBy(what) => {
                 let what = what.to_lowercase();
                 any(&[Happening::Decloaked])
@@ -1143,15 +1203,29 @@ impl Game {
             Event::OutOfCharges(_) => any(&[Happening::OutOfCharges]),
             Event::AsteroidDepleted(_) => any(&[Happening::AsteroidDepleted]),
             Event::InvitedBy(_) => any(&[Happening::Invited]),
+            // For the tackled alert alone.
+            Event::JumpedTo(_) => false,
         }
     }
 }
 
 impl Event {
-    fn opponent(&self) -> Option<&str> {
+    pub fn opponent(&self) -> Option<&str> {
         match self {
             Event::AttackedBy(who) | Event::Attacking(who) | Event::ScrambledBy(who) => Some(who),
             _ => None,
+        }
+    }
+
+    /// What rests together: a fight is one thing.
+    fn sort(&self) -> &'static str {
+        match self {
+            Event::AttackedBy(_) | Event::Attacking(_) | Event::ScrambledBy(_) => "fight",
+            Event::DecloakedBy(_) => "decloaked",
+            Event::OutOfCharges(_) => "charges",
+            Event::AsteroidDepleted(_) => "asteroid",
+            Event::InvitedBy(_) => "invited",
+            Event::JumpedTo(_) => "jumped",
         }
     }
 
@@ -1186,6 +1260,7 @@ impl Event {
                 format!("{character} is invited to a conversation"),
                 format!("By {who}"),
             ),
+            Event::JumpedTo(system) => (format!("{character} jumped"), format!("To {system}")),
         }
     }
 }
@@ -1855,6 +1930,7 @@ mod tests {
             time,
             character: character.into(),
             event,
+            shows_more: true,
         };
         let rat = || "Dire Guristas Infiltrator".to_string();
         let mut chosen = of(&[Happening::Attacked]);
@@ -1926,6 +2002,112 @@ mod tests {
     }
 
     #[test]
+    fn an_alert_beside_the_tackled_one_has_no_card_alone() {
+        let scrambled = super::Game {
+            of: vec![Happening::Scrambled],
+            ..Default::default()
+        };
+        let mut own = rule(When::Game(scrambled));
+        own.desktop = true;
+        let mut game = game(vec![own]);
+        let mut held = |time: i64| {
+            let happened = Happened {
+                time,
+                character: "Mia".into(),
+                event: Event::ScrambledBy("Dire Guristas Infiltrator".into()),
+                shows_more: true,
+            };
+            game.engine.happened(&happened, time)
+        };
+        let alert = held(1001).unwrap();
+        assert!(alert.popup);
+        let beside = alert.beside_tackled(true, false).unwrap();
+        assert!(!beside.popup && beside.desktop && beside.sound.is_some());
+        // With its own pause.
+        assert_eq!(held(1010), None);
+        let mut card_only = held(1100).unwrap();
+        (card_only.desktop, card_only.sound) = (false, None);
+        assert_eq!(card_only.clone().beside_tackled(true, false), None);
+        // Nor a sound of its own, where Tackled plays one.
+        let sounds = held(1200).unwrap();
+        assert!(sounds.sound.is_some() && sounds.popup);
+        let beside = sounds.beside_tackled(false, true).unwrap();
+        assert!(beside.sound.is_none() && beside.popup);
+    }
+
+    #[test]
+    fn only_an_alert_for_just_that_has_the_sound_of_a_tackle() {
+        let of = |of: &[Happening], sound: BuiltIn| {
+            let mut rule = rule(When::Game(super::Game {
+                of: of.to_vec(),
+                ..Default::default()
+            }));
+            rule.sound = Some(Sound::BuiltIn(sound));
+            rule
+        };
+        use Happening::*;
+        let (bell, ping) = (BuiltIn::Bell, BuiltIn::Ping);
+        let sound = |rules: Vec<Rule>, event: fn(String) -> Event| {
+            let mut game = game(rules);
+            let event = event("Sabre [CORP] [Rook Dane]".into());
+            let happened = Happened {
+                time: 1001,
+                character: "Mia".into(),
+                event,
+                shows_more: true,
+            };
+            game.engine.happened(&happened, 1001);
+            game.engine.take_sound_of_tackle()
+        };
+        let attacked = || of(&[Attacked, InCombat], ping);
+        let scrambled = || of(&[Scrambled], bell);
+        assert_eq!(sound(vec![attacked()], Event::ScrambledBy), None);
+        let both = sound(vec![attacked(), scrambled()], Event::ScrambledBy);
+        assert_eq!(both, Some(Sound::BuiltIn(bell)));
+        assert_eq!(
+            sound(vec![attacked(), scrambled()], Event::AttackedBy),
+            None
+        );
+    }
+
+    #[test]
+    fn threats_that_happen_to_a_character() {
+        let threat = |only_players| {
+            When::Threat(crate::alerts::rules::Threat {
+                of: vec![crate::local_scan::Watch::Local],
+                happens: super::Game {
+                    of: Happening::THREATS.to_vec(),
+                    only_players,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        };
+        let rat = "Dire Guristas Infiltrator";
+        let mut game = game(vec![rule(threat(true))]);
+        let mut came = |event: Event, time: i64| {
+            let happened = Happened {
+                time,
+                character: "Mia".into(),
+                event,
+                shows_more: true,
+            };
+            game.engine.happened(&happened, time).map(|a| a.note.title)
+        };
+        let by = |who: &str| Event::AttackedBy(who.into());
+        assert_eq!(came(by(rat), 1001), None);
+        let player = "Rook Dane[WOLF](Sabre)";
+        assert_eq!(came(by(player), 1002).as_deref(), Some("Mia is attacked"));
+        // The same fight.
+        assert_eq!(came(Event::Attacking(player.into()), 1003), None);
+        // Something else: the pause is that of each sort.
+        let decloaked = came(Event::DecloakedBy("Wreck".into()), 1004);
+        assert_eq!(decloaked.as_deref(), Some("Mia is decloaked"));
+        assert_eq!(came(by(player), 1061), None);
+        assert!(came(by(player), 1062).is_some());
+    }
+
+    #[test]
     fn what_is_held_back_was_asked_for() {
         let mut game = game(vec![rule(When::Chat(Chat {
             text: vec!["logi".into()],
@@ -1954,6 +2136,7 @@ mod tests {
                 time,
                 character: "Mia".into(),
                 event: Event::AttackedBy("Guristas Arrogator".into()),
+                shows_more: true,
             };
             assert_eq!(game.engine.happened(&hit, time), None);
         }

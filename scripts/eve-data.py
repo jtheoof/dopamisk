@@ -212,6 +212,11 @@ def build_types(tables, source):
         ),
         # [typeID, groupID]: a d-scan gives their name
         "unnamed": sorted([t["typeID"], t["groupID"]] for t in scanned),
+        # The names of NPCs, to tell a rat from a player in the game log
+        "npcs": sorted(
+            {" ".join(t["name"].get("en", "").split()) for t in tables["types"] if category(t) == "Entity"}
+            - {""}
+        ),
     }
 
 

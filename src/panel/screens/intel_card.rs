@@ -135,7 +135,11 @@ pub fn worst(pilots: &[u64], look: &Look) -> Option<Badge> {
 
 /// A system's name and its security, in its colour.
 pub fn named(system: usize, look: &Look) -> Div {
-    let system = &look.data.systems[system];
+    place(system, look.t)
+}
+
+pub fn place(system: usize, t: &Tokens) -> Div {
+    let system = &eve_data::universe().systems[system];
     let security = rounded_security(system.security);
     div()
         .flex()
@@ -143,12 +147,11 @@ pub fn named(system: usize, look: &Look) -> Div {
         .gap(size::S4)
         .child(
             div()
-                .text_color(color(look.t.text_strong))
+                .text_color(color(t.text_strong))
                 .child(system.name.clone()),
         )
         .child(
-            inked(div(), Rgb(security_color(system.security)), look.t)
-                .child(format!("{security:.1}")),
+            inked(div(), Rgb(security_color(system.security)), t).child(format!("{security:.1}")),
         )
 }
 

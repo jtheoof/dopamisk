@@ -702,7 +702,7 @@ mod tests {
     fn rule(of: &[Watch]) -> Rule {
         let when = When::Threat(Threat {
             of: of.to_vec(),
-            names: false,
+            ..Default::default()
         });
         Rule::new(when, BuiltIn::Warning)
     }

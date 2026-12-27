@@ -11,6 +11,7 @@ use futures::StreamExt as _;
 use gpui::{prelude::*, App, Context, Entity, Global, QuitMode, Window, WindowId};
 use gpui_base::{set_reduce_motion_preference, ReduceMotionPreference};
 
+use super::crew::Crew;
 use super::dock::Dock;
 use super::eve_notifications::EveNotifications;
 use super::happened::Happened;
@@ -25,6 +26,7 @@ use super::screens::{self, AnyScreen, Regions, Shared, Status};
 use super::standings::Standings;
 use super::store::Store;
 use super::structures::Structures;
+use super::tackled::Tackled;
 use super::waypoints::Waypoints;
 use super::windows::{Feature, FeatureId, Own, Owned};
 use super::{kit, layer, theme};
@@ -152,7 +154,11 @@ impl Panel {
         let elsewhere = alone && !matches!(mode, Mode::Window(UiRequest::ShowOnMap(_)));
         let eve = EveNotifications::start(&store, &logins, !alone, cx);
         let sources = IntelSources::start(&store, &standings, &intel, !elsewhere, cx);
+        let pilots = cx.new(|_| Known::default());
+        let crew = Crew::start(&store, &logins, !alone, cx);
         let shared = Shared {
+            tackled: Tackled::start(&store, &intel, &logins, &crew, cx),
+            crew,
             store: store.clone(),
             live,
             status,
@@ -166,7 +172,7 @@ impl Panel {
             structures: Structures::new(&logins, cx),
             waypoints: Waypoints::new(cx),
             places: Places::new(&logins, cx),
-            pilots: cx.new(|_| Known::default()),
+            pilots,
             regions: cx.new(|_| Regions::new(&store)),
         };
         let screens = screens::all(&shared, cx);

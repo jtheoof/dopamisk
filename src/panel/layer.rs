@@ -5,7 +5,8 @@
 //!   connector name, kept up to date as they come and go. Built once, by
 //!   [`init`]; [`screens`] is the entity to read and observe.
 //! - [`display`]: a screen's id in gpui, to open a window on it.
-//! - [`options`]: what to open such a window with.
+//! - [`options`]: what to open such a window with, and [`options_at`] at a
+//!   place on the desktop.
 //!
 //! What to know of them:
 //!
@@ -28,11 +29,12 @@
 
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
 use gpui::{
-    point, prelude::*, App, Bounds, Context, DisplayId, Edges, Entity, Global, Pixels, Size,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    canvas, point, prelude::*, px, AnyWindowHandle, App, Bounds, Context, DisplayId, Edges, Entity,
+    Global, Pixels, Size, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
 };
 
 use crate::config::OutputChoice;
+use crate::panel::theme::size;
 use crate::preview_layout::{Monitor, Rect};
 
 /// What the compositor said, asked on a connection of our own: gpui
@@ -209,6 +211,46 @@ pub fn options(
         app_id: Some("dopamisk".into()),
         ..Default::default()
     }
+}
+
+/// A window at `rect`, on the desktop, of the monitor `on`, that takes
+/// neither the keyboard nor room.
+pub fn options_at(on: &Monitor, rect: Rect, cx: &App) -> Option<WindowOptions> {
+    let long = |n: i32| px(n as f32);
+    let margin = Edges {
+        top: long(rect.y - on.rect.y),
+        left: long(rect.x - on.rect.x),
+        ..Edges::default()
+    };
+    let mut options = options(
+        "dopamisk-alert",
+        display(&on.name, cx)?,
+        Anchor::TOP | Anchor::LEFT,
+        gpui::size(long(rect.w), long(rect.h)),
+        margin,
+    );
+    if let WindowKind::LayerShell(layer) = &mut options.kind {
+        // Where it was put, also over a bar: as the previews.
+        layer.exclusive_zone = Some(-size::LINE);
+    }
+    Some(options)
+}
+
+/// Close one.
+pub fn remove(window: AnyWindowHandle, cx: &mut App) {
+    cx.defer(move |cx| {
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+    });
+}
+
+/// Where the window has the pointer: elsewhere, clicks go to what's under it.
+pub fn take_clicks(on: Option<Bounds<Pixels>>) -> impl IntoElement {
+    canvas(
+        move |_, window, _| window.set_input_region(Some(on.as_slice())),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0()
 }
 
 /// Asking the compositor, on a connection of its own that's closed after.

@@ -6,6 +6,7 @@ use crate::eve_notifications::kinds::Group;
 use crate::local_scan::Watch;
 use crate::notifications::reason;
 use crate::notify::Urgency;
+use crate::tackled::Tackled;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -19,6 +20,8 @@ pub struct AlertSettings {
     pub groups_off: Vec<String>,
     /// `[alerts.popup]`.
     pub popup: PopupSettings,
+    /// `[alerts.tackled]`: the one there's from the start.
+    pub tackled: Tackled,
     /// `[[alerts.rules]]`.
     pub rules: Vec<Rule>,
     /// Those there that make no sense, from a typo or a later version.
@@ -35,6 +38,8 @@ struct Written {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     groups_off: Vec<String>,
     popup: PopupSettings,
+    #[serde(skip_serializing_if = "Tackled::is_untouched")]
+    tackled: Tackled,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     rules: Vec<WrittenRule>,
 }
@@ -58,6 +63,7 @@ impl From<Written> for AlertSettings {
             volume: written.volume.min(100) as u8,
             groups_off: written.groups_off,
             popup: written.popup,
+            tackled: written.tackled,
             rules: Vec::new(),
             unread: Vec::new(),
         };
@@ -79,6 +85,7 @@ impl From<AlertSettings> for Written {
             volume: settings.volume.into(),
             groups_off: settings.groups_off,
             popup: settings.popup,
+            tackled: settings.tackled,
             rules: rules.chain(unread).collect(),
         }
     }
@@ -98,6 +105,7 @@ impl Default for AlertSettings {
             volume: 70,
             groups_off: Vec::new(),
             popup: PopupSettings::default(),
+            tackled: Tackled::default(),
             rules: Vec::new(),
             unread: Vec::new(),
         }
@@ -259,6 +267,17 @@ impl Rule {
     /// Whether who they are is looked up: only where it can be shown.
     pub fn looks_up(&self) -> bool {
         self.popup && matches!(&self.when, When::Threat(t) if t.names)
+    }
+
+    /// The pause after something that happened to a character. A fight goes on
+    /// and on, while each hostile who comes is news: "each time" is meant for
+    /// those where a rule has both.
+    pub fn pause_in_game(&self) -> u32 {
+        match &self.when {
+            When::Threat(t) if self.repeat_secs == 0 && t.happens.of.is_empty() => 0,
+            When::Threat(t) if self.repeat_secs == 0 && !t.of.is_empty() => a_minute(),
+            _ => self.repeat_secs,
+        }
     }
 
     /// With a notification, a sound, and what's usual for its kind.
@@ -543,6 +562,9 @@ pub struct Game {
     /// Decloaked: not by what has any of these in its name.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub decloaked_not_by: Vec<String>,
+    /// In combat: a rat doesn't count.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub only_players: bool,
     /// Combat is over after so many seconds without any.
     pub over_secs: u32,
 }
@@ -553,13 +575,43 @@ impl Default for Game {
             of: Vec::new(),
             name: None,
             decloaked_not_by: Vec::new(),
+            only_players: false,
             over_secs: 30,
         }
     }
 }
 
+impl Game {
+    /// "one of your characters is attacked by a player".
+    fn words(&self) -> String {
+        let what: Vec<String> = (self.of.iter())
+            .map(|&h| {
+                let words = match self.only_players {
+                    true => h.by_players(),
+                    false => h.words(),
+                };
+                match h {
+                    Happening::CombatOver => format!("{words} for {}", duration(self.over_secs)),
+                    _ => words.to_string(),
+                }
+            })
+            .collect();
+        let what = if what.is_empty() {
+            "…".to_string()
+        } else {
+            any_of(&what)
+        };
+        let combat = self.of.iter().any(|h| h.is_combat());
+        let with = match self.name.as_ref().filter(|_| combat) {
+            Some(name) => format!(", with “{name}” in the enemy's name"),
+            None => String::new(),
+        };
+        format!("one of your characters {what}{with}")
+    }
+}
+
 /// Any of `of` sees more than before: hostiles in Local, or entries of the
-/// overview.
+/// overview. Or any of `happens` does.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Threat {
@@ -568,6 +620,13 @@ pub struct Threat {
     /// to EVE's public API, and the pilots' IDs to zKillboard.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub names: bool,
+    /// What happens to one of my characters, and is a threat.
+    #[serde(skip_serializing_if = "nothing_happens")]
+    pub happens: Game,
+}
+
+fn nothing_happens(happens: &Game) -> bool {
+    happens.of.is_empty()
 }
 
 /// Any of `of` is what EVE notifies of.
@@ -600,11 +659,16 @@ pub enum Happening {
 }
 
 impl Happening {
-    pub const ALL: [Happening; 8] = [
+    /// Those of an alert for threats. [`Happening::Scrambled`] has an alert of
+    /// its own since ([`Tackled`]): a rule from before keeps it.
+    pub const THREATS: [Happening; 3] = [
         Happening::Attacked,
-        Happening::Scrambled,
         Happening::Decloaked,
         Happening::InCombat,
+    ];
+
+    /// The others, that one waits for.
+    pub const WHILE_PLAYING: [Happening; 4] = [
         Happening::CombatOver,
         Happening::OutOfCharges,
         Happening::AsteroidDepleted,
@@ -624,6 +688,11 @@ impl Happening {
         }
     }
 
+    /// In a rule from before the two were apart, too.
+    pub fn is_threat(self) -> bool {
+        self == Happening::Scrambled || Happening::THREATS.contains(&self)
+    }
+
     /// Whether it's with somebody, whom `Game::name` can choose.
     pub fn is_combat(self) -> bool {
         use Happening::*;
@@ -641,6 +710,17 @@ impl Happening {
             Happening::OutOfCharges => "runs out of charges",
             Happening::AsteroidDepleted => "depletes an asteroid",
             Happening::Invited => "is invited to a conversation",
+        }
+    }
+
+    /// The same where a rat doesn't count.
+    fn by_players(self) -> &'static str {
+        match self {
+            Happening::Attacked => "is attacked by a player",
+            Happening::Scrambled => "is warp scrambled by a player",
+            Happening::InCombat => "is in combat with a player",
+            Happening::CombatOver => "is out of combat with players",
+            _ => self.words(),
         }
     }
 }
@@ -744,6 +824,16 @@ pub fn duration(secs: u32) -> String {
 }
 
 impl When {
+    /// What it asks for of what the game logs say.
+    pub fn happens(&self) -> Option<&Game> {
+        match self {
+            When::Game(game) => Some(game),
+            When::Threat(threat) => Some(&threat.happens),
+            _ => None,
+        }
+        .filter(|game| !game.of.is_empty())
+    }
+
     /// How urgent the desktop's notification is unless one is chosen: a
     /// hostile isn't for Do Not Disturb to hold back.
     pub fn usual_urgency(&self) -> Urgency {
@@ -759,7 +849,7 @@ impl When {
     /// news. EVE tells of the same attack again and again.
     pub fn usual_pause(&self) -> u32 {
         match self {
-            When::Threat(_) => 0,
+            When::Threat(t) if t.happens.of.is_empty() => 0,
             When::Eve(_) => 3600,
             _ => a_minute(),
         }
@@ -793,7 +883,9 @@ impl When {
             When::Chat(_) => None,
             When::Game(g) if g.of.is_empty() => Some("Choose what happens."),
             When::Game(_) => None,
-            When::Threat(t) if t.of.is_empty() => Some("Choose what's seen."),
+            When::Threat(t) if t.of.is_empty() && t.happens.of.is_empty() => {
+                Some("Choose what sets it off.")
+            }
             When::Threat(_) => None,
             When::Eve(e) if e.of.is_empty() => Some("Choose what EVE notifies you of."),
             When::Eve(_) => None,
@@ -874,28 +966,7 @@ impl When {
                 let channel = c.channel.as_deref().unwrap_or("any channel");
                 format!("When {who} {what} in {channel}")
             }
-            When::Game(g) => {
-                let what: Vec<String> =
-                    g.of.iter()
-                        .map(|&h| match h {
-                            Happening::CombatOver => {
-                                format!("{} for {}", h.words(), duration(g.over_secs))
-                            }
-                            _ => h.words().to_string(),
-                        })
-                        .collect();
-                let what = if what.is_empty() {
-                    "…".to_string()
-                } else {
-                    any_of(&what)
-                };
-                let combat = g.of.iter().any(|h| h.is_combat());
-                let with = match g.name.as_ref().filter(|_| combat) {
-                    Some(name) => format!(", with “{name}” in the enemy's name"),
-                    None => String::new(),
-                };
-                format!("When one of your characters {what}{with}")
-            }
+            When::Game(g) => format!("When {}", g.words()),
             When::Threat(t) => {
                 let seen = [
                     (Watch::Local, "a hostile shows up in Local"),
@@ -903,9 +974,12 @@ impl When {
                 ];
                 let seen = seen.into_iter().filter(|(watch, _)| t.of.contains(watch));
                 let seen: Vec<String> = seen.map(|(_, says)| says.to_string()).collect();
-                match &seen[..] {
-                    [] => "When … is seen".to_string(),
-                    seen => format!("When {}", any_of(seen)),
+                let mine = (!t.happens.of.is_empty()).then(|| t.happens.words());
+                match (mine, &seen[..]) {
+                    (None, []) => "When …".to_string(),
+                    (None, seen) => format!("When {}", any_of(seen)),
+                    (Some(mine), []) => format!("When {mine}"),
+                    (Some(mine), seen) => format!("When {mine}, or {}", any_of(seen)),
                 }
             }
             When::Eve(e) => {
@@ -994,6 +1068,10 @@ impl Rule {
             [one, ..] => one.clone(),
         };
         let mut sentence = match self.repeat_secs {
+            0 if self.pause_in_game() > 0 => format!(
+                "{what}, each time, but at most once in {} for what happens to a character",
+                duration(self.pause_in_game())
+            ),
             0 => format!("{what}, each time"),
             secs => {
                 // Its pause is for more of the same, not for all of it.
@@ -1112,6 +1190,37 @@ mod tests {
             When::Game(game.clone()).sentence(),
             "When one of your characters runs out of charges"
         );
+        game.of = vec![Happening::Attacked];
+        (game.only_players, game.name) = (true, None);
+        let mut threat = Threat {
+            of: vec![Watch::Local],
+            happens: game.clone(),
+            ..Default::default()
+        };
+        let mut mixed = Rule::new(When::Threat(threat.clone()), BuiltIn::Warning);
+        assert_eq!(
+            mixed.when.sentence(),
+            "When one of your characters is attacked by a player, or a hostile shows up in Local"
+        );
+        assert_eq!((mixed.repeat_secs, mixed.pause_in_game()), (60, 60));
+        // Each hostile, but not each shot.
+        mixed.repeat_secs = 0;
+        assert_eq!(mixed.pause_in_game(), 60);
+        assert!(mixed
+            .then()
+            .ends_with("at most once in 1 minute for what happens to a character"));
+        threat.of.clear();
+        mixed.when = When::Threat(threat.clone());
+        assert_eq!(mixed.pause_in_game(), 0, "as it was chosen");
+        assert_eq!(
+            mixed.when.sentence(),
+            "When one of your characters is attacked by a player"
+        );
+        let text = toml::to_string(&mixed).unwrap();
+        assert_eq!(toml::from_str::<Rule>(&text).unwrap(), mixed);
+        threat = toml::from_str("of = [\"local\"]").unwrap();
+        assert!(!toml::to_string(&threat).unwrap().contains("happens"));
+        game.of = vec![Happening::OutOfCharges];
         let mut rule = Rule::new(When::Game(game), BuiltIn::Chime);
         assert_eq!(
             rule.then(),
@@ -1251,6 +1360,7 @@ mod tests {
         rule.when = When::Threat(Threat {
             of: vec![Watch::Grid],
             names: true,
+            ..Default::default()
         });
         assert!(rule.looks_up() && rule.then().contains("with who they are"));
         rule.popup = false;
@@ -1337,6 +1447,7 @@ mod tests {
         settings.popup.spot = Spot::BottomLeft;
         settings.rules[3].sound = Some(Sound::File("/home/ana/horn.ogg".into()));
         settings.rules[2].urgency = Urgency::Low;
+        settings.tackled.sound = None;
         let text = toml::to_string_pretty(&settings).unwrap();
         assert_eq!(toml::from_str::<AlertSettings>(&text).unwrap(), settings);
         assert_eq!(text.matches("urgency").count(), 1, "{text}");
@@ -1351,6 +1462,7 @@ mod tests {
         "#;
         let read: AlertSettings = toml::from_str(short).unwrap();
         assert_eq!(read.volume, 70);
+        assert!(read.tackled.on, "also in a file from before it");
         assert_eq!(read.rules[0].sound, Some(Sound::BuiltIn(BuiltIn::Alarm)));
         assert!(read.rules[0].enabled && read.rules[0].repeat_secs == 60);
         let When::Intel(i) = &read.rules[0].when else {

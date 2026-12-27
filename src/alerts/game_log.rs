@@ -11,8 +11,10 @@
 //!
 //! They're in the client's language: only English is read.
 
+use super::overviews::Overviews;
 use crate::intel::chat_log::parse_time;
 use crate::log_tail::LogTail;
+use crate::tackled::Holder;
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::PathBuf;
@@ -33,6 +35,8 @@ pub enum Event {
     /// The module that has nothing left to mine.
     AsteroidDepleted(String),
     InvitedBy(String),
+    /// Through a stargate, to this system.
+    JumpedTo(String),
 }
 
 /// It happened to one of my characters.
@@ -42,6 +46,9 @@ pub struct Happened {
     pub time: i64,
     pub character: String,
     pub event: Event,
+    /// Their overview has shown more of others than a name: see
+    /// [`Holder::read`].
+    pub shows_more: bool,
 }
 
 /// `[ <date> <time> ] (<kind>) <text>`
@@ -52,12 +59,22 @@ fn parse_line(line: &str) -> Option<(i64, Event)> {
     Some((parse_time(stamp)?, event))
 }
 
+/// Whom a line of a fight is about, as the overview calls them.
+pub(super) fn opponent_in(line: &str) -> Option<String> {
+    let (_, event) = parse_line(line)?;
+    event.opponent().map(String::from)
+}
+
 fn event(kind: &str, raw: &str) -> Option<Event> {
     match kind {
         "combat" => combat(raw),
         "notify" => notify(&without_tags(raw)),
         "None" => {
             let text = without_tags(raw);
+            if let Some(jump) = text.strip_prefix("Jumping from ") {
+                let (_, to) = jump.rsplit_once(" to ")?;
+                return Some(Event::JumpedTo(to.to_string()));
+            }
             let who = text.strip_suffix(" is inviting you to a conversation.")?;
             Some(Event::InvitedBy(who.to_string()))
         }
@@ -159,7 +176,7 @@ fn without_tags(text: &str) -> String {
 
 /// `<date>_<time>_<characterID>.txt`: when the session began, which sorts
 /// by time, and whose it is. The login screen's has no character.
-fn parse_file_name(name: &str) -> Option<(&str, u64)> {
+pub(super) fn parse_file_name(name: &str) -> Option<(&str, u64)> {
     let (started, character) = name.strip_suffix(".txt")?.rsplit_once('_')?;
     let (date, time) = started.split_once('_')?;
     let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
@@ -170,6 +187,7 @@ struct Follow {
     log: LogTail,
     started: String,
     character: Option<String>,
+    shows_more: bool,
 }
 
 /// Follows the newest game log of each character.
@@ -177,12 +195,15 @@ pub struct GameLogs {
     dir: PathBuf,
     logs: HashMap<u64, Follow>,
     looked: Option<Instant>,
+    overviews: Overviews,
 }
 
 impl GameLogs {
-    pub fn new(dir: PathBuf) -> Self {
+    /// `overviews`: what's known of those of my characters.
+    pub fn new(dir: PathBuf, overviews: Overviews) -> Self {
         GameLogs {
             dir,
+            overviews,
             logs: HashMap::new(),
             looked: None,
         }
@@ -195,6 +216,12 @@ impl GameLogs {
         if self.looked.is_none_or(|at| at.elapsed() >= LOOK) {
             self.looked = Some(Instant::now());
             self.look();
+            // Those that are new, too.
+            self.overviews
+                .look_back(&self.dir, self.logs.keys().copied());
+        }
+        for (character, follow) in &mut self.logs {
+            follow.shows_more |= self.overviews.shows_more(*character);
         }
         let mut happened = Vec::new();
         self.logs
@@ -210,6 +237,8 @@ impl GameLogs {
                 }
                 Ok(()) => true,
             });
+        let shown = self.logs.iter().filter(|(_, f)| f.shows_more);
+        self.overviews.learned(shown.map(|(c, _)| (*c, true)));
         if first {
             return Vec::new();
         }
@@ -225,11 +254,14 @@ impl GameLogs {
                 continue;
             };
             let newer = |f: &Follow| f.started.as_str() < started;
-            if self.logs.get(&character).is_none_or(newer) {
+            let before = self.logs.get(&character);
+            if before.is_none_or(newer) {
+                // It's the same overview after another login.
                 let follow = Follow {
                     log: LogTail::utf8(entry.path()),
                     started: started.to_string(),
                     character: None,
+                    shows_more: before.is_some_and(|f| f.shows_more),
                 };
                 self.logs.insert(character, follow);
             }
@@ -247,10 +279,12 @@ impl Follow {
                 continue;
             };
             if let Some((time, event)) = parse_line(&line) {
+                self.shows_more |= event.opponent().is_some_and(Holder::shows_more);
                 out.push(Happened {
                     time,
                     character: character.clone(),
                     event,
+                    shows_more: self.shows_more,
                 });
             }
         }
@@ -382,6 +416,11 @@ mod tests {
                 "<a href=showinfo:1377//90000001>Ana Prime</a> is inviting you to a conversation.",
                 Event::InvitedBy("Ana Prime".into()),
             ),
+            (
+                "None",
+                "Jumping from HED-GP to SV5-8N",
+                Event::JumpedTo("SV5-8N".into()),
+            ),
         ] {
             assert_eq!(said(kind, raw), Some(event), "{raw}");
         }
@@ -416,7 +455,7 @@ mod tests {
         file("20261127_200000_7.txt", &(header("Ana") + hit));
         file("20261128_011200_7.txt", &(header("Ana") + hit));
         file("20261128_011200.txt", "  Gamelog\r\n");
-        let mut logs = GameLogs::new(dir.to_path_buf());
+        let mut logs = GameLogs::new(dir.to_path_buf(), Overviews::default());
         assert!(logs.poll().is_empty(), "it was there before");
         file("20261127_200000_7.txt", hit);
         assert!(logs.poll().is_empty(), "an old session's");
@@ -425,13 +464,54 @@ mod tests {
         assert_eq!(happened.len(), 1);
         assert_eq!(happened[0].character, "Ana");
         assert_eq!(happened[0].time, parse_time("2026.11.28 01:12:08").unwrap());
-        // Ben logs in: all of his is new.
+        // Ben logs in: all of theirs is new.
         file("20261128_020000_8.txt", &(header("Ben") + hit));
         logs.looked = Some(Instant::now() - LOOK);
         assert_eq!(logs.poll()[0].character, "Ben");
         std::fs::remove_file(dir.join("20261128_020000_8.txt")).unwrap();
         assert!(logs.poll().is_empty());
         assert_eq!(logs.logs.len(), 1, "Ben's is gone");
+    }
+
+    #[test]
+    fn what_an_overview_shows_is_learned_from_its_log() {
+        let dir = crate::test_dir::TestDir::new();
+        let hit = |who: &str| {
+            format!("[ 2026.11.28 01:12:08 ] (combat) 84 from {who} - Heavy Missile - Hits\r\n")
+        };
+        let rat = hit("Guristas Arrogator");
+        let file = |name: &str, text: &str| {
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join(name))
+                .unwrap();
+            f.write_all(text.as_bytes()).unwrap();
+        };
+        file("20261128_011200_7.txt", "  Listener: Ana\r\n");
+        let mut logs = GameLogs::new(dir.to_path_buf(), Overviews::default());
+        let shows = |logs: &mut GameLogs| -> Vec<bool> {
+            logs.looked = Some(Instant::now() - LOOK);
+            logs.poll().iter().map(|h| h.shows_more).collect()
+        };
+        logs.poll();
+        file("20261128_011200_7.txt", &rat);
+        assert_eq!(shows(&mut logs), [false]);
+        let player = hit("Loki [CORP] [Rook Dane]");
+        file("20261128_011200_7.txt", &(player + &rat));
+        assert_eq!(shows(&mut logs), [true, true]);
+        // Another character may have another overview, and the same one has it
+        // still after the next login.
+        file(
+            "20261128_020000_8.txt",
+            &format!("  Listener: Ben\r\n{rat}"),
+        );
+        assert_eq!(shows(&mut logs), [false]);
+        file(
+            "20261128_030000_7.txt",
+            &format!("  Listener: Ana\r\n{rat}"),
+        );
+        assert_eq!(shows(&mut logs), [true]);
     }
 
     /// The real logs, if there are any: prints counts, not names.
@@ -445,6 +525,7 @@ mod tests {
                 log: LogTail::utf8(entry.path()),
                 started: String::new(),
                 character: None,
+                shows_more: false,
             };
             let mut happened = Vec::new();
             let _ = follow.read_new(&mut happened);

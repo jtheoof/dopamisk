@@ -24,7 +24,7 @@ impl Rgb {
         [(self.0 >> 16) as u8, (self.0 >> 8) as u8, self.0 as u8]
     }
 
-    fn from_channels([r, g, b]: [u8; 3]) -> Rgb {
+    pub fn from_channels([r, g, b]: [u8; 3]) -> Rgb {
         Rgb(((r as u32) << 16) | ((g as u32) << 8) | b as u32)
     }
 
@@ -285,6 +285,12 @@ pub struct Tokens {
     pub map_system: Rgb,
     pub map_gate: Rgb,
 
+    /// What to act on, the same in every theme: a theme's `warning` can be too
+    /// dark to read.
+    pub act_on: Rgb,
+    /// The red of one of mine who's held.
+    pub alarm: Rgb,
+
     // Lines.
     pub border_field: Rgb,
     pub border_popup: Rgb,
@@ -444,6 +450,9 @@ impl Tokens {
             map_system: Rgb(0x878787),
             map_gate: Rgb(0x767674),
 
+            act_on: Rgb(0xf39058),
+            alarm: Rgb(0xff5056),
+
             border_field: surface.mix(WHITE, 0.08),
             border_popup: surface.mix(WHITE, 0.09),
             divider: surface.mix(WHITE, 0.06),
@@ -594,6 +603,12 @@ mod tests {
         need(("positive", t.positive), &plain);
         need(("negative", t.negative), &plain);
         need(("friend", t.friend), &plain);
+        // A rat's tackle.
+        need(("act_on", t.act_on), &plain);
+        // The word, on a notification's card.
+        let popup = [("surface_popup", t.surface_popup)];
+        need(("alarm", t.alarm), &popup);
+        need(("act_on", t.act_on), &popup);
         let menu = [("surface_menu", t.surface_menu)];
         let dim = t.on_menu().text_secondary;
         need(("text_secondary on a menu", dim), &menu);

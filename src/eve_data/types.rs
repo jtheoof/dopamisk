@@ -49,6 +49,7 @@ struct File {
     types: Vec<Row>,
     ship_names: Vec<(String, u32)>,
     unnamed: Vec<(u32, u32)>,
+    npcs: HashSet<String>,
 }
 
 pub struct Types {
@@ -58,6 +59,7 @@ pub struct Types {
     /// Types the file has no name for, and their group.
     unnamed: HashMap<u32, u32>,
     names: HashSet<String>,
+    npcs: HashSet<String>,
     /// Lowercase name to type.
     ships: HashMap<String, u32>,
 }
@@ -129,6 +131,7 @@ impl Types {
             names: types.values().map(|t| t.name.clone()).collect(),
             categories: file.categories.into_iter().collect(),
             unnamed: file.unnamed.into_iter().collect(),
+            npcs: file.npcs,
             groups,
             types,
             ships,
@@ -190,6 +193,11 @@ impl Types {
     pub fn ships_from(&self, start: &str) -> Vec<&Type> {
         let ships = self.types.values().filter(|t| self.is_ship(t.id));
         ships.filter(|t| t.name.starts_with(start)).collect()
+    }
+
+    /// Whether an NPC is called exactly that, in English.
+    pub fn is_npc(&self, name: &str) -> bool {
+        self.npcs.contains(name)
     }
 
     /// Whether an item is called exactly that.

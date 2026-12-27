@@ -1,8 +1,8 @@
 //! The list of rules, each a sentence, in their groups.
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, Focusable as _, IntoElement,
-    Render, ScrollHandle, Subscription, Window,
+    div, prelude::*, AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _,
+    IntoElement, Render, ScrollHandle, Subscription, Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
 
@@ -10,6 +10,7 @@ use super::draft::{self, Draft, Step};
 use super::editor::{
     durations, filling, kinds, line, needs_channels, needs_watchers, Editor, PICK,
 };
+use super::tackled_page::TackledPage;
 use super::{Alerts, Page};
 use crate::alerts::rules::{unread_because, AlertSettings, PopupSettings, Rule, Spot, When};
 use crate::local_scan::{self, Watch};
@@ -156,6 +157,8 @@ pub struct AlertsView {
     editor: Option<Entity<Editor>>,
     /// The one left last, if one may come back to it: it's scrolled as it was.
     left: Option<Entity<Editor>>,
+    /// The page of Tackled, while it's open.
+    tackled: Option<Entity<TackledPage>>,
     /// How far the list is.
     scroll: ScrollHandle,
     amounts: Vec<AmountWidgets>,
@@ -207,6 +210,7 @@ impl AlertsView {
             shared: shared.clone(),
             editor: None,
             left: None,
+            tackled: None,
             scroll: ScrollHandle::new(),
             amounts,
             screen,
@@ -223,6 +227,7 @@ impl AlertsView {
         match &state.read(cx).page {
             Page::Form(draft) => (Some(draft.id), 0),
             Page::Rules => (None, rules),
+            Page::Tackled => (Some(0), 0),
         }
     }
 
@@ -233,8 +238,14 @@ impl AlertsView {
         }
         let draft = match &self.state.read(cx).page {
             Page::Form(draft) => Some(draft.id),
-            Page::Rules => None,
+            Page::Rules | Page::Tackled => None,
         };
+        if self.state.read(cx).page != Page::Tackled {
+            self.tackled = None;
+        } else if self.tackled.is_none() {
+            let (state, shared) = (self.state.clone(), self.shared.clone());
+            self.tackled = Some(cx.new(|cx| TackledPage::new(state, &shared, window, cx)));
+        }
         let shown = self.editor.as_ref().map(|e| e.read(cx).id);
         if draft != shown {
             let (state, shared) = (self.state.clone(), self.shared.clone());
@@ -454,9 +465,75 @@ impl AlertsView {
             .into_any_element()
     }
 
+    /// The one that has a page of its own.
+    fn tackled(&self, window: &Window, cx: &Context<Self>) -> Div {
+        let t = tokens(window, cx);
+        let settings = &self.shared.config(cx).alerts.tackled;
+        let sentence = settings.sentence();
+        let shared = self.shared.clone();
+        let act = |act: fn(&mut Alerts, &mut Context<Alerts>)| {
+            let state = self.state.clone();
+            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| state.update(cx, act)
+        };
+        let ink = match settings.on {
+            true => t.text_strong,
+            false => t.text_secondary,
+        };
+        let gone = self.state.read(cx).gone(settings.sound.as_ref());
+        let says = column(size::S2)
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .text_size(text::BODY)
+                    .text_color(color(ink))
+                    .child(sentence),
+            )
+            .child(
+                div()
+                    .text_size(text::DETAIL)
+                    .text_color(color(t.text_secondary))
+                    .child(settings.then()),
+            )
+            .children(gone.map(|g| Note::new(g, Tone::Negative).dense()));
+        let buttons = ButtonRow::new()
+            .button(
+                Button::icon_only("try-tackled", icons::TRY, "Try It: Tackled")
+                    .tip("Try It")
+                    .on_click(act(Alerts::try_tackled)),
+            )
+            .button(
+                Button::icon_only("edit-tackled", icons::EDIT, "Edit: Tackled")
+                    .tip("Edit")
+                    .on_click(act(Alerts::show_tackled)),
+            )
+            .button(
+                Button::icon_only("remove-tackled", icons::REMOVE, "Remove: Tackled")
+                    .tip("Remove")
+                    .on_click(act(Alerts::remove_tackled)),
+            );
+        div()
+            .flex()
+            .items_start()
+            .gap(size::S4)
+            .py(size::S8)
+            .child(
+                Checkbox::new("tackled-on")
+                    .accessibility_label(sentence)
+                    .checked(settings.on)
+                    .on_change(move |on, _, cx| {
+                        shared.edit(cx, move |c| c.alerts.tackled.on = on);
+                    }),
+            )
+            .child(says.pt(size::S4))
+            .child(div().flex_none().child(buttons))
+    }
+
     fn rules(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let alerts = self.shared.config(cx).alerts.clone();
-        let mut list = Section::new("Your Alerts");
+        let tackled = alerts.tackled.is_there();
+        let mut list =
+            Section::new("Your Alerts").when(tackled, |list| list.child(self.tackled(window, cx)));
         let rules = || alerts.rules.iter().enumerate();
         for (i, rule) in rules().filter(|(_, r)| r.group.is_none()) {
             list = list.child(self.rule(i, rule, false, window, cx));
@@ -496,10 +573,11 @@ impl AlertsView {
             .into_iter()
             .flatten()
             .map(|d| div().px(size::S8).child(d));
-        if alerts.rules.is_empty() {
+        let own = alerts.rules.is_empty().then(|| {
             let own = Section::new("Or Make Your Own").subtitle(PICK);
-            list = own.child(div().children(kinds(&self.state, None, None)));
-        }
+            own.child(div().children(kinds(&self.state, None, None)))
+        });
+        let list = (tackled || own.is_none()).then_some(list);
         // A slider, its number and its unit are the widest.
         let widest = size::NUMBER_FIELD * 2. + size::S24 + size::S8 * 3.;
         let narrow = section_room(window) < size::LABEL_COLUMN + widest;
@@ -509,7 +587,13 @@ impl AlertsView {
         column(size::SECTION_GAP)
             .p(size::S16)
             .children(above)
-            .child(columns([list.into_any_element(), how.into_any_element()]))
+            .child(columns([
+                column(size::SECTION_GAP)
+                    .children(list)
+                    .children(own)
+                    .into_any_element(),
+                how.into_any_element(),
+            ]))
             .into_any_element()
     }
 
@@ -528,8 +612,15 @@ impl AlertsView {
         let config = self.shared.config(cx);
         if config.alerts.rules.is_empty() {
             let state = self.state.clone();
-            let note = "No alert is on: nothing will tell you about threats, intel, chat or your \
-                 characters.";
+            let note = match config.alerts.tackled.on {
+                true => {
+                    "Only Tackled is on: nothing else will tell you about threats, intel or chat."
+                }
+                false => {
+                    "No alert is on: nothing will tell you about threats, intel, chat or your \
+                     characters."
+                }
+            };
             let offer = "Most useful: hostiles reported within 5 jumps of your characters, with a \
                          notification and a sound.";
             let add = Button::new("useful", "Add This Alert").on_click(move |_, _, cx| {
@@ -573,9 +664,13 @@ impl Render for AlertsView {
             let start = div().size_full().track_focus(&self.start);
             return start.child(editor.clone());
         }
+        if let Some(tackled) = &self.tackled {
+            let start = div().size_full().track_focus(&self.start);
+            return start.child(tackled.clone());
+        }
         let alerts = &self.shared.config(cx).alerts;
         let some = !alerts.rules.is_empty();
-        let all_off = some && alerts.active().next().is_none();
+        let all_off = some && !alerts.tackled.on && alerts.active().next().is_none();
         let removed = self.state.read(cx).removed.is_some();
         let trouble = self.state.read(cx).trouble.clone();
         let toolbar = intel_rows::toolbar()

@@ -66,6 +66,8 @@ with `source`: the SDE URL, `release` and `buildNumber`.
   languages: players link ships in their own
 - `unnamed`: `[typeID, groupID]` of what isn't published but shows on a
   d-scan (wrecks, beacons, NPCs)
+- `npcs`: the names of all NPCs, to tell a rat from a player in the game
+  log
 
 `sites.json`, read by `src/eve_data/sites.rs`:
 

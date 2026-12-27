@@ -35,7 +35,7 @@ impl Kind {
             Kind::Intel => "Intel Is Reported",
             Kind::Watchers => "Intel Watchers See",
             Kind::Threat => "In-Game Threat",
-            Kind::Game => "It Happens to You",
+            Kind::Game => "While You Play",
             Kind::Eve => "EVE Notifies You",
             Kind::Chat => "Somebody Writes",
         }
@@ -46,8 +46,8 @@ impl Kind {
         match self {
             Kind::Intel => "Pilots, ships or a gate camp, near you or near a system.",
             Kind::Watchers => "Hostiles come and go where an intel watcher reads Local.",
-            Kind::Threat => "A hostile in Local, or something new on your overview.",
-            Kind::Game => "You're attacked, decloaked or invited to a conversation.",
+            Kind::Threat => "You're tackled, attacked or decloaked, or a hostile shows up.",
+            Kind::Game => "Combat is over, a rock is depleted, you're out of charges.",
             Kind::Eve => "A structure is attacked, fuel runs low or a war is declared.",
             Kind::Chat => "A message from somebody, or with a word you choose.",
         }
@@ -74,6 +74,19 @@ impl Step {
     }
 }
 
+/// The two sorts of alerts there are for threats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sort {
+    /// The one with a page of its own: there's one at most.
+    Tackled,
+    /// Any of what's ticked.
+    Any,
+}
+
+impl Sort {
+    pub const ALL: [Sort; 2] = [Sort::Tackled, Sort::Any];
+}
+
 /// What's chosen for each kind is kept, to go back and forth.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Draft {
@@ -92,6 +105,8 @@ pub struct Draft {
     pub game: Game,
     pub chat: Chat,
     pub threat: Threat,
+    /// Which sort of threat; none until it's chosen.
+    pub sort: Option<Sort>,
     pub eve: Eve,
     /// The box that sets where they look is open over a client.
     pub boxed: bool,
@@ -138,10 +153,8 @@ impl Draft {
             watchers: Watchers::default(),
             game: Game::default(),
             chat: Chat::default(),
-            threat: Threat {
-                of: vec![Watch::Local],
-                names: false,
-            },
+            threat: Threat::default(),
+            sort: None,
             eve: Eve {
                 of: vec![Group::Attacked],
             },
@@ -180,6 +193,12 @@ impl Draft {
                 draft.watchers = watchers;
                 Kind::Watchers
             }
+            // From before threats had a place of their own.
+            When::Game(game) if !game.of.is_empty() && game.of.iter().all(|h| h.is_threat()) => {
+                draft.threat.happens = game;
+                draft.sort = Some(Sort::Any);
+                Kind::Threat
+            }
             When::Game(game) => {
                 draft.game = game;
                 Kind::Game
@@ -190,6 +209,7 @@ impl Draft {
             }
             When::Threat(threat) => {
                 draft.threat = threat;
+                draft.sort = Some(Sort::Any);
                 Kind::Threat
             }
             When::Eve(eve) => {
@@ -229,6 +249,7 @@ impl Draft {
         let mut chosen = self.chosen();
         if let Some((_, _, _, threat, ..)) = &self.start {
             chosen.3.of.clone_from(&threat.of);
+            chosen.3.happens.of.clone_from(&threat.happens.of);
         }
         self.is_new() && Some(chosen) == self.start
     }
@@ -236,8 +257,37 @@ impl Draft {
     /// What its alert watches.
     pub fn watches(&self) -> &[Watch] {
         match self.kind {
-            Some(Kind::Threat) => &self.threat.of,
+            Some(Kind::Threat) if !self.is_tackled() => &self.threat.of,
             _ => &[],
+        }
+    }
+
+    /// Whether it's the alert that has a page of its own: that's where its form
+    /// goes on.
+    pub fn is_tackled(&self) -> bool {
+        self.kind == Some(Kind::Threat) && self.sort == Some(Sort::Tackled)
+    }
+
+    /// Whether nothing sets it off yet: there's no sentence for it.
+    pub fn is_open(&self) -> bool {
+        let threat = &self.threat;
+        self.kind == Some(Kind::Threat)
+            && !self.is_tackled()
+            && threat.of.is_empty()
+            && threat.happens.of.is_empty()
+    }
+
+    /// Whom one fights is asked in two places, and one answer is for both.
+    pub fn both(&mut self, change: impl Fn(&mut Game)) {
+        change(&mut self.game);
+        change(&mut self.threat.happens);
+    }
+
+    /// Of what its alert asks for of the game logs.
+    pub fn in_game(&self) -> &Game {
+        match self.kind {
+            Some(Kind::Threat) => &self.threat.happens,
+            _ => &self.game,
         }
     }
 
@@ -268,7 +318,8 @@ impl Draft {
     /// Whether `step` can be gone to: those before it are complete.
     pub fn reaches(&self, step: Step) -> bool {
         let before = Step::ALL.into_iter().filter(|s| *s < step);
-        before.into_iter().all(|s| self.lacks(s).is_none())
+        let goes_on = step < Step::Does || !self.is_tackled();
+        goes_on && before.into_iter().all(|s| self.lacks(s).is_none())
     }
 
     pub fn go_to(&mut self, step: Step) {
@@ -373,25 +424,18 @@ impl Draft {
                     ..self.watchers.clone()
                 })
             }
-            Kind::Game => {
-                let mut game = self.game.clone();
-                // What isn't asked about isn't kept.
-                if !game.of.iter().any(|h| h.is_combat()) {
-                    game.name = None;
-                }
-                if !game.of.contains(&Happening::Decloaked) {
-                    game.decloaked_not_by.clear();
-                }
-                When::Game(game)
-            }
+            Kind::Game => When::Game(tidied(&self.game)),
             Kind::Chat => When::Chat(self.chat.clone()),
             // In whichever order they were ticked.
             Kind::Threat => {
                 let of = Watch::ALL.into_iter();
                 let of = of.filter(|w| self.threat.of.contains(w)).collect();
                 // Without a notification they'd have nowhere to show.
-                let names = self.threat.names && self.rule.popup;
-                When::Threat(Threat { of, names })
+                let names = self.threat.names && self.rule.popup && !self.threat.of.is_empty();
+                let mut happens = tidied(&self.threat.happens);
+                let place = |h: &Happening| Happening::THREATS.iter().position(|t| t == h);
+                happens.of.sort_by_key(place);
+                When::Threat(Threat { of, names, happens })
             }
             Kind::Eve => {
                 let of = Group::ALL.into_iter();
@@ -417,6 +461,7 @@ impl Draft {
             Step::Kind => self.kind.is_none().then_some("Pick what sets it off."),
             // Going on would close it, and lose what was set.
             Step::Details if self.boxed => Some("Press Apply Region or Close the Box first."),
+            Step::Details if self.is_tackled() => None,
             Step::Details => rule.when.problem(),
             Step::Does => {
                 if let Some(Sound::File(path)) = &rule.sound {
@@ -429,6 +474,18 @@ impl Draft {
             }
         }
     }
+}
+
+/// What isn't asked about isn't kept.
+fn tidied(game: &Game) -> Game {
+    let mut game = game.clone();
+    if !game.of.iter().any(|h| h.is_combat()) {
+        (game.name, game.only_players) = (None, false);
+    }
+    if !game.of.contains(&Happening::Decloaked) {
+        game.decloaked_not_by.clear();
+    }
+    game
 }
 
 /// The sound for what sets an alert off: the more it matters, the louder.
@@ -489,7 +546,7 @@ pub fn hostiles_in(system: &str) -> Rule {
 pub fn threat(watch: Watch) -> Rule {
     suited(When::Threat(Threat {
         of: vec![watch],
-        names: false,
+        ..Default::default()
     }))
 }
 
@@ -610,6 +667,9 @@ mod tests {
     fn an_alert_for_threats() {
         let mut draft = Draft::blank(0);
         draft.pick(Kind::Threat);
+        assert!(draft.is_open() && !draft.reaches(Step::Does));
+        assert!(draft.lacks(Step::Details).is_some() && !draft.is_changed());
+        let mut draft = Draft::filled(0, threat(Watch::Local), Step::Details);
         assert_eq!(draft.rule(), threat(Watch::Local));
         assert!(draft.reaches(Step::Does) && !draft.is_changed());
         // The usual of each kind, back and forth.
@@ -645,6 +705,61 @@ mod tests {
         assert!(!with_names(&draft));
         draft.does_mut().popup = true;
         assert!(with_names(&draft));
+    }
+
+    #[test]
+    fn tackled_goes_on_elsewhere() {
+        let mut draft = Draft::blank(0);
+        draft.pick(Kind::Threat);
+        draft.threat.of = vec![Watch::Local];
+        draft.sort = Some(Sort::Tackled);
+        assert_eq!(draft.lacks(Step::Details), None);
+        assert!(!draft.reaches(Step::Does) && draft.watches().is_empty());
+        assert!(!draft.is_open());
+        draft.forward();
+        assert_eq!(draft.step(), Step::Details);
+        // What was ticked is still there.
+        draft.sort = Some(Sort::Any);
+        assert!(draft.reaches(Step::Does));
+        assert_eq!(draft.watches(), [Watch::Local]);
+        draft.threat.happens.of = vec![Happening::Attacked];
+        draft.both(|g| g.only_players = true);
+        draft.suit();
+        assert_eq!(draft.does().repeat_secs, 60);
+        assert_eq!(
+            draft.rule().when.sentence(),
+            "When one of your characters is attacked by a player, or a hostile shows up in Local"
+        );
+    }
+
+    #[test]
+    fn alerts_from_before_open_where_they_belong() {
+        let game = |of: &[Happening]| {
+            let mut rule = Rule::new(
+                When::Game(Game {
+                    of: of.to_vec(),
+                    name: Some("Loki".into()),
+                    ..Default::default()
+                }),
+                BuiltIn::Bell,
+            );
+            rule.repeat_secs = 0;
+            rule
+        };
+        use Happening::*;
+        // Threats alone: the same alert, but for its place.
+        let old = game(&[Scrambled, Attacked]);
+        let draft = Draft::change(0, old.clone());
+        assert_eq!(draft.kind(), Some(Kind::Threat));
+        assert!(!draft.is_changed());
+        let made = draft.rule();
+        assert_eq!(made.when.sentence(), old.when.sentence());
+        assert_eq!(made.then(), old.then());
+        assert_eq!((made.pause_in_game(), made.urgency), (0, old.urgency));
+        // Both sorts stay together.
+        let old = game(&[Attacked, CombatOver]);
+        let draft = Draft::change(0, old.clone());
+        assert_eq!((draft.kind(), draft.rule()), (Some(Kind::Game), old));
     }
 
     #[test]
@@ -798,11 +913,11 @@ mod tests {
         let mut draft = Draft::blank(0);
         draft.pick(Kind::Game);
         draft.game.of = vec![Happening::Decloaked];
-        draft.game.name = Some("Loki".into());
+        draft.both(|g| (g.name, g.only_players) = (Some("Loki".into()), true));
         let When::Game(game) = draft.rule().when else {
             panic!();
         };
-        assert_eq!(game.name, None);
+        assert_eq!((game.name, game.only_players), (None, false));
         draft.pick(Kind::Intel);
         draft.intel.near = Near::System(" hed-gp".into());
         let When::Intel(intel) = draft.rule().when else {

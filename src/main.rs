@@ -48,6 +48,7 @@ mod source;
 mod standings;
 mod structures;
 mod sync_model;
+mod tackled;
 #[cfg(test)]
 mod test_dir;
 mod theme;

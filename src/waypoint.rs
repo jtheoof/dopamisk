@@ -56,21 +56,35 @@ pub type Went = Vec<(String, Result<(), Trouble>)>;
 /// The characters with a client open on this computer, or None if there's no
 /// telling on this desktop.
 pub fn open_clients() -> Option<Vec<String>> {
-    static WINDOWS: OnceLock<Arc<dyn WindowManager>> = OnceLock::new();
-    let list = || -> anyhow::Result<Vec<String>> {
-        let windows = match WINDOWS.get() {
-            Some(windows) => windows,
-            None => {
-                let made = crate::create_window_manager()?;
-                WINDOWS.get_or_init(|| made)
-            }
-        };
-        let clients = windows.get_eve_windows()?;
-        Ok(clients.into_iter().map(|w| w.title).collect())
-    };
-    list()
+    clients()
         .map_err(|e| eprintln!("Couldn't tell which EVE clients are open: {e:#}"))
         .ok()
+}
+
+/// The same, for who asks again and again: why not isn't in the log.
+pub fn clients() -> anyhow::Result<Vec<String>> {
+    let clients = windows()?.get_eve_windows()?;
+    Ok(clients.into_iter().map(|w| w.title).collect())
+}
+
+fn windows() -> anyhow::Result<&'static Arc<dyn WindowManager>> {
+    static WINDOWS: OnceLock<Arc<dyn WindowManager>> = OnceLock::new();
+    match WINDOWS.get() {
+        Some(windows) => Ok(windows),
+        None => {
+            let made = crate::create_window_manager()?;
+            Ok(WINDOWS.get_or_init(|| made))
+        }
+    }
+}
+
+/// Bring a character's client to the front, as a click on their preview does.
+pub fn focus_client(character: &str) -> anyhow::Result<()> {
+    let windows = windows()?;
+    let clients = windows.get_eve_windows()?;
+    let client = clients.iter().find(|w| w.title == character);
+    let client = client.ok_or_else(|| anyhow::anyhow!("none is open for that character"))?;
+    windows.activate_window(client.id)
 }
 
 /// Do it, for each of those asked for. `clients`: see [`open_clients`].
