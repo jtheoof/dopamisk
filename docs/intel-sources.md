@@ -51,6 +51,17 @@ would a password, and only for a website you trust.
   another. It's sent to that website only, the address's scheme, host and
   port: if you change the address to another website, Dopamisk asks for one
   again. Removing the watcher deletes it from the keyring.
+- Many websites send your cookie anew with their answers, so that it doesn't
+  expire while you use them. Dopamisk takes the new one, as a browser does,
+  and so stays logged in while it asks. If the website then refuses the new
+  one, the one before is tried again. Once a new one has worked, it takes the
+  old one's place in the keyring: every ten minutes at most, and when you
+  choose **Quit**. `dopamisk stop` and `dopamisk restart` don't wait for
+  that, nor does Quit for a slow keyring: up to ten minutes of new cookies
+  can be lost then, and a website that no longer takes the older one asks
+  you to log in again. One that cancels the old cookie at every answer does
+  so after each restart: a key is better there. Other cookies the website
+  sends are ignored.
 - A cookie's value can't have a `;`, nor a line break: Dopamisk says so
   instead of sending it.
 - Who is in which system is kept in memory, and never written to disk.
@@ -124,7 +135,8 @@ asks to be left alone with `Retry-After` is, for a day at most.
 
 ### When it logs you out
 
-A cookie expires, and a key may be taken back. When the website refuses it
+A cookie expires, for one when Dopamisk wasn't running for too long, and a
+key may be taken back. When the website refuses it
 (`401` or `403`), or, with a cookie, sends Dopamisk to its login page (a
 redirect), the watcher is logged out, and Dopamisk stops asking it. You're
 told once, on a card over the game and in the Intel window's Messages, each
@@ -227,7 +239,10 @@ The rules:
   one, and the player is told. Without a key nothing is sent.
 - **Or a cookie**, if your website has its own login: the player copies its
   value from their browser, and it's sent as `Cookie: NAME=VALUE`, nothing
-  else with it. Answer `401` or `403` once it expired, or redirect to your
+  else with it. To renew it, send it with `Set-Cookie` in an answer (`200` or
+  `304`), with the same name: the new value is used from then on. One that's
+  empty or expired, or whose `Domain` or `Path` isn't for this address, is
+  ignored. Answer `401` or `403` once it expired, or redirect to your
   login page, and the player is told to paste a new one. A key is better: a
   cookie is all of a login.
 - **What a player may see** is up to you: a key can have its own systems.

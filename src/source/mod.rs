@@ -5,7 +5,9 @@
 //! - `address`: what the user typed, as an address the key may go to.
 //! - `ask`: asking it, and why there's no answer.
 //! - `keys`: the keys, in the system's keyring.
+//! - `renewed`: cookies that a website sends anew.
 
 pub mod address;
 pub mod ask;
 pub mod keys;
+pub mod renewed;

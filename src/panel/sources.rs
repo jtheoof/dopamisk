@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{AppContext as _, Context};
@@ -14,6 +15,7 @@ use crate::eve_login::Token;
 use crate::source::address::site;
 use crate::source::ask::{self, Answer, Secret};
 use crate::source::keys::{self, Keys};
+use crate::source::renewed::Gate;
 
 /// Waiting is said after so long: many answers come sooner.
 const BUSY_AFTER: Duration = Duration::from_millis(150);
@@ -25,14 +27,13 @@ pub enum Silent {
     Key(keys::Trouble),
 }
 
-/// Ask an address, with `typed` or the key in the keyring, as the cookie
-/// named `cookie` if there's one. Not for the UI thread.
+/// Ask an address, with `typed` or the key in the keyring. Not for the UI
+/// thread.
 pub fn ask(
     keys: Keys,
     id: &str,
     url: &Url,
     typed: Option<Token>,
-    cookie: Option<&str>,
     etag: Option<&str>,
     longest: u64,
 ) -> Result<Answer, Silent> {
@@ -40,7 +41,10 @@ pub fn ask(
         Some(key) => Some(key),
         None => keys.read(id, &site(url)).map_err(Silent::Key)?,
     };
-    let secret = key.as_ref().map(|value| Secret { value, cookie });
+    let secret = key.as_ref().map(|value| Secret {
+        value,
+        cookie: None,
+    });
     ask::ask(url, secret, etag, longest).map_err(Silent::Address)
 }
 
@@ -116,11 +120,19 @@ pub struct Keeper {
     changing: usize,
     /// Why a key couldn't be deleted, by the ID of its source.
     pub left: BTreeMap<String, String>,
+    /// For what isn't the user's doing, not to undo what is.
+    pub gate: Arc<Gate>,
 }
 
 impl Keeper {
     pub fn is_changing(&self) -> bool {
         self.changing > 0
+    }
+
+    fn begin(&mut self) -> Arc<Gate> {
+        self.changing += 1;
+        self.gate.announce();
+        self.gate.clone()
     }
 }
 
@@ -156,8 +168,9 @@ pub trait KeepsKeys: Sized + 'static {
         cx: &mut Context<Self>,
     ) {
         let (id, site) = (id.to_string(), site(url));
-        self.keeper().changing += 1;
-        let kept = cx.background_spawn(async move { Self::KEYS.write(&id, &site, &name, &key) });
+        let gate = self.keeper().begin();
+        let write = move || Self::KEYS.write(&id, &site, &name, &key);
+        let kept = cx.background_spawn(async move { gate.change(write) });
         cx.spawn(async move |this, cx| {
             let kept = kept.await;
             let _ = this.update(cx, |this, cx| {
@@ -173,8 +186,9 @@ pub trait KeepsKeys: Sized + 'static {
         let id = id.to_string();
         let of = id.clone();
         let site = url.map(site);
-        self.keeper().changing += 1;
-        let gone = cx.background_spawn(async move { Self::KEYS.keep_only(&of, site.as_deref()) });
+        let gate = self.keeper().begin();
+        let delete = move || Self::KEYS.keep_only(&of, site.as_deref());
+        let gone = cx.background_spawn(async move { gate.change(delete) });
         cx.spawn(async move |this, cx| {
             let gone = gone.await;
             let _ = this.update(cx, |this, cx| {

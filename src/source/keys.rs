@@ -2,6 +2,7 @@
 //! source. A key is only for the website it was given for: one for another
 //! isn't found, so that it can't be sent there once the address is changed.
 
+use super::renewed::replace;
 use crate::eve_login::Token;
 use futures::executor::block_on;
 use oo7::dbus::{Collection, Error, Service};
@@ -98,6 +99,30 @@ impl Keys {
             collection
                 .create_item(&label, &attributes, secret, true, None)
                 .await?;
+            Ok(())
+        })
+    }
+
+    /// Put `key` in the place of `was`, if that's still what the source `id`
+    /// has for `site`. Whether it was. Nobody is asked to unlock the keyring.
+    pub fn renew(&self, id: &str, site: &str, was: &Token, key: &Token) -> Result<bool, Trouble> {
+        let write = |key: &Token| self.set(id, site, key);
+        replace(was, key, || self.read(id, site), write)
+    }
+
+    /// Change the key that's there.
+    fn set(&self, id: &str, site: &str, key: &Token) -> Result<(), Trouble> {
+        block_on(async {
+            let service = service().await?;
+            let found = service.with_alias(Service::DEFAULT_COLLECTION).await?;
+            let Some(collection) = found else {
+                return Ok(());
+            };
+            let found = [(SERVICE, self.service), (SOURCE, id), (SITE, site)];
+            let items = collection.search_items(&found).await?;
+            if let Some(item) = items.first() {
+                item.set_secret(oo7::Secret::text(key.reveal())).await?;
+            }
             Ok(())
         })
     }

@@ -2,6 +2,7 @@
 //! why there's no answer.
 
 use super::address::here;
+use super::renewed::renewed;
 use crate::eve_api::{careful_client, careful_client_here};
 use crate::eve_login::Token;
 use reqwest::blocking::Client;
@@ -111,6 +112,8 @@ pub struct Answer {
     pub etag: Option<String>,
     /// How long something on the way had kept it, in seconds, if it says so.
     pub age: i64,
+    /// Another value for the cookie it was asked with, from now on.
+    pub renewed: Option<Token>,
 }
 
 /// An answer that isn't over by then never will be.
@@ -207,11 +210,17 @@ pub fn ask(
         let value = answer.headers().get(name)?.to_str().ok()?;
         (value.len() < 300).then(|| value.to_string())
     };
+    // As a browser does, but only for the cookie the user gave.
+    let renewed = secret.and_then(|secret| {
+        let new = renewed(answer.headers(), address, secret.cookie?)?;
+        (new != *secret.value).then_some(new)
+    });
     if status == StatusCode::NOT_MODIFIED && etag.is_some() {
         return Ok(Answer {
             text: None,
             etag: etag.map(String::from),
             age: 0,
+            renewed,
         });
     }
     if !status.is_success() {
@@ -232,11 +241,12 @@ pub fn ask(
         text: Some(text),
         etag,
         age: age.unwrap_or(0).clamp(0, 24 * 3600),
+        renewed,
     })
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::io::Write as _;
     use std::net::TcpListener;
@@ -285,7 +295,7 @@ mod tests {
     }
 
     /// A site that gives `answer`, and what it was asked.
-    fn site(answer: String) -> (Url, std::thread::JoinHandle<String>) {
+    pub fn site(answer: String) -> (Url, std::thread::JoinHandle<String>) {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}/timers", server.local_addr().unwrap());
         let asked = std::thread::spawn(move || {
@@ -298,7 +308,7 @@ mod tests {
         (Url::parse(&address).unwrap(), asked)
     }
 
-    fn answer(status: &str, headers: &str, body: &str) -> String {
+    pub fn answer(status: &str, headers: &str, body: &str) -> String {
         let length = body.len();
         format!("HTTP/1.1 {status}\r\n{headers}Content-Length: {length}\r\nConnection: close\r\n\r\n{body}")
     }
