@@ -344,6 +344,8 @@ pub mod size {
     /// A picture in a row, and the ring of a portrait.
     pub const ROW_PICTURE: Pixels = px(24.);
     pub const FACE_RING: Pixels = px(2.);
+    /// The red edge of the ship that holds one of mine, in the scanner.
+    pub const HELD_EDGE: Pixels = px(2.);
     /// The narrowest a column of the d-scan's parts gets.
     pub const PART_MIN: Pixels = px(280.);
     /// Its lines' amounts ("3", "12.1 AU") and "2 on grid" before them,

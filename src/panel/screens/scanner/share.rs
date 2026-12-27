@@ -5,14 +5,13 @@ use std::time::Duration;
 
 use gpui::{AppContext as _, ClipboardItem, Context, Window};
 
-use super::{Content, Scan, Scanner, Status};
+use super::{Content, Scan, Scanner, SharedLink, Status};
 use crate::dscan_site;
 use crate::panel::theme::tokens;
 use crate::panel::tokens::{Rgb, Tokens};
 use crate::pilots;
 use crate::scanner::clipboard::{Clipboard, Put};
 use crate::scanner::dscan::{distance, Filter, Section};
-use crate::scanner::parse::Copied;
 use crate::scanner::picture::{Colours, Look, Picture, Table};
 use crate::scanner::pilots::{Column, Roster, Total};
 use crate::scanner::thousands;
@@ -92,7 +91,7 @@ impl Scanner {
             return;
         }
         let Some(scan) = self.scan() else { return };
-        let (id, there) = (scan.id, scan.link.clone());
+        let (id, there) = (scan.id, scan.link.as_ref().map(|l| l.url.clone()));
         let copied = there.is_none().then(|| scan.copied.clone());
         let asking = self.clipboard.as_ref().map(Clipboard::asking);
         self.sharing = true;
@@ -127,12 +126,14 @@ impl Scanner {
                             cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
                         }
                         let of_dscan = s.scans.iter().find(|scan| scan.id == id);
-                        if of_dscan.is_some_and(|scan| matches!(scan.copied, Copied::DScan(_))) {
+                        // One of something else isn't what a call for help needs.
+                        if let Some(held) = of_dscan.and_then(|scan| scan.held.as_ref()) {
                             let link = link.clone();
-                            (s.shared.tackled).update(cx, |t, _| t.shared_dscan(link));
+                            (s.shared.tackled).update(cx, |t, _| t.shared_dscan(held, link));
                         }
                         if let Some(scan) = s.scans.iter_mut().find(|scan| scan.id == id) {
-                            scan.link = Some(link);
+                            let at = pilots::now();
+                            scan.link.get_or_insert(SharedLink { url: link, at });
                         }
                         Status::Done("Shared. The link is copied: paste it in a chat.")
                     }

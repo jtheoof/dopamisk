@@ -1255,6 +1255,15 @@ leaves no gap; without a system, "TACKLED" is at the left. It never blinks.
   or red edge. What may be a player is one.
 - **In a system's intel**, on the map's card or open in the list of systems, a line
   says who's held and by whom, with the two buttons under it, for an hour.
+- **In the Intel Scanner**, a d-scan copied while one of them is held has the same in a
+  line under the tabs, which pushes the scan down and belongs to it: a block of
+  `alarm` with "TACKLED" in black, then both ships at 24 px with the names, the
+  system and for how long, on a ground of that red that fades to the right; under it who
+  copied the scan, or the link once it's shared; then the same two buttons and a close
+  button. Under 900 px the buttons are below the words. In the list, the ship that holds
+  them has a 2 px edge and a faint ground of the red, with "holds Mia Hart"; of several of
+  its type, "like the one that holds Mia Hart", in the room of the class. It turns quiet
+  as the notification does, without its ground and mark.
 
 One of Dopamisk's own that asks for one thing, such as logging in to a
 website again, has that button on the card itself, and a click anywhere on

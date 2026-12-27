@@ -5,9 +5,10 @@
 //! [`Scanner`] (the state) keeps the scans, asks about their pilots, and
 //! lives on with the window closed. `view` draws it, `options` what the
 //! user can choose, `share` copies a scan as a picture
-//! or a link. What a scan is,
+//! or a link, `held` who was tackled where a d-scan was made. What a scan is,
 //! and all that's asked, is in `crate::scanner`, without widgets.
 
+mod held;
 mod options;
 mod share;
 mod view;
@@ -33,6 +34,7 @@ use crate::scanner::focus::Game;
 use crate::scanner::load::{self, Loading, Update};
 use crate::scanner::parse::{self, Copied};
 use crate::scanner::pilots::{Column, LeftOut, Roster};
+use crate::tackled::held::Held;
 pub use view::ScannerView;
 
 /// Scans kept; the oldest goes when another comes.
@@ -69,6 +71,8 @@ pub struct Scanner {
     status: Option<Status>,
     /// What takes the status away, or brings it.
     status_task: Option<Task<()>>,
+    /// Sees what became of those held where a scan was made.
+    held_task: Option<Task<()>>,
     /// The Paste button's.
     paste_focus: FocusHandle,
     /// The window's, while it's open.
@@ -100,7 +104,15 @@ pub struct Scan {
     copied: Copied,
     content: Content,
     /// Where it is on dscan.info, once it was shared.
-    link: Option<String>,
+    link: Option<SharedLink>,
+    /// Who of mine was held there.
+    held: Option<Held>,
+}
+
+struct SharedLink {
+    url: String,
+    /// Since when it's there.
+    at: i64,
 }
 
 pub enum Content {
@@ -165,6 +177,7 @@ impl Screen for Scanner {
             sharing: false,
             status: None,
             status_task: None,
+            held_task: None,
             paste_focus: cx.focus_handle(),
             view: None,
         }
@@ -256,10 +269,7 @@ fn watch(shared: &Shared, game: &Game, cx: &mut Context<Scanner>) -> Option<Clip
         watched(shared.config(cx)),
         move || in_game.focused(),
         move |found, client| {
-            let character = match found {
-                Found::Mining(_) => client.and_then(|c| game.character(c)),
-                Found::Scan(_) => None,
-            };
+            let character = client.and_then(|c| game.character(c));
             let _ = send.unbounded_send((found, client, character));
         },
     );
@@ -277,7 +287,7 @@ fn watch(shared: &Shared, game: &Game, cx: &mut Context<Scanner>) -> Option<Clip
     cx.spawn(async move |this, cx| {
         while let Some((found, client, character)) = found.next().await {
             let taken = this.update(cx, |s, cx| match found {
-                Found::Scan(copied) => s.found(copied, client, cx),
+                Found::Scan(copied) => s.found(copied, client, character, cx),
                 Found::Mining(copied) => s.shared.mining.update(cx, |mining, cx| {
                     mining.copied(copied, character.as_deref(), cx);
                 }),
@@ -313,9 +323,15 @@ impl Scanner {
         self.clipboard.as_ref().is_some_and(Clipboard::works)
     }
 
-    /// Something was copied, in `client` if it was in the game.
-    fn found(&mut self, copied: Copied, client: Option<u32>, cx: &mut Context<Self>) {
-        self.add(copied, cx);
+    /// Something was copied, in `client` by `character` if it was in the game.
+    fn found(
+        &mut self,
+        copied: Copied,
+        client: Option<u32>,
+        character: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.add(copied, character.as_deref(), cx);
         let open = self.view.as_ref().is_some_and(|v| v.upgrade().is_some());
         if open {
             return;
@@ -353,7 +369,7 @@ impl Scanner {
             }
         };
         match copied {
-            Some(copied) => self.add(copied, cx),
+            Some(copied) => self.add(copied, None, cx),
             None => self.say(
                 Status::Problem(
                     "The clipboard holds neither a list of pilots nor a d-scan.".into(),
@@ -364,12 +380,18 @@ impl Scanner {
     }
 
     /// Show a scan of what was copied, the one there is if it's the same.
-    fn add(&mut self, copied: Copied, cx: &mut Context<Self>) {
+    /// `by`: which of my characters copied it, if that's known.
+    fn add(&mut self, copied: Copied, by: Option<&str>, cx: &mut Context<Self>) {
         self.moved_on();
         self.options = false;
         self.refresh_left_out(cx);
         if let Some(same) = self.scans.iter().position(|s| s.copied == copied) {
             self.active = same;
+            // Copied again since they were caught.
+            if let Some(held) = self.held_in(&self.scans[same].content, by, cx) {
+                self.scans[same].held = Some(held);
+                self.follow_held(cx);
+            }
             self.ask(self.scans[same].id, cx);
             cx.notify();
             return;
@@ -399,6 +421,7 @@ impl Scanner {
                 }
             }
         };
+        let held = self.held_in(&content, by, cx);
         let now = LocalTime::from_secs(pilots::now());
         self.scans.push(Scan {
             id,
@@ -406,11 +429,13 @@ impl Scanner {
             copied,
             content,
             link: None,
+            held,
         });
         if self.scans.len() > SCANS {
             self.scans.remove(0);
         }
         self.active = self.scans.len() - 1;
+        self.follow_held(cx);
         self.ask(id, cx);
         cx.notify();
     }

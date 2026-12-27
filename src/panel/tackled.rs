@@ -18,7 +18,7 @@ use crate::eve_login::{Known as LoggedIn, Reach, Use};
 use crate::intel::positions::now;
 use crate::scanner::clipboard::{Asking, Put};
 use crate::tackled::held::{exactly, Held};
-use crate::tackled::message::{fill, To};
+use crate::tackled::message::{self, fill, To};
 use crate::tackled::{Holder, New, Stage, Tackle, Tackled as Settings, Tackles, Warning, LATELY};
 
 /// Seconds count in what's said.
@@ -46,12 +46,26 @@ pub struct Tackled {
     listed: Option<String>,
     /// What was said last of those the intel has, to tell when it changes.
     said: Vec<(String, String)>,
-    /// The link to a D-Scan the player shared, and when.
-    dscan: Option<(String, i64)>,
+    /// The link to a D-Scan the player shared, of whose tackle, and when.
+    dscan: Option<Shared>,
     /// The way to the clipboard for a window that never has the focus.
     clipboard: Option<Asking>,
     tick: Option<Task<()>>,
     _subs: Vec<Subscription>,
+}
+
+/// A link to a D-Scan that was copied while `pilot` was held.
+struct Shared {
+    pilot: String,
+    link: String,
+    at: i64,
+}
+
+impl Shared {
+    /// Whether it's of this fight: not of another's, nor of the one before.
+    fn is_of(&self, held: &Held) -> bool {
+        self.pilot == held.pilot() && (self.at - held.last()).abs() <= SHARED
+    }
 }
 
 /// What became of something that happened.
@@ -178,7 +192,7 @@ impl Tackled {
             let is_full = i == 0 && stage == Stage::Held;
             let steps = settings.steps_in(tackle.ship.as_ref().map(|s| s.name.as_str()));
             let in_front = Front::Eve(Some(tackle.pilot.clone()));
-            let held = Held::new(tackle);
+            let held = Held::new(tackle, None);
             Warning {
                 has_line: stage == Stage::Away || is_full && held.has_ships(),
                 held,
@@ -197,7 +211,7 @@ impl Tackled {
         let cards: Vec<Warning> = cards.filter(|_| is_on).collect();
         let said = self.tackles.by_players().filter(|t| now - t.last < LATELY);
         let said: Vec<_> = said
-            .map(|t| (t.pilot.clone(), Held::new(t).when_about(now)))
+            .map(|t| (t.pilot.clone(), Held::new(t, None).when_about(now)))
             .collect();
         if cards != self.cards || said != self.said {
             (self.cards, self.said) = (cards, said);
@@ -248,21 +262,53 @@ impl Tackled {
         let (now, system) = (now(), &universe().systems[system].name);
         let here = |t: &&Tackle| now - t.last < LATELY && t.system.as_ref() == Some(system);
         let mut here: Vec<Held> = (self.tackles.by_players().filter(here))
-            .map(Held::new)
+            .map(|t| Held::new(t, None))
             .collect();
         here.sort_by_key(|held| std::cmp::Reverse(held.last()));
         here
     }
 
+    /// Who of mine a player holds where a d-scan was just copied: the one who
+    /// copied it, or else one in the same system. `system` is what the scan
+    /// itself tells of it.
+    pub fn held(&self, copied_by: Option<&str>, system: Option<&str>, cx: &App) -> Option<Held> {
+        let now = now();
+        let own = |t: &&Tackle| Some(t.pilot.as_str()) == copied_by;
+        let there = copied_by.and_then(|who| self.system_of(who, cx));
+        let there = system.map(str::to_string).or(there);
+        let near = |t: &&Tackle| there.is_some() && self.system_of(&t.pilot, cx) == there;
+        let mut held = self.tackles.held_now(now);
+        let tackle = held
+            .find(own)
+            .or_else(|| self.tackles.held_now(now).find(near))?;
+        Some(Held::new(tackle, copied_by))
+    }
+
+    /// What became of `held` since.
+    pub fn follow(&self, held: &mut Held) {
+        if let Some(tackle) = self.tackles.of(held.pilot()) {
+            held.follow(tackle);
+        }
+    }
+
     // ---- what's copied ----------------------------------------------------
 
-    /// The link to a D-Scan the player shared.
-    pub fn shared_dscan(&mut self, link: String) {
-        self.dscan = Some((link, now()));
+    /// The link to a D-Scan the player shared, with `held` over it.
+    pub fn shared_dscan(&mut self, held: &Held, link: String) {
+        self.dscan = Some(Shared {
+            pilot: held.pilot().to_string(),
+            link,
+            at: now(),
+        });
     }
 
     pub fn use_clipboard(&mut self, clipboard: Asking) {
         self.clipboard = Some(clipboard);
+    }
+
+    /// The user's text for it, with what's known.
+    pub fn message(&self, known: &message::Known, to: To, cx: &App) -> String {
+        fill(self.template(to, cx), known, to)
     }
 
     fn template<'a>(&self, to: To, cx: &'a App) -> &'a str {
@@ -271,6 +317,11 @@ impl Tackled {
             To::Fleet => &settings.fleet_message,
             To::Discord => &settings.discord_message,
         }
+    }
+
+    /// Whether the text for Discord has room for the link to a d-scan.
+    pub fn has_link(&self, cx: &App) -> bool {
+        self.template(To::Discord, cx).contains("{dscan}")
     }
 
     /// The names of the other texts for Discord.
@@ -314,10 +365,8 @@ impl Tackled {
 
     fn put(&mut self, held: &Held, to: To, template: &str, cx: &mut Context<Self>) {
         let now = now();
-        // Of this fight, and not of the one before it.
-        let of_it = |at: i64| (at - held.last()).abs() <= SHARED;
-        let dscan = self.dscan.as_ref().filter(|(_, at)| of_it(*at));
-        let dscan = dscan.map(|(link, _)| link.clone());
+        let dscan = self.dscan.as_ref().filter(|d| d.is_of(held));
+        let dscan = dscan.map(|d| d.link.clone());
         let text = fill(template, &held.known(dscan, now), to);
         let asking = self.clipboard.clone();
         let words = text.clone();
@@ -348,5 +397,27 @@ impl Tackled {
             }
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shared_scan_is_of_one_tackle() {
+        let mut tackles = Tackles::default();
+        let sabre = "Sabre [CORP] [Rook Dane]";
+        tackles.held("Mia Hart", sabre, None, 1_000);
+        tackles.held("Ben Holt", sabre, None, 1_000);
+        let of = |pilot: &str| Held::new(tackles.of(pilot).unwrap(), None);
+        let shared = |at| Shared {
+            pilot: "Mia Hart".into(),
+            link: String::new(),
+            at,
+        };
+        assert!(shared(1_010).is_of(&of("Mia Hart")));
+        assert!(!shared(1_010).is_of(&of("Ben Holt")), "another's");
+        assert!(!shared(1_001 + SHARED).is_of(&of("Mia Hart")));
     }
 }

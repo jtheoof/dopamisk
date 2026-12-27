@@ -352,6 +352,12 @@ impl Tokens {
         }
     }
 
+    /// Red as it lies under words, `amount` of it: what's held by, over a
+    /// d-scan. Only `text` and `text_strong` are read on that.
+    pub fn alarmed(self, amount: f32) -> Rgb {
+        self.surface.mix(self.alarm, amount)
+    }
+
     /// For what's written on `surface_menu`, which is a step lighter than the
     /// other surfaces: so is dim text.
     pub fn on_menu(self) -> Tokens {
@@ -493,6 +499,11 @@ impl Tokens {
     }
 }
 
+/// How much of `alarm` the line over a d-scan of one who's held has, on the
+/// left and on the right, and how much a ship in it that may hold them.
+pub const HELD_LINE: (f32, f32) = (0.22, 0.06);
+pub const HELD_SHIP: f32 = 0.16;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -609,6 +620,14 @@ mod tests {
         let popup = [("surface_popup", t.surface_popup)];
         need(("alarm", t.alarm), &popup);
         need(("act_on", t.act_on), &popup);
+        // Who's held, over a d-scan, and the ships that may be the holder's.
+        let red = [HELD_LINE.0, HELD_LINE.1, HELD_SHIP];
+        let red = red.map(|amount| ("alarmed", t.alarmed(amount)));
+        need(("text", t.text), &red);
+        need(("text_strong", t.text_strong), &red);
+        // The scanner's tag.
+        let tag = [("alarm", t.alarm)];
+        need(("map_background", t.map_background), &tag);
         let menu = [("surface_menu", t.surface_menu)];
         let dim = t.on_menu().text_secondary;
         need(("text_secondary on a menu", dim), &menu);
