@@ -477,9 +477,9 @@ its bottom, so its rows stay where they are. Without room there the sites
 scroll, and it only grows at its top if what's open wouldn't fit. A card with
 sites is never the narrow one: their names are long.
 
-The price is EVE's average one, "about" as it's no offer. The raw ore's by its
-m³; where EVE has none, the compressed one's by the m³ of the raw ore, and the
-`?` beside it says so. "Unknown" without either. A site named after a mineral
+The price is EVE's average one, "about" as it's no offer. The compressed
+ore's by the m³ of the raw one, as raw ore is hardly traded; where EVE has none,
+the raw one's, and the `?` beside it says so. "Unknown" without either. A site named after a mineral
 says "For Mexallon", and has no price: nobody mines a mineral, and at 0.01 m³ a
 unit it would read far too high next to the ores.
 
