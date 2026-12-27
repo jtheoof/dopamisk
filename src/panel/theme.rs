@@ -214,6 +214,8 @@ pub mod size {
     /// In a button that's only an icon, as big as the client's over the
     /// map.
     pub const ICON_BARE: Pixels = px(20.);
+    /// Who knows of a mining site, on its row.
+    pub const SITE_SOURCE: Pixels = px(14.);
     /// The dropdown's arrow and the number input's spinner arrows.
     pub const ICON_SMALL: Pixels = px(10.);
     /// The arrow of a field with a list, as GPUI Kit has it.

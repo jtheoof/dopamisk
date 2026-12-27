@@ -117,6 +117,8 @@ fn report(entry: Entry, now: i64) -> Option<Report> {
         state,
         respawn,
         heard,
+        since: None,
+        id: None,
     })
 }
 

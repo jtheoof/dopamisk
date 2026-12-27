@@ -995,6 +995,8 @@ mod tests {
             state,
             respawn: None,
             heard: 0,
+            since: None,
+            id: None,
         };
         let line = |state| line_of(&report(state), 0);
         let start = "Jita: Veldspar Deposit, ";

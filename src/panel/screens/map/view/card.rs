@@ -12,8 +12,7 @@ use gpui_component::scroll::ScrollableElement as _;
 
 use super::menu::From;
 use super::MapView;
-use crate::clock::ago;
-use crate::eve_data::{self, contents::Full, types::Types};
+use crate::eve_data::{self, types::Types};
 use crate::intel::popup::{Most, Popup};
 use crate::intel::positions::now;
 use crate::intel::state::{Dated, Replaced};
@@ -21,7 +20,7 @@ use crate::map::chart::Kind;
 use crate::map::colors::Mode;
 use crate::map::mining;
 use crate::map::popup::{contains, make_room, overlaps, place, Area, Room, Side, Spot, XY};
-use crate::mining::book::{Now, Site, Source};
+use crate::mining::book::{Now, Site};
 use crate::mining::full::{amount, each_m3, each_there, families, from, ores, source, up_to};
 use crate::mining::price::{Priced, Prices, Terms};
 use crate::mining::time::span;
@@ -35,6 +34,7 @@ use crate::panel::screens::map::canvas::Shown;
 use crate::panel::screens::map::own::{self, Own};
 use crate::panel::screens::map::popup::{self, rule, RULE};
 use crate::panel::screens::map::{canvas, Map, Tab};
+use crate::panel::screens::site_sources::{self, Mark, Sources};
 use crate::panel::screens::tackled;
 use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::Tokens;
@@ -174,30 +174,24 @@ fn sites_high(sites: usize) -> f32 {
 }
 
 /// And what's known of one, under its row: what a full one holds, all of it,
-/// by ore, and what it's called in the game; or else two lines for each ore
-/// and one for each mineral. Then how long it takes to come back if that's
-/// known, and who told of it.
+/// by ore; or else two lines for each ore and one for each mineral. Then how
+/// long it takes to come back and the upgrade it's from, if that's known, and
+/// a line for each who told of it.
 fn site_high(site: &Site) -> f32 {
     let sites = eve_data::sites();
     let named = site.ores.iter();
     let ores: usize = match site.holds {
-        Some(full) => {
-            let lines = [source(full).is_some(), is_upgrade(full, site)];
-            1 + ores(full).len() + lines.into_iter().filter(|is| *is).count()
-        }
+        Some(full) => 1 + usize::from(source(full).is_some()) + ores(full).len(),
         None => named
             .map(|id| eve_data::contents().mined_for(*id))
             .map(|id| if sites.is_mineral(id) { 1 } else { 2 })
             .sum(),
     };
-    let lines = ores + usize::from(site.respawn.is_some()) + 1;
+    let missing = matches!(site.now, Now::Missing(_));
+    let said = site.words.len() + usize::from(missing);
+    let known = usize::from(site.respawn.is_some()) + usize::from(site.upgrade.is_some());
+    let lines = ores + known + said;
     lines as f32 * f32::from(size::MAP_FACT) + f32::from(size::S4)
-}
-
-/// Whether it's called after the hub upgrade that brings it, and not as in
-/// the game.
-fn is_upgrade(full: &Full, site: &Site) -> bool {
-    full.name != site.name
 }
 
 /// A site of a system: its name, and which of those so called.
@@ -211,15 +205,7 @@ fn site_key(sites: &[Site], i: usize) -> SiteKey {
 
 /// The same as [`mining::state`], alone on its line.
 pub(super) fn state(site: &Site, now: i64) -> String {
-    capital(&mining::state(site, now))
-}
-
-/// For what starts with a small letter after a site's name on the map, and
-/// is alone here.
-fn capital(said: &str) -> String {
-    let mut chars = said.chars();
-    let first = chars.next().map(|c| c.to_uppercase().to_string());
-    first.unwrap_or_default() + chars.as_str()
+    mining::capital(&mining::state(site, now))
 }
 
 /// What was there before, after what's there now: a line that says when
@@ -998,10 +984,11 @@ impl MapView {
             at.y = -px(down);
             self.sites_scroll.set_offset(at);
         }
+        let marks = site_sources::places(sites);
         let mut focused = None;
         let mut rows = Vec::new();
         for i in 0..sites.len().min(SITES) {
-            let (row, has_focus) = self.site(sites, i, t, window, cx);
+            let (row, has_focus) = self.site(sites, i, &marks, t, window, cx);
             focused = focused.or(has_focus.then_some(i));
             rows.push(row);
         }
@@ -1067,11 +1054,13 @@ impl MapView {
     }
 
     /// The row of the site at `i`, with what's known of it if it's open, and
-    /// whether the keyboard is on it.
+    /// whether the keyboard is on it. At its right it has `marks`, those that
+    /// know of it.
     fn site(
         &self,
         sites: &[Site],
         i: usize,
+        marks: &[Mark],
         t: &Tokens,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1087,16 +1076,11 @@ impl MapView {
             terms,
         };
         let state = self.said_of(site, cx);
-        let gone = matches!(site.now, Now::Mined(_));
-        let sources = &map.shared.config(cx).mining.sources;
-        let who = match &site.source {
-            Source::Scan => "Probe Scanner",
-            Source::Hub => "Sovereignty hub",
-            Source::Copied => "Copied table",
-            Source::Set(id) => (sources.iter().find(|s| s.id == *id))
-                .map_or("A website", |source| source.name.as_str()),
-        };
-        let told = format!("{who}, {} ago", ago(now - site.heard));
+        let gone = matches!(site.now, Now::Mined(_) | Now::Missing(_));
+        let settings = &map.shared.config(cx).mining;
+        let told = site_sources::says(site, settings, now);
+        let sources = (!marks.is_empty())
+            .then(|| Sources::new(("site-sources", i), site, marks, told.clone()));
         // Its place is there without a picture: the names are in line.
         let picture = |ore: Option<&u32>, gone: bool| {
             let side = f32::from(size::POPUP_PICTURE) * window.scale_factor();
@@ -1193,17 +1177,6 @@ impl MapView {
                         )
                         .child(strong().flex().justify_end().w(size::SITE_ISK).child(isk))
                 });
-                let called = is_upgrade(full, site).then(|| {
-                    let name = Truncated::new("site-in-game", full.name.clone());
-                    line()
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_color(color(t.text_secondary))
-                                .child("In the Game"),
-                        )
-                        .child(div().min_w_0().child(name))
-                });
                 let mut lines = vec![line().child(label).child(strong().child(says))];
                 lines.extend(source(full).map(|said| {
                     let said = Truncated::new("full-source", said);
@@ -1211,7 +1184,6 @@ impl MapView {
                     line().child(quiet.child(said))
                 }));
                 lines.extend(ores);
-                lines.extend(called);
                 lines
             });
             // Its ores are said already.
@@ -1280,11 +1252,19 @@ impl MapView {
                 let after = line().child(label("Back After"));
                 after.child(span(secs))
             });
-            let source = line().child(label("Source")).child(
-                div()
-                    .min_w_0()
-                    .child(Truncated::new("site-source", told.clone())),
-            );
+            let from = site.upgrade.clone().map(|upgrade| {
+                let name = Truncated::new("site-from", upgrade);
+                line()
+                    .child(label("From"))
+                    .child(div().min_w_0().child(name))
+            });
+            let said = site_sources::lines(site, settings, now);
+            let said = said.into_iter().enumerate().map(|(n, (who, says))| {
+                let who = Truncated::new(("site-source", n), who);
+                let quiet = div().min_w_0().text_color(color(t.text_secondary));
+                let says = div().flex_none().child(says);
+                line().child(quiet.child(who)).child(says)
+            });
             div()
                 .flex()
                 .flex_col()
@@ -1296,7 +1276,8 @@ impl MapView {
                 .children(full.into_iter().flatten())
                 .children(ores)
                 .children(respawn)
-                .child(source)
+                .children(from)
+                .children(said)
         });
         let icon = pictures.then(|| picture(site.ores.first(), gone));
         // Alone in its process, the map has no Mining window.
@@ -1365,9 +1346,13 @@ impl MapView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_color(color(t.text_strong))
+                    .text_color(color(match site.now {
+                        Now::Missing(_) => t.text_secondary,
+                        _ => t.text_strong,
+                    }))
                     .child(Truncated::new(("site-name", i), site.name.clone()).note(told)),
             )
+            .children(mines)
             .child({
                 let ink = if gone { t.text_secondary } else { t.text };
                 let why = holds.filter(|full| site.now == Now::Available && source(full).is_some());
@@ -1379,7 +1364,7 @@ impl MapView {
                 let said = div().flex_none().ml(size::S4).child(said);
                 intel_card::inked(said, ink, t)
             })
-            .children(mines)
+            .children(sources)
             .when(ring, |d| d.child(frame::edge_ring(color(t.border_primary))));
         let drawn = div().flex().flex_col().flex_none().child(row);
         (drawn.children(known), ring)
@@ -1498,6 +1483,8 @@ mod tests {
             respawn,
             source: Source::Copied,
             heard: 0,
+            upgrade: None,
+            words: Vec::new(),
         };
         let sites = [
             site("Omber Deposit", vec![1], None),
@@ -1507,8 +1494,8 @@ mod tests {
         let keys: Vec<_> = (0..3).map(|i| site_key(&sites, i)).collect();
         assert_eq!(keys[0], ("Omber Deposit".into(), 0));
         assert_eq!(keys[2], ("Omber Deposit".into(), 1));
-        // Its ore's two lines, its source; and when it's back.
-        assert_eq!(sites.map(|s| site_high(&s)), [64.0, 44.0, 124.0]);
+        // Its ore's two lines, and when it's back; then its sources.
+        assert_eq!(sites.map(|s| site_high(&s)), [44.0, 24.0, 104.0]);
     }
 
     #[test]
