@@ -1061,7 +1061,8 @@ impl SyncPage {
                     )))
             };
         let help = "Character settings go to each character, account settings to each account, \
-                    for all of its characters. Of what isn't ticked, each keeps its own.";
+                    for all of its characters. Of what isn't ticked, each keeps its own. Custom \
+                    colour themes are added to those an account has.";
         let header = row()
             .child(GroupHeader::new("What"))
             .child(div().pt(size::S8).child(HelpIcon::new("what-help", help)));

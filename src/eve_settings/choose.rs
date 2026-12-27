@@ -20,6 +20,9 @@ pub enum Group {
     ChatChannels,
     Neocom,
     InfoPanels,
+    /// The colours of the client's windows. Custom themes are in the account's
+    /// file: they're added to those it has.
+    ColourTheme,
     /// All else in the character's file.
     OtherCharacter,
     Overview,
@@ -42,6 +45,7 @@ impl Group {
         Group::ChatChannels,
         Group::Neocom,
         Group::InfoPanels,
+        Group::ColourTheme,
         Group::OtherCharacter,
     ];
     /// Those in an account's.
@@ -62,6 +66,7 @@ impl Group {
             Group::ChatChannels => "Chat Channels",
             Group::Neocom => "Neocom",
             Group::InfoPanels => "Info Panels",
+            Group::ColourTheme => "Colour Theme",
             Group::Overview => "Overview",
             Group::Shortcuts => "Keyboard Shortcuts",
             Group::Sound => "Sound",
@@ -86,6 +91,11 @@ impl Group {
             Group::ChatChannels => &[&["ui", "chatchannels"]],
             Group::Neocom => &[&["ui", "neocom*"]],
             Group::InfoPanels => &[&["ui", "InfoPanelModes_*"]],
+            Group::ColourTheme => &[
+                &["windows", "wndColorThemeID"],
+                &["ui", "only_tint_active_window"],
+                &["ui", "shiptheme"],
+            ],
             Group::Overview => &[
                 &["overview"],
                 &["defaultoverview"],
@@ -292,7 +302,15 @@ pub fn merge(
     items = merge::take(&items, &tgt, kept.into_iter());
     // Also of a group that isn't.
     items = merge::take(&items, &src, copied.into_iter());
+    let in_account = groups.contains(&Group::OtherAccount);
+    if in_account {
+        // The account's own, whatever else is copied: the main's are added.
+        items = merge::take(&items, &tgt, [CUSTOM_THEMES].iter());
+    }
     let mut root = Node::Dict(items);
+    if in_account && !choice.left_out.contains(&Group::ColourTheme) {
+        add_themes(&mut root, &Node::Dict(src));
+    }
     let chat = choice.left_out.contains(&Group::ChatChannels);
     if !chat {
         close(&mut root, choice.closed);
@@ -301,6 +319,126 @@ pub fn merge(
         open_windows_as_listed(&mut root);
     }
     marshal::dump_checked(&root, "merged")
+}
+
+/// An account's custom colour themes: a list, each with its `id`.
+const CUSTOM_THEMES: &[&str] = &["ui", "custom_color_themes"];
+
+/// The setting with an account's custom themes.
+fn custom_themes(root: &Node) -> Option<&Node> {
+    root.get("ui")?.get("custom_color_themes")
+}
+
+/// The custom themes in it, if they're a list, as EVE writes them.
+fn theme_list(setting: &Node) -> Option<&[Node]> {
+    match setting.value().get("themes")? {
+        Node::Seq { items, .. } => Some(items),
+        _ => None,
+    }
+}
+
+fn theme_id(theme: &Node) -> Option<&str> {
+    theme.get("id")?.key_str()
+}
+
+/// Whether an account has custom themes that aren't among `src`'s.
+pub fn has_other_themes(src: &[u8], tgt: &[u8]) -> bool {
+    let (Ok(src), Ok(tgt)) = (marshal::load(src), marshal::load(tgt)) else {
+        return false;
+    };
+    let ids = |root: &Node| -> Vec<String> {
+        let list = custom_themes(root).and_then(theme_list).unwrap_or_default();
+        (list.iter().filter_map(theme_id))
+            .map(String::from)
+            .collect()
+    };
+    let known = ids(&src);
+    ids(&tgt).iter().any(|id| !known.contains(id))
+}
+
+/// The custom theme a character has on, by its ID: none if it's one of EVE's.
+pub fn custom_theme_of(character: &[u8]) -> Option<String> {
+    let root = marshal::load(character).ok()?;
+    let id = root.get("windows")?.get("wndColorThemeID")?;
+    let id = id.value().key_str()?;
+    (!id.contains('/')).then(|| id.to_string())
+}
+
+/// `tgt`, an account's file, with the custom themes of `src` as well. None if
+/// it has them all as they are.
+pub fn with_themes(src: &[u8], tgt: &[u8]) -> Result<Option<Vec<u8>>, Error> {
+    let (src, mut tgt) = (marshal::load(src)?, marshal::load(tgt)?);
+    if !add_themes(&mut tgt, &src) {
+        return Ok(None);
+    }
+    marshal::dump_checked(&tgt, "themes").map(Some)
+}
+
+/// Add the custom themes of `src` to those of an account, in the place of the
+/// same ones it has. Whether anything changed.
+fn add_themes(root: &mut Node, src: &Node) -> bool {
+    let Some(theirs) = custom_themes(src) else {
+        return false;
+    };
+    let Some(new) = theme_list(theirs) else {
+        return false;
+    };
+    let mut all = match custom_themes(root) {
+        Some(own) => match theme_list(own) {
+            Some(own) => own.to_vec(),
+            // Not as EVE writes them now: better left alone.
+            None => return false,
+        },
+        None => Vec::new(),
+    };
+    let before = all.clone();
+    for theme in new {
+        // One that can't be told from another would be added at each sync.
+        // No character can have it on either: that goes by the ID.
+        let Some(id) = theme_id(theme) else {
+            continue;
+        };
+        match all.iter_mut().find(|t| theme_id(t) == Some(id)) {
+            Some(there) => there.clone_from(theme),
+            None => all.push(theme.clone()),
+        }
+    }
+    if all == before {
+        return false;
+    }
+    let mut setting = theirs.clone();
+    let list = child(value(&mut setting), "themes").expect("it has a list");
+    // A list with its length, whatever that is.
+    *list = Node::Seq {
+        op: 0x15,
+        items: all,
+    };
+    let Node::Dict(groups) = root else {
+        return false;
+    };
+    let is = |name: &'static str| move |(k, _): &(Node, Node)| k.key_str() == Some(name);
+    let Node::Dict(from) = src else { return false };
+    if !groups.iter().any(is("ui")) {
+        let name = from.iter().find(|entry| is("ui")(entry));
+        let Some((name, _)) = name else { return false };
+        groups.push((name.clone(), Node::Dict(Vec::new())));
+    }
+    let Some(Node::Dict(ui)) = child(root, "ui") else {
+        return false;
+    };
+    match ui.iter_mut().find(|entry| is("custom_color_themes")(entry)) {
+        Some((_, there)) => *there = setting,
+        None => {
+            let Some(Node::Dict(its)) = src.get("ui") else {
+                return false;
+            };
+            let Some((name, _)) = its.iter().find(|entry| is("custom_color_themes")(entry)) else {
+                return false;
+            };
+            ui.push((name.clone(), setting));
+        }
+    }
+    true
 }
 
 /// `tgt` with `group` as it is in `src`.
@@ -538,6 +676,112 @@ mod tests {
         );
     }
 
+    fn theme(id: &str, name: &str) -> Node {
+        dict(vec![(s("id"), s(id)), (s("name"), u(name))])
+    }
+
+    /// An account's file with these custom themes, in a list as EVE writes one
+    /// of that length.
+    fn account(themes: Vec<Node>, other: i32) -> Vec<u8> {
+        let op = match themes.len() {
+            0 => 0x26,
+            1 => 0x27,
+            _ => 0x15,
+        };
+        let list = Node::Seq { op, items: themes };
+        let themes = dict(vec![(s("themes"), list), (s("version"), i(1))]);
+        marshal::dump(&dict(vec![(
+            s("ui"),
+            dict(vec![
+                (s("custom_color_themes"), setting(themes)),
+                (s("other"), setting(i(other))),
+            ]),
+        )]))
+    }
+
+    fn themes_in(data: &[u8]) -> Vec<(String, String)> {
+        let root = marshal::load(data).unwrap();
+        let list = custom_themes(&root).and_then(theme_list).unwrap_or(&[]);
+        let of = |t: &Node, k| t.get(k).unwrap().key_str().unwrap().to_string();
+        list.iter().map(|t| (of(t, "id"), of(t, "name"))).collect()
+    }
+
+    #[test]
+    fn custom_themes_are_added_to_those_there() {
+        let main = account(vec![theme("a", "New"), theme("b", "Ore")], 1);
+        let alt = account(vec![theme("c", "Red"), theme("a", "Old")], 2);
+        let its = |left_out: &[Group]| {
+            let choice = Choice {
+                left_out,
+                ..Choice::default()
+            };
+            merge(&main, Some(&alt), Group::ACCOUNT, &choice).unwrap()
+        };
+        let pair = |id: &str, name: &str| (id.to_string(), name.to_string());
+        let added = [pair("c", "Red"), pair("a", "New"), pair("b", "Ore")];
+        let own = [pair("c", "Red"), pair("a", "Old")];
+        assert_eq!(themes_in(&its(&[])), added);
+        assert_eq!(themes_in(&its(&[Group::ColourTheme])), own);
+        // Whether the rest of the file is copied has no say in it.
+        let out = its(&[Group::OtherAccount]);
+        assert_eq!(themes_in(&out), added);
+        let root = marshal::load(&out).unwrap();
+        assert_eq!(at(&root, "ui", "other"), &i(2));
+        let out = its(&[Group::OtherAccount, Group::ColourTheme]);
+        assert_eq!(themes_in(&out), own);
+        // Alone, for accounts that nothing else is copied to.
+        let alone = with_themes(&main, &alt).unwrap().unwrap();
+        assert_eq!(themes_in(&alone), added);
+        assert_eq!(with_themes(&main, &alone).unwrap(), None);
+        // One that never had any.
+        let bare = marshal::dump(&dict(vec![(s("cmd"), dict(vec![]))]));
+        let first = with_themes(&main, &bare).unwrap().unwrap();
+        assert_eq!(themes_in(&first), themes_in(&main));
+        assert!(has_other_themes(&main, &alt) && !has_other_themes(&main, &bare));
+    }
+
+    #[test]
+    fn a_custom_theme_without_an_id_is_not_added() {
+        let nameless = dict(vec![(s("name"), u("Odd"))]);
+        let main = account(vec![nameless.clone(), theme("a", "New")], 1);
+        let alt = account(vec![nameless.clone()], 2);
+        let synced = with_themes(&main, &alt).unwrap().unwrap();
+        let root = marshal::load(&synced).unwrap();
+        let list = custom_themes(&root).and_then(theme_list).unwrap();
+        assert_eq!(list, [nameless, theme("a", "New")]);
+        assert_eq!(with_themes(&main, &synced).unwrap(), None);
+    }
+
+    #[test]
+    fn a_character_keeps_its_theme_if_it_is_not_copied() {
+        let of = |id: &str, other| {
+            let ui = [("only_tint_active_window", other), ("other", other)];
+            let ui = ui.map(|(k, v)| (s(k), setting(i(v)))).to_vec();
+            marshal::dump(&dict(vec![
+                (s("ui"), dict(ui)),
+                (
+                    s("windows"),
+                    dict(vec![(s("wndColorThemeID"), setting(s(id)))]),
+                ),
+            ]))
+        };
+        let main = of("a5bc3bf9-15ce-49e6-bc02-2eab1ff44e4a", 1);
+        let alt = of("UI/ColorThemes/ORE", 2);
+        assert!(custom_theme_of(&main).is_some() && custom_theme_of(&alt).is_none());
+        for (left_out, id, tint) in [(&[][..], &main, 1), (&[Group::ColourTheme], &alt, 2)] {
+            let choice = Choice {
+                left_out,
+                ..Choice::default()
+            };
+            let out = merge(&main, Some(&alt), Group::CHARACTER, &choice).unwrap();
+            let (root, from) = (marshal::load(&out).unwrap(), marshal::load(id).unwrap());
+            let theme = |root| at(root, "windows", "wndColorThemeID").clone();
+            assert_eq!(theme(&root), theme(&from));
+            assert_eq!(at(&root, "ui", "only_tint_active_window"), &i(tint));
+            assert_eq!(at(&root, "ui", "other"), &i(1));
+        }
+    }
+
     #[test]
     fn what_is_its_own_is_in_one_part_each() {
         for path in KEEP {
@@ -579,6 +823,7 @@ mod tests {
                 Group::WindowLayout,
                 Group::ChatChannels,
                 Group::InfoPanels,
+                Group::ColourTheme,
                 Group::OtherCharacter,
             ],
             ..Choice::default()
