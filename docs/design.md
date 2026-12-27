@@ -160,11 +160,15 @@ the others lightened, until every text has its 4.5; what's lit is toned down
 the same way. The page says which colour is shown as what. The presets and
 Nord stay as they are (`Seeds::readable` in `tokens.rs`).
 
-On Hyprland, the previews and the client list take a preset or a custom
-theme too, unless `theme` in config.toml has one for them (elsewhere they're
-X11's, whose colours are fixed). They don't take a character's in-game
-theme: they stay in Dopamisk's red then. The flags of friends and hostiles
-are from the main's overview, whatever theme is shown.
+On Hyprland, the previews and the client list have the windows' colours too,
+wherever those come from, and change with them, unless `theme` in config.toml
+has some for them (elsewhere they're X11's, whose colours are fixed). At
+launch they wait for EVE's settings to be read, rather than show in other
+colours first (`dopamisk daemon`, which has no window, reads them once).
+`[preview_colors]` goes over any theme; with an `active` that the theme's text
+isn't read on, the name takes a lighter or darker one of the theme, unless
+`active_text` is set. The flags of friends and hostiles are from the main's
+overview, whatever theme is shown.
 
 ### A character's in-game theme
 
@@ -1764,10 +1768,10 @@ and of the character's row in the client list; a name that's too long ends
 before them. A tile of the layout has the mark of the character it shows, so
 a stack's is that of the one in front. It says nothing of members, nor of who
 is a fleet's boss, which isn't who commands. The colours to choose from leave
-out those a preview has for something else: the red or blue of the active
-client in Dopamisk's own themes, `positive` for one that runs. In a theme of
-the player's the active client's can be any colour: there the edge tells the
-mark from it.
+out those a preview has for something else: the blue of the active client in
+Photon, EVE's default, or the red of it in `theme = "dopamisk"`, and
+`positive` for one that runs. In another theme the active client's can be any
+colour: there the edge tells the mark from it.
 
 **A setting that needs a login.** While no login allows what Mark Fleet
 Commanders needs, its checkbox is disabled and looks off, with why in its

@@ -88,9 +88,10 @@ pub struct LiveSettings {
     /// `None` = they aren't marked. Read live.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub commander_color: Option<Rgb>,
-    /// The colours of the previews and the client list. Read live.
+    /// The colours of the previews and the client list, None until those of
+    /// Dopamisk's windows are read from EVE's settings. Read live.
     #[cfg_attr(not(unix), allow(dead_code))]
-    pub theme: Theme,
+    pub theme: Option<Theme>,
     /// When true, previews (and the list) are hidden while neither an
     /// EVE client nor Dopamisk's own panel has focus. Read live.
     pub hide_previews_unless_eve_focused: bool,
@@ -134,7 +135,7 @@ impl LiveSettings {
             show_previews: config.show_previews,
             hide_active_preview: config.hide_active_preview,
             commander_color: config.commander_mark(),
-            theme: config.preview_theme(),
+            theme: config.preview_theme(None),
             hide_previews_unless_eve_focused: config.hide_previews_unless_eve_focused,
             preview_output: config.preview_output.clone(),
             outputs: Vec::new(),
@@ -299,7 +300,7 @@ pub struct Config {
     pub window_theme: WindowTheme,
     /// Colour theme of the (Linux, Wayland) previews and client list:
     /// "dopamisk", "nord" / "nord-dark", or "nord-light". Unset: that of
-    /// Dopamisk's windows if one is chosen, else "dopamisk".
+    /// Dopamisk's windows, wherever it comes from.
     /// `preview_theme` is accepted as an older name.
     #[serde(
         default,
@@ -1418,16 +1419,20 @@ fn default_preview_font_size() -> f32 {
 }
 
 impl Config {
-    /// The colours of the previews and of the client list.
-    pub fn preview_theme(&self) -> Theme {
-        let theme = match (&self.theme, self.window_theme.chosen()) {
-            (None, Some((_, seeds))) => Theme::of(&seeds),
-            (name, _) => Theme::named(name.as_deref()),
+    /// The colours of the previews and of the client list: `theme`'s, or those
+    /// of Dopamisk's windows. `in_game`: a character's, that the windows have
+    /// if none is chosen for them. None if that's what it takes and it isn't
+    /// known yet.
+    pub fn preview_theme(&self, in_game: Option<&Seeds>) -> Option<Theme> {
+        let chosen = || self.window_theme.chosen().map(|(_, seeds)| seeds);
+        let theme = match &self.theme {
+            Some(name) => Theme::named(name),
+            None => Theme::of(&chosen().or(in_game.copied())?),
         };
-        Theme {
+        Some(Theme {
             preview: theme.preview.with(self.preview_colors.as_ref()),
             ..theme
-        }
+        })
     }
 
     /// Say what's wrong with `theme` and `[preview_colors]`, when they're read
@@ -2392,7 +2397,6 @@ mod tests {
     #[test]
     fn the_windows_theme_is_written_only_if_there_is_one() {
         let mut config = Config::build_default(1920, 1080);
-        assert_eq!(config.preview_theme(), Theme::DOPAMISK);
         let text = toml::to_string_pretty(&config).unwrap();
         assert!(!text.contains("window_theme"), "{text}");
         assert_eq!(
@@ -2414,10 +2418,50 @@ mod tests {
         assert_eq!(back.window_theme, config.window_theme);
         let chosen = Seeds::parse(line).unwrap();
         assert_eq!(back.window_theme.chosen(), Some(("Hauling", chosen)));
-        // The previews' too, unless they have one of their own.
-        assert_eq!(back.preview_theme(), Theme::of(&chosen));
-        config.theme = Some("dopamisk".into());
-        assert_eq!(config.preview_theme(), Theme::DOPAMISK);
+    }
+
+    #[test]
+    fn the_previews_have_the_windows_colours() {
+        let seeds = |name| PRESETS.iter().find(|p| p.name == name).unwrap().seeds;
+        let (gallente, ore) = (seeds("Gallente"), seeds("ORE"));
+        let mut config = Config::build_default(1920, 1080);
+        // A character's: none until it's read.
+        assert_eq!(config.preview_theme(None), None);
+        let shown = config.preview_theme(Some(&gallente));
+        assert_eq!(shown, Some(Theme::of(&gallente)));
+        // One chosen in Settings is known at once, and goes over it.
+        config.window_theme.name = Some("ORE".into());
+        for in_game in [None, Some(&gallente)] {
+            assert_eq!(config.preview_theme(in_game), Some(Theme::of(&ore)));
+        }
+        // `theme` goes over both.
+        config.theme = Some("nord".into());
+        for in_game in [None, Some(&gallente)] {
+            assert_eq!(config.preview_theme(in_game), Some(Theme::NORD_DARK));
+        }
+    }
+
+    #[test]
+    fn preview_colors_go_over_every_theme() {
+        let gallente = PRESETS.iter().find(|p| p.name == "Gallente").unwrap();
+        let mut config = Config::build_default(1920, 1080);
+        config.preview_colors = Some(PreviewColors {
+            active: Some("#BF616A".into()),
+            ..PreviewColors::default()
+        });
+        assert_eq!(config.preview_theme(None), None);
+        for (theme, window, under) in [
+            (None, None, Theme::of(&gallente.seeds)),
+            (None, Some("Gallente"), Theme::of(&gallente.seeds)),
+            (Some("nord"), None, Theme::NORD_DARK),
+        ] {
+            config.theme = theme.map(String::from);
+            config.window_theme.name = window.map(String::from);
+            let now = config.preview_theme(Some(&gallente.seeds)).unwrap();
+            assert_eq!(now.preview.active, (0xbf, 0x61, 0x6a));
+            assert_eq!(now.preview.inactive, under.preview.inactive);
+            assert_eq!(now.list, under.list);
+        }
     }
 
     #[test]

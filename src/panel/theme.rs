@@ -14,7 +14,7 @@ use gpui_component::Theme as KitTheme;
 use super::eve_flags::Flags;
 use super::eve_theme::{self, EveTheme, Source, Trouble};
 use super::store::Store;
-use super::tokens::{Rgb, Tokens};
+use super::tokens::{Rgb, Seeds, Tokens};
 use crate::config::Config;
 
 /// How often the EVE settings files are checked for a theme change.
@@ -612,6 +612,12 @@ pub fn init(font: SharedString, store: &Entity<Store>, cx: &mut App) {
     cx.set_global(theme);
     restyle_kit(cx);
     watch(store, sources, cx);
+}
+
+/// The colours of the windows, for whoever has none to show: slow, as
+/// [`eve_theme::locate`] is.
+pub fn read_seeds(config: &Config) -> Seeds {
+    Sources::locate(config).read().shown(config).seeds
 }
 
 /// The files the themes are read from.

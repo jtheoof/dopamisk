@@ -484,7 +484,16 @@ fn main() -> Result<()> {
         "daemon" => {
             println!("Starting Dopamisk daemon...");
             let live = LiveSettings::from_config(&config);
-            let mut daemon = Daemon::new(create_window_manager()?, config, live);
+            let wm = create_window_manager()?;
+            // No window reads the theme here. Cycling needn't wait for it.
+            if config.preview_theme(None).is_none() {
+                let (config, live) = (config.clone(), Arc::clone(&live));
+                std::thread::spawn(move || {
+                    let theme = config.preview_theme(Some(&panel::read_seeds(&config)));
+                    live.lock().unwrap_or_else(|e| e.into_inner()).theme = theme;
+                });
+            }
+            let mut daemon = Daemon::new(wm, config, live);
             daemon.run()?;
         }
 

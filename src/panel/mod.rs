@@ -128,4 +128,5 @@ mod windows;
 mod wording;
 
 pub use app::{run, Mode};
+pub use theme::read_seeds;
 pub use windows::APP_ID;

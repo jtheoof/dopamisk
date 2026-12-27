@@ -1,7 +1,6 @@
 //! Colour themes of the client list window and the Linux (Wayland)
-//! preview chrome. Dopamisk's windows have another (`crate::panel::theme`),
-//! which these take as well once one is chosen in Settings, unless `theme` is
-//! set here.
+//! preview chrome: those of Dopamisk's windows (`crate::panel::theme`),
+//! wherever they come from, unless `theme` is set here.
 //!
 //! Configured in config.toml:
 //!
@@ -187,19 +186,17 @@ impl Theme {
         }
     }
 
-    /// The configured theme (default `dopamisk`), also for unknown names:
+    /// The one called this, or `dopamisk` for unknown names:
     /// `Config::preview_theme_problems` tells of those.
-    pub fn named(name: Option<&str>) -> Self {
-        match name {
-            None => Self::DOPAMISK,
-            Some(n) => Self::preset(n).unwrap_or(Self::DOPAMISK),
-        }
+    pub fn named(name: &str) -> Self {
+        Self::preset(name).unwrap_or(Self::DOPAMISK)
     }
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
 impl PreviewTheme {
     /// These, with any `[preview_colors]` overrides, but for malformed ones.
+    /// The active title keeps a text that's read on it, if none is set.
     pub fn with(mut self, overrides: Option<&PreviewColors>) -> Self {
         let preview = &mut self;
         if let Some(o) = overrides {
@@ -213,6 +210,14 @@ impl PreviewTheme {
                 if let Some(rgb) = value.as_deref().and_then(parse_hex) {
                     *slot = rgb;
                 }
+            }
+            let contrast = |c: Rgb| tokens::Rgb::from(c).contrast(self.active.into());
+            let set = o.active_text.as_deref().and_then(parse_hex).is_some();
+            if !set && contrast(self.active_text) < 4.5 {
+                self.active_text = [self.active_text, self.text, self.inactive]
+                    .into_iter()
+                    .max_by(|a, b| contrast(*a).total_cmp(&contrast(*b)))
+                    .unwrap_or(self.active_text);
             }
         }
         self
@@ -302,13 +307,10 @@ mod tests {
     }
 
     #[test]
-    fn default_and_unknown_fall_back_to_dopamisk() {
-        assert_eq!(Theme::named(None), Theme::DOPAMISK);
-        assert_eq!(Theme::named(Some("nope")), Theme::DOPAMISK);
-        assert_eq!(
-            Theme::named(None).preview.with(None),
-            Theme::DOPAMISK.preview
-        );
+    fn unknown_names_fall_back_to_dopamisk() {
+        let theme = Theme::named("nope");
+        assert_eq!(theme, Theme::DOPAMISK);
+        assert_eq!(theme.preview.with(None), Theme::DOPAMISK.preview);
     }
 
     #[test]
@@ -318,11 +320,28 @@ mod tests {
             text: Some("not a colour".into()),
             ..Default::default()
         };
-        let t = Theme::named(Some("nord")).preview.with(Some(&o));
+        let t = Theme::named("nord").preview.with(Some(&o));
         assert_eq!(t.active, (0xbf, 0x61, 0x6a));
         // Malformed override is ignored; preset value kept.
         assert_eq!(t.text, Theme::NORD_DARK.preview.text);
         assert_eq!(t.inactive, Theme::NORD_DARK.preview.inactive);
+    }
+
+    #[test]
+    fn the_text_is_read_on_an_active_colour_of_the_players() {
+        let photon = Theme::of(&tokens::PHOTON.seeds).preview;
+        let with = |active: &str, text: Option<&str>| {
+            photon.with(Some(&PreviewColors {
+                active: Some(active.into()),
+                active_text: text.map(String::from),
+                ..PreviewColors::default()
+            }))
+        };
+        // Dark on Photon's blue: light on a dark red, dark still on a yellow.
+        assert_eq!(with("#8B0000", None).active_text, photon.text);
+        assert_eq!(with("#FFE02E", None).active_text, photon.active_text);
+        // What the player sets stays.
+        assert_eq!(with("#8B0000", Some("#101010")).active_text, (16, 16, 16));
     }
 
     #[test]
