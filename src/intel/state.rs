@@ -1555,16 +1555,10 @@ mod tests {
             };
             (0..systems).map(|n| (n, sight(n))).collect::<Sights>()
         };
-        // The best of a few, as another test may hold the machine up.
         let time = |sights: &Sights| {
-            let mut best = std::time::Duration::MAX;
-            for _ in 0..5 {
-                let began = std::time::Instant::now();
-                let known = with_sights(&Known::new(), sights);
-                best = best.min(began.elapsed());
-                std::hint::black_box(known);
-            }
-            best
+            let began = std::time::Instant::now();
+            std::hint::black_box(with_sights(&Known::new(), sights));
+            began.elapsed()
         };
         let longest = answer(500);
         let known = with_sights(&Known::new(), &longest);
@@ -1577,7 +1571,20 @@ mod tests {
         assert_eq!(ids.len(), 9_000);
         // Four times the systems take about four times as long: searching
         // every system for every pilot took fifteen times as long.
-        let (small, large) = (time(&answer(125)), time(&longest));
+        //
+        // The best of each, measured in turn, as the other tests may hold the
+        // machine up: only the longer one, if they were measured one after the
+        // other. More of them on a busy machine: they don't help one that's
+        // slow by itself, whose best stays fifteen times as long.
+        let quarter = answer(125);
+        let (mut small, mut large) = (time(&quarter), time(&longest));
+        for turn in 0..100 {
+            if turn >= 5 && large < small * 8 {
+                break;
+            }
+            small = small.min(time(&quarter));
+            large = large.min(time(&longest));
+        }
         assert!(large < small * 8, "{small:?} then {large:?}");
     }
 
