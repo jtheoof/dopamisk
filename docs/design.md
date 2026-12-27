@@ -645,8 +645,9 @@ tray icon, Dopamisk quits once its last window is closed. The first time
 it runs, both open, with the settings on Characters.
 
 **About.** A small window: the app's icon and name, its version and
-whether it's up to date, whose work it builds on, the licence, and a
-button to GitHub. It opens at its own size each time.
+whether it's up to date, whose work it builds on, the licence, a button to
+GitHub, and under a divider the notice that EVE's developer licence asks for.
+It opens at its own size each time.
 
 **Settings.** Seven tabs: Characters, Display, Shortcuts, Intel, Alerts,
 Mining, EVE. The first time it opens on Characters. EVE has what the game keeps in its own files, a page for each kind.
