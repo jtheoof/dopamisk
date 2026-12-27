@@ -78,8 +78,8 @@ fn looks(site: &Site) -> BTreeMap<Mark, Look> {
 
 /// The icons that a card of `sites` has room for. None if they'd say nothing,
 /// as all sites are from the same one.
-pub fn places(sites: &[Site]) -> Vec<Mark> {
-    let all = sites.iter().flat_map(|site| looks(site).into_keys());
+pub fn places<'a>(sites: impl IntoIterator<Item = &'a Site>) -> Vec<Mark> {
+    let all = sites.into_iter().flat_map(|site| looks(site).into_keys());
     let all: Vec<Mark> = all.collect::<BTreeSet<_>>().into_iter().collect();
     match all.len() {
         1 => Vec::new(),

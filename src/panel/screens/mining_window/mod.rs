@@ -2,7 +2,8 @@
 //! mine and how fast, and how full their holds are. The same numbers as the
 //! the crew's (`crate::panel::crew`), with room for all of them.
 //!
-//! There's a tab for each session (`crate::mining::sessions`). The state only
+//! The first tab has all the sites, whoever told of them. There's one more for
+//! each session (`crate::mining::sessions`). The state only
 //! says that the window is open, for the game logs to be followed, and keeps
 //! what a paste went wrong with. `view` draws it.
 
@@ -17,6 +18,7 @@ use crate::mining::copied::{self, Copied};
 use crate::panel::crew::Took;
 use crate::panel::history::{Arrival, Place};
 use crate::panel::kit::{icons, Groups, MenuItem};
+use crate::panel::mining::{FULL, SITES};
 use crate::panel_bridge::UiRequest;
 pub use view::MiningWindowView;
 
@@ -76,9 +78,7 @@ impl Screen for MiningWindow {
         let mining = self.shared.mining.read(cx);
         let shown = mining.shown();
         let ids: Vec<u64> = (mining.tabs(now()).iter()).map(|tab| tab.id).collect();
-        let others: Vec<u64> = (ids.iter().copied())
-            .filter(|id| Some(*id) != shown)
-            .collect();
+        let others: Vec<u64> = (ids.iter().copied()).filter(|id| *id != shown).collect();
         let close = |label, ids: Vec<u64>| {
             let (none, mining) = (ids.is_empty(), self.shared.mining.clone());
             let item = MenuItem::new(label, move |_, cx| {
@@ -86,9 +86,11 @@ impl Screen for MiningWindow {
             });
             item.disabled(none)
         };
+        // They'd be all of them, and closing is for good.
+        let why = is_none_open(shown).then_some("No session is open");
         vec![
             vec![
-                close("Close Other Sessions", others),
+                close("Close Other Sessions", others).blocked(why),
                 close("Close All Sessions", ids),
             ],
             vec![clear.disabled(none)],
@@ -100,17 +102,22 @@ impl Screen for MiningWindow {
     }
 
     fn go(&mut self, to: &Place, cx: &mut Context<Self>) -> Arrival {
-        let there = to.get::<Option<u64>>().copied().flatten();
+        let there = to.get::<u64>().copied();
         self.shared.mining.update(cx, |m, cx| {
             let tabs = m.tabs(now());
-            match there.filter(|id| tabs.iter().any(|tab| tab.id == *id)) {
+            let is_there = |id: &u64| *id == SITES || tabs.iter().any(|tab| tab.id == *id);
+            match there.filter(is_there) {
                 Some(id) => m.pick(id, cx),
-                None if there.is_none() && tabs.is_empty() => {}
                 None => return Arrival::Gone,
             }
             Arrival::There
         })
     }
+}
+
+/// Whether what's `shown` is no session, for the others to be the others.
+fn is_none_open(shown: u64) -> bool {
+    matches!(shown, SITES | FULL)
 }
 
 /// Have the logs followed, and prices and ships looked up, or no more.
@@ -149,5 +156,16 @@ impl MiningWindow {
             None => Some(NEITHER),
         };
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sites_have_no_other_sessions() {
+        assert!(is_none_open(SITES) && is_none_open(FULL));
+        assert!(!is_none_open(0) && !is_none_open(7));
     }
 }

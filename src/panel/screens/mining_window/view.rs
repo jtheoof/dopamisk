@@ -5,6 +5,8 @@ mod full;
 mod holds;
 mod low;
 mod names;
+mod sites;
+mod which;
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -21,6 +23,7 @@ use self::again::Hint;
 use self::full::FullShown;
 use self::holds::{caret, Line};
 use self::low::{high, least, Low};
+use self::sites::{Listing, SitesShown};
 use super::MiningWindow;
 use crate::intel::positions::now;
 use crate::mining::holds::volume;
@@ -28,13 +31,14 @@ use crate::mining::price::{Priced, Terms};
 use crate::mining::rows::{Column as _, Miner, MinerColumn, Ore, OreColumn};
 use crate::mining::sessions::{at, Tab};
 use crate::mining::words::{grade, name, scanned, short, soon, Head, Rate, Says};
+use crate::panel::crew::Crew;
 use crate::panel::kit::ringed_face;
 use crate::panel::kit::{
     always_there, content_size, icons, meter, middle, ring, set_text, Button, ButtonRow, Choice,
     Choices, ContextMenu, InputState, Link, Note, Page, Table, TableCell, TableColumn, TableScroll,
     Tabs, Tip as _, Tone, Truncated, ROW,
 };
-use crate::panel::mining::COPIES;
+use crate::panel::mining::{Mining, COPIES, SITES};
 use crate::panel::pilots::{Drawn, Viewer};
 use crate::panel::screens::ore_prices::{OrePrices, NOT_PAID};
 use crate::panel::screens::Shared;
@@ -73,7 +77,9 @@ struct Shown {
     /// Mined by others: its ISK or m³, and the other.
     others: Option<(String, String)>,
     told: Option<Hint>,
-    /// A site from the map in place of all that.
+    /// All the sites in place of all that.
+    sites: Option<SitesShown>,
+    /// Or one from the map.
     full: Option<FullShown>,
     mining: usize,
     ores: Vec<Ore>,
@@ -83,6 +89,8 @@ struct Shown {
     said: Option<(String, bool, bool)>,
     /// What there is in a hold whose pilot isn't known.
     asks: Option<String>,
+    /// How many sites there are in a scan whose system isn't known.
+    which: Option<usize>,
 }
 
 pub struct MiningWindowView {
@@ -92,6 +100,7 @@ pub struct MiningWindowView {
     ore_scroll: TableScroll,
     miner_scroll: TableScroll,
     low: Low,
+    listing: Listing,
     /// The miner picked, and those whose hold is open.
     selected: Option<String>,
     /// The session's prices, once they were opened, and whether they are.
@@ -105,6 +114,8 @@ pub struct MiningWindowView {
     lines: Vec<Line>,
     /// How much theirs take, to type.
     sizes: HashMap<String, (Entity<InputState>, Subscription)>,
+    /// The system of a scan, to type.
+    system: Entity<InputState>,
     /// Whose what was copied is.
     whose: Choices<Choice<String>>,
     /// The pointer is over a table: its rows stay in their places.
@@ -128,8 +139,13 @@ impl MiningWindowView {
                 }
             });
         });
+        let (listing, [kind, within]) = Listing::new(window, cx);
+        let (system, typed) = which::field(window, cx);
         let subs = vec![
+            typed,
             pick,
+            kind,
+            within,
             cx.observe_in(&shared.crew, window, |this, _, window, cx| {
                 this.look(cx);
                 this.sync_fields(window, cx);
@@ -162,6 +178,7 @@ impl MiningWindowView {
             ore_scroll: TableScroll::default(),
             miner_scroll: TableScroll::default(),
             low: Low::default(),
+            listing,
             selected: None,
             prices: None,
             prices_open: false,
@@ -170,6 +187,7 @@ impl MiningWindowView {
             open: HashSet::new(),
             lines: Vec::new(),
             sizes: HashMap::new(),
+            system,
             whose,
             held: [false; 2],
             _subs: subs,
@@ -228,16 +246,20 @@ impl MiningWindowView {
 
     fn look(&mut self, cx: &mut Context<Self>) {
         let now = now();
+        if self.shared.mining.read(cx).shown() == SITES {
+            return self.look_at_sites(now, cx);
+        }
         let crew = self.shared.crew.read(cx);
         let mining = self.shared.mining.read(cx);
         let tabs = mining.tabs(now);
-        let id = mining.shown();
+        let id = Some(mining.shown());
         if let Some(full) = mining.shown_full() {
             let terms = self.shared.config(cx).mining.terms();
             let shown = Shown {
                 tab: tabs.iter().position(|tab| Some(tab.id) == id).unwrap_or(0),
                 tabs,
                 full: Some(FullShown::new(full, crew.prices(terms), now)),
+                which: which_of(mining),
                 ..Shown::default()
             };
             if shown != self.shown {
@@ -387,14 +409,13 @@ impl MiningWindowView {
             others,
             told,
             full: None,
+            sites: None,
             mining: summary.miners.iter().filter(|m| m.is_mining).count(),
             ores,
             miners,
-            said: (crew.hold_said()).map(|(said, undo)| (said.says.clone(), said.is_problem, undo)),
-            asks: crew.asking.as_ref().map(|stacks| {
-                let m3 = short(volume(stacks));
-                format!("Whose {m3} m³ of ore is this?")
-            }),
+            said: said_of_hold(crew),
+            asks: asks_whose(crew),
+            which: which_of(mining),
         };
         let names: Vec<String> = shown.miners.iter().map(|m| m.of.name.clone()).collect();
         if shown != self.shown {
@@ -410,6 +431,50 @@ impl MiningWindowView {
         let crew = self.shared.crew.clone();
         // It may be what changed.
         cx.defer(move |cx| crew.update(cx, |c, cx| c.look_up(&names, cx)));
+    }
+
+    fn look_at_sites(&mut self, now: i64, cx: &mut Context<Self>) {
+        let positions = self.shared.intel.read(cx).positions.clone();
+        self.listing.look(&positions);
+        let crew = self.shared.crew.read(cx);
+        let mining = self.shared.mining.read(cx);
+        let prices = crew.prices(self.shared.config(cx).mining.terms());
+        let undo = mining.taken.as_ref().map(|taken| taken.says.clone());
+        let mut sites = SitesShown::new(
+            &mining.sites,
+            &mining.copied_in(),
+            &self.listing.far,
+            self.asked(cx),
+            undo,
+            prices,
+            now,
+        );
+        if let Some(before) = self.shown.sites.as_ref().filter(|_| self.held[0]) {
+            sites.stay(before);
+        }
+        let shown = Shown {
+            tabs: mining.tabs(now),
+            // None of them.
+            tab: usize::MAX,
+            sites: Some(sites),
+            said: said_of_hold(crew),
+            asks: asks_whose(crew),
+            which: which_of(mining),
+            ..Shown::default()
+        };
+        if shown != self.shown {
+            if self.shown.sites.is_none() {
+                self.low.page.set_offset(Default::default());
+                self.selected = None;
+                self.open.clear();
+                self.sizes.clear();
+            }
+            self.shown = shown;
+            cx.notify();
+        }
+        // Its prices, also if nobody mines.
+        let crew = self.shared.crew.clone();
+        cx.defer(move |cx| crew.update(cx, |c, cx| c.look_up(&[], cx)));
     }
 
     fn hold_still(&mut self, table: usize, over: bool, cx: &mut Context<Self>) {
@@ -438,22 +503,34 @@ impl MiningWindowView {
         let (pick, close) = (self.shared.mining.clone(), self.shared.mining.clone());
         let closed = ids.clone();
         let (rename, menu) = (cx.weak_entity(), cx.weak_entity());
-        let tabs = Tabs::named("sessions", tabs.iter().map(names::on_tab).collect())
-            .selected(self.shown.tab)
-            .field(self.renaming_field(cx))
+        // The sites are first, and then the sessions.
+        let names = std::iter::once(names::of_sites()).chain(tabs.iter().map(names::on_tab));
+        let tabs = Tabs::named("sessions", names.collect())
+            .selected(match self.shown.sites {
+                Some(_) => 0,
+                None => self.shown.tab + 1,
+            })
+            .closable_from(1)
+            .field((self.renaming_field(cx)).map(|(i, field)| (i + 1, field)))
             .on_rename(move |i, window, cx| {
+                let Some(i) = i.checked_sub(1) else { return };
                 let _ = rename.update(cx, |v, cx| v.rename(i, window, cx));
             })
             .on_menu(move |i, at, by_key, window, cx| {
+                let Some(i) = i.checked_sub(1) else { return };
                 let _ = menu.update(cx, |v, cx| v.open_menu(i, at, by_key, window, cx));
             })
             .on_select(move |i, _, cx| {
-                if let Some(id) = ids.get(i) {
-                    pick.update(cx, |m, cx| m.pick(*id, cx));
+                let id = match i.checked_sub(1) {
+                    Some(i) => ids.get(i).copied(),
+                    None => Some(SITES),
+                };
+                if let Some(id) = id {
+                    pick.update(cx, |m, cx| m.pick(id, cx));
                 }
             })
             .on_close(move |i, _, cx| {
-                if let Some(id) = closed.get(i) {
+                if let Some(id) = i.checked_sub(1).and_then(|i| closed.get(i)) {
                     close.update(cx, |m, cx| m.close_sessions(&[*id], cx));
                 }
             });
@@ -824,7 +901,9 @@ impl MiningWindowView {
         };
         let full = self.shown.full.iter().flat_map(|full| &full.ores);
         let ores = self.shown.ores.iter().map(|ore| ore.id);
-        for id in ores.chain(full.map(|ore| ore.id)) {
+        let sites = self.shown.sites.iter().flat_map(SitesShown::ores);
+        let sites: HashSet<u32> = sites.collect();
+        for id in ores.chain(full.map(|ore| ore.id)).chain(sites) {
             if let Some(drawn) = picture(Picture::Ore(id)) {
                 there.ores.insert(id, drawn);
             }
@@ -1016,6 +1095,21 @@ impl MiningWindowView {
             let _ = still.update(cx, |v, cx| v.hold_still(1, over, cx));
         })
     }
+}
+
+/// What was just done to a hold, whether it's a problem, and can be undone.
+fn said_of_hold(crew: &Crew) -> Option<(String, bool, bool)> {
+    let (said, undo) = crew.hold_said()?;
+    Some((said.says.clone(), said.is_problem, undo))
+}
+
+fn which_of(mining: &Mining) -> Option<usize> {
+    mining.asking.as_ref().map(|scan| scan.sites.len())
+}
+
+fn asks_whose(crew: &Crew) -> Option<String> {
+    let m3 = short(volume(crew.asking.as_ref()?));
+    Some(format!("Whose {m3} m³ of ore is this?"))
 }
 
 /// Those there were stay where they were, and new ones come after them.
@@ -1262,7 +1356,6 @@ impl Render for MiningWindowView {
         let problem = self.state.read(cx).problem;
         let shown = &self.shown;
         let nothing = shown.ores.is_empty() && shown.miners.is_empty();
-        let is_empty = shown.tabs.is_empty() || nothing;
         let edge = color(t.divider);
         let full = self.shown.full.clone();
         // What's to say or to ask goes with the numbers where all scrolls.
@@ -1270,6 +1363,7 @@ impl Render for MiningWindowView {
             .relative()
             .flex_none()
             .children(self.holds_line(narrow, window, cx))
+            .children(self.which_line(room.width < size::TAB_LABELS, window, cx))
             .children(self.site_line(room.width, window, cx))
             .children(problem.map(|says| {
                 div()
@@ -1280,20 +1374,21 @@ impl Render for MiningWindowView {
             .child(self.low.lines(cx));
         let line = || div().flex_none().h(size::LINE).bg(edge);
         let mut as_one = false;
-        let body = if let Some(full) = full {
+        let body = if self.shown.sites.is_some() {
+            let sites = self.sites(room.width, room.height, window, cx);
+            let sites = div().flex_1().min_h_0().child(sites);
+            let page = div().flex().flex_col().h_full();
+            page.child(lines).child(line()).child(sites)
+        } else if let Some(full) = full {
             let full = self.full(&full, room.width, window, cx);
             let full = div().flex_1().min_h_0().child(full);
             let page = div().flex().flex_col().h_full();
             page.child(lines).child(line()).child(full)
-        } else if is_empty {
-            let title = match shown.tabs.is_empty() {
-                true => "No Mining Session",
-                false => "Nobody Is Mining",
-            };
+        } else if nothing {
             let waits = "It begins by itself, when one of your characters mines or you copy a \
                          survey scan.";
             let empty = div().flex_1().min_h_0();
-            let empty = empty.child(middle(title, [waits, HOW], window, cx));
+            let empty = empty.child(middle("Nobody Is Mining", [waits, HOW], window, cx));
             let page = div().flex().flex_col().h_full();
             page.child(lines).child(line()).child(empty)
         } else {

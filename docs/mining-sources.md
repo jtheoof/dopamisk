@@ -33,7 +33,7 @@ Nothing to set up. Copy, and it's on the map:
 
 - **Probe Scanner results**: click one, `Ctrl+A`, `Ctrl+C`. The ore and ice
   sites go on the map, in the system your character is in. If Dopamisk can't
-  tell which that is, it asks you in the settings. They count for a day. If
+  tell which that is, it asks you in the Mining window. They count for a day. If
   you copy the whole list, with its signatures or other sites, what a website
   or a hub has there and your scan hasn't is "Not in your scan 5m ago". A copy
   with ore sites only says nothing of others: it may be some rows, or your
@@ -49,8 +49,11 @@ Nothing to set up. Copy, and it's on the map:
   of it, or it has rows that aren't about ore, ice or gas, a notification
   says so: set the page up with **New Website** instead, as below.
 
-The settings, under **Mining**, list what was copied. **Undo** takes back the
-last one, and **Take Copied Mining Data** switches it off.
+All of it is in the **Sites** tab of the Mining window, with what websites
+tell, the nearest system first. What you copied can be removed there: a site
+with its ×, or right-click it for all that you copied in its system. **Undo**
+takes back the last copy or removal, for ten minutes. **Take Copied Mining
+Data**, in the settings under **Mining**, switches it off.
 
 ## A web page
 

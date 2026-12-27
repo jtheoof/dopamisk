@@ -11,7 +11,7 @@ use crate::eve_data::{
     sites::{key, Kind},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 const DAY: i64 = 24 * 3600;
@@ -35,6 +35,11 @@ pub enum Source {
 }
 
 impl Source {
+    /// The player copied it, and can take it out again.
+    pub fn is_copied(&self) -> bool {
+        !matches!(self, Source::Set(_))
+    }
+
     /// How long its word counts, in seconds. Anomalies come and go; a hub's
     /// upgrades stay until the next copy.
     fn keeps(&self) -> Option<i64> {
@@ -172,9 +177,9 @@ pub struct Site {
     pub words: Vec<Word>,
 }
 
-/// What a source said before something else took its place.
+/// What sources said before something else took its place.
 #[derive(Debug, Clone)]
-pub struct Undo(Told);
+pub struct Undo(Vec<Told>);
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Book {
@@ -227,9 +232,50 @@ impl Book {
         self.undo(before)
     }
 
-    /// Forget all that `source` said.
-    pub fn forget(&mut self, source: &Source) {
-        self.told.retain(|t| t.source != *source);
+    /// Forget what the player copied of the site that these are of, in
+    /// `system`. A scan of the whole system is as it was without it.
+    pub fn remove(&mut self, system: u32, words: &[Word]) -> Undo {
+        self.leave_out(|told| {
+            for word in words.iter().filter(|w| w.source == told.source) {
+                let is_it =
+                    |r: &Report| r.system == system && r.name == word.name && r.id == word.id;
+                if let Some(at) = told.reports.iter().position(is_it) {
+                    told.reports.remove(at);
+                }
+            }
+        })
+    }
+
+    /// Forget all that the player copied in `system`.
+    pub fn remove_in(&mut self, system: u32) -> Undo {
+        self.leave_out(|told| {
+            told.reports.retain(|r| r.system != system);
+            told.whole.retain(|(whole, _)| *whole != system);
+        })
+    }
+
+    /// Change what was copied.
+    fn leave_out(&mut self, change: impl Fn(&mut Told)) -> Undo {
+        let copied = self.told.iter_mut().filter(|t| t.source.is_copied());
+        let before = copied.map(|told| {
+            let before = told.clone();
+            change(told);
+            before
+        });
+        let before = before.collect();
+        self.told
+            .retain(|t| !t.reports.is_empty() || !t.whole.is_empty());
+        Undo(before)
+    }
+
+    /// The systems of which something was copied, by their EVE IDs.
+    pub fn copied_in(&self) -> HashSet<u32> {
+        let copied = self.told.iter().filter(|t| t.source.is_copied());
+        let systems = copied.flat_map(|t| {
+            let whole = t.whole.iter().map(|(system, _)| *system);
+            t.reports.iter().map(|r| r.system).chain(whole)
+        });
+        systems.collect()
     }
 
     /// Forget the websites that aren't among `ids`. Whether there were any.
@@ -248,8 +294,10 @@ impl Book {
 
     /// As it was before.
     pub fn take_back(&mut self, undo: Undo) {
-        self.forget(&undo.0.source);
-        self.told.push(undo.0);
+        for before in undo.0 {
+            self.told.retain(|t| t.source != before.source);
+            self.told.push(before);
+        }
         self.told.retain(|t| !t.reports.is_empty());
     }
 
@@ -415,7 +463,7 @@ impl Book {
 
     fn undo(&mut self, before: Told) -> Undo {
         self.told.retain(|t| !t.reports.is_empty());
-        Undo(before)
+        Undo(vec![before])
     }
 }
 
@@ -722,6 +770,35 @@ mod tests {
     }
 
     #[test]
+    fn copied_sites_can_be_removed() {
+        let mut book = Book::default();
+        let small = "Small Veldspar Deposit";
+        book.replace(&page(), vec![site(HED, LARGE, State::Available, NOW)]);
+        scan(&mut book, &[LARGE, small], true, NOW);
+        let hub = site(AMARR, LARGE, State::There, NOW);
+        book.replace(&Source::Hub, vec![hub]);
+        assert_eq!(book.copied_in(), HashSet::from([HED, AMARR]));
+        let all = book.clone();
+        let find = |book: &Book, name: &str| -> Site {
+            let sites = book.sites(NOW).remove(&HED).unwrap();
+            sites.into_iter().find(|s| s.name == name).unwrap()
+        };
+        // Only the player's: a website's stays, and the scan hasn't got it.
+        let undo = book.remove(HED, &find(&book, LARGE).words);
+        assert_eq!(book.count(&Source::Scan), (1, 1));
+        assert_eq!(find(&book, LARGE).now, Now::Missing(NOW));
+        book.take_back(undo);
+        assert_eq!(book.sites(NOW), all.sites(NOW));
+        // All of a system, and only there.
+        let undo = book.remove_in(HED);
+        assert_eq!(find(&book, LARGE).now, Now::Available);
+        assert_eq!(book.copied_in(), HashSet::from([AMARR]));
+        assert_eq!(book.count(&Source::Hub), (1, 1));
+        book.take_back(undo);
+        assert_eq!(book.sites(NOW), all.sites(NOW));
+    }
+
+    #[test]
     fn a_whole_scan_can_be_taken_back() {
         let mut book = Book::default();
         book.replace(&page(), vec![site(HED, ARRAY, State::Available, NOW)]);
@@ -767,7 +844,7 @@ mod tests {
         assert_eq!(book.count(&Source::Scan), (1, 1));
         book.take_back(first);
         assert_eq!(book.count(&Source::Scan), (0, 0));
-        book.forget(&page());
+        assert!(book.keep_sets(&[]));
         assert_eq!(book, Book::default());
     }
 

@@ -34,6 +34,25 @@ pub struct MiningSettings {
     pub ores: Sort<OreColumn>,
     #[serde(skip_serializing_if = "is_usual")]
     pub miners: Sort<MinerColumn>,
+    /// Which sites its Sites tab lists.
+    #[serde(skip_serializing_if = "is_every")]
+    pub sites: Filter,
+    /// And at most so many jumps from the player's characters. 0 is any
+    /// distance.
+    #[serde(skip_serializing_if = "is_usual_way")]
+    pub sites_within: u32,
+}
+
+/// How far a site can be to be listed.
+pub const WITHINS: [u32; 5] = [0, 3, 5, 10, 20];
+const WITHIN: u32 = 10;
+
+fn is_every(filter: &Filter) -> bool {
+    *filter == Filter::All
+}
+
+fn is_usual_way(jumps: &u32) -> bool {
+    *jumps == WITHIN
 }
 
 fn is_first(prices: &Priced) -> bool {
@@ -77,6 +96,8 @@ impl Default for MiningSettings {
             sources: Vec::new(),
             ores: Sort::default(),
             miners: Sort::default(),
+            sites: Filter::All,
+            sites_within: WITHIN,
         }
     }
 }

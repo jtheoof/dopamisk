@@ -20,6 +20,9 @@ use crate::config::Config;
 /// How often the EVE settings files are checked for a theme change.
 const POLL: Duration = Duration::from_secs(2);
 
+/// How much there is of the picture of a site that's mined out or gone.
+pub const GONE: f32 = 0.55;
+
 /// Type scale (docs/design.md, Typography), logical px, set so the
 /// capitals stand as tall as the client's in EVE Sans Neue.
 pub mod text {
@@ -368,7 +371,19 @@ pub mod size {
     pub const RING_WIDE: Pixels = px(5.);
     pub const FIGURE_LINE: Pixels = px(34.);
     pub const BADGE_LINE: Pixels = px(11.);
-    /// Its columns: a name at its narrowest, an amount, an amount an hour, a
+    /// The columns of the Mining window's Sites tab.
+    pub const SITES_NAME: Pixels = px(190.);
+    pub const SITES_ID: Pixels = px(80.);
+    pub const SITES_FULL: Pixels = px(96.);
+    pub const SITES_EACH: Pixels = px(84.);
+    pub const SITES_NOW: Pixels = px(124.);
+    pub const SITES_SOURCE: Pixels = px(60.);
+    pub const SITES_REMOVE: Pixels = px(36.);
+    pub const SITES_KIND: Pixels = px(120.);
+    pub const SITES_WITHIN: Pixels = px(164.);
+    /// Without titles in a lower window.
+    pub const SITES_LOW: Pixels = px(320.);
+    /// Its tables' columns: a name at its narrowest, an amount, an amount an hour, a
     /// share, a ship and a hold.
     pub const MINING_NAME: Pixels = px(130.);
     pub const MINING_AMOUNT: Pixels = px(80.);
