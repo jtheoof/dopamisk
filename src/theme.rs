@@ -1,11 +1,12 @@
 //! Colour themes of the client list window and the Linux (Wayland)
-//! preview chrome. The config panel follows the main character's EVE theme
-//! instead (`crate::panel::eve_theme`).
+//! preview chrome. Dopamisk's windows have another (`crate::panel::theme`),
+//! which these take as well once one is chosen in Settings, unless `theme` is
+//! set here.
 //!
 //! Configured in config.toml:
 //!
 //! ```toml
-//! theme = "nord"                  # dopamisk (default) | nord | nord-dark | nord-light
+//! theme = "nord"                  # dopamisk | nord | nord-dark | nord-light
 //!
 //! [preview_colors]                # optional preview-chrome overrides
 //! active = "#88C0D0"
@@ -17,6 +18,7 @@
 //! nord0–3, Snow Storm nord4–6, Frost nord7–10.
 
 use crate::config::PreviewColors;
+use crate::panel::tokens::{self, Seeds, Tokens};
 
 /// An sRGB colour.
 pub type Rgb = (u8, u8, u8);
@@ -148,6 +150,33 @@ impl Theme {
         },
     };
 
+    /// After a theme of Dopamisk's windows.
+    pub fn of(seeds: &Seeds) -> Self {
+        let t = Tokens::tinted(&seeds.readable());
+        let rgb = |c: tokens::Rgb| -> Rgb { c.channels().into() };
+        // What's read best on a bright bar, or a dark one.
+        let on_accent = [t.surface, t.text_strong]
+            .into_iter()
+            .max_by(|a, b| a.contrast(t.primary).total_cmp(&b.contrast(t.primary)))
+            .unwrap_or(t.surface);
+        Theme {
+            preview: PreviewTheme {
+                active: rgb(t.primary),
+                active_text: rgb(on_accent),
+                inactive: rgb(t.surface),
+                text: rgb(t.text),
+                background: (0, 0, 0),
+            },
+            list: ListPalette {
+                background: rgb(t.surface),
+                text: rgb(t.text),
+                accent: rgb(t.primary),
+                on_accent: rgb(on_accent),
+                subtle: rgb(t.border_control),
+            },
+        }
+    }
+
     pub fn preset(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
             // "nicotine" is the name from before the rename.
@@ -158,48 +187,35 @@ impl Theme {
         }
     }
 
-    /// The configured theme (default `dopamisk`); unknown names are
-    /// reported and fall back to the default.
+    /// The configured theme (default `dopamisk`), also for unknown names:
+    /// `Config::preview_theme_problems` tells of those.
     pub fn named(name: Option<&str>) -> Self {
         match name {
             None => Self::DOPAMISK,
-            Some(n) => Self::preset(n).unwrap_or_else(|| {
-                eprintln!(
-                    "Unknown theme '{n}' (expected dopamisk, nord, nord-dark or nord-light); using dopamisk"
-                );
-                Self::DOPAMISK
-            }),
+            Some(n) => Self::preset(n).unwrap_or(Self::DOPAMISK),
         }
     }
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
 impl PreviewTheme {
-    /// Preview colours from config: the theme's, then any
-    /// `[preview_colors]` overrides. Malformed colours are reported and
-    /// ignored.
-    pub fn from_config(theme: Option<&str>, overrides: Option<&PreviewColors>) -> Self {
-        let mut preview = Theme::named(theme).preview;
+    /// These, with any `[preview_colors]` overrides, but for malformed ones.
+    pub fn with(mut self, overrides: Option<&PreviewColors>) -> Self {
+        let preview = &mut self;
         if let Some(o) = overrides {
-            for (key, value, slot) in [
-                ("active", &o.active, &mut preview.active),
-                ("active_text", &o.active_text, &mut preview.active_text),
-                ("inactive", &o.inactive, &mut preview.inactive),
-                ("text", &o.text, &mut preview.text),
-                ("background", &o.background, &mut preview.background),
+            for (value, slot) in [
+                (&o.active, &mut preview.active),
+                (&o.active_text, &mut preview.active_text),
+                (&o.inactive, &mut preview.inactive),
+                (&o.text, &mut preview.text),
+                (&o.background, &mut preview.background),
             ] {
-                let Some(value) = value else {
-                    continue;
-                };
-                match parse_hex(value) {
-                    Some(rgb) => *slot = rgb,
-                    None => eprintln!(
-                        "preview_colors.{key} = '{value}' isn't a #RRGGBB colour; ignoring"
-                    ),
+                if let Some(rgb) = value.as_deref().and_then(parse_hex) {
+                    *slot = rgb;
                 }
             }
         }
-        preview
+        self
     }
 
     /// Strip/border colour and text colour for a preview.
@@ -290,7 +306,7 @@ mod tests {
         assert_eq!(Theme::named(None), Theme::DOPAMISK);
         assert_eq!(Theme::named(Some("nope")), Theme::DOPAMISK);
         assert_eq!(
-            PreviewTheme::from_config(None, None),
+            Theme::named(None).preview.with(None),
             Theme::DOPAMISK.preview
         );
     }
@@ -302,11 +318,23 @@ mod tests {
             text: Some("not a colour".into()),
             ..Default::default()
         };
-        let t = PreviewTheme::from_config(Some("nord"), Some(&o));
+        let t = Theme::named(Some("nord")).preview.with(Some(&o));
         assert_eq!(t.active, (0xbf, 0x61, 0x6a));
         // Malformed override is ignored; preset value kept.
         assert_eq!(t.text, Theme::NORD_DARK.preview.text);
         assert_eq!(t.inactive, Theme::NORD_DARK.preview.inactive);
+    }
+
+    #[test]
+    fn one_after_the_windows_theme_is_readable() {
+        for preset in tokens::PRESETS {
+            let t = Theme::of(&preset.seeds);
+            let contrast = |a: Rgb, b: Rgb| tokens::Rgb::from(a).contrast(b.into());
+            let (p, l) = (t.preview, t.list);
+            assert!(contrast(p.active, p.active_text) >= 4.5, "{}", preset.name);
+            assert!(contrast(p.inactive, p.text) >= 4.5, "{}", preset.name);
+            assert!(contrast(l.accent, l.on_accent) >= 4.5, "{}", preset.name);
+        }
     }
 
     #[test]

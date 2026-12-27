@@ -4,12 +4,28 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, App, Axis, IntoElement, RenderOnce, SharedString, Window};
+use gpui::{div, prelude::*, App, Axis, Div, IntoElement, RenderOnce, SharedString, Window};
 
 use super::frame::{self, Cut, KeyPress};
 use super::layout::Tip as _;
 use crate::panel::theme::{color, size, tokens};
-use crate::panel::tokens::Rgb;
+use crate::panel::tokens::{Rgb, Tokens};
+
+/// A colour in a square, not to be picked.
+pub fn swatch(ink: Rgb, t: &Tokens) -> Div {
+    div()
+        .flex_none()
+        .size(size::CHECKBOX)
+        .bg(color(ink))
+        .border(size::LINE)
+        .border_color(color(t.checkbox_border))
+}
+
+/// The four of a theme, side by side as in EVE.
+pub fn swatches(all: [Rgb; 4], t: &Tokens) -> Div {
+    let all = all.map(|ink| swatch(ink, t));
+    div().flex().flex_none().gap(size::S2).children(all)
+}
 
 type OnSelect = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 

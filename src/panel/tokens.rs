@@ -28,6 +28,20 @@ impl Rgb {
         Rgb(((r as u32) << 16) | ((g as u32) << 8) | b as u32)
     }
 
+    /// "#58A7BF".
+    pub fn hex(self) -> String {
+        format!("#{:06X}", self.0)
+    }
+
+    /// Read "#58A7BF", with all of its digits, or without the "#".
+    pub fn parse(text: &str) -> Option<Rgb> {
+        let digits = text.strip_prefix('#').unwrap_or(text);
+        if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        u32::from_str_radix(digits, 16).ok().map(Rgb)
+    }
+
     /// `top` blended over this colour at `amount` (0 to 1), as the client
     /// draws a translucent colour over a surface.
     pub fn mix(self, top: Rgb, amount: f32) -> Rgb {
@@ -75,6 +89,89 @@ pub struct Seeds {
     /// either (Nord's is a dark red).
     pub warning: Rgb,
 }
+
+impl Seeds {
+    /// The one line that EVE's Edit Theme copies and pastes:
+    /// "#58A7BF,#58A7BF,#060A0C,#F39058".
+    pub fn line(&self) -> String {
+        self.all().map(Rgb::hex).join(",")
+    }
+
+    /// Read it back.
+    pub fn parse(line: &str) -> Option<Seeds> {
+        let mut colours = line.split(',').map(|c| Rgb::parse(c.trim()));
+        let mut next = || colours.next().flatten();
+        let seeds = Seeds::of([next()?, next()?, next()?, next()?]);
+        colours.next().is_none().then_some(seeds)
+    }
+
+    /// In EVE's order: Primary, Accent, Background Tint, Alert.
+    pub fn all(&self) -> [Rgb; 4] {
+        [self.primary, self.secondary, self.background, self.warning]
+    }
+
+    pub fn of([primary, secondary, background, warning]: [Rgb; 4]) -> Seeds {
+        Seeds {
+            primary,
+            secondary,
+            background,
+            warning,
+        }
+    }
+
+    /// These, but for those that would make something unreadable. The text is
+    /// a light grey in every theme, so a background is darkened until it's
+    /// read on it, and the others are lightened until they're seen on that.
+    /// EVE's own aren't changed, nor is Nord: all of them were measured.
+    pub fn readable(&self) -> Seeds {
+        if *self == NORD || PRESETS.iter().any(|p| p.seeds == *self) {
+            return *self;
+        }
+        let darker = |c: Rgb| c.mix(BLACK, STEP);
+        let lighter = |c: Rgb| c.mix(WHITE, STEP);
+        let on = |primary, background| Tokens::mixed(&Seeds { primary, ..*self }, background, 1.0);
+        let mut background = self.background;
+        while !on(WHITE, background).reads_text() {
+            background = darker(background);
+        }
+        let mut primary = self.primary;
+        // An unfocused window's may be another.
+        let each = [background, NEUTRAL_BACKGROUND];
+        while !each.iter().all(|b| on(primary, *b).reads_primary()) {
+            primary = lighter(primary);
+        }
+        let surface = on(primary, background).surface;
+        let seen = |mut c: Rgb, least: f32| {
+            while c.contrast(surface) < least {
+                c = lighter(c);
+            }
+            c
+        };
+        Seeds {
+            primary,
+            secondary: seen(self.secondary, SEEN),
+            background,
+            warning: seen(self.warning, ICON),
+        }
+    }
+}
+
+/// How much closer to black or white a colour gets at a time.
+const STEP: f32 = 0.05;
+/// The contrast of text with what it's on.
+const READ: f32 = 4.5;
+/// And of an icon, or a warning.
+const ICON: f32 = 3.0;
+/// The least of what says nothing by itself.
+const SEEN: f32 = 1.5;
+
+/// The custom theme in docs/design.md, as its settings file has it.
+const NORD: Seeds = Seeds {
+    primary: Rgb(0x88c0d0),
+    secondary: Rgb(0x88c0d0),
+    background: Rgb(0x1f2126),
+    warning: Rgb(0x803018),
+};
 
 /// One of EVE's preset colour themes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -270,8 +367,64 @@ impl Tokens {
         Tokens::derive(seeds, NEUTRAL_BACKGROUND)
     }
 
+    /// With what's lit in a bright `primary` toned down until its text is read.
     fn derive(seeds: &Seeds, background: Rgb) -> Tokens {
+        let mut strength = 1.0;
+        loop {
+            let tokens = Tokens::mixed(seeds, background, strength);
+            if strength <= 0.0 || tokens.reads_fills() {
+                return tokens;
+            }
+            strength -= STEP;
+        }
+    }
+
+    /// Whether what doesn't depend on the theme is read on its surfaces.
+    fn reads_text(&self) -> bool {
+        let dim = self.on_menu().text_secondary;
+        let inks = [
+            self.text_secondary,
+            self.positive,
+            self.negative,
+            self.friend,
+        ];
+        let read = |ink: Rgb, on: Rgb| ink.contrast(on) >= READ;
+        (self.plain().into_iter()).all(|on| inks.iter().all(|ink| read(*ink, on)))
+            && read(dim, self.surface_menu)
+            && read(dim, self.surface_raised)
+    }
+
+    fn reads_primary(&self) -> bool {
+        let on = self.plain().into_iter().chain([self.surface_raised]);
+        on.into_iter().all(|on| self.primary.contrast(on) >= READ)
+    }
+
+    fn reads_fills(&self) -> bool {
+        let lit = [self.hover, self.pressed, self.selected];
+        let faint = [self.selected_item, self.section_bar, self.control_fill];
+        let strong = [self.primary_fill, self.primary_hover];
+        lit.iter()
+            .chain(&faint)
+            .all(|on| self.text.contrast(*on) >= READ)
+            && (strong.iter()).all(|on| self.text_strong.contrast(*on) >= READ)
+            && lit.iter().all(|on| self.primary.contrast(*on) >= ICON)
+    }
+
+    /// What dim and coloured text is on.
+    fn plain(&self) -> [Rgb; 5] {
+        [
+            self.surface,
+            self.surface_header,
+            self.surface_sunken,
+            self.surface_popup,
+            self.surface_tooltip,
+        ]
+    }
+
+    /// `strength`: how much there is of `primary` in what's lit.
+    fn mixed(seeds: &Seeds, background: Rgb, strength: f32) -> Tokens {
         let primary = seeds.primary;
+        let lit = |on: Rgb, amount: f32| on.mix(primary, amount * strength);
         let surface = background.mix(WHITE, 0.03);
         let surface_raised = background.mix(WHITE, 0.05);
         let surface_popup = surface;
@@ -307,16 +460,16 @@ impl Tokens {
             text_disabled: Rgb(0x636364),
             text_disabled_label: Rgb(0x757676),
 
-            hover: surface.mix(primary, 0.16),
-            pressed: surface.mix(primary, 0.25),
-            selected: surface_raised.mix(primary, 0.25),
-            selected_item: surface_popup.mix(primary, 0.12),
+            hover: lit(surface, 0.16),
+            pressed: lit(surface, 0.25),
+            selected: lit(surface_raised, 0.25),
+            selected_item: lit(surface_popup, 0.12),
             // For a plain grey one: `surface.mix(WHITE, 0.05)`.
-            section_bar: surface.mix(primary, 0.12),
-            control_fill: surface.mix(primary, 0.08),
+            section_bar: lit(surface, 0.12),
+            control_fill: lit(surface, 0.08),
             control_fill_neutral: surface.mix(WHITE, 0.05),
-            primary_fill: surface.mix(primary, 0.33),
-            primary_hover: surface.mix(primary, 0.40),
+            primary_fill: lit(surface, 0.33),
+            primary_hover: lit(surface, 0.40),
             selected_bar: primary,
             tab_underline: Rgb(0xb0b0b0),
             primary_disabled: surface.mix(primary, 0.45),
@@ -334,14 +487,6 @@ impl Tokens {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The custom theme in docs/design.md, as its settings file has it.
-    const NORD: Seeds = Seeds {
-        primary: Rgb(0x88c0d0),
-        secondary: Rgb(0x88c0d0),
-        background: Rgb(0x1f2126),
-        warning: Rgb(0x803018),
-    };
 
     #[test]
     fn mixes_land_where_the_design_measured() {
@@ -464,6 +609,56 @@ mod tests {
         need(("primary on a fill", t.primary), &fills);
         need(("text_secondary on a fill", t.text_secondary), &fills);
         assert!(failures.is_empty(), "{name}: {failures:#?}");
+    }
+
+    #[test]
+    fn text_is_readable_whatever_is_picked() {
+        let some = [
+            0x000000, 0xffffff, 0x808080, 0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0x010101,
+            0x1f2126, 0x400000,
+        ];
+        for primary in some {
+            for background in some {
+                let [primary, background] = [primary, background].map(Rgb);
+                let picked = Seeds::of([primary, primary, background, background]);
+                let seeds = picked.readable();
+                let name = picked.line();
+                check_contrast(&name, &Tokens::tinted(&seeds));
+                check_contrast(&format!("{name} unfocused"), &Tokens::neutral(&seeds));
+                assert_eq!(seeds.readable(), seeds, "{name}: it stays so");
+                let on = Tokens::tinted(&seeds).surface;
+                assert!(seeds.warning.contrast(on) >= ICON, "{name}: Alert");
+            }
+        }
+        let gone = Seeds::of([BLACK; 4]).readable();
+        assert_eq!(gone.background, BLACK);
+        assert!([gone.primary, gone.secondary, gone.warning]
+            .iter()
+            .all(|c| *c != BLACK));
+    }
+
+    #[test]
+    fn eves_own_are_as_they_are() {
+        for seeds in PRESETS.iter().map(|p| p.seeds).chain([NORD]) {
+            assert_eq!(seeds.readable(), seeds);
+            for background in [seeds.background, NEUTRAL_BACKGROUND] {
+                let whole = Tokens::mixed(&seeds, background, 1.0);
+                assert_eq!(Tokens::derive(&seeds, background), whole);
+            }
+        }
+    }
+
+    #[test]
+    fn reads_and_writes_the_line_eve_copies() {
+        let line = "#58A7BF,#58A7BF,#060A0C,#F39058";
+        assert_eq!(Seeds::parse(line), Some(PHOTON.seeds));
+        assert_eq!(PHOTON.seeds.line(), line);
+        let loose = " 58a7bf, #58a7bf,#060a0c , #f39058\n";
+        assert_eq!(Seeds::parse(loose), Some(PHOTON.seeds));
+        for bad in ["", "#58A7BF", "#58A7BF,#58A7BF,#060A0C,#F39", "é"] {
+            assert_eq!(Seeds::parse(bad), None, "{bad}");
+        }
+        assert_eq!(Seeds::parse(&format!("{line},#000000")), None);
     }
 
     #[test]

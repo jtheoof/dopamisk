@@ -1,5 +1,5 @@
-//! The main character's EVE colour theme, read from EVE's settings files
-//! (docs/design.md, "Following the EVE theme"):
+//! A character's EVE colour theme, read from EVE's settings files
+//! (docs/design.md, "A character's in-game theme"):
 //!
 //! - `core_char_<character id>.dat`: `wndColorThemeID`, a preset's path
 //!   (`UI/ColorThemes/Photon`) or a custom theme's UUID, and
@@ -13,7 +13,7 @@
 //!
 //! Photon is the fallback whenever something is missing or unreadable.
 //! Finding the files (`locate`) reads the game logs for character names,
-//! so it's done when the main, the folder or the known accounts change;
+//! so it's done when who's followed, the folder or the known accounts change;
 //! reading them (`read`) is cheap, and
 //! `Source::stamp` tells when to read again.
 
@@ -27,7 +27,7 @@ use crate::eve_settings::accounts::Accounts;
 use crate::eve_settings::layout::{Layout, DEFAULT_PROFILE};
 use crate::eve_settings::marshal::{self, Node};
 
-/// The theme Dopamisk follows.
+/// The theme of Dopamisk's windows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EveTheme {
     /// The preset's or the custom theme's name, for display.
@@ -37,6 +37,18 @@ pub struct EveTheme {
     pub only_tint_active: bool,
     /// Its overview's, for our own flags.
     pub flags: Flags,
+    /// Its `wndColorThemeID`, for the log.
+    pub id: Option<String>,
+    /// Why it's Photon in the place of the character's own.
+    pub trouble: Option<Trouble>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trouble {
+    /// The character's file can't be read.
+    Unread,
+    /// It's a theme that Dopamisk doesn't know.
+    Unknown,
 }
 
 impl Default for EveTheme {
@@ -46,15 +58,17 @@ impl Default for EveTheme {
             seeds: PHOTON.seeds,
             only_tint_active: false,
             flags: Flags::default(),
+            id: None,
+            trouble: None,
         }
     }
 }
 
-/// The settings files the main character's theme is read from.
+/// The settings files a character's theme is read from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
     pub char_file: PathBuf,
-    /// Account files that may hold its custom theme: its account's if
+    /// Account files that may hold a custom theme of it: its account's if
     /// known, else every account's in its profile and in Default.
     pub user_files: Vec<PathBuf>,
 }
@@ -69,28 +83,19 @@ impl Source {
     }
 }
 
-/// Find the main character's settings files. Slow (it reads the game
-/// logs for names): call it off the UI thread, and only when the
-/// main, the folder or the known accounts change.
-pub fn locate(config: &Config) -> Result<Source, String> {
-    let main = config
-        .main_character
-        .as_deref()
-        .ok_or("no main character")?;
+/// Find the settings files of a character. Slow (it reads the game
+/// logs for names): call it off the UI thread, and only when who it is,
+/// the folder or the known accounts change.
+pub fn locate(config: &Config, name: &str) -> Result<Source, String> {
     let layout = Layout::discover(config.eve_settings_dir.as_deref())?;
-    let id = layout
-        .names()
-        .into_iter()
-        .find(|(_, name)| name.eq_ignore_ascii_case(main))
-        .map(|(id, _)| id)
-        .ok_or_else(|| format!("no game log names {main}"))?;
+    let id = id_of(layout.names(), name).ok_or_else(|| format!("no game log names {name}"))?;
     let accounts = Accounts::load().unwrap_or_default();
-    let account = accounts.of(main);
+    let account = accounts.of(name);
     let profile = account.map_or(DEFAULT_PROFILE, |a| a.profile_name());
     let dir = layout.profile_dir(profile);
     let char_file = layout
         .existing(&dir.join(format!("core_char_{id}.dat")))
-        .ok_or_else(|| format!("no settings file for {main}"))?;
+        .ok_or_else(|| format!("no settings file for {name}"))?;
     let user_files = match account {
         Some(a) => layout
             .existing(&dir.join(format!("core_user_{}.dat", a.id)))
@@ -112,6 +117,13 @@ pub fn locate(config: &Config) -> Result<Source, String> {
     })
 }
 
+/// Whose ID it is, of the characters the game logs name.
+fn id_of<I>(names: impl IntoIterator<Item = (I, String)>, name: &str) -> Option<I> {
+    let mut names = names.into_iter();
+    let found = names.find(|(_, other)| other.eq_ignore_ascii_case(name));
+    found.map(|(id, _)| id)
+}
+
 /// The theme in `source`'s files; Photon and EVE's own flags for what can't
 /// be read.
 pub fn read(source: &Source) -> EveTheme {
@@ -120,26 +132,29 @@ pub fn read(source: &Source) -> EveTheme {
     let Some(choice) = choice.and_then(|data| character_choice(&data).ok()) else {
         return EveTheme {
             flags,
+            trouble: Some(Trouble::Unread),
             ..EveTheme::default()
         };
     };
     let only_tint_active = choice.only_tint_active.unwrap_or(false);
-    let (name, seeds) = match choice.theme_id.as_deref() {
-        None => (PHOTON.name.to_string(), PHOTON.seeds),
-        Some(id) => match preset_by_id(id) {
-            Some(p) => (p.name.to_string(), p.seeds),
-            None => source
-                .user_files
-                .iter()
-                .find_map(|f| custom_theme(&std::fs::read(f).ok()?, id))
-                .unwrap_or_else(|| (PHOTON.name.to_string(), PHOTON.seeds)),
-        },
+    let theme = |id: &str| match preset_by_id(id) {
+        Some(p) => Some((p.name.to_string(), p.seeds)),
+        None => (source.user_files.iter()).find_map(|f| custom_theme(&std::fs::read(f).ok()?, id)),
     };
+    let photon = || (PHOTON.name.to_string(), PHOTON.seeds);
+    let known = match choice.theme_id.as_deref() {
+        None => Some(photon()),
+        Some(id) => theme(id),
+    };
+    let trouble = known.is_none().then_some(Trouble::Unknown);
+    let (name, seeds) = known.unwrap_or_else(photon);
     EveTheme {
         name,
         seeds,
         only_tint_active,
         flags,
+        id: choice.theme_id,
+        trouble,
     }
 }
 
@@ -248,6 +263,14 @@ fn boolean(node: &Node) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_character_that_is_followed() {
+        let names = || [(1, "Ana Prime".to_string()), (2, "Bram Testpilot".into())];
+        assert_eq!(id_of(names(), "bram testpilot"), Some(2));
+        assert_eq!(id_of(names(), "Ana Prime"), Some(1));
+        assert_eq!(id_of(names(), "Cleo Prime"), None);
+    }
     use crate::eve_settings::marshal::test_util::{dict, i, setting as entry, u};
 
     const NORD_UUID: &str = "a5bc3bf9-15ce-49e6-bc02-2eab1ff44e4a";
@@ -375,7 +398,11 @@ mod tests {
             user_files: vec![user_file],
         };
         // No file: Photon.
-        assert_eq!(read(&source), EveTheme::default());
+        let unread = EveTheme {
+            trouble: Some(Trouble::Unread),
+            ..EveTheme::default()
+        };
+        assert_eq!(read(&source), unread);
 
         let custom = file(vec![(
             "ui",
@@ -404,7 +431,8 @@ mod tests {
         )]);
         std::fs::write(&char_file, unknown).unwrap();
         assert_eq!(read(&source).name, "Photon");
+        assert_eq!(read(&source).trouble, Some(Trouble::Unknown));
         std::fs::write(&char_file, b"not a settings file").unwrap();
-        assert_eq!(read(&source), EveTheme::default());
+        assert_eq!(read(&source), unread);
     }
 }

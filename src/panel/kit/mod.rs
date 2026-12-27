@@ -38,7 +38,7 @@ mod button;
 mod check_list;
 mod checkbox;
 mod chevrons;
-mod colors;
+pub mod colors;
 mod dropdown;
 mod flag;
 pub mod frame;
