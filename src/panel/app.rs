@@ -348,6 +348,7 @@ impl Panel {
             }
         });
         self.sync_show_previews(cx);
+        crate::version_check::follow(self.shared.config(cx).check_for_new_versions);
         let update = crate::version_check::get_update_status();
         let status = self.shared.status.clone();
         status.update(cx, |status, cx| {

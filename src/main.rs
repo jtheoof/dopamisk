@@ -218,7 +218,7 @@ fn start_command(wm: Arc<dyn WindowManager>, config: Config) -> Result<()> {
 
     // Async update check so the panel's footer can show "NEW VERSION
     // AVAILABLE" once the result lands — same pattern as Windows.
-    version_check::spawn_check();
+    version_check::start(config.check_for_new_versions);
 
     // Daemon (cycling, hotkey listeners, preview manager) runs in a
     // worker thread; the config panel owns the main thread,
@@ -253,7 +253,7 @@ fn start_command(wm: Arc<dyn WindowManager>, config: Config) -> Result<()> {
     // Kick off the GitHub-release check on a detached thread. The
     // config panel's footer renders a "NEW VERSION AVAILABLE" link
     // once the result lands (~1s after launch on a normal connection).
-    version_check::spawn_check();
+    version_check::start(config.check_for_new_versions);
 
     // If a separate daemon is already running (e.g. the user invoked
     // `dopamisk.exe daemon` in headless mode), don't spawn a duplicate —

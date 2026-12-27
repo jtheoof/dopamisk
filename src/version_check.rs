@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use serde::Deserialize;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// Set by build.rs: the release tag's version, not Cargo.toml's.
@@ -18,29 +18,77 @@ pub enum UpdateStatus {
     Outdated { version: String, url: String },
 }
 
-static UPDATE_STATUS: OnceLock<Mutex<Option<UpdateStatus>>> = OnceLock::new();
-
-fn status_slot() -> &'static Mutex<Option<UpdateStatus>> {
-    UPDATE_STATUS.get_or_init(|| Mutex::new(None))
+/// Whether checking is on, and what the last check found.
+#[derive(Debug, Default)]
+struct Checks {
+    /// Unset until somebody says.
+    on: Option<bool>,
+    /// Counts the times it was turned on or off: an answer to a check from
+    /// before the last one is dropped.
+    round: u64,
+    status: Option<UpdateStatus>,
 }
 
-/// Spawn a one-shot background thread that hits the GitHub API and
-/// populates the cached update status on success. Called once at app
-/// startup; the UI then polls `get_update_status()` per frame.
-pub fn spawn_check() {
-    std::thread::spawn(|| {
+impl Checks {
+    /// Turn it on or off. The round to check for, if one is due.
+    fn turn(&mut self, on: bool) -> Option<u64> {
+        if self.on == Some(on) {
+            return None;
+        }
+        self.on = Some(on);
+        self.round += 1;
+        self.status = None;
+        on.then_some(self.round)
+    }
+
+    fn found(&mut self, round: u64, status: UpdateStatus) {
+        if self.round == round {
+            self.status = Some(status);
+        }
+    }
+}
+
+static CHECKS: Mutex<Checks> = Mutex::new(Checks {
+    on: None,
+    round: 0,
+    status: None,
+});
+
+/// At startup: with `on` (`check_for_new_versions`), ask GitHub on a
+/// background thread. Without it, nothing is asked.
+pub fn start(on: bool) {
+    if let Some(round) = CHECKS.lock().unwrap().turn(on) {
+        spawn_check(round);
+    }
+}
+
+/// Follow the setting while Dopamisk runs: turned on, it checks at once.
+/// Turned off, what was found is forgotten. Does nothing before [`start`],
+/// so a window alone (`dopamisk panel`) never checks.
+pub fn follow(on: bool) {
+    let mut checks = CHECKS.lock().unwrap();
+    if checks.on.is_none() {
+        return;
+    }
+    if let Some(round) = checks.turn(on) {
+        spawn_check(round);
+    }
+}
+
+fn spawn_check(round: u64) {
+    std::thread::spawn(move || {
         if let Ok(status) = fetch_status() {
-            *status_slot().lock().unwrap() = Some(status);
+            CHECKS.lock().unwrap().found(round, status);
         }
     });
 }
 
-/// Read the latest cached status. `None` means "haven't checked yet"
+/// What the last check found. `None` means "off", "haven't checked yet"
 /// or "check failed" — render nothing. `Some(UpToDate)` → green
 /// "LATEST VERSION". `Some(Outdated { url, .. })` → red link to the
 /// new release.
 pub fn get_update_status() -> Option<UpdateStatus> {
-    status_slot().lock().unwrap().clone()
+    CHECKS.lock().unwrap().status.clone()
 }
 
 /// Hits the GitHub API and returns whichever update status applies.
@@ -116,6 +164,29 @@ fn parse_version(version: &str) -> Result<(u32, u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_is_asked_when_it_is_off() {
+        let mut checks = Checks::default();
+        assert_eq!(checks.turn(false), None);
+        assert_eq!(checks.turn(false), None);
+        // Turned on later, it asks once.
+        let round = checks.turn(true);
+        assert!(round.is_some());
+        assert_eq!(checks.turn(true), None);
+    }
+
+    #[test]
+    fn turned_off_it_forgets_and_drops_a_late_answer() {
+        let mut checks = Checks::default();
+        let round = checks.turn(true).unwrap();
+        checks.found(round, UpdateStatus::UpToDate);
+        assert!(checks.status.is_some());
+        assert_eq!(checks.turn(false), None);
+        assert!(checks.status.is_none());
+        checks.found(round, UpdateStatus::UpToDate);
+        assert!(checks.status.is_none());
+    }
 
     #[test]
     fn test_parse_version() {
