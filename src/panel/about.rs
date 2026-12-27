@@ -12,6 +12,12 @@ use crate::version_check::{UpdateStatus, CURRENT_VERSION};
 
 const REPO: &str = "https://github.com/jtheoof/dopamisk";
 const LICENCE: &str = "https://github.com/jtheoof/dopamisk/blob/master/LICENSE.md";
+/// As EVE's developer licence words it (7.1), with the company's old name.
+const NOTICE: &str = "\u{a9} 2014 CCP hf. All rights reserved. \"EVE\", \"EVE Online\", \"CCP\", \
+                      and all related logos and images are trademarks or registered \
+                      trademarks of CCP hf.";
+const MAKERS: &str = "CCP is now called Fenris Creations. Dopamisk isn't theirs: it's made \
+                      by players.";
 const NICOTINE: &str = "https://github.com/isomerc/nicotine";
 const RIFT: &str = "https://riftforeve.online";
 
@@ -92,6 +98,14 @@ impl Render for About {
                         .icon(icons::GITHUB)
                         .on_click(|_, _, cx: &mut App| cx.open_url(REPO)),
                 ),
+            )
+            .child(
+                column(size::S8)
+                    .pt(size::S16)
+                    .border_t(size::LINE)
+                    .border_color(color(t.divider))
+                    .child(Note::new(NOTICE, Tone::Secondary).dense())
+                    .child(Note::new(MAKERS, Tone::Secondary).dense()),
             );
         let bar = chrome::title_bar(
             "About".into(),

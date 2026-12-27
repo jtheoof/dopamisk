@@ -113,7 +113,7 @@ pub mod size {
     pub const MAIN_MIN_W: Pixels = px(200.);
     /// The About window, and the app icon in it.
     pub const ABOUT_W: u32 = 440;
-    pub const ABOUT_H: u32 = 356;
+    pub const ABOUT_H: u32 = 516;
     pub const ABOUT_LOGO: Pixels = px(48.);
     /// The title bar.
     pub const WINDOW_HEADER: Pixels = px(44.);
