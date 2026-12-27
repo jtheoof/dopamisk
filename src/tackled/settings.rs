@@ -95,7 +95,7 @@ fn is_first_ship_steps(steps: &BTreeMap<String, Vec<String>>) -> bool {
 }
 
 /// A sound, or `false` for none: without a line of it, it's the usual one.
-mod or_off {
+pub mod or_off {
     use super::Sound;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -112,9 +112,17 @@ mod or_off {
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Sound>, D::Error> {
+        read(d, super::Tackled::default().sound)
+    }
+
+    /// `true` for the `usual` one.
+    pub fn read<'de, D: Deserializer<'de>>(
+        d: D,
+        usual: Option<Sound>,
+    ) -> Result<Option<Sound>, D::Error> {
         Ok(match Written::deserialize(d)? {
             Written::Sound(sound) => Some(sound),
-            Written::On(true) => super::Tackled::default().sound,
+            Written::On(true) => usual,
             Written::On(false) => None,
         })
     }

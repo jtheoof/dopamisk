@@ -80,6 +80,9 @@ pub struct Notification {
     pub eve: Vec<Rc<Message>>,
     /// What's known of that, each with what it is in Title Case.
     pub facts: Vec<(&'static str, String)>,
+    /// Good news, such as a system that's clear again: it mustn't look like a
+    /// threat.
+    pub good: bool,
     /// An intel website to log in to again, by its source's ID: the card
     /// leads there.
     pub website: Option<String>,
@@ -103,6 +106,11 @@ pub struct Own {
 }
 
 impl Notification {
+    /// A system is clear again.
+    pub fn is_clear(&self) -> bool {
+        self.good && matches!(self.origin, Origin::Intel | Origin::Website)
+    }
+
     /// Who told of it.
     pub fn source(&self) -> Source {
         Source::Kind(match self.origin {
@@ -140,6 +148,7 @@ impl Notification {
             own: None,
             eve: Vec::new(),
             facts: Vec::new(),
+            good: false,
             website: None,
         }
     }

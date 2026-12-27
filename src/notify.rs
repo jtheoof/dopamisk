@@ -50,6 +50,38 @@ impl std::fmt::Display for Urgency {
 /// they are: what's in them may come from strangers (chat messages).
 #[cfg(unix)]
 pub fn send(summary: &str, body: &str, urgency: Urgency) {
+    with_icon("dopamisk", summary, body, urgency);
+}
+
+/// The same for good news, with a green check for its icon: at a glance, it
+/// isn't another threat.
+#[cfg(unix)]
+pub fn send_good(summary: &str, body: &str, urgency: Urgency) {
+    let icon = clear_icon().and_then(|path| path.into_os_string().into_string().ok());
+    let icon = icon.as_deref().unwrap_or("dopamisk");
+    with_icon(icon, summary, body, urgency);
+}
+
+/// The check as a file, which is how a daemon takes a picture of ours that
+/// no package installs. From `assets/icon-clear.svg`, as `build.rs` says of
+/// the logo, at 96 px.
+#[cfg(unix)]
+fn clear_icon() -> Option<std::path::PathBuf> {
+    const CHECK: &[u8] = include_bytes!("../assets/icon-clear.png");
+    if cfg!(test) {
+        return None;
+    }
+    let dir = dirs::cache_dir()?.join("dopamisk");
+    let path = dir.join("icon-clear.png");
+    if std::fs::read(&path).is_ok_and(|there| there == CHECK) {
+        return Some(path);
+    }
+    let write = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, CHECK));
+    write.ok().map(|()| path)
+}
+
+#[cfg(unix)]
+fn with_icon(icon: &str, summary: &str, body: &str, urgency: Urgency) {
     // Not from a unit test: it would pop up on the developer's desktop.
     if cfg!(test) {
         return;
@@ -62,7 +94,7 @@ pub fn send(summary: &str, body: &str, urgency: Urgency) {
     let mut cmd = std::process::Command::new("notify-send");
     cmd.args([
         "--app-name=Dopamisk",
-        "--icon=dopamisk",
+        &format!("--icon={icon}"),
         "--hint=string:desktop-entry:dopamisk",
         urgency,
         // What follows is never an option, even with a dash first.
@@ -102,6 +134,11 @@ fn plain(body: &str) -> String {
 #[cfg(not(unix))]
 pub fn send(summary: &str, body: &str, urgency: Urgency) {
     let _ = (summary, body, urgency);
+}
+
+#[cfg(not(unix))]
+pub fn send_good(summary: &str, body: &str, urgency: Urgency) {
+    send(summary, body, urgency);
 }
 
 #[cfg(test)]

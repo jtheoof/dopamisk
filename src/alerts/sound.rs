@@ -11,6 +11,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const RATE: u32 = 44_100;
@@ -26,6 +27,14 @@ static TRIED: AtomicUsize = AtomicUsize::new(0);
 /// Which sound warns of a tackle: it stops once another does, or its card is
 /// closed.
 static WARNED: AtomicUsize = AtomicUsize::new(0);
+
+/// Which sound of good news plays: it stops for an alert's.
+static GOOD: AtomicUsize = AtomicUsize::new(0);
+/// When an alert's last began.
+static SOUNDED: Mutex<Option<Instant>> = Mutex::new(None);
+/// For how long after that good news is silent: the bad news is never
+/// covered.
+const SILENT: Duration = Duration::from_secs(5);
 
 /// Those of which only the last one plays, and which it is.
 #[derive(Clone, Copy)]
@@ -44,6 +53,7 @@ impl Turn {
 /// Play `sound` at `volume`, 0 to 100, without waiting for it. What's
 /// returned says why it couldn't be played, if so.
 pub fn play(sound: &Sound, volume: u8) -> oneshot::Receiver<String> {
+    sounds();
     start(vec![sound.clone()], volume, None)
 }
 
@@ -55,7 +65,29 @@ pub fn try_out(sound: &Sound, volume: u8) -> oneshot::Receiver<String> {
 /// [`play`] for a tackle, until [`hush_warning`]: the first of `from` that can
 /// be played.
 pub fn warn(from: Vec<Sound>, volume: u8) -> oneshot::Receiver<String> {
+    sounds();
     start(from, volume, Some(Turn::next(&WARNED)))
+}
+
+/// An alert's begins.
+fn sounds() {
+    Turn::next(&GOOD);
+    if let Ok(mut at) = SOUNDED.lock() {
+        *at = Some(Instant::now());
+    }
+}
+
+/// [`play`] for good news, unless an alert's played a moment ago.
+pub fn play_good(sound: &Sound, volume: u8) -> oneshot::Receiver<String> {
+    let last = SOUNDED.lock().map_or(None, |at| *at);
+    if is_silent(last, Instant::now()) {
+        return oneshot::channel().1;
+    }
+    start(vec![sound.clone()], volume, Some(Turn::next(&GOOD)))
+}
+
+fn is_silent(last: Option<Instant>, now: Instant) -> bool {
+    last.is_some_and(|last| now.saturating_duration_since(last) < SILENT)
 }
 
 pub fn hush_warning() {
@@ -226,12 +258,18 @@ struct Tone {
     rings: bool,
     /// Until it's as loud as that, in seconds: the longer, the softer.
     swells: f32,
+    /// How far its pitch sways, as through water.
+    sways: f32,
 }
+
+/// How often it sways, in Hz.
+const SWAY: f32 = 9.;
 
 /// Right away, but without a click.
 const AT_ONCE_LOUD: f32 = 0.004;
 
 const SOFT: &[(f32, f32)] = &[(2., 0.15)];
+const ROUND: &[(f32, f32)] = &[(2., 0.1)];
 const SHARP: &[(f32, f32)] = &[(2., 0.4), (3., 0.35), (5., 0.15)];
 /// Two of nearly the same height, that beat slowly.
 const DOUBLED: &[(f32, f32)] = &[(1.006, 0.7), (2.01, 0.12)];
@@ -247,6 +285,7 @@ fn tones(sound: BuiltIn) -> Vec<Tone> {
         overtones,
         rings: true,
         swells: AT_ONCE_LOUD,
+        sways: 0.,
     };
     let beep = |at, lasts, from, to| Tone {
         at,
@@ -257,6 +296,7 @@ fn tones(sound: BuiltIn) -> Vec<Tone> {
         overtones: SHARP,
         rings: false,
         swells: AT_ONCE_LOUD,
+        sways: 0.,
     };
     match sound {
         BuiltIn::Ping => vec![ring(0., 0.35, 1175., 0.8, SOFT)],
@@ -286,6 +326,25 @@ fn tones(sound: BuiltIn) -> Vec<Tone> {
         BuiltIn::Alarm => (0..5)
             .map(|i| beep(i as f32 * 0.3, 0.27, 620., 1240.))
             .collect(),
+        BuiltIn::TwoNotes => [
+            ring(0., 0.28, 523.3, 0.8, ROUND),
+            ring(0.13, 0.31, 659.3, 0.8, ROUND),
+        ]
+        .map(|tone| Tone {
+            swells: 0.022,
+            sways: 0.25,
+            ..tone
+        })
+        .into(),
+        BuiltIn::SoftChime => [
+            ring(0., 0.29, 659., 0.7, SOFT),
+            ring(0.055, 0.29, 988., 0.7, SOFT),
+        ]
+        .map(|tone| Tone {
+            swells: 0.01,
+            ..tone
+        })
+        .into(),
     }
 }
 
@@ -294,6 +353,24 @@ fn echoes(sound: BuiltIn) -> &'static [(f32, f32)] {
     match sound {
         BuiltIn::Rise => &[(0.11, 0.3), (0.23, 0.16), (0.37, 0.08)],
         _ => &[],
+    }
+}
+
+/// Above which height, in Hz, it's muffled.
+fn muffled(sound: BuiltIn) -> Option<f32> {
+    match sound {
+        BuiltIn::TwoNotes => Some(1100.),
+        BuiltIn::SoftChime => Some(900.),
+        _ => None,
+    }
+}
+
+/// How loud its loudest moment is: those for good news are far quieter.
+fn peak(sound: BuiltIn) -> f32 {
+    match sound {
+        BuiltIn::TwoNotes => 0.23,
+        BuiltIn::SoftChime => 0.29,
+        _ => 0.8,
     }
 }
 
@@ -309,6 +386,8 @@ fn samples(sound: BuiltIn) -> Vec<f32> {
         for (i, sample) in out[start..].iter_mut().take(count).enumerate() {
             let (t, part) = (i as f32 / RATE as f32, i as f32 / count as f32);
             turned += (tone.from + (tone.to - tone.from) * part) / RATE as f32;
+            let sway = tone.sways * (TAU * SWAY * t).sin() / TAU;
+            let turned = turned + sway;
             let mut wave = (TAU * turned).sin();
             for (times, loud) in tone.overtones {
                 wave += loud * (TAU * turned * times).sin();
@@ -327,8 +406,23 @@ fn samples(sound: BuiltIn) -> Vec<f32> {
             *sample += loud * first;
         }
     }
-    let peak = out.iter().fold(0f32, |peak, s| peak.max(s.abs()));
-    let scale = if peak > 0. { 0.8 / peak } else { 0. };
+    if let Some(hz) = muffled(sound) {
+        let part = 1. - (-TAU * hz / RATE as f32).exp();
+        // Twice, to be steeper.
+        for _ in 0..2 {
+            let mut last = 0.;
+            for sample in &mut out {
+                last += part * (*sample - last);
+                *sample = last;
+            }
+        }
+    }
+    let loudest = out.iter().fold(0f32, |peak, s| peak.max(s.abs()));
+    let scale = if loudest > 0. {
+        peak(sound) / loudest
+    } else {
+        0.
+    };
     out.iter_mut().for_each(|s| *s *= scale);
     out
 }
@@ -391,13 +485,27 @@ mod tests {
             let all = samples(sound);
             let secs = all.len() as f32 / RATE as f32;
             assert!((0.2..2.).contains(&secs), "{sound:?}: {secs}");
-            let peak = all.iter().fold(0f32, |p, s| p.max(s.abs()));
-            assert!((0.79..0.81).contains(&peak), "{sound:?}: {peak}");
+            let loudest = all.iter().fold(0f32, |p, s| p.max(s.abs()));
+            let off = (loudest - peak(sound)).abs();
+            assert!(off < 0.01, "{sound:?}: {loudest}");
             assert!(all[0].abs() < 0.01 && all.last().unwrap().abs() < 0.01);
             let wav = wav(&all);
             assert_eq!(wav.len(), 44 + all.len() * 2);
             assert_eq!(&wav[..4], b"RIFF");
         }
+    }
+
+    #[test]
+    fn good_news_never_covers_an_alert() {
+        let now = Instant::now();
+        assert!(!is_silent(None, now));
+        assert!(is_silent(Some(now), now));
+        assert!(is_silent(Some(now), now + Duration::from_secs(4)));
+        assert!(!is_silent(Some(now), now + Duration::from_secs(6)));
+        // One that plays stops for it.
+        let good = Turn::next(&GOOD);
+        sounds();
+        assert!(good.is_over());
     }
 
     #[test]

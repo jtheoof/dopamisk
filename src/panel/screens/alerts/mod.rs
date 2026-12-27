@@ -31,7 +31,7 @@ use self::draft::{Draft, Kind, Sort, Step};
 use self::popup::Popups;
 use super::{Screen, Shared};
 use crate::alerts::docked::docked;
-use crate::alerts::engine::{self, Alert, Engine};
+use crate::alerts::engine::{self, Alert, Cleared, Engine};
 use crate::alerts::game_log::{Event, Happened};
 use crate::alerts::rules::{AlertSettings, Rule, Sound, When};
 use crate::alerts::sound;
@@ -346,13 +346,77 @@ impl Alerts {
             .filter_map(|w| source.for_alerts(w))
             .collect();
         for watch in &watched {
-            if let Some(alert) = self.engine.watched(&saw.name, watch, now) {
+            let alert = self.engine.watched(&saw.name, watch, now);
+            self.tell_hostile(cx);
+            if let Some(alert) = alert {
                 let because = alert.note.because.clone();
                 let happened = self.shared.happened.clone();
                 happened.update(cx, |h, cx| h.asked_watch(&saw.name, watch, &because, cx));
                 self.alert(&alert, cx);
             }
+            for because in self.tell_cleared(cx) {
+                let happened = self.shared.happened.clone();
+                happened.update(cx, |h, cx| h.asked_watch(&saw.name, watch, &because, cx));
+            }
         }
+    }
+
+    /// A green card goes as soon as somebody's there again, also if that's no
+    /// alert.
+    fn tell_hostile(&mut self, cx: &mut Context<Self>) {
+        let hostile = self.engine.take_hostile();
+        self.popups.update(cx, |p, cx| p.hostile(&hostile, cx));
+    }
+
+    /// Say which systems are clear again, of those an alert told of. What
+    /// each was told for.
+    fn tell_cleared(&mut self, cx: &mut Context<Self>) -> Vec<Vec<String>> {
+        let cleared = self.engine.take_cleared();
+        for Cleared { system, alert } in &cleared {
+            let supported = Popups::supported(cx) == Some(true);
+            let shown = alert.as_ref().filter(|a| a.popup && supported);
+            self.popups
+                .update(cx, |p, cx| p.cleared(*system, shown, cx));
+            let Some(alert) = alert else { continue };
+            if alert.desktop || (alert.popup && !supported) {
+                popup::send_to_desktop(alert);
+            }
+            self.play_good(alert.sound.as_ref(), cx);
+        }
+        let told = cleared.into_iter().filter_map(|c| c.alert);
+        told.map(|alert| alert.note.because).collect()
+    }
+
+    fn play_good(&self, sound: Option<&Sound>, cx: &mut Context<Self>) {
+        if let Some(sound) = sound {
+            let volume = self.shared.config(cx).alerts.volume;
+            self.say_trouble(sound::play_good(sound, volume), cx);
+        }
+    }
+
+    /// `pilot`, whom a player held, jumped to `system`. Their card says so
+    /// itself.
+    fn got_away(&mut self, pilot: &str, system: &str, cx: &mut Context<Self>) {
+        let alerts = self.shared.config(cx).alerts.clone();
+        let (tackled, good) = (alerts.tackled, alerts.good_news);
+        let supported = Popups::supported(cx) == Some(true);
+        if good.show && (tackled.desktop || (tackled.popup && !supported)) {
+            let note = Notification {
+                title: format!("{pilot} got away"),
+                good: true,
+                ..Notification::new(now(), Origin::Game, format!("Jumped to {system}"))
+            };
+            popup::send_to_desktop(&Alert {
+                note: note.tidied(),
+                repeats: false,
+                popup: false,
+                desktop: true,
+                urgency: Urgency::Normal,
+                sound: None,
+            });
+        }
+        let sound = good.sound.filter(|_| tackled.sound.is_some());
+        self.play_good(sound.as_ref(), cx);
     }
 
     /// An intel website logged us out: a card leads to where a new key or
@@ -558,9 +622,11 @@ impl Alerts {
                 false => self.engine.heard(heard, now),
             };
             self.say_asked_for(|| Told::Heard(heard.clone()), cx);
+            self.tell_hostile(cx);
             if let Some(alert) = alert {
                 self.alert(&alert, cx);
             }
+            self.tell_cleared(cx);
         }
         for kill in &news.kills {
             let alert = self.engine.killed(kill, now);
@@ -604,6 +670,9 @@ impl Alerts {
                     if told.new == Some(New::Player) {
                         // It's kept already.
                         self.engine.take_asked();
+                    }
+                    if let (true, Event::JumpedTo(system)) = (told.got_away, &happened.event) {
+                        self.got_away(&happened.character, system, cx);
                     }
                     let has_card = told.has_card && Popups::supported(cx) == Some(true);
                     alert.and_then(|a| a.beside_tackled(has_card || is_shown, sounds))
@@ -805,7 +874,11 @@ impl Alerts {
         let alerts = &self.shared.config(cx).alerts;
         let sounds = alerts.rules.iter().map(|r| r.sound.clone());
         let sounds = sounds
-            .chain([alerts.tackled.sound.clone(), drafted])
+            .chain([
+                alerts.tackled.sound.clone(),
+                alerts.good_news.sound.clone(),
+                drafted,
+            ])
             .flatten();
         let files = sounds.filter_map(|s| match s {
             Sound::File(path) if path.is_absolute() => Some(path),

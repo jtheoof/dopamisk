@@ -13,6 +13,7 @@ use super::editor::{
 use super::tackled_page::TackledPage;
 use super::{Alerts, Page};
 use crate::alerts::rules::{unread_because, AlertSettings, PopupSettings, Rule, Spot, When};
+use crate::alerts::sound;
 use crate::local_scan::{self, Watch};
 use crate::panel::eve_notifications::Lacks;
 use crate::panel::kit::{
@@ -21,6 +22,7 @@ use crate::panel::kit::{
     SliderState, StepAction, TextInput, Tone,
 };
 use crate::panel::layer;
+use crate::panel::screens::sound_picker::{Picked, SoundPicker};
 use crate::panel::screens::threats::{self, model};
 use crate::panel::screens::{intel_rows, Shared};
 use crate::panel::theme::{color, size, text, tokens};
@@ -165,6 +167,8 @@ pub struct AlertsView {
     screen: Choices<Choice<Option<String>>>,
     spot: Choices<Choice<Spot>>,
     stays: Choices<Choice<u32>>,
+    /// Good news'.
+    sound: Entity<SoundPicker>,
     _subs: Vec<Subscription>,
 }
 
@@ -185,7 +189,13 @@ impl AlertsView {
             this.state
                 .update(cx, |s, cx| s.set_alerts(move |a| a.popup.secs = secs, cx));
         });
+        let now = shared.config(cx).alerts.good_news.sound.clone();
+        let sound = cx.new(|cx| SoundPicker::new(now, true, window, cx));
         let mut subs = vec![
+            cx.observe(&sound, |_, _, cx| cx.notify()),
+            cx.subscribe(&sound, |this, _, picked: &Picked, cx| {
+                this.pick_sound(picked, cx)
+            }),
             pick_screen,
             pick_spot,
             pick_stays,
@@ -216,6 +226,7 @@ impl AlertsView {
             screen,
             spot,
             stays,
+            sound,
             _subs: subs,
         };
         view.sync(window, cx);
@@ -268,6 +279,8 @@ impl AlertsView {
                 set_text(&w.input, &value.to_string(), window, cx);
             }
         }
+        let good = alerts.good_news.sound.clone();
+        self.sound.update(cx, |s, cx| s.show(good, window, cx));
         let popup = &alerts.popup;
         let mut screens = vec![Choice::new(None, "EVE's Monitor")];
         let connected = layer::screens(cx).read(cx).choices().to_vec();
@@ -290,6 +303,71 @@ impl AlertsView {
             s.set_alerts(move |a| set(&mut a.popup), cx);
             s.show_sample(cx);
         });
+    }
+
+    fn pick_sound(&self, picked: &Picked, cx: &mut Context<Self>) {
+        self.state.update(cx, |s, cx| {
+            let sound = match picked {
+                Picked::Chosen(sound) => sound.clone(),
+                Picked::Typed(sound) => Some(sound.clone()),
+                Picked::Left => return s.find_gone(cx),
+            };
+            let kept = sound.clone();
+            s.set_alerts(move |a| a.good_news.sound.clone_from(&kept), cx);
+            if let Picked::Chosen(_) = picked {
+                match &sound {
+                    Some(sound) => s.try_sound(sound, cx),
+                    None => sound::hush(),
+                }
+            }
+            s.find_gone(cx);
+        });
+    }
+
+    /// What's done once what an alert told of is over.
+    fn good_news(&self, narrow: bool, cx: &Context<Self>) -> Section {
+        let good = &self.shared.config(cx).alerts.good_news;
+        let picker = self.sound.read(cx);
+        let gone = self.state.read(cx).gone(good.sound.as_ref());
+        let (state, sound) = (self.state.clone(), good.sound.clone());
+        let play = Button::icon_only("play-good", icons::TRY, "Try It: Good News")
+            .tip("Try It")
+            .disabled(sound.is_none())
+            .on_click(move |_, _, cx| {
+                if let Some(sound) = &sound {
+                    state.update(cx, |s, cx| s.try_sound(sound, cx));
+                }
+            });
+        let state = self.state.clone();
+        let field = picker.field();
+        Section::new("Good News")
+            .subtitle("A system is clear again, or a character got away.")
+            .help(
+                "Only for what an alert told you of. An alert without a notification or a \
+                 sound has none for its good news either.",
+            )
+            .child(
+                Checkbox::new("good-news")
+                    .label("Show a Notification")
+                    .checked(good.show)
+                    .on_change(move |on, _, cx| {
+                        state.update(cx, |s, cx| {
+                            s.set_alerts(move |a| a.good_news.show = on, cx);
+                        })
+                    }),
+            )
+            .child(
+                line("Sound", narrow)
+                    .child(filling(picker.dropdown()))
+                    .child(play),
+            )
+            .children(field.map(|f| {
+                line("Sound File", narrow)
+                    .child(filling(f))
+                    .child(SoundPicker::button(&self.sound))
+            }))
+            .children(gone.map(|gone| Note::new(gone, Tone::Negative)))
+            .children(picker.trouble())
     }
 
     /// A number, its slider, and what it's in.
@@ -583,7 +661,8 @@ impl AlertsView {
         let narrow = section_room(window) < size::LABEL_COLUMN + widest;
         let how = column(size::SECTION_GAP)
             .child(self.notifications(narrow, window, cx))
-            .child(Section::new("Sound").child(self.amount(Amount::Volume, narrow, window, cx)));
+            .child(Section::new("Sound").child(self.amount(Amount::Volume, narrow, window, cx)))
+            .child(self.good_news(narrow, cx));
         column(size::SECTION_GAP)
             .p(size::S16)
             .children(above)

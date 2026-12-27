@@ -27,11 +27,13 @@ const EDGE_SHINES: f32 = 0.55;
 /// How much of the red is left once nothing is new.
 const QUIET: f32 = 0.5;
 
-/// Red while a player holds them, orange for a rat, which can wait.
+/// Red while a player holds them, green once they got away, orange for a
+/// rat, which can wait.
 pub fn ink(card: &Warning, t: &Tokens) -> gpui::Hsla {
     match card.stage {
         Stage::Held => color(t.alarm),
-        Stage::Quiet | Stage::Away => color(t.alarm).opacity(QUIET),
+        Stage::Quiet => color(t.alarm).opacity(QUIET),
+        Stage::Away => color(t.positive),
         Stage::Rat => color(t.act_on),
     }
 }

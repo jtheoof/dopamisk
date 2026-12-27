@@ -12,7 +12,8 @@ pub mod eve;
 
 use super::game_log::{Event, Happened};
 use super::rules::{
-    AlertSettings, Chat, Game, Happening, Intel, Near, Reported, Rule, Sees, Sound, Watchers, When,
+    AlertSettings, Chat, Game, GoodNews, Happening, Intel, Near, Reported, Rule, Sees, Sound,
+    Watchers, When,
 };
 use crate::eve_data;
 use crate::feed::entry::lost_by;
@@ -25,7 +26,7 @@ use crate::notifications::{Nearest, Notification, Origin, Own};
 use crate::notify::Urgency;
 use crate::standings::Standings;
 use crate::tackled::Holder;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 /// How old news may be, in seconds: the pilots of a message are looked up
@@ -42,6 +43,9 @@ const SAME_FIGHT: i64 = 60;
 /// Notifications that may come at once, and how long until one more may.
 const BURST: u32 = 5;
 const REFILL: i64 = 3;
+/// So long after the last that was said of hostiles in a system, in seconds,
+/// nobody waits to hear that it's clear.
+const FORGOTTEN: i64 = 30 * 60;
 /// The same sound isn't played twice within so many seconds.
 const SOUND_GAP: i64 = 2;
 
@@ -80,6 +84,24 @@ impl Rest {
             None => self.rule.repeat_secs,
         })
     }
+}
+
+/// What alerts told of a system, until it's clear.
+#[derive(Debug)]
+struct Story {
+    /// The last time.
+    at: i64,
+    /// Those that told it.
+    rules: Vec<Rule>,
+}
+
+/// A system that alerts told of is clear again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cleared {
+    /// By its EVE ID.
+    pub system: u32,
+    /// What to do, but for none if the alerts or Good News don't want any.
+    pub alert: Option<Alert>,
 }
 
 /// A character in combat, whose end a rule waits for.
@@ -124,8 +146,19 @@ pub struct Engine {
     fits: Vec<String>,
     /// What was last said or happened, if a rule asks for it, also then.
     asked: Option<Notification>,
+    /// By the system's index.
+    stories: HashMap<usize, Story>,
+    good_news: GoodNews,
+    cleared: Vec<Cleared>,
+    /// When each system was last said to be clear: a kill from before that is
+    /// part of what's over.
+    clears: HashMap<usize, i64>,
     /// See [`Engine::take_sound_of_tackle`].
     of_tackle: Option<Sound>,
+    /// Whose rest a clear system ended, where and when.
+    ended: Vec<(Rule, usize, i64)>,
+    /// By their EVE IDs: see [`Engine::take_hostile`].
+    hostile: Vec<u32>,
 }
 
 impl Engine {
@@ -147,8 +180,28 @@ impl Engine {
             sounded: None,
             fits: Vec::new(),
             asked: None,
+            stories: HashMap::new(),
+            good_news: GoodNews::default(),
+            cleared: Vec::new(),
+            clears: HashMap::new(),
+            ended: Vec::new(),
             of_tackle: None,
+            hostile: Vec::new(),
         }
+    }
+
+    /// The systems that what was just [`Engine::heard`] or
+    /// [`Engine::watched`] says are clear, of those an alert told of. Once
+    /// each, until it tells of them again.
+    pub fn take_cleared(&mut self) -> Vec<Cleared> {
+        std::mem::take(&mut self.cleared)
+    }
+
+    /// The systems that what was just [`Engine::heard`] or
+    /// [`Engine::watched`] says hostiles are in, whether or not that alerts:
+    /// that they're clear isn't true any more.
+    pub fn take_hostile(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.hostile)
     }
 
     /// The sentences of the rules that what was just [`Engine::heard`] or
@@ -183,6 +236,11 @@ impl Engine {
         let rules = &self.rules;
         self.rests.retain(|r| rules.contains(&r.rule));
         self.fights.retain(|f| rules.contains(&f.rule));
+        self.good_news.clone_from(&settings.good_news);
+        self.stories.retain(|_, story| {
+            story.rules.retain(|r| rules.contains(r));
+            !story.rules.is_empty()
+        });
     }
 
     /// The characters for whom it matters, for what was just heard or seen on
@@ -285,6 +343,18 @@ impl Engine {
         }
         found.retain(|f| !matches!(f, Found::Pilot { name, .. } if self.mine.contains(name)));
         let systems = places(heard);
+        // Whoever moved on isn't where it was said to be clear.
+        if heard.sense.clears() {
+            if let Some(&system) = systems.first() {
+                let note = Notification {
+                    author: Some(report.author.clone()),
+                    channel: Some(report.channel.clone()),
+                    ..Notification::new(report.time, Origin::Intel, text.clone())
+                };
+                self.over(system, note, Vec::new());
+            }
+        }
+        self.are_hostile(&found, &systems, report.time);
         let said = format!("{}: {text}", report.author);
         let note = Notification {
             author: Some(report.author.clone()),
@@ -395,12 +465,14 @@ impl Engine {
                 continue;
             };
             self.fits.push(rule.when.sentence());
-            let resting = self.rests.iter().any(|r| {
-                let paused = now - r.at < i64::from(rule.repeat_secs);
-                let same_fight =
-                    killed.is_some_and(|time| r.system == Some(system) && time - r.at < SAME_FIGHT);
-                r.rule == *rule && (paused || same_fight)
-            });
+            let is_over = |time: i64| self.clears.get(&system).is_some_and(|at| time <= *at);
+            let resting = killed.is_some_and(is_over)
+                || self.rests.iter().any(|r| {
+                    let paused = now - r.at < i64::from(rule.repeat_secs);
+                    let same_fight = killed
+                        .is_some_and(|time| r.system == Some(system) && time - r.at < SAME_FIGHT);
+                    r.rule == *rule && (paused || same_fight)
+                });
             if !resting {
                 hits.push(Hit {
                     rule: rule.clone(),
@@ -437,7 +509,116 @@ impl Engine {
         let asked = |f: &&Found| hits.iter().any(|h| h.rule.when.names(f));
         note.asked = found.iter().filter(asked).cloned().collect();
         let rules: Vec<&Rule> = hits.iter().map(|h| &h.rule).collect();
+        self.told_of(first.system, &rules, note.time);
         self.alert(&rules, note, now)
+    }
+
+    /// What was `found` is in `systems`, as said at `time`, if it's more than
+    /// friends.
+    fn are_hostile(&mut self, found: &[Found], systems: &[usize], time: i64) {
+        let found = self.who.without_friends(found, |_| false);
+        let is_hostile = |f: &Found| f.clearable() && !matches!(f, Found::Gate { .. });
+        if !found.iter().any(is_hostile) {
+            return;
+        }
+        let all = &eve_data::universe().systems;
+        self.hostile.extend(systems.iter().map(|s| all[*s].id));
+        for system in systems {
+            if let Some(story) = self.stories.get_mut(system) {
+                story.at = story.at.max(time);
+            }
+        }
+    }
+
+    /// `rules` tell of hostiles in `system`: once it's clear, that's news.
+    fn told_of(&mut self, system: usize, rules: &[&Rule], at: i64) {
+        let rules = rules.iter().filter(|r| r.does_something());
+        let rules: Vec<Rule> = rules.map(|r| (*r).clone()).collect();
+        if rules.is_empty() {
+            return;
+        }
+        let story = self.stories.entry(system).or_insert(Story {
+            at,
+            rules: Vec::new(),
+        });
+        story.at = story.at.max(at);
+        for rule in rules {
+            if !story.rules.contains(&rule) {
+                story.rules.push(rule);
+            }
+        }
+    }
+
+    /// `system` is clear, as `note` says: the good end of what an alert told
+    /// of it. `asks`: the rules that ask for that alone.
+    fn over(&mut self, system: usize, mut note: Notification, asks: Vec<Rule>) {
+        self.stories
+            .retain(|_, story| note.time - story.at <= FORGOTTEN);
+        // Something was told since.
+        if self.stories.get(&system).is_some_and(|s| s.at > note.time) {
+            return;
+        }
+        self.clears.retain(|_, at| note.time - *at <= FRESH_KILL);
+        let at = self.clears.entry(system).or_insert(note.time);
+        *at = note.time.max(*at);
+        let story = self.stories.remove(&system);
+        if story.is_none() && asks.is_empty() {
+            return;
+        }
+        let told = story.into_iter().flat_map(|s| s.rules);
+        let told: Vec<Rule> = told.collect();
+        // It's told: whoever comes there next is news again. But once per
+        // pause: no two people in a channel make an alert of each message.
+        self.ended
+            .retain(|(rule, _, at)| note.time - at < i64::from(rule.repeat_secs));
+        let ended: Vec<Rule> = (told.iter())
+            .filter(|rule| !(self.ended.iter()).any(|(r, s, _)| (r, *s) == (*rule, system)))
+            .cloned()
+            .collect();
+        self.rests
+            .retain(|r| r.system != Some(system) || !ended.contains(&r.rule));
+        let ended = ended.into_iter().map(|rule| (rule, system, note.time));
+        self.ended.extend(ended);
+        let mut rules: Vec<Rule> = told.into_iter().filter(|r| r.when.wants_clear()).collect();
+        rules.extend(asks);
+        let there = &eve_data::universe().systems[system];
+        // Where they are now: nobody may be near any more.
+        let near = rules.iter().filter_map(|r| match &r.when {
+            When::Intel(intel) => intel.place(system, &self.positions, &self.docked),
+            When::Watchers(w) => w.as_intel().place(system, &self.positions, &self.docked),
+            _ => None,
+        });
+        if let Some((_, (place, nearest))) = near.min_by_key(|(jumps, _)| *jumps) {
+            (note.place, note.nearest) = (place, Some(nearest));
+        }
+        note.title = format!("{} is clear again", there.name);
+        note.system = Some(there.id);
+        note.good = true;
+        note.because = rules.iter().map(|r| r.when.sentence()).collect();
+        note.because.dedup();
+        let good = &self.good_news;
+        let alert = Alert {
+            note: note.tidied(),
+            repeats: false,
+            popup: good.show && rules.iter().any(|r| r.popup),
+            desktop: good.show && rules.iter().any(|r| r.desktop),
+            // Nothing that has to stay until it's seen.
+            urgency: urgency(&rules.iter().collect::<Vec<_>>()).min(Urgency::Normal),
+            sound: (good.sound.clone()).filter(|_| rules.iter().any(|r| r.sound.is_some())),
+        };
+        self.cleared.push(Cleared {
+            system: there.id,
+            alert: alert.does_something().then_some(alert),
+        });
+    }
+
+    /// Whether nobody's left where hostiles were, for the rules that told of
+    /// them.
+    fn is_clear(&self, system: usize, before: &[Found], there: &[Found]) -> bool {
+        let told = self.stories.get(&system).map_or(&[][..], |s| &s.rules);
+        let named = |f: &Found| told.iter().any(|r| r.when.names(f));
+        let count = |found| hostiles(&self.who.without_friends(found, named));
+        count(before) > 0 && count(there) == 0
     }
 
     /// What an intel watcher called `watcher` saw.
@@ -453,6 +634,8 @@ impl Engine {
         let has_room = self.has_room(now);
         type Event = Option<(String, u64)>;
         let mut hits: Vec<(Hit, Saw, Event)> = Vec::new();
+        // Those that ask for a clear system alone.
+        let mut asks = Vec::new();
         for rule in &self.rules {
             let When::Watchers(watchers) = &rule.when else {
                 continue;
@@ -481,7 +664,11 @@ impl Engine {
             let resting = (self.rests.iter()).any(|r| {
                 r.rule == *rule && r.event == event && now - r.at < i64::from(rule.repeat_secs)
             });
-            if !resting {
+            if saw.sees == Sees::Clear {
+                if !resting && !rule.when.asks_for_hostiles() {
+                    asks.push((system, rule.clone(), event));
+                }
+            } else if !resting {
                 let title = saw.title(watcher, &eve_data::universe().systems[system].name, more);
                 let rule = rule.clone();
                 hits.push((
@@ -498,6 +685,32 @@ impl Engine {
             }
         }
         self.fits.dedup();
+        for (system, rule, event) in &asks {
+            self.rest(Rest {
+                rule: rule.clone(),
+                character: None,
+                event: event.clone(),
+                at: now,
+                system: Some(*system),
+            });
+        }
+        if let Watch::Local {
+            system,
+            before,
+            there,
+            ..
+        } = watch
+        {
+            self.are_hostile(there, &[*system], time);
+            if !asks.is_empty() || self.is_clear(*system, before, there) {
+                let note = Notification {
+                    channel: Some(watcher.to_string()),
+                    ..Notification::new(time, Origin::Website, "No hostiles in Local")
+                };
+                let asks = asks.into_iter().map(|(_, rule, _)| rule).collect();
+                self.over(*system, note, asks);
+            }
+        }
         if !has_room {
             return None;
         }
@@ -526,10 +739,10 @@ impl Engine {
             (Watch::Blind { .. }, _) => {
                 format!("Not read for {minutes} minutes: who's there is unknown.")
             }
-            (Watch::Local { .. }, None) => {
-                format!("No hostiles in Local any more, says {watcher}.")
+            (Watch::Local { .. }, there) => {
+                let there = there.unwrap_or_else(|| "Hostiles".into());
+                format!("{there} in Local")
             }
-            (Watch::Local { .. }, Some(there)) => format!("{there} in Local, says {watcher}."),
         };
         let system = &eve_data::universe().systems[first.system];
         let mut note = Notification {
@@ -554,6 +767,9 @@ impl Engine {
             note.facts.push(("Joined", joined.join(", ")));
         }
         let rules: Vec<&Rule> = hits.iter().map(|(h, _, _)| &h.rule).collect();
+        if matches!(watch, Watch::Local { .. }) {
+            self.told_of(first.system, &rules, time);
+        }
         self.alert(&rules, note, now)
     }
 
@@ -785,6 +1001,7 @@ impl Engine {
                     character: fight.character.clone(),
                     danger: false,
                 }),
+                good: true,
                 ..Notification::new(now, Origin::Game, last)
             };
             alerts.extend(self.alert(&rules, note, now));
@@ -922,7 +1139,6 @@ impl Saw {
     /// "2 hostiles in HED-GP". Blind, with so many `more` systems.
     fn title(&self, watcher: &str, system: &str, more: usize) -> String {
         match self.sees {
-            Sees::Clear => format!("{system} is clear again"),
             Sees::Blind if more > 0 => {
                 format!("{watcher} can't see Local in {system} and {more} more")
             }
@@ -970,6 +1186,19 @@ struct Hit {
 type From = (Option<String>, Nearest);
 
 impl When {
+    /// Whether it wants to know once a system it told of is clear.
+    fn wants_clear(&self) -> bool {
+        match self {
+            When::Watchers(watchers) => watchers.of.contains(&Sees::Clear),
+            _ => true,
+        }
+    }
+
+    fn asks_for_hostiles(&self) -> bool {
+        let hostiles = [Sees::Hostiles, Sees::Joins, Sees::AtLeast];
+        matches!(self, When::Watchers(w) if hostiles.iter().any(|s| w.of.contains(s)))
+    }
+
     /// Whether it asks for `found` by name or by its class.
     fn names(&self, found: &Found) -> bool {
         match self {
@@ -2071,6 +2300,18 @@ mod tests {
     }
 
     #[test]
+    fn a_kill_from_before_a_clear_is_part_of_it() {
+        let mut game = intel(near(system("HED-GP"), 0, 0));
+        assert!(game.say(1001, "Scout", "HED-GP  Ana").is_some());
+        game.say(1100, "Scout", "HED-GP  clear");
+        // Killmails come late.
+        let old = kill(7, 1090, &[("Ana", 5)]);
+        assert_eq!(game.engine.killed(&old, 1110), None);
+        let new = kill(8, 1105, &[("Ana", 5)]);
+        assert!(game.engine.killed(&new, 1120).is_some());
+    }
+
+    #[test]
     fn threats_that_happen_to_a_character() {
         let threat = |only_players| {
             When::Threat(crate::alerts::rules::Threat {
@@ -2145,6 +2386,7 @@ mod tests {
         let alerts = game.engine.tick(1019);
         assert_eq!(alerts.len(), 1);
         assert_eq!(alerts[0].note.title, "Mia is out of combat");
+        assert!(alerts[0].note.good);
         assert_eq!(alerts[0].note.lines(0), ["Last with Guristas Arrogator"]);
         assert!(!game.engine.is_waiting());
         assert!(game.engine.tick(1030).is_empty());
@@ -2246,13 +2488,14 @@ mod tests {
         assert_eq!(seen(&joins).as_deref(), Some("Bob joined Local in HED-GP"));
         let alert = all().engine.watched("Tower", &joins, 1002).unwrap();
         assert_eq!(alert.note.asked, [pilot(1)], "who joined comes first");
+        assert!(!alert.note.good);
         let joins = local("HED-GP", 1, &[0, 1, 2], 0, &[1, 2]);
         assert_eq!(
             seen(&joins).as_deref(),
             Some("2 hostiles joined Local in HED-GP")
         );
         let clear = local("HED-GP", 2, &[], 0, &[]);
-        assert_eq!(seen(&clear).as_deref(), Some("HED-GP is clear again"));
+        assert_eq!(seen(&clear), None, "nothing was told of it");
         // Fewer of them isn't news, nor is blind unless asked.
         assert_eq!(seen(&local("HED-GP", 3, &[0], 1, &[])), None);
         let blind = Watch::Blind {
@@ -2269,6 +2512,207 @@ mod tests {
         let mut game = watching(watchers(&[Sees::Clear]));
         assert_eq!(saw(&mut game, &local("HED-GP", 0, &[0], 0, &[0])), None);
         assert_eq!(saw(&mut game, &blind), None);
+    }
+
+    /// Whether a watcher says it's clear, and what's done then.
+    fn clears(game: &mut Game, watch: &Watch, now: i64) -> Vec<Option<Alert>> {
+        assert_eq!(game.engine.watched("Tower", watch, now), None);
+        let cleared = game.engine.take_cleared().into_iter();
+        cleared.map(|c| c.alert).collect()
+    }
+
+    #[test]
+    fn clear_is_good_news() {
+        let mut game = watching(watchers(&Watchers::default().of));
+        let red = local("HED-GP", 0, &[0], 0, &[0]);
+        let clear = local("HED-GP", 1, &[], 0, &[]);
+        assert_eq!(clears(&mut game, &clear, 1002), [], "nothing was told");
+        assert!(game.engine.watched("Tower", &red, 1002).is_some());
+        assert_eq!(game.engine.take_cleared(), []);
+        let told = clears(&mut game, &clear, 1003);
+        let [Some(alert)] = &told[..] else {
+            panic!("{told:?}")
+        };
+        assert_eq!(alert.note.title, "HED-GP is clear again");
+        assert_eq!(alert.note.text, "No hostiles in Local");
+        assert!(alert.note.good && alert.note.is_clear());
+        assert!(alert.popup && !alert.desktop);
+        assert_eq!(alert.sound, Some(Sound::BuiltIn(BuiltIn::TwoNotes)));
+        assert_eq!(alert.urgency, Urgency::Normal);
+        assert_eq!(clears(&mut game, &clear, 1004), [], "once");
+    }
+
+    #[test]
+    fn a_channel_says_clear() {
+        let mut game = intel(near(system("HED-GP"), 0, 2));
+        assert!(game.say(1001, "Scout", "HED-GP  Ana").is_some());
+        // Elsewhere, or only asked.
+        let there = away("HED-GP", 1);
+        assert_eq!(game.say(1002, "Scout", &format!("{there}  clear")), None);
+        assert_eq!(game.say(1003, "Bob", "HED-GP  clear?"), None);
+        assert_eq!(game.engine.take_cleared(), []);
+        assert_eq!(game.say(1010, "Scout", "HED-GP  clear"), None);
+        let cleared = game.engine.take_cleared();
+        let [Cleared {
+            alert: Some(alert), ..
+        }] = &cleared[..]
+        else {
+            panic!("{cleared:?}")
+        };
+        let said = alert.note.lines(0).pop();
+        assert_eq!(said.as_deref(), Some("Scout: HED-GP clear"));
+        assert!(alert.note.is_clear());
+        // At most once, until it's told of again.
+        assert_eq!(game.say(1050, "Bob", "HED-GP  clear"), None);
+        assert_eq!(game.engine.take_cleared(), []);
+        assert!(game.say(1100, "Scout", "HED-GP  Cyd").is_some());
+        assert_eq!(game.say(1101, "Bob", "HED-GP  clr"), None);
+        assert_eq!(game.engine.take_cleared().len(), 1);
+    }
+
+    #[test]
+    fn a_clear_mutes_nothing_after_it() {
+        let hed = universe().systems[at("HED-GP")].id;
+        let mut game = intel(near(system("HED-GP"), 0, 2));
+        assert!(game.say(1001, "Scout", "HED-GP  Ana").is_some());
+        // The same alert, which rests.
+        assert_eq!(game.say(1010, "Bob", "HED-GP  Cyd"), None);
+        game.say(1020, "Scout", "HED-GP  clear");
+        assert_eq!(game.engine.take_cleared().len(), 1);
+        game.engine.take_hostile();
+        assert!(game.say(1025, "Bob", "HED-GP  Cyd  nv").is_some());
+        assert_eq!(game.engine.take_hostile(), [hed]);
+        // One a pause holds back takes the green card away, too.
+        assert_eq!(game.say(1030, "Bob", "HED-GP  Ana"), None);
+        assert_eq!(game.engine.take_hostile(), [hed]);
+        // The same of a watcher.
+        let mut game = watching(watchers(&Watchers::default().of));
+        let red = local("HED-GP", 0, &[0], 0, &[0]);
+        assert!(game.engine.watched("Tower", &red, 1002).is_some());
+        let clear = local("HED-GP", 1, &[], 0, &[]);
+        assert_eq!(clears(&mut game, &clear, 1003).len(), 1);
+        game.engine.take_hostile();
+        assert!(game.engine.watched("Tower", &red, 1004).is_some());
+        assert_eq!(game.engine.take_hostile(), [hed]);
+    }
+
+    #[test]
+    fn a_clear_ends_a_pause_once() {
+        let mut game = intel(near(system("HED-GP"), 0, 2));
+        let pause = i64::from(game.engine.rules[0].repeat_secs);
+        assert!(game.say(1001, "Scout", "HED-GP  Ana").is_some());
+        game.say(1010, "Scout", "HED-GP  clear");
+        assert!(game.say(1020, "Scout", "HED-GP  Ana  Cyd").is_some());
+        // The next ones don't make an alert of each message.
+        game.say(1030, "Bob", "HED-GP  clear");
+        // Not for want of room.
+        game.engine.tokens = BURST;
+        assert_eq!(game.say(1040, "Scout", "HED-GP  Cyd"), None);
+        let later = 1041 + pause;
+        assert!(game.say(later, "Scout", "HED-GP  Cyd").is_some());
+        game.say(later + 10, "Scout", "HED-GP  clear");
+        assert!(game.say(later + 20, "Scout", "HED-GP  Ana").is_some());
+    }
+
+    #[test]
+    fn a_clear_long_after_is_no_news() {
+        let cleared = |last: i64, clear: i64| {
+            let mut game = intel(near(system("HED-GP"), 0, 2));
+            assert!(game.say(1001, "Scout", "HED-GP  Ana").is_some());
+            // Held back by its pause, but news all the same.
+            assert_eq!(game.say(last, "Scout", "HED-GP  Ana  Cyd"), None);
+            game.say(clear, "Scout", "HED-GP  clear");
+            game.engine.take_cleared().len()
+        };
+        assert_eq!(cleared(1050, 1050 + FORGOTTEN), 1);
+        assert_eq!(cleared(1050, 1051 + FORGOTTEN), 0);
+    }
+
+    #[test]
+    fn only_the_one_system_a_clear_is_of() {
+        let there = away("HED-GP", 1);
+        for says in [
+            format!("HED-GP  {there}  clear"),
+            "HED-GP  not clear".into(),
+            "HED-GP  no longer clear".into(),
+            "is HED-GP clear now?".into(),
+        ] {
+            let mut game = intel(near(system("HED-GP"), 0, 2));
+            assert!(game.say(1001, "Scout", "HED-GP  Ana").is_some());
+            game.say(1010, "Bob", &says);
+            assert_eq!(game.engine.take_cleared(), [], "{says}");
+        }
+    }
+
+    #[test]
+    fn good_news_does_no_more_than_its_alert() {
+        let told = |rule: Rule, good_news: GoodNews| {
+            let mut game = game(vec![]);
+            game.engine.set_rules(&AlertSettings {
+                rules: vec![rule],
+                good_news,
+                ..Default::default()
+            });
+            game.say(1001, "Scout", "HED-GP  Ana").unwrap();
+            game.say(1002, "Scout", "HED-GP  clear");
+            let cleared = game.engine.take_cleared();
+            assert_eq!(cleared.len(), 1, "a card that's there has to go");
+            let alert = cleared.into_iter().next()?.alert?;
+            Some((alert.popup, alert.desktop, alert.sound.is_some()))
+        };
+        let all = rule(When::Intel(near(system("HED-GP"), 0, 2)));
+        let on = GoodNews::default;
+        assert_eq!(told(all.clone(), on()), Some((true, false, true)));
+        let silent = Rule {
+            sound: None,
+            desktop: true,
+            ..all.clone()
+        };
+        assert_eq!(told(silent, on()), Some((true, true, false)));
+        let only_sound = Rule {
+            popup: false,
+            ..all.clone()
+        };
+        assert_eq!(told(only_sound, on()), Some((false, false, true)));
+        let hidden = GoodNews {
+            show: false,
+            ..on()
+        };
+        assert_eq!(
+            told(all.clone(), hidden.clone()),
+            Some((false, false, true))
+        );
+        let off = GoodNews {
+            sound: None,
+            ..hidden
+        };
+        assert_eq!(told(all, off), None);
+    }
+
+    #[test]
+    fn an_alert_may_not_want_to_know_its_clear() {
+        let red = local("HED-GP", 0, &[0], 0, &[0]);
+        let clear = local("HED-GP", 1, &[], 0, &[]);
+        let mut game = watching(watchers(&[Sees::Hostiles]));
+        assert!(game.engine.watched("Tower", &red, 1002).is_some());
+        // Its card goes all the same.
+        assert_eq!(clears(&mut game, &clear, 1003), [None]);
+        // One that's for that alone is told of any.
+        let mut game = watching(watchers(&[Sees::Clear]));
+        assert!(matches!(clears(&mut game, &clear, 1003)[..], [Some(_)]));
+        assert_eq!(clears(&mut game, &clear, 1004), [], "it rests");
+    }
+
+    #[test]
+    fn what_was_told_since_isnt_over() {
+        let mut game = game(vec![
+            rule(When::Watchers(watchers(&Watchers::default().of))),
+            rule(When::Intel(near(system("HED-GP"), 0, 2))),
+        ]);
+        assert!(game.say(1003, "Scout", "HED-GP  Ana").is_some());
+        // Read before that.
+        let clear = local("HED-GP", 1, &[], 0, &[]);
+        assert_eq!(clears(&mut game, &clear, 1004), []);
     }
 
     #[test]
@@ -2350,7 +2794,7 @@ mod tests {
         assert_eq!(alert.note.asked, [pilot(2)]);
         // Clear again counts whoever left.
         let clear = local("HED-GP", 1, &[], 0, &[]);
-        assert!(saw(&mut watching(named), &clear).is_some());
+        assert!(matches!(clears(&mut game, &clear, 1003)[..], [Some(_)]));
     }
 
     #[test]
@@ -2424,8 +2868,10 @@ mod tests {
         };
         let red = saw(&mut all(), &watch(&[0], &[0, 2]));
         assert_eq!(red.as_deref(), Some("Hostile in HED-GP"));
-        let clear = saw(&mut all(), &watch(&[0, 2], &[0]));
-        assert_eq!(clear.as_deref(), Some("HED-GP is clear again"));
+        let mut game = all();
+        assert!(saw(&mut game, &watch(&[0], &[0, 2])).is_some());
+        let clear = clears(&mut game, &watch(&[0, 2], &[0]), 1003);
+        assert!(matches!(clear[..], [Some(_)]));
         assert_eq!(saw(&mut all(), &watch(&[0], &[])), None);
         // Nor are they counted.
         let rule = Watchers {
@@ -2467,10 +2913,7 @@ mod tests {
         let mut game = watching(watchers(&[Sees::Hostiles]));
         let alert = game.engine.watched("Tower", &three, 1002).unwrap();
         assert_eq!(alert.note.title, "1 red, 1 neutral, 1 other in HED-GP");
-        assert_eq!(
-            alert.note.text,
-            "1 red, 1 neutral, 1 other in Local, says Tower."
-        );
+        assert_eq!(alert.note.text, "1 red, 1 neutral, 1 other in Local");
         // Unknown to the website: hostiles, as before.
         let unsaid = local("HED-GP", 0, &[0, 1, 2], 0, &[0, 1, 2]);
         let title = saw(&mut watching(watchers(&[Sees::Hostiles])), &unsaid);
@@ -2504,7 +2947,7 @@ mod tests {
         assert!(game.engine.watched("Tower", &red, 1003).is_none());
         assert!(game.engine.watched("Tower", &elsewhere, 1003).is_some());
         // Clear again, and hostiles at once: nothing hides them.
-        assert!(game.engine.watched("Tower", &clear, 1004).is_some());
+        assert!(matches!(clears(&mut game, &clear, 1004)[..], [Some(_)]));
         assert!(game.engine.watched("Tower", &red, 1002 + 60).is_some());
         // Nothing read before Dopamisk started, or long ago.
         let mut game = watching(watchers(&[Sees::Hostiles]));
