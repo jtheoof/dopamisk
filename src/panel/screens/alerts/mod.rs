@@ -271,6 +271,15 @@ impl Screen for Alerts {
 impl Alerts {
     fn watch(&mut self, cx: &mut Context<Self>) {
         self.config_changed(cx);
+        // The Mining window needs the game logs too.
+        let mut mines = false;
+        cx.observe(&self.shared.mining, move |this, _, cx| {
+            let now = this.shared.mines(cx);
+            if std::mem::replace(&mut mines, now) != now {
+                this.config_changed(cx);
+            }
+        })
+        .detach();
         cx.observe(&self.shared.store, |this, _, cx| this.config_changed(cx))
             .detach();
         cx.subscribe(&self.shared.intel, Self::intel_came).detach();
@@ -446,7 +455,11 @@ impl Alerts {
     fn config_changed(&mut self, cx: &mut Context<Self>) {
         let config = self.shared.config(cx);
         self.engine.set_rules(&config.alerts);
-        let wanted = Wanted::by(&config.alerts, config.eve_settings_dir.clone());
+        let wanted = Wanted::by(
+            &config.alerts,
+            self.shared.mines(cx),
+            config.eve_settings_dir.clone(),
+        );
         if let Ok(mut now) = self.wanted.lock() {
             if *now != wanted {
                 *now = wanted;
@@ -585,6 +598,20 @@ impl Alerts {
                     alert.and_then(|a| a.beside_tackled(has_card || is_shown, sounds))
                 }
                 watch::News::Said(message) => self.engine.said(&message, now),
+                watch::News::Mined(mined) => {
+                    let crew = &self.shared.crew;
+                    crew.update(cx, |c, _| c.mined(&mined));
+                    let mining = &self.shared.mining;
+                    mining.update(cx, |mining, cx| mining.mined(&mined, cx));
+                    continue;
+                }
+                watch::News::Earlier(lines) => {
+                    let crew = &self.shared.crew;
+                    crew.update(cx, |c, _| c.mined_earlier(&lines));
+                    let mining = &self.shared.mining;
+                    mining.update(cx, |mining, cx| mining.mined_earlier(&lines, cx));
+                    continue;
+                }
             };
             if let Some(note) = self.engine.take_asked() {
                 self.keep(note, alert.is_none(), cx);

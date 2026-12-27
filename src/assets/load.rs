@@ -5,6 +5,7 @@
 //! restart either. One character it doesn't answer for leaves the others,
 //! and their own last list, as they are.
 
+use crate::clock::ago;
 use crate::eve_api::{Api, Listed};
 use crate::eve_data::{self, types::SHIP};
 use crate::eve_login::{Known, Logins, Problem, Use};
@@ -100,6 +101,17 @@ impl Prices {
     /// When EVE may have others, in Unix time.
     pub fn until(&self) -> i64 {
         self.until
+    }
+
+    /// Whose they are, and how old: "over all regions, updated 41m ago".
+    pub fn over(&self, now: i64) -> String {
+        let all = "over all regions";
+        match now - (self.until - HOUR) {
+            // They never came.
+            _ if self.until == 0 => all.into(),
+            ..60 => format!("{all}, updated just now"),
+            secs => format!("{all}, updated {} ago", ago(secs)),
+        }
     }
 }
 
@@ -797,6 +809,10 @@ pub mod tests {
         let first = prices(&eve, &disk, Arc::default());
         assert_eq!(first.each[&34], 4.);
         assert!(first.until() > now() + HOUR - 60);
+        let over = |secs| first.over(first.until() - HOUR + secs);
+        assert_eq!(over(5), "over all regions, updated just now");
+        assert_eq!(over(2_500), "over all regions, updated 41m ago");
+        assert_eq!(Prices::default().over(now()), "over all regions");
         // Kept, on disk for the next run, and for the assets.
         prices(&eve, &disk, first.clone());
         assert_eq!(prices(&eve, &disk, Arc::default()), first);

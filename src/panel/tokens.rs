@@ -286,8 +286,9 @@ pub struct Tokens {
     pub map_gate: Rgb,
 
     /// What to act on, the same in every theme: a theme's `warning` can be too
-    /// dark to read.
+    /// dark to read. And what's written on it.
     pub act_on: Rgb,
+    pub act_on_ink: Rgb,
     /// The red of one of mine who's held.
     pub alarm: Rgb,
 
@@ -336,6 +337,10 @@ pub struct Tokens {
     /// Who's with me: names, counts and ships, never without a sign or a
     /// word that says so too.
     pub friend: Rgb,
+    /// What my characters mined, and what others did: beside what's left,
+    /// which is `primary`.
+    pub mine: Rgb,
+    pub others: Rgb,
 }
 
 impl Tokens {
@@ -457,6 +462,7 @@ impl Tokens {
             map_gate: Rgb(0x767674),
 
             act_on: Rgb(0xf39058),
+            act_on_ink: Rgb(0x0b0e14),
             alarm: Rgb(0xff5056),
 
             border_field: surface.mix(WHITE, 0.08),
@@ -495,6 +501,8 @@ impl Tokens {
             warning: seeds.warning,
             // EVE's own blues are too dark to read.
             friend: Rgb(0x6ea8ff),
+            mine: surface.mix(primary, 0.50),
+            others: Rgb(0xc9b28f),
         }
     }
 }
@@ -614,8 +622,11 @@ mod tests {
         need(("positive", t.positive), &plain);
         need(("negative", t.negative), &plain);
         need(("friend", t.friend), &plain);
-        // A rat's tackle.
+        need(("others", t.others), &plain);
+        // Nearly full, an old scan.
         need(("act_on", t.act_on), &plain);
+        // The label of a full hold.
+        need(("act_on_ink", t.act_on_ink), &[("act_on", t.act_on)]);
         // The word, on a notification's card.
         let popup = [("surface_popup", t.surface_popup)];
         need(("alarm", t.alarm), &popup);

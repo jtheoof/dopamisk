@@ -315,8 +315,9 @@ the shadow optional anyway.
 | `positive` | `#8dc169` | gains, "clear", success |
 | `negative` | `#ff5056` | hostiles, losses, errors, blocking conditions (measured `#ff454b`, 4.4 on Nord's surface: a step lighter) |
 | `friend` | `#6ea8ff` | who's with the player, and how many: ours, as EVE's blues are too dark to read. Near `primary` in some themes, so a name in it always has its flag |
+| `mine`, `others` | half `primary` on the surface, `#c9b28f` | what the player's characters and others mined of a site, beside what's left of it in `primary`; always with a word |
 | `warning` | theme `warning` seed | caution, destructive menu items (the orange `!` on Close) |
-| `act-on` | `#f39058` | what to act on, such as a rat's tackle; the same in every theme, as a theme's `warning` can be too dark to read. With a sign or words, never the colour alone |
+| `act-on`, `act-on-ink` | `#f39058`, `#0b0e14` | what to act on, such as a full hold, and words on a ground of it; the same in every theme, as a theme's `warning` can be too dark to read. With a sign or words, never the colour alone |
 | `alarm` | `#ff5056` | one of the player's characters is held; the same in every theme |
 | standing colours | from the overview rows: blue `#141b2b`, green `#0b130c` row tints | threat lists |
 
@@ -480,10 +481,11 @@ scroll, and it only grows at its top if what's open wouldn't fit. A card with
 sites is never the narrow one: their names are long.
 
 The price is EVE's average one, "about" as it's no offer. The compressed
-ore's by the m³ of the raw one, as raw ore is hardly traded; where EVE has none,
-the raw one's, and the `?` beside it says so. "Unknown" without either. A site named after a mineral
-says "For Mexallon", and has no price: nobody mines a mineral, and at 0.01 m³ a
-unit it would read far too high next to the ores.
+ore's by the m³ of the raw one, as raw ore is hardly traded, or the raw one's if
+the player chose that for new mining sessions; where EVE has none, the other
+one's, and the `?` beside it says so. "Unknown" without either. A site named
+after a mineral says "For Mexallon", and has no price: nobody mines a mineral,
+and at 0.01 m³ a unit it would read far too high next to the ores.
 
 In the legend the rings are "Upgrade installed" if that's so of all those
 shown, or else "Could be there".
@@ -505,6 +507,7 @@ shown, or else "Could be there".
 | subtitle | 15 | 11 | `text-secondary` | one-line section help |
 | header | 20 | 14 | `text-strong` | section headers ("Graphic Content Settings"), sidebar nav |
 | title | 24 | 17 | `text-strong` | window title ("Settings") |
+| figure | 30 | 21 | `text-strong` | the one number a window is about (Mining: what's left, in ISK) |
 
   An earlier reading of the sizes (12 / 13 / 13 / 18 / 22) left every
   capital 1 to 2 px short of the client's.
@@ -517,7 +520,7 @@ shown, or else "Could be there".
   tweak performance and quality of the rendering").
 - **No "I", "me" or "my":** the panel speaks for nobody. Words that say
   it without anybody come first ("Only Alerts", "Leave Out Own
-  Characters", "Take Copied Sites", "Choose Another File"), and
+  Characters", "Take Copied Mining Data", "Choose Another File"), and
   "your" only where one couldn't tell whose otherwise ("Any Character of
   Yours", "Your contacts aren't read yet."). That goes for tooltips and
   what a screen reader says as well. A test checks it
@@ -593,7 +596,7 @@ or characters, never for going from page to page.
 
 **Main Window.** What `dopamisk start` opens when there's no dock: a
 small window with the app's name and a list, the features first (Map,
-Intel, Intel Scanner, Assets, until the player changes it), a divider,
+Intel, Intel Scanner, Mining, Assets, until the player changes it), a divider,
 "Settings" and "About", a divider, "Quit". An entry is an icon (24 px) and
 a label at header size, 40 px high and 44 apart, inset 12 px, as in the
 sidebar of the client's settings (`145722`, where they're 44 and 48).
@@ -618,7 +621,7 @@ sections in two columns, and one under the other else: first those of the
 left column. What belongs together stays in one column, and what's about
 the whole tab, such as a pause, is above both. A link to a part of a
 tab scrolls to it and marks it with a 1 px `selected-bar` on its left.
-Alerts' forms and Mining are one column. So is the form of an intel
+Alerts' forms are one column. So is the form of an intel
 watcher, which has the whole Intel tab while it's open; the line that
 leads back to it is over both columns and doesn't scroll.
 
@@ -626,7 +629,7 @@ leads back to it is over both columns and doesn't scroll.
 along an edge of a monitor, clear of the desktop's own bars, with a 1 px
 `border-field` on its inner side. Items are 44 px high with 4 px between
 them, a 24 px icon each, the features first, in the Main Window's order
-(Map, Intel, Intel Scanner, Assets, until the player changes it), then a
+(Map, Intel, Intel Scanner, Mining, Assets, until the player changes it), then a
 `divider` and "Settings". An open window has a 1 px `selected-bar` at
 the screen's edge; the one with the focus has the `selected` fill as
 well, and its icon in `text-strong`. Hover: `hover`. The name is in a
@@ -701,7 +704,11 @@ settings' are in the window's header, after its title, and
 fit at its narrowest. More than fit scroll sideways. One that
 can be closed has a `×` at its right end, and Delete closes it. One that
 can't be gone to yet is in `text-disabled`, with no hover (see Step by
-step).
+step). Tabs with long names, the Mining window's, share the room before
+they scroll: the part that matters least, the site's name, is cut with
+"…", and the tooltip has it whole. One up to 140 px wide isn't cut. The
+player can name them: a double-click or F2 puts a field in the tab's
+place, where Enter or leaving it keeps what's typed and Escape doesn't.
 
 **Section.** Header at header size in a bar of 32 px across the section,
 filled with `section-bar`, a faint tint of the accent. Then an optional
@@ -801,7 +808,10 @@ taken:
 | Close … ("Close V-3YG7") | puts away a window, a tab or a panel; one a Show … button opened is put away by Hide … ("Hide Intel List") | its cross, at its top right (on a tab, at its right end); a box opened by a button: where that button was ("Close the Box"); several at once ("Close Other Scans", "Close All Scans"): the window's `⋮` |
 | Dismiss | puts away a message once read | its cross, or after the message |
 | Set Destination, Add Waypoint, Clear Route | change the route in the game of the characters ticked under Characters | the menu of a system (map, its list, its card) and of a place in Assets, in that order; the first with the `map-pin` icon |
-| Copy Name | copies a system's name | a system's menu, with the `copy` icon |
+| Copy Name | copies a system's name, or a mining session's, for a bookmark in EVE | a system's menu, or the session's tab's, with the `copy` icon |
+| Rename | lets the player type another name in the place of the one there is | the menu of a mining session's tab, first, with the `edit` icon |
+| It's Another Site, Same Site | answer whether a scan is of the session's site: the first puts what came since in a tab of its own | the line that asks, under the tabs |
+| Use Site's Name | gives a renamed session the name Dopamisk makes again | under Rename, only when it was renamed |
 | Clear | empties a field, or an optional key binding | its `×`, at its right end, with the tooltip "Clear" |
 | Intel watcher ("Intel Watchers") | a thing, not an action: a website that says who is in Local where it watches; never "source" or "website" to the player, but in its form for the website at its address. Mining's websites are another thing | Settings' Intel tab, Intel's Sources list, Alerts |
 
@@ -1048,6 +1058,89 @@ click of two does nothing. Only the selected row's links are tab stops,
 after the table itself: the arrows go on to the same column of the next
 row, and Enter on the table opens the row. The names in the totals beside it
 are links for the mouse alone.
+
+**Rows with pictures** (Mining) are 32 px, all of them in that table, with a
+24 px picture: an ore with its grade in a badge at the bottom right, or a face with
+a ring in `positive` while they mine, `act-on` when there's something to
+act on.
+
+**Details in a table.** A caret at the left of a row, or Enter, opens what's in it
+in rows of the table's own height, on `surface-sunken`, indented to the name: where
+the numbers are from, each part, and last what can be done, as buttons. The arrow
+keys go from one row to the next and pass over the details. Folded by default.
+
+**Shares.** How much is left or full, never by colour alone: the number is there too.
+- **Ring** (66 px, 5.5 px thick): the share a window is about, in `primary` on a
+  faint `text-strong`, from the top clockwise, with the percentage in it. One to a window.
+- **Bar behind a row**: a gradient of `primary`, clear at the left, as wide as the
+  share. Where it ends there's a mark at the top and the bottom only, for the row's
+  numbers to stay readable over it.
+- **Meter** (40 × 6 px) in a cell, left of its words; 2 px high on a card.
+  `act-on` when it's to act on.
+
+**Numbers for a glance** are rounded ("~205M ISK", "~7.8k / 11.5k"), with "~" for an
+estimate or a count and none for what's known. "6.6k+ / 11.5k" is the least there is:
+what came in since, where nobody knows what was there before. Details have them whole, as
+EVE shows them.
+
+**A dash says why.** Where a number isn't known there's a "–" in `text-secondary`, and its
+tooltip has the reason and what to do about it. Where it only takes time, it says how
+long instead, "in 3m".
+
+**Mining** is read beside the game, so it's useful from 360 px on. From 1040 px the ores
+and the miners are side by side, under it the miners come below. Beside the line between
+them each has the padding of the window's edges, so that a row's bar ends before it and
+nothing looks cut. Columns that don't fit go, those that matter least first: of the ores
+the share, what was mined, then what's left in m³, and not ISK per m³; of the miners the ship, what they mined, ISK/h, then what's in the hold in m³. The name and
+how full the hold is always stay. Under 900 px the buttons are icons alone,
+as the Intel Scanner's: the tabs need the room.
+
+**In a low window** (Mining), as with many windows beside it, the numbers give way first:
+where they'd take more than a third of what's under the tabs and the rows aren't all in
+sight, they're in one line of 48 px, two under 600 px wide. That has a ring of 36 px and
+each number with its title; the rest is in their tooltips, but an old scan is still said
+under it. The ores and the miners share what's left by what they need, and each keeps
+three rows, or all it has. Where even that doesn't fit, all that's under the tabs scrolls
+as one, with one bar: no list scrolls in another, and a table's header stays at the top
+for as long as its rows are there.
+
+**When a scan was** is said in this order: how long ago and by whom, then when the first
+one was, then what it doesn't have: "Scanned 10m ago by Ana Prime · First at 18:45 ·
+2 ores were closed".
+
+**Sessions** (Mining) are tabs, as the Intel Scanner's scans, eight at most. One is
+called after its site, "HED-GP - ABC-123 - Large Veldspar Deposit", as the player set it
+in Session Names; a part that isn't known goes with what sets it apart. Without a site,
+"HED-GP 18:04" is where and when it began, in EVE time, "HED-GP Dec 25, 18:04" on
+another day, and "New Session" while it's empty. A name typed by hand always wins. One
+that ended is frozen. It says when it was, not how long ago, has no warnings and no
+colours to act on, and its pace is the average. What the ships are now, such as their
+holds, is in the newest one only.
+
+**A site scanned again** (Mining) goes on in its session. The ring then has three parts,
+clockwise: what's left in `primary`, what the player's characters mined in `mine`, a darker one,
+and what others did in `others`, sand. The titles of the last two have a square of their
+colour. Others' numbers have a "~" and say "Up to the last scan": nobody can know
+between two. Without room beside what's left, the three numbers are in a line under it.
+A line under the tabs says once how it knows the site, with a `×`; if it can't know, its
+left edge is orange and it asks, with "It's Another Site" and "Same Site", and nothing
+is lost if nobody answers.
+
+**What the numbers are at** (Mining). One quiet choice for all of a session's ISK is in
+`text-secondary` in line with the title of the first number, at its right: "Prices:
+Compressed", with what's not usual after it, "Compressed, 90%". It has a caret, and opens
+a line under the numbers with what to change. Its tooltip says where the prices are from. A
+number that couldn't be had as asked, and is at the other price, has a `*`, and so has the
+choice, whose tooltip says which and why. Under 900 px the title is "Ore Left", and
+beside other numbers "Prices:" goes where there's more to say.
+
+**Said and undone.** What Dopamisk took by itself, such as a copied hold, is said in a
+line under the header with **Undo** at the right, for ten minutes; with the window
+closed, on a quiet card. If it can't know whom it's about, that line asks, with a
+dropdown and a way to say no: it never guesses.
+
+**An empty window** has a title and a line or two in its middle: what comes here by
+itself, and what to do for it.
 
 **Places and what's in them** (Assets). One list. A place is a band of
 24 px, white 5% over the surface (`control-fill-neutral`), its text one
@@ -1495,6 +1588,7 @@ left, by Back as by anything else.
 | Map | a tab with the system picked, or none; for Nearby also what it's around |
 | Intel Scanner | each scan, also one that opens by a copy; the options |
 | Intel | Messages, and the messages of one system |
+| Mining | each session |
 | Assets | one: nothing to go back to |
 
 The dock and the notifications aren't windows one goes around in.

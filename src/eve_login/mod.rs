@@ -134,7 +134,7 @@ impl Use {
             Use::Notifications => "EVE's notifications",
             Use::Clones => "home station and jump clones",
             Use::Fleet => "marking fleet commanders",
-            Use::Ship => "the ship you fly (Tackled Alert)",
+            Use::Ship => "the ship you fly (Tackled Alert, holds in Mining)",
         }
     }
 }

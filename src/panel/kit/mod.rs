@@ -50,6 +50,7 @@ mod link;
 mod menu;
 mod picture;
 mod radio;
+mod share;
 mod side_buttons;
 mod slider;
 mod spinner;
@@ -71,18 +72,19 @@ pub use frame::Cut;
 pub use input::{commit_typing, set_text, StepAction, TextInput};
 pub use key_recorder::{keystroke_code, modifier_items, KeyRecorder};
 pub use layout::{
-    column, columns, row, section_room, tooltip_beside, unsaved_line, FormRow, GroupHeader,
+    column, columns, middle, row, section_room, tooltip_beside, unsaved_line, FormRow, GroupHeader,
     HelpIcon, Note, Section, Tip, Tone, Truncated,
 };
 pub use link::{Link, NameLink};
 pub use menu::{content_size, ContextMenu, Groups, MenuItem};
 pub use picture::{picture, ringed_face, square};
 pub use radio::Radios;
+pub use share::{meter, paint_ring, ring, small_ring};
 pub use side_buttons::{side_buttons, takes_input};
 pub use slider::Slider;
 pub use spinner::Spinner;
-pub use table::{fit_column, Table, TableCell, TableColumn, TableScroll};
-pub use tabs::Tabs;
+pub use table::{always_there, fit_column, Page, Table, TableCell, TableColumn, TableScroll, ROW};
+pub use tabs::{TabName, Tabs};
 pub use text_area::TextArea;
 pub use wide_choice::WideChoice;
 
@@ -147,6 +149,8 @@ pub mod icons {
     /// Put it on a website, for others to see.
     pub const SHARE: IconName = IconName::Share2;
     pub const ALERTS: IconName = IconName::Bell;
+    /// Count from zero.
+    pub const NEW_SESSION: IconName = IconName::ListRestart;
     /// Alerts turned off, for something.
     pub const NO_ALERTS: IconName = IconName::BellOff;
     /// Try what an alert does.
@@ -308,6 +312,7 @@ pub mod assets {
             Pin,
             EyeOff,
             RotateCw,
+            ListRestart,
             FoldVertical,
             Funnel,
             // The pages of the EVE tab.

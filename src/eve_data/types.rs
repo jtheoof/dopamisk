@@ -50,6 +50,7 @@ struct File {
     ship_names: Vec<(String, u32)>,
     unnamed: Vec<(u32, u32)>,
     npcs: HashSet<String>,
+    mining_holds: Vec<(u32, f64, f64)>,
 }
 
 pub struct Types {
@@ -60,6 +61,7 @@ pub struct Types {
     unnamed: HashMap<u32, u32>,
     names: HashSet<String>,
     npcs: HashSet<String>,
+    mining_holds: HashMap<u32, (f64, f64)>,
     /// Lowercase name to type.
     ships: HashMap<String, u32>,
 }
@@ -132,6 +134,9 @@ impl Types {
             categories: file.categories.into_iter().collect(),
             unnamed: file.unnamed.into_iter().collect(),
             npcs: file.npcs,
+            mining_holds: (file.mining_holds.into_iter())
+                .map(|(ship, least, most)| (ship, (least, most)))
+                .collect(),
             groups,
             types,
             ships,
@@ -198,6 +203,12 @@ impl Types {
     /// Whether an NPC is called exactly that, in English.
     pub fn is_npc(&self, name: &str) -> bool {
         self.npcs.contains(name)
+    }
+
+    /// How many m³ a ship's mining hold takes: without skills, and with all of
+    /// them.
+    pub fn mining_hold(&self, ship: u32) -> Option<(f64, f64)> {
+        self.mining_holds.get(&ship).copied()
     }
 
     /// Whether an item is called exactly that.

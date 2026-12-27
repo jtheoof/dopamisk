@@ -1,0 +1,1408 @@
+//! Draws the Mining window: the numbers that matter over the two tables.
+
+mod again;
+mod holds;
+mod low;
+mod names;
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{
+    div, img, prelude::*, AnyElement, App, Context, Div, Entity, FontWeight, Hsla, IntoElement,
+    KeyDownEvent, Pixels, Render, RenderImage, SharedString, Subscription, Task, Window,
+};
+use gpui_component::Icon;
+
+use self::again::Hint;
+use self::holds::{caret, Line};
+use self::low::{high, least, Low};
+use super::MiningWindow;
+use crate::intel::positions::now;
+use crate::mining::holds::volume;
+use crate::mining::price::{Priced, Terms};
+use crate::mining::rows::{Column as _, Miner, MinerColumn, Ore, OreColumn};
+use crate::mining::sessions::{at, Tab};
+use crate::mining::words::{grade, name, scanned, short, soon, Head, Rate, Says};
+use crate::panel::kit::ringed_face;
+use crate::panel::kit::{
+    always_there, content_size, icons, meter, middle, ring, set_text, Button, ButtonRow, Choice,
+    Choices, ContextMenu, InputState, Link, Note, Page, Table, TableCell, TableColumn, TableScroll,
+    Tabs, Tip as _, Tone, Truncated, ROW,
+};
+use crate::panel::mining::COPIES;
+use crate::panel::pilots::{Drawn, Viewer};
+use crate::panel::screens::ore_prices::{OrePrices, NOT_PAID};
+use crate::panel::screens::Shared;
+use crate::panel::theme::{color, size, text, tokens};
+use crate::panel::tokens::Tokens;
+use crate::pilots::pictures::Picture;
+
+/// What was mined and what's left change by themselves.
+const TICK: Duration = Duration::from_secs(1);
+const HOW: &str = "For what's left, scan in EVE, expand all ores in the results, click one, \
+                   then press Ctrl+A and Ctrl+C.";
+
+/// All that's shown but the pictures: it's drawn again when this changes.
+#[derive(Default, PartialEq)]
+struct Shown {
+    /// The sessions, and which of them this is.
+    tabs: Vec<Tab>,
+    tab: usize,
+    /// What its ore is sold at.
+    terms: Terms,
+    /// It stays as it is: another began, or nothing happens any more.
+    ended: bool,
+    /// The holds are here: it's the newest, and wasn't closed.
+    holds: bool,
+    head: Option<Head>,
+    /// Of the scan, and whether that's a warning.
+    scan: Option<(String, bool)>,
+    rate: Option<Rate>,
+    /// "in 3m", until there's one.
+    soon: Option<String>,
+    /// This session: how much, and when.
+    mined: Option<Head>,
+    when: Option<String>,
+    /// What's left, mine and others', of 1: once it was scanned again.
+    parts: Option<[f32; 3]>,
+    /// Mined by others: its ISK or m³, and the other.
+    others: Option<(String, String)>,
+    told: Option<Hint>,
+    mining: usize,
+    ores: Vec<Ore>,
+    miners: Vec<Miner>,
+    /// What was just done to a hold, whether it's a problem, and whether
+    /// it can be undone.
+    said: Option<(String, bool, bool)>,
+    /// What there is in a hold whose pilot isn't known.
+    asks: Option<String>,
+}
+
+pub struct MiningWindowView {
+    state: Entity<MiningWindow>,
+    shared: Shared,
+    shown: Shown,
+    ore_scroll: TableScroll,
+    miner_scroll: TableScroll,
+    low: Low,
+    /// The miner picked, and those whose hold is open.
+    selected: Option<String>,
+    /// The session's prices, once they were opened, and whether they are.
+    prices: Option<(u64, Entity<OrePrices>)>,
+    prices_open: bool,
+    /// The session whose name is typed.
+    renaming: Option<names::Renaming>,
+    /// Of a tab.
+    menu: Entity<ContextMenu>,
+    open: HashSet<String>,
+    lines: Vec<Line>,
+    /// How much theirs take, to type.
+    sizes: HashMap<String, (Entity<InputState>, Subscription)>,
+    /// Whose what was copied is.
+    whose: Choices<Choice<String>>,
+    /// The pointer is over a table: its rows stay in their places.
+    held: [bool; 2],
+    _subs: Vec<Subscription>,
+    _tick: Task<()>,
+}
+
+impl MiningWindowView {
+    pub fn new(
+        state: Entity<MiningWindow>,
+        shared: &Shared,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (whose, pick) = Choices::new(window, cx, |this: &mut Self, who: String, _, cx| {
+            let crew = this.shared.crew.clone();
+            crew.update(cx, |o, cx| {
+                if let Some(stacks) = o.asking.take() {
+                    o.hold_copied(stacks, Some(who), cx);
+                }
+            });
+        });
+        let subs = vec![
+            pick,
+            cx.observe_in(&shared.crew, window, |this, _, window, cx| {
+                this.look(cx);
+                this.sync_fields(window, cx);
+            }),
+            cx.observe_in(&shared.mining, window, |this, _, window, cx| {
+                this.look(cx);
+                if let Some((_, form)) = &this.prices {
+                    form.update(cx, |form, cx| form.show(window, cx));
+                }
+            }),
+            cx.observe(&state, |this, _, cx| this.look(cx)),
+            cx.observe(&shared.store, |this, _, cx| this.look(cx)),
+            // The portraits' and the ores' pictures.
+            cx.observe(&shared.pilots, |_, _, cx| cx.notify()),
+        ];
+        (shared.pilots).update(cx, |p, cx| p.open(Viewer::Mining, cx));
+        let pilots = shared.pilots.clone();
+        cx.on_release(move |_, cx| pilots.update(cx, |p, _| p.close(Viewer::Mining)))
+            .detach();
+        let tick = cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(TICK).await;
+            if this.update(cx, |v: &mut Self, cx| v.look(cx)).is_err() {
+                break;
+            }
+        });
+        let mut view = MiningWindowView {
+            state,
+            shared: shared.clone(),
+            shown: Shown::default(),
+            ore_scroll: TableScroll::default(),
+            miner_scroll: TableScroll::default(),
+            low: Low::default(),
+            selected: None,
+            prices: None,
+            prices_open: false,
+            renaming: None,
+            menu: cx.new(|cx| ContextMenu::new(window, cx)),
+            open: HashSet::new(),
+            lines: Vec::new(),
+            sizes: HashMap::new(),
+            whose,
+            held: [false; 2],
+            _subs: subs,
+            _tick: tick,
+        };
+        view.look(cx);
+        view.sync_fields(window, cx);
+        view
+    }
+
+    /// The names to pick from, and the sizes as they are.
+    fn sync_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut names = self.shared.config(cx).characters.clone();
+        for miner in &self.shown.miners {
+            if !names.contains(&miner.of.name) {
+                names.push(miner.of.name.clone());
+            }
+        }
+        let names = names.into_iter().map(|n| Choice::new(n.clone(), n));
+        self.whose.set(names.collect(), None, window, cx);
+        for (who, (field, _)) in &self.sizes {
+            use gpui::Focusable as _;
+            if !field.read(cx).focus_handle(cx).is_focused(window) {
+                set_text(field, &self.size_of(who, cx), window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Those of the session that's shown, if they're open. As it's drawn:
+    /// nothing in it is told.
+    fn sync_prices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.shown.tabs.get(self.shown.tab).map(|tab| tab.id);
+        let Some(id) = shown.filter(|_| self.prices_open) else {
+            self.prices = None;
+            return;
+        };
+        if self.prices.as_ref().is_some_and(|(of, _)| *of == id) {
+            return;
+        }
+        let (kept, edited) = (self.shared.mining.clone(), self.shared.mining.clone());
+        let crew = self.shared.crew.clone();
+        let form = cx.new(|cx| {
+            let get = move |cx: &App| kept.read(cx).sessions.terms(Some(id));
+            let set = move |terms: Terms, cx: &mut App| {
+                edited.update(cx, |m, cx| m.set_terms(id, terms, cx))
+            };
+            OrePrices::new(get, set, true, &crew, window, cx)
+        });
+        self.prices = Some((id, form));
+    }
+
+    fn paste(&self, who: Option<String>, cx: &mut Context<Self>) {
+        (self.state).update(cx, |s, cx| s.paste(who, cx));
+    }
+
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let now = now();
+        let crew = self.shared.crew.read(cx);
+        let mining = self.shared.mining.read(cx);
+        let tabs = mining.sessions.tabs(now);
+        let id = mining.shown();
+        let terms = mining.sessions.terms(id);
+        let prices = crew.prices(terms);
+        let holds = id.is_some() && id == mining.sessions.current();
+        let kept = id.and_then(|id| mining.sessions.ended(id, now));
+        let ended = kept.is_some();
+        // Without a session there's nothing in the tally either.
+        let summary = match &kept {
+            Some(kept) => kept.summary(prices),
+            None => crew.summary(now, cx),
+        };
+        let session = crate::mining::tally::Summary {
+            left: None,
+            ..summary.clone()
+        };
+        let mut ores = Ore::all(&summary, prices);
+        let miners = summary.miners.iter().map(|of| Miner {
+            ship: crew.ship(&of.name).filter(|_| holds),
+            hold: crew.hold(&of.name).filter(|_| holds),
+            of: of.clone(),
+        });
+        let mut miners: Vec<Miner> = miners.collect();
+        for who in crew.holders().into_iter().filter(|_| holds) {
+            if !miners.iter().any(|m| m.of.name == who) {
+                miners.push(Miner {
+                    ship: crew.ship(&who),
+                    hold: crew.hold(&who),
+                    of: Miner::who(who),
+                });
+            }
+        }
+        let sorts = &self.shared.config(cx).mining;
+        Ore::sort(&mut ores, sorts.ores);
+        Miner::sort(&mut miners, sorts.miners);
+        let tab = tabs.iter().position(|tab| Some(tab.id) == id);
+        let is_same = tab.map(|i| tabs[i].id) == self.shown.tabs.get(self.shown.tab).map(|t| t.id);
+        if self.held[0] && is_same {
+            let before: Vec<u32> = self.shown.ores.iter().map(|o| o.id).collect();
+            stay(&mut ores, |o| before.iter().position(|id| *id == o.id));
+        }
+        if self.held[1] && is_same {
+            let before: Vec<String> = (self.shown.miners.iter())
+                .map(|m| m.of.name.clone())
+                .collect();
+            stay(&mut miners, |m| {
+                before.iter().position(|name| *name == m.of.name)
+            });
+        }
+        let says = Says::new(&summary, now);
+        let scan = match &kept {
+            Some(kept) => kept.scan(),
+            None => mining.sessions.scan(),
+        };
+        let by = scan.and_then(|s| s.by.as_ref());
+        let by = by.map_or(String::new(), |by| format!(" by {by}"));
+        let left = summary.left.as_ref();
+        let first = left.filter(|left| left.first < left.scanned);
+        let first = first.map_or(String::new(), |left| {
+            format!(" · First at {}", at(left.first, now))
+        });
+        let closed = left.map_or(&[][..], |left| &left.closed);
+        let closed = match closed {
+            [] => String::new(),
+            [ore] => format!(" · {} was closed", name(*ore)),
+            _ => format!(" · {} ores were closed", closed.len()),
+        };
+        let others = left.and_then(|left| left.others.as_ref());
+        let parts = left.zip(others).map(|(left, others)| {
+            let share = |m3: f64| (m3 / left.at_first.max(f64::MIN_POSITIVE)) as f32;
+            let (left, others) = (share(left.left.m3), share(others.m3));
+            [left, (1. - left - others).max(0.), others]
+        });
+        let others = others.map(|others| match (others.isk > 0., others.m3 > 0.) {
+            (true, _) => (
+                format!("~{} ISK", short(others.isk)),
+                format!("~{} m³", short(others.m3)),
+            ),
+            (_, true) => (format!("~{} m³", short(others.m3)), String::new()),
+            _ => ("Nothing".to_string(), String::new()),
+        });
+        let told = id.and_then(|id| mining.sessions.told(id, now));
+        let told = told.map(|told| Hint::new(&told, prices, now));
+        let head = says.as_ref().map(|f| f.head.clone());
+        let head = head.filter(|_| summary.left.is_some());
+        let again = says.as_ref().and_then(|f| f.again.clone());
+        let scan = match (&head, scan, again) {
+            // The tab has the day.
+            (_, Some(scan), _) if ended => {
+                let heard = scan.survey.heard;
+                let heard = at(heard, summary.since.unwrap_or(heard));
+                Some((format!("Scanned at {heard}{by}{first}{closed}"), false))
+            }
+            (_, _, Some(again)) => Some((again, true)),
+            (Some(head), ..) => left.map(|left| {
+                let when = capital(&scanned(left, now));
+                (format!("{when}{by}{first}{closed}"), head.is_old)
+            }),
+            _ => None,
+        };
+        // Until its last ore, if it's over.
+        let mined = kept.as_ref().and_then(|kept| kept.mined());
+        let until = mined.filter(|_| ended).map(|(_, last)| last);
+        let mined = Says::new(&session, until.unwrap_or(now)).map(|f| f.head);
+        let long = mined.as_ref().and_then(|m| m.time.clone());
+        let long = long.map_or(String::new(), |long| format!(", {long}"));
+        let when = summary.since.map(|since| match until {
+            // Not one time from here to there.
+            _ if summary.breaks > 0 => {
+                let long = mined.as_ref().and_then(|m| m.time.clone());
+                format!("{} of mining", long.unwrap_or("Under 1m".into()))
+            }
+            Some(last) if last - since >= 60 => {
+                format!("{} to {}{long}", at(since, since), at(last, since))
+            }
+            Some(_) => format!("At {}", at(since, since)),
+            None => format!("Since {}{long}", at(since, now)),
+        });
+        let shown = Shown {
+            tab: tab.unwrap_or(0),
+            tabs,
+            terms,
+            ended,
+            holds,
+            scan,
+            rate: says.and_then(|f| f.rate),
+            soon: (summary.miners.iter())
+                .filter_map(|m| m.rate_in)
+                .min()
+                .map(soon),
+            head,
+            mined,
+            when,
+            parts,
+            others,
+            told,
+            mining: summary.miners.iter().filter(|m| m.is_mining).count(),
+            ores,
+            miners,
+            said: (crew.hold_said()).map(|(said, undo)| (said.says.clone(), said.is_problem, undo)),
+            asks: crew.asking.as_ref().map(|stacks| {
+                let m3 = short(volume(stacks));
+                format!("Whose {m3} m³ of ore is this?")
+            }),
+        };
+        let names: Vec<String> = shown.miners.iter().map(|m| m.of.name.clone()).collect();
+        if shown != self.shown {
+            if !is_same {
+                self.low.page.set_offset(Default::default());
+                self.selected = None;
+                self.open.clear();
+                self.sizes.clear();
+            }
+            self.shown = shown;
+            cx.notify();
+        }
+        let crew = self.shared.crew.clone();
+        // It may be what changed.
+        cx.defer(move |cx| crew.update(cx, |c, cx| c.look_up(&names, cx)));
+    }
+
+    fn hold_still(&mut self, table: usize, over: bool, cx: &mut Context<Self>) {
+        self.held[table] = over;
+        if !over {
+            self.look(cx);
+        }
+    }
+
+    // ---- the numbers ------------------------------------------------------
+
+    /// The sessions and the buttons.
+    fn top(&self, icons_only: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let button = |id: &'static str, icon, label: &'static str| match icons_only {
+            true => Button::icon_only(id, icon, label),
+            false => Button::new(id, label).icon(icon),
+        };
+        let who = self.selected.clone();
+        let (paste, session) = (self.state.clone(), self.state.clone());
+        let named = |label: &str, tip: &str| match icons_only {
+            true => format!("{label}\n{tip}"),
+            false => tip.to_string(),
+        };
+        let tabs = &self.shown.tabs;
+        let ids: Rc<[u64]> = tabs.iter().map(|tab| tab.id).collect();
+        let (pick, close) = (self.shared.mining.clone(), self.shared.mining.clone());
+        let closed = ids.clone();
+        let (rename, menu) = (cx.weak_entity(), cx.weak_entity());
+        let tabs = Tabs::named("sessions", tabs.iter().map(names::on_tab).collect())
+            .selected(self.shown.tab)
+            .field(self.renaming_field(cx))
+            .on_rename(move |i, window, cx| {
+                let _ = rename.update(cx, |v, cx| v.rename(i, window, cx));
+            })
+            .on_menu(move |i, at, by_key, window, cx| {
+                let _ = menu.update(cx, |v, cx| v.open_menu(i, at, by_key, window, cx));
+            })
+            .on_select(move |i, _, cx| {
+                if let Some(id) = ids.get(i) {
+                    pick.update(cx, |m, cx| m.pick(*id, cx));
+                }
+            })
+            .on_close(move |i, _, cx| {
+                if let Some(id) = closed.get(i) {
+                    close.update(cx, |m, cx| m.close_sessions(&[*id], cx));
+                }
+            });
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(size::S12)
+            .px(size::S12)
+            .py(size::S4)
+            .child(div().flex_1().min_w_0().child(tabs))
+            .child(
+                div().flex_none().child(
+                    ButtonRow::new()
+                        .button(
+                            button("paste", icons::PASTE, "Paste")
+                                .tip(named("Paste", COPIES))
+                                .on_click(move |_, _, cx| {
+                                    let who = who.clone();
+                                    paste.update(cx, |s, cx| s.paste(who, cx))
+                                }),
+                        )
+                        .button(
+                            button("new-session", icons::NEW_SESSION, "New Session")
+                                .tip(named(
+                                    "New Session",
+                                    "Ends this one and opens an empty tab. A session also begins \
+                                     by itself, with a survey scan or ore after an hour without.",
+                                ))
+                                .on_click(move |_, _, cx| {
+                                    session.update(cx, |s, cx| s.new_session(cx))
+                                }),
+                        ),
+                ),
+            )
+    }
+
+    /// What the ISK are counted at, which opens what to change.
+    fn prices_link(&self, room: Room, t: Tokens, cx: &mut Context<Self>) -> impl IntoElement {
+        let others: Vec<&str> = (self.shown.ores.iter())
+            .filter(|ore| ore.other_price)
+            .map(|ore| ore.name)
+            .collect();
+        let mark = if others.is_empty() { "" } else { "*" };
+        let others = (!others.is_empty()).then(|| {
+            let (none, other) = match self.shown.terms.prices {
+                Priced::Compressed => ("compressed", "raw"),
+                Priced::Raw => ("raw", "compressed"),
+            };
+            let names = others.join(", ");
+            format!("\n* EVE has no {none} price for {names}: it's counted at the {other} one.")
+        });
+        let says = format!("{}{mark}", self.shown.terms.says());
+        let is_plain = says == self.shown.terms.prices.label();
+        let label = match room {
+            Room::Tight if is_plain => format!("Prices: {says}"),
+            Room::Tight | Room::Least => says,
+            Room::Enough => format!("Prices: {says}"),
+        };
+        let from = self.shared.crew.read(cx).prices_from();
+        let tip = format!("{from} {NOT_PAID}{}", others.unwrap_or_default());
+        let view = cx.weak_entity();
+        let toggle = move |cx: &mut App| {
+            let _ = view.update(cx, |v, cx| {
+                v.prices_open = !v.prices_open;
+                cx.notify();
+            });
+        };
+        let link = Link::to("prices", label, toggle)
+            .ink(color(t.text_secondary))
+            .tip(tip)
+            .open(self.prices_open);
+        div().flex_none().text_size(text::DETAIL).child(link)
+    }
+
+    /// Of when the scan is, and whether another would help.
+    fn scan_says(&self, t: Tokens) -> Option<Div> {
+        let (says, warns) = self.shown.scan.as_ref()?;
+        let ink = match warns {
+            true => color(t.act_on),
+            false => color(t.text_secondary),
+        };
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(size::S4)
+                .text_size(text::DETAIL)
+                .text_color(ink)
+                .when(*warns, |d| {
+                    let sign = Icon::new(icons::ALERT).size(size::ICON_SMALL);
+                    d.child(sign.flex_none().text_color(ink))
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Truncated::new("scan-says", says.clone())),
+                ),
+        )
+    }
+
+    /// What's left, mine and others', each in its colour.
+    fn ring_parts(&self, share: u32, warns: bool, t: Tokens) -> Vec<(f32, Hsla)> {
+        let ink = match warns {
+            true => color(t.act_on),
+            false => color(t.primary),
+        };
+        let parts = self.shown.parts;
+        let [left, mine, others] = parts.unwrap_or([share as f32 / 100., 0., 0.]);
+        vec![
+            (left, ink),
+            (mine, color(t.mine)),
+            (others, color(t.others)),
+        ]
+    }
+
+    fn not_scanned(&self) -> &'static str {
+        match self.shown.ended {
+            true => "No survey scan was copied in this session.",
+            false => HOW,
+        }
+    }
+
+    fn how_many(&self) -> String {
+        let shown = &self.shown;
+        let mined = shown.miners.iter().filter(|m| m.of.gathered.m3 > 0.);
+        match if shown.ended {
+            mined.count()
+        } else {
+            shown.mining
+        } {
+            1 => "1 miner".to_string(),
+            n => format!("{n} miners"),
+        }
+    }
+
+    /// What's in place of the pace of all, and why.
+    fn no_pace(&self) -> (String, &'static str) {
+        let shown = &self.shown;
+        match &shown.soon {
+            Some(soon) => (soon.clone(), "Known after 5 minutes of mining, or sooner"),
+            None if shown.ended => ("–".into(), "Nobody mined for long enough"),
+            None => ("–".into(), "Nobody is mining"),
+        }
+    }
+
+    /// Three don't fit beside what's left.
+    fn is_under(&self, room: Pixels) -> bool {
+        let parted = self.shown.others.is_some() && self.shown.head.is_some();
+        room < size::MINING_NARROW || (parted && room < size::TAB_LABELS)
+    }
+
+    fn numbers(&self, narrow: bool, room: Pixels, window: &Window, cx: &mut Context<Self>) -> Div {
+        let t = tokens(window, cx);
+        let line = || {
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(text::DETAIL)
+                .text_color(color(t.text))
+        };
+        let label = |says: &'static str| line().text_color(color(t.text_secondary)).child(says);
+        let strong = color(t.text_strong);
+        // The left one has the prices of all of them.
+        let short = room < size::TAB_LABELS;
+        let title = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(size::S8)
+            .child(label(match short {
+                true => "Ore Left",
+                false => "Ore Left, Estimate",
+            }))
+            .child(self.prices_link(
+                if short && !narrow {
+                    Room::Tight
+                } else {
+                    Room::Enough
+                },
+                t,
+                cx,
+            ));
+        let shown = &self.shown;
+        let left = match &shown.head {
+            Some(head) => {
+                let share = head.left.unwrap_or(0);
+                let warns = shown.scan.as_ref().is_some_and(|(_, warns)| *warns);
+                let parts = self.ring_parts(share, warns, t);
+                // Beside the session's, there's room for one more at most.
+                let each = head.each.clone().filter(|_| !short || head.time.is_none());
+                let small = std::iter::once(head.small.clone()).chain(each);
+                let small: Vec<String> = small.filter(|s| !s.is_empty()).collect();
+                let small = std::iter::once(small.join(", ")).chain(head.time.clone());
+                let small: Vec<String> = small.filter(|s| !s.is_empty()).collect();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(size::S12)
+                    .child(
+                        ring(parts, t)
+                            .text_color(strong)
+                            .text_size(text::BODY)
+                            .child(format!("{share}%")),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(title)
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(text::FIGURE)
+                                    .line_height(size::FIGURE_LINE)
+                                    .text_color(strong)
+                                    .child(head.large.clone()),
+                            )
+                            .child(line().child(small.join(" · ")))
+                            .children(self.scan_says(t)),
+                    )
+            }
+            None => div().child(title).child(
+                div()
+                    .text_size(text::DETAIL)
+                    .text_color(color(t.text))
+                    .child(self.not_scanned()),
+            ),
+        };
+        let block = |title, key: Option<Hsla>, large: String, lines: [String; 2]| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(size::S4)
+                        .children(
+                            // Its colour in the ring.
+                            key.map(|ink| div().flex_none().size(size::SWATCH).bg(ink)),
+                        )
+                        .child(label(title)),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(text::HEADER)
+                        .text_color(strong)
+                        .child(large),
+                )
+                .children(lines.map(|says| line().child(says)))
+        };
+        let none = || "–".to_string();
+        let mined = shown.mined.as_ref();
+        let parted = shown.others.is_some() && shown.head.is_some();
+        let when = shown.when.clone().unwrap_or_else(|| match shown.ended {
+            true => "Nobody mined".to_string(),
+            false => "Nobody has mined yet".to_string(),
+        });
+        let when = match narrow && parted {
+            true => when.trim_end_matches(" of mining").to_string(),
+            false => when,
+        };
+        let under = self.is_under(room);
+        let session = block(
+            match narrow && parted {
+                true => "Mined",
+                false => "Mined This Session",
+            },
+            parted.then(|| color(t.mine)),
+            mined.map_or_else(none, |m| m.large.clone()),
+            [mined.map_or(String::new(), |m| m.small.clone()), when],
+        );
+        let miners = self.how_many();
+        let rate = shown.rate.as_ref();
+        let (large, small) = match rate {
+            Some(Rate { m3, isk: Some(isk) }) => (isk.clone(), m3.clone()),
+            Some(Rate { m3, isk: None }) => (m3.clone(), String::new()),
+            None => (self.no_pace().0, String::new()),
+        };
+        let title = match shown.ended {
+            true => "Average Pace",
+            false => "Pace",
+        };
+        let pace = block(title, None, large, [small, miners]);
+        let pace = pace.id("pace");
+        let pace = match rate {
+            Some(_) => pace,
+            None => pace.tip(self.no_pace().1),
+        };
+        let others = shown.others.as_ref().filter(|_| parted);
+        let others = others.map(|(large, small)| {
+            let title = match narrow {
+                true => "By Others",
+                false => "Mined by Others",
+            };
+            let until = match narrow {
+                true => "To last scan".to_string(),
+                false => "Up to the last scan".to_string(),
+            };
+            // One line less, not an empty one.
+            let lines = match small.is_empty() {
+                true => [until, String::new()],
+                false => [small.clone(), until],
+            };
+            block(title, Some(color(t.others)), large.clone(), lines)
+        });
+        let edge = color(t.divider);
+        let around = || div().flex().gap(size::S12).px(size::S12).py(size::S8);
+        match under {
+            true => div()
+                .flex_none()
+                .child(around().child(left.flex_1().min_w_0()))
+                .child(
+                    around()
+                        .border_t_1()
+                        .border_color(edge)
+                        .child(session)
+                        .children(others)
+                        .child(pace),
+                ),
+            false => around()
+                .flex_none()
+                .items_center()
+                .child(left.flex_1().min_w_0())
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(size::S12)
+                        .pl(size::S12)
+                        .border_l_1()
+                        .border_color(edge)
+                        .child(session)
+                        .children(others)
+                        .child(pace),
+                ),
+        }
+    }
+
+    // ---- the tables -------------------------------------------------------
+
+    /// What's looked at, asked for where it isn't there yet.
+    fn pictures(&self, window: &Window, cx: &mut Context<Self>) -> Pictures {
+        let side = (f32::from(size::ROW_PICTURE) * window.scale_factor()).round() as u32;
+        let crew = self.shared.crew.read(cx);
+        let known = self.shared.pilots.read(cx);
+        let (mut there, mut wanted) = (Pictures::default(), Vec::new());
+        let mut picture = |picture| {
+            wanted.push((picture, side));
+            match known.drawn(picture, side) {
+                Drawn::There(drawn) => Some(drawn),
+                Drawn::Nothing | Drawn::Waiting => None,
+            }
+        };
+        for ore in &self.shown.ores {
+            if let Some(drawn) = picture(Picture::Ore(ore.id)) {
+                there.ores.insert(ore.id, drawn);
+            }
+        }
+        for miner in &self.shown.miners {
+            let open = self.open.contains(&miner.of.name);
+            let hold = miner.hold.iter().filter(|_| open);
+            for (id, _) in hold.flat_map(|h| &h.stacks) {
+                if let Some(drawn) = picture(Picture::Ore(*id)) {
+                    there.ores.insert(*id, drawn);
+                }
+            }
+            let id = crew.id_of(&miner.of.name);
+            if let Some(drawn) = id.and_then(|id| picture(Picture::Pilot(id))) {
+                there.faces.insert(miner.of.name.clone(), drawn);
+            }
+        }
+        if let Some(missing) = known.missing_pictures(Viewer::Mining, wanted) {
+            let pilots = self.shared.pilots.clone();
+            cx.defer(move |cx| pilots.update(cx, |p, cx| p.want(Viewer::Mining, missing, cx)));
+        }
+        there
+    }
+
+    fn ores(
+        &self,
+        room: Pixels,
+        page: Option<Page>,
+        pictures: &Arc<Pictures>,
+        cx: &mut Context<Self>,
+    ) -> Table {
+        let columns = ore_columns(room, self.shown.others.is_some());
+        let sort = self.shared.config(cx).mining.ores;
+        let sorted = columns.iter().position(|(c, _)| *c == sort.by);
+        let drawn = columns.iter().map(|&(column, wide)| {
+            let title = TableColumn::new(column.title(), wide).tip(column.help());
+            match column.is_number() {
+                true => title.right(),
+                false => title.grow(),
+            }
+        });
+        let (view, bars) = (cx.weak_entity(), cx.weak_entity());
+        let (shared, still) = (self.shared.clone(), cx.weak_entity());
+        let pictures = pictures.clone();
+        let picked = columns.clone();
+        Table::new(
+            "ores",
+            drawn.collect(),
+            self.shown.ores.len(),
+            &self.ore_scroll,
+            move |row, i, window, cx| {
+                let t = tokens(window, cx);
+                let there = view.upgrade();
+                let there = there.as_ref().map(|v| v.read(cx));
+                let Some(ore) = there.and_then(|v| v.shown.ores.get(row)) else {
+                    return TableCell::Empty;
+                };
+                let says = ore.says(columns[i].0);
+                match columns[i].0 {
+                    OreColumn::Ore => {
+                        let rock = rock(pictures.ores.get(&ore.id), ore.name, t);
+                        TableCell::Element(named(("ore", row), rock, says))
+                    }
+                    OreColumn::Others if says != "–" => {
+                        let says = on_row(div(), color(t.others), false, t).child(says);
+                        TableCell::Element(says.into_any_element())
+                    }
+                    column => {
+                        let why = (says == "–").then(|| ore.why(column));
+                        number((column.title(), row), says, why, false, t)
+                    }
+                }
+            },
+        )
+        .row_height(size::PICTURE_ROW)
+        .within(page)
+        .bar(move |row, cx| {
+            let view = bars.upgrade();
+            let ore = view.as_ref().and_then(|v| v.read(cx).shown.ores.get(row));
+            ore.map_or(0., Ore::share)
+        })
+        .sorted(sorted.map(|i| (i, sort.largest_first)))
+        .on_sort(move |i, _, cx| {
+            let by = picked[i].0;
+            shared.edit(cx, move |c| c.mining.ores = c.mining.ores.picked(by));
+        })
+        .on_hover(move |over, _, cx| {
+            let _ = still.update(cx, |v, cx| v.hold_still(0, over, cx));
+        })
+    }
+
+    fn miners(
+        &self,
+        room: Pixels,
+        page: Option<Page>,
+        pictures: &Arc<Pictures>,
+        cx: &mut Context<Self>,
+    ) -> Table {
+        let (ended, holds) = (self.shown.ended, self.shown.holds);
+        let columns = miner_columns(room, holds);
+        let sort = self.shared.config(cx).mining.miners;
+        let sorted = columns.iter().position(|(c, _)| *c == sort.by);
+        let drawn = columns.iter().map(|&(column, wide)| {
+            let help = match column {
+                MinerColumn::Pace | MinerColumn::Isk if ended => {
+                    "On average, from their first ore of the session to the last"
+                }
+                _ => column.help(),
+            };
+            let title = TableColumn::new(column.title(), wide).tip(help);
+            match column {
+                MinerColumn::Pilot => title.grow(),
+                MinerColumn::Ship | MinerColumn::Hold => title,
+                _ => title.right(),
+            }
+        });
+        let view = cx.weak_entity();
+        let (shared, still) = (self.shared.clone(), cx.weak_entity());
+        let (inside, select, open) = (view.clone(), view.clone(), view.clone());
+        let (rocks, narrow) = (pictures.clone(), room < size::MINING_NARROW);
+        let pictures = pictures.clone();
+        let picked = columns.clone();
+        Table::new(
+            "miners",
+            drawn.collect(),
+            self.lines.len(),
+            &self.miner_scroll,
+            move |row, i, window, cx| {
+                let t = tokens(window, cx);
+                let there = view.upgrade();
+                let there = there.as_ref().map(|v| v.read(cx));
+                let Some(miner) = there.and_then(|v| v.miner(row)) else {
+                    return TableCell::Empty;
+                };
+                let says = miner.says(columns[i].0);
+                let chosen = there.is_some_and(|v| v.selected.as_ref() == Some(&miner.of.name));
+                match columns[i].0 {
+                    MinerColumn::Pilot => {
+                        let face = face(pictures.faces.get(&miner.of.name), miner, t);
+                        let open = there.is_some_and(|v| v.open.contains(&miner.of.name));
+                        // Only the ships' holds as they are now are known.
+                        let face = match holds {
+                            true => caret(row, &miner.of.name, open, view.clone(), t).child(face),
+                            false => face,
+                        };
+                        TableCell::Element(named(("miner", row), face, says))
+                    }
+                    MinerColumn::Hold => TableCell::Element(hold(miner, says, chosen, t)),
+                    column => {
+                        let why = miner.why(column, ended);
+                        number((column.title(), row), says, why, chosen, t)
+                    }
+                }
+            },
+        )
+        .row_height(size::PICTURE_ROW)
+        .within(page)
+        .sorted(sorted.map(|i| (i, sort.largest_first)))
+        .on_sort(move |i, _, cx| {
+            let by = picked[i].0;
+            shared.edit(cx, move |c| c.mining.miners = c.mining.miners.picked(by));
+        })
+        .whole(move |row, window, cx| {
+            let view = inside.upgrade()?;
+            let drawn = view
+                .read(cx)
+                .detail(row, &rocks, &inside, narrow, window, cx);
+            drawn
+        })
+        .selected(self.lines.iter().position(|line| match line {
+            Line::Miner(i) => Some(&self.shown.miners[*i].of.name) == self.selected.as_ref(),
+            _ => false,
+        }))
+        .on_select(move |row, _, cx| {
+            let _ = select.update(cx, |v, cx| {
+                v.selected = v.picked(row);
+                cx.notify();
+            });
+        })
+        .on_open(move |row, window, cx| {
+            let _ = open.update(cx, |v, cx| {
+                let who = v.miner(row).filter(|_| v.shown.holds);
+                if let Some(who) = who.map(|m| m.of.name.clone()) {
+                    v.toggle(&who, window, cx);
+                }
+            });
+        })
+        .on_hover(move |over, _, cx| {
+            let _ = still.update(cx, |v, cx| v.hold_still(1, over, cx));
+        })
+    }
+}
+
+/// Those there were stay where they were, and new ones come after them.
+fn stay<T>(all: &mut [T], place: impl Fn(&T) -> Option<usize>) {
+    all.sort_by_key(|one| place(one).unwrap_or(usize::MAX));
+}
+
+/// "18:04", EVE time.
+fn clock(at: i64) -> String {
+    let minutes = at.rem_euclid(86_400) / 60;
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+fn capital(says: &str) -> String {
+    let mut letters = says.chars();
+    let first = letters.next().map(|c| c.to_uppercase().to_string());
+    first.unwrap_or_default() + letters.as_str()
+}
+
+/// The most important first: those there's room for, in their places.
+fn that_fit<C: Copy + PartialEq>(
+    room: Pixels,
+    order: &[C],
+    all: &[(C, Pixels)],
+) -> Vec<(C, Pixels)> {
+    let mut left = room - size::SCROLLBAR;
+    let mut fit = Vec::new();
+    for column in order {
+        let wide = all.iter().find(|(c, _)| c == column).map(|(_, w)| *w);
+        let Some(wide) = wide.filter(|w| *w <= left) else {
+            break;
+        };
+        left -= wide;
+        fit.push(*column);
+    }
+    all.iter()
+        .filter(|(c, _)| fit.contains(c))
+        .copied()
+        .collect()
+}
+
+/// `others`: whether it's known what they mined.
+fn ore_columns(room: Pixels, others: bool) -> Vec<(OreColumn, Pixels)> {
+    use OreColumn::*;
+    let order: &[OreColumn] = match others {
+        true => &[Ore, Isk, Each, Left, Others, Mined, Share],
+        false => &[Ore, Isk, Each, Left, Mined, Share],
+    };
+    that_fit(
+        room,
+        order,
+        &[
+            (Ore, size::MINING_NAME),
+            (Isk, size::MINING_AMOUNT),
+            (Each, size::MINING_EACH),
+            (Left, size::MINING_AMOUNT),
+            (Share, size::MINING_SHARE),
+            (Mined, size::MINING_AMOUNT),
+            (Others, size::MINING_AMOUNT),
+        ],
+    )
+}
+
+/// Without `holds`, what the ships are now isn't in it.
+fn miner_columns(room: Pixels, holds: bool) -> Vec<(MinerColumn, Pixels)> {
+    use MinerColumn::*;
+    if !holds {
+        let all = [
+            (Pilot, size::MINING_NAME),
+            (Isk, size::MINING_PACE),
+            (Pace, size::MINING_PACE),
+            (Mined, size::MINING_PACE),
+        ];
+        return that_fit(room, &[Pilot, Mined, Isk, Pace], &all);
+    }
+    that_fit(
+        room,
+        &[Pilot, Hold, Pace, Room, Isk, Mined, Ship],
+        &[
+            (Pilot, size::MINING_NAME),
+            (Ship, size::MINING_SHIP),
+            (Isk, size::MINING_PACE),
+            (Pace, size::MINING_PACE),
+            (Mined, size::MINING_PACE),
+            (Room, size::MINING_ROOM),
+            (Hold, size::MINING_HOLD),
+        ],
+    )
+}
+
+/// Those that are there.
+#[derive(Default)]
+struct Pictures {
+    ores: HashMap<u32, Arc<RenderImage>>,
+    faces: HashMap<String, Arc<RenderImage>>,
+}
+
+/// `ink` is too faint to read on a row that's lit up, as chosen or under the
+/// pointer: it's as the rest of the row there.
+fn on_row<E: InteractiveElement + Styled>(d: E, ink: Hsla, chosen: bool, t: Tokens) -> E {
+    match chosen {
+        true => d.text_color(color(t.text)),
+        false => (d.text_color(ink)).group_hover(ROW, |s| s.text_color(color(t.text))),
+    }
+}
+
+/// How much there is for the link to the prices.
+#[derive(Clone, Copy)]
+enum Room {
+    Enough,
+    /// Beside a title: "Prices: Compressed", if there's nothing more to it.
+    Tight,
+    /// Beside two numbers: "Compressed".
+    Least,
+}
+
+/// A number, and in a tooltip `why` it's none or not sure.
+fn number(
+    id: (&'static str, usize),
+    says: String,
+    why: Option<&'static str>,
+    chosen: bool,
+    t: Tokens,
+) -> TableCell {
+    let Some(why) = why else {
+        return TableCell::Text(says.into());
+    };
+    let is_none = says == "–" || says.starts_with("in ");
+    let says = div()
+        .id(id)
+        .when(is_none, |d| on_row(d, color(t.text_secondary), chosen, t))
+        .child(says)
+        .tip(why);
+    TableCell::Element(says.into_any_element())
+}
+
+/// A name after its picture.
+fn named(id: (&'static str, usize), picture: Div, says: String) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(size::S8)
+        .w_full()
+        .min_w_0()
+        .child(picture)
+        .child(div().flex_1().min_w_0().child(Truncated::new(id, says)))
+        .into_any_element()
+}
+
+/// An ore's picture, with its grade in the corner.
+fn rock(picture: Option<&Arc<RenderImage>>, name: &str, t: Tokens) -> Div {
+    let side = size::ROW_PICTURE;
+    let badge = grade(name).map(|grade| {
+        div()
+            .absolute()
+            .right(-size::S2)
+            .bottom(-size::S2)
+            .px(size::S2)
+            .border_1()
+            .border_color(color(t.text_secondary))
+            .bg(color(t.surface))
+            .text_size(text::BADGE)
+            .line_height(size::BADGE_LINE)
+            .font_weight(FontWeight::BOLD)
+            .text_color(color(t.text_strong))
+            .child(grade)
+    });
+    div()
+        .relative()
+        .flex_none()
+        .size(side)
+        .children(picture.map(|p| img(p.clone()).size(side)))
+        .children(badge)
+}
+
+/// How a miner does, by the colour it's in.
+fn ink(miner: &Miner, t: Tokens) -> Hsla {
+    let of = &miner.of;
+    match () {
+        () if of.full => color(t.act_on),
+        () if of.is_mining => color(t.positive),
+        () => color(t.border_field),
+    }
+}
+
+/// A round portrait in a ring that says how they do.
+fn face(picture: Option<&Arc<RenderImage>>, miner: &Miner, t: Tokens) -> Div {
+    ringed_face(picture.cloned(), ink(miner, t), t)
+}
+
+/// How full a hold is: a bar and how much, or the one thing to act on.
+fn hold(miner: &Miner, says: String, chosen: bool, t: Tokens) -> AnyElement {
+    if miner.of.full {
+        return div()
+            .px(size::S4)
+            .bg(color(t.act_on))
+            .text_color(color(t.act_on_ink))
+            .child(says)
+            .into_any_element();
+    }
+    let Some(share) = miner.share() else {
+        let dash = div()
+            .id(SharedString::from(format!("hold-{}", miner.of.name)))
+            .child(says);
+        let dash = on_row(dash, color(t.text_secondary), chosen, t);
+        let why = miner.why(MinerColumn::Hold, false);
+        return dash.tip(why.unwrap_or_default()).into_any_element();
+    };
+    let ink = color(t.primary);
+    div()
+        .id(SharedString::from(format!("hold-{}", miner.of.name)))
+        .flex()
+        .items_center()
+        .gap(size::S8)
+        .size_full()
+        .child(meter(share as f32, ink, t))
+        .child(div().flex_none().w(size::MINING_HOLD_SAYS).child(says))
+        .map(|d| match miner.why(MinerColumn::Hold, false) {
+            Some(why) => d.tip(why),
+            None => d,
+        })
+        .into_any_element()
+}
+
+impl Render for MiningWindowView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.lines = self.list();
+        // Only a window makes its fields.
+        self.sync_prices(window, cx);
+        let t = tokens(window, cx);
+        let room = content_size(window);
+        let narrow = room.width < size::MINING_NARROW;
+        let problem = self.state.read(cx).problem;
+        let shown = &self.shown;
+        let nothing = shown.ores.is_empty() && shown.miners.is_empty();
+        let is_empty = shown.tabs.is_empty() || nothing;
+        let edge = color(t.divider);
+        // What's to say or to ask goes with the numbers where all scrolls.
+        let lines = div()
+            .relative()
+            .flex_none()
+            .children(self.holds_line(narrow, window, cx))
+            .children(self.site_line(room.width, window, cx))
+            .children(problem.map(|says| {
+                div()
+                    .px(size::S12)
+                    .pb(size::S4)
+                    .child(Note::new(says, Tone::Negative))
+            }))
+            .child(self.low.lines(cx));
+        let line = || div().flex_none().h(size::LINE).bg(edge);
+        let mut as_one = false;
+        let body = if is_empty {
+            let title = match shown.tabs.is_empty() {
+                true => "No Mining Session",
+                false => "Nobody Is Mining",
+            };
+            let waits = "It begins by itself, when one of your characters mines or you copy a \
+                         survey scan.";
+            let empty = div().flex_1().min_h_0();
+            let empty = empty.child(middle(title, [waits, HOW], window, cx));
+            let page = div().flex().flex_col().h_full();
+            page.child(lines).child(line()).child(empty)
+        } else {
+            let wide = room.width >= size::MINING_WIDE;
+            let halves = wide && !self.shown.ores.is_empty();
+            // Beside the line between them, there's as much room as at the edges.
+            let each = match halves {
+                true => room.width / 2. - size::S12,
+                false => room.width,
+            };
+            let (ores, miners) = (self.shown.ores.len(), self.lines.len().max(1));
+            let rows = match ores {
+                0 => vec![miners],
+                _ => vec![ores, miners],
+            };
+            let under = self.is_under(room.width);
+            let fit = (self.low).fit(room.height, under, narrow, &rows, halves);
+            as_one = fit.as_one;
+            let page = |over: Pixels| {
+                let (scroll, top) = (self.low.page.clone(), self.low.tables_at(narrow) + over);
+                as_one.then_some(Page { scroll, top })
+            };
+            let above = match halves || ores == 0 {
+                true => Pixels::ZERO,
+                false => high(ores),
+            };
+            let pictures = Arc::new(self.pictures(window, cx));
+            let ores = self.ores(each, page(Pixels::ZERO), &pictures, cx);
+            let miners = match self.shown.miners.is_empty() {
+                true => div()
+                    .p(size::S12)
+                    .child(Note::new("Nobody is mining yet.", Tone::Secondary))
+                    .into_any_element(),
+                false => self
+                    .miners(each, page(above), &pictures, cx)
+                    .into_any_element(),
+            };
+            // As high as its rows where all scrolls, and otherwise between
+            // that and a few.
+            let part = |table: AnyElement, rows: usize| {
+                let part = div().w_full().child(table);
+                match as_one {
+                    true => part.flex_none(),
+                    false => part
+                        .flex_shrink(1.)
+                        .flex_basis(high(rows))
+                        .min_h(least(rows)),
+                }
+            };
+            let tables = match wide {
+                // The holds alone, in one that just began.
+                _ if self.shown.ores.is_empty() => {
+                    let miners = part(miners, rows[0]).flex_grow(1.);
+                    div().flex().flex_col().child(miners)
+                }
+                true => div()
+                    .flex()
+                    // Halves, whatever is beside the line.
+                    .child(div().w_1_2().min_w_0().pr(size::S12).child(ores))
+                    .child(
+                        div()
+                            .w_1_2()
+                            .min_w_0()
+                            // Its cells have the rest of the room in them.
+                            .pl(size::S4)
+                            .border_l_1()
+                            .border_color(edge)
+                            .child(miners),
+                    ),
+                // They share the room by what they need.
+                false => div()
+                    .flex()
+                    .flex_col()
+                    .child(part(ores.into_any_element(), rows[0]))
+                    .child(
+                        part(miners, rows[1])
+                            .flex_grow(1.)
+                            .border_t_1()
+                            .border_color(edge),
+                    ),
+            };
+            let numbers = match fit.low {
+                true => self.low_numbers(narrow, window, cx),
+                false => (self.numbers(narrow, room.width, window, cx)).into_any_element(),
+            };
+            // An old scan is still said.
+            let warns = self.shown.scan.as_ref().is_some_and(|(_, warns)| *warns);
+            let scan = self.scan_says(t).filter(|_| fit.low && warns);
+            let scan = scan.map(|says| {
+                let line = div().flex_none().px(size::S12).pb(size::S4);
+                line.h(size::MINING_SCAN).child(says)
+            });
+            let prices = self.prices.as_ref().map(|(_, form)| {
+                div()
+                    .flex_none()
+                    .px(size::S12)
+                    .py(size::S4)
+                    .border_t_1()
+                    .border_color(edge)
+                    .child(form.clone())
+            });
+            let over = div()
+                .relative()
+                .flex_none()
+                .children(prices)
+                .children(scan)
+                .child(self.low.prices(cx));
+            div()
+                .flex()
+                .flex_col()
+                .when(!as_one, |d| d.h_full())
+                .child(lines.when(as_one, |d| d.pr(size::SCROLLBAR)))
+                .child(line())
+                .child(
+                    // Beside the page's bar.
+                    div()
+                        .flex_none()
+                        .when(as_one, |d| d.pr(size::SCROLLBAR))
+                        .child(numbers),
+                )
+                .child(over)
+                .child(
+                    tables
+                        .border_t_1()
+                        .border_color(edge)
+                        .map(|d| match as_one {
+                            true => d.flex_none(),
+                            false => d.flex_1().min_h_0(),
+                        }),
+                )
+        };
+        let page = div()
+            .id("mining-page")
+            .size_full()
+            .track_scroll(&self.low.page)
+            .map(|d| match as_one {
+                true => d.overflow_y_scroll(),
+                false => d.overflow_hidden(),
+            })
+            .child(body);
+        let bar = as_one.then(|| always_there("mining-down", &self.low.page));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                let keys = &ev.keystroke;
+                let typing = window.context_stack().iter().any(|c| c.contains("Input"));
+                if keys.modifiers.secondary(cx) && keys.key == "v" && !typing {
+                    cx.stop_propagation();
+                    this.paste(this.selected.clone(), cx);
+                }
+            }))
+            .child(self.top(room.width < size::TAB_LABELS, cx))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(page)
+                    .children(bar)
+                    .child(self.low.body(cx)),
+            )
+            .child(self.menu.clone())
+    }
+}

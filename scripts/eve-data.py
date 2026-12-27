@@ -34,12 +34,21 @@ TABLES = (
     "categories",
     "dungeons",
     "npcStations",
+    "typeDogma",
 )
 ASSETS = Path(__file__).resolve().parent.parent / "assets" / "eve"
 OUT = ASSETS / "universe.json"
 TYPES_OUT = ASSETS / "types.json"
 SITES_OUT = ASSETS / "sites.json"
 OVERVIEW_OUT = ASSETS / "overview.json"
+# How much ore, ice and gas a ship's mining hold takes, in m3, and by how many
+# percent each level of a skill makes it larger: of the dogma attributes
+# generalMiningHoldCapacity and <skill>BonusGeneralMiningHoldCapacity (barges,
+# exhumers, industrial command ships), and gallenteIndustrialBonusMiningHoldCapacity.
+# Nothing that's fitted changes it.
+MINING_HOLD = 1556
+HOLD_SKILLS = (3187, 3198, 3212, 3241)
+LEVELS = 5
 # position2D is in metres (about 1e17 across New Eden). Divided by this,
 # it fits in integers of a few thousand, which keeps the file small and
 # still separates every system.
@@ -179,12 +188,25 @@ def size(t, is_ship):
     return [volume] if packaged == volume else [volume, packaged]
 
 
+def mining_hold(attributes):
+    """What a mining hold takes without skills, and with all of them."""
+    least = attributes[MINING_HOLD]
+    most = least
+    for skill in HOLD_SKILLS:
+        most *= 1 + attributes.get(skill, 0) * LEVELS / 100
+    return [number(least), number(round(most, 1))]
+
+
 def build_types(tables, source):
     categories = {c["categoryID"]: c["name"]["en"] for c in tables["categories"]}
     groups = {g["groupID"]: g for g in tables["groups"]}
     category = lambda t: categories[groups[t["groupID"]]["categoryID"]]
     named = [t for t in tables["types"] if t.get("published") and category(t) not in SKIPPED]
     scanned = [t for t in tables["types"] if not t.get("published") and category(t) in ON_SCAN]
+    dogma = {
+        d["typeID"]: {a["attributeID"]: a["value"] for a in d.get("dogmaAttributes", [])}
+        for d in tables["typeDogma"]
+    }
     used = {t["groupID"] for t in named + scanned}
     used_categories = {groups[g]["categoryID"] for g in used}
     return {
@@ -216,6 +238,12 @@ def build_types(tables, source):
         "npcs": sorted(
             {" ".join(t["name"].get("en", "").split()) for t in tables["types"] if category(t) == "Entity"}
             - {""}
+        ),
+        # [typeID, least, most]: ships' mining holds in m3, by the pilot's skills
+        "mining_holds": sorted(
+            [t["typeID"], *mining_hold(dogma[t["typeID"]])]
+            for t in named
+            if category(t) == "Ship" and dogma.get(t["typeID"], {}).get(MINING_HOLD)
         ),
     }
 

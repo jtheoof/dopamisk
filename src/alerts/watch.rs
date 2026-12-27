@@ -1,5 +1,5 @@
 //! Follows the game logs and the chat on a thread of its own, while a
-//! rule needs them. Intel has its own follower (`crate::intel::follow`),
+//! rule or the Mining window needs them. Intel has its own follower (`crate::intel::follow`),
 //! which waits for the network to tell pilots from other words: what's
 //! said here can't wait.
 
@@ -10,6 +10,7 @@ use crate::eve_settings::layout::Layout;
 use crate::intel::chat_log::{ChatLogs, Message};
 use crate::intel::positions::now;
 use crate::local_scan::systems::SystemTracker;
+use crate::mining::log::Mined;
 use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -31,10 +32,15 @@ pub struct Wanted {
 }
 
 impl Wanted {
-    pub fn by(settings: &AlertSettings, eve_settings_dir: Option<PathBuf>) -> Self {
+    pub fn by(
+        settings: &AlertSettings,
+        // The Mining window is open.
+        mines: bool,
+        eve_settings_dir: Option<PathBuf>,
+    ) -> Self {
         let any = |of: fn(&When) -> bool| settings.active().any(|r| of(&r.when));
         Wanted {
-            game: any(|w| w.happens().is_some()) || settings.tackled.on,
+            game: any(|w| w.happens().is_some()) || settings.tackled.on || mines,
             chat: any(|w| matches!(w, When::Chat(_))),
             eve_settings_dir,
         }
@@ -44,6 +50,9 @@ impl Wanted {
 #[derive(Debug, PartialEq, Eq)]
 pub enum News {
     Happened(Happened),
+    Mined(Mined),
+    /// What was mined before it was followed: no news, but part of the sum.
+    Earlier(Vec<Mined>),
     Said(Message),
 }
 
@@ -113,8 +122,12 @@ impl Follower {
         let mut news = Vec::new();
         if wanted.game {
             let new = || GameLogs::new(logs.to_path_buf(), self.overviews.clone());
-            let happened = self.game.get_or_insert_with(new).poll();
-            news.extend(happened.into_iter().map(News::Happened));
+            let gained = self.game.get_or_insert_with(new).poll();
+            if !gained.earlier.is_empty() {
+                news.push(News::Earlier(gained.earlier));
+            }
+            news.extend(gained.happened.into_iter().map(News::Happened));
+            news.extend(gained.mined.into_iter().map(News::Mined));
         } else {
             self.game = None;
         }
@@ -144,9 +157,9 @@ mod tests {
     fn only_what_a_rule_needs() {
         let mut settings = AlertSettings::default();
         // Its own is on from the start.
-        assert!(Wanted::by(&settings, None).game);
+        assert!(Wanted::by(&settings, false, None).game);
         settings.tackled.on = false;
-        assert_eq!(Wanted::by(&settings, None), Wanted::default());
+        assert_eq!(Wanted::by(&settings, false, None), Wanted::default());
         let chat = When::Chat(Chat::default());
         settings.rules = vec![
             Rule::new(chat, BuiltIn::Ping),
@@ -159,7 +172,11 @@ mod tests {
             ),
         ];
         settings.rules[0].enabled = false;
-        let wanted = Wanted::by(&settings, None);
+        let wanted = Wanted::by(&settings, false, None);
+        assert!(wanted.game && !wanted.chat);
+        // The Mining window does too, without any rule.
+        settings.rules.clear();
+        let wanted = Wanted::by(&settings, true, None);
         assert!(wanted.game && !wanted.chat);
     }
 

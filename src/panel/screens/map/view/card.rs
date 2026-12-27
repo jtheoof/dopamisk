@@ -22,6 +22,7 @@ use crate::map::colors::Mode;
 use crate::map::mining;
 use crate::map::popup::{contains, make_room, overlaps, place, Area, Room, Side, Spot, XY};
 use crate::mining::book::{Now, Site, Source};
+use crate::mining::price::{Priced, Prices, Terms};
 use crate::mining::time::span;
 use crate::panel::kit::{frame, icons, square, Button, ButtonRow, HelpIcon, Link, Truncated};
 use crate::panel::pilots::Drawn;
@@ -141,6 +142,26 @@ pub(super) struct In {
 
 fn rows_high(rows: usize) -> f32 {
     rows as f32 * f32::from(size::POPUP_ROW)
+}
+
+/// What the ISK per m³ of an ore are, `asked` or the `other` one's.
+fn price_help(ore: &str, asked: Priced, other: bool, over: &str) -> String {
+    let each = format!("{over}, for each m³ of ore as it's mined");
+    match (asked, other) {
+        (Priced::Compressed, false) => format!(
+            "EVE's average price of Compressed {ore} {each}: raw ore is hardly traded. It isn't \
+             what a buyer pays."
+        ),
+        (Priced::Compressed, true) => {
+            format!("EVE has no average price for Compressed {ore}: this is the raw ore's, {each}.")
+        }
+        (Priced::Raw, false) => {
+            format!("EVE's average price of {ore} {each}. It isn't what a buyer pays.")
+        }
+        (Priced::Raw, true) => {
+            format!("EVE has no average price for {ore}: this is Compressed {ore}'s, {each}.")
+        }
+    }
 }
 
 /// How high so many sites are, a row each.
@@ -1071,6 +1092,8 @@ impl MapView {
             } else {
                 inset
             };
+            let prices = map.ore_prices(cx);
+            let over = map.prices.over(now);
             let ores = site.ores.iter().flat_map(|ore| {
                 let name = eve_data::types().get(*ore).map_or("", |t| t.name.as_str());
                 // Nobody mines a mineral, and by its m³ it'd be worth far
@@ -1080,17 +1103,20 @@ impl MapView {
                     true => format!("For {name}"),
                     false => name.to_string(),
                 };
-                let worth = mining::worth(*ore, &map.prices.each);
-                let help = match worth {
-                    Some(worth) if worth.raw => format!(
-                        "EVE has no average price for Compressed {name}: this is the one of \
-                         the raw ore, for each m³ of it."
-                    ),
-                    _ => format!(
-                        "EVE's average price of Compressed {name}, for each m³ of ore as it's \
-                         mined: raw ore is hardly traded. It isn't what a buyer pays."
-                    ),
+                let prices = Prices {
+                    each: &map.prices.each,
+                    terms: Terms {
+                        prices,
+                        ..Terms::default()
+                    },
                 };
+                let worth = prices.worth(*ore);
+                let help = price_help(
+                    name,
+                    prices.terms.prices,
+                    worth.is_some_and(|w| w.other),
+                    &over,
+                );
                 let said = match worth {
                     Some(worth) => worth.said(),
                     None if map.prices_next.is_none() => "Asking EVE…".into(),

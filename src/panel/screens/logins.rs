@@ -78,7 +78,7 @@ const PERMISSIONS: [Permission; 8] = [
     },
     Permission {
         what: "Which ship you fly",
-        used_by: "Tackled Alert",
+        used_by: "Tackled Alert, holds in Mining",
         short: "ship type",
         uses: &[Use::Ship],
     },
@@ -370,7 +370,7 @@ mod tests {
         assert_eq!(
             used,
             "Log in again for EVE's notifications, assets, home station and jump clones, names of structures, structures of \
-             a system, setting destinations, telling friends from hostiles, marking fleet commanders and the ship you fly (Tackled Alert)."
+             a system, setting destinations, telling friends from hostiles, marking fleet commanders and the ship you fly (Tackled Alert, holds in Mining)."
         );
         assert!(tone == Tone::Normal);
         login.taken_back = true;
@@ -395,7 +395,7 @@ mod tests {
         config.alerts.tackled.on = true;
         assert_eq!(
             why(&config).as_deref(),
-            Some("Log in again for the ship you fly (Tackled Alert).")
+            Some("Log in again for the ship you fly (Tackled Alert, holds in Mining).")
         );
     }
 

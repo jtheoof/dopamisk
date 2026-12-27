@@ -8,6 +8,10 @@
 //!   `script` makes it.
 //! - `feed`: sites from a website that tells them as JSON, asked by
 //!   `crate::source`.
+//! - `holds`: how full my characters' holds are, by those logs.
+//! - `log`: what my characters mine, from EVE's game logs; `survey` a copied
+//!   survey scan; `tally` makes totals, rates and what's left of them, and
+//!   `sessions` keeps those of each session.
 //! - `settings`: what the user set up.
 //! - `table`: rows and columns out of a copied text; `html` out of a copied
 //!   piece of a page.
@@ -18,9 +22,20 @@ pub mod book;
 pub mod columns;
 pub mod copied;
 pub mod feed;
+pub mod full;
+pub mod holds;
 pub mod html;
 pub mod listen;
+pub mod log;
+pub mod names;
+pub mod price;
+pub mod rows;
 pub mod script;
+pub mod sessions;
 pub mod settings;
+pub mod site;
+pub mod survey;
 pub mod table;
+pub mod tally;
 pub mod time;
+pub mod words;

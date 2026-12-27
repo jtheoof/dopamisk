@@ -155,7 +155,7 @@ impl Panel {
         let eve = EveNotifications::start(&store, &logins, !alone, cx);
         let sources = IntelSources::start(&store, &standings, &intel, !elsewhere, cx);
         let pilots = cx.new(|_| Known::default());
-        let crew = Crew::start(&store, &logins, !alone, cx);
+        let crew = Crew::start(&store, &mining, &logins, !alone, cx);
         let shared = Shared {
             tackled: Tackled::start(&store, &intel, &logins, &crew, cx),
             crew,

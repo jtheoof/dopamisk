@@ -19,17 +19,11 @@ use crate::assets::filter::{Filter, JOINED, SEVERAL};
 use crate::feed::News;
 use crate::panel::chrome::over_corner;
 use crate::panel::kit::{
-    column, content_size, icons, Button, Checkbox, HelpIcon, MenuItem, Note, Tip as _, Tone,
+    always_there, column, content_size, icons, Button, Checkbox, HelpIcon, MenuItem, Note,
+    Tip as _, Tone,
 };
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::Tokens;
-
-/// A scrollbar that doesn't fade: nothing else says there's more.
-pub fn always_there(id: &'static str, scroll: &ScrollHandle) -> impl IntoElement {
-    gpui_base::Scrollbar::vertical(scroll)
-        .id(id)
-        .mode(gpui_base::ScrollbarMode::Always)
-}
 
 /// What the view keeps for it.
 pub struct Strip {

@@ -252,7 +252,9 @@ impl Panel {
         let (first, least) = match own {
             Own::Main => {
                 let kept = config.windows.get(main_window::KEY).copied();
-                let first = kept.unwrap_or((theme::size::MAIN_W, theme::size::MAIN_H));
+                let usual = (theme::size::MAIN_W, theme::size::MAIN_H);
+                let before = (theme::size::MAIN_W, theme::size::MAIN_H_BEFORE);
+                let first = kept.filter(|kept| *kept != before).unwrap_or(usual);
                 (first, (theme::size::MAIN_MIN_W, theme::size::FEATURE_MIN_H))
             }
             Own::Settings => (

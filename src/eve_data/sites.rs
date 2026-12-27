@@ -193,6 +193,25 @@ impl Sites {
         found.into_iter().map(|(.., id)| id).collect()
     }
 
+    /// The type of what's mined that is called exactly that, in English.
+    pub fn ore(&self, name: &str) -> Option<u32> {
+        if name.len() > LONGEST {
+            return None;
+        }
+        let key = key(name);
+        let at = self.mined.partition_point(|(what, ..)| *what < key);
+        let (what, _, id) = self.mined.get(at)?;
+        (*what == key).then_some(*id)
+    }
+
+    /// The same of what may be compressed: "Compressed Veldspar".
+    pub fn stack(&self, name: &str) -> Option<u32> {
+        match name.strip_prefix("Compressed ") {
+            Some(raw) => self.compressed(self.ore(raw)?),
+            None => self.ore(name).filter(|id| !self.is_mineral(*id)),
+        }
+    }
+
     /// Whether it's a mineral: a site is for it, and nobody mines it.
     pub fn is_mineral(&self, id: u32) -> bool {
         self.minerals.iter().any(|(_, mineral)| *mineral == id)

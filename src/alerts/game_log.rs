@@ -14,6 +14,7 @@
 use super::overviews::Overviews;
 use crate::intel::chat_log::parse_time;
 use crate::log_tail::LogTail;
+use crate::mining::log::{self as mining_log, Mined};
 use crate::tackled::Holder;
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -22,6 +23,8 @@ use std::time::{Duration, Instant};
 
 /// How often to look for the log of a client that started.
 const LOOK: Duration = Duration::from_secs(2);
+/// How far back the logs are read for what was mined.
+const DAY: Duration = Duration::from_secs(24 * 3600);
 
 /// Something that happened, and with what or whom.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,18 +54,33 @@ pub struct Happened {
     pub shows_more: bool,
 }
 
-/// `[ <date> <time> ] (<kind>) <text>`
-fn parse_line(line: &str) -> Option<(i64, Event)> {
+/// What the logs say, one kind after the other, each by time.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Gained {
+    pub happened: Vec<Happened>,
+    pub mined: Vec<Mined>,
+    /// Mined before the first call, by the logs of the last day.
+    pub earlier: Vec<Mined>,
+}
+
+impl Gained {
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        *self == Gained::default()
+    }
+}
+
+/// `[ <date> <time> ] (<kind>) <text>`: its time, kind and text.
+fn parse_line(line: &str) -> Option<(i64, &str, &str)> {
     let (stamp, rest) = line.strip_prefix("[ ")?.split_once(" ] (")?;
     let (kind, raw) = rest.split_once(") ")?;
-    let event = event(kind, raw)?;
-    Some((parse_time(stamp)?, event))
+    Some((parse_time(stamp)?, kind, raw))
 }
 
 /// Whom a line of a fight is about, as the overview calls them.
 pub(super) fn opponent_in(line: &str) -> Option<String> {
-    let (_, event) = parse_line(line)?;
-    event.opponent().map(String::from)
+    let (_, kind, raw) = parse_line(line)?;
+    event(kind, raw)?.opponent().map(String::from)
 }
 
 fn event(kind: &str, raw: &str) -> Option<Event> {
@@ -209,9 +227,13 @@ impl GameLogs {
         }
     }
 
-    /// What the logs gained since the last call. The first time nothing:
-    /// what's in them happened before.
-    pub fn poll(&mut self) -> Vec<Happened> {
+    /// What the logs gained since the last call. The first time only what was
+    /// mined, as `earlier`: nothing in them happens now.
+    pub fn poll(&mut self) -> Gained {
+        self.poll_at(crate::intel::positions::now())
+    }
+
+    fn poll_at(&mut self, now: i64) -> Gained {
         let first = self.looked.is_none();
         if self.looked.is_none_or(|at| at.elapsed() >= LOOK) {
             self.looked = Some(Instant::now());
@@ -223,9 +245,9 @@ impl GameLogs {
         for (character, follow) in &mut self.logs {
             follow.shows_more |= self.overviews.shows_more(*character);
         }
-        let mut happened = Vec::new();
+        let mut gained = Gained::default();
         self.logs
-            .retain(|_, follow| match follow.read_new(&mut happened) {
+            .retain(|_, follow| match follow.read_new(&mut gained) {
                 // It was deleted.
                 Err(e) if e.kind() == ErrorKind::NotFound => false,
                 Err(e) => {
@@ -240,10 +262,41 @@ impl GameLogs {
         let shown = self.logs.iter().filter(|(_, f)| f.shows_more);
         self.overviews.learned(shown.map(|(c, _)| (*c, true)));
         if first {
-            return Vec::new();
+            let mut earlier = gained.mined;
+            earlier.extend(self.mined_in_older());
+            // One who's logged in for days has a log of all of them.
+            let since = now - DAY.as_secs() as i64;
+            earlier.retain(|m| m.time >= since);
+            earlier.sort_by_key(|m| m.time);
+            return Gained {
+                earlier,
+                ..Gained::default()
+            };
         }
-        happened.sort_by_key(|h| h.time);
-        happened
+        gained.happened.sort_by_key(|h| h.time);
+        gained.mined.sort_by_key(|m| m.time);
+        gained
+    }
+
+    /// What was mined by the logs of the last day that aren't followed, as
+    /// their character logged in again since.
+    fn mined_in_older(&self) -> Vec<Mined> {
+        let mut gained = Gained::default();
+        for entry in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+            let file = entry.file_name();
+            let Some((started, character)) = file.to_str().and_then(parse_file_name) else {
+                continue;
+            };
+            let followed = |f: &Follow| f.started == started;
+            let written = entry.metadata().and_then(|m| m.modified()).ok();
+            let age = written.map(|at| at.elapsed().unwrap_or_default());
+            if self.logs.get(&character).is_some_and(followed) || age.is_none_or(|age| age > DAY) {
+                continue;
+            }
+            // One that can't be read is left out.
+            let _ = Follow::new(entry.path(), started).read_new(&mut gained);
+        }
+        gained.mined
     }
 
     /// Find the newest log of each character.
@@ -257,12 +310,9 @@ impl GameLogs {
             let before = self.logs.get(&character);
             if before.is_none_or(newer) {
                 // It's the same overview after another login.
-                let follow = Follow {
-                    log: LogTail::utf8(entry.path()),
-                    started: started.to_string(),
-                    character: None,
-                    shows_more: before.is_some_and(|f| f.shows_more),
-                };
+                let shows_more = before.is_some_and(|f| f.shows_more);
+                let mut follow = Follow::new(entry.path(), started);
+                follow.shows_more = shows_more;
                 self.logs.insert(character, follow);
             }
         }
@@ -270,7 +320,16 @@ impl GameLogs {
 }
 
 impl Follow {
-    fn read_new(&mut self, out: &mut Vec<Happened>) -> std::io::Result<()> {
+    fn new(path: PathBuf, started: &str) -> Self {
+        Follow {
+            log: LogTail::utf8(path),
+            started: started.to_string(),
+            character: None,
+            shows_more: false,
+        }
+    }
+
+    fn read_new(&mut self, out: &mut Gained) -> std::io::Result<()> {
         for line in self.log.read_new()? {
             let Some(character) = &self.character else {
                 if let Some(name) = line.trim().strip_prefix("Listener:") {
@@ -278,11 +337,23 @@ impl Follow {
                 }
                 continue;
             };
-            if let Some((time, event)) = parse_line(&line) {
-                self.shows_more |= event.opponent().is_some_and(Holder::shows_more);
-                out.push(Happened {
+            let Some((time, kind, raw)) = parse_line(&line) else {
+                continue;
+            };
+            // A jump is both: an event, and where they mine from then on.
+            if let Some(line) = mining_log::read(kind, &without_tags(raw)) {
+                out.mined.push(Mined {
                     time,
                     character: character.clone(),
+                    line,
+                });
+            }
+            let character = character.clone();
+            if let Some(event) = event(kind, raw) {
+                self.shows_more |= event.opponent().is_some_and(Holder::shows_more);
+                out.happened.push(Happened {
+                    time,
+                    character,
                     event,
                     shows_more: self.shows_more,
                 });
@@ -295,6 +366,7 @@ impl Follow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mining::log::Line;
     use std::io::Write;
 
     fn said(kind: &str, raw: &str) -> Option<Event> {
@@ -460,14 +532,34 @@ mod tests {
         file("20261127_200000_7.txt", hit);
         assert!(logs.poll().is_empty(), "an old session's");
         file("20261128_011200_7.txt", hit);
-        let happened = logs.poll();
+        let happened = logs.poll().happened;
         assert_eq!(happened.len(), 1);
         assert_eq!(happened[0].character, "Ana");
         assert_eq!(happened[0].time, parse_time("2026.11.28 01:12:08").unwrap());
+        file(
+            "20261128_011200_7.txt",
+            "[ 2026.11.28 01:12:09 ] (mining) <color=0x77ffffff>You mined <font size=12>\
+             <color=#ff8dc169>132<color=0x77ffffff><font size=10> units of <font size=12>\
+             Mercoxit\r\n",
+        );
+        let gained = logs.poll();
+        assert!(gained.happened.is_empty());
+        let ore = "Mercoxit".to_string();
+        assert_eq!(gained.mined[0].line, Line::Yield { ore, units: 132 });
+        assert_eq!(gained.mined[0].character, "Ana");
+        // A jump ends a tackle, and they mine somewhere else.
+        file(
+            "20261128_011200_7.txt",
+            "[ 2026.11.28 01:12:10 ] (None) Jumping from HED-GP to SV5-8N\r\n",
+        );
+        let gained = logs.poll();
+        let to = || "SV5-8N".to_string();
+        assert_eq!(gained.happened[0].event, Event::JumpedTo(to()));
+        assert_eq!(gained.mined[0].line, Line::Jumped { to: to() });
         // Ben logs in: all of theirs is new.
         file("20261128_020000_8.txt", &(header("Ben") + hit));
         logs.looked = Some(Instant::now() - LOOK);
-        assert_eq!(logs.poll()[0].character, "Ben");
+        assert_eq!(logs.poll().happened[0].character, "Ben");
         std::fs::remove_file(dir.join("20261128_020000_8.txt")).unwrap();
         assert!(logs.poll().is_empty());
         assert_eq!(logs.logs.len(), 1, "Ben's is gone");
@@ -492,7 +584,8 @@ mod tests {
         let mut logs = GameLogs::new(dir.to_path_buf(), Overviews::default());
         let shows = |logs: &mut GameLogs| -> Vec<bool> {
             logs.looked = Some(Instant::now() - LOOK);
-            logs.poll().iter().map(|h| h.shows_more).collect()
+            let happened = logs.poll().happened;
+            happened.iter().map(|h| h.shows_more).collect()
         };
         logs.poll();
         file("20261128_011200_7.txt", &rat);
@@ -514,6 +607,41 @@ mod tests {
         assert_eq!(shows(&mut logs), [true]);
     }
 
+    #[test]
+    fn what_was_mined_before_is_no_news() {
+        let dir = crate::test_dir::TestDir::new();
+        let log = |name: &str, minute: u32, units: u32| {
+            let text = format!(
+                "  Listener: Ana\r\n\
+                 [ 2026.11.28 01:{minute}:08 ] (combat) 84 from Guristas Arrogator - Hits\r\n\
+                 [ 2026.11.27 01:59:59 ] (mining) You mined 9 units of Mercoxit\r\n\
+                 [ 2026.11.28 01:{minute}:08 ] (mining) You mined {units} units of Mercoxit\r\n"
+            );
+            std::fs::write(dir.join(name), text).unwrap();
+        };
+        // Logged in again, and a log of another day.
+        log("20261128_015000_7.txt", 50, 3);
+        log("20261128_011000_7.txt", 10, 2);
+        log("20261120_011000_7.txt", 10, 1);
+        let old = std::fs::File::options()
+            .append(true)
+            .open(dir.join("20261120_011000_7.txt"))
+            .unwrap();
+        old.set_modified(std::time::SystemTime::now() - DAY * 2)
+            .unwrap();
+        let mut logs = GameLogs::new(dir.to_path_buf(), Overviews::default());
+        // The logs have some of the day before, too.
+        let gained = logs.poll_at(parse_time("2026.11.28 02:00:00").unwrap());
+        assert!(gained.happened.is_empty() && gained.mined.is_empty());
+        let lines: Vec<_> = gained.earlier.into_iter().map(|m| m.line).collect();
+        let mined = |units| Line::Yield {
+            ore: "Mercoxit".into(),
+            units,
+        };
+        assert_eq!(lines, [mined(2), mined(3)]);
+        assert!(logs.poll().is_empty());
+    }
+
     /// The real logs, if there are any: prints counts, not names.
     #[test]
     #[ignore = "reads this computer's game logs"]
@@ -527,12 +655,13 @@ mod tests {
                 character: None,
                 shows_more: false,
             };
-            let mut happened = Vec::new();
-            let _ = follow.read_new(&mut happened);
-            for h in happened {
-                let what = format!("{:?}", h.event);
-                let what = what.split('(').next().unwrap_or_default().to_string();
-                *counts.entry(what).or_default() += 1;
+            let mut gained = Gained::default();
+            let _ = follow.read_new(&mut gained);
+            let happened = gained.happened.iter().map(|h| format!("{:?}", h.event));
+            let mined = gained.mined.iter().map(|m| format!("{:?}", m.line));
+            for what in happened.chain(mined) {
+                let what = what.split(['(', ' ']).next().unwrap_or_default();
+                *counts.entry(what.to_string()).or_default() += 1;
             }
         }
         println!("{counts:?}");

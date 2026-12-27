@@ -410,7 +410,7 @@ impl Field {
 }
 
 /// A number typed in a field: digits only, surrounding spaces aside.
-fn parse_number(text: &str) -> Option<u32> {
+pub(super) fn parse_number(text: &str) -> Option<u32> {
     let t = text.trim();
     if t.is_empty() || !t.chars().all(|c| c.is_ascii_digit()) {
         return None;
