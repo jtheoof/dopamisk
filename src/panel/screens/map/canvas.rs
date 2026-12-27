@@ -16,6 +16,7 @@ use gpui::{
 };
 
 use super::own::{self, Face, Own};
+use super::plates::{self, InTheWay, Plate, Ring, Sign};
 use super::{eyes, ships, Lens};
 use crate::clock::ago;
 use crate::eve_data::universe::Universe;
@@ -35,6 +36,12 @@ use crate::panel::tokens::{Rgb, Tokens};
 const NAMES: f32 = 40.0;
 const NOTES: f32 = 75.0;
 const CLOSE: f32 = 45.0;
+/// Closer than this, systems can't be kept off.
+const APART: f32 = 8.0;
+/// On New Eden, plates this close are one.
+const TOGETHER: f32 = 40.0;
+/// What marks a system that a plate tells of, in radius.
+const MARKED: f32 = 2.2;
 /// A system's radius: this much of that distance, between these.
 const RADIUS: f32 = 0.1;
 const RADII: (f32, f32) = (1.5, 6.0);
@@ -106,6 +113,9 @@ pub struct Names {
     systems: Vec<(usize, Area)>,
     /// And what's by them of my characters.
     own: Vec<(usize, Shown, Area)>,
+    /// The plates, and the systems each tells of: the one its line goes to
+    /// first.
+    plates: Vec<(Area, Vec<usize>)>,
 }
 
 /// A gate's colours, at its start and its end.
@@ -135,8 +145,11 @@ pub struct Scene {
     pub origin: XY,
     /// Whether the ships reported are drawn around their systems.
     pub ships_around: bool,
-    /// The icons by the systems, of what my characters have there.
-    pub own: Rc<HashMap<usize, Vec<Own>>>,
+    /// The icons by the systems, of what my characters have there, and
+    /// how many there are of each.
+    pub own: Rc<HashMap<usize, Vec<(Own, usize)>>>,
+    /// Characters are on the plates from afar.
+    pub portraits: bool,
     /// The portraits of who's in each, the main first; none if they're off.
     pub faces: HashMap<usize, Vec<Face>>,
     /// The sites by a system's name that an icon says enough of.
@@ -304,6 +317,9 @@ pub struct OnTop {
     pointed: Option<Label>,
     /// Those under the labels that a plate must not dim.
     dots: Vec<Dot>,
+    /// Nor the rings of what's reported: where, their radius,
+    /// their width and their colour.
+    rings: Vec<(XY, f32, f32, Hsla)>,
     ring: Option<(XY, f32, Hsla)>,
     marks: Vec<Mark>,
 }
@@ -339,7 +355,12 @@ impl OnTop {
     }
 
     fn paint_dots(&self, window: &mut Window) {
-        window.paint_layer(|window| self.dots.iter().for_each(|dot| dot.paint(window)));
+        window.paint_layer(|window| {
+            self.dots.iter().for_each(|dot| dot.paint(window));
+            for &(at, r, width, ink) in &self.rings {
+                ring(at, r, width, ink, window);
+            }
+        });
     }
 }
 
@@ -523,8 +544,8 @@ fn glow_radius(r: f32) -> f32 {
 
 /// What's taken on screen, in squares so that only what's near is
 /// compared.
-#[derive(Default)]
-struct Taken(HashMap<(i32, i32), Vec<Area>>);
+#[derive(Clone, Default)]
+pub(super) struct Taken(HashMap<(i32, i32), Vec<Area>>);
 
 impl Taken {
     const SQUARE: f32 = 64.0;
@@ -534,13 +555,13 @@ impl Taken {
         (at(a.0)..=at(b.0)).flat_map(move |x| (at(a.1)..=at(b.1)).map(move |y| (x, y)))
     }
 
-    fn add(&mut self, area: Area) {
+    pub(super) fn add(&mut self, area: Area) {
         for square in Self::squares(area) {
             self.0.entry(square).or_default().push(area);
         }
     }
 
-    fn is_free(&self, area: Area) -> bool {
+    pub(super) fn is_free(&self, area: Area) -> bool {
         self.is_free_but(area, None)
     }
 
@@ -551,7 +572,7 @@ impl Taken {
     }
 
     /// How many are in `area`.
-    fn count(&self, area: Area) -> usize {
+    pub(super) fn count(&self, area: Area) -> usize {
         let there = Self::squares(area).filter_map(|s| Some((s, self.0.get(&s)?)));
         there
             .map(|(square, there)| {
@@ -605,19 +626,17 @@ impl Label {
         self
     }
 
-    /// Only its eye, and what tells where my characters are and live.
+    /// Only its eye.
     fn only_marks(&mut self) {
         if self.lone {
             return;
         }
+        self.faces.1.clear();
         self.lines = vec![Vec::new()];
         (self.least, self.together, self.lone) = (1, 0, true);
         self.faces.0 = 0;
         self.ores.clear();
         self.own.clear();
-        if self.wants.contains(&Own::Home) {
-            self.own.push(Own::Home);
-        }
         self.wants.clear();
         self.measure();
     }
@@ -866,17 +885,21 @@ impl Label {
 
     /// Put it by a system of radius `r`, whatever it covers but `beside`: at
     /// the same spot as `short`, so that it doesn't jump, if all of it is
-    /// in the map there.
-    fn put(&mut self, at: XY, r: f32, short: Option<usize>, map: Area, beside: &Taken) {
+    /// in the map there. If nowhere is off the first of `beside`, it's the
+    /// next that counts.
+    fn put(&mut self, at: XY, r: f32, short: Option<usize>, map: Area, beside: &[&Taken]) {
         let spots = self.spots(at, r);
         let ((left, top), (right, bottom)) = map;
         let (w, h) = self.size;
-        let fits = |&&(x, y): &&XY| {
+        let fits = |(x, y): XY, beside: &Taken| {
             let inside = x >= left && y >= top && x + w <= right && y + h <= bottom;
             inside && beside.is_free(((x, y), (x + w, y + h)))
         };
         let first = spots[short.unwrap_or(0)];
-        let spot = [first].iter().chain(&spots).find(fits).copied();
+        let spot = beside.iter().find_map(|beside| {
+            let mut spots = [first].into_iter().chain(spots);
+            spots.find(|&spot| fits(spot, beside))
+        });
         self.at = spot.unwrap_or_else(|| {
             let (x, y) = first;
             (x.min(right - w).max(left), y.min(bottom - h).max(top))
@@ -941,6 +964,8 @@ enum Part<'a> {
 pub enum Shown {
     Faces,
     Own(Own),
+    /// A plate, by the system its line goes to.
+    Plate,
     Site(usize),
 }
 
@@ -950,7 +975,8 @@ impl Shown {
         match self {
             Shown::Faces => 0,
             Shown::Own(own) => 1 + own as usize,
-            Shown::Site(i) => 1 + Own::ALL.len() + i,
+            Shown::Plate => 1 + Own::ALL.len(),
+            Shown::Site(i) => 2 + Own::ALL.len() + i,
         }
     }
 }
@@ -960,11 +986,11 @@ fn paint_ore(ore: &Arc<RenderImage>, at: Bounds<Pixels>, gone: bool, window: &mu
     let _ = window.paint_image(at, at, Corners::default(), ore.clone(), 0, gone);
 }
 
-fn square_at((x, y): XY, side: f32) -> Bounds<Pixels> {
+pub(super) fn square_at((x, y): XY, side: f32) -> Bounds<Pixels> {
     Bounds::new(pt((x.round(), y.round())), gpui::size(px(side), px(side)))
 }
 
-fn icon(
+pub(super) fn icon(
     (path, svg): (&'static str, &'static [u8]),
     at: Bounds<Pixels>,
     ink: Rgb,
@@ -979,7 +1005,7 @@ fn line_height() -> f32 {
     f32::from(text::DETAIL) * LEADING
 }
 
-fn pt((x, y): XY) -> Point<Pixels> {
+pub(super) fn pt((x, y): XY) -> Point<Pixels> {
     point(px(x), px(y))
 }
 
@@ -1137,6 +1163,11 @@ pub fn has_ships(gap: f32) -> bool {
     gap >= CLOSE
 }
 
+/// Whether what's in systems close together is on one plate.
+pub fn shares_plates(kind: Kind, gap: f32) -> bool {
+    kind == Kind::NewEden || gap < 2.0 * APART
+}
+
 /// Whether names are shown at this zoom, and popups open by themselves.
 pub fn is_close(gap: f32) -> bool {
     gap >= NAMES
@@ -1164,6 +1195,13 @@ const ON_DOT: f32 = 4.0;
 impl Lens {
     pub fn hit(&self, at: Point<Pixels>, chart: &Chart) -> Option<Hit> {
         let at = (f32::from(at.x), f32::from(at.y));
+        // A plate is as good as its system, if it's of one alone.
+        if let Some((_, systems)) = self.plate_at(at) {
+            return match systems[..] {
+                [system] => chart.node(system).map(Hit::Node),
+                _ => None,
+            };
+        }
         let camera = self.camera(chart);
         let (w, h) = self.size;
         let on_map = (at.0 - self.origin.0, at.1 - self.origin.1);
@@ -1190,8 +1228,30 @@ impl Lens {
     /// What's there of my characters: of which system, and where.
     pub fn own(&self, at: Point<Pixels>) -> Option<(usize, Shown, Area)> {
         let at = (f32::from(at.x), f32::from(at.y));
+        // As in `hit`, a plate comes first.
+        if let Some((area, systems)) = self.plate_at(at) {
+            return Some((*systems.first()?, Shown::Plate, *area));
+        }
         let mut own = self.names.own.iter();
         own.find(|(_, _, area)| contains(*area, at)).copied()
+    }
+
+    /// A plate of several systems is there: a press can't tell which.
+    pub fn is_shared(&self, at: Point<Pixels>) -> bool {
+        let plate = self.plate_at((f32::from(at.x), f32::from(at.y)));
+        plate.is_some_and(|(_, systems)| systems.len() > 1)
+    }
+
+    fn plate_at(&self, at: XY) -> Option<&(Area, Vec<usize>)> {
+        let mut plates = self.names.plates.iter();
+        plates.find(|(area, _)| contains(*area, at))
+    }
+
+    /// The systems that the plate with a line to `system` tells of.
+    pub fn on_plate(&self, system: usize) -> &[usize] {
+        let mut plates = self.names.plates.iter().map(|(_, systems)| &systems[..]);
+        let plate = plates.find(|systems| systems.first() == Some(&system));
+        plate.unwrap_or_default()
     }
 
     /// The system whose name is there.
@@ -1375,7 +1435,7 @@ impl Scene {
             .filter(|(_, middle)| near.contains(&pt(*middle)))
             .collect();
         let map = (origin, (origin.0 + w, origin.1 + h));
-        let (labels, pointed) =
+        let (labels, pointed, plates) =
             self.labels(&places, &seen, &stubs, &regions, gap, map, shaped, window);
         let background = color(t.map_background);
         let opens = |l: &Label| Some((l.region?, l.area()));
@@ -1398,6 +1458,12 @@ impl Scene {
                 .filter_map(|l| Some((l.system?, l.own_areas())))
                 .flat_map(|(system, own)| own.into_iter().map(move |(s, a)| (system, s, a)))
                 .collect(),
+            plates: (plates.iter())
+                .map(|plate| {
+                    let systems = plate.group.nodes.iter().map(|&n| chart.nodes[n].system);
+                    (plate.area, systems.collect())
+                })
+                .collect(),
         };
         let (over, under): (Vec<Label>, Vec<Label>) = labels.into_iter().partition(|l| l.on_top);
         let new_eden = chart.kind == Kind::NewEden;
@@ -1418,13 +1484,19 @@ impl Scene {
             }
         });
         window.paint_layer(|window| {
-            // Systems are close together from afar: the rings go over all of
-            // them, the last reported on top.
-            let intel = |&n: &usize| Some((self.intel.get(&chart.nodes[n].system)?, places[n]));
-            let mut intel: Vec<(&Intel, XY)> = seen.iter().filter_map(intel).collect();
-            // A ring means to look out.
-            intel.retain(|(intel, _)| !intel.only_friends);
-            intel.sort_by_key(|(intel, _)| (!intel.clear, intel.time));
+            for plate in &plates {
+                let (from, to) = plate.line();
+                line(Stroke::Solid, from, to, t.text_secondary, window, cx);
+            }
+        });
+        // Systems are close together from afar: the rings go over all of
+        // them, the last reported on top.
+        let intel = |&n: &usize| Some((self.intel.get(&chart.nodes[n].system)?, places[n]));
+        let mut intel: Vec<(&Intel, XY)> = seen.iter().filter_map(intel).collect();
+        // A ring means to look out.
+        intel.retain(|(intel, _)| !intel.only_friends);
+        intel.sort_by_key(|(intel, _)| (!intel.clear, intel.time));
+        window.paint_layer(|window| {
             for (_, at) in &intel {
                 let gap = glow_radius(r) + INTEL_GAP;
                 disc(*at, gap, background, window);
@@ -1438,10 +1510,6 @@ impl Scene {
             }
             for &(_, end, system) in &stubs {
                 self.dot(system, end, r * 0.7).paint(window);
-            }
-            for (intel, at) in &intel {
-                let width = if intel.is_fresh(self.now) { 2.0 } else { 1.0 };
-                ring(*at, glow_radius(r), width, self.intel_color(intel), window);
             }
             self.paint_rings(&places, &stubs, r, window);
         });
@@ -1457,8 +1525,34 @@ impl Scene {
             }
         });
         window.paint_layer(|window| {
+            for plate in plates.iter().filter(|_| gap < NAMES) {
+                for &n in &plate.group.nodes {
+                    disc(places[n], MARKED, color(t.text_strong), window);
+                }
+            }
+        });
+        window.paint_layer(|window| {
+            for plate in &plates {
+                plate.paint_ground(t, window);
+            }
+        });
+        // After all that has a ground: nothing covers a ring.
+        let ring_of = |&(intel, at): &(&Intel, XY)| {
+            let width = if intel.is_fresh(self.now) { 2.0 } else { 1.0 };
+            (at, glow_radius(r), width, self.intel_color(intel))
+        };
+        let rings: Vec<(XY, f32, f32, Hsla)> = intel.iter().map(ring_of).collect();
+        window.paint_layer(|window| {
+            for &(at, r, width, ink) in &rings {
+                ring(at, r, width, ink, window);
+            }
+        });
+        window.paint_layer(|window| {
             for label in &under {
                 label.paint_text(t, window, cx);
+            }
+            for plate in &plates {
+                plate.paint_signs(t, window, cx);
             }
         });
         let ring = self.ring(&places, r);
@@ -1469,6 +1563,7 @@ impl Scene {
                 dots: self.dots_under(over.iter().chain(&pointed), &places, &seen, r),
                 labels: over,
                 pointed,
+                rings,
                 ring,
                 marks,
             },
@@ -1616,7 +1711,8 @@ impl Scene {
         let mut in_line = Vec::new();
         if let Some(names) = pilots
             .get(&system)
-            .filter(|_| gap >= NAMES || all || !faces.is_empty())
+            // From afar they're on a plate.
+            .filter(|_| gap >= NAMES || all)
         {
             // Their line is the one after the name.
             in_line = faces.to_vec();
@@ -1699,9 +1795,10 @@ impl Scene {
         label.faces = (1, in_line);
         label.ores = ores;
         label.measure();
-        label.wants = self.own.get(&system).cloned().unwrap_or_default();
+        let own = self.own.get(&system).into_iter().flatten();
+        label.wants = own.map(|(own, _)| *own).collect();
         if gap < NAMES && !all {
-            label.wants.retain(|own| *own == Own::Home);
+            label.wants.clear();
         }
         label.system = Some(system);
         label.always = always;
@@ -1722,7 +1819,7 @@ impl Scene {
         map: Area,
         shaped: &mut Shaped,
         window: &Window,
-    ) -> (Vec<Label>, Option<Label>) {
+    ) -> (Vec<Label>, Option<Label>, Vec<Plate>) {
         let t = &self.tokens;
         let pilots = own::there(&self.positions, self.main.as_deref());
         let r = radius(gap);
@@ -1753,21 +1850,14 @@ impl Scene {
             let said = if new_eden { &self.news } else { &self.intel };
             let new = said.get(&system).filter(is_new).is_some();
             let far = gap < NAMES && !new && Some(n) != self.picked;
-            // Without its name, an eye still says enough, and so does a
-            // portrait or a home station; not among the
+            // Without its name, an eye still says enough; not among the
             // names of regions, where the rings are what counts.
-            let own = self.own.get(&system);
-            let marked = self.eyes.contains_key(&system)
-                || self.faces.contains_key(&system)
-                || own.is_some_and(|own| own.contains(&Own::Home));
-            let eyed = !new_eden && marked;
+            let eyed = !new_eden && self.eyes.contains_key(&system);
             if far && !eyed {
                 continue;
             }
             let mut label = self.label(n, false, places[n], gap, &pilots, shaped, window);
             if far {
-                let faces = self.faces.get(&system).into_iter().flatten();
-                label.faces.1 = faces.take(own::FACES).cloned().collect();
                 label.only_marks();
             }
             labels.push((places[n], label));
@@ -1841,6 +1931,16 @@ impl Scene {
         for &(_, end, _) in stubs.iter().filter(|_| gap < NAMES) {
             dots.add(square(end, r + DOT_AIR));
         }
+        // The rings have to be seen from there.
+        let around = glow_radius(r) + INTEL_GAP;
+        let ring = |&n: &usize| {
+            let intel = self.intel.get(&self.chart.nodes[n].system)?;
+            (!intel.only_friends).then_some((places[n], around))
+        };
+        let glows: Vec<Ring> = seen.iter().filter_map(ring).collect();
+        for &(at, around) in glows.iter().filter(|_| gap < NAMES) {
+            dots.add(square(at, around));
+        }
         // What an eye alone keeps off, and those with a ring.
         let mut eye_dots = Taken::default();
         let mut ringed = HashSet::new();
@@ -1872,6 +1972,9 @@ impl Scene {
         for (_, label) in &mut labels {
             label.add_own(&mut taken, &dots);
         }
+        // The systems whose name had room for the icons.
+        let with_own = labels.iter().filter(|(_, label)| !label.own.is_empty());
+        let with_own: HashSet<usize> = with_own.filter_map(|(_, label)| label.system).collect();
         let picked = self.picked.map(|n| self.chart.nodes[n].system);
         // The icons of all come first: labels never cost another's.
         for labelled in [false, true] {
@@ -1906,23 +2009,6 @@ impl Scene {
         let short_at = labels.iter().find(|(_, label)| label.behind);
         let short_at = short_at.map_or(0.0, |(_, label)| label.at.1);
         labels.retain(|(_, label)| !label.behind);
-        let pointed = pointed.map(|(n, mut label)| {
-            label.put(places[n], r, short, map, &beside);
-            // The card has what the others say here.
-            if let Some((named, y)) = behind.filter(|_| Some(n) == self.picked) {
-                let system = self.chart.nodes[n].system;
-                let nothing = Taken::default();
-                if let Some(sites) = self.sites_of(system, &label, named, shaped, window) {
-                    label.add_sites(sites, &BOTH, &mut Taken::default(), &nothing);
-                }
-                // Over the name, if they were.
-                let top = label.at.1;
-                if let Some(sites) = label.sites.as_mut().filter(|_| y < short_at) {
-                    sites.at.1 = top - sites.size().1;
-                }
-            }
-            label
-        });
         let mut labels: Vec<Label> = labels.into_iter().map(|(_, label)| label).collect();
         // From afar, the regions instead of the systems: off the intel if
         // there's room near, as its ring would be cut, and off what
@@ -1941,26 +2027,205 @@ impl Scene {
                 rings.add(((x - r, y - r), (x + r, y + r)));
             }
         }
-        for &(region, (x, y)) in regions.iter().filter(|_| gap < NAMES) {
-            let name = self.data.region(region).map_or("", |r| r.name.as_str());
-            let name = shaped.shape(name.to_string().into(), text::BODY, t.text_strong, window);
-            let mut label = Label::new((x, y), vec![vec![name]], false);
-            label.region = Some(region);
-            let (w, h) = label.size;
-            let mut free = |asides: &[f32], off_rings: bool| {
-                asides.iter().any(|aside| {
-                    label.at = (x - w / 2.0, y - h / 2.0 + aside);
-                    let area = label.area();
-                    taken.is_free(area) && (!off_rings || rings.is_free(area))
-                })
-            };
-            let free = free(&[0.0, -h, h, -2.0 * h, 2.0 * h], true) || free(&[0.0, -h, h], false);
-            if free {
-                taken.add(label.area());
-                labels.push(label);
+        let groups = self.groups(places, gap, &pilots, &with_own);
+        // Assets are in many places: the names stay where they are for them.
+        let first = groups.iter().filter(|g| !g.is_assets());
+        let first: Vec<usize> = first.flat_map(|g| g.nodes.iter().copied()).collect();
+        let around = |n: usize| square(places[n], r.max(MARKED) + 1.0);
+        let mut marked = Taken::default();
+        for &n in &first {
+            marked.add(around(n));
+        }
+        // The names that tell where something is come first, then what it is,
+        // then the other names, and assets where there's room left.
+        let region_of = |n: usize| self.data.systems[self.chart.nodes[n].system].region;
+        let told: HashSet<u32> = first.iter().map(|&n| region_of(n)).collect();
+        let mut plates = Vec::new();
+        for tells in [true, false] {
+            for &(region, middle) in regions.iter().filter(|_| gap < NAMES) {
+                if told.contains(&region) != tells {
+                    continue;
+                }
+                let name =
+                    self.region_name(region, middle, &taken, &rings, &marked, shaped, window);
+                if let Some(label) = name {
+                    taken.add(label.area());
+                    labels.push(label);
+                }
+            }
+            let these = || groups.iter().filter(|g| g.is_assets() != tells);
+            for &n in these().flat_map(|g| &g.nodes) {
+                taken.add(around(n));
+            }
+            for group in these().filter(|g| seen.contains(&g.nodes[0])) {
+                let dots = (gap >= APART).then_some(&eye_dots);
+                let plate = self.plate(
+                    group.clone(),
+                    (r, gap),
+                    &taken,
+                    &glows,
+                    dots,
+                    shaped,
+                    window,
+                );
+                taken.add(plate.area);
+                plates.push(plate);
             }
         }
-        (labels, pointed)
+        // Off the plates, or at least off its own.
+        let pointed = pointed.map(|(n, mut label)| {
+            let (mut all, mut its) = (beside.clone(), beside.clone());
+            for plate in &plates {
+                all.add(plate.area);
+                if plate.group.nodes.contains(&n) {
+                    its.add(plate.area);
+                }
+            }
+            label.put(places[n], r, short, map, &[&all, &its, &beside]);
+            // The card has what the others say here.
+            if let Some((named, y)) = behind.filter(|_| Some(n) == self.picked) {
+                let system = self.chart.nodes[n].system;
+                let nothing = Taken::default();
+                if let Some(sites) = self.sites_of(system, &label, named, shaped, window) {
+                    label.add_sites(sites, &BOTH, &mut Taken::default(), &nothing);
+                }
+                // Over the name, if they were.
+                let top = label.at.1;
+                if let Some(sites) = label.sites.as_mut().filter(|_| y < short_at) {
+                    sites.at.1 = top - sites.size().1;
+                }
+            }
+            label
+        });
+        (labels, pointed, plates)
+    }
+
+    /// What's on plates, by where it is on screen: all of it from afar, and
+    /// up close the icons that had no room by their system's name.
+    fn groups(
+        &self,
+        places: &[XY],
+        gap: f32,
+        pilots: &HashMap<usize, Vec<&str>>,
+        with_own: &HashSet<usize>,
+    ) -> Vec<plates::Group> {
+        let far = gap < NAMES;
+        // Its popup is there instead of its name, and says it.
+        let said =
+            |system| with_own.contains(&system) || self.linked.iter().any(|l| l.system == system);
+        let there = self.chart.nodes.iter().zip(places).enumerate();
+        let there = there.map(|(n, (node, at))| {
+            let who = pilots.get(&node.system).filter(|_| far && self.portraits);
+            let who = who.map(|names| (Sign::Characters, names.len()));
+            let own = self
+                .own
+                .get(&node.system)
+                .filter(|_| far || !said(node.system));
+            let own = own.into_iter().flatten();
+            let own = own.map(|&(own, count)| (Sign::Own(own), count));
+            (
+                n,
+                *at,
+                who.into_iter().chain(own).collect::<plates::Signs>(),
+            )
+        });
+        let there: Vec<plates::There> = there.filter(|(_, _, signs)| !signs.is_empty()).collect();
+        let within = match shares_plates(self.chart.kind, gap) {
+            true => TOGETHER,
+            false => 0.0,
+        };
+        plates::groups(&there, within)
+    }
+
+    /// The plate of a group, where there's room. `r` is a system's radius.
+    #[allow(clippy::too_many_arguments)]
+    fn plate(
+        &self,
+        group: plates::Group,
+        (r, gap): (f32, f32),
+        taken: &Taken,
+        rings: &[Ring],
+        dots: Option<&Taken>,
+        shaped: &mut Shaped,
+        window: &Window,
+    ) -> Plate {
+        let t = &self.tokens;
+        let system = self.chart.nodes[group.nodes[0]].system;
+        let faces = self.faces.get(&system).filter(|_| {
+            // Of several systems they'd be too many.
+            self.chart.kind != Kind::NewEden && group.nodes.len() == 1
+        });
+        let faces = faces.into_iter().flatten().take(own::FACES);
+        let faces: Vec<Face> = faces.cloned().collect();
+        let count = |&(sign, n): &(Sign, usize)| {
+            let (said, ink) = match sign {
+                Sign::Characters if !faces.is_empty() => {
+                    let more = n.saturating_sub(faces.len());
+                    ((more > 0).then(|| format!("+{more}")), t.primary)
+                }
+                Sign::Characters => ((n > 1).then(|| n.to_string()), t.primary),
+                // That there are any is all it says.
+                Sign::Own(Own::Assets) => (None, t.text),
+                Sign::Own(_) => ((n > 1).then(|| n.to_string()), t.text),
+            };
+            said.map(|said| (said, ink))
+        };
+        let counts = group.signs.iter().map(count).collect::<Vec<_>>();
+        let counts = counts.into_iter().map(|said| {
+            said.map(|(said, ink)| shaped.shape(said.into(), text::COUNT, ink, window))
+        });
+        let has_ring = rings.iter().any(|(at, _)| *at == group.at);
+        let r = match self.positions.iter().any(|(_, s)| *s == system) {
+            _ if has_ring => glow_radius(r) + INTEL_GAP,
+            true => (r + RING).max(SMALLEST_RING),
+            false => r,
+        } + self.room_for_ships(system, gap);
+        let mut plate = Plate {
+            counts: counts.collect(),
+            faces,
+            area: (group.at, group.at),
+            group,
+            r,
+        };
+        let way = InTheWay { taken, rings, dots };
+        plate.area = plates::place(plate.group.at, r, plate.size(), &way);
+        plate
+    }
+
+    /// A region's name near its middle: off the `rings`, and what's `marked`,
+    /// if there's room.
+    #[allow(clippy::too_many_arguments)]
+    fn region_name(
+        &self,
+        region: u32,
+        (x, y): XY,
+        taken: &Taken,
+        rings: &Taken,
+        marked: &Taken,
+        shaped: &mut Shaped,
+        window: &Window,
+    ) -> Option<Label> {
+        let name = self.data.region(region).map_or("", |r| r.name.as_str());
+        let ink = self.tokens.text_strong;
+        let name = shaped.shape(name.to_string().into(), text::BODY, ink, window);
+        let mut label = Label::new((x, y), vec![vec![name]], false);
+        label.region = Some(region);
+        let (w, h) = label.size;
+        let near = [0.0, -1.0, 1.0];
+        let further = [0.0, -1.0, 1.0, -2.0, 2.0];
+        let mut free = |downs: &[f32], sides: &[f32], off: &[&Taken]| {
+            sides.iter().any(|side| {
+                downs.iter().any(|down| {
+                    label.at = (x - w / 2.0 + side * w / 2.0, y - h / 2.0 + down * h);
+                    let area = label.area();
+                    taken.is_free(area) && off.iter().all(|t| t.is_free(area))
+                })
+            })
+        };
+        let there = free(&further, &near, &[rings, marked])
+            || free(&further, &near, &[rings])
+            || free(&near, &[0.0], &[]);
+        there.then_some(label)
     }
 
     /// The icons for under the name of `system`, and how many are neither
@@ -2277,7 +2542,7 @@ mod tests {
         let put = |at: XY, size: XY, short, beside: &Taken| {
             let mut label = Label::new(at, vec![], true);
             label.size = size;
-            label.put(at, 5.0, short, map, beside);
+            label.put(at, 5.0, short, map, &[beside]);
             let ((x, y), (right, bottom)) = label.area();
             assert!(x >= 0.0 && y >= 0.0 && right <= 400.0 && bottom <= 300.0);
             label.at
@@ -2293,6 +2558,45 @@ mod tests {
         assert_eq!(put((150.0, 150.0), (390.0, 60.0), None, &beside).0, 10.0);
         beside.add(((210.0, 0.0), (400.0, 300.0)));
         assert!(put((200.0, 150.0), (100.0, 60.0), Some(0), &beside).0 <= 100.0);
+    }
+
+    #[test]
+    fn a_name_pointed_at_keeps_off_its_plate() {
+        let map = ((0.0, 0.0), (400.0, 300.0));
+        let at = (200.0, 150.0);
+        let plate = ((212.0, 142.0), (262.0, 158.0));
+        let (mut its, mut all) = (Taken::default(), Taken::default());
+        its.add(plate);
+        all.add(map);
+        let put = |beside: &[&Taken]| {
+            let mut label = Label::new(at, vec![], true);
+            label.size = (80.0, 30.0);
+            // Its short one is where the plate is.
+            label.put(at, 5.0, Some(6), map, beside);
+            crate::map::popup::overlaps(label.area(), plate)
+        };
+        let none = Taken::default();
+        assert!(put(&[&none]));
+        assert!(!put(&[&its, &none]));
+        // Others have plates all around.
+        assert!(!put(&[&all, &its, &none]));
+        assert!(put(&[&all, &all]), "there all the same");
+    }
+
+    #[test]
+    fn a_plate_comes_before_what_is_under_it() {
+        let area = ((10.0, 10.0), (50.0, 26.0));
+        let assets = |system| (system, Shown::Own(Own::Assets), area);
+        let mut lens = Lens::default();
+        lens.names.own = vec![assets(3), (4, Shown::Faces, ((60.0, 10.0), (80.0, 26.0)))];
+        let there = pt((20.0, 15.0));
+        assert_eq!(lens.own(there), Some(assets(3)));
+        lens.names.plates = vec![(area, vec![5])];
+        assert_eq!(lens.own(there), Some((5, Shown::Plate, area)));
+        assert!(!lens.is_shared(there));
+        lens.names.plates = vec![(area, vec![5, 6])];
+        assert!(lens.is_shared(there) && !lens.is_shared(pt((70.0, 15.0))));
+        assert_eq!(lens.own(pt((70.0, 15.0))).unwrap().1, Shown::Faces);
     }
 
     #[test]

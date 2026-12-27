@@ -39,6 +39,8 @@ pub mod text {
     pub const TITLE: Pixels = px(24.);
     /// The one number a window is about.
     pub const FIGURE: Pixels = px(30.);
+    /// How many of something, on the map's plates.
+    pub const COUNT: Pixels = px(12.);
     /// A grade in a picture's corner.
     pub const BADGE: Pixels = px(10.);
 }
