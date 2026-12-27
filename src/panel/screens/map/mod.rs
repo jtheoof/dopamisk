@@ -15,6 +15,7 @@
 mod canvas;
 mod eyes;
 mod own;
+mod plates;
 mod popup;
 mod ships;
 mod view;
@@ -231,8 +232,9 @@ pub struct Map {
     /// Only of what was reported: popups open by themselves for that. A
     /// system that's watched is read again and again.
     news: Rc<Layer>,
-    /// The icons by the systems, of what my characters have there.
-    own: Rc<HashMap<usize, Vec<Own>>>,
+    /// The icons by the systems, of what my characters have there, and how
+    /// many there are of each.
+    own: Rc<HashMap<usize, Vec<(Own, usize)>>>,
     /// The window is open.
     shown: bool,
     /// The systems whose popup was closed, and when what it said then was
@@ -1208,10 +1210,10 @@ impl Map {
     fn lay_own(&mut self, cx: &mut Context<Self>) {
         let wanted = own::wanted(&self.settings);
         let places = self.shared.places.clone();
-        self.own = Rc::new(own::icons(&wanted, &places.read(cx).known));
+        self.own = Rc::new(own::counts(&wanted, &places.read(cx).known));
         let wanted = self.shown.then_some(places::Wanted {
             assets: self.settings.assets,
-            clones: self.settings.homes,
+            clones: self.settings.home_stations || self.settings.jump_clones,
         });
         // This may be called because of a change there.
         cx.defer(move |cx| places.update(cx, |p, cx| p.show(wanted, cx)));

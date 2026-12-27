@@ -720,9 +720,11 @@ pub struct MapSettings {
     /// where their assets, their home stations and jump clones are.
     pub portraits: bool,
     pub assets: bool,
-    pub homes: bool,
-    /// The same of NPC stations.
-    pub stations: bool,
+    pub home_stations: bool,
+    pub jump_clones: bool,
+    /// Still read: it was for both, up to 1.0.0.
+    #[serde(rename = "homes", skip_serializing)]
+    pub old_homes: Option<bool>,
     pub legend: bool,
     /// What a system's menu leaves out of the places to set a destination
     /// to: `NPC Stations`, or types such as `Ansiblex`.
@@ -790,6 +792,14 @@ pub enum Corner {
     BottomRight,
 }
 
+impl MapSettings {
+    fn migrate_homes(&mut self) {
+        if let Some(on) = self.old_homes.take() {
+            (self.home_stations, self.jump_clones) = (on, on);
+        }
+    }
+}
+
 impl Default for MapSettings {
     fn default() -> Self {
         MapSettings {
@@ -806,9 +816,11 @@ impl Default for MapSettings {
             tags: true,
             ships_around: true,
             portraits: true,
-            assets: true,
-            homes: true,
-            stations: false,
+            // In so many systems that they'd fill the map.
+            assets: false,
+            home_stations: true,
+            jump_clones: true,
+            old_homes: None,
             legend: true,
             left_out_places: Vec::new(),
             tab: None,
@@ -1632,6 +1644,7 @@ impl Config {
         config.migrate_modifier_key();
         config.migrate_watchers();
         config.migrate_intel();
+        config.map.migrate_homes();
         Ok(config)
     }
 
@@ -2695,6 +2708,33 @@ mod tests {
         assert_eq!(s.tabs[1].span, None);
         let back: ScanSettings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn one_switch_for_homes_and_clones_becomes_two() {
+        let mut config = Config::build_default(1920, 1080);
+        let mut read = |old: &str| {
+            config.map = MapSettings::default();
+            let written = toml::to_string(&config).unwrap();
+            let kept = |line: &&str| {
+                !["home_stations", "jump_clones", "assets ="]
+                    .iter()
+                    .any(|key| line.starts_with(key))
+            };
+            let written: Vec<&str> = written.lines().filter(kept).collect();
+            let old = format!("[map]\n{old}");
+            Config::parse(&written.join("\n").replace("[map]", &old))
+                .unwrap()
+                .map
+        };
+        for on in [true, false] {
+            let map = read(&format!("homes = {on}\nstations = true\nassets = true"));
+            assert_eq!((map.home_stations, map.jump_clones), (on, on));
+            assert!(map.assets && map.old_homes.is_none());
+        }
+        assert_eq!(read(""), MapSettings::default());
+        let apart = read("home_stations = false\njump_clones = true");
+        assert!(!apart.home_stations && apart.jump_clones && !apart.assets);
     }
 
     #[test]

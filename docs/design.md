@@ -542,6 +542,7 @@ shown, or else "Could be there".
 | header | 20 | 14 | `text-strong` | section headers ("Graphic Content Settings"), sidebar nav |
 | title | 24 | 17 | `text-strong` | window title ("Settings") |
 | figure | 30 | 21 | `text-strong` | the one number a window is about (Mining: what's left, in ISK) |
+| count | 12 | about 8 | `text`, `primary` for characters | how many of something, on the map's plates only |
 
   An earlier reading of the sizes (12 / 13 / 13 / 18 / 22) left every
   capital 1 to 2 px short of the client's.
@@ -1892,23 +1893,50 @@ intel it says "No hostiles" in `positive`, or "Unknown". Reads come every
 few seconds, so they open no card by themselves.
 
 **What's the player's, by a system's name.** After the security status, and a tower
-if there's one, icons of 14 px in `text`, in this order: `boxes` for assets,
-a house for a home station, two figures for a jump clone, the menus' square
-for NPC stations (off at first: in empire space nearly every system has
-one). Their characters there are on the line below: one has its portrait, round, 18 px,
+if there's one, icons of 14 px in `text`, in this order: a house for a home
+station, two figures for a jump clone, `boxes` for assets (off at first: they
+may be in hundreds of systems). Their characters there are on the line below: one has its portrait, round, 18 px,
 and its name in `primary`; of several there are only portraits, the main
 first, four at most, then "+2". Without a portrait it's a plain pilot. They
 have a tooltip with what it is, where and whose, and the picked card has a
 line for each kind with the same icon.
 
 A name never has less room for them: names are placed first, and each has its
-icons only if nothing is where they'd go. The system pointed at shows them in
-any case. From afar, without names, portraits and houses stay alone by their
-system, as towers do; on all of New Eden only the rings do. The options have
-a line for them, Icons, a checkbox each; if a login doesn't allow one that's
-on, a warning at its end says whose, with the way to Characters. The icon for
-assets is the only one of them that a press does something with, so it alone
-has the `hover` and `pressed` fills.
+icons only if nothing is where they'd go; if not, they're on a plate near.
+The system pointed at shows them in any case. The options have a line for
+them, Icons, a checkbox each: Home Station, Characters' Portraits, Jump
+Clones, Assets, and the legend has the same order. If a login doesn't allow
+one that's on, a warning at its end says whose, with the way to Characters.
+The icon for assets is the only one of them that a press does something with,
+so it alone has the `hover` and `pressed` fills.
+
+**What's checked is there at every zoom**, on all of New Eden too: from afar,
+where there are no names, on plates. Watchers' towers stay on a region's map
+and not on New Eden.
+
+- A plate always has the same look: 16 px high, 20 with portraits,
+  `surface-popup` with a quiet 1 px edge and corners of 2 px. A 1 px line in
+  `text-secondary` leads to the system, which has a dot in `text-strong` from
+  afar.
+- It has icons of 12 px: a house, a pilot in `primary`, two figures and
+  boxes, the others in `text`, each with how many there are if it's more than
+  one, in `count` size. Boxes have no number: that there are any is all they
+  say. A region's map has portraits of 18 px in place of the pilot, four at
+  most, then "+2".
+- Systems less than 40 px apart share a plate on New Eden, and on a region's
+  map once its systems are less than 16 px apart. All of them have the dot,
+  and the line leads to the one in the middle.
+- **Nothing covers the ring of what's reported**, neither a plate nor its line:
+  where there's no other room, the ring is drawn over them.
+- The names of regions that have a plate are placed first, then the plates,
+  as near as there's room, then the other names. Plates with assets alone are
+  last, as there are many: the rest stays where it is when they're checked.
+- Pointing at a plate says whose it is and where, by system. One of a single
+  system is as good as the system: a press picks it and a right click opens
+  its menu, but the card of its intel only opens from the system itself, as
+  that takes the plate's place. One of several has a line for each system, ten
+  at most, and says to zoom in; a press on it does nothing. The name of a
+  system pointed at keeps off its plate.
 
 **What something on the map is about is marked by corners**, as the
 client marks what's selected: those of a square around the system, off
@@ -1920,8 +1948,8 @@ them 2 px wide in `text-strong`, one whose card opened by itself 1 px in
 from gates. Rings stay what they are: intel, the player's characters, and the thin one
 of a system pointed at that has no card.
 
-**What the pointer is on**: a system's dot comes first, then a name, then
-a dot nearby, and what lights up is what a press picks. The end of a gate
+**What the pointer is on**: a plate comes first, then a system's dot, then a
+name, then a dot nearby, and what lights up is what a press picks. The end of a gate
 to another region opens it, as its name does. On New Eden the names of
 regions come before the dots, as they are over many.
 

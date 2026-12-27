@@ -71,6 +71,14 @@ use crate::structures::kinds;
 use card::Card;
 use feed::FeedButton;
 
+/// The system whose popup opens under the pointer. Not from its plate: the
+/// popup is there instead of that, so it would go from under the pointer,
+/// and be back once the popup is closed for it.
+fn asks_for_popup(hovered: Option<usize>, own: Option<(usize, Shown, Area)>) -> Option<usize> {
+    let on_plate = matches!(own, Some((_, Shown::Plate, _)));
+    hovered.filter(|_| !on_plate)
+}
+
 /// A press that moves less than this is a click, in pixels.
 const CLICK: f32 = 4.0;
 /// How far an arrow key moves the map, in pixels, and a key zooms it.
@@ -759,7 +767,11 @@ impl MapView {
         let system = match self.hit(ev.position, cx) {
             Some(Hit::Node(node)) => Some(map.chart.nodes[node].system),
             // Its name too, but not one that opens a region.
-            None => map.lens.borrow().named(ev.position),
+            None => {
+                let lens = map.lens.borrow();
+                let named = lens.named(ev.position);
+                named.filter(|_| !lens.is_shared(ev.position))
+            }
             Some(Hit::Region(_)) => None,
         };
         if let Some(system) = system {
@@ -806,6 +818,9 @@ impl MapView {
     fn release(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         if !self.drag.take().is_some_and(|d| d.is_click()) {
+            return;
+        }
+        if self.state.read(cx).lens.borrow().is_shared(ev.position) {
             return;
         }
         let hit = self.hit(ev.position, cx);
@@ -1213,20 +1228,26 @@ impl MapView {
         row()
             .child(label)
             .child(self.option(
+                "home-stations",
+                Own::Home.label(),
+                settings.home_stations,
+                |s, on| s.home_stations = on,
+            ))
+            .child(self.option(
                 "portraits",
                 "Characters' Portraits",
                 settings.portraits,
                 |s, on| s.portraits = on,
             ))
-            .child(self.option("assets", "Assets", settings.assets, |s, on| s.assets = on))
+            .child(self.option(
+                "jump-clones",
+                Own::Clone.label(),
+                settings.jump_clones,
+                |s, on| s.jump_clones = on,
+            ))
             .child(
-                self.option("homes", "Home and Jump Clones", settings.homes, |s, on| {
-                    s.homes = on
-                }),
-            )
-            .child(
-                self.option("stations", "NPC Stations", settings.stations, |s, on| {
-                    s.stations = on
+                self.option("assets", Own::Assets.label(), settings.assets, |s, on| {
+                    s.assets = on
                 }),
             )
             .children(lacks)
@@ -1393,24 +1414,37 @@ impl MapView {
                 canvas::is_close(lens.camera(&map.chart).gap(&map.chart))
             });
         let eyes = (wanted && eyed).then(|| column(size::S2).children(eyes));
-        let close = {
-            let lens = map.lens.borrow();
-            canvas::is_close(lens.camera(&map.chart).gap(&map.chart))
-        };
-        // From afar only home stations are left, and on New Eden nothing.
-        let drawn = |own: &Own| close || (*own == Own::Home && map.chart.kind != Kind::NewEden);
+        let gap = map.lens.borrow().camera(&map.chart).gap(&map.chart);
+        let close = canvas::is_close(gap);
         let on_chart = |own: &Own| {
-            let mut there = map.own.iter().filter(|(_, icons)| icons.contains(own));
+            let mut there = map
+                .own
+                .iter()
+                .filter(|(_, icons)| icons.iter().any(|(icon, _)| icon == own));
             there.any(|(system, _)| map.chart.node(*system).is_some())
         };
-        let own = Own::ALL
-            .into_iter()
-            .filter(|own| wanted && drawn(own) && on_chart(own));
+        let own = Own::ALL.into_iter().filter(|own| wanted && on_chart(own));
         let own = own.map(|own| {
             let drawn = div().flex_none().size(size::ICON);
-            entry(drawn.child(own.drawn(t).size_full()), own.label().into())
+            let drawn = drawn.child(own.drawn(t).size_full());
+            (own, entry(drawn, own.label().into()))
         });
-        let own: Vec<Div> = own.collect();
+        let mut own: Vec<(Own, Div)> = own.collect();
+        // Their portraits speak for themselves, unless there's a sign instead.
+        let who = wanted
+            && !close
+            && canvas::shares_plates(map.chart.kind, gap)
+            && map.settings.portraits
+            && (map.shared.intel.read(cx).positions.iter())
+                .any(|(_, system)| map.chart.node(*system).is_some());
+        if who {
+            let sign = gpui::svg().data(own::PILOT.1).text_color(color(t.primary));
+            let sign = div().flex_none().size(size::ICON).child(sign.size_full());
+            // After the home stations, as in the options.
+            let at = own.iter().take_while(|(own, _)| *own == Own::Home).count();
+            own.insert(at, (Own::Home, entry(sign, "Characters".into())));
+        }
+        let own: Vec<Div> = own.into_iter().map(|(_, entry)| entry).collect();
         let nothing = entries.is_empty() && hollow.is_none() && intel.is_empty();
         if nothing && eyes.is_none() && own.is_empty() && missing.is_none() {
             self.legend_at.set(None);
@@ -1654,7 +1688,7 @@ impl MapView {
         let fits = |system: &usize| {
             Some(*system) != map.picked && Some(*system) != menu_of && map.has_news(*system)
         };
-        let pointed = self.hovered.filter(fits);
+        let pointed = asks_for_popup(self.hovered, self.own).filter(fits);
         let jumps = &map.shared.intel.read(cx).jumps;
         let now = now();
         let mut new: Vec<(u32, i64, usize)> = Vec::new();
@@ -1960,6 +1994,34 @@ impl MapView {
         }
     }
 
+    /// What the plate with a line to `system` tells of: whose, and where; of
+    /// several systems a line each.
+    fn plate_says(&self, system: usize, cx: &gpui::App) -> String {
+        let map = self.state.read(cx);
+        let main = map.main(cx).map(|(name, _)| name);
+        let positions = &map.shared.intel.read(cx).positions;
+        let mut there = own::there(positions, main.as_deref());
+        if !map.settings.portraits {
+            there.clear();
+        }
+        let who = |system: usize| there.get(&system).map_or(&[][..], Vec::as_slice);
+        let name = |system: usize| map.data.systems[system].name.as_str();
+        let lens = map.lens.borrow();
+        if let several @ [_, _, ..] = lens.on_plate(system) {
+            let line = |&system: &usize| {
+                let own = map.own.get(&system).map_or(&[][..], Vec::as_slice);
+                own::in_a_line(name(system), who(system), own)
+            };
+            return own::of_several(several.iter().map(line).collect());
+        }
+        let places = map.shared.places.read(cx).known.clone();
+        let own = own::wanted(&map.settings);
+        let own = own.iter().map(|own| own.says(places.known_in(system)));
+        let lines = [name(system).to_string(), who(system).join(", ")];
+        let lines = lines.into_iter().chain(own).filter(|said| !said.is_empty());
+        lines.collect::<Vec<_>>().join("\n")
+    }
+
     /// What the pointer is on by a system's name, in words.
     fn own_tip(&self, t: &Tokens, cx: &gpui::App) -> Option<Stateful<Div>> {
         let (system, shown, (from, to)) = self.own.filter(|_| self.drag.is_none())?;
@@ -1971,7 +2033,7 @@ impl MapView {
         let says = match shown {
             Shown::Own(own) => {
                 let places = map.shared.places.read(cx).known.clone();
-                let says = own.says(system, places.known_in(system));
+                let says = own.says(places.known_in(system));
                 match leads {
                     true => format!("{says}\nClick to show them in Assets."),
                     false => says,
@@ -1988,6 +2050,7 @@ impl MapView {
                 let names = there.get(&system)?.iter().map(name);
                 names.collect::<Vec<_>>().join("\n")
             }
+            Shown::Plate => self.plate_says(system, cx),
             Shown::Site(i) => {
                 let site = map.sites.get(&system)?.get(i)?;
                 let state = card::state(site, now());
@@ -2095,6 +2158,7 @@ impl MapView {
             origin: map.lens.borrow().origin,
             ships_around: map.settings.ships_around,
             own: map.own.clone(),
+            portraits: map.settings.portraits,
             faces: self.faces.clone(),
             icons: Box::new(icons),
             site_labels: map.settings.site_labels,
@@ -2379,7 +2443,7 @@ mod search_tests {
 fn lacks(settings: &MapSettings, known: &Known) -> Option<String> {
     let uses = [
         (settings.assets, Use::Assets),
-        (settings.homes, Use::Clones),
+        (settings.home_stations || settings.jump_clones, Use::Clones),
     ];
     let uses: Vec<Use> = (uses.iter())
         .filter_map(|(on, what)| on.then_some(*what))
@@ -2415,6 +2479,14 @@ mod own_tests {
     use crate::eve_login::Login;
 
     #[test]
+    fn a_plate_opens_no_popup_in_its_own_place() {
+        let on = |shown| Some((7, shown, ((0.0, 0.0), (9.0, 9.0))));
+        assert_eq!(asks_for_popup(Some(7), on(Shown::Plate)), None);
+        assert_eq!(asks_for_popup(Some(7), on(Shown::Faces)), Some(7));
+        assert_eq!(asks_for_popup(Some(7), None), Some(7));
+    }
+
+    #[test]
     fn says_whose_login_lacks_what() {
         let settings = MapSettings::default();
         let known = |uses: &[Use]| Known::Read(vec![Login::made_up(1, "Ana Prime", uses)]);
@@ -2426,7 +2498,8 @@ mod own_tests {
         assert_eq!(lacks(&settings, &Known::Unread), None);
         let off = MapSettings {
             assets: false,
-            homes: false,
+            home_stations: false,
+            jump_clones: false,
             ..settings
         };
         assert_eq!(lacks(&off, &Known::Read(Vec::new())), None);
