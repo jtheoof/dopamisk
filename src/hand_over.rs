@@ -558,6 +558,7 @@ fn swap_all(
          hl.config({{ cursor = {{ no_warps = true }} }})\n\
          local ok, err = pcall(function()\n{swaps}{again}end)\n\
          hl.config({{ cursor = {{ no_warps = warps }} }})\n\
+         {STILL}\n\
          dopamisk_restart:set_enabled(false)\n\
          if not ok then error(err) end"
     )
@@ -596,6 +597,24 @@ local function join(from, to)
     if w.address == shown then hl.dispatch(hl.dsp.group.active({ index = i, window = to })) end
   end
 end"#;
+
+/// As the previews of the old one close, Hyprland focuses the window under the
+/// cursor, as if the mouse had moved there. For that moment the focus doesn't
+/// follow the mouse, nor between a tile and a floating window, which is a
+/// setting of its own. A timer of Hyprland's ends it, whatever becomes of us; an
+/// earlier restart's may still run, so what's to come back is kept once.
+const STILL: &str = r#"pcall(function()
+  local follows = dopamisk_follows or {
+    follow_mouse = hl.get_config("input.follow_mouse"),
+    float_switch_override_focus = hl.get_config("input.float_switch_override_focus"),
+  }
+  hl.timer(function()
+    if dopamisk_follows then hl.config({ input = dopamisk_follows }) end
+    dopamisk_follows = nil
+  end, { timeout = 1000, type = "oneshot" })
+  dopamisk_follows = follows
+  hl.config({ input = { follow_mouse = 0, float_switch_override_focus = 0 } })
+end)"#;
 
 /// In the new Dopamisk: wait until the `old` one is gone. If the command was
 /// killed, its work is done here. Then every window is in view. Not for the UI
@@ -670,6 +689,20 @@ mod tests {
         // Laid out once more, or it would lie over its gaps.
         let swap = "swap(\"address:0xa\", \"address:0xb\")\nlay(\"address:0xb\")\n";
         assert_eq!(swaps(was, "0xc"), swap);
+    }
+
+    #[test]
+    fn hyprland_gives_the_mouse_its_way_back_by_itself() {
+        let lua = swap_all(&HashMap::new(), &HashMap::new(), None);
+        // Also if a swap failed: the old one is killed all the same.
+        let (_, end) = lua.split_once(STILL).unwrap();
+        assert!(end.contains("if not ok"));
+        // Nothing is changed before there's a timer to undo it.
+        let (timer, off) = (
+            STILL.find("hl.timer"),
+            STILL.find("follow_mouse = 0, float_switch_override_focus = 0"),
+        );
+        assert!(timer.is_some() && timer < off);
     }
 
     #[test]
