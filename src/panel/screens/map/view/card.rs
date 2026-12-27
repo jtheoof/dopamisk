@@ -1064,11 +1064,14 @@ impl MapView {
                 };
                 let worth = mining::worth(*ore, &map.prices.each);
                 let help = match worth {
-                    Some(worth) if worth.compressed => format!(
-                        "EVE has no average price for {name}: this is the one of \
-                         Compressed {name}, for each m³ of ore as it's mined."
+                    Some(worth) if worth.raw => format!(
+                        "EVE has no average price for Compressed {name}: this is the one of \
+                         the raw ore, for each m³ of it."
                     ),
-                    _ => format!("EVE's average price of {name}, for each m³ of it."),
+                    _ => format!(
+                        "EVE's average price of Compressed {name}, for each m³ of ore as it's \
+                         mined: raw ore is hardly traded. It isn't what a buyer pays."
+                    ),
                 };
                 let said = match worth {
                     Some(worth) => worth.said(),

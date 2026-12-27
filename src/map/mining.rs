@@ -191,21 +191,23 @@ pub fn all(sites: &[Site], filter: Filter, pictured: &[u32], now: i64) -> Vec<No
 pub struct Worth {
     /// In ISK, for each m³ that's mined.
     pub each_m3: f64,
-    /// It's the price of the compressed ore: the raw one has none.
-    pub compressed: bool,
+    /// It's the price of the raw ore: EVE has none for the compressed one,
+    /// which is what's traded.
+    pub raw: bool,
 }
 
 pub fn worth(ore: u32, prices: &HashMap<u32, f64>) -> Option<Worth> {
     let volume = eve_data::types().get(ore)?.volume;
     let price = |id: u32| prices.get(&id).filter(|p| **p > 0.0 && volume > 0.0);
-    let raw = price(ore).map(|p| (*p, false));
-    let (price, compressed) = raw.or_else(|| {
-        let id = eve_data::sites().compressed(ore)?;
-        Some((*price(id)?, true))
-    })?;
+    // One unit of it is one compressed.
+    let pressed = eve_data::sites().compressed(ore).and_then(price);
+    let (price, raw) = match pressed {
+        Some(price) => (price, false),
+        None => (price(ore)?, true),
+    };
     Some(Worth {
         each_m3: price / volume,
-        compressed,
+        raw,
     })
 }
 
@@ -469,16 +471,16 @@ mod tests {
         let ore = |name| eve_data::sites().ores(name)[0];
         let (nocxite, veldspar) = (ore("Nocxite"), ore("Veldspar"));
         let pressed = eve_data::sites().compressed(nocxite).unwrap();
-        let prices = HashMap::from([(veldspar, 9.6), (pressed, 7_428.0)]);
-        let said = |ore| worth(ore, &prices).map(|w| (w.said(), w.compressed));
-        assert_eq!(said(veldspar), Some(("about 96 ISK per m³".into(), false)));
+        let prices = HashMap::from([(veldspar, 9.6), (nocxite, 2_000.0), (pressed, 7_428.0)]);
+        let said = |ore| worth(ore, &prices).map(|w| (w.said(), w.raw));
+        assert_eq!(said(veldspar), Some(("about 96 ISK per m³".into(), true)));
         // One unit of it is one compressed; the room is the raw one's.
         let nocxite = said(nocxite);
-        assert_eq!(nocxite, Some(("about 1,857 ISK per m³".into(), true)));
+        assert_eq!(nocxite, Some(("about 1,857 ISK per m³".into(), false)));
         assert_eq!(said(ore("Mercoxit")), None);
         let cheap = Worth {
             each_m3: 4.24,
-            compressed: false,
+            raw: false,
         };
         assert_eq!(cheap.said(), "about 4.2 ISK per m³");
         assert_eq!(volume(veldspar).as_deref(), Some("0.1 m³ per unit"));
