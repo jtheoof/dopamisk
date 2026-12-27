@@ -1,7 +1,8 @@
 //! The Display screen, in three pages. Previews: how Dopamisk shows the running
 //! clients (preview windows or the client list, on which monitor), where each
 //! preview is and the cycle order (`canvas`), and the previews' options, size,
-//! opacity and frame rate. Dock and Tray: what opens Dopamisk's windows.
+//! opacity and frame rate. Dock, Tray, Updates: what opens Dopamisk's
+//! windows, and whether it looks for new versions.
 //! Theme (`theme`): their colours.
 //!
 //! Each change goes to the running previews at once, through the shared
@@ -55,7 +56,7 @@ const MODES: [DisplayMode; 2] = [DisplayMode::Previews, DisplayMode::List];
 const SIDES: [DockSide; 3] = [DockSide::Off, DockSide::Left, DockSide::Right];
 
 /// Its pages, and what links call them.
-const PAGES: [&str; 3] = ["Previews", "Dock and Tray", "Theme"];
+const PAGES: [&str; 3] = ["Previews", "Dock, Tray, Updates", "Theme"];
 
 /// What the preview manager publishes in the live settings for the
 /// panel: empty or `None` where it doesn't apply (the panel then hides
@@ -187,6 +188,11 @@ impl Display {
 
     fn set_start_in_tray(&mut self, on: bool, cx: &mut Context<Self>) {
         self.shared.edit(cx, move |c| c.start_in_tray = on);
+    }
+
+    fn set_check_for_new_versions(&mut self, on: bool, cx: &mut Context<Self>) {
+        // The panel's tick starts a check, or forgets what was found.
+        self.shared.edit(cx, move |c| c.check_for_new_versions = on);
     }
 
     /// The values `field` can take now.
@@ -1081,6 +1087,17 @@ impl DisplayView {
         }
         sec
     }
+
+    fn updates_section(&self, config: &Config) -> Section {
+        Section::new("Updates")
+            .subtitle("Ask GitHub for a newer version when Dopamisk starts.")
+            .child(self.checkbox(
+                "check-for-new-versions",
+                "Check for New Versions",
+                config.check_for_new_versions,
+                Display::set_check_for_new_versions,
+            ))
+    }
 }
 
 impl Render for DisplayView {
@@ -1105,8 +1122,10 @@ impl Render for DisplayView {
             }
         } else if page == 1 {
             columns([
-                self.dock_section(&config, cx),
-                self.tray_section(&config, cx),
+                column(size::SECTION_GAP).child(self.dock_section(&config, cx)),
+                column(size::SECTION_GAP)
+                    .child(self.tray_section(&config, cx))
+                    .child(self.updates_section(&config)),
             ])
         } else {
             div().child(self.theme.clone())

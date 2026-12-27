@@ -328,6 +328,10 @@ pub struct Config {
     /// window (e.g. for autostart).
     #[serde(default)]
     pub start_in_tray: bool,
+    /// Ask GitHub for a newer version when Dopamisk starts. Off: GitHub is
+    /// never asked.
+    #[serde(default = "default_check_for_new_versions")]
+    pub check_for_new_versions: bool,
     /// The character whose settings the Sync tab copies to the others
     /// (the "main" box in the Characters tab).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1365,6 +1369,10 @@ fn default_show_previews() -> bool {
     true
 }
 
+fn default_check_for_new_versions() -> bool {
+    true
+}
+
 fn default_mark_fleet_commanders() -> bool {
     true
 }
@@ -1574,6 +1582,7 @@ impl Config {
             dock: DockSettings::default(),
             close_to_tray: false,
             start_in_tray: false,
+            check_for_new_versions: true,
             main_character: None,
             route_characters: None,
             eve_settings_dir: None,
@@ -1960,6 +1969,23 @@ mod tests {
     }
 
     #[test]
+    fn new_versions_are_checked_for_unless_it_is_turned_off() {
+        let text = toml::to_string_pretty(&Config::build_default(1920, 1080)).unwrap();
+        let mut file: toml::Table = toml::from_str(&text).unwrap();
+        // A config from before the setting.
+        file.remove("check_for_new_versions");
+        let old = Config::parse(&file.to_string()).unwrap();
+        assert!(old.check_for_new_versions);
+
+        let off = Config {
+            check_for_new_versions: false,
+            ..old
+        };
+        let text = toml::to_string_pretty(&off).unwrap();
+        assert!(!Config::parse(&text).unwrap().check_for_new_versions);
+    }
+
+    #[test]
     fn an_intel_window_saved_on_its_systems_tab_still_loads() {
         // As 2.x wrote it, before Systems went to the map.
         let old = "[map]\nfeed_open = true\n\n[intel]\n\n[[intel.windows]]\nnumber = 1\n\
@@ -2052,6 +2078,7 @@ mod tests {
             dock: DockSettings::default(),
             close_to_tray: false,
             start_in_tray: false,
+            check_for_new_versions: true,
             main_character: None,
             route_characters: None,
             eve_settings_dir: None,
@@ -2125,6 +2152,7 @@ mod tests {
             dock: DockSettings::default(),
             close_to_tray: false,
             start_in_tray: false,
+            check_for_new_versions: true,
             main_character: None,
             route_characters: None,
             eve_settings_dir: None,
@@ -2197,6 +2225,7 @@ mod tests {
             dock: DockSettings::default(),
             close_to_tray: false,
             start_in_tray: false,
+            check_for_new_versions: true,
             main_character: None,
             route_characters: None,
             eve_settings_dir: None,
