@@ -553,6 +553,9 @@ impl Mining {
         } else {
             self.book.replace_in(&Source::Scan, &[id], reports)
         };
+        if scan.whole {
+            self.book.is_whole(&Source::Scan, id, scan.heard);
+        }
         self.asking = None;
         self.took(Source::Scan, what, undo, cx);
     }

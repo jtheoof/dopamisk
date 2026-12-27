@@ -26,6 +26,7 @@ mod scanner;
 mod session_names;
 mod ship_symbols;
 mod shortcuts;
+mod site_sources;
 mod sound_picker;
 mod source_form;
 mod tackled;

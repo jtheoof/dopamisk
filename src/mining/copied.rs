@@ -49,8 +49,13 @@ pub struct Scan {
     pub sites: Vec<Named>,
     /// The one its pilot is in.
     pub near: Option<Near>,
+    /// What the Probe Scanner tells each of them by.
+    pub ids: Vec<String>,
     /// One result alone: the rest of them is as it was.
     pub single: bool,
+    /// It's the whole list, as far as one can tell: it has more than mines in
+    /// it. Who picks some rows, or filters the list, does that for the ore.
+    pub whole: bool,
     pub heard: i64,
 }
 
@@ -65,15 +70,17 @@ pub struct Near {
 impl Scan {
     /// What it says, if it's of `system`.
     pub fn reports(&self, system: u32) -> Vec<Report> {
-        let report = |site: &Named| Report {
+        let report = |(site, id): (&Named, &String)| Report {
             system,
             name: site.name.clone(),
             kind: site.kind,
             state: State::Available,
             respawn: None,
             heard: self.heard,
+            since: None,
+            id: Some(id.clone()),
         };
-        self.sites.iter().map(report).collect()
+        self.sites.iter().zip(&self.ids).map(report).collect()
     }
 }
 
@@ -97,12 +104,19 @@ pub fn read(text: &str, html: impl FnOnce() -> Option<String>, now: i64) -> Opti
             .filter_map(|found| Some((found, sites().find(found.name)?)))
             .collect();
         let near = near(&sites);
+        let whole = !single && sites.len() < results.len();
+        let ids = sites
+            .iter()
+            .map(|(found, _)| found.id.to_string())
+            .collect();
         let sites: Vec<Named> = sites.into_iter().map(|(_, site)| site).collect();
         // A list without any may be filtered: it doesn't say there are none.
         return (!sites.is_empty()).then_some(Copied::Scan(Scan {
             sites,
             near,
+            ids,
             single,
+            whole,
             heard: now,
         }));
     }
@@ -203,6 +217,8 @@ fn hub(lines: &[&str], now: i64) -> Option<Copied> {
         state: State::There,
         respawn: None,
         heard: now,
+        since: None,
+        id: None,
     });
     Some(Copied::Hub {
         system,

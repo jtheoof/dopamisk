@@ -13,12 +13,19 @@ from what you can see yourself:
 Websites are set up in Dopamisk's settings, under **Mining**. If you run one
 yourself, see [For those who run a website](#for-those-who-run-a-website).
 
-When several of them know the same site, the newest word counts. Nobody tells
-when a mined out site is back: once its time is over, Dopamisk shows it as
-available again and says "back by now", as nobody has seen it yet. "Back in 4h
-21m at most" means that nobody said when it was mined out: it can be sooner.
-And "could be there" means that the system has the site, but not whether it's
-mined out: these systems have a hollow dot.
+A site is on the map once, whoever knows of it: a website may call it by the
+sovereignty hub's upgrade ("Mexallon Prospecting Array 3"), the Probe Scanner
+by its own name ("Large Kylixium Deposit"), and Dopamisk shows the latter. On
+a system's card, small icons after a site's state show who knows of it: three
+circles for your scan, a globe for a website or a table copied from one. If
+they don't agree, the newest word counts and its icon is the bright one; point
+at them for what each says, a hub too.
+
+Nobody tells when a mined out site is back: once its time is over, Dopamisk
+shows it as available again and says "back by now", as nobody has seen it yet.
+"Back in 4h 21m at most" means that nobody said when it was mined out: it can
+be sooner. And "could be there" means that the system has the site, but not
+whether it's mined out: these systems have a hollow dot.
 
 ## What you copy
 
@@ -26,7 +33,11 @@ Nothing to set up. Copy, and it's on the map:
 
 - **Probe Scanner results**: click one, `Ctrl+A`, `Ctrl+C`. The ore and ice
   sites go on the map, in the system your character is in. If Dopamisk can't
-  tell which that is, it asks you in the settings. They count for a day.
+  tell which that is, it asks you in the settings. They count for a day. If
+  you copy the whole list, with its signatures or other sites, what a website
+  or a hub has there and your scan hasn't is "Not in your scan 5m ago". A copy
+  with ore sites only says nothing of others: it may be some rows, or your
+  filter.
 - **The upgrades of a sovereignty hub**, copied in its window: those that
   make mining sites. An upgrade doesn't say whether its site is mined out, so
   these systems have a hollow dot, "Upgrade installed". They count until you

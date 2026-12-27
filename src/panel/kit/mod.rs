@@ -139,6 +139,8 @@ pub mod icons {
     pub const MINING: IconName = IconName::Pickaxe;
     pub const SCANNER: IconName = IconName::Radar;
     pub const PASTE: IconName = IconName::ClipboardPaste;
+    /// A website that tells of mining sites.
+    pub const GLOBE: IconName = IconName::Globe;
     pub const HOME: IconName = IconName::House;
     pub const COPY: IconName = IconName::Copy;
     /// Brings a client to the front.
@@ -251,6 +253,11 @@ pub mod icons {
         gpui_component::Icon::empty().path(super::assets::TOWER_EYE)
     }
 
+    /// The player's own Probe Scanner results.
+    pub fn probe() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::PROBE)
+    }
+
     /// Dopamisk itself, where it says something: the pill, in one colour.
     pub fn dopamisk() -> gpui_component::Icon {
         gpui_component::Icon::empty().path(super::assets::DOPAMISK)
@@ -314,6 +321,7 @@ pub mod assets {
             RotateCw,
             ListRestart,
             FoldVertical,
+            Globe,
             Funnel,
             // The pages of the EVE tab.
             Drone,
@@ -370,6 +378,10 @@ pub mod assets {
     pub const TOWER_EYE: &str = "icons/dopamisk/tower-eye.svg";
     const TOWER_EYE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4Q8 -.6 14 4Q8 8.600 2 4z"/><path d="M8 2.600v2.800" stroke-width="1.600"/><path d="M6.700 8.200 5.600 14.500M9.300 8.200l1.100 6.300M4 14.500h8"/></svg>"#;
 
+    /// Probes in formation: what they scan overlaps.
+    pub const PROBE: &str = "icons/dopamisk/probe.svg";
+    const PROBE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.300"><circle cx="8" cy="5.750" r="4.600"/><circle cx="5.400" cy="10.250" r="4.600"/><circle cx="10.600" cy="10.250" r="4.600"/></svg>"#;
+
     pub const DOPAMISK: &str = "icons/dopamisk/dopamisk.svg";
     const DOPAMISK_SVG: &[u8] = include_bytes!("../../../assets/icon-tray.svg");
 
@@ -424,6 +436,9 @@ pub mod assets {
             }
             if path == TOWER_EYE {
                 return Ok(Some(Cow::Borrowed(TOWER_EYE_SVG)));
+            }
+            if path == PROBE {
+                return Ok(Some(Cow::Borrowed(PROBE_SVG)));
             }
             if path == DOPAMISK {
                 return Ok(Some(Cow::Borrowed(DOPAMISK_SVG)));

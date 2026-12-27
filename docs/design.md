@@ -472,23 +472,45 @@ rest.
 
 On the card a site is a 24 px row: a caret, its icon at 20 px (grey and dimmed
 if it's mined out, its place empty if the name doesn't say what's there), its
-name, and how it is at the right. The name's tooltip says who told of it and
-when. A press, Enter or Space opens it, one at a time, to 20 px lines in line
-with its name: for each ore the m³ of a unit and about how many ISK a m³ is
-worth, how long it takes to come back, and the source. Of a site whose contents
-are known (`docs/eve-data.md`) it says instead what a full one holds: "13M m³, 232
+name, how it is at the right, and who knows of it. A press, Enter or Space
+opens it, one at a time, to 20 px lines in line with its name: for each ore
+the m³ of a unit and about how many ISK a m³ is worth, how long it takes to
+come back, the upgrade it's "From", and a line for each source: what it says
+and how long ago, or the ID in the Probe Scanner. Of a site whose contents are
+known (`docs/eve-data.md`) it says instead what a full one holds: "13M m³, 232
 ISK per m³", its ores without their grades, dearest first, each with its m³ and
-what one is worth in `text-secondary`, "17M m³ · 158", and its ISK, and its name
-"In the Game" if it's listed by its array's. While it's available its row then
-says "up to 3.02B" and not "Available": never more than that, as nobody knows how
-much is left. It's "about 56M" where the amounts are from before EVE changed its
-ore sites, and a line under "Full Site" says so in `text-secondary`, "From before
-Catalyst (June 2024)". The tooltip of "about" says what that means. Without
-contents, a site named after its one ore says "about 240 ISK per m³". The open row
-has the pickaxe at its right, 24 px, "Open in Mining", if there's something to
-open. The card gets longer at its bottom, so its rows stay where they are. Without
-room there the sites scroll, and it only grows at its top if what's open wouldn't
-fit. A card with sites is never the narrow one: their names are long.
+what one is worth in `text-secondary`, "17M m³ · 158", and its ISK. While it's
+available its row then says "up to 3.02B" and not "Available": never more than
+that, as nobody knows how much is left. It's "about 56M" where the amounts are
+from before EVE changed its ore sites, and a line under "Full Site" says so in
+`text-secondary`, "From before Catalyst (June 2024)". The tooltip of "about" says what
+that means. Without
+contents, a site named after its one ore says "about 240 ISK per m³". The open row has the pickaxe at its right, 24 px, "Open in Mining", if
+there's something to open. The card gets longer at its bottom, so its rows
+stay where they are. Without room there the sites scroll, and it only grows at
+its top if what's open wouldn't fit. A card with sites is never the narrow
+one: their names are long.
+
+A site is one row, whoever tells of it and by whichever name: the game's, as
+in the Probe Scanner, also where a website or a hub has its upgrade's. The
+newest word counts, from when a source first said it, as a website is asked
+again and again. A Probe Scanner copy with more than ore sites in it is the
+whole list: what others said was there before, and it doesn't have, is "Not in
+your scan 5m ago", last, its name in `text-secondary`, and neither available
+nor on the map, until somebody tells of it anew, it had the time to come back,
+or the scan is a day old. A copy of ore sites only may be some rows, or a
+filtered list, and says nothing of the others.
+
+**Who knows of it** is an icon each, 14 px, at the end of the row, in a place
+of its own that's the same on all rows: three overlapping circles, probes in
+formation, for your scan, and a globe for websites and tables copied from one.
+Both in `text-secondary`, they agree, and nothing else says so. If they don't,
+the one whose word counts is in `text-strong` and the other in
+`text-disabled`. A hub has none: it doesn't know whether the site is there
+now, and where it's all there is the row says "Upgrade installed". Their
+tooltip, the name's as well, has a line for each source: "In your scan 5m ago,
+ID ABC-123". Where all of a card's sites have the same one there are none.
+They aren't on the map.
 
 The price is EVE's average one, "about" as it's no offer. The compressed
 ore's by the m³ of the raw one, as raw ore is hardly traded, or the raw one's if

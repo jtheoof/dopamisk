@@ -2,6 +2,7 @@
 //! mined out, and what's said of it by a system's name.
 
 use super::colors::{Hollow, Note, Painted, AVAILABLE, MINED};
+use crate::clock::ago;
 use crate::eve_data;
 use crate::mining::book::{Back, Now, Site, Source};
 use crate::mining::price::Worth;
@@ -33,7 +34,10 @@ enum Has {
 }
 
 fn has(sites: &[Site], filter: Filter) -> Option<Has> {
+    // What the player's own scan didn't have says nothing of the rest.
+    let there = |s: &&Site| !matches!(s.now, Now::Missing(_));
     let sites = sites.iter().filter(|s| filter.takes(s.kind));
+    let sites = sites.filter(there);
     let has = sites.map(|s| match s.now {
         now if now.is_available() => Has::Available,
         Now::There => Has::Maybe,
@@ -96,15 +100,29 @@ fn is_upgrade(site: &Site) -> bool {
 
 /// What a site is like now, in words.
 pub fn state(site: &Site, now: i64) -> String {
-    match site.now {
+    word(site.now, is_upgrade(site), now)
+}
+
+/// The same of what one source says, a hub or not.
+pub fn word(state: Now, is_hub: bool, now: i64) -> String {
+    match state {
         Now::Available => "available".into(),
         Now::Expected(_) => "back by now".into(),
         Now::Mined(Back::At(t)) => format!("back in {}", span(t - now)),
         Now::Mined(Back::By(t)) => format!("back in {} at most", span(t - now)),
         Now::Mined(Back::Unknown) => "mined out".into(),
-        Now::There if is_upgrade(site) => "upgrade installed".into(),
+        Now::There if is_hub => "upgrade installed".into(),
         Now::There => "could be there".into(),
+        Now::Missing(at) => format!("not in your scan {} ago", ago(now - at)),
     }
+}
+
+/// For what starts with a small letter after a site's name on the map, and
+/// is alone elsewhere.
+pub fn capital(said: &str) -> String {
+    let mut chars = said.chars();
+    let first = chars.next().map(|c| c.to_uppercase().to_string());
+    first.unwrap_or_default() + chars.as_str()
 }
 
 /// The sites that need no words by a system's name.
@@ -179,7 +197,7 @@ pub fn all(sites: &[Site], filter: Filter, pictured: &[u32], now: i64) -> Vec<No
     let sites: Vec<&Site> = sites.iter().filter(|s| filter.takes(s.kind)).collect();
     lines(&sites, ALL_LINES, |site| {
         let ore = site.ores.first().filter(|ore| pictured.contains(ore));
-        let gone = matches!(site.now, Now::Mined(_));
+        let gone = matches!(site.now, Now::Mined(_) | Now::Missing(_));
         Note {
             ore: ore.map(|ore| (*ore, gone)),
             ..line(site, site.name.clone(), now)
@@ -264,6 +282,8 @@ mod tests {
             respawn: None,
             source,
             heard: 0,
+            upgrade: None,
+            words: Vec::new(),
         }
     }
 

@@ -247,6 +247,8 @@ pub fn read(table: &Table, picks: &Picks, heard: i64) -> Reading {
                 state,
                 respawn,
                 heard,
+                since: None,
+                id: None,
             });
         }
     }

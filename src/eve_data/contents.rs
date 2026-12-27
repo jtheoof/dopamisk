@@ -88,6 +88,21 @@ impl Contents {
         (self.sites.iter()).find(|s| is(&s.name) || s.array.as_deref().is_some_and(is))
     }
 
+    /// What the site called `name` in a system of that security is called in the
+    /// game, where that's known: a website may have the name of the upgrade
+    /// that brings it.
+    pub fn in_game(&self, name: &str, security: f32) -> Option<&str> {
+        let full = self.at(name, security).or_else(|| self.of(name));
+        full.map(|full| full.name.as_str())
+    }
+
+    /// Whether that's what the upgrade is called that brings a site.
+    pub fn is_array(&self, name: &str) -> bool {
+        let named = key(name);
+        let mut arrays = self.sites.iter().filter_map(|s| s.array.as_deref());
+        arrays.any(|array| key(array) == named)
+    }
+
     /// What's mined for a mineral at the site its array brings: "Mexallon
     /// Prospecting Array 3" is of Kylixium. Any other type is itself.
     pub fn mined_for(&self, id: u32) -> u32 {
@@ -137,6 +152,24 @@ mod tests {
             {
                 assert!(sites().find(name).is_some_and(|s| s.known), "{name}");
             }
+        }
+    }
+
+    #[test]
+    fn what_a_site_is_called_in_the_game() {
+        let named = |name, security| contents().in_game(name, security);
+        let large = Some("Large Kylixium Deposit");
+        assert_eq!(named("mexallon prospecting array 3", -0.4), large);
+        assert_eq!(named("Large Kylixium Deposit", -0.4), large);
+        assert_eq!(named("white glaze belt", 0.4), Some("White Glaze Belt"));
+        let small = Some("Small Hezorime Deposit");
+        assert_eq!(named("Zydrine Prospecting Array 1", -0.4), small);
+        assert_eq!(named("Mexallon Prospecting Array 1", -0.4), None, "unknown");
+        for site in &contents().sites {
+            assert!(!contents().is_array(&site.name));
+            let Some(array) = &site.array else { continue };
+            assert!(contents().is_array(array));
+            assert_eq!(named(array, -0.4), Some(site.name.as_str()));
         }
     }
 
