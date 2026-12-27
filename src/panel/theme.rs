@@ -1,5 +1,5 @@
-//! The panel's theme in gpui: the main character's EVE theme as a gpui
-//! global, the tokens for a window (tinted or neutral, see "Active window
+//! The panel's theme in gpui: the one chosen in Settings, or the EVE theme of
+//! the main or another character, as a gpui global, the tokens for a window (tinted or neutral, see "Active window
 //! tint" in docs/design.md), the type scale and spacing, and the GPUI Kit
 //! theme restyled to match. Every size and colour a screen or widget uses
 //! comes from here or from `tokens`.
@@ -7,13 +7,15 @@
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
+use futures::StreamExt as _;
 use gpui::{px, App, AppContext as _, Entity, Global, Hsla, SharedString, Window};
 use gpui_component::Theme as KitTheme;
 
 use super::eve_flags::Flags;
-use super::eve_theme::{self, EveTheme, Source};
+use super::eve_theme::{self, EveTheme, Source, Trouble};
 use super::store::Store;
 use super::tokens::{Rgb, Tokens};
+use crate::config::Config;
 
 /// How often the EVE settings files are checked for a theme change.
 const POLL: Duration = Duration::from_secs(2);
@@ -374,6 +376,8 @@ pub fn color(c: Rgb) -> Hsla {
 /// The theme every Dopamisk window follows.
 pub struct Theme {
     pub eve: EveTheme,
+    /// What EVE's files say, whatever is shown.
+    found: Found,
     tinted: Tokens,
     neutral: Tokens,
     /// EVE Sans Neue's family, or the system font's.
@@ -382,12 +386,106 @@ pub struct Theme {
 
 impl Global for Theme {}
 
+/// The themes read from EVE's files.
+#[derive(Clone, Default, PartialEq)]
+struct Found {
+    main: Read,
+    /// The other character's that's followed, if there's one.
+    other: Read,
+}
+
+/// Whose theme was looked for, and what came of it: None if the character's
+/// settings aren't found.
+#[derive(Clone, Default, PartialEq)]
+struct Read {
+    who: Option<String>,
+    theme: Option<EveTheme>,
+}
+
+/// What there is to say of the character's theme that's used, or would be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InGame {
+    /// It's still looked for.
+    Looking,
+    Known,
+    /// The character's settings aren't found, or can't be read.
+    NotFound,
+    /// It's one that Dopamisk doesn't know.
+    Unknown,
+}
+
+impl Found {
+    fn read(&self, config: &Config) -> &Read {
+        match other_followed(config) {
+            Some(_) => &self.other,
+            None => &self.main,
+        }
+    }
+
+    /// The one that's followed.
+    fn followed(&self, config: &Config) -> Option<&EveTheme> {
+        self.read(config).theme.as_ref()
+    }
+
+    fn in_game(&self, config: &Config) -> InGame {
+        let read = self.read(config);
+        let who = other_followed(config).or(config.main_character.as_deref());
+        if read.who.as_deref() != who {
+            return InGame::Looking;
+        }
+        match read.theme.as_ref().map(|t| t.trouble) {
+            Some(None) => InGame::Known,
+            Some(Some(Trouble::Unknown)) => InGame::Unknown,
+            Some(Some(Trouble::Unread)) | None => InGame::NotFound,
+        }
+    }
+
+    /// The one to show. The flags are the main's in any case: they're of its
+    /// overview.
+    fn shown(&self, config: &Config) -> EveTheme {
+        let main = self.main.theme.clone().unwrap_or_default();
+        match config.window_theme.chosen() {
+            Some((name, seeds)) => EveTheme {
+                name: name.to_string(),
+                seeds,
+                only_tint_active: config.window_theme.only_tint_active,
+                flags: main.flags,
+                ..EveTheme::default()
+            },
+            None => EveTheme {
+                flags: main.flags,
+                ..self.followed(config).cloned().unwrap_or_default()
+            },
+        }
+    }
+}
+
+/// Who's followed instead of the main, if somebody is.
+pub fn other_followed(config: &Config) -> Option<&str> {
+    let main = config.main_character.as_deref().unwrap_or_default();
+    let other = config.window_theme.follow.as_deref();
+    other.filter(|name| !name.eq_ignore_ascii_case(main))
+}
+
+/// The theme that's shown, with its colours as they were picked.
+pub fn shown(cx: &App) -> &EveTheme {
+    &cx.global::<Theme>().eve
+}
+
+/// What's known of the theme of the character that's followed, or would be.
+pub fn in_game(config: &Config, cx: &App) -> InGame {
+    cx.global::<Theme>().found.in_game(config)
+}
+
 impl Theme {
-    fn new(eve: EveTheme, font: SharedString) -> Theme {
+    fn new(found: Found, config: &Config, font: SharedString) -> Theme {
+        let eve = found.shown(config);
+        let seeds = eve.seeds.readable();
         Theme {
-            tinted: Tokens::tinted(&eve.seeds),
-            neutral: Tokens::neutral(&eve.seeds),
+            tinted: Tokens::tinted(&seeds),
+            neutral: Tokens::neutral(&seeds),
             eve,
+            found,
             font,
         }
     }
@@ -414,80 +512,157 @@ pub fn font(cx: &App) -> SharedString {
     cx.global::<Theme>().font.clone()
 }
 
-/// Read the main's theme (synchronously: it reads the game logs once,
-/// before the window opens, so it doesn't flash Photon first), install it,
-/// and follow it from then on.
+/// Read the theme (synchronously: it reads the game logs once, before the
+/// window opens, so it doesn't flash Photon first), install it, and follow
+/// the settings and EVE's files from then on.
 pub fn init(font: SharedString, store: &Entity<Store>, cx: &mut App) {
     let config = store.read(cx).config().clone();
-    let source = eve_theme::locate(&config)
-        .inspect_err(|e| eprintln!("Panel: EVE theme not found, using Photon: {e}"))
-        .ok();
-    let eve = source.as_ref().map(eve_theme::read).unwrap_or_default();
-    log(&eve);
-    cx.set_global(Theme::new(eve, font));
+    let sources = Sources::locate(&config);
+    let theme = Theme::new(sources.read(), &config, font);
+    log(&theme.eve);
+    log_ids(&Found::default(), &theme.found);
+    cx.set_global(theme);
     restyle_kit(cx);
-    watch(store.clone(), source, &config, cx);
+    watch(store, sources, cx);
 }
 
-/// Look for a change of main character, accounts or settings folder (find the
-/// files again) and for a change of the files (read them again).
-fn watch(
-    store: Entity<Store>,
+/// The files the themes are read from.
+#[derive(Clone, Default)]
+struct Sources {
+    main: Of,
+    other: Of,
+}
+
+/// A character's files, if they're found.
+#[derive(Clone, Default)]
+struct Of {
+    who: Option<String>,
     source: Option<Source>,
-    config: &crate::config::Config,
-    cx: &mut App,
-) {
-    type Key = (Option<String>, Option<PathBuf>, Option<SystemTime>);
+}
+
+impl Of {
+    fn read(&self) -> Read {
+        Read {
+            who: self.who.clone(),
+            theme: self.source.as_ref().map(eve_theme::read),
+        }
+    }
+}
+
+impl Sources {
+    /// Slow, as [`eve_theme::locate`] is.
+    fn locate(config: &Config) -> Sources {
+        let of = |who: Option<&str>| Of {
+            who: who.map(String::from),
+            source: who.and_then(|name| {
+                eve_theme::locate(config, name)
+                    .inspect_err(|e| eprintln!("Panel: EVE theme not found: {e}"))
+                    .ok()
+            }),
+        };
+        Sources {
+            main: of(config.main_character.as_deref()),
+            other: of(other_followed(config)),
+        }
+    }
+
+    fn read(&self) -> Found {
+        Found {
+            main: self.main.read(),
+            other: self.other.read(),
+        }
+    }
+
+    fn stamp(&self) -> Vec<Option<SystemTime>> {
+        let all = [&self.main.source, &self.other.source].into_iter();
+        all.flatten().flat_map(Source::stamp).collect()
+    }
+}
+
+/// Take in a change of the settings at once. Look for a change of who's
+/// followed, the accounts or the settings folder (find the files again) and
+/// for a change of the files (read them again).
+fn watch(store: &Entity<Store>, mut sources: Sources, cx: &mut App) {
+    type Key = (
+        Option<String>,
+        Option<String>,
+        Option<PathBuf>,
+        Option<SystemTime>,
+    );
     let accounts = store.read(cx).accounts_path();
-    // Which account the main is on may be found out later.
-    let key_of = move |config: &crate::config::Config| -> Key {
+    // Which account a character is on may be found out later.
+    let key_of = move |config: &Config| -> Key {
         (
             config.main_character.clone(),
+            config.window_theme.follow.clone(),
             config.eve_settings_dir.clone(),
             std::fs::metadata(&accounts).and_then(|m| m.modified()).ok(),
         )
     };
+    let config = store.read(cx).config();
     let mut key = key_of(config);
-    let mut stamp: Vec<Option<SystemTime>> = source.as_ref().map(Source::stamp).unwrap_or_default();
-    let mut source = source;
+    let mut stamp = sources.stamp();
+    let (wake, mut woken) = futures::channel::mpsc::unbounded();
+    let mut before = config.window_theme.clone();
+    cx.observe(store, move |store, cx| {
+        let config = store.read(cx).config();
+        if config.window_theme == before {
+            return;
+        }
+        let follow = std::mem::replace(&mut before, config.window_theme.clone()).follow;
+        if follow != before.follow {
+            let _ = wake.unbounded_send(());
+        }
+        let config = config.clone();
+        let found = cx.global::<Theme>().found.clone();
+        set(found, &config, cx);
+    })
+    .detach();
+    let store = store.clone();
     cx.spawn(async move |cx| loop {
-        cx.background_executor().timer(POLL).await;
+        let timer = cx.background_executor().timer(POLL);
+        futures::future::select(timer, woken.next()).await;
         let config = cx.update(|cx| store.read(cx).config().clone());
         let now = key_of(&config);
         if now != key {
             key = now;
-            let found = cx
-                .background_spawn(async move { eve_theme::locate(&config).ok() })
+            sources = cx
+                .background_spawn(async move { Sources::locate(&config) })
                 .await;
-            source = found;
             stamp.clear();
         }
-        let Some(src) = source.clone() else {
-            // No main, or its files can't be found: Photon.
-            cx.update(|cx| set(EveTheme::default(), cx));
-            continue;
-        };
-        let new_stamp = src.stamp();
-        if new_stamp == stamp {
+        let new_stamp = sources.stamp();
+        if new_stamp == stamp && !stamp.is_empty() {
             continue;
         }
         stamp = new_stamp;
-        let eve = cx
-            .background_spawn(async move { eve_theme::read(&src) })
-            .await;
-        cx.update(|cx| set(eve, cx));
+        let from = sources.clone();
+        let found = cx.background_spawn(async move { from.read() }).await;
+        cx.update(|cx| {
+            let config = store.read(cx).config().clone();
+            set(found, &config, cx)
+        });
     })
     .detach();
 }
 
-/// Switch to `eve` if it's another theme, and redraw every window.
-fn set(eve: EveTheme, cx: &mut App) {
-    if cx.global::<Theme>().eve == eve {
+/// Switch to what's to be shown now, and redraw every window. Another
+/// character's is shown once it's read.
+fn set(found: Found, config: &Config, cx: &mut App) {
+    if config.window_theme.chosen().is_none() && found.in_game(config) == InGame::Looking {
         return;
     }
-    log(&eve);
-    let font = font(cx);
-    cx.set_global(Theme::new(eve, font));
+    let before = cx.global::<Theme>();
+    let theme = Theme::new(found, config, before.font.clone());
+    if theme.eve == before.eve && theme.found == before.found {
+        return;
+    }
+    // One chosen in Settings is in config.toml, and may be being typed.
+    if theme.eve.name != before.eve.name && config.window_theme.chosen().is_none() {
+        log(&theme.eve);
+    }
+    log_ids(&before.found, &theme.found);
+    cx.set_global(theme);
     restyle_kit(cx);
     cx.refresh_windows();
 }
@@ -498,7 +673,28 @@ fn log(eve: &EveTheme) {
     } else {
         ""
     };
-    eprintln!("Panel: EVE theme {}{tint}", eve.name);
+    eprintln!("Panel: theme {}{tint}", quoted(&eve.name));
+}
+
+/// Most presets' IDs aren't confirmed: the log has those that are met.
+fn log_ids(before: &Found, now: &Found) {
+    for (before, now) in [(&before.main, &now.main), (&before.other, &now.other)] {
+        let id = |read: &Read| read.theme.as_ref().and_then(|t| t.id.clone());
+        match id(now) {
+            Some(new) if id(before).as_ref() != Some(&new) => {
+                eprintln!("Panel: EVE theme ID {}", quoted(&new))
+            }
+            _ => {}
+        }
+    }
+}
+
+/// What a file says, for the log: on one line, and not all of a long one.
+fn quoted(text: &str) -> String {
+    const MOST: usize = 80;
+    let cut: String = text.chars().take(MOST).collect();
+    let more = if cut.len() < text.len() { "…" } else { "" };
+    format!("{cut:?}{more}")
 }
 
 /// GPUI Kit's widgets (text inputs, dropdown lists, the spinner, the
@@ -542,4 +738,41 @@ fn restyle_kit(cx: &mut App) {
         c.button_hover = color(t.hover);
         c.button_foreground = color(t.text);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_nothing_of_a_theme_that_is_still_looked_for() {
+        let read = |who: &str, trouble: Option<Option<Trouble>>| Read {
+            who: Some(who.into()),
+            theme: trouble.map(|trouble| EveTheme {
+                trouble,
+                ..EveTheme::default()
+            }),
+        };
+        let mut config = Config::build_default(1920, 1080);
+        config.main_character = Some("Mira Testpilot".into());
+        let mut found = Found::default();
+        assert!(found.in_game(&config) == InGame::Looking);
+        found.main = read("Mira Testpilot", None);
+        assert!(found.in_game(&config) == InGame::NotFound);
+        // Another is picked: the one before it doesn't count.
+        config.window_theme.follow = Some("Tam Testpilot".into());
+        assert!(found.in_game(&config) == InGame::Looking);
+        found.other = read("Ana Prime", Some(None));
+        assert!(found.in_game(&config) == InGame::Looking);
+        found.other = read("Tam Testpilot", Some(Some(Trouble::Unknown)));
+        assert!(found.in_game(&config) == InGame::Unknown);
+        found.other = read("Tam Testpilot", Some(None));
+        assert!(found.in_game(&config) == InGame::Known);
+    }
+
+    #[test]
+    fn the_log_has_one_line_of_what_a_file_says() {
+        assert_eq!(quoted("a\nb"), r#""a\nb""#);
+        assert_eq!(quoted(&"é".repeat(90)), format!("\"{}\"…", "é".repeat(80)));
+    }
 }

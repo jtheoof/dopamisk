@@ -2,9 +2,10 @@ use crate::alerts::rules::{AlertSettings, BuiltIn, Rule, Threat, When};
 use crate::assets::filter::AssetSettings;
 use crate::local_scan::Watch;
 use crate::mining::settings::{Filter, MiningSettings};
+use crate::panel::tokens::{Seeds, PRESETS};
 use crate::preview_layout::Monitor;
 use crate::scanner::dscan;
-use crate::theme::{self, Rgb};
+use crate::theme::{self, Rgb, Theme};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -87,6 +88,9 @@ pub struct LiveSettings {
     /// `None` = they aren't marked. Read live.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub commander_color: Option<Rgb>,
+    /// The colours of the previews and the client list. Read live.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub theme: Theme,
     /// When true, previews (and the list) are hidden while neither an
     /// EVE client nor Dopamisk's own panel has focus. Read live.
     pub hide_previews_unless_eve_focused: bool,
@@ -117,6 +121,7 @@ pub struct OutputChoice {
 
 impl LiveSettings {
     pub fn from_config(config: &Config) -> Arc<Mutex<Self>> {
+        config.log_preview_theme();
         Arc::new(Mutex::new(Self {
             preview_width: config.preview_width,
             preview_height: config.preview_height,
@@ -129,6 +134,7 @@ impl LiveSettings {
             show_previews: config.show_previews,
             hide_active_preview: config.hide_active_preview,
             commander_color: config.commander_mark(),
+            theme: config.preview_theme(),
             hide_previews_unless_eve_focused: config.hide_previews_unless_eve_focused,
             preview_output: config.preview_output.clone(),
             outputs: Vec::new(),
@@ -288,9 +294,12 @@ pub struct Config {
     /// "bgr".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview_font_antialias: Option<String>,
+    /// The colour theme of Dopamisk's windows.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub window_theme: WindowTheme,
     /// Colour theme of the (Linux, Wayland) previews and client list:
-    /// "dopamisk" (default), "nord" / "nord-dark", or "nord-light". The
-    /// config panel follows the main character's EVE theme instead.
+    /// "dopamisk", "nord" / "nord-dark", or "nord-light". Unset: that of
+    /// Dopamisk's windows if one is chosen, else "dopamisk".
     /// `preview_theme` is accepted as an older name.
     #[serde(
         default,
@@ -984,6 +993,96 @@ impl ScanSettings {
     }
 }
 
+/// `[window_theme]` table: the colours of Dopamisk's windows. The main's EVE
+/// theme, unless there's something here.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowTheme {
+    /// One of EVE's presets or of `custom`, by its name: no character's then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Follow this character's instead of the main's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follow: Option<String>,
+    /// With `name`: only the focused window has its background.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub only_tint_active: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub custom: Vec<CustomTheme>,
+}
+
+/// `[[window_theme.custom]]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomTheme {
+    pub name: String,
+    /// Primary, Accent, Background Tint and Alert, in the line EVE copies:
+    /// "#58A7BF,#58A7BF,#060A0C,#F39058".
+    pub colors: String,
+}
+
+impl WindowTheme {
+    /// The theme chosen, with its own name. None if a character's is followed,
+    /// or there's none of that name.
+    pub fn chosen(&self) -> Option<(&str, Seeds)> {
+        let name = self.name.as_deref()?;
+        let custom = self.custom.iter().find(|c| same_name(&c.name, name));
+        match custom {
+            Some(c) => Some((&c.name, Seeds::parse(&c.colors)?)),
+            None => {
+                let preset = PRESETS.iter().find(|p| same_name(p.name, name))?;
+                Some((preset.name, preset.seeds))
+            }
+        }
+    }
+
+    /// Whether a custom theme could be called this. `index`: the one that is
+    /// already, if there's one.
+    pub fn is_free(&self, name: &str, index: Option<usize>) -> bool {
+        let others = self.custom.iter().enumerate();
+        let mut others = others.filter(|(i, _)| Some(*i) != index);
+        !name.is_empty()
+            && !PRESETS.iter().any(|p| same_name(p.name, name))
+            && !others.any(|(_, c)| same_name(&c.name, name))
+    }
+
+    /// A name for a new one: "Custom", "Custom 2"...
+    pub fn new_name(&self) -> String {
+        let name = |n: usize| match n {
+            1 => "Custom".to_string(),
+            n => format!("Custom {n}"),
+        };
+        let free = (1..).map(name).find(|name| self.is_free(name, None));
+        free.expect("there's always another number")
+    }
+}
+
+/// The most characters in the name of a custom theme.
+pub const THEME_NAME_MAX: usize = 40;
+
+/// What's typed or pasted as a theme's name, without what can't be seen but
+/// changes how text is shown: control characters, and those that turn its
+/// direction.
+pub fn theme_name(text: &str) -> String {
+    let unseen = |c: char| {
+        c.is_control()
+            || matches!(
+                c,
+                '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{feff}'
+            )
+            || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}')
+    };
+    let kept: String = text.chars().filter(|c| !unseen(*c)).collect();
+    kept.trim().to_string()
+}
+
+fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+fn is_default<T: Default + PartialEq>(it: &T) -> bool {
+    *it == T::default()
+}
+
 /// `[sync]` table: what the Sync tab copies from the main.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "StoredSync", into = "StoredSync")]
@@ -1296,6 +1395,52 @@ fn default_preview_font_size() -> f32 {
 }
 
 impl Config {
+    /// The colours of the previews and of the client list.
+    pub fn preview_theme(&self) -> Theme {
+        let theme = match (&self.theme, self.window_theme.chosen()) {
+            (None, Some((_, seeds))) => Theme::of(&seeds),
+            (name, _) => Theme::named(name.as_deref()),
+        };
+        Theme {
+            preview: theme.preview.with(self.preview_colors.as_ref()),
+            ..theme
+        }
+    }
+
+    /// Say what's wrong with `theme` and `[preview_colors]`, when they're read
+    /// or changed.
+    pub fn log_preview_theme(&self) {
+        for problem in self.preview_theme_problems() {
+            eprintln!("{problem}");
+        }
+    }
+
+    fn preview_theme_problems(&self) -> Vec<String> {
+        let theme = self.theme.as_ref().filter(|n| Theme::preset(n).is_none());
+        let theme = theme.map(|n| {
+            format!(
+                "Unknown theme {n:?} (expected dopamisk, nord, nord-dark or \
+                 nord-light); using dopamisk"
+            )
+        });
+        let colors = self.preview_colors.iter().flat_map(|c| {
+            [
+                ("active", &c.active),
+                ("active_text", &c.active_text),
+                ("inactive", &c.inactive),
+                ("text", &c.text),
+                ("background", &c.background),
+            ]
+        });
+        let colors = colors.filter_map(|(key, value)| {
+            let value = value.as_ref()?;
+            theme::parse_hex(value).is_none().then(|| {
+                format!("preview_colors.{key} = {value:?} isn't a #RRGGBB colour; ignoring")
+            })
+        });
+        theme.into_iter().chain(colors).collect()
+    }
+
     /// The colour of who commands a fleet, wing or squad.
     pub fn commander_color(&self) -> Rgb {
         let own = self.preview_colors.as_ref();
@@ -1424,6 +1569,7 @@ impl Config {
             preview_font_antialias: None,
             theme: None,
             preview_colors: None,
+            window_theme: WindowTheme::default(),
             preview_output: None,
             dock: DockSettings::default(),
             close_to_tray: false,
@@ -1901,6 +2047,7 @@ mod tests {
             preview_font_antialias: None,
             theme: None,
             preview_colors: None,
+            window_theme: WindowTheme::default(),
             preview_output: None,
             dock: DockSettings::default(),
             close_to_tray: false,
@@ -1973,6 +2120,7 @@ mod tests {
             preview_font_antialias: None,
             theme: None,
             preview_colors: None,
+            window_theme: WindowTheme::default(),
             preview_output: None,
             dock: DockSettings::default(),
             close_to_tray: false,
@@ -2044,6 +2192,7 @@ mod tests {
             preview_font_antialias: None,
             theme: None,
             preview_colors: None,
+            window_theme: WindowTheme::default(),
             preview_output: None,
             dock: DockSettings::default(),
             close_to_tray: false,
@@ -2189,6 +2338,84 @@ mod tests {
         // Unset theme settings stay out of the file entirely.
         let plain = toml::to_string_pretty(&Config::build_default(2560, 1440)).unwrap();
         assert!(!plain.contains("theme") && !plain.contains("preview_colors"));
+    }
+
+    #[test]
+    fn the_windows_theme_is_written_only_if_there_is_one() {
+        let mut config = Config::build_default(1920, 1080);
+        assert_eq!(config.preview_theme(), Theme::DOPAMISK);
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(!text.contains("window_theme"), "{text}");
+        assert_eq!(
+            toml::from_str::<Config>(&text).unwrap().window_theme,
+            WindowTheme::default()
+        );
+
+        let line = "#B08CFF,#8F7AD0,#0B0812,#F39058";
+        config.window_theme = WindowTheme {
+            name: Some("Hauling".into()),
+            custom: vec![CustomTheme {
+                name: "Hauling".into(),
+                colors: line.into(),
+            }],
+            ..WindowTheme::default()
+        };
+        let text = toml::to_string_pretty(&config).unwrap();
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.window_theme, config.window_theme);
+        let chosen = Seeds::parse(line).unwrap();
+        assert_eq!(back.window_theme.chosen(), Some(("Hauling", chosen)));
+        // The previews' too, unless they have one of their own.
+        assert_eq!(back.preview_theme(), Theme::of(&chosen));
+        config.theme = Some("dopamisk".into());
+        assert_eq!(config.preview_theme(), Theme::DOPAMISK);
+    }
+
+    #[test]
+    fn a_theme_name_is_only_what_is_seen() {
+        assert_eq!(theme_name(" Hauling \n"), "Hauling");
+        assert_eq!(theme_name("a\u{202e}b\u{7}\u{2066}c\u{feff}"), "abc");
+        assert_eq!(theme_name("\u{200f}\t"), "");
+        assert_eq!(theme_name("Déjà 2 · x"), "Déjà 2 · x");
+    }
+
+    #[test]
+    fn says_what_is_wrong_with_the_previews_theme() {
+        let mut config = Config::build_default(1920, 1080);
+        assert!(config.preview_theme_problems().is_empty());
+        config.theme = Some("no\nrd".into());
+        config.preview_colors = Some(PreviewColors {
+            active: Some("red".into()),
+            text: Some("#FFFFFF".into()),
+            ..PreviewColors::default()
+        });
+        let said = config.preview_theme_problems();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].contains(r"no\nrd") && said[1].contains("active"));
+        assert!(said.iter().all(|line| !line.contains('\n')));
+    }
+
+    #[test]
+    fn a_custom_theme_has_a_name_of_its_own() {
+        let mut themes = WindowTheme::default();
+        let add = |themes: &mut WindowTheme, name: &str| {
+            themes.custom.push(CustomTheme {
+                name: name.into(),
+                colors: "no colours".into(),
+            })
+        };
+        assert_eq!(themes.new_name(), "Custom");
+        add(&mut themes, "Custom");
+        assert_eq!(themes.new_name(), "Custom 2");
+        assert!(!themes.is_free("custom", None) && themes.is_free("custom", Some(0)));
+        assert!(!themes.is_free("ore", None) && !themes.is_free("", None));
+        // One that can't be read, and one that's gone: a character's then.
+        for name in ["Custom", "Gone"] {
+            themes.name = Some(name.into());
+            assert_eq!(themes.chosen(), None);
+        }
+        themes.name = Some("ore".into());
+        assert_eq!(themes.chosen().map(|(name, _)| name), Some("ORE"));
     }
 
     #[test]

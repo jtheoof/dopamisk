@@ -1,7 +1,8 @@
-//! The Display screen, in two pages. Previews: how Dopamisk shows the running
+//! The Display screen, in three pages. Previews: how Dopamisk shows the running
 //! clients (preview windows or the client list, on which monitor), where each
 //! preview is and the cycle order (`canvas`), and the previews' options, size,
 //! opacity and frame rate. Dock and Tray: what opens Dopamisk's windows.
+//! Theme (`theme`): their colours.
 //!
 //! Each change goes to the running previews at once, through the shared
 //! `LiveSettings`, and to config.toml through the store.
@@ -21,7 +22,9 @@ use gpui_kit_assets::IconName;
 
 mod canvas;
 mod layout;
+mod theme;
 
+use super::source_form::scrolling;
 use super::{Screen, Shared};
 use crate::config::{Config, DisplayMode, DockSide, OutputChoice, MIN_PREVIEW_FPS};
 use crate::eve_login::Problem;
@@ -29,6 +32,7 @@ use crate::fleet::Reach;
 use crate::theme::{hex, parse_hex, Rgb, COMMANDER, COMMANDERS};
 use canvas::Canvas;
 use layout::Layout;
+use theme::ThemePage;
 
 use crate::panel::app::show_screen;
 use crate::panel::history::{Arrival, Place};
@@ -52,7 +56,7 @@ const MODES: [DisplayMode; 2] = [DisplayMode::Previews, DisplayMode::List];
 const SIDES: [DockSide; 3] = [DockSide::Off, DockSide::Left, DockSide::Right];
 
 /// Its pages, and what links call them.
-const PAGES: [&str; 2] = ["Previews", "Dock and Tray"];
+const PAGES: [&str; 3] = ["Previews", "Dock and Tray", "Theme"];
 
 /// What the preview manager publishes in the live settings for the
 /// panel: empty or `None` where it doesn't apply (the panel then hides
@@ -508,6 +512,7 @@ pub struct DisplayView {
     /// The commanders' colour, as text.
     ink: Entity<InputState>,
     canvas: Entity<Canvas>,
+    theme: Entity<ThemePage>,
     _subs: Vec<Subscription>,
 }
 
@@ -599,8 +604,10 @@ impl DisplayView {
         subs.push(cx.observe(&shared.logins, |_, _, cx| cx.notify()));
         let layout = state.read(cx).layout.clone();
         let canvas = cx.new(|cx| Canvas::new(&layout, shared, window, cx));
+        let theme = cx.new(|cx| ThemePage::new(shared, window, cx));
         let mut view = DisplayView {
             canvas,
+            theme,
             state,
             shared: shared.clone(),
             monitor,
@@ -1116,11 +1123,13 @@ impl Render for DisplayView {
                     .child(div().flex_none().w(size::LAYOUT_SIDE).child(settings)),
                 false => main.child(settings),
             }
-        } else {
+        } else if page == 1 {
             columns([
                 self.dock_section(&config, cx),
                 self.tray_section(&config, cx),
             ])
+        } else {
+            div().child(self.theme.clone())
         };
         let state = self.state.clone();
         let tabs = Tabs::new("display-pages", PAGES)
@@ -1138,7 +1147,11 @@ impl Render for DisplayView {
                     .border_color(color(t.divider))
                     .child(tabs),
             )
-            .child(
+            .child(if page == 2 {
+                // It scrolls to its form by itself.
+                let scroll = self.theme.read(cx).scroll.clone();
+                scrolling(PAGES[page], &scroll, div().p(size::S16).child(body))
+            } else {
                 div().flex_1().min_h_0().child(
                     div()
                         .id(PAGES[page])
@@ -1146,8 +1159,8 @@ impl Render for DisplayView {
                         .p(size::S16)
                         .child(body)
                         .overflow_y_scrollbar(),
-                ),
-            )
+                )
+            })
     }
 }
 

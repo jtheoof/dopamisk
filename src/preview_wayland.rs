@@ -123,7 +123,7 @@ use crate::preview_x11::{
     MARK_GAP, MARK_PAD, TITLE_STRIP_HEIGHT, TITLE_TEXT_LEFT_PAD,
 };
 use crate::text_render::{self, Antialias, TextFont, TextMask};
-use crate::theme::{ListPalette, PreviewTheme, Rgb};
+use crate::theme::{ListPalette, Rgb, Theme};
 use crate::window_manager::{
     detect_display_server, detect_wayland_compositor, DisplayServer, WaylandCompositor,
     WindowManager,
@@ -197,24 +197,21 @@ pub fn spawn(
     state: Arc<Mutex<CycleState>>,
     live: Arc<Mutex<LiveSettings>>,
     font: FontSettings,
-    theme: PreviewTheme,
-    list_palette: ListPalette,
 ) -> Result<()> {
     let (tx, rx) = mpsc::channel::<Result<()>>();
     std::thread::Builder::new()
         .name("preview-wayland".into())
         .spawn(move || {
-            let (mut queue, mut manager) =
-                match Manager::connect(wm, state, live, font, theme, list_palette) {
-                    Ok(v) => {
-                        let _ = tx.send(Ok(()));
-                        v
-                    }
-                    Err(e) => {
-                        let _ = tx.send(Err(e));
-                        return;
-                    }
-                };
+            let (mut queue, mut manager) = match Manager::connect(wm, state, live, font) {
+                Ok(v) => {
+                    let _ = tx.send(Ok(()));
+                    v
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(e));
+                    return;
+                }
+            };
             if let Err(e) = manager.run(&mut queue) {
                 eprintln!("Wayland preview manager exited with error: {e:#}");
                 crate::eve_focus::silent();
@@ -655,7 +652,8 @@ struct Manager {
     capture_interval: Duration,
     title_font: TextFont,
     title_font_px: f32,
-    theme: PreviewTheme,
+    /// As the live settings had it last.
+    theme: Theme,
     /// `None`: pick per output from its reported subpixel layout.
     antialias: Option<Antialias>,
     last_applied_opacity: u32,
@@ -663,7 +661,6 @@ struct Manager {
     last_reconcile: Instant,
     /// List display mode window, when that mode is on.
     list: Option<ListWindow>,
-    list_palette: ListPalette,
     /// "Dopamisk" wordmark for the list's title strip.
     list_title: TextMask,
 }
@@ -674,9 +671,8 @@ impl Manager {
         state: Arc<Mutex<CycleState>>,
         live: Arc<Mutex<LiveSettings>>,
         font: FontSettings,
-        theme: PreviewTheme,
-        list_palette: ListPalette,
     ) -> Result<(EventQueue<Self>, Self)> {
+        let theme = live.lock_recover().theme;
         let title_font = TextFont::load_or_bundled(font.font.as_deref());
         let antialias = match font.antialias.as_deref() {
             None => None,
@@ -779,7 +775,6 @@ impl Manager {
             needs_reconcile: true,
             last_reconcile: Instant::now(),
             list: None,
-            list_palette,
             list_title: text_render::rasterize(
                 &TextFont::bundled(),
                 "Dopamisk",
@@ -877,9 +872,24 @@ impl Manager {
             self.needs_reconcile = false;
             self.last_reconcile = Instant::now();
         }
+        self.follow_theme();
         self.apply_drag_moves();
         self.follow_layout();
         self.start_captures(qh);
+    }
+
+    /// Draw the previews or the client list again in a theme that was changed.
+    fn follow_theme(&mut self) {
+        let theme = self.live.lock_recover().theme;
+        if theme == self.theme {
+            return;
+        }
+        self.theme = theme;
+        let all: Vec<u64> = self.previews.keys().copied().collect();
+        for id in all {
+            self.draw_chrome(id);
+        }
+        self.draw_list();
     }
 
     // ---- reconcile -------------------------------------------------------
@@ -1376,14 +1386,14 @@ impl Manager {
             eprintln!("Wayland preview: chrome buffer allocation failed");
             return;
         };
-        let (chrome, text) = self.theme.chrome(p.is_active);
+        let (chrome, text) = self.theme.preview.chrome(p.is_active);
         paint_chrome(
             canvas,
             w as usize,
             h as usize,
             chrome,
             text,
-            self.theme.background,
+            self.theme.preview.background,
             &p.title_mask,
             p.mark,
         );
@@ -1587,7 +1597,7 @@ impl Manager {
             canvas,
             w as usize,
             h as usize,
-            &self.list_palette,
+            &self.theme.list,
             &self.list_title,
             &list.row_masks,
             &list.marks,
@@ -3283,6 +3293,7 @@ mod tests {
             show_previews: true,
             hide_active_preview: false,
             commander_color: None,
+            theme: Theme::NORD_DARK,
             hide_previews_unless_eve_focused: false,
             preview_output: None,
             outputs: Vec::new(),
@@ -3298,8 +3309,6 @@ mod tests {
                 size_px: 14.0,
                 antialias: None,
             },
-            crate::theme::Theme::NORD_DARK.preview,
-            crate::theme::Theme::NORD_DARK.list,
         )
         .expect("bind Wayland globals");
         // Don't touch the user's saved list position.
@@ -3323,6 +3332,10 @@ mod tests {
         assert!(m.previews.is_empty(), "no previews in List mode");
         assert!(list.configured && list.buf.is_some());
         assert_eq!(list.names, ["List Smoke"]);
+        // A theme that's changed meanwhile is taken in, without a preview.
+        m.live.lock_recover().theme = Theme::NORD_LIGHT;
+        m.tick(&queue.handle());
+        assert_eq!(m.theme, Theme::NORD_LIGHT);
         m.list = None;
         m.pump_events(&mut queue).unwrap();
     }
@@ -3444,6 +3457,7 @@ mod tests {
             show_previews: true,
             hide_active_preview: false,
             commander_color: None,
+            theme: Theme::named(std::env::var("DOPAMISK_TEST_THEME").ok().as_deref()),
             hide_previews_unless_eve_focused: false,
             preview_output: None,
             outputs: Vec::new(),
@@ -3460,8 +3474,6 @@ mod tests {
             Arc::new(Mutex::new(CycleState::new())),
             live,
             font,
-            PreviewTheme::from_config(std::env::var("DOPAMISK_TEST_THEME").ok().as_deref(), None),
-            crate::theme::Theme::DOPAMISK.list,
         )
         .expect("bind Wayland globals");
         let qh = queue.handle();

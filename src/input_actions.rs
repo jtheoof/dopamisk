@@ -277,6 +277,7 @@ mod tests {
                 show_previews: true,
                 hide_active_preview: false,
                 commander_color: None,
+                theme: crate::theme::Theme::DOPAMISK,
                 hide_previews_unless_eve_focused: false,
                 preview_output: None,
                 outputs: Vec::new(),

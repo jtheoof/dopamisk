@@ -137,18 +137,48 @@ order (`primary`, `secondary`, `background`, `warning`):
 The Nord values match the settings file exactly, so the picker
 measurements can be trusted.
 
-### Following the EVE theme
+### Dopamisk's own theme
 
-Dopamisk uses one theme for its whole UI: the main character's. It
-reads it from the EVE settings files, which Dopamisk already parses
-(`src/eve_settings/marshal.rs`), and recolours itself when they change.
+One theme for all of Dopamisk's windows, chosen in Settings > Display >
+Theme (`[window_theme]` in config.toml, left out until something is
+chosen):
+
+- **Use In-Game Theme of** a character, the main at first: see below. The
+  dropdown with the character is on the radio button's line, so that they
+  read as a sentence, and a screen reader has them as one name.
+- **One of EVE's presets**, those above.
+- **A custom theme**: four colours with EVE's own names for them (Primary,
+  Accent, Background Tint, Alert), typed as "#RRGGBB", or as the one line
+  that EVE's Edit Theme copies and pastes. A new one begins as what's
+  shown. The windows are the preview: each colour shows in all of them once
+  it's whole. Cancel goes back to what there was before; a theme that was
+  removed has an Undo.
+
+What's picked is shown as it is, unless something couldn't be read with it:
+text is a light grey in every theme. Then the background is darkened, and
+the others lightened, until every text has its 4.5; what's lit is toned down
+the same way. The page says which colour is shown as what. The presets and
+Nord stay as they are (`Seeds::readable` in `tokens.rs`).
+
+On Hyprland, the previews and the client list take a preset or a custom
+theme too, unless `theme` in config.toml has one for them (elsewhere they're
+X11's, whose colours are fixed). They don't take a character's in-game
+theme: they stay in Dopamisk's red then. The flags of friends and hostiles
+are from the main's overview, whatever theme is shown.
+
+### A character's in-game theme
+
+Dopamisk reads the theme from the EVE settings files, which it already
+parses (`src/eve_settings/marshal.rs`), and recolours itself when they
+change.
 Found on 2026-12-17 by switching a character from Nord to Photon and diffing
 against a backup:
 
-- **Which theme:** `core_char_<character id>.dat`, group `ui`, key
+- **Which theme:** `core_char_<character id>.dat`, group `windows`, key
   `wndColorThemeID`. A preset is a path, and not always its display
   name: Photon is `UI/ColorThemes/Photon` but Servant Sisters of EVE is
-  `UI/ColorThemes/SOE`. The other six IDs aren't confirmed yet. A custom
+  `UI/ColorThemes/SOE`. The other six IDs aren't confirmed yet: the log has
+  each ID that's met ("EVE theme ID"). A custom
   theme is a UUID, e.g.
   `a5bc3bf9-15ce-49e6-bc02-2eab1ff44e4a` for Nord.
 - **Custom theme colours:** `core_user_<account id>.dat`, key
@@ -161,8 +191,9 @@ against a backup:
   `stateColors` and `flagStates2`: see Friends and Hostiles.
 - **Presets:** their colours aren't in the settings files, so Dopamisk
   ships the table above.
-- **Fallback:** Photon, when the main isn't set, the file can't be read,
-  or the ID is unknown.
+- **Fallback:** Photon, when there's no main, the file can't be read,
+  or the ID is unknown. The Theme page says when a character's settings
+  aren't found.
 - **Not followed:** "Match theme to active ship" (`shiptheme`).
   Dopamisk has no ship.
 
@@ -177,11 +208,11 @@ seed shows:
   neutral dark grey. The tint then doubles as a "this window has focus"
   cue.
 
-Dopamisk follows the main character's value. Each Dopamisk window
+With a character's in-game theme, Dopamisk takes that character's value; with
+a theme of its own, it's a checkbox under it. Each Dopamisk window
 (panel, map) picks `surface` from the tinted or the neutral set
 depending on that setting and on whether it has focus. The previews
-and the client list are excluded: they mirror EVE clients and keep
-their own look.
+and the client list are excluded: they mirror EVE clients.
 
 ### Deriving the surfaces
 
@@ -735,7 +766,7 @@ taken:
 | Card ("Cards for New Intel", "Card Duration") | what the map shows beside a system about it: a short one, opened by itself for new intel or by pointing at the system, and a fuller one for the system picked; never "popup" | the map |
 | New … ("New Alert") | starts making one, in a form | the screen's toolbar, or right of its section's title; also next to the line that says there's none, or the strip it adds to |
 | Add … ("Add Alert") | puts what was made, typed or picked in the list | the form's last button, or right of the field |
-| Edit | opens the form of one that's there | in a row, the pencil; where the row is only a checkbox, in its menu |
+| Edit | opens the form of one that's there | in a row, the pencil; where the row is only a checkbox, in its menu; for a custom theme the word, right after its name, as there's no end of a row to put a pencil at |
 | Show Info | opens the card of a system | in its menu, first |
 | Show Assets | opens the Assets window on a system's things alone, which a chip under the search says, with a cross, as for Show Messages, but no step for Back, as Assets has none; whose assets are shown isn't changed for good by it | in its menu, after Show Info; the icon and the line for assets on the map do the same |
 | Show on Map | goes to it on the map, with its card | in its menu, first |
@@ -743,6 +774,7 @@ taken:
 | Remove | takes one out of its list | in a row, the cross, last; on a chip, the chip itself; where the row is only a checkbox, in its menu |
 | Apply … ("Apply Region", "Apply Graphics") | puts into effect what was set outside a form, and always says what | where the button that started it was |
 | Go Back to It | opens a form again that was left with changes | after the line over the list that says so |
+| Done | closes a form whose changes show as they're made, and keeps them; Cancel beside it goes back to what there was | under the form, last and primary |
 | Save, Cancel | keep or drop the changes of a form | under the form, Save last and primary |
 | Switch … Off ("Switch Filters Off") | switches off all that are on, and removes none | under the line that says nothing is left to show |
 | Import From | shows what another account has, or what was there before a change, in the place of what's shown, as a change that isn't saved yet | a menu button, right of the line on top that says whose it is |
@@ -791,6 +823,10 @@ A line on what it does, if its label can't say it, is under the label:
 **Radio button.** Same as the checkbox, but round: 16 px circle,
 black fill, 1 px `checkbox-border`. Selected: a 6 px `primary` dot in
 the middle. For two to four choices. More than that, use a dropdown.
+The themes are the exception: they're chosen by their looks, so each is on a
+line of its own with its four colours, in 16 px squares 2 px apart, before
+its name, under headings at detail size in `text-secondary`. A line on what a
+choice does goes under its label, in the same size and colour.
 Hover and disabled as the checkbox's.
 
 **Colour choice.** 16 px squares of the colours to choose from, on 28 px
@@ -1484,8 +1520,10 @@ and of the character's row in the client list; a name that's too long ends
 before them. A tile of the layout has the mark of the character it shows, so
 a stack's is that of the one in front. It says nothing of members, nor of who
 is a fleet's boss, which isn't who commands. The colours to choose from leave
-out those a preview has for something else: the theme's accent (blue or red)
-for the active client, `positive` for one that runs.
+out those a preview has for something else: the red or blue of the active
+client in Dopamisk's own themes, `positive` for one that runs. In a theme of
+the player's the active client's can be any colour: there the edge tells the
+mark from it.
 
 **A setting that needs a login.** While no login allows what Mark Fleet
 Commanders needs, its checkbox is disabled and looks off, with why in its
@@ -2058,7 +2096,10 @@ text).
   (2026-12-23).
 - Title Case for labels, as EVE does (2026-12-17).
 - Dopamisk follows the main character's EVE colour theme, one theme for
-  the whole UI (2026-12-17).
+  the whole UI (2026-12-17). That's the default: another character's
+  can be used, or a theme chosen for Dopamisk alone, one of EVE's presets or
+  custom ones (2026-12-26).
+- EVE's own themes are changed in the game, not here (2026-12-26).
 - Dopamisk follows "Only tint active window's background"; it ignores
   "Match theme to active ship" (2026-12-17).
 - Compact mode is for the window with lists of messages, Intel, from the

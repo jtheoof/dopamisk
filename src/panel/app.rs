@@ -175,10 +175,20 @@ impl Panel {
         let last = screens
             .iter()
             .position(|s| last.is_some_and(|l| s.holds(l, cx)));
+        let config = shared.config(cx);
+        let mut previews = (config.theme.clone(), config.preview_colors.clone());
         let subs = vec![
             // "Keep running in the tray" may be switched on or off.
             // And the dock moved, or its screen unplugged.
-            cx.observe(&store, |panel, _, cx| {
+            cx.observe(&store, move |panel, _, cx| {
+                let config = panel.shared.config(cx);
+                let now = (config.theme.clone(), config.preview_colors.clone());
+                if now != previews {
+                    previews = now;
+                    config.log_preview_theme();
+                }
+                let theme = config.preview_theme();
+                panel.shared.live(|l| l.theme = theme);
                 panel.sync_tray(cx);
                 panel.sync_dock(cx);
             }),
