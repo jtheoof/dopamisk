@@ -1,9 +1,10 @@
 //! What's known of the structures in the systems looked at, kept to be shown
-//! at once the next time: a file per system in the cache folder, for the
-//! user's eyes only. Which characters found each, and whom EVE told what it
-//! is, are kept with it: what only one who logged out saw goes with them.
+//! at once the next time: a file per system in the cache folder, and one for
+//! the Ansiblexes of all of them, for the user's eyes only. Which characters
+//! found each, and whom EVE told what it is, are kept with it: what only one
+//! who logged out saw goes with them.
 
-use super::{Structure, UNKNOWN};
+use super::{Structure, GOOD, UNKNOWN};
 use crate::assets::load::{being_written, changing, read, write};
 use crate::eve_data;
 use serde::{Deserialize, Serialize};
@@ -45,7 +46,20 @@ pub(super) struct Seen {
     pub asked: i64,
 }
 
+impl Seen {
+    /// Whether any of these characters may see it.
+    pub fn is_open_to(&self, able: &[u64]) -> bool {
+        let may = |w: &u64| self.who.contains(w) && !self.closed.contains(w);
+        able.iter().any(may)
+    }
+}
+
 impl Kept {
+    /// When EVE was asked, in Unix time, if it answered everything.
+    pub fn read(&self) -> Option<i64> {
+        (self.until - self.asked >= GOOD).then_some(self.asked)
+    }
+
     /// Whether EVE needn't be asked again as these characters.
     pub fn is_good(&self, able: &[u64], now: i64) -> bool {
         // A clock set back doesn't make it good for longer.
@@ -59,11 +73,8 @@ impl Kept {
     /// left no name.
     pub fn there(&self, able: &[u64], system: usize) -> Vec<Structure> {
         let system = eve_data::universe().systems[system].id;
-        let may = |s: &Seen| {
-            able.iter()
-                .any(|w| s.who.contains(w) && !s.closed.contains(w))
-        };
-        let here = (self.seen.iter()).filter(|(_, s)| s.system == Some(system) && may(s));
+        let is_here = |s: &Seen| s.system == Some(system) && s.is_open_to(able);
+        let here = self.seen.iter().filter(|(_, s)| is_here(s));
         let mut there: Vec<Structure> = here
             .map(|(id, s)| {
                 let kind = s.kind.and_then(|kind| eve_data::types().get(kind));

@@ -2,8 +2,10 @@
 //! search finds by the system's name, which EVE has all their names begin
 //! with. Asked when a system's menu or card opens, or a character stays in
 //! it with the map open, and kept on disk to be shown at once the next time
-//! (see [`kept`]).
+//! (see [`kept`]). The Ansiblexes of all systems are found the same way, for
+//! the map's lines (see [`bridges`]).
 
+mod bridges;
 pub mod kept;
 
 use self::kept::{Disk, Kept, Seen};
@@ -73,11 +75,18 @@ pub struct Esi;
 
 impl Eve for Esi {
     fn logged_in(&self, characters: &[u64]) -> Vec<u64> {
-        Logins::shared().still_in(characters)
+        let logins = Logins::shared();
+        let still = logins.still_in(characters);
+        if still.len() < characters.len() {
+            // Another Dopamisk logged someone out: have this one know, or it
+            // would ask as them again and again.
+            logins.look();
+        }
+        still
     }
 
     fn search(&self, character: u64, name: &str) -> Result<Found, Problem> {
-        let name = name.replace(' ', "%20");
+        let name = name.replace(' ', "%20").replace('»', "%C2%BB");
         let path = format!(
             "characters/{character}/search?categories=structure&search={name}&strict=false"
         );
@@ -97,12 +106,48 @@ pub fn able(logins: &[Login]) -> Vec<u64> {
     logins.iter().filter(able).map(|l| l.id).collect()
 }
 
-/// What these characters may see in a system (an index), asked of EVE unless
-/// that was done lately, by this Dopamisk or another. `before` is what's
-/// known here. What's new is kept on disk.
-pub fn refresh(eve: &impl Eve, disk: &Disk, able: &[u64], system: usize, before: &Kept) -> Kept {
+/// What EVE is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum What {
+    /// What's in a system (an index).
+    System(usize),
+    /// The Ansiblexes everywhere.
+    Bridges,
+}
+
+impl What {
+    /// What its file is called: a system's by its ID, and none has 0.
+    pub fn id(self) -> u32 {
+        match self {
+            What::System(system) => eve_data::universe().systems[system].id,
+            What::Bridges => 0,
+        }
+    }
+
+    fn search(self) -> &'static str {
+        match self {
+            What::System(system) => &eve_data::universe().systems[system].name,
+            What::Bridges => bridges::ARROWS,
+        }
+    }
+
+    /// The name to keep of one that EVE told about, if it's what was asked
+    /// for.
+    fn name(self, told: &Told) -> Option<String> {
+        match self {
+            What::Bridges => bridges::kept_name(told.solar_system_id, told.type_id, &told.name),
+            What::System(_) => (told.solar_system_id == self.id())
+                .then(|| short(&tidy(&told.name, LONGEST_NAME), self.search())),
+        }
+    }
+}
+
+/// What these characters may see, asked of EVE unless that was done lately,
+/// by this Dopamisk or another. `before` is what's known here. What's new is
+/// kept on disk.
+pub fn refresh(eve: &impl Eve, disk: &Disk, able: &[u64], what: What, before: &Kept) -> Kept {
     let now = crate::intel::positions::now();
-    let id = eve_data::universe().systems[system].id;
+    let id = what.id();
     let mut before = match disk.read(id, able) {
         Some(other) if other.asked > before.asked => other,
         _ => before.clone(),
@@ -111,7 +156,7 @@ pub fn refresh(eve: &impl Eve, disk: &Disk, able: &[u64], system: usize, before:
     if before.is_good(able, now) {
         return before;
     }
-    let mut new = ask(eve, able, system, before, now);
+    let mut new = ask(eve, able, what, before, now);
     let _one = crate::assets::load::changing();
     // What only someone who logged out meanwhile saw isn't kept.
     let left = eve.logged_in(able);
@@ -122,12 +167,11 @@ pub fn refresh(eve: &impl Eve, disk: &Disk, able: &[u64], system: usize, before:
 
 /// Ask EVE what there is. A structure that's known is only asked about once
 /// a day.
-fn ask(eve: &impl Eve, able: &[u64], system: usize, before: Kept, now: i64) -> Kept {
-    let system = &eve_data::universe().systems[system];
+fn ask(eve: &impl Eve, able: &[u64], what: What, before: Kept, now: i64) -> Kept {
     let mut all = true;
     // Who found each: another may not be let see it.
     let mut found: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
-    let searched = in_parallel(able, |&id| eve.search(id, &system.name));
+    let searched = in_parallel(able, |&id| eve.search(id, what.search()));
     for (who, answer) in able.iter().zip(searched) {
         match answer {
             Ok(answer) => {
@@ -213,11 +257,8 @@ fn ask(eve: &impl Eve, able: &[u64], system: usize, before: Kept, now: i64) -> K
         one.system = told.as_ref().map(|t| t.solar_system_id);
         // Another system's name may begin the same, or be in a name: those
         // are only remembered not to be asked about each time.
-        let here = told.filter(|t| t.solar_system_id == system.id);
-        one.kind = here.as_ref().and_then(|t| t.type_id);
-        one.name = here.map_or_else(String::new, |t| {
-            short(&tidy(&t.name, LONGEST_NAME), &system.name)
-        });
+        let kept = told.and_then(|t| Some((what.name(&t)?, t.type_id)));
+        (one.name, one.kind) = kept.unwrap_or_default();
     }
     Kept {
         asked: now,
@@ -395,11 +436,23 @@ mod tests {
 
     /// Ask as these after `before`, so many seconds later.
     fn after(fake: &Fake, able: &[u64], before: &Kept, secs: i64) -> Kept {
-        ask(fake, able, hed(), before.clone(), before.asked + secs)
+        ask(
+            fake,
+            able,
+            What::System(hed()),
+            before.clone(),
+            before.asked + secs,
+        )
     }
 
     fn first(fake: &Fake, able: &[u64]) -> Kept {
-        ask(fake, able, hed(), Kept::default(), 1_800_000_000)
+        ask(
+            fake,
+            able,
+            What::System(hed()),
+            Kept::default(),
+            1_800_000_000,
+        )
     }
 
     fn ids(kept: &Kept, able: &[u64]) -> Vec<u64> {
@@ -493,7 +546,7 @@ mod tests {
         let text = || std::fs::read_to_string(&file).unwrap();
         // The Keepstar is closed to 1, who found it, and 2 was told.
         let mut fake = Fake::new();
-        refresh(&fake, &disk, &[1, 2], hed(), &Kept::default());
+        refresh(&fake, &disk, &[1, 2], What::System(hed()), &Kept::default());
         assert!(text().contains("Example Keepstar"));
         disk.keep_only(&[1]);
         assert!(!text().contains("Example Keepstar"));
@@ -510,20 +563,20 @@ mod tests {
         // 2 logs out: then EVE is asked as 3.
         disk.keep_only(&[]);
         fake.asked();
-        let both = refresh(&fake, &disk, &[2, 3], hed(), &Kept::default());
+        let both = refresh(&fake, &disk, &[2, 3], What::System(hed()), &Kept::default());
         assert!(!fake.asked().contains(&"10 as 3".into()));
         assert_eq!(ids(&both, &[3]), [12, 10]);
         // Also from the file as it was, and from what's in memory.
         assert!(ids(&disk.read(id, &[3]).unwrap(), &[3]).is_empty());
         disk.keep_only(&[3]);
         assert!(!text().contains("Example Keepstar"));
-        let third = refresh(&fake, &disk, &[3], hed(), &both);
+        let third = refresh(&fake, &disk, &[3], What::System(hed()), &both);
         assert!(fake.asked().contains(&"10 as 3".into()));
         assert_eq!(ids(&third, &[3]), [12, 10]);
 
         // The last one logs out as EVE answers: there's no file.
         fake.gone = vec![2, 3];
-        refresh(&fake, &disk, &[2, 3], hed(), &Kept::default());
+        refresh(&fake, &disk, &[2, 3], What::System(hed()), &Kept::default());
         assert!(!file.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -580,16 +633,22 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("dopamisk-places-{}", std::process::id()));
         let disk = Disk::at(dir.clone());
         let mut fake = Fake::new();
-        let kept = refresh(&fake, &disk, &[1, 2], hed(), &Kept::default());
+        let kept = refresh(&fake, &disk, &[1, 2], What::System(hed()), &Kept::default());
         assert!(!fake.asked().is_empty());
         // As after a restart.
-        let again = refresh(&fake, &disk, &[1, 2], hed(), &Kept::default());
+        let again = refresh(&fake, &disk, &[1, 2], What::System(hed()), &Kept::default());
         assert_eq!((&again, fake.asked()), (&kept, vec![]));
         assert_eq!(ids(&again, &[1, 2]), [12, 10]);
         // For someone who wasn't asked as, it is. And who logs out as EVE
         // answers leaves nothing.
         fake.gone = vec![2];
-        let left = refresh(&fake, &disk, &[1, 2, 3], hed(), &Kept::default());
+        let left = refresh(
+            &fake,
+            &disk,
+            &[1, 2, 3],
+            What::System(hed()),
+            &Kept::default(),
+        );
         assert!(!fake.asked().is_empty());
         let id = eve_data::universe().systems[hed()].id;
         assert_eq!(disk.read(id, &[1, 3]), Some(left.clone()));

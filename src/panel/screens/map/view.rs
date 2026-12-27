@@ -32,6 +32,7 @@ use super::own::{self, Face, Own};
 use super::ships::Ships;
 use super::{eyes, popup};
 use super::{Map, Shared, Tab, MOST_JUMPS};
+use crate::clock::ago;
 use crate::config::MapSettings;
 use crate::eve_login::{Known, Use};
 use crate::intel::popup::{Most, Popup};
@@ -67,7 +68,7 @@ use crate::panel::tokens::{Rgb, Tokens};
 use crate::panel::waypoints;
 use crate::panel_bridge::{self, UiRequest};
 use crate::pilots::pictures::Picture;
-use crate::structures::kinds;
+use crate::structures::{self, kinds};
 use card::Card;
 use feed::FeedButton;
 
@@ -1202,8 +1203,9 @@ impl MapView {
             .child(stay)
     }
 
-    /// What's shown of my characters by the systems' names.
-    fn icon_options(&self, t: &Tokens, cx: &mut Context<Self>) -> Div {
+    /// What's shown besides the intel: what's my characters' by the systems'
+    /// names, and the Ansiblexes.
+    fn show_options(&self, t: &Tokens, cx: &mut Context<Self>) -> Div {
         let map = self.state.read(cx);
         let settings = &map.settings;
         let label = div()
@@ -1211,7 +1213,7 @@ impl MapView {
             .w(size::OPTIONS_LABEL)
             .text_size(text::DETAIL)
             .text_color(color(t.text_secondary))
-            .child("Icons");
+            .child("Show");
         let known = &map.shared.logins.read(cx).known;
         let lacks = lacks(settings, known);
         // Alone in its process, the map has no settings.
@@ -1250,6 +1252,7 @@ impl MapView {
                     s.assets = on
                 }),
             )
+            .child(self.bridge_option(cx))
             .children(lacks)
     }
 
@@ -1315,6 +1318,24 @@ impl MapView {
             )
             .child(div().w(size::CHECK_LIST).child(self.kinds.clone()))
             .children(lacks)
+    }
+
+    /// Whether Ansiblexes are lines on the map: only a login that finds
+    /// structures knows any.
+    fn bridge_option(&self, cx: &Context<Self>) -> impl IntoElement {
+        let map = self.state.read(cx);
+        let known = &map.shared.logins.read(cx).known;
+        // Until that's known, it's as it was left.
+        let able = *known == Known::Unread || !structures::able(known.logins()).is_empty();
+        let on = map.settings.ansiblex_routes && able;
+        let read = map.shared.structures.read(cx).bridges().read;
+        let says = bridges_say(known, read.map(|at| now() - at));
+        div().id("ansiblex-tip").flex_none().tip(says).child(
+            self.option("ansiblex-routes", "Ansiblex Routes", on, |s, on| {
+                s.ansiblex_routes = on
+            })
+            .disabled(!able),
+        )
     }
 
     /// Keeps in `at` where its parent is drawn, from the map's corner.
@@ -1760,7 +1781,7 @@ impl MapView {
             let watched = map.eyes.contains_key(&system);
             let (wide, high) = (
                 popup::width(&popup, watched),
-                popup::height(&popup, watched),
+                popup::height(&popup, watched, map.bridge_of(system).is_some()),
             );
             let size = (wide.into(), high.into());
             let Some((spot, area)) = place(at, aside, size, before.get(&system).copied(), room)
@@ -2164,6 +2185,7 @@ impl MapView {
             site_labels: map.settings.site_labels,
             sites: map.sites.clone(),
             ores: self.ores.clone(),
+            bridges: map.bridges.clone(),
             positions: map.shared.intel.read(cx).positions.clone(),
             main: map.main(cx).map(|(name, _)| name),
             hovered: (self.menu_of.map(|(system, _)| system).or(self.hovered))
@@ -2374,7 +2396,7 @@ impl Render for MapView {
             .child(self.options(&t, cx))
             .when(self.state.read(cx).settings.options_open, |d| {
                 d.child(self.intel_options(&t, cx))
-                    .child(self.icon_options(&t, cx))
+                    .child(self.show_options(&t, cx))
                     .child(self.place_options(&t, cx))
             });
         div()
@@ -2395,6 +2417,26 @@ fn tab_group(at: isize) -> Div {
         .tab_index(at)
         .tab_group()
         .tab_stop(false)
+}
+
+/// What the option for Ansiblexes says: what it takes to find them, or how
+/// long ago they were `read`, in seconds.
+fn bridges_say(known: &Known, read: Option<i64>) -> String {
+    let logins = known.logins();
+    if *known != Known::Unread && structures::able(logins).is_empty() {
+        // A login from before may not allow it.
+        let again = if logins.is_empty() { "" } else { " again" };
+        return format!(
+            "The Ansiblexes that your characters can see, as lines. For that, log a \
+             character in with EVE{again}."
+        );
+    }
+    let read = read.map(|secs| format!("\nRead {} ago.", ago(secs)));
+    format!(
+        "The Ansiblexes that your characters can see, as lines. EVE doesn't say which are \
+         online, or who may use them.{}",
+        read.unwrap_or_default()
+    )
 }
 
 /// Whose logins don't let a system's structures be looked for, if any.
@@ -2436,6 +2478,16 @@ mod search_tests {
         );
         assert_eq!(lacks_search(&Known::Read(Vec::new())), None);
         assert_eq!(lacks_search(&Known::Unread), None);
+    }
+
+    #[test]
+    fn says_what_ansiblexes_need() {
+        let known = |uses: &[Use]| Known::Read(vec![Login::made_up(1, "Ana Prime", uses)]);
+        let says = |known: &Known| bridges_say(known, Some(120));
+        assert!(says(&Known::Read(Vec::new())).ends_with("log a character in with EVE."));
+        assert!(says(&known(&[Use::Search])).ends_with("log a character in with EVE again."));
+        assert!(says(&known(&Use::ALL)).contains("\nRead "));
+        assert!(!bridges_say(&Known::Unread, None).contains("log a character in"));
     }
 }
 

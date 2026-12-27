@@ -66,8 +66,8 @@ const PERMISSIONS: [Permission; 8] = [
         uses: &[Use::Assets, Use::Clones],
     },
     Permission {
-        what: "Names of structures, and which ones a system has",
-        used_by: "Assets, Map, Alerts, Intel",
+        what: "Names of structures, which ones a system has, and where Ansiblexes lead",
+        used_by: "Assets, Map and its Ansiblex Routes, Alerts, Intel",
         short: "structures, structure search",
         uses: &[Use::Structures, Use::Search],
     },

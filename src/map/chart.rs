@@ -347,7 +347,7 @@ fn bounds(places: impl Iterator<Item = (f32, f32)>) -> Box2 {
     places.fold(None, grow).unwrap_or((0.0, 0.0, 1.0, 1.0))
 }
 
-fn stub(data: &Universe, inside: usize, from: usize, outside: usize) -> Stub {
+pub(super) fn stub(data: &Universe, inside: usize, from: usize, outside: usize) -> Stub {
     let ((ax, ay), (bx, by)) = (data.systems[from].xy(), data.systems[outside].xy());
     let (dx, dy) = (bx - ax, by - ay);
     let len = dx.hypot(dy);

@@ -14,6 +14,7 @@ EOF
 open 78 Map
 sleep 1; size "$W" 1200 760; sleep 2
 click 125 66 "$W"; sleep 14; shot map-near "$W"
+click 182 66 "$W"; sleep 3; shot map-ansiblex "$W"
 click 55 66 "$W"; sleep 3; shot map-new-eden "$W"; away "$W"
 
 copy "$HOME/probes.txt"

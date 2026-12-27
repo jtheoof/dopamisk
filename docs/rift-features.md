@@ -136,7 +136,8 @@ Dopamisk has a region map (`dopamisk map`) with your characters on it.
 - [ ] not from Rift: start an alert for a system from its details
 - [ ] change: what was reported lately is a list over the map, with a count
   of what's new, instead of Rift's panel of notifications
-- [ ] later: markers; Ansiblexes as connections; Thera and Turnur;
+- [x] Ansiblexes as connections
+- [ ] later: markers; Thera and Turnur;
   storms, incursions, sovereignty upgrades, skyhooks
 - [ ] later: assets, clones and standings (need an EVE login)
 - [ ] later: industry indices, planetary industry, asset safety

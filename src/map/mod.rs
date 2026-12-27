@@ -3,6 +3,7 @@
 //!
 //! - `chart`: what's shown (all of New Eden, a region, or the systems
 //!   around one), where, and the camera over it.
+//! - `bridges`: the lines of Ansiblexes over it.
 //! - `colors`: what systems are coloured by, and the legends.
 //! - `mining`: the sites to mine, and the colours for them.
 //! - `status`: jumps, kills and sovereignty, from EVE's public API.
@@ -13,6 +14,7 @@
 //! - `search`: systems and regions by name.
 //! - `watch`: the eyes on systems somebody watches.
 
+pub mod bridges;
 pub mod chart;
 pub mod colors;
 pub mod intel;

@@ -347,8 +347,10 @@ impl MapView {
         let rules = ruled.iter().filter(|r| **r).count() as f32;
         // A line more where somebody watches.
         let watched = self.state.read(cx).eyes.contains_key(&system);
+        // And one where an Ansiblex is.
+        let bridged = self.state.read(cx).bridge_of(system).is_some();
         let rest = f32::from(size::S4 * 3. + size::LINE * 2.)
-            + rows_high(if watched { 3 } else { 2 })
+            + rows_high(2 + usize::from(watched) + usize::from(bridged))
             + rules * RULE
             // Off the line below.
             + if sites > 0.0 { f32::from(size::S4) } else { 0.0 }
@@ -659,7 +661,8 @@ impl MapView {
                     .flex_col()
                     .flex_none()
                     .child(summary)
-                    .children(watch);
+                    .children(watch)
+                    .children((head.bridge.clone()).map(|said| popup::bridge_line(said, t)));
                 let rows =
                     (details.as_ref()).map(|d| intel_card::rows(&d.now, system, look, window, cx));
                 let (mut rows, mut row) = rows.unwrap_or_default();

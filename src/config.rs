@@ -726,6 +726,8 @@ pub struct MapSettings {
     pub assets: bool,
     pub home_stations: bool,
     pub jump_clones: bool,
+    /// Lines for the Ansiblexes that the characters logged in can see.
+    pub ansiblex_routes: bool,
     /// Still read: it was for both, up to 1.0.0.
     #[serde(rename = "homes", skip_serializing)]
     pub old_homes: Option<bool>,
@@ -824,6 +826,7 @@ impl Default for MapSettings {
             assets: false,
             home_stations: true,
             jump_clones: true,
+            ansiblex_routes: true,
             old_homes: None,
             legend: true,
             left_out_places: Vec::new(),
