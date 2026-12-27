@@ -16,7 +16,7 @@ use super::price::{Prices, Terms};
 use super::site::{Ledger, Stretches, Verdict};
 use super::tally::{Kept, Left, Scan, Summary, Tally, Units};
 use crate::clock::LocalTime;
-use crate::eve_data::{sites, types, universe};
+use crate::eve_data::{contents, sites, types, universe};
 use serde::{Deserialize, Serialize};
 use std::io::ErrorKind;
 use std::path::Path;
@@ -47,6 +47,9 @@ struct Label {
     /// The site, if the Probe Scanner told.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     site: Option<Near>,
+    /// What kind it is, if its ores alone say so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
     /// As the player typed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
@@ -95,6 +98,16 @@ struct Session {
 impl Session {
     fn all(&self) -> Vec<Kept> {
         self.before.iter().chain([&self.kept]).cloned().collect()
+    }
+
+    /// One from before its ores could say what kind it is.
+    fn find_kind(mut self) -> Self {
+        if self.label.kind.is_none() {
+            let scans = self.before.iter().chain([&self.kept]);
+            let mut scans = scans.filter_map(|kept| kept.scan.as_ref());
+            self.label.kind = scans.find_map(kind_of);
+        }
+        self
     }
 }
 
@@ -179,7 +192,7 @@ impl Sessions {
         if file.version == 0 && !before_sites.exists() {
             Self::save(&before_sites, &text).map_err(|e| e.to_string())?;
         }
-        let now = file.now;
+        let now = file.now.map(Session::find_kind);
         let now = now.map(|s| (s.label, (s.before, s.kept)));
         let (now, kept) = now.unzip();
         let (before, resting) = kept.unzip();
@@ -188,7 +201,7 @@ impl Sessions {
             now,
             before: before.unwrap_or_default(),
             resting,
-            past: file.past,
+            past: file.past.into_iter().map(Session::find_kind).collect(),
             until: file.until,
             next_id: file.next_id,
             ..Sessions::default()
@@ -246,6 +259,31 @@ impl Sessions {
             }
         })
         .collect()
+    }
+
+    /// What a site of that name in `place` would be called.
+    pub fn title_of(&self, place: u32, site: &str) -> Title {
+        let known = names::Known {
+            system: system_name(place),
+            site: Some(site),
+            ..names::Known::default()
+        };
+        names::fill(&self.form, known).unwrap_or_else(|| Title::plain(site))
+    }
+
+    /// The newest of that site in `place`, if it's of the last day.
+    pub fn of_site(&self, place: u32, site: &str, now: i64) -> Option<u64> {
+        let is = |label: &Label| label.place == Some(place) && label.site_name() == Some(site);
+        if let Some(label) = self.now.as_ref().filter(|label| is(label)) {
+            return Some(label.id);
+        }
+        let recent = |s: &&Session| is(&s.label) && now - s.kept.active() <= DAY;
+        self.past.iter().rev().find(recent).map(|s| s.label.id)
+    }
+
+    /// Where the one that goes on is.
+    pub fn place(&self) -> Option<u32> {
+        self.now.as_ref()?.place
     }
 
     /// Call `id` what the player typed, or as its site again if that's
@@ -621,6 +659,7 @@ impl Sessions {
             self.finish(true);
         }
         let ores: Vec<u32> = scan.survey.ores.keys().copied().collect();
+        let kind = kind_of(&scan);
         let site = self.site_here(heard, place, &ores);
         let id = site.as_ref().map(|site| site.id.as_str());
         let mut asks = false;
@@ -678,6 +717,9 @@ impl Sessions {
         };
         if asks {
             label.asks = Some(stretch);
+        }
+        if let Some(kind) = kind {
+            label.kind = Some(kind);
         }
         self.told.take_if(|(of, ..)| *of == label.id);
         if let Some(rocks) = again {
@@ -750,21 +792,29 @@ pub(super) fn free(path: &Path, what: &str) -> std::path::PathBuf {
     all.find(|path| !path.exists()).unwrap_or_default()
 }
 
+fn system_name(id: u32) -> Option<&'static str> {
+    let systems = &universe().systems;
+    let at = systems.binary_search_by_key(&id, |s| s.id).ok()?;
+    Some(systems[at].name.as_str())
+}
+
 impl Label {
+    fn site_name(&self) -> Option<&str> {
+        let site = self.site.as_ref().map(|site| &site.name);
+        site.or(self.kind.as_ref()).map(String::as_str)
+    }
+
     /// As the settings' `form` calls it.
     fn title(&self, form: &str, now: i64) -> Title {
         let Some(began) = self.began else {
             return Title::plain("New Session");
         };
-        let systems = &universe().systems;
-        let place = self.place;
-        let place = place.and_then(|id| systems.binary_search_by_key(&id, |s| s.id).ok());
-        let place = place.map(|i| systems[i].name.as_str());
+        let place = self.place.and_then(system_name);
         let time = at(began, now);
         let known = names::Known {
             system: place,
             id: self.site.as_ref().map(|site| site.id.as_str()),
-            site: self.site.as_ref().map(|site| site.name.as_str()),
+            site: self.site_name(),
             time: Some(&time),
         };
         let title = names::fill(form, known);
@@ -772,14 +822,18 @@ impl Label {
     }
 }
 
+/// What kind of site it's of, if its ores alone say so.
+fn kind_of(scan: &Scan) -> Option<String> {
+    let full = contents().known_by(&scan.survey.ores)?;
+    Some(full.name.clone())
+}
+
 /// Whether a site of that name can have one of `ores`: it's named after one
 /// that it has, in any grade.
 fn holds(site: &str, ores: &[u32]) -> bool {
     let rock = |ore: &u32| {
         let name = types().get(*ore).map_or("", |t| t.name.as_str());
-        name.rsplit_once(' ')
-            .filter(|(_, last)| last.ends_with("-Grade"))
-            .map_or(name, |(rock, _)| rock)
+        super::full::ungraded(name)
     };
     let named = sites().ores(site);
     ores.is_empty()
@@ -1384,6 +1438,47 @@ mod tests {
         assert_eq!(s.tabs(START)[0].usual, "ABC-123");
         s.rename(id, " ");
         assert_eq!(titles(&s), ["ABC-123"]);
+    }
+
+    #[test]
+    fn its_ores_alone_may_say_what_it_is() {
+        let full = contents().of("Large Kylixium Deposit").unwrap();
+        let mut scan = scan(10, 0);
+        scan.survey.ores = full.ores.iter().copied().collect();
+        scan.survey.each = full.ores.clone();
+        let mut s = Sessions {
+            form: names::USUAL.into(),
+            ..Sessions::default()
+        };
+        s.scanned(scan);
+        assert_eq!(titles(&s), ["HED-GP - Large Kylixium Deposit"]);
+        let hed = system("HED-GP");
+        let of = |place, site| s.of_site(place, site, START + 60);
+        assert_eq!(of(hed, "Large Kylixium Deposit"), Some(0));
+        assert_eq!(of(hed, "Kylixium Deposit"), None);
+        assert_eq!(of(system("Jita"), "Large Kylixium Deposit"), None);
+        let title = s.title_of(hed, "Hezorime Deposit");
+        assert_eq!(title.text, "HED-GP - Hezorime Deposit");
+        assert_eq!(titles(&s).len(), 1);
+    }
+
+    #[test]
+    fn one_of_before_is_named_by_its_ores_too() {
+        let full = contents().of("Large Kylixium Deposit").unwrap();
+        let mut scan = scan(10, 0);
+        scan.survey.ores = full.ores.iter().copied().collect();
+        scan.survey.each.clear();
+        let mut s = Sessions::default();
+        s.scanned(scan);
+        s.now.as_mut().unwrap().kind = None;
+        s.begin(START + HOUR);
+        let dir = std::env::temp_dir().join(format!("dopamisk-kind-{}", std::process::id()));
+        let path = dir.join("mining-sessions.json");
+        Sessions::save(&path, &s.text()).unwrap();
+        let mut s = Sessions::load(&path).unwrap().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        s.form = names::USUAL.into();
+        assert_eq!(titles(&s)[0], "HED-GP - Large Kylixium Deposit");
     }
 
     #[test]

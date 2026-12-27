@@ -259,6 +259,7 @@ mod tests {
             name: name.into(),
             kind,
             ores: eve_data::sites().ores(name),
+            holds: None,
             now,
             respawn: None,
             source,

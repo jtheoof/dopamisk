@@ -119,6 +119,53 @@ No file of CCP's says what's in `npc` and `unseen`. They were found on
 To be sure of a row, tick only that one in a new filter in EVE, save it, close
 the client and look at which groups the filter has.
 
+`contents.json`, read by `src/eve_data/contents.rs`, isn't CCP's either, as
+the SDE doesn't say what a site holds. It's written by hand, and the script
+leaves it alone:
+
+- `sites`: `[name, array, looked, ores]`, a site when it's full: its name
+  in the game, the prospecting array that brings it, if any, the day
+  somebody last looked at it, and `[ore, units]` for each ore and grade.
+  Eight are from players' public appraisals of these sites, read on
+  2026-12-26, which is their day: the "Large" ones of Griemeer, Hezorime,
+  Kylixium, Mordunium, Nocxite and Ueganite, the Enormous Mercoxit Deposit
+  and the Pristine White Glaze Belt. The others are from the EVE University
+  Wiki's page of each site (`https://wiki.eveuniversity.org/<name>`, read
+  the same day), with today's names of the grades, and nobody checked them
+  in the game. Their day is that of the page's last edit.
+  The [EVE University Wiki](https://wiki.eveuniversity.org) is under the
+  [Creative Commons Attribution-ShareAlike 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
+  licence, and so is what's from it in this file; the format and the names of
+  the grades were changed
+- `arrays`: `[mineral, ore]`, what's mined at the sites of an array called
+  after that mineral, from the wiki's "Asteroids and ore"
+
+Three of the appraised ones have nothing on the wiki to confirm them. Large
+Mordunium has 125.0M units of Mordunium, and 99.7M there. The Pristine White
+Glaze Belt has 9.87M m³, and 8.2M there, on a page last edited in 2024.
+Large Nocxite isn't described there: the appraisal didn't name its site, and
+it's taken for that one by its main ore. A scan of a full one settles each.
+
+A plain White Glaze Belt in null security (0.0 and lower) is taken for the
+Pristine one (`Contents::at`), as only that one is there and websites leave
+the word out. The White Glaze, Clear Icicle and Glacial Mass Belts are only
+known in high security: elsewhere they have more kinds of ice, and the wiki
+doesn't say how much.
+
+What's from before 2025-11-18 is said as "about" and not as "up to"
+(`Full::is_old`): the Catalyst expansion changed the ores of many sites, and
+few pages were edited since. Pages left out: Blue Ice Belt (its amounts are of
+before 2021), Large Dark Ochre and Gneiss Deposit (it has no amounts), Nullsec
+Border Rare Asteroids (from a site that was mined already) and Asteroid Belt
+Remnants (no table). Where a page's units and m³ disagree, the ones that add up
+to its own sum are taken. A few small sites have rocks of Crokite far larger than
+the others in them: a scan of May 2026 on the wiki has them too.
+
+The table only says what a site is worth and what it's called. A survey scan
+is always taken as it is, also with more of an ore than here. To add or
+correct a site, scan it before anybody mines there; after a patch that
+changes ore sites, look at all of them again.
+
 `words.txt` isn't CCP's: common English words, from the English Speller
 Database, with its notice at the top, which must stay. It doesn't follow
 EVE's patches.

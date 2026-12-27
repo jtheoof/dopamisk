@@ -17,6 +17,7 @@ use crate::mining::copied::{self, Copied};
 use crate::panel::crew::Took;
 use crate::panel::history::{Arrival, Place};
 use crate::panel::kit::{icons, Groups, MenuItem};
+use crate::panel_bridge::UiRequest;
 pub use view::MiningWindowView;
 
 const NEITHER: &str = "There's no mining data on the clipboard. Point at Paste for what to \
@@ -62,6 +63,10 @@ impl Screen for MiningWindow {
         MiningWindowView::new(state, shared, window, cx)
     }
 
+    fn opens_for(request: &UiRequest) -> bool {
+        matches!(request, UiRequest::ShowMining)
+    }
+
     fn menu(&self, cx: &App) -> Groups {
         let all = self.shared.crew.read(cx).holders();
         let (none, crew) = (all.is_empty(), self.shared.crew.clone());
@@ -70,9 +75,7 @@ impl Screen for MiningWindow {
         });
         let mining = self.shared.mining.read(cx);
         let shown = mining.shown();
-        let ids: Vec<u64> = (mining.sessions.tabs(now()).iter())
-            .map(|tab| tab.id)
-            .collect();
+        let ids: Vec<u64> = (mining.tabs(now()).iter()).map(|tab| tab.id).collect();
         let others: Vec<u64> = (ids.iter().copied())
             .filter(|id| Some(*id) != shown)
             .collect();
@@ -99,7 +102,7 @@ impl Screen for MiningWindow {
     fn go(&mut self, to: &Place, cx: &mut Context<Self>) -> Arrival {
         let there = to.get::<Option<u64>>().copied().flatten();
         self.shared.mining.update(cx, |m, cx| {
-            let tabs = m.sessions.tabs(now());
+            let tabs = m.tabs(now());
             match there.filter(|id| tabs.iter().any(|tab| tab.id == *id)) {
                 Some(id) => m.pick(id, cx),
                 None if there.is_none() && tabs.is_empty() => {}

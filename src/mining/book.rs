@@ -5,6 +5,7 @@
 //! far as one can expect. That's worked out when it's read, so timers run
 //! on with Dopamisk closed.
 
+use crate::eve_data::contents::Full;
 use crate::eve_data::{
     self,
     sites::{key, Kind},
@@ -123,6 +124,8 @@ pub struct Site {
     pub kind: Kind,
     /// What's mined there, by type, as far as its name says.
     pub ores: Vec<u32>,
+    /// What it has when it's full, if that's known of it there.
+    pub holds: Option<&'static Full>,
     pub now: Now,
     pub respawn: Option<i64>,
     /// Whose word `now` is, and from when.
@@ -244,6 +247,7 @@ impl Book {
                     name: report.name.clone(),
                     kind: report.kind,
                     ores: Vec::new(),
+                    holds: None,
                     now: report.state.at(now),
                     respawn: report.respawn,
                     source: told.source.clone(),
@@ -265,6 +269,11 @@ impl Book {
         let mut systems: HashMap<u32, Vec<Site>> = HashMap::new();
         for ((system, ..), (mut site, _)) in places {
             site.ores = eve_data::sites().ores(&site.name);
+            let all = &eve_data::universe().systems;
+            let at = all.binary_search_by_key(&system, |s| s.id);
+            // Somewhere unknown it isn't null security.
+            let security = at.map_or(1.0, |i| all[i].security);
+            site.holds = eve_data::contents().at(&site.name, security);
             systems.entry(system).or_default().push(site);
         }
         for sites in systems.values_mut() {
@@ -410,6 +419,24 @@ mod tests {
         // The word is old after a week.
         assert_eq!(book.next_change(NOW + HOUR), Some(NOW + 7 * DAY + 1));
         assert!(book.sites(NOW + 7 * DAY + 1).is_empty());
+    }
+
+    #[test]
+    fn what_a_full_one_holds_there() {
+        const HED_GP: u32 = 30001161;
+        let mut book = Book::default();
+        let of = |system, name| site(system, name, State::Available, NOW);
+        let belt = |system| of(system, "White Glaze Belt");
+        let array = of(JITA, "Zydrine Prospecting Array 3");
+        book.replace(&page(), vec![belt(HED_GP), belt(JITA), array]);
+        let sites = book.sites(NOW);
+        let holds = |system, i: usize| {
+            let site: &Site = &sites[&system][i];
+            site.holds.map(|full| full.name.as_str())
+        };
+        assert_eq!(holds(HED_GP, 0), Some("Pristine White Glaze Belt"));
+        assert_eq!(holds(JITA, 0), Some("White Glaze Belt"));
+        assert_eq!(holds(JITA, 1), Some("Large Hezorime Deposit"));
     }
 
     #[test]

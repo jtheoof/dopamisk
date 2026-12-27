@@ -15,6 +15,7 @@ use self::sources::Sources;
 use super::crew::Took;
 use super::intel::Intel;
 use super::store::Store;
+use crate::eve_data::contents::Full;
 use crate::eve_data::universe;
 use crate::intel::positions::now;
 use crate::mining::book::{count, Book, Site, Source, Undo};
@@ -53,6 +54,18 @@ pub struct Taken {
     undo: Undo,
 }
 
+/// The tab of a site from the map: no session has this ID.
+pub const FULL: u64 = u64::MAX;
+
+/// A site nobody of mine scanned yet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FullSite {
+    pub site: Site,
+    /// Its system, by its EVE ID.
+    pub place: u32,
+    pub holds: &'static Full,
+}
+
 pub struct Mining {
     intel: Entity<Intel>,
     /// What my characters mined, and what's left.
@@ -60,6 +73,9 @@ pub struct Mining {
     /// The session picked in the Mining window. None is the newest, also when
     /// another begins.
     picked: Option<u64>,
+    /// A site opened from the map, as it is when it's full: a tab, but no
+    /// session.
+    full: Option<FullSite>,
     /// The Mining window is open: it needs the game logs.
     pub watched: bool,
     /// The sessions as they're in their file, and since when.
@@ -106,6 +122,7 @@ impl Mining {
                 intel: intel.clone(),
                 sessions: Sessions::default(),
                 picked: None,
+                full: None,
                 watched: false,
                 kept: Default::default(),
                 kept_at: 0,
@@ -338,11 +355,61 @@ impl Mining {
         cx.notify();
     }
 
+    /// The sessions, oldest first, and then the site from the map.
+    pub fn tabs(&self, now: i64) -> Vec<sessions::Tab> {
+        let mut tabs = self.sessions.tabs(now);
+        tabs.extend(self.full.as_ref().map(|full| {
+            let title = self.sessions.title_of(full.place, &full.holds.name);
+            sessions::Tab {
+                id: FULL,
+                usual: title.text.clone(),
+                title,
+                is_named: false,
+                place: Some(full.place),
+                began: None,
+            }
+        }));
+        tabs
+    }
+
+    /// The site from the map, if it's what's shown.
+    pub fn shown_full(&self) -> Option<&FullSite> {
+        self.full.as_ref().filter(|_| self.shown() == Some(FULL))
+    }
+
+    /// The session of a site of the map, by its system's EVE ID.
+    pub fn session_of(&self, site: &Site, place: u32) -> Option<u64> {
+        let name = site.holds.map_or(&site.name, |full| &full.name);
+        self.sessions.of_site(place, name, now())
+    }
+
+    /// Show a site of the map: its session, or else what a full one holds.
+    pub fn open_site(&mut self, site: Site, place: u32, cx: &mut Context<Self>) {
+        if let Some(id) = self.session_of(&site, place) {
+            return self.pick(id, cx);
+        }
+        if let Some(holds) = site.holds {
+            self.full = Some(FullSite { site, place, holds });
+            self.pick(FULL, cx);
+        }
+    }
+
+    /// There's a session where the site from the map is.
+    fn drop_full(&mut self, place: Option<u32>) {
+        let there = |full: &mut FullSite| place.is_none_or(|place| place == full.place);
+        if self.full.take_if(there).is_some() && self.picked == Some(FULL) {
+            self.picked = None;
+        }
+    }
+
     /// The session shown, if there's any.
     pub fn shown(&self) -> Option<u64> {
-        let tabs = self.sessions.tabs(now());
+        let tabs = self.tabs(now());
         let picked = tabs.iter().find(|tab| Some(tab.id) == self.picked);
-        picked.or(tabs.last()).map(|tab| tab.id)
+        // Unless it's picked, the site from the map is only there without
+        // any session.
+        let newest = tabs.iter().rfind(|tab| tab.id != FULL).or(tabs.last());
+        picked.or(newest).map(|tab| tab.id)
     }
 
     /// See [`Sessions::rename`].
@@ -384,7 +451,7 @@ impl Mining {
 
     /// Remove these for good. What's in the holds stays known.
     pub fn close_sessions(&mut self, ids: &[u64], cx: &mut Context<Self>) {
-        let tabs = self.sessions.tabs(now());
+        let tabs = self.tabs(now());
         // The one left of it is shown next, as in the Intel Scanner.
         if let Some(shown) = self.shown().filter(|id| ids.contains(id)) {
             let at = tabs.iter().position(|tab| tab.id == shown).unwrap_or(0);
@@ -393,7 +460,10 @@ impl Mining {
             self.picked = next.map(|tab| tab.id);
         }
         for id in ids {
-            self.sessions.close(*id, now());
+            match *id {
+                FULL => self.full = None,
+                id => self.sessions.close(id, now()),
+            }
         }
         if let Some(id) = self.picked {
             self.pick(id, cx);
@@ -429,7 +499,13 @@ impl Mining {
 
     /// Something was mined just now.
     pub fn mined(&mut self, mined: &Mined, cx: &mut Context<Self>) {
+        let before = self.sessions.current();
         self.sessions.add(mined);
+        if self.sessions.current() != before {
+            if let Some(place) = self.sessions.place() {
+                self.drop_full(Some(place));
+            }
+        }
         self.keep_sessions(cx);
     }
 
@@ -444,6 +520,7 @@ impl Mining {
         let system = system_of(character, &positions).map(|i| universe().systems[i].id);
         let by = character.map(str::to_string);
         self.sessions.scanned(tally::Scan::new(survey, by, system));
+        self.drop_full(system);
         self.picked = None;
         self.keep_sessions(cx);
         cx.notify();

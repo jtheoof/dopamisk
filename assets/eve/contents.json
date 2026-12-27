@@ -1,0 +1,695 @@
+{
+"sites": [
+["Average Arkonor and Bistot Deposit", null, "2024-06-30", [
+  ["Bistot", 13800],
+  ["Arkonor", 13400],
+  ["Arkonor III-Grade", 3600],
+  ["Bistot II-Grade", 2200],
+  ["Bistot III-Grade", 2000],
+  ["Arkonor II-Grade", 1000]
+]],
+["Average Crokite and Dark Ochre Deposit", null, "2024-04-25", [
+  ["Crokite", 706277],
+  ["Crokite II-Grade", 196116],
+  ["Dark Ochre", 76275],
+  ["Dark Ochre III-Grade", 38443],
+  ["Dark Ochre II-Grade", 28150],
+  ["Crokite III-Grade", 10400]
+]],
+["Average Dark Ochre and Gneiss Deposit", null, "2024-04-24", [
+  ["Gneiss", 167200],
+  ["Dark Ochre", 76000],
+  ["Gneiss II-Grade", 73600],
+  ["Dark Ochre III-Grade", 40800],
+  ["Dark Ochre II-Grade", 36400],
+  ["Gneiss III-Grade", 12000]
+]],
+["Average Frontier Deposit", null, "2025-07-15", [
+  ["Gneiss", 450000],
+  ["Bistot", 39999],
+  ["Arkonor", 30000],
+  ["Kernite", 300000],
+  ["Pyroxeres", 700000],
+  ["Omber", 300000]
+]],
+["Average Gneiss Deposit", null, "2025-09-04", [
+  ["Gneiss", 348000],
+  ["Gneiss III-Grade", 163200],
+  ["Gneiss II-Grade", 132000]
+]],
+["Average Hedbergite, Hemorphite and Jaspet Deposit", null, "2024-04-25", [
+  ["Hemorphite III-Grade", 38000],
+  ["Hedbergite", 30000],
+  ["Hedbergite II-Grade", 26000],
+  ["Hemorphite II-Grade", 26000],
+  ["Jaspet", 36000],
+  ["Hedbergite III-Grade", 18000],
+  ["Jaspet III-Grade", 24000],
+  ["Jaspet II-Grade", 22000]
+]],
+["Average Hemorphite, Jaspet and Kernite Deposit", null, "2025-07-15", [
+  ["Jaspet", 23000],
+  ["Kernite", 35000],
+  ["Kernite III-Grade", 29000],
+  ["Hemorphite", 10000],
+  ["Hemorphite III-Grade", 9000],
+  ["Jaspet III-Grade", 11000],
+  ["Hemorphite II-Grade", 7000],
+  ["Kernite II-Grade", 14000],
+  ["Jaspet II-Grade", 8000]
+]],
+["Average Jaspet Deposit", null, "2026-01-23", [
+  ["Jaspet", 104411],
+  ["Jaspet II-Grade", 76302],
+  ["Jaspet III-Grade", 59292]
+]],
+["Average Jaspet, Kernite and Omber Deposit", null, "2025-06-29", [
+  ["Kernite", 85000],
+  ["Jaspet", 37000],
+  ["Jaspet II-Grade", 35000],
+  ["Omber", 115000],
+  ["Kernite II-Grade", 45000],
+  ["Jaspet III-Grade", 21000],
+  ["Kernite III-Grade", 26000],
+  ["Omber II-Grade", 49000],
+  ["Omber III-Grade", 48000]
+]],
+["Average Kernite and Omber Deposit", null, "2025-06-29", [
+  ["Omber", 138776],
+  ["Kernite", 39201],
+  ["Omber II-Grade", 69902],
+  ["Kernite II-Grade", 18397],
+  ["Omber III-Grade", 26286],
+  ["Kernite III-Grade", 7933]
+]],
+["Average Mercoxit Deposit", null, "2025-07-24", [
+  ["Mercoxit", 1010]
+]],
+["Average Omber Deposit", null, "2025-11-29", [
+  ["Omber", 311766],
+  ["Omber II-Grade", 76070],
+  ["Omber III-Grade", 32588]
+]],
+["Average Omber, Dark Ochre and Gneiss Deposit", null, "2026-02-06", [
+  ["Gneiss", 77200],
+  ["Dark Ochre", 37600],
+  ["Gneiss III-Grade", 42400],
+  ["Gneiss II-Grade", 20000],
+  ["Dark Ochre II-Grade", 12000],
+  ["Dark Ochre III-Grade", 7200],
+  ["Omber III-Grade", 700]
+]],
+["Clear Icicle Belt", null, "2024-04-09", [
+  ["Clear Icicle", 6000]
+]],
+["Colossal Asteroid Cluster", null, "2024-06-29", [
+  ["Bistot", 174995],
+  ["Arkonor", 49998],
+  ["Crokite", 10000],
+  ["Mercoxit", 3598]
+]],
+["Common Perimeter Deposit", null, "2025-06-30", [
+  ["Bistot", 30000],
+  ["Kernite", 300000],
+  ["Arkonor", 20000],
+  ["Gneiss", 40000],
+  ["Omber", 300000],
+  ["Pyroxeres", 520000]
+]],
+["Empire Border Rare Asteroids", null, "2026-06-18", [
+  ["Ytirium", 200000],
+  ["Ducinium", 2073],
+  ["Eifyrium", 2073],
+  ["Crokite IV-Grade", 1036],
+  ["Dark Ochre IV-Grade", 1036]
+]],
+["Enormous Asteroid Cluster", null, "2024-07-02", [
+  ["Bistot", 134994],
+  ["Arkonor", 49997],
+  ["Mercoxit", 2997],
+  ["Crokite", 5000],
+  ["Kernite", 39998]
+]],
+["Enormous Mercoxit Deposit", null, "2026-12-26", [
+  ["Mercoxit", 16796],
+  ["Mercoxit II-Grade", 5120],
+  ["Mercoxit III-Grade", 2080]
+]],
+["Enriched Clear Icicle Belt", null, "2024-04-09", [
+  ["Clear Icicle IV-Grade", 6000],
+  ["Dark Glitter", 1000],
+  ["Glare Crust", 800],
+  ["Gelidus", 400]
+]],
+["Exceptional Core Deposit", null, "2025-06-30", [
+  ["Bistot", 120000],
+  ["Arkonor", 80000],
+  ["Kernite", 1000000],
+  ["Gneiss", 160000],
+  ["Omber", 1000000],
+  ["Pyroxeres", 1530000]
+]],
+["Glacial Mass Belt", null, "2026-03-06", [
+  ["Glacial Mass", 6000]
+]],
+["Griemeer Deposit", "Isogen Prospecting Array 2", "2025-07-24", [
+  ["Griemeer", 1125000],
+  ["Griemeer II-Grade", 618750],
+  ["Griemeer III-Grade", 375000],
+  ["Kernite", 250000],
+  ["Kernite II-Grade", 125000],
+  ["Omber", 250000],
+  ["Griemeer IV-Grade", 187500],
+  ["Kernite III-Grade", 62500],
+  ["Gneiss", 15000],
+  ["Omber III-Grade", 125000],
+  ["Omber IV-Grade", 125000],
+  ["Kernite IV-Grade", 62500],
+  ["Omber II-Grade", 125000],
+  ["Gneiss II-Grade", 9000],
+  ["Gneiss IV-Grade", 6000],
+  ["Gneiss III-Grade", 6000]
+]],
+["Hezorime Deposit", "Zydrine Prospecting Array 2", "2025-07-24", [
+  ["Hezorime", 420000],
+  ["Hezorime II-Grade", 240000],
+  ["Hezorime III-Grade", 150000],
+  ["Eifyrium", 37500],
+  ["Hezorime IV-Grade", 60000],
+  ["Eifyrium III-Grade", 15000],
+  ["Eifyrium IV-Grade", 7500],
+  ["Bistot", 7500],
+  ["Bistot IV-Grade", 3750],
+  ["Bistot III-Grade", 3750],
+  ["Bistot II-Grade", 3750]
+]],
+["Hidden Crokite, Dark Ochre and Gneiss Deposit", null, "2026-05-13", [
+  ["Crokite II-Grade", 180000],
+  ["Crokite IV-Grade", 160000],
+  ["Dark Ochre II-Grade", 16800],
+  ["Gneiss II-Grade", 21200],
+  ["Gneiss III-Grade", 13600],
+  ["Dark Ochre IV-Grade", 6400],
+  ["Gneiss IV-Grade", 4800]
+]],
+["Hidden Dark Ochre and Gneiss Deposit", null, "2026-05-13", [
+  ["Dark Ochre II-Grade", 25600],
+  ["Gneiss II-Grade", 30400],
+  ["Gneiss III-Grade", 22400],
+  ["Dark Ochre III-Grade", 8800],
+  ["Dark Ochre IV-Grade", 7200],
+  ["Gneiss IV-Grade", 10400]
+]],
+["Hidden Gneiss Deposit", null, "2026-05-13", [
+  ["Gneiss III-Grade", 62400],
+  ["Gneiss II-Grade", 49600],
+  ["Gneiss IV-Grade", 36000]
+]],
+["Hidden Omber Deposit", null, "2026-02-23", [
+  ["Omber IV-Grade", 561268],
+  ["Omber III-Grade", 316096],
+  ["Omber II-Grade", 314233]
+]],
+["Infrequent Core Deposit", null, "2025-06-30", [
+  ["Bistot", 70000],
+  ["Arkonor", 50000],
+  ["Kernite", 400000],
+  ["Gneiss", 90000],
+  ["Pyroxeres", 868000],
+  ["Omber", 400000]
+]],
+["Isolated Core Deposit", null, "2025-06-30", [
+  ["Kernite", 720000],
+  ["Bistot", 48000],
+  ["Arkonor", 36000],
+  ["Omber", 720000],
+  ["Gneiss", 72000]
+]],
+["Kylixium Deposit", "Mexallon Prospecting Array 2", "2025-07-24", [
+  ["Kylixium", 937500],
+  ["Kylixium II-Grade", 625000],
+  ["Kylixium III-Grade", 312500],
+  ["Kylixium IV-Grade", 125000],
+  ["Plagioclase", 300000],
+  ["Plagioclase II-Grade", 214286],
+  ["Plagioclase III-Grade", 214286],
+  ["Plagioclase IV-Grade", 214286],
+  ["Gneiss", 15000],
+  ["Gneiss IV-Grade", 6000],
+  ["Gneiss II-Grade", 6000],
+  ["Jaspet", 15000],
+  ["Gneiss III-Grade", 6000],
+  ["Jaspet III-Grade", 15000],
+  ["Jaspet II-Grade", 15000],
+  ["Jaspet IV-Grade", 7500]
+]],
+["Large Arkonor and Bistot Deposit", null, "2024-07-01", [
+  ["Bistot", 55000],
+  ["Arkonor", 50900],
+  ["Bistot III-Grade", 11300],
+  ["Arkonor II-Grade", 10000],
+  ["Arkonor III-Grade", 9300],
+  ["Bistot II-Grade", 9300]
+]],
+["Large Asteroid Cluster", null, "2024-06-28", [
+  ["Bistot", 59996],
+  ["Arkonor", 49998],
+  ["Mercoxit", 2399],
+  ["Omber", 39998]
+]],
+["Large Bistot Deposit", null, "2024-06-30", [
+  ["Bistot", 73497],
+  ["Bistot II-Grade", 54415],
+  ["Bistot III-Grade", 21484]
+]],
+["Large Crokite, Dark Ochre and Gneiss Deposit", null, "2024-04-25", [
+  ["Crokite", 442225],
+  ["Crokite III-Grade", 383983],
+  ["Crokite II-Grade", 161109],
+  ["Gneiss", 67943],
+  ["Gneiss II-Grade", 63059],
+  ["Gneiss III-Grade", 36316],
+  ["Dark Ochre", 9114],
+  ["Dark Ochre II-Grade", 6664],
+  ["Dark Ochre III-Grade", 2578]
+]],
+["Large Gneiss Deposit", null, "2024-04-24", [
+  ["Gneiss", 1392000],
+  ["Gneiss III-Grade", 652800],
+  ["Gneiss II-Grade", 528000]
+]],
+["Large Griemeer Deposit", "Isogen Prospecting Array 3", "2026-12-26", [
+  ["Griemeer", 4912500],
+  ["Griemeer II-Grade", 2701875],
+  ["Kernite", 1091667],
+  ["Griemeer III-Grade", 1637500],
+  ["Griemeer IV-Grade", 818751],
+  ["Kernite II-Grade", 545834],
+  ["Omber", 1091666],
+  ["Gneiss", 65500],
+  ["Omber II-Grade", 545833],
+  ["Kernite III-Grade", 272910],
+  ["Omber III-Grade", 545800],
+  ["Kernite IV-Grade", 272800],
+  ["Omber IV-Grade", 545555],
+  ["Gneiss II-Grade", 39300],
+  ["Gneiss III-Grade", 26200],
+  ["Gneiss IV-Grade", 26000]
+]],
+["Large Hedbergite, Hemorphite and Jaspet Deposit", null, "2026-02-02", [
+  ["Hedbergite", 190000],
+  ["Hemorphite", 190000],
+  ["Jaspet", 228000],
+  ["Hedbergite III-Grade", 56000],
+  ["Hedbergite II-Grade", 44000],
+  ["Hemorphite III-Grade", 42000],
+  ["Hemorphite II-Grade", 40000],
+  ["Jaspet III-Grade", 44000],
+  ["Jaspet II-Grade", 28000]
+]],
+["Large Hemorphite, Jaspet and Kernite Deposit", null, "2025-06-30", [
+  ["Hemorphite III-Grade", 22000],
+  ["Hemorphite", 21000],
+  ["Kernite", 46000],
+  ["Jaspet", 24000],
+  ["Hemorphite II-Grade", 15000],
+  ["Jaspet III-Grade", 22000],
+  ["Kernite II-Grade", 28000],
+  ["Jaspet II-Grade", 11000],
+  ["Kernite III-Grade", 7000]
+]],
+["Large Hezorime Deposit", "Zydrine Prospecting Array 3", "2026-12-26", [
+  ["Hezorime", 1680000],
+  ["Hezorime II-Grade", 960000],
+  ["Hezorime III-Grade", 600001],
+  ["Eifyrium", 150000],
+  ["Eifyrium II-Grade", 90000],
+  ["Eifyrium III-Grade", 60000],
+  ["Hezorime IV-Grade", 121505],
+  ["Bistot", 30000],
+  ["Eifyrium IV-Grade", 29000],
+  ["Bistot IV-Grade", 15000],
+  ["Bistot III-Grade", 14501],
+  ["Bistot II-Grade", 14001]
+]],
+["Large Kernite and Omber Deposit", null, "2025-06-30", [
+  ["Omber", 750000],
+  ["Omber II-Grade", 390000],
+  ["Kernite", 158261],
+  ["Omber III-Grade", 210000],
+  ["Kernite III-Grade", 103779],
+  ["Kernite II-Grade", 53179]
+]],
+["Large Kylixium Deposit", "Mexallon Prospecting Array 3", "2026-12-26", [
+  ["Kylixium", 4062500],
+  ["Kylixium II-Grade", 2708333],
+  ["Kylixium III-Grade", 1354166],
+  ["Kylixium IV-Grade", 541667],
+  ["Plagioclase", 1300000],
+  ["Gneiss", 65000],
+  ["Plagioclase II-Grade", 928571],
+  ["Plagioclase III-Grade", 928571],
+  ["Plagioclase IV-Grade", 928500],
+  ["Gneiss II-Grade", 26000],
+  ["Jaspet", 65000],
+  ["Gneiss III-Grade", 26000],
+  ["Jaspet II-Grade", 65000],
+  ["Jaspet III-Grade", 64800],
+  ["Gneiss IV-Grade", 25900],
+  ["Jaspet IV-Grade", 32500]
+]],
+["Large Mercoxit Deposit", null, "2025-07-24", [
+  ["Mercoxit", 6000]
+]],
+["Large Mordunium Deposit", "Pyerite Prospecting Array 3", "2026-12-26", [
+  ["Mordunium II-Grade", 37500000],
+  ["Mordunium III-Grade", 37480000],
+  ["Mordunium", 25000001],
+  ["Mordunium IV-Grade", 25000000],
+  ["Scordite", 13333334],
+  ["Omber", 1666667],
+  ["Pyroxeres", 3333334],
+  ["Scordite II-Grade", 6666667],
+  ["Scordite III-Grade", 6666667],
+  ["Scordite IV-Grade", 6666666],
+  ["Hedbergite", 333333],
+  ["Pyroxeres III-Grade", 1666690],
+  ["Hedbergite II-Grade", 166667],
+  ["Pyroxeres II-Grade", 1666667],
+  ["Pyroxeres IV-Grade", 1666666],
+  ["Omber II-Grade", 833333],
+  ["Omber III-Grade", 833320],
+  ["Omber IV-Grade", 833310],
+  ["Hedbergite III-Grade", 166650],
+  ["Hedbergite IV-Grade", 166610]
+]],
+["Large Nocxite Deposit", "Nocxium Prospecting Array 3", "2026-12-26", [
+  ["Nocxite", 1637500],
+  ["Nocxite II-Grade", 818751],
+  ["Nocxite III-Grade", 327500],
+  ["Nocxite IV-Grade", 163750],
+  ["Hedbergite", 87333],
+  ["Crokite", 8188],
+  ["Hedbergite III-Grade", 43667],
+  ["Dark Ochre", 16370],
+  ["Dark Ochre II-Grade", 16360],
+  ["Hedbergite II-Grade", 43600],
+  ["Crokite II-Grade", 6141],
+  ["Crokite III-Grade", 4094],
+  ["Dark Ochre III-Grade", 8188],
+  ["Hedbergite IV-Grade", 21833],
+  ["Dark Ochre IV-Grade", 8180],
+  ["Crokite IV-Grade", 2047]
+]],
+["Large Omber Deposit", null, "2025-06-30", [
+  ["Omber II-Grade", 931716],
+  ["Omber III-Grade", 560556],
+  ["Omber", 535905]
+]],
+["Large Ueganite Deposit", "Megacyte Prospecting Array 3", "2026-12-26", [
+  ["Ueganite", 1280000],
+  ["Ueganite II-Grade", 800000],
+  ["Arkonor", 100000],
+  ["Ueganite III-Grade", 320000],
+  ["Ueganite IV-Grade", 160000],
+  ["Ducinium", 25000],
+  ["Arkonor II-Grade", 20000],
+  ["Arkonor III-Grade", 15000],
+  ["Ducinium IV-Grade", 10000],
+  ["Arkonor IV-Grade", 9924],
+  ["Ducinium III-Grade", 9859],
+  ["Ducinium II-Grade", 9789]
+]],
+["Large Veldspar Deposit", "Tritanium Prospecting Array 3", "2025-07-24", [
+  ["Veldspar", 114769310],
+  ["Scordite", 14166663],
+  ["Plagioclase", 4614271]
+]],
+["Medium Arkonor and Bistot Deposit", null, "2024-06-30", [
+  ["Arkonor", 14000],
+  ["Bistot", 14000]
+]],
+["Medium Asteroid Cluster", null, "2024-06-28", [
+  ["Bistot", 39998],
+  ["Arkonor", 24998],
+  ["Mercoxit", 1800],
+  ["Pyroxeres", 200000],
+  ["Omber", 20000]
+]],
+["Mordunium Deposit", "Pyerite Prospecting Array 2", "2025-11-30", [
+  ["Mordunium II-Grade", 9000000],
+  ["Mordunium III-Grade", 9000000],
+  ["Mordunium", 6000000],
+  ["Mordunium IV-Grade", 6000000],
+  ["Scordite", 3200000],
+  ["Scordite II-Grade", 1600000],
+  ["Scordite IV-Grade", 1600000],
+  ["Hedbergite", 80000],
+  ["Scordite III-Grade", 1600000],
+  ["Omber", 400000],
+  ["Pyroxeres", 800000],
+  ["Hedbergite III-Grade", 40000],
+  ["Omber III-Grade", 200000],
+  ["Hedbergite IV-Grade", 40000],
+  ["Pyroxeres IV-Grade", 400000],
+  ["Omber IV-Grade", 200000],
+  ["Omber II-Grade", 200000],
+  ["Pyroxeres II-Grade", 400000],
+  ["Pyroxeres III-Grade", 400000],
+  ["Hedbergite II-Grade", 40000]
+]],
+["Nocxite Deposit", "Nocxium Prospecting Array 2", "2025-07-24", [
+  ["Nocxite", 375000],
+  ["Nocxite II-Grade", 187500],
+  ["Nocxite III-Grade", 75000],
+  ["Nocxite IV-Grade", 37500],
+  ["Hedbergite", 20000],
+  ["Crokite", 1875],
+  ["Dark Ochre", 3750],
+  ["Hedbergite III-Grade", 10000],
+  ["Dark Ochre II-Grade", 3750],
+  ["Hedbergite II-Grade", 10000],
+  ["Crokite II-Grade", 1406],
+  ["Crokite III-Grade", 938],
+  ["Dark Ochre IV-Grade", 1875],
+  ["Hedbergite IV-Grade", 5000],
+  ["Dark Ochre III-Grade", 1875],
+  ["Crokite IV-Grade", 469]
+]],
+["Nullsec Blue A0 Rare Asteroids", null, "2026-06-06", [
+  ["Ytirium IV-Grade", 7000000],
+  ["Ducinium IV-Grade", 17960],
+  ["Mordunium IV-Grade", 1795960],
+  ["Eifyrium IV-Grade", 10776],
+  ["Crokite IV-Grade", 7184],
+  ["Dark Ochre IV-Grade", 7184]
+]],
+["Ordinary Perimeter Deposit", null, "2025-08-14", [
+  ["Pyroxeres", 1620000],
+  ["Bistot", 20000],
+  ["Kernite", 200000],
+  ["Arkonor", 10000],
+  ["Omber", 200000],
+  ["Gneiss", 20000]
+]],
+["Pristine White Glaze Belt", null, "2026-12-26", [
+  ["White Glaze IV-Grade", 5981],
+  ["Dark Glitter", 1990],
+  ["Glare Crust", 794],
+  ["Gelidus", 600],
+  ["Krystallos", 500]
+]],
+["Rarified Core Deposit", null, "2025-06-30", [
+  ["Bistot", 160000],
+  ["Arkonor", 100000],
+  ["Kernite", 1200000],
+  ["Gneiss", 200000],
+  ["Omber", 1000000],
+  ["Pyroxeres", 960000]
+]],
+["Shattered Debris Field", null, "2025-06-30", [
+  ["Bistot III-Grade", 460000],
+  ["Arkonor III-Grade", 250000],
+  ["Gneiss III-Grade", 200000],
+  ["Pyroxeres", 1163934],
+  ["Kernite", 203168],
+  ["Kernite II-Grade", 159218],
+  ["Pyroxeres III-Grade", 236952],
+  ["Pyroxeres II-Grade", 230394],
+  ["Kernite III-Grade", 21344]
+]],
+["Shattered Ice Field", null, "2025-06-30", [
+  ["Dark Glitter", 10802],
+  ["Blue Ice IV-Grade", 6868],
+  ["Clear Icicle IV-Grade", 6868],
+  ["Glacial Mass IV-Grade", 6456],
+  ["White Glaze IV-Grade", 6200],
+  ["Glare Crust", 4080],
+  ["Gelidus", 2756],
+  ["Krystallos", 2620]
+]],
+["Small Arkonor and Bistot Deposit", null, "2024-06-30", [
+  ["Arkonor", 7000],
+  ["Bistot", 7000]
+]],
+["Small Asteroid Cluster", null, "2024-06-28", [
+  ["Pyroxeres", 599995],
+  ["Arkonor", 5000],
+  ["Bistot", 5000]
+]],
+["Small Crokite and Dark Ochre Deposit", null, "2025-04-30", [
+  ["Crokite", 333000],
+  ["Dark Ochre", 37500]
+]],
+["Small Crokite, Dark Ochre and Gneiss Deposit", null, "2025-12-10", [
+  ["Crokite", 180000],
+  ["Crokite III-Grade", 160000],
+  ["Dark Ochre", 16800],
+  ["Gneiss", 20400],
+  ["Gneiss II-Grade", 13600],
+  ["Dark Ochre III-Grade", 6400],
+  ["Gneiss III-Grade", 4800]
+]],
+["Small Dark Ochre and Gneiss Deposit", null, "2024-04-24", [
+  ["Dark Ochre", 25600],
+  ["Gneiss", 30400],
+  ["Gneiss II-Grade", 22400],
+  ["Dark Ochre II-Grade", 8800],
+  ["Dark Ochre III-Grade", 7200],
+  ["Gneiss III-Grade", 10400]
+]],
+["Small Gneiss Deposit", null, "2024-04-23", [
+  ["Gneiss II-Grade", 62400],
+  ["Gneiss", 49600],
+  ["Gneiss III-Grade", 36000]
+]],
+["Small Hedbergite, Hemorphite and Jaspet Deposit", null, "2024-04-25", [
+  ["Hemorphite", 13200],
+  ["Jaspet", 17600],
+  ["Hedbergite", 10000],
+  ["Hedbergite II-Grade", 6000],
+  ["Hemorphite II-Grade", 5600],
+  ["Jaspet III-Grade", 5600],
+  ["Hemorphite III-Grade", 1400],
+  ["Jaspet II-Grade", 1600]
+]],
+["Small Hemorphite, Jaspet and Kernite Deposit", null, "2025-06-30", [
+  ["Hemorphite III-Grade", 11000],
+  ["Kernite II-Grade", 26000],
+  ["Hemorphite", 8000],
+  ["Jaspet", 11000],
+  ["Kernite", 16000],
+  ["Hemorphite II-Grade", 6000],
+  ["Jaspet II-Grade", 9000],
+  ["Jaspet III-Grade", 7000]
+]],
+["Small Hezorime Deposit", "Zydrine Prospecting Array 1", "2025-07-24", [
+  ["Eifyrium", 9375],
+  ["Hezorime", 30000],
+  ["Hezorime II-Grade", 22500],
+  ["Eifyrium II-Grade", 7031],
+  ["Eifyrium III-Grade", 4688],
+  ["Hezorime III-Grade", 15000],
+  ["Eifyrium IV-Grade", 2344],
+  ["Hezorime IV-Grade", 7500]
+]],
+["Small Jaspet, Kernite and Omber Deposit", null, "2025-06-30", [
+  ["Kernite", 30210],
+  ["Jaspet", 14015],
+  ["Omber II-Grade", 43662],
+  ["Jaspet III-Grade", 11660],
+  ["Omber", 36717],
+  ["Jaspet II-Grade", 6424],
+  ["Kernite III-Grade", 9795],
+  ["Omber III-Grade", 7462]
+]],
+["Small Kernite and Omber Deposit", null, "2025-11-26", [
+  ["Kernite", 29726],
+  ["Omber", 47013],
+  ["Kernite II-Grade", 16965],
+  ["Kernite III-Grade", 11811],
+  ["Omber III-Grade", 12921],
+  ["Omber II-Grade", 5754]
+]],
+["Small Mercoxit Deposit", null, "2025-07-24", [
+  ["Mercoxit", 250]
+]],
+["Small Omber Deposit", null, "2025-06-30", [
+  ["Omber", 129212],
+  ["Omber II-Grade", 21041],
+  ["Omber III-Grade", 12911]
+]],
+["Small Ueganite Deposit", "Megacyte Prospecting Array 1", "2025-07-24", [
+  ["Arkonor", 6250],
+  ["Ueganite", 20000],
+  ["Arkonor II-Grade", 4688],
+  ["Ueganite II-Grade", 15000],
+  ["Ueganite III-Grade", 10000],
+  ["Arkonor III-Grade", 3125],
+  ["Arkonor IV-Grade", 1563],
+  ["Ueganite IV-Grade", 5000]
+]],
+["Ueganite Deposit", "Megacyte Prospecting Array 2", "2025-07-24", [
+  ["Ueganite", 320000],
+  ["Ueganite II-Grade", 200000],
+  ["Arkonor", 25000],
+  ["Ueganite III-Grade", 80000],
+  ["Ueganite IV-Grade", 40000],
+  ["Ducinium", 6249],
+  ["Arkonor II-Grade", 5000],
+  ["Arkonor III-Grade", 3750],
+  ["Arkonor IV-Grade", 2500],
+  ["Ducinium IV-Grade", 2500],
+  ["Ducinium II-Grade", 2500],
+  ["Ducinium III-Grade", 2500]
+]],
+["Uncommon Core Deposit", null, "2025-06-30", [
+  ["Bistot", 60000],
+  ["Kernite", 590000],
+  ["Arkonor", 40000],
+  ["Omber", 600000],
+  ["Gneiss", 70000],
+  ["Pyroxeres", 500000]
+]],
+["Unexceptional Frontier Deposit", null, "2025-06-30", [
+  ["Bistot", 50000],
+  ["Arkonor", 30000],
+  ["Kernite", 400000],
+  ["Gneiss", 60000],
+  ["Omber", 400000]
+]],
+["Unusual Core Deposit", null, "2023-02-18", [
+  ["Bistot", 100000],
+  ["Arkonor", 70000],
+  ["Kernite", 800000],
+  ["Gneiss", 120000],
+  ["Omber", 800000]
+]],
+["Veldspar Deposit", "Tritanium Prospecting Array 2", "2025-07-24", [
+  ["Veldspar", 14200000],
+  ["Veldspar II-Grade", 10000000],
+  ["Veldspar III-Grade", 5000000],
+  ["Plagioclase", 571429],
+  ["Veldspar IV-Grade", 2000000],
+  ["Scordite", 1333333],
+  ["Scordite II-Grade", 666667],
+  ["Scordite IV-Grade", 666667],
+  ["Scordite III-Grade", 666667],
+  ["Plagioclase II-Grade", 285714],
+  ["Plagioclase III-Grade", 114286],
+  ["Plagioclase IV-Grade", 114286]
+]],
+["W-Space Blue A0 Rare Asteroids", null, "2026-05-21", [
+  ["Ytirium", 2000000],
+  ["Ducinium", 13554],
+  ["Mordunium", 1335465],
+  ["Eifyrium", 8012],
+  ["Crokite", 5342],
+  ["Dark Ochre", 5342]
+]],
+["White Glaze Belt", null, "2026-03-06", [
+  ["White Glaze", 6000]
+]]
+],
+"arrays": [["Tritanium", "Veldspar"], ["Pyerite", "Mordunium"], ["Mexallon", "Kylixium"], ["Isogen", "Griemeer"], ["Nocxium", "Nocxite"], ["Zydrine", "Hezorime"], ["Megacyte", "Ueganite"]]
+}

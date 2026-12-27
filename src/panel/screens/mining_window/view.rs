@@ -1,6 +1,7 @@
 //! Draws the Mining window: the numbers that matter over the two tables.
 
 mod again;
+mod full;
 mod holds;
 mod low;
 mod names;
@@ -17,6 +18,7 @@ use gpui::{
 use gpui_component::Icon;
 
 use self::again::Hint;
+use self::full::FullShown;
 use self::holds::{caret, Line};
 use self::low::{high, least, Low};
 use super::MiningWindow;
@@ -71,6 +73,8 @@ struct Shown {
     /// Mined by others: its ISK or m³, and the other.
     others: Option<(String, String)>,
     told: Option<Hint>,
+    /// A site from the map in place of all that.
+    full: Option<FullShown>,
     mining: usize,
     ores: Vec<Ore>,
     miners: Vec<Miner>,
@@ -226,8 +230,28 @@ impl MiningWindowView {
         let now = now();
         let crew = self.shared.crew.read(cx);
         let mining = self.shared.mining.read(cx);
-        let tabs = mining.sessions.tabs(now);
+        let tabs = mining.tabs(now);
         let id = mining.shown();
+        if let Some(full) = mining.shown_full() {
+            let terms = self.shared.config(cx).mining.terms();
+            let shown = Shown {
+                tab: tabs.iter().position(|tab| Some(tab.id) == id).unwrap_or(0),
+                tabs,
+                full: Some(FullShown::new(full, crew.prices(terms), now)),
+                ..Shown::default()
+            };
+            if shown != self.shown {
+                self.selected = None;
+                self.open.clear();
+                self.sizes.clear();
+                self.shown = shown;
+                cx.notify();
+            }
+            // Its prices, also if nobody mines.
+            let crew = self.shared.crew.clone();
+            cx.defer(move |cx| crew.update(cx, |c, cx| c.look_up(&[], cx)));
+            return;
+        }
         let terms = mining.sessions.terms(id);
         let prices = crew.prices(terms);
         let holds = id.is_some() && id == mining.sessions.current();
@@ -362,6 +386,7 @@ impl MiningWindowView {
             parts,
             others,
             told,
+            full: None,
             mining: summary.miners.iter().filter(|m| m.is_mining).count(),
             ores,
             miners,
@@ -797,9 +822,11 @@ impl MiningWindowView {
                 Drawn::Nothing | Drawn::Waiting => None,
             }
         };
-        for ore in &self.shown.ores {
-            if let Some(drawn) = picture(Picture::Ore(ore.id)) {
-                there.ores.insert(ore.id, drawn);
+        let full = self.shown.full.iter().flat_map(|full| &full.ores);
+        let ores = self.shown.ores.iter().map(|ore| ore.id);
+        for id in ores.chain(full.map(|ore| ore.id)) {
+            if let Some(drawn) = picture(Picture::Ore(id)) {
+                there.ores.insert(id, drawn);
             }
         }
         for miner in &self.shown.miners {
@@ -1237,6 +1264,7 @@ impl Render for MiningWindowView {
         let nothing = shown.ores.is_empty() && shown.miners.is_empty();
         let is_empty = shown.tabs.is_empty() || nothing;
         let edge = color(t.divider);
+        let full = self.shown.full.clone();
         // What's to say or to ask goes with the numbers where all scrolls.
         let lines = div()
             .relative()
@@ -1252,7 +1280,12 @@ impl Render for MiningWindowView {
             .child(self.low.lines(cx));
         let line = || div().flex_none().h(size::LINE).bg(edge);
         let mut as_one = false;
-        let body = if is_empty {
+        let body = if let Some(full) = full {
+            let full = self.full(&full, room.width, window, cx);
+            let full = div().flex_1().min_h_0().child(full);
+            let page = div().flex().flex_col().h_full();
+            page.child(lines).child(line()).child(full)
+        } else if is_empty {
             let title = match shown.tabs.is_empty() {
                 true => "No Mining Session",
                 false => "Nobody Is Mining",

@@ -4,6 +4,21 @@
 
 use std::time::SystemTime;
 
+pub const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
 /// A local date and time, to the second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LocalTime {
@@ -65,20 +80,6 @@ impl LocalTime {
 
     /// "Today at 14:05", "24 December at 20:31" and "24 December 2025 at 20:31".
     pub fn said(&self, now: &LocalTime) -> String {
-        const MONTHS: [&str; 12] = [
-            "January",
-            "February",
-            "March",
-            "April",
-            "May",
-            "June",
-            "July",
-            "August",
-            "September",
-            "October",
-            "November",
-            "December",
-        ];
         let at = format!("at {:02}:{:02}", self.hour, self.minute);
         let month = MONTHS[(self.month - 1).clamp(0, 11) as usize];
         match (self.year == now.year, self.month == now.month) {
