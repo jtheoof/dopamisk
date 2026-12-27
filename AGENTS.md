@@ -143,6 +143,9 @@ them as plain review checklists:
 - `privacy-reviewer`: before every push, and always when there's a
   picture, looks for anything that tells who a contributor or a user is,
   or where they play. It opens every picture.
+- `marketing`: when a feature is done, and before its page is written,
+  proposes what to tell players about it: headline, two sentences, the
+  picture and where it goes, or that it isn't worth a mention.
 
 - Keep `Copyright (c) 2025 Isomerc` in `LICENSE.md`: Dopamisk is a fork of
   [Nicotine](https://github.com/isomerc/nicotine).
