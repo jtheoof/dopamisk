@@ -22,6 +22,7 @@ mod mining;
 mod scanner;
 mod ship_symbols;
 mod shortcuts;
+mod sound_picker;
 mod source_form;
 mod threats;
 
