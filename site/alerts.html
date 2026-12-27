@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alerts - Dopamisk</title>
+<meta name="description" content="Get a sound and a notification when hostiles come close, somebody tackles you, or a structure is attacked.">
+<link rel="icon" href="img/icon.svg">
+<link rel="stylesheet" href="style.css">
+<header>
+  <a class="home" href="index.html"><img src="img/icon.svg" alt="" width="32" height="32">Dopamisk</a>
+  <a href="install.html">Install</a>
+  <a href="guide.html" aria-current="page">Guide</a>
+  <a href="data.html">Your Data</a>
+  <a href="https://github.com/jtheoof/dopamisk">GitHub</a>
+</header>
+<main>
+<h1>Alerts</h1>
+<p class="lead">You choose what's worth a sound or a notification. Dopamisk tells you over the game, even with its windows closed if you <a href="clients.html#windows">keep it running</a>.</p>
+<figure><img src="img/alerts.png" width="1100" height="620" alt="The Alerts tab with two alerts: Tackled, and hostiles within five jumps"></figure>
+
+<h2>Make an alert</h2>
+<p>In the settings, open <b>Alerts</b> and press <b>New Alert</b>. Choose what sets it off, then what it does. <b>Try It</b> shows you how it looks and sounds.</p>
+<dl>
+  <div><dt>Intel Is Reported</dt><dd>Somebody reports a pilot, a ship class, a gate camp or a wormhole within a few jumps of you, or of a system you choose. <a href="intel.html#channels">Add your intel channels</a> first.</dd></div>
+  <div><dt>In-Game Threat</dt><dd>One of your characters is attacked, tackled or decloaked, a hostile is in Local, or something new is on the overview.</dd></div>
+  <div><dt>While You Play</dt><dd>Combat is over, a character is out of charges or done with an asteroid, or somebody invites you to a conversation.</dd></div>
+  <div><dt>EVE Notifies You</dt><dd>A structure is attacked or runs low on fuel, a war starts, or a moon chunk is ready. This one also works while you're not in the game.</dd></div>
+  <div><dt>Somebody Writes</dt><dd>A message in a chat channel has a word or a sender you choose.</dd></div>
+  <div><dt>Intel Watchers See</dt><dd>A <a href="intel.html#watchers">website that watches systems</a> sees hostiles come or go.</dd></div>
+</dl>
+<p>What happens in the game comes from EVE's logs. Turn on <b>Log game info to file</b> and <b>Log chat to file</b> in EVE's settings, and play the game in English.</p>
+
+<h2 id="tackled">When you're tackled</h2>
+<p>The <b>Tackled</b> alert is on from the start. It tells you which character is held, who holds it, what they fly and which system it's in. It can also remind you what to do in that ship. <b>Copy for Fleet</b> and <b>Copy for Discord</b> give you a message to paste. Dopamisk never sends one itself. It can't see bubbles, because EVE doesn't log them.</p>
+
+<h2 id="watch">Watch Local and the overview</h2>
+<p>Dopamisk can look at the member list of Local and at the overview in each of your clients, also in the background. You need Hyprland for this.</p>
+<ol>
+  <li>Make an <b>In-Game Threat</b> alert for <b>A Hostile in Local</b> or <b>Something New on the Overview</b>.</li>
+  <li>Press <b>Set Region</b>. A box opens over your client. Put it over the coloured flags in Local, or over the tabs and rows of the overview.</li>
+  <li>The box shows what it counts. If that's right, press <b>Apply Region</b>.</li>
+</ol>
+<p>In Local it counts red, orange, yellow and teal flags. Neutrals are grey in EVE, so they don't count until you give them another colour in EVE's overview settings.</p>
+<p>On the overview it counts every ship and rat, but only while your first tab is selected. You can choose other tabs under <b>Intel</b>. A minimized client can't be watched.</p>
+<p>Tick <b>Look Up Who They Are</b> in the alert to get their names too. For that, EVE's <b>UI Scaling</b> has to be at 100%, your screen can't be scaled, and Local has to show its compact list, without portraits. The box has to cover the names.</p>
+
+<h2 id="notifications">News from EVE</h2>
+<p><b>EVE Notifies You</b> needs <a href="data.html#login">a login with EVE</a>. EVE can take up to ten minutes to pass its news on, so each one says how old it is. You only get what that character would see in the game.</p>
+
+<h2>Sounds and notifications</h2>
+<p>Each alert has its own sound. You can also use one of your own files. When a system is clear again or your character got away, you hear a softer sound. That's <b>Good News</b>, and you can turn it off.</p>
+<p>On KDE Plasma, Hyprland and Sway the notifications lie over the game, on the monitor and in the corner you choose. On GNOME and X11 your desktop shows them, and you need <code>notify-send</code> from the libnotify package. Sounds need PipeWire or PulseAudio.</p>
+</main>
+<footer>
+  <p><a href="data.html">Your data</a><a href="https://github.com/jtheoof/dopamisk/blob/master/LICENSE.md">MIT licence</a><a href="https://github.com/jtheoof/dopamisk/issues">Report a bug</a></p>
+  <p>Dopamisk is made by players. EVE Online, its ships, items, names and logos belong to Fenris Creations, not to us.</p>
+  <p>This material is used with limited permission of CCP Games. No official affiliation or endorsement by CCP Games is stated or implied. CCP Games is now called Fenris Creations.</p>
+</footer>
+</html>

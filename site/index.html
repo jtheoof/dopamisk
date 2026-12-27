@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dopamisk: an EVE Online companion for Linux</title>
+<meta name="description" content="Dopamisk is a free companion for EVE Online on Linux. It shows a live picture of each client, puts intel on a map, and copies your overview to all your characters.">
+<link rel="icon" href="img/icon.svg">
+<link rel="stylesheet" href="style.css">
+<header>
+  <a class="home" href="index.html"><img src="img/icon.svg" alt="" width="32" height="32">Dopamisk</a>
+  <a href="install.html">Install</a>
+  <a href="guide.html">Guide</a>
+  <a href="data.html">Your Data</a>
+  <a href="https://github.com/jtheoof/dopamisk">GitHub</a>
+</header>
+<main>
+<h1>Keep an eye on all your EVE clients</h1>
+<p class="lead">Dopamisk is a free companion for EVE Online on Linux. It keeps a small live picture of each client on your screen, shows you who's coming, and gives all your characters the same overview.</p>
+<p><a class="button" href="install.html">Install</a></p>
+<figure><picture><source media="(max-width: 600px)" srcset="img/previews-narrow.webp" width="540" height="441"><img src="img/previews.webp" width="1040" height="585" alt="A game client that fills the screen, with live pictures of four clients in a row above the ship's controls"></picture>
+<figcaption>Click a picture to go to that client. The game shown here is a drawing, and the pilots are made up.</figcaption></figure>
+
+<section class="big">
+  <h2>Know who's next door</h2>
+  <p class="lead">Dopamisk reads your intel channels and puts the reports on the map. You can set an alert that plays a sound when somebody is reported a few jumps from you.</p>
+  <figure><img src="img/map-near.png" width="1200" height="760" alt="The Map window: the systems around HED-GP, and a card with two hostiles reported one jump away"></figure>
+  <p class="quiet"><a href="map.html">Read more about the map</a></p>
+</section>
+
+<section class="pair">
+  <div><h2>Put your clients where you see them</h2>
+  <p>Drag the live pictures around on a drawing of your monitors. Characters on the same account can share one place, because only one of them can be online at a time.</p></div>
+  <figure><img src="img/layout.png" width="678" height="382" alt="The drawing of a monitor with four previews in a row above the ship's controls, two of them shared by the characters of an account">
+  <figcaption>EVE's windows are only drawn into this picture. In Dopamisk you just see your previews on black.</figcaption></figure>
+</section>
+<section class="pair turned">
+  <div><h2>Keep track of your alts</h2>
+  <p>You see all your characters by account. Give each one a key, and pressing it brings that character's client to the front. <b>Find Characters</b> lists the ones you've played in the last 30 days, so you can add them without typing their names.</p>
+  <p class="quiet">For the keys, your user has to be in the <code>input</code> group. <a href="install.html#input">Read how to set that up</a></p></div>
+  <img src="img/characters.png" width="760" height="516" alt="The Characters tab: seven characters on four accounts, and F1 as the shortcut for Ana Prime">
+</section>
+
+<section class="big">
+  <h2>Set your overview up once</h2>
+  <p class="lead">Get it right on your main, then copy it to your other characters. You can copy your window layout, shortcuts and chat channels too.</p>
+  <figure><picture><source media="(max-width: 600px)" srcset="img/overview-narrow.png" width="700" height="860"><img src="img/overview.png" width="1100" height="860" alt="The overview editor: sample ships in the colours they would have in the game, and the tabs below them"></picture>
+  <figcaption>You can move the tabs, pick filters and colours, and see how it looks on sample ships before you save.</figcaption></figure>
+  <p><b>Preview</b> shows you every change before anything is copied. Dopamisk backs up your EVE settings first, so you can press <b>Undo</b> if you don't like the result.</p>
+  <p class="quiet">You have to close EVE before Dopamisk can change its settings. <a href="eve-settings.html">Read more about EVE's settings</a></p>
+</section>
+
+<section class="pair turned">
+  <div><h2>What's on d-scan?</h2>
+  <p>Copy the scan in the game, and Dopamisk sorts it by class. If you press <b>Share on dscan.info</b>, it goes online and you get a link to paste in fleet chat.</p></div>
+  <img src="img/scanner.png" width="900" height="420" alt="The Intel Scanner: ten ships by class and by type, and the button to share them on dscan.info">
+</section>
+<section class="pair">
+  <div><h2>See how your mining is going</h2>
+  <p>Dopamisk shows you how much ore is left in the site, how fast each of your characters is mining, and whose hold is about to fill up. <a href="mining.html">Read more about mining</a></p></div>
+  <img src="img/mining-narrow.png" width="560" height="640" alt="The Mining window: 295M ISK of ore left, and four miners with how full their holds are">
+</section>
+<section class="pair turned">
+  <div><h2>Where did that Hulk go?</h2>
+  <p>You can search what all your characters own, and see what it's worth and how many jumps away it is. Right-click the place to set your destination. You have to log your characters in with EVE for this.</p></div>
+  <img class="crop" src="img/assets-narrow.png" width="560" height="560" alt="The Assets window: ships and ore in HED-GP, with their value">
+</section>
+
+<section>
+  <h2>Customize it to your liking</h2>
+  <p>Dopamisk uses the colours of your main character's EVE theme. You can also pick another of EVE's themes, or mix your own.</p>
+  <div class="three looks">
+    <img src="img/theme-soe.png" width="560" height="372" alt="The Mining window in red">
+    <img src="img/theme-ore.png" width="560" height="372" alt="The same window in yellow">
+    <img src="img/theme-gallente.png" width="560" height="372" alt="The same window in green">
+  </div>
+</section>
+
+<h2>Under the hood</h2>
+<p>Dopamisk is a native app written in Rust. There's no web browser hidden inside, and it opens fast.</p>
+
+<h2>We never get your data</h2>
+<p>Dopamisk runs on your computer. We don't have a server, so nothing you do in it ever reaches us. It does talk to EVE and a few other sites, like zKillboard. <a href="data.html">Here's what each of them gets.</a></p>
+</main>
+<footer>
+  <p><a href="data.html">Your data</a><a href="https://github.com/jtheoof/dopamisk/blob/master/LICENSE.md">MIT licence</a><a href="https://github.com/jtheoof/dopamisk/issues">Report a bug</a></p>
+  <p>Dopamisk is made by players. EVE Online, its ships, items, names and logos belong to Fenris Creations, not to us.</p>
+  <p>This material is used with limited permission of CCP Games. No official affiliation or endorsement by CCP Games is stated or implied. CCP Games is now called Fenris Creations.</p>
+</footer>
+</html>

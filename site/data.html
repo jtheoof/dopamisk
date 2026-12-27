@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your data - Dopamisk</title>
+<meta name="description" content="Read what Dopamisk asks EVE for and why, what it stores, and which websites it talks to.">
+<link rel="icon" href="img/icon.svg">
+<link rel="stylesheet" href="style.css">
+<header>
+  <a class="home" href="index.html"><img src="img/icon.svg" alt="" width="32" height="32">Dopamisk</a>
+  <a href="install.html">Install</a>
+  <a href="guide.html">Guide</a>
+  <a href="data.html" aria-current="page">Your Data</a>
+  <a href="https://github.com/jtheoof/dopamisk">GitHub</a>
+</header>
+<main>
+<h1>What Dopamisk asks EVE for, and what it stores</h1>
+<p class="lead">We don't do anything with your data, because we never get it. Dopamisk runs on your computer and keeps what it knows there. We don't have a server, you don't need an account with us, and we don't collect statistics.</p>
+<p>It does talk to EVE and a few other sites, like zKillboard. This page says what each of them gets. What they do with it is up to them.</p>
+
+<h2 id="login">Logging in is optional</h2>
+<p>You log in on EVE's own website, in your browser. Dopamisk never sees your password. You need a keyring for this, such as GNOME Keyring or KWallet. You log in one character at a time, and EVE asks you to allow all of this:</p>
+<dl>
+  <div><dt>Location</dt><dd>This tells Dopamisk whether the character is docked, so that alerts can leave out those who are. The map shows it too.</dd></div>
+  <div><dt>Current ship</dt><dd>This tells Dopamisk how big the hold is, and what to say when the ship is tackled.</dd></div>
+  <div><dt>Assets</dt><dd>You see them in the Assets window, and drone groups use the drones you own.</dd></div>
+  <div><dt>Structures: read and search</dt><dd>Dopamisk needs these to show the names of player structures you can dock at.</dd></div>
+  <div><dt>Contacts: yours, your corporation's, your alliance's</dt><dd>This is how Dopamisk knows who's a friend and who isn't.</dd></div>
+  <div><dt>Notifications</dt><dd>You can get an alert for them, for example when a structure is under attack.</dd></div>
+  <div><dt>Clones</dt><dd>Dopamisk shows you where your home station and jump clones are.</dd></div>
+  <div><dt>Fleet</dt><dd>Dopamisk marks the pilot who commands your fleet.</dd></div>
+  <div><dt>Set waypoints</dt><dd>Dopamisk sets your destination in EVE when you click for it. This is the only one that changes anything.</dd></div>
+</dl>
+<details><summary>What EVE calls them</summary>
+<p><code>esi-location.read_location.v1</code>, <code>esi-location.read_ship_type.v1</code>, <code>esi-assets.read_assets.v1</code>, <code>esi-universe.read_structures.v1</code>, <code>esi-search.search_structures.v1</code>, <code>esi-characters.read_contacts.v1</code>, <code>esi-corporations.read_contacts.v1</code>, <code>esi-alliances.read_contacts.v1</code>, <code>esi-characters.read_notifications.v1</code>, <code>esi-clones.read_clones.v1</code>, <code>esi-fleets.read_fleet.v1</code>, <code>esi-ui.write_waypoint.v1</code></p>
+</details>
+<p>It can't read your wallet, mails or skills. If you want to take a login back, press <b>Log Out</b> in Settings &gt; Characters, or go to EVE's page of <a href="https://developers.eveonline.com/authorized-apps">authorized apps</a>.</p>
+
+<h2>Who it talks to</h2>
+<p>Every website sees your IP address, just like when you visit it. Dopamisk only gives its name, "dopamisk", without a version or an ID.</p>
+<dl>
+  <div><dt>EVE (<code>esi.evetech.net</code>, <code>login.eveonline.com</code>, <code>images.evetech.net</code>)</dt><dd>If you log in, Dopamisk asks EVE for what you allowed above. Even if you don't, it asks for public facts such as names, corporations, portraits, prices and activity on the map. It asks for prices at most once an hour, and the same goes for activity while the map is open. To look pilots up, it sends the names of your characters and of the pilots in your intel channels and scans. If you tick <b>Look Up Who They Are</b> in an alert, it also sends the names it reads in Local and on the overview.</dd></div>
+  <div><dt><code>zkillboard.com</code></dt><dd>When you're shown a pilot, Dopamisk sends the pilot's ID to get their kill record. The Intel Scanner leaves your own characters out unless you change that. If you've set up an intel channel, it also follows the public list of kills (<code>r2z2.zkillboard.com</code>).</dd></div>
+  <div><dt><code>dscan.info</code></dt><dd>When you click <b>Share on dscan.info</b>, it gets everything you copied, and anyone who has the link can see it. If somebody posts a link to a scan in your intel channel, Dopamisk opens it. It does the same with links to <code>adashboard.info</code>.</dd></div>
+  <div><dt><code>api.github.com</code></dt><dd>Dopamisk asks whether there's a new version each time it starts, and says nothing about you. To turn this off, untick <b>Check for New Versions</b> in the settings, under <b>Display</b>.</dd></div>
+  <div><dt>Websites you add</dt><dd>An intel or mining website of your corporation gets the key or cookie you gave for it, and nothing else.</dd></div>
+</dl>
+<p>Links to other websites open in your browser, and only when you click them.</p>
+
+<h2>What's on your computer</h2>
+<dl>
+  <div><dt>Your keyring</dt><dd>Your logins with EVE and the keys of websites you added are kept here. Dopamisk never writes them to a file.</dd></div>
+  <div><dt><code>~/.config/dopamisk</code></dt><dd>These are your settings, such as your characters, accounts, channels and alerts, and where your windows go.</dd></div>
+  <div><dt><code>~/.cache/dopamisk</code></dt><dd>Dopamisk keeps what EVE and zKillboard answered here, such as pilots, pictures, prices, and your assets, clones and structures. You can delete it whenever you like.</dd></div>
+  <div><dt><code>~/.local/state/dopamisk</code></dt><dd>This has your mining sessions and holds, backups of EVE's settings, and a log with your characters' names and the systems they were in. If you watch Local or the overview, it also keeps pictures of those lists for 7 days.</dd></div>
+  <div><dt><code>/tmp</code></dt><dd>Dopamisk puts a lock and a socket here for its own commands. They say nothing about you.</dd></div>
+</dl>
+<details><summary>Every file</summary>
+<dl>
+  <div><dt>Keyring</dt><dd><code>dopamisk-eve-login</code>: one entry per character, with its name, ID and what you allowed. <code>dopamisk-intel-source</code>, <code>dopamisk-mining-source</code>: one per website you added.</dd></div>
+  <div><dt><code>~/.config/dopamisk</code></dt><dd><code>config.toml</code>, <code>eve_accounts.toml</code> (which characters share an account), <code>preview_positions.toml</code>. From older versions: <code>characters.json</code>, <code>characters.txt</code>. <code>client_id</code>, if you use an EVE application of your own.</dd></div>
+  <div><dt><code>~/.cache/dopamisk</code></dt><dd><code>pilots.json</code>, <code>groups.json</code>, <code>births.json</code> (when your characters were created), <code>scanner.json</code>, <code>overview-groups.json</code>, <code>icon-clear.png</code> (a picture for notifications), <code>pictures/</code>, <code>sounds/</code>, <code>assets/</code>, <code>clones/</code>, <code>structures/</code></dd></div>
+  <div><dt><code>~/.local/state/dopamisk</code></dt><dd><code>stdout.log</code>, <code>stderr.log</code> and the ones before, <code>scan/</code> (pictures of Local and the overview), <code>overview-tabs/</code>, <code>settings-backups/</code> (the last 10), <code>mining.json</code>, <code>mining-sessions.json</code>, <code>mining-learned.json</code>, <code>holds.json</code>, <code>open-windows.json</code> (which of Dopamisk's windows were open, and where), <code>overviews-shown.json</code>, <code>overviews-to-save.json</code></dd></div>
+  <div><dt><code>/tmp</code></dt><dd><code>dopamisk.sock</code>, <code>dopamisk-cycle.lock</code></dd></div>
+  <div><dt>Only in memory</dt><dd>Your contacts, notifications, fleet role and ship.</dd></div>
+</dl>
+</details>
+<p>Dopamisk can open two ports on your computer, and nobody outside can reach them. Port 17865 is open for a few minutes while you log in. Port 17866 is open if you let your browser pass on a mining page.</p>
+<p>Dopamisk also reads EVE's chat and game logs, what you copy, and EVE's settings. It only changes EVE's settings when you ask it to, and keeps a backup. If EVE is running, you can let it wait until you've closed all your clients.</p>
+<p>For your shortcuts it listens to your mouse and keyboard. What you type isn't kept or sent.</p>
+
+<h2>Check it yourself</h2>
+<p>The <a href="https://github.com/jtheoof/dopamisk">code is open</a>. If you find something that isn't on this page, that's a bug, so please <a href="https://github.com/jtheoof/dopamisk/issues">tell us</a>.</p>
+</main>
+<footer>
+  <p><a href="data.html">Your data</a><a href="https://github.com/jtheoof/dopamisk/blob/master/LICENSE.md">MIT licence</a><a href="https://github.com/jtheoof/dopamisk/issues">Report a bug</a></p>
+  <p>Dopamisk is made by players. EVE Online, its ships, items, names and logos belong to Fenris Creations, not to us.</p>
+  <p>This material is used with limited permission of CCP Games. No official affiliation or endorsement by CCP Games is stated or implied. CCP Games is now called Fenris Creations.</p>
+</footer>
+</html>

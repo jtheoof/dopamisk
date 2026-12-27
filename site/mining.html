@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mining - Dopamisk</title>
+<meta name="description" content="Dopamisk shows you what is left in a site, what it is worth, and whose hold is nearly full.">
+<link rel="icon" href="img/icon.svg">
+<link rel="stylesheet" href="style.css">
+<header>
+  <a class="home" href="index.html"><img src="img/icon.svg" alt="" width="32" height="32">Dopamisk</a>
+  <a href="install.html">Install</a>
+  <a href="guide.html" aria-current="page">Guide</a>
+  <a href="data.html">Your Data</a>
+  <a href="https://github.com/jtheoof/dopamisk">GitHub</a>
+</header>
+<main>
+<h1>Mining</h1>
+<p class="lead">Dopamisk shows you what's left in the site, what it's worth, and whose hold is nearly full.</p>
+<figure><picture><source media="(max-width: 600px)" srcset="img/mining-narrow.png" width="560" height="640"><img src="img/mining.png" width="1200" height="440" alt="The Mining window: the ore that is left, and four miners with how full their holds are"></picture></figure>
+<p>Open <b>Mining</b> from the main window and start your lasers. Dopamisk reads EVE's game logs to see who mines what, and how fast. It takes about five minutes to work out the pace. You need to turn on <b>Log game info to file</b> in EVE's settings, and play the game in English.</p>
+
+<h2>See what's left</h2>
+<ol>
+  <li>Run a survey scan in EVE and expand all the ores.</li>
+  <li>Click one, then press <b>Ctrl+A</b> and <b>Ctrl+C</b>.</li>
+</ol>
+<p>Keep the Mining window open while you copy, or Dopamisk won't notice. If you scan again later, you also see what others took in the meantime. Between two scans it's an estimate, because Dopamisk only counts what your own characters mine.</p>
+<p>The prices are EVE's averages for compressed ore, not Jita prices. Click <b>Prices</b> if you sell raw ore, or if your buyer pays less than the full price.</p>
+
+<h2>See how full your holds are</h2>
+<p>Dopamisk has to know which ship you're in to tell how full its hold is, so <a href="data.html#login">log that character in</a> first. You see how full it is after you compress for the first time, or once you press <b>Clear Hold</b>. EVE's logs don't say when you move ore by hand, so press <b>Clear Hold</b> again after you empty it. You can also click in the hold in EVE and press Ctrl+A, then Ctrl+C, and the number is exact again.</p>
+<p>If you turn on <b>Hold Reminder</b>, you hear a soft sound when it's time to compress.</p>
+
+<h2>Pick the next site</h2>
+<figure><img src="img/mining-sites.png" width="1000" height="340" alt="The Sites tab: four sites in HED-GP, three of them with what they are worth when full"></figure>
+<p>Copy the results in the Probe Scanner, and the <b>Sites</b> tab lists them with the nearest system first. It also shows what each site is worth when it's full. If your corporation has a website that lists its sites, <a href="https://github.com/jtheoof/dopamisk/blob/master/docs/mining-sources.md">Dopamisk can read that too</a>.</p>
+<p>Dopamisk learns what a full site holds from your own scans. Copy the results in the Probe Scanner there too, within two minutes of your survey scan, so that Dopamisk knows which site it is. It works best if you scan before anybody starts mining.</p>
+</main>
+<footer>
+  <p><a href="data.html">Your data</a><a href="https://github.com/jtheoof/dopamisk/blob/master/LICENSE.md">MIT licence</a><a href="https://github.com/jtheoof/dopamisk/issues">Report a bug</a></p>
+  <p>Dopamisk is made by players. EVE Online, its ships, items, names and logos belong to Fenris Creations, not to us.</p>
+  <p>This material is used with limited permission of CCP Games. No official affiliation or endorsement by CCP Games is stated or implied. CCP Games is now called Fenris Creations.</p>
+</footer>
+</html>
