@@ -1,0 +1,94 @@
+# A made-up EVE inside the box: it only knows which ship the made-up characters fly. Its key is made here, at each start.
+import json, time, base64, http.server, pathlib
+from cryptography.hazmat.primitives.asymmetric import ec, utils
+from cryptography.hazmat.primitives import hashes
+
+K = ec.generate_private_key(ec.SECP256R1())
+
+
+def b(x):
+    return base64.urlsafe_b64encode(x).rstrip(b"=").decode()
+
+
+N = K.public_key().public_numbers()
+CL = "f17f6d5478a74631bd26060f3a765e00"
+L = {
+    i: json.loads(p.read_text())
+    for p in pathlib.Path("/box/home/logins").iterdir()
+    for i in [p.name]
+}
+
+
+def token(i):
+    h = b(json.dumps(dict(alg="ES256", kid="box", typ="JWT")).encode())
+    c = b(
+        json.dumps(
+            dict(
+                iss="https://login.eveonline.com",
+                aud=[CL, "EVE Online"],
+                sub="CHARACTER:EVE:" + i,
+                name=L[i]["name"],
+                exp=int(time.time()) + 1200,
+                scp=L[i]["scopes"],
+            )
+        ).encode()
+    )
+    r, s = utils.decode_dss_signature(K.sign((h + "." + c).encode(), ec.ECDSA(hashes.SHA256())))
+    return h + "." + c + "." + b(r.to_bytes(32, "big") + s.to_bytes(32, "big"))
+
+
+SHIP = {"90000001": 22544, "90000002": 22548, "90000003": 22548, "90000004": 17478}
+
+
+class H(http.server.BaseHTTPRequestHandler):
+    def out(s, code, o):
+        d = json.dumps(o).encode()
+        s.send_response(code)
+        s.send_header("content-type", "application/json")
+        s.send_header("content-length", str(len(d)))
+        s.end_headers()
+        s.wfile.write(d)
+        print(code, s.command, s.path, flush=True)
+
+    def do_GET(s):
+        p = s.path.split("?")[0].strip("/").split("/")
+        if "jwks" in p:
+            return s.out(
+                200,
+                dict(
+                    keys=[
+                        dict(
+                            kid="box",
+                            alg="ES256",
+                            kty="EC",
+                            crv="P-256",
+                            x=b(N.x.to_bytes(32, "big")),
+                            y=b(N.y.to_bytes(32, "big")),
+                        )
+                    ]
+                ),
+            )
+        if p[-1] == "ship":
+            return s.out(200, dict(ship_item_id=1, ship_name="Example", ship_type_id=SHIP[p[-2]]))
+        s.out(404, dict(error="not here"))
+
+    def do_POST(s):
+        d = s.rfile.read(int(s.headers.get("content-length", 0))).decode()
+        if s.path.endswith("/token"):
+            i = d.split("made-up-")[1].split("&")[0]
+            return s.out(
+                200,
+                dict(
+                    access_token=token(i),
+                    refresh_token="made-up-" + i,
+                    expires_in=1199,
+                    token_type="Bearer",
+                ),
+            )
+        s.out(404, dict(error="not here"))
+
+    def log_message(*a):
+        pass
+
+
+http.server.ThreadingHTTPServer(("127.0.0.1", 8080), H).serve_forever()
