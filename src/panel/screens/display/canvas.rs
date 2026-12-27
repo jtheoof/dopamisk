@@ -1484,7 +1484,7 @@ impl Canvas {
                  taken out, in Characters.",
             )
             .child(
-                Radios::new("cycle-order", ["Follows the Layout", "My Own"])
+                Radios::new("cycle-order", ["Follows the Layout", "Custom Order"])
                     .selected(Some(usize::from(!follows)))
                     .on_select(move |i, _, cx| set.update(cx, |l, cx| l.set_follows(i == 0, cx))),
             );

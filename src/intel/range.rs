@@ -64,9 +64,9 @@ impl Range {
 /// What a range is called.
 pub fn label(near: Near, jumps: u32) -> String {
     match (near, jumps) {
-        (Near::Alerts, _) => "Only My Alerts".into(),
+        (Near::Alerts, _) => "Only Alerts".into(),
         (Near::Everywhere, _) => "All of New Eden".into(),
-        (Near::Regions, _) => "My Characters' Regions".into(),
+        (Near::Regions, _) => "Characters' Regions".into(),
         (Near::Map, _) => "Regions Open on the Map".into(),
         (Near::Jumps, 1) => "Within 1 Jump".into(),
         (Near::Jumps, n) => format!("Within {n} Jumps"),

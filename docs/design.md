@@ -513,10 +513,13 @@ shown, or else "Could be there".
   Settings", "Copy Settings", "Stop EVE Clients"). Sentence case for
   subtitles, help, tooltips and messages ("These settings allow you to
   tweak performance and quality of the rendering").
-- **My and your:** what the player picks or does speaks as them
-  ("Only My Alerts", "Leave Out My Own Characters", "Use My Own
-  File"); what Dopamisk says, headers included, speaks to them ("Your
-  contacts aren't read yet.", "Your Alerts").
+- **No "I", "me" or "my":** the panel speaks for nobody. Words that say
+  it without anybody come first ("Only Alerts", "Leave Out Own
+  Characters", "Take Copied Sites", "Choose Another File"), and
+  "your" only where one couldn't tell whose otherwise ("Any Character of
+  Yours", "Your contacts aren't read yet."). That goes for tooltips and
+  what a screen reader says as well. A test checks it
+  (`src/panel/wording.rs`).
 - **Ellipsis:** none on a button, link or menu item, also when it leads
   to a form or a dialog ("New Alert"). "…" is for what's under way
   ("Press a key…") and for text that's cut off.
@@ -1537,8 +1540,9 @@ has to log in again says so under their name.
 ## Friends and Hostiles
 
 Who's with the player and who isn't, the same wherever pilots and ships
-are shown. A friend is who EVE flags as one: my corporation, my alliance, or
-good standing with me, my corporation or my alliance.
+are shown. A friend is who EVE flags as one: in the same corporation or
+alliance, or of good standing with the player, their corporation or
+alliance.
 
 - **The flag is EVE's**, in its colours and with its sign, before the
   name: a star, a plus, an equals sign or a minus. 12 px, in a place of
@@ -1652,11 +1656,11 @@ says an alert asked for the row. Pressing it doesn't press the row. Without
 intel it says "No hostiles" in `positive`, or "Unknown". Reads come every
 few seconds, so they open no card by themselves.
 
-**What's mine, by a system's name.** After the security status, and a tower
+**What's the player's, by a system's name.** After the security status, and a tower
 if there's one, icons of 14 px in `text`, in this order: `boxes` for assets,
 a house for a home station, two figures for a jump clone, the menus' square
 for NPC stations (off at first: in empire space nearly every system has
-one). My characters there are on the line below: one has its portrait, round, 18 px,
+one). Their characters there are on the line below: one has its portrait, round, 18 px,
 and its name in `primary`; of several there are only portraits, the main
 first, four at most, then "+2". Without a portrait it's a plain pilot. They
 have a tooltip with what it is, where and whose, and the picked card has a
@@ -1678,7 +1682,7 @@ side it leaves from is drawn whole, or it would look like a gate. So nobody
 has to guess which of the systems with intel it is. The system picked has
 them 2 px wide in `text-strong`, one whose card opened by itself 1 px in
 `text`, fading along with it. Each has an edge of the background, to be told
-from gates. Rings stay what they are: intel, my characters, and the thin one
+from gates. Rings stay what they are: intel, the player's characters, and the thin one
 of a system pointed at that has no card.
 
 **What the pointer is on**: a system's dot comes first, then a name, then
@@ -1701,13 +1705,13 @@ that has it takes them. With nobody's location known, the first is disabled
 and its tooltip says why.
 
 **Follow**, in the row over the map after Colours, is a checkbox and
-beside it whom: under General My Main and Whoever I'm Flying (the
+beside it whom: under General Main and Active Character (the
 character of the EVE client that had the focus last), then under
 Characters each one in the game, a chosen one who left first as "Name
 (not in the game)". The choice is disabled while the box is unticked, as
 Card Duration is, and F ticks and unticks it. Where Dopamisk can't tell
 which client has the focus, a problem icon after the choice says so, and
-the main is followed. Followed, a character is the map's "where I am":
+the main is followed. Followed, a character is the map's "you are here":
 Nearby, the jump range and Focus Current Location are about them, and the
 fields' placeholders say their name.
 
@@ -1746,7 +1750,7 @@ at, ours as well:
   place before they come, with an icon until then, and the rows stay put
   while the pointer is on them.
 - **It hides nothing that matters.** Never its own system, nor another
-  card; one that opens by itself also keeps off my characters, other new
+  card; one that opens by itself also keeps off the player's characters, other new
   intel, the corners around another's system and the legend, and stays a
   label when there's no room. It's narrower when no pilot is named, and
   wider when a pilot's ship is on their row.
@@ -1813,7 +1817,7 @@ The card of the system picked, one at a time:
   back with it, and Escape closes the list before it.
 - **It's beside its system**, on the side with room, over neither the
   system, the list nor the two buttons; also off the other cards, the
-  legend, my characters and other intel if it can. Picked with its card
+  legend, the player's characters and other intel if it can. Picked with its card
   for new intel open, it starts where that was, its first lines on that
   card's and its rows going on below, so nothing it said moves: over the
   legend if need be, which then hides, but off the other cards. If there's
@@ -1882,7 +1886,7 @@ freighter's, though the legend and tooltips name it apart. Somebody whose ship
 nobody named gets an outline EVE doesn't have, and a fainter one: it
 mustn't pass for a frigate. The legend names the classes on the chart,
 eight at most and always that one, and counts the rest. Over the ships
-go the names of systems with intel, with my characters, pointed at or
+go the names of systems with intel, with the player's characters, pointed at or
 picked, and the rings around the last two.
 
 They turn around their system, slowly and upright, while the intel is
@@ -1892,7 +1896,7 @@ what moves may still be there. So that it stays worth it:
 
 - It's slow, a turn in half a minute, and never blinks, speeds up or
   changes size. Eight ships to a system and eight systems turn at most,
-  the nearest to my characters first.
+  the nearest to the player's characters first.
 - If the desktop asks for reduced motion, nothing moves.
 - It takes ten steps a second, which draw the ships again and nothing
   else of the map, and none while nothing fresh is seen or the window
@@ -1900,8 +1904,8 @@ what moves may still be there. So that it stays worth it:
 
 ## Intel
 
-All the intel there is: what the intel channels say, kills, what my own
-clients saw, what EVE notifies of and what Dopamisk says of itself. A
+All the intel there is: what the intel channels say, kills, what the
+player's clients saw, what EVE notifies of and what Dopamisk says of itself. A
 notification interrupts and goes; Intel keeps what it said. It's one view
 in two places over the same intel: **Systems**, where hostiles are, over the
 map (see Map), and **Messages**, what came in, word for word, in its window.
@@ -1947,7 +1951,7 @@ notification about one system opens it on that system's messages.
   for of it, and what's new doesn't count it: one rule is easier to trust, and
   the notification came all the same. How near leaves out neither what an
   alert asked for nor what EVE notifies of, which is the player's own; with
-  "Only My Alerts" an alert has to have asked. A message that names no system
+  "Only Alerts" an alert has to have asked. A message that names no system
   is always there: how near it is can't be known.
 - **A number, or a dot.** On the icon's corner, 16 px high, in the map's
   dark colour on `primary`: how much of what alerts asked for is new, also

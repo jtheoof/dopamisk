@@ -119,8 +119,8 @@ pub fn bring_in(camera: Camera, at: XY, ((x0, y0), (x1, y1)): Area, middle: XY) 
 /// character in the game, the one chosen first if they aren't.
 fn whom(map: &Map, cx: &gpui::App) -> Vec<Group<Choice<Following>>> {
     let general = vec![
-        Choice::new(Following::Main, "My Main"),
-        Choice::new(Following::Flying, "Whoever I'm Flying"),
+        Choice::new(Following::Main, "Main"),
+        Choice::new(Following::Flying, "Active Character"),
     ];
     let positions = &map.shared.intel.read(cx).positions;
     let mut names: Vec<&str> = positions.iter().map(|(name, _)| name.as_str()).collect();

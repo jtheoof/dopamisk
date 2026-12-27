@@ -39,7 +39,7 @@ Nothing to set up. Copy, and it's on the map:
   says so: set the page up with **New Website** instead, as below.
 
 The settings, under **Mining**, list what was copied. **Undo** takes back the
-last one, and **Take Sites from What I Copy** switches it off.
+last one, and **Take Copied Sites** switches it off.
 
 ## A web page
 

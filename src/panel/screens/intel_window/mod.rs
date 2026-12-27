@@ -90,7 +90,7 @@ pub fn chosen(shared: &Shared, cx: &App) -> String {
     label(main.near, main.jumps)
 }
 
-/// Why there can't be any intel with the main window on "Only My Alerts", if
+/// Why there can't be any intel with the main window on "Only Alerts", if
 /// that's so. And whether Alerts can help.
 pub fn no_alerts(shared: &Shared, cx: &App) -> Option<(&'static str, bool)> {
     let config = shared.config(cx);

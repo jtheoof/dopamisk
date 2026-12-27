@@ -1426,7 +1426,7 @@ mod tests {
         counts.eve.push(attacked(3, 1_797_711_600, &[1]));
         assert!(!history.0.see_note(&counts));
         assert!(history.0.see_note(&note));
-        // Of those not asked for, none with Only My Alerts.
+        // Of those not asked for, none with Only Alerts.
         history.tell(|h| h.eve(&attacked(2, 1_797_711_700, &[1]), true));
         assert_eq!((history.entries().len(), history.news().others), (2, 1));
         history.choose(Near::Alerts, 0);
