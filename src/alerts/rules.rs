@@ -741,12 +741,14 @@ pub enum BuiltIn {
     Pulse,
     Warning,
     Alarm,
+    Rise,
 }
 
 impl BuiltIn {
     /// From the quietest to what can't be missed.
-    pub const ALL: [BuiltIn; 6] = [
+    pub const ALL: [BuiltIn; 7] = [
         BuiltIn::Ping,
+        BuiltIn::Rise,
         BuiltIn::Chime,
         BuiltIn::Bell,
         BuiltIn::Pulse,
@@ -762,6 +764,7 @@ impl BuiltIn {
             BuiltIn::Pulse => "Pulse",
             BuiltIn::Warning => "Warning",
             BuiltIn::Alarm => "Alarm",
+            BuiltIn::Rise => "Rise",
         }
     }
 }

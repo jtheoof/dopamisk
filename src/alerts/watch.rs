@@ -1,5 +1,5 @@
 //! Follows the game logs and the chat on a thread of its own, while a
-//! rule or the Mining window needs them. Intel has its own follower (`crate::intel::follow`),
+//! rule or the hold reminder needs them. Intel has its own follower (`crate::intel::follow`),
 //! which waits for the network to tell pilots from other words: what's
 //! said here can't wait.
 
@@ -11,6 +11,7 @@ use crate::intel::chat_log::{ChatLogs, Message};
 use crate::intel::positions::now;
 use crate::local_scan::systems::SystemTracker;
 use crate::mining::log::Mined;
+use crate::mining::settings::MiningSettings;
 use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -34,13 +35,17 @@ pub struct Wanted {
 impl Wanted {
     pub fn by(
         settings: &AlertSettings,
+        mining: &MiningSettings,
         // The Mining window is open.
         mines: bool,
         eve_settings_dir: Option<PathBuf>,
     ) -> Self {
         let any = |of: fn(&When) -> bool| settings.active().any(|r| of(&r.when));
         Wanted {
-            game: any(|w| w.happens().is_some()) || settings.tackled.on || mines,
+            game: any(|w| w.happens().is_some())
+                || settings.tackled.on
+                || mining.needs_game_logs()
+                || mines,
             chat: any(|w| matches!(w, When::Chat(_))),
             eve_settings_dir,
         }
@@ -151,15 +156,20 @@ impl Follower {
 mod tests {
     use super::*;
     use crate::alerts::rules::{BuiltIn, Chat, Game, Happening, Rule};
+    use crate::mining::reminder::When as Remind;
     use std::io::Write;
 
     #[test]
     fn only_what_a_rule_needs() {
         let mut settings = AlertSettings::default();
+        let mut mining = MiningSettings::default();
         // Its own is on from the start.
-        assert!(Wanted::by(&settings, false, None).game);
+        assert!(Wanted::by(&settings, &mining, false, None).game);
         settings.tackled.on = false;
-        assert_eq!(Wanted::by(&settings, false, None), Wanted::default());
+        assert_eq!(
+            Wanted::by(&settings, &mining, false, None),
+            Wanted::default()
+        );
         let chat = When::Chat(Chat::default());
         settings.rules = vec![
             Rule::new(chat, BuiltIn::Ping),
@@ -172,11 +182,12 @@ mod tests {
             ),
         ];
         settings.rules[0].enabled = false;
-        let wanted = Wanted::by(&settings, false, None);
+        let wanted = Wanted::by(&settings, &mining, false, None);
         assert!(wanted.game && !wanted.chat);
-        // The Mining window does too, without any rule.
+        // The hold reminder does too, without any rule.
         settings.rules.clear();
-        let wanted = Wanted::by(&settings, true, None);
+        mining.hold_reminder.when = Remind::NearlyFull;
+        let wanted = Wanted::by(&settings, &mining, false, None);
         assert!(wanted.game && !wanted.chat);
     }
 

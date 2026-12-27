@@ -1,5 +1,5 @@
-//! The Mining tab: where the map's sites to mine come from (websites, setting
-//! one up, and what was copied) and what new sessions begin with.
+//! The Mining tab: the reminder to empty the holds, and where the map's
+//! sites to mine come from: websites, setting one up, and what was copied.
 //!
 //! What it shows and does is [`Mining`]'s (`panel::mining`), which goes on
 //! without a window. [`MiningSourcesView`] holds the fields.
@@ -12,6 +12,8 @@ use gpui::{
 };
 use gpui_kit_assets::IconName;
 
+use super::eve_settings::Files;
+use super::hold_reminder;
 use super::ore_prices::OrePrices;
 use super::session_names::SessionNames;
 use super::source_form::{self, framed, Does, Listed};
@@ -47,6 +49,8 @@ const WAYS: [(Way, &str); 2] = [(Way::Page, "Web Page"), (Way::Json, "Data Addre
 
 pub struct MiningSources {
     shared: Shared,
+    /// My characters, for the Hold Reminder.
+    files: Entity<Files>,
     at: At,
 }
 
@@ -68,6 +72,7 @@ impl At {
 
 impl Screen for MiningSources {
     const TITLE: &'static str = "Mining";
+    const ALSO: &'static [&'static str] = &["Hold Reminder"];
     const ICON: IconName = icons::MINING;
     const FILLS: bool = true;
     type View = MiningSourcesView;
@@ -84,6 +89,7 @@ impl Screen for MiningSources {
         .detach();
         MiningSources {
             shared: shared.clone(),
+            files: cx.new(|_| Files::of_everyone(shared)),
             at: At::Websites,
         }
     }
@@ -102,6 +108,7 @@ impl Screen for MiningSources {
     }
 
     fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.files.update(cx, |f, cx| f.shown(visible, cx));
         if visible {
             // How old the prices are.
             self.shared.crew.update(cx, |c, cx| c.look_up(&[], cx));
@@ -115,7 +122,8 @@ impl Screen for MiningSources {
         cx: &mut Context<MiningSourcesView>,
     ) -> MiningSourcesView {
         let shared = state.read(cx).shared.clone();
-        MiningSourcesView::new(shared, window, cx)
+        let files = state.read(cx).files.clone();
+        MiningSourcesView::new(shared, &files, window, cx)
     }
 }
 
@@ -124,6 +132,7 @@ type Meaning = Choice<Option<bool>>;
 
 pub struct MiningSourcesView {
     shared: Shared,
+    reminder: Entity<hold_reminder::Settings>,
     prices: Entity<OrePrices>,
     names: Entity<SessionNames>,
     name: Entity<InputState>,
@@ -150,7 +159,12 @@ pub struct MiningSourcesView {
 }
 
 impl MiningSourcesView {
-    fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        shared: Shared,
+        files: &Entity<Files>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let name = cx.new(|cx| InputState::new(window, cx));
         let address = cx.new(|cx| InputState::new(window, cx));
         let key = cx.new(|cx| InputState::new(window, cx).masked(true));
@@ -233,8 +247,10 @@ impl MiningSourcesView {
             this.names.update(cx, |n, cx| n.show(window, cx));
         }));
         let names = cx.new(|cx| SessionNames::new(&shared, window, cx));
+        let reminder = cx.new(|cx| hold_reminder::Settings::new(&shared, files, window, cx));
         let mut view = MiningSourcesView {
             shared,
+            reminder,
             prices,
             names,
             name,
@@ -666,8 +682,9 @@ impl MiningSourcesView {
             .subtitle("What you copy in the game or on a page, for the map and your sessions.")
             .help(
                 "Probe Scanner results, a sovereignty hub's upgrades and a page's table of sites \
-                 go on the map. Survey scans and what's in a mining hold go to the Mining window \
-                 while it's open. Off, only the window's Paste takes \
+                 go on the map. Survey scans and what's in a mining hold go to the Mining window: \
+                 scans while it's open, holds also while the Hold Reminder is on for a nearly \
+                 full hold. Off, only the window's Paste takes \
                  them.",
             )
             .child(
@@ -752,32 +769,35 @@ impl Render for MiningSourcesView {
         let screen = column(size::SECTION_GAP)
             .p(size::S16)
             .children(self.asking(cx))
-            .child(columns([column(size::SECTION_GAP)
-                .child(self.websites(window, cx))
-                .child(self.copied(window, cx))
-                .child(
-                    Section::new("Ore Prices")
-                        .subtitle("For new sessions: each can have its own.")
-                        .help(
-                            "The Mining window counts at these. Those \
+            .child(columns([
+                column(size::SECTION_GAP)
+                    .child(self.websites(window, cx))
+                    .child(self.copied(window, cx))
+                    .child(
+                        Section::new("Ore Prices")
+                            .subtitle("For new sessions: each can have its own.")
+                            .help(
+                                "The Mining window counts at these. Those \
                                  of a session that's there already are changed in the Mining \
                                  window. The map's ISK per m³ follow Prices, always at 100%.",
-                        )
-                        .child(self.prices.clone()),
-                )
-                .child(
-                    Section::new("Session Names")
-                        .subtitle("What the tabs of the Mining window are called.")
-                        .help(
-                            "Text, with parts in braces. Dopamisk knows the site and its ID \
+                            )
+                            .child(self.prices.clone()),
+                    )
+                    .child(
+                        Section::new("Session Names")
+                            .subtitle("What the tabs of the Mining window are called.")
+                            .help(
+                                "Text, with parts in braces. Dopamisk knows the site and its ID \
                                  once you copy the Probe Scanner's results while you're in it. A \
                                  part that isn't known is left out, and without a site it's the \
                                  system and the time. Double-click a tab to give it a name of its \
                                  own.",
-                        )
-                        .child(self.names.clone()),
-                )
-                .into_any_element()]));
+                            )
+                            .child(self.names.clone()),
+                    )
+                    .into_any_element(),
+                self.reminder.clone().into_any_element(),
+            ]));
         let list = source_form::scrolling("websites", &self.scroll, screen);
         div()
             .flex()

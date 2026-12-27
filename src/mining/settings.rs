@@ -3,6 +3,7 @@
 use super::columns::Picks;
 use super::names;
 use super::price::{Priced, Terms};
+use super::reminder::{Reminder, When};
 use super::rows::{Column, MinerColumn, OreColumn, Sort};
 use crate::eve_data::sites::Kind;
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,9 @@ pub struct MiningSettings {
     /// What sessions are called: see `super::names`.
     #[serde(skip_serializing_if = "is_usual_name")]
     pub names: String,
+    /// The reminder to compress.
+    #[serde(skip_serializing_if = "Reminder::is_default")]
+    pub hold_reminder: Reminder,
     /// `[[mining.sources]]`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<SourceSettings>,
@@ -51,6 +55,11 @@ impl MiningSettings {
             buyer_pays: self.buyer_pays,
         }
     }
+
+    /// The game logs are only followed if something needs them.
+    pub fn needs_game_logs(&self) -> bool {
+        self.hold_reminder.when != When::Off
+    }
 }
 
 fn is_usual<C: Column + Default>(sort: &Sort<C>) -> bool {
@@ -64,6 +73,7 @@ impl Default for MiningSettings {
             prices: Priced::default(),
             buyer_pays: 100,
             names: names::USUAL.into(),
+            hold_reminder: Reminder::default(),
             sources: Vec::new(),
             ores: Sort::default(),
             miners: Sort::default(),

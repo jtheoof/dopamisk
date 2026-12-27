@@ -9,6 +9,7 @@ mod display;
 mod eve_settings;
 mod find_characters;
 mod group;
+mod hold_reminder;
 mod intel;
 mod intel_card;
 mod intel_pictures;

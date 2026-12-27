@@ -1362,6 +1362,23 @@ One of Dopamisk's own that asks for one thing, such as logging in to a
 website again, has that button on the card itself, and a click anywhere on
 the card does it and dismisses the card: its details would add nothing.
 
+A **quiet one** needs nothing done, such as a hold that's nearly full: the same frame,
+with a `primary` bar at its left. It's past the others, and there's only ever one: what
+comes meanwhile is added to it, and it then stays as long as if it had just come. A press on
+it does nothing, so it isn't lit under the pointer; its cross is only there then.
+
+- The title says it all: "Ana Prime's hold is nearly full", "2 holds are nearly full",
+  "1 hold is full, 1 nearly". Under a line is whose they are.
+- A pilot has a line of 24 px: their portrait in a 2 px ring (20 px and the ring, as in the
+  Mining window; a person until it's there), their name if the title hasn't it, their ship
+  with its picture, and at its right, in `text-secondary`, the ore that takes most of the
+  room, "Kylixium +2" if that's less than half. Under it, 18 px high, a thin meter, the
+  percent, and the m³ in `text-secondary`.
+- From three pilots on, each has one line, with a short meter and the percent; from seven on,
+  five of them and "+2 more".
+- The numbers go on while it's there. Once a hold is full, its ring, meter and percent are
+  `act-on`, and so is the card's bar. One that was emptied goes.
+
 About intel or a kill, it's drawn as the map's card for new intel (see Map),
 with the same rows, and smaller: read in a second, in a fight.
 

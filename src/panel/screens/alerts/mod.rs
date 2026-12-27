@@ -14,6 +14,7 @@ mod route;
 mod tackled;
 mod tackled_page;
 mod view;
+mod whispers;
 
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
@@ -51,6 +52,7 @@ use crate::local_scan::Watch;
 use crate::notifications::sighted;
 use crate::notifications::{Notification, Origin, Own};
 use crate::notify::Urgency;
+use crate::panel::crew::Whispers;
 use crate::panel::eve_notifications as eve;
 use crate::panel::history::{Arrival, Form, Forms, Place};
 use crate::panel::intel::{AskedFor, Intel, News, Told};
@@ -174,6 +176,14 @@ impl Screen for Alerts {
         if !shared.status.read(cx).one_window {
             alerts.watch(cx);
         }
+        cx.subscribe(
+            &shared.crew,
+            |this, _, Whispers(lines), cx| match Popups::supported(cx) {
+                Some(true) => this.popups.update(cx, |p, cx| p.whisper(lines, cx)),
+                _ => popup::whisper_to_desktop(lines),
+            },
+        )
+        .detach();
         cx.observe(&shared.regions, |this, regions, cx| {
             let boxed = regions.read(cx).picking.is_some();
             this.change(|d| d.boxed = boxed, cx);
@@ -457,6 +467,7 @@ impl Alerts {
         self.engine.set_rules(&config.alerts);
         let wanted = Wanted::by(
             &config.alerts,
+            &config.mining,
             self.shared.mines(cx),
             config.eve_settings_dir.clone(),
         );
@@ -600,14 +611,14 @@ impl Alerts {
                 watch::News::Said(message) => self.engine.said(&message, now),
                 watch::News::Mined(mined) => {
                     let crew = &self.shared.crew;
-                    crew.update(cx, |c, _| c.mined(&mined));
+                    crew.update(cx, |c, cx| c.mined(&mined, cx));
                     let mining = &self.shared.mining;
                     mining.update(cx, |mining, cx| mining.mined(&mined, cx));
                     continue;
                 }
                 watch::News::Earlier(lines) => {
                     let crew = &self.shared.crew;
-                    crew.update(cx, |c, _| c.mined_earlier(&lines));
+                    crew.update(cx, |c, cx| c.mined_earlier(&lines, cx));
                     let mining = &self.shared.mining;
                     mining.update(cx, |mining, cx| mining.mined_earlier(&lines, cx));
                     continue;

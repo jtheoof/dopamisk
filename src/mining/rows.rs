@@ -342,6 +342,7 @@ impl Miner {
             gathered: Default::default(),
             is_mining: false,
             full: false,
+            nearly_full: false,
         }
     }
 
@@ -402,6 +403,7 @@ impl Miner {
             MinerColumn::Mined => amount(Some(of.gathered.m3)),
             MinerColumn::Hold => match () {
                 _ if of.full => "Hold full".into(),
+                _ if of.nearly_full => "Nearly full".into(),
                 _ => self.share().map_or(NONE.into(), |share| match share > 0. {
                     true if self.is_at_least() => format!("{}%+", percent(share, 1.)),
                     true => format!("{}%", percent(share, 1.)),
@@ -542,6 +544,7 @@ mod tests {
                 gathered: Default::default(),
                 is_mining: true,
                 full: false,
+                nearly_full: false,
             },
             ship: None,
             hold: None,
@@ -566,6 +569,8 @@ mod tests {
         assert_eq!(says(&miner), "62%+");
         assert_eq!(miner.says(MinerColumn::Room), "7.2k+ / 11.5k");
         assert_eq!(miner.why(MinerColumn::Hold, false), Some(AT_LEAST));
+        miner.of.nearly_full = true;
+        assert_eq!(says(&miner), "Nearly full");
         miner.of.full = true;
         assert_eq!(says(&miner), "Hold full");
     }

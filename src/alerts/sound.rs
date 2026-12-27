@@ -224,10 +224,17 @@ struct Tone {
     overtones: &'static [(f32, f32)],
     /// Whether it fades from the start, as a bell, or only at its end.
     rings: bool,
+    /// Until it's as loud as that, in seconds: the longer, the softer.
+    swells: f32,
 }
+
+/// Right away, but without a click.
+const AT_ONCE_LOUD: f32 = 0.004;
 
 const SOFT: &[(f32, f32)] = &[(2., 0.15)];
 const SHARP: &[(f32, f32)] = &[(2., 0.4), (3., 0.35), (5., 0.15)];
+/// Two of nearly the same height, that beat slowly.
+const DOUBLED: &[(f32, f32)] = &[(1.006, 0.7), (2.01, 0.12)];
 const METAL: &[(f32, f32)] = &[(2.0, 0.5), (2.76, 0.35), (5.4, 0.15)];
 
 fn tones(sound: BuiltIn) -> Vec<Tone> {
@@ -239,6 +246,7 @@ fn tones(sound: BuiltIn) -> Vec<Tone> {
         loud,
         overtones,
         rings: true,
+        swells: AT_ONCE_LOUD,
     };
     let beep = |at, lasts, from, to| Tone {
         at,
@@ -248,6 +256,7 @@ fn tones(sound: BuiltIn) -> Vec<Tone> {
         loud: 0.9,
         overtones: SHARP,
         rings: false,
+        swells: AT_ONCE_LOUD,
     };
     match sound {
         BuiltIn::Ping => vec![ring(0., 0.35, 1175., 0.8, SOFT)],
@@ -255,6 +264,15 @@ fn tones(sound: BuiltIn) -> Vec<Tone> {
             ring(0., 0.5, 659., 0.7, SOFT),
             ring(0.14, 0.7, 988., 0.7, SOFT),
         ],
+        BuiltIn::Rise => [
+            ring(0., 0.8, 440., 0.7, DOUBLED),
+            ring(0.2, 1., 659.3, 0.7, DOUBLED),
+        ]
+        .map(|tone| Tone {
+            swells: 0.03,
+            ..tone
+        })
+        .into(),
         BuiltIn::Bell => vec![ring(0., 1.6, 523., 0.9, METAL)],
         BuiltIn::Pulse => (0..3)
             .map(|i| ring(i as f32 * 0.16, 0.15, 440., 0.9, SHARP))
@@ -268,6 +286,14 @@ fn tones(sound: BuiltIn) -> Vec<Tone> {
         BuiltIn::Alarm => (0..5)
             .map(|i| beep(i as f32 * 0.3, 0.27, 620., 1240.))
             .collect(),
+    }
+}
+
+/// When it comes again after itself, in seconds, and how loud.
+fn echoes(sound: BuiltIn) -> &'static [(f32, f32)] {
+    match sound {
+        BuiltIn::Rise => &[(0.11, 0.3), (0.23, 0.16), (0.37, 0.08)],
+        _ => &[],
     }
 }
 
@@ -289,8 +315,16 @@ fn samples(sound: BuiltIn) -> Vec<f32> {
             }
             let fades = if tone.rings { (-5. * part).exp() } else { 1. };
             // Ends at nothing, and starts there: no click.
-            let edges = (t / 0.004).min((tone.lasts - t) / 0.02).clamp(0., 1.);
+            let edges = (t / tone.swells).min((tone.lasts - t) / 0.02).clamp(0., 1.);
             *sample += tone.loud * wave * fades * edges;
+        }
+    }
+    let dry = out.clone();
+    for (after, loud) in echoes(sound) {
+        let after = (after * RATE as f32) as usize;
+        out.resize(out.len().max(dry.len() + after), 0.);
+        for (sample, first) in out[after..].iter_mut().zip(&dry) {
+            *sample += loud * first;
         }
     }
     let peak = out.iter().fold(0f32, |peak, s| peak.max(s.abs()));

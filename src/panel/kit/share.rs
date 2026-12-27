@@ -90,6 +90,11 @@ pub fn meter(share: f32, ink: Hsla, t: Tokens) -> Div {
         .child(div().h_full().w(relative(share.clamp(0., 1.))).bg(ink))
 }
 
+/// The same, no more than a line.
+pub fn thin_meter(share: f32, ink: Hsla, t: Tokens) -> Div {
+    meter(share, ink, t).h(size::S2)
+}
+
 /// Behind a row's cells: it's stronger towards its end, and so never looks
 /// like a row that's lit up.
 pub(super) fn row_bar(share: f32, t: Tokens) -> Div {
