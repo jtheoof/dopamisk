@@ -24,6 +24,7 @@ use gpui_kit_assets::IconName;
 use super::{Screen, Shared};
 use crate::clock::LocalTime;
 use crate::config::{Config, ScannerSettings};
+use crate::mining::copied::Copied as Mined;
 use crate::panel::history::{Arrival, Place};
 use crate::panel::kit::{icons, Groups, MenuItem};
 use crate::panel_bridge::{self, UiRequest};
@@ -154,7 +155,13 @@ impl Screen for Scanner {
         let clipboard = watch(shared, &game, cx);
         cx.observe(&shared.store, |this, _, cx| {
             if let Some(clipboard) = &this.clipboard {
-                clipboard.watch(watched(this.shared.config(cx)));
+                clipboard.watch(watched(this.shared.config(cx), this.shared.mines(cx)));
+            }
+        })
+        .detach();
+        cx.observe(&shared.mining, |this, _, cx| {
+            if let Some(clipboard) = &this.clipboard {
+                clipboard.watch(watched(this.shared.config(cx), this.shared.mines(cx)));
             }
         })
         .detach();
@@ -249,11 +256,15 @@ impl Screen for Scanner {
     }
 }
 
-fn watched(config: &Config) -> Watched {
+/// `mines`: the Mining window is open.
+fn watched(config: &Config, mines: bool) -> Watched {
+    let mining = config.mining.watch_copies;
     Watched {
         pilots: config.scanner.watch_pilots,
         dscans: config.scanner.watch_dscans,
-        mining: config.mining.watch_copies,
+        mining,
+        holds: mining && mines,
+        surveys: mining && mines,
     }
 }
 
@@ -266,7 +277,7 @@ fn watch(shared: &Shared, game: &Game, cx: &mut Context<Scanner>) -> Option<Clip
     let (send, mut found) = mpsc::unbounded();
     let (in_game, game) = (game.clone(), game.clone());
     let clipboard = Clipboard::start(
-        watched(shared.config(cx)),
+        watched(shared.config(cx), shared.mines(cx)),
         move || in_game.focused(),
         move |found, client| {
             let character = client.and_then(|c| game.character(c));
@@ -288,6 +299,12 @@ fn watch(shared: &Shared, game: &Game, cx: &mut Context<Scanner>) -> Option<Clip
         while let Some((found, client, character)) = found.next().await {
             let taken = this.update(cx, |s, cx| match found {
                 Found::Scan(copied) => s.found(copied, client, character, cx),
+                Found::Mining(Mined::Hold(stacks)) => s.shared.crew.update(cx, |o, cx| {
+                    // A hangar somewhere else, or a list on a page.
+                    if client.is_some() {
+                        o.hold_copied(stacks, character, cx);
+                    }
+                }),
                 Found::Mining(copied) => s.shared.mining.update(cx, |mining, cx| {
                     mining.copied(copied, character.as_deref(), cx);
                 }),

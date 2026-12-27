@@ -1,0 +1,150 @@
+//! The Mining window: what's left of the last survey scan, what my characters
+//! mine and how fast, and how full their holds are. The same numbers as the
+//! the crew's (`crate::panel::crew`), with room for all of them.
+//!
+//! There's a tab for each session (`crate::mining::sessions`). The state only
+//! says that the window is open, for the game logs to be followed, and keeps
+//! what a paste went wrong with. `view` draws it.
+
+mod view;
+
+use gpui::{App, Context, Entity, Window};
+use gpui_kit_assets::IconName;
+
+use super::{Screen, Shared};
+use crate::intel::positions::now;
+use crate::mining::copied::{self, Copied};
+use crate::panel::crew::Took;
+use crate::panel::history::{Arrival, Place};
+use crate::panel::kit::{icons, Groups, MenuItem};
+pub use view::MiningWindowView;
+
+const NEITHER: &str = "There's no mining data on the clipboard. Point at Paste for what to \
+                       copy.";
+
+pub struct MiningWindow {
+    shared: Shared,
+    /// Why a paste did nothing.
+    problem: Option<&'static str>,
+}
+
+impl Screen for MiningWindow {
+    const TITLE: &'static str = "Mining";
+    const ICON: IconName = icons::MINING;
+    const DEFAULT_SIZE: (u32, u32) = (620, 640);
+    type View = MiningWindowView;
+
+    fn new(shared: &Shared, cx: &mut Context<Self>) -> Self {
+        // Whether there's a hold to clear, or a session to close.
+        cx.observe(&shared.crew, |_, _, cx| cx.notify()).detach();
+        cx.observe(&shared.mining, |_, _, cx| cx.notify()).detach();
+        // What's said of a paste that did nothing is over then.
+        cx.subscribe(&shared.crew, |w, _, _: &Took, cx| w.took(cx))
+            .detach();
+        cx.subscribe(&shared.mining, |w, _, _: &Took, cx| w.took(cx))
+            .detach();
+        MiningWindow {
+            shared: shared.clone(),
+            problem: None,
+        }
+    }
+
+    fn view(
+        state: Entity<Self>,
+        shared: &Shared,
+        window: &mut Window,
+        cx: &mut Context<MiningWindowView>,
+    ) -> MiningWindowView {
+        follow(shared, true, cx);
+        let closed = shared.clone();
+        cx.on_release(move |_, cx| follow(&closed, false, cx))
+            .detach();
+        MiningWindowView::new(state, shared, window, cx)
+    }
+
+    fn menu(&self, cx: &App) -> Groups {
+        let all = self.shared.crew.read(cx).holders();
+        let (none, crew) = (all.is_empty(), self.shared.crew.clone());
+        let clear = MenuItem::new("Clear All Holds", move |_, cx| {
+            crew.update(cx, |c, cx| c.emptied(&all, cx));
+        });
+        let mining = self.shared.mining.read(cx);
+        let shown = mining.shown();
+        let ids: Vec<u64> = (mining.sessions.tabs(now()).iter())
+            .map(|tab| tab.id)
+            .collect();
+        let others: Vec<u64> = (ids.iter().copied())
+            .filter(|id| Some(*id) != shown)
+            .collect();
+        let close = |label, ids: Vec<u64>| {
+            let (none, mining) = (ids.is_empty(), self.shared.mining.clone());
+            let item = MenuItem::new(label, move |_, cx| {
+                mining.update(cx, |m, cx| m.close_sessions(&ids, cx));
+            });
+            item.disabled(none)
+        };
+        vec![
+            vec![
+                close("Close Other Sessions", others),
+                close("Close All Sessions", ids),
+            ],
+            vec![clear.disabled(none)],
+        ]
+    }
+
+    fn place(&self, cx: &App) -> Place {
+        Place::new(self.shared.mining.read(cx).shown())
+    }
+
+    fn go(&mut self, to: &Place, cx: &mut Context<Self>) -> Arrival {
+        let there = to.get::<Option<u64>>().copied().flatten();
+        self.shared.mining.update(cx, |m, cx| {
+            let tabs = m.sessions.tabs(now());
+            match there.filter(|id| tabs.iter().any(|tab| tab.id == *id)) {
+                Some(id) => m.pick(id, cx),
+                None if there.is_none() && tabs.is_empty() => {}
+                None => return Arrival::Gone,
+            }
+            Arrival::There
+        })
+    }
+}
+
+/// Have the logs followed, and prices and ships looked up, or no more.
+fn follow(shared: &Shared, on: bool, cx: &mut App) {
+    shared.mining.update(cx, |m, cx| m.watch(on, cx));
+    shared.crew.update(cx, |c, cx| c.watch(on, cx));
+}
+
+impl MiningWindow {
+    fn took(&mut self, cx: &mut Context<Self>) {
+        self.problem = None;
+        cx.notify();
+    }
+
+    fn new_session(&mut self, cx: &mut Context<Self>) {
+        self.shared.mining.update(cx, |m, cx| m.new_session(cx));
+        self.problem = None;
+        cx.notify();
+    }
+
+    /// A survey scan, what's in `who`'s hold, if one is picked, or sites for
+    /// the map.
+    fn paste(&mut self, who: Option<String>, cx: &mut Context<Self>) {
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        let copied = text.and_then(|text| copied::read(&text, || None, now()));
+        self.problem = match copied {
+            Some(Copied::Hold(stacks)) => {
+                (self.shared.crew).update(cx, |o, cx| o.hold_copied(stacks, who, cx));
+                None
+            }
+            Some(other) => {
+                let mining = self.shared.mining.clone();
+                mining.update(cx, |m, cx| m.copied(other, None, cx));
+                None
+            }
+            None => Some(NEITHER),
+        };
+        cx.notify();
+    }
+}

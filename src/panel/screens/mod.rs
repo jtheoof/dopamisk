@@ -19,7 +19,10 @@ pub mod intel_window;
 mod logins;
 mod map;
 mod mining;
+mod mining_window;
+mod ore_prices;
 mod scanner;
+mod session_names;
 mod ship_symbols;
 mod shortcuts;
 mod sound_picker;
@@ -90,6 +93,7 @@ pub fn windows(shared: &Shared, cx: &mut App) -> Vec<(&'static str, Rc<dyn AnySc
         ("map", new::<map::Map>(shared, cx)),
         ("intel", new::<intel_window::IntelWindow>(shared, cx)),
         ("intel-scanner", new::<scanner::Scanner>(shared, cx)),
+        ("mining", new::<mining_window::MiningWindow>(shared, cx)),
         ("assets", new::<assets::Assets>(shared, cx)),
     ]
 }
@@ -249,7 +253,7 @@ pub struct Shared {
     pub pilots: Entity<Known>,
     /// Sites to mine, and when they're back.
     pub mining: Entity<Mining>,
-    /// What my characters fly, and who they are.
+    /// What's drawn over the game.
     pub crew: Entity<Crew>,
     /// Who of mine is held.
     pub tackled: Entity<Tackled>,
@@ -261,6 +265,11 @@ impl Shared {
     /// The config as it is now (with edits not written yet).
     pub fn config<'a>(&self, cx: &'a App) -> &'a Config {
         self.store.read(cx).config()
+    }
+
+    /// Whether the Mining window is open.
+    pub fn mines(&self, cx: &App) -> bool {
+        self.mining.read(cx).watched
     }
 
     /// Change the config: at once for every screen (observe `store`), in

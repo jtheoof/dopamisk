@@ -34,6 +34,10 @@ pub mod text {
     pub const HEADER: Pixels = px(20.);
     /// The window title.
     pub const TITLE: Pixels = px(24.);
+    /// The one number a window is about.
+    pub const FIGURE: Pixels = px(30.);
+    /// A grade in a picture's corner.
+    pub const BADGE: Pixels = px(10.);
 }
 
 /// Spacing and sizes (docs/design.md, Spacing and density), logical px.
@@ -99,7 +103,10 @@ pub mod size {
     /// The Main Window: as wide and high as its list needs, the first time,
     /// and at the least.
     pub const MAIN_W: u32 = 300;
-    pub const MAIN_H: u32 = 384;
+    pub const MAIN_H: u32 = 428;
+    /// What it needed before Mining was in the list. Many configs have it, as
+    /// nobody had to choose it.
+    pub const MAIN_H_BEFORE: u32 = 384;
     pub const MAIN_MIN_W: Pixels = px(200.);
     /// The About window, and the app icon in it.
     pub const ABOUT_W: u32 = 440;
@@ -235,6 +242,11 @@ pub mod size {
     /// A tab, and the `×` in it.
     pub const TAB: Pixels = px(32.);
     pub const TAB_CLOSE: Pixels = px(16.);
+    /// A tab no wider than this isn't cut. What stays at least of a longer
+    /// name, and where one is typed.
+    pub const TAB_WHOLE: Pixels = px(140.);
+    pub const TAB_CUT: Pixels = px(40.);
+    pub const TAB_FIELD: Pixels = px(300.);
     /// A row of a table, its header included.
     pub const TABLE_ROW: Pixels = px(24.);
     /// The narrowest and widest a table's column gets to fit its text.
@@ -338,12 +350,51 @@ pub mod size {
     pub const TOTALS_W: Pixels = px(220.);
     pub const TOTALS_H: Pixels = px(180.);
     pub const NARROW: Pixels = px(720.);
-    /// The scanner's buttons are icons alone in a narrower window: the tabs
+    /// Buttons beside tabs, the scanner's and the Mining window's, are icons
+    /// alone in a narrower window: the tabs
     /// need room beside them.
-    pub const SCANNER_LABELS: Pixels = px(900.);
-    /// A picture in a row, and the ring of a portrait.
+    pub const TAB_LABELS: Pixels = px(900.);
+    /// The Mining window: a row with a picture and what's in it, how much of
+    /// something there is, and the ring of what's left.
+    pub const PICTURE_ROW: Pixels = px(32.);
     pub const ROW_PICTURE: Pixels = px(24.);
     pub const FACE_RING: Pixels = px(2.);
+    pub const METER: Pixels = px(6.);
+    pub const RING: Pixels = px(66.);
+    pub const RING_WIDE: Pixels = px(5.);
+    pub const FIGURE_LINE: Pixels = px(34.);
+    pub const BADGE_LINE: Pixels = px(11.);
+    /// Its columns: a name at its narrowest, an amount, an amount an hour, a
+    /// share, a ship and a hold.
+    pub const MINING_NAME: Pixels = px(130.);
+    pub const MINING_AMOUNT: Pixels = px(80.);
+    pub const MINING_PACE: Pixels = px(76.);
+    pub const MINING_EACH: Pixels = px(100.);
+    pub const MINING_SHARE: Pixels = px(60.);
+    pub const MINING_SHIP: Pixels = px(110.);
+    pub const MINING_HOLD: Pixels = px(136.);
+    /// The marks where a row's bar ends, over and under its numbers.
+    pub const ROW_BAR_MARK: Pixels = px(6.);
+    pub const MINING_ROOM: Pixels = px(116.);
+    /// Where what's in a hold begins, under its miner's name.
+    pub const MINING_INDENT: Pixels = px(28.);
+    pub const MINING_SIZE: Pixels = px(90.);
+    pub const MINING_HOLD_SAYS: Pixels = px(72.);
+    /// How high its numbers are: beside each other, on two lines, and in a
+    /// low window. And about what's over them.
+    pub const MINING_NUMBERS: Pixels = px(120.);
+    pub const MINING_NUMBERS_UNDER: Pixels = px(240.);
+    pub const MINING_NUMBERS_LOW: Pixels = px(48.);
+    pub const MINING_OVER: Pixels = px(100.);
+    pub const MINING_SCAN: Pixels = px(22.);
+    pub const SMALL_RING: Pixels = px(36.);
+    pub const SMALL_RING_WIDE: Pixels = px(3.);
+    /// Its tables are beside each other from this width on.
+    pub const MINING_WIDE: Pixels = px(1040.);
+    /// The numbers over them are on two lines in a narrower one.
+    pub const MINING_NARROW: Pixels = px(600.);
+    /// A question over its answers in a narrower one.
+    pub const MINING_ASKS: Pixels = px(1000.);
     /// The red edge of the ship that holds one of mine, in the scanner.
     pub const HELD_EDGE: Pixels = px(2.);
     /// The narrowest a column of the d-scan's parts gets.

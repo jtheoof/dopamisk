@@ -86,6 +86,10 @@ pub struct Watched {
     pub dscans: bool,
     /// Sites to mine, wherever they're copied.
     pub mining: bool,
+    /// Survey scans.
+    pub surveys: bool,
+    /// What's in a mining hold.
+    pub holds: bool,
 }
 
 impl Watched {
@@ -325,8 +329,15 @@ impl Watcher {
             if watched.wants(&copied, client.is_some()) {
                 (self.found)(Found::Scan(copied), client);
             }
-        } else if watched.mining {
-            if let Some(copied) = mining::read(&text, || backend.read_html(), now()) {
+        } else if watched.mining || watched.surveys || watched.holds {
+            let html = || watched.mining.then(|| backend.read_html())?;
+            let copied = mining::read(&text, html, now());
+            let wanted = |c: &mining::Copied| match c {
+                mining::Copied::Survey(_) => watched.surveys,
+                mining::Copied::Hold(_) => watched.holds,
+                _ => watched.mining,
+            };
+            if let Some(copied) = copied.filter(wanted) {
                 (self.found)(Found::Mining(copied), (self.in_game)());
             }
         }
@@ -445,6 +456,8 @@ mod tests {
             pilots: true,
             dscans: true,
             mining: false,
+            surveys: false,
+            holds: false,
         };
         let pilots = |n: usize| Copied::Pilots(vec!["Ana Prime".into(); n]);
         assert!(both.wants(&pilots(2), true));
@@ -513,7 +526,7 @@ mod tests {
     #[test]
     fn sites_only_if_asked_for_and_secrets_dropped() {
         const SITES: &str = "Jita\tVeldspar Deposit";
-        let look = |text, mining| {
+        let look = |text, mining, surveys| {
             let (_, woken) = UnixStream::pair().unwrap();
             let found: Arc<Mutex<Vec<Found>>> = Arc::default();
             let (tell, client) = (found.clone(), 7);
@@ -521,6 +534,8 @@ mod tests {
                 pilots: true,
                 dscans: true,
                 mining,
+                surveys,
+                holds: false,
             };
             let watcher = Watcher {
                 watched: Arc::new(Mutex::new(watched)),
@@ -536,10 +551,17 @@ mod tests {
             let found = found.lock().unwrap();
             found.first().cloned()
         };
-        assert!(matches!(look(SITES, true), Some(Found::Mining(_))));
-        assert_eq!(look(SITES, false), None);
-        assert_eq!(look("correct horse\tbattery staple", true), None);
-        let dscan = look("587\tRifter\tRifter\t-", true);
+        assert!(matches!(look(SITES, true, false), Some(Found::Mining(_))));
+        assert_eq!(look(SITES, false, false), None);
+        assert_eq!(look("correct horse\tbattery staple", true, false), None);
+        const SURVEY: &str = "Veldspar\t9,000\t900 m3\t-\t21 km";
+        assert!(matches!(
+            look(SURVEY, false, true),
+            Some(Found::Mining(mining::Copied::Survey(_)))
+        ));
+        assert_eq!(look(SURVEY, true, false), None);
+        assert_eq!(look(SITES, false, true), None);
+        let dscan = look("587\tRifter\tRifter\t-", true, false);
         assert!(matches!(dscan, Some(Found::Scan(Copied::DScan(_)))));
     }
 

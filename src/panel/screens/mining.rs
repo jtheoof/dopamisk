@@ -1,5 +1,5 @@
-//! The Mining screen, "Mining Sources": the websites sites to mine come from, setting
-//! one up, and what was copied.
+//! The Mining tab: where the map's sites to mine come from (websites, setting
+//! one up, and what was copied) and what new sessions begin with.
 //!
 //! What it shows and does is [`Mining`]'s (`panel::mining`), which goes on
 //! without a window. [`MiningSourcesView`] holds the fields.
@@ -12,22 +12,25 @@ use gpui::{
 };
 use gpui_kit_assets::IconName;
 
+use super::ore_prices::OrePrices;
+use super::session_names::SessionNames;
 use super::source_form::{self, framed, Does, Listed};
 use super::{Screen, Shared};
 use crate::eve_data::universe;
 use crate::intel::positions::now;
 use crate::mining::book::{count, Back, Report, Source, State};
 use crate::mining::columns::{Picks, Reading, Role};
+use crate::mining::price::Terms;
 use crate::mining::settings::{SourceSettings, Way};
 use crate::mining::time::span;
 use crate::panel::history::{Arrival, Form, Place};
 use crate::panel::kit::{
-    column, icons, row, set_text, unsaved_line, Button, ButtonRow, Checkbox, Choice, Choices,
-    Dropdown, FormRow, GroupHeader, InputEvent, InputState, Link, Note, Radios, Section, TextInput,
-    Tone,
+    column, columns, icons, row, set_text, unsaved_line, Button, ButtonRow, Checkbox, Choice,
+    Choices, Dropdown, FormRow, GroupHeader, HelpIcon, InputEvent, InputState, Link, Note, Radios,
+    Section, TextInput, Tip as _, Tone,
 };
 use crate::panel::mining::sources::{Draft, Found, Trouble};
-use crate::panel::mining::{in_words, Mining};
+use crate::panel::mining::{in_words, Mining, COPIES};
 use crate::panel::theme::{color, size, text, tokens};
 
 /// Runs the script in Firefox and in Chromium's family.
@@ -98,6 +101,13 @@ impl Screen for MiningSources {
         })
     }
 
+    fn shown(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if visible {
+            // How old the prices are.
+            self.shared.crew.update(cx, |c, cx| c.look_up(&[], cx));
+        }
+    }
+
     fn view(
         state: Entity<Self>,
         _shared: &Shared,
@@ -114,6 +124,8 @@ type Meaning = Choice<Option<bool>>;
 
 pub struct MiningSourcesView {
     shared: Shared,
+    prices: Entity<OrePrices>,
+    names: Entity<SessionNames>,
     name: Entity<InputState>,
     address: Entity<InputState>,
     key: Entity<InputState>,
@@ -200,8 +212,31 @@ impl MiningSourcesView {
                 break;
             }
         });
+        let (kept, edited) = (shared.clone(), shared.clone());
+        let prices = cx.new(|cx| {
+            let set = move |terms: Terms, cx: &mut App| {
+                edited.edit(cx, move |c| {
+                    (c.mining.prices, c.mining.buyer_pays) = (terms.prices, terms.buyer_pays);
+                })
+            };
+            OrePrices::new(
+                move |cx| kept.config(cx).mining.terms(),
+                set,
+                false,
+                &shared.crew,
+                window,
+                cx,
+            )
+        });
+        subs.push(cx.observe_in(&shared.store, window, |this, _, window, cx| {
+            this.prices.update(cx, |p, cx| p.show(window, cx));
+            this.names.update(cx, |n, cx| n.show(window, cx));
+        }));
+        let names = cx.new(|cx| SessionNames::new(&shared, window, cx));
         let mut view = MiningSourcesView {
             shared,
+            prices,
+            names,
             name,
             address,
             key,
@@ -287,7 +322,7 @@ impl MiningSourcesView {
         for source in sources {
             rows = rows.child(self.website(source, window, cx));
         }
-        let section = Section::new("Websites")
+        let section = Section::new("Map Sites from Websites")
             .subtitle("Pages that list ore and ice sites, and when they're back.")
             .help(
                 "Many alliances have a page with the timers of their mining sites. Dopamisk puts \
@@ -627,21 +662,27 @@ impl MiningSourcesView {
                 )
                 .child(undo)
         });
-        Section::new("Copied")
-            .subtitle("What you copy in the game or on a page goes on the map.")
+        Section::new("Mining Data")
+            .subtitle("What you copy in the game or on a page, for the map and your sessions.")
             .help(
-                "Copy the results in the Probe Scanner window (Ctrl+A, then Ctrl+C) to have the \
-                 system's ore and ice sites, or the upgrades in a sovereignty hub's window to \
-                 have the mining sites they make. A table copied from a page works as well, for \
-                 a website you don't want to set up.",
+                "Probe Scanner results, a sovereignty hub's upgrades and a page's table of sites \
+                 go on the map. Survey scans and what's in a mining hold go to the Mining window \
+                 while it's open. Off, only the window's Paste takes \
+                 them.",
             )
             .child(
-                Checkbox::new("watch-copies")
-                    .label("Take Copied Sites")
-                    .checked(on)
-                    .on_change(move |on, _, cx| {
-                        shared.edit(cx, move |c| c.mining.watch_copies = on)
-                    }),
+                row()
+                    .child(
+                        div().id("watch-copies-tip").tip(COPIES).child(
+                            Checkbox::new("watch-copies")
+                                .label("Take Copied Mining Data")
+                                .checked(on)
+                                .on_change(move |on, _, cx| {
+                                    shared.edit(cx, move |c| c.mining.watch_copies = on)
+                                }),
+                        ),
+                    )
+                    .child(HelpIcon::new("watch-copies-help", COPIES)),
             )
             .children(last)
             .when(any, |s| s.child(rows))
@@ -711,8 +752,32 @@ impl Render for MiningSourcesView {
         let screen = column(size::SECTION_GAP)
             .p(size::S16)
             .children(self.asking(cx))
-            .child(self.websites(window, cx))
-            .child(self.copied(window, cx));
+            .child(columns([column(size::SECTION_GAP)
+                .child(self.websites(window, cx))
+                .child(self.copied(window, cx))
+                .child(
+                    Section::new("Ore Prices")
+                        .subtitle("For new sessions: each can have its own.")
+                        .help(
+                            "The Mining window counts at these. Those \
+                                 of a session that's there already are changed in the Mining \
+                                 window. The map's ISK per m³ follow Prices, always at 100%.",
+                        )
+                        .child(self.prices.clone()),
+                )
+                .child(
+                    Section::new("Session Names")
+                        .subtitle("What the tabs of the Mining window are called.")
+                        .help(
+                            "Text, with parts in braces. Dopamisk knows the site and its ID \
+                                 once you copy the Probe Scanner's results while you're in it. A \
+                                 part that isn't known is left out, and without a site it's the \
+                                 system and the time. Double-click a tab to give it a name of its \
+                                 own.",
+                        )
+                        .child(self.names.clone()),
+                )
+                .into_any_element()]));
         let list = source_form::scrolling("websites", &self.scroll, screen);
         div()
             .flex()

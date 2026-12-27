@@ -203,7 +203,7 @@ fn is_first_person(text: &str) -> bool {
 #[test]
 fn nobody_is_i() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let elsewhere = ["tray/sni.rs", "intel/range.rs"];
+    let elsewhere = ["tray/sni.rs", "intel/range.rs", "mining/rows.rs"];
     let mut all: Vec<_> = elsewhere.iter().map(|file| root.join(file)).collect();
     files(&root.join("panel"), &mut all);
     let (mut seen, mut found) = (0, Vec::new());

@@ -25,7 +25,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{prelude::*, Context, Entity, Task, Window};
+use gpui::{prelude::*, App, Context, Entity, Task, Window};
 use gpui_kit_assets::IconName;
 
 use self::own::Own;
@@ -48,6 +48,7 @@ use crate::map::mining::Sites;
 use crate::map::popup::{contains, left};
 use crate::map::status::{Status, Timer};
 use crate::map::watch::{eyes, Eyes};
+use crate::mining::price::Priced;
 use crate::mining::settings::Filter;
 use crate::panel::history::{Arrival, Place};
 use crate::panel::intel::News;
@@ -1136,8 +1137,15 @@ impl Map {
         self.changed(cx);
     }
 
+    /// Whether the ISK per m³ are of the compressed ore.
+    pub(super) fn ore_prices(&self, cx: &App) -> Priced {
+        self.shared.config(cx).mining.prices
+    }
+
     /// config.toml changed, maybe by hand; or the main is another one.
     fn configured(&mut self, cx: &mut Context<Self>) {
+        // Whose prices the ores have is a setting too.
+        cx.notify();
         let wanted = self.shared.config(cx).map.clone();
         if wanted != self.settings {
             self.mode = Mode::from_key(&wanted.colors).unwrap_or(Mode::Security);

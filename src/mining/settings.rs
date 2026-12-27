@@ -1,25 +1,72 @@
 //! `[mining]` in config.toml.
 
 use super::columns::Picks;
+use super::names;
+use super::price::{Priced, Terms};
+use super::rows::{Column, MinerColumn, OreColumn, Sort};
 use crate::eve_data::sites::Kind;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MiningSettings {
-    /// Take sites from what's copied: Probe Scanner results, a sovereignty
-    /// hub's upgrades, tables.
+    /// Take what's copied: Probe Scanner results, a sovereignty hub's
+    /// upgrades, tables, survey scans and what's in a hold.
     pub watch_copies: bool,
+    /// What a new session's ore is sold at, and `prices` the map's too.
+    #[serde(skip_serializing_if = "is_first")]
+    pub prices: Priced,
+    /// In percent.
+    #[serde(skip_serializing_if = "is_all")]
+    pub buyer_pays: u32,
+    /// What sessions are called: see `super::names`.
+    #[serde(skip_serializing_if = "is_usual_name")]
+    pub names: String,
     /// `[[mining.sources]]`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<SourceSettings>,
+    /// How the Mining window's tables are sorted.
+    #[serde(skip_serializing_if = "is_usual")]
+    pub ores: Sort<OreColumn>,
+    #[serde(skip_serializing_if = "is_usual")]
+    pub miners: Sort<MinerColumn>,
+}
+
+fn is_first(prices: &Priced) -> bool {
+    *prices == Priced::default()
+}
+
+fn is_all(percent: &u32) -> bool {
+    *percent == 100
+}
+
+fn is_usual_name(form: &str) -> bool {
+    form == names::USUAL
+}
+
+impl MiningSettings {
+    pub fn terms(&self) -> Terms {
+        Terms {
+            prices: self.prices,
+            buyer_pays: self.buyer_pays,
+        }
+    }
+}
+
+fn is_usual<C: Column + Default>(sort: &Sort<C>) -> bool {
+    *sort == Sort::default()
 }
 
 impl Default for MiningSettings {
     fn default() -> Self {
         MiningSettings {
             watch_copies: true,
+            prices: Priced::default(),
+            buyer_pays: 100,
+            names: names::USUAL.into(),
             sources: Vec::new(),
+            ores: Sort::default(),
+            miners: Sort::default(),
         }
     }
 }
@@ -95,6 +142,11 @@ mod tests {
     fn written_short_and_read_back() {
         let mut settings = MiningSettings::default();
         assert_eq!(toml::to_string(&settings).unwrap(), "watch_copies = true\n");
+        settings.prices = Priced::Raw;
+        settings.buyer_pays = 90;
+        let text = toml::to_string(&settings).unwrap();
+        let says = "watch_copies = true\nprices = \"raw\"\nbuyer_pays = 90\n";
+        assert_eq!(text, says);
         settings.sources.push(SourceSettings {
             id: "a1".into(),
             name: "Timers".into(),

@@ -660,6 +660,33 @@ pub fn column(gap: gpui::Pixels) -> Div {
     div().flex().flex_col().gap(gap)
 }
 
+/// A title and what to do about it, in place of what isn't there yet.
+pub fn middle<const N: usize>(
+    title: &'static str,
+    lines: [&'static str; N],
+    window: &Window,
+    cx: &App,
+) -> gpui::AnyElement {
+    let t = tokens(window, cx);
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .size_full()
+        .px(size::S24)
+        .text_center()
+        .child(
+            div()
+                .text_size(text::HEADER)
+                .text_color(color(t.text_strong))
+                .pb(size::S8)
+                .child(title),
+        )
+        .children(lines.map(|line| Note::new(line, Tone::Secondary)))
+        .into_any_element()
+}
+
 /// Columns of sections beside each other, or under each other where there's
 /// no room for them all.
 pub fn columns(each: impl IntoIterator<Item = impl IntoElement>) -> Div {

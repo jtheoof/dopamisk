@@ -10,9 +10,9 @@ use gpui_component::scroll::ScrollableElement as _;
 
 use super::{Content, Scan, Scanner, Status};
 use crate::panel::kit::{
-    column, fit_column, flag, frame, icons, Badge, Button, ButtonRow, GroupHeader, InputEvent,
-    InputState, NameLink, Note, Radios, Spinner, Table, TableCell, TableColumn, TableScroll, Tabs,
-    Tip as _, Tone, Truncated,
+    column, fit_column, flag, frame, icons, middle, Badge, Button, ButtonRow, GroupHeader,
+    InputEvent, InputState, NameLink, Note, Radios, Spinner, Table, TableCell, TableColumn,
+    TableScroll, Tabs, Tip as _, Tone, Truncated,
 };
 use crate::panel::screens::intel_rows::{on_zkillboard, options_label};
 use crate::panel::screens::Shared;
@@ -725,33 +725,6 @@ impl ScannerView {
     }
 }
 
-/// A title and what to do about it, in place of a scan.
-fn middle<const N: usize>(
-    title: &'static str,
-    lines: [&'static str; N],
-    window: &Window,
-    cx: &App,
-) -> AnyElement {
-    let t = tokens(window, cx);
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .size_full()
-        .px(size::S24)
-        .text_center()
-        .child(
-            div()
-                .text_size(text::HEADER)
-                .text_color(color(t.text_strong))
-                .pb(size::S8)
-                .child(title),
-        )
-        .children(lines.map(|line| Note::new(line, Tone::Secondary)))
-        .into_any_element()
-}
-
 fn roster(state: &Scanner) -> Option<&Roster> {
     match &state.scan()?.content {
         Content::Pilots { roster, .. } => Some(roster),
@@ -1025,7 +998,7 @@ impl Render for ScannerView {
                 _ => self.empty(window, cx),
             }
         };
-        let held = self.held(width < size::SCANNER_LABELS, window, cx);
+        let held = self.held(width < size::TAB_LABELS, window, cx);
         self.ask_ships(window, cx);
         let status = status.map(|status| {
             let (text, tone): (SharedString, _) = match &status {
@@ -1051,7 +1024,7 @@ impl Render for ScannerView {
             .size_full()
             .flex()
             .flex_col()
-            .child(self.top(width < size::SCANNER_LABELS, cx))
+            .child(self.top(width < size::TAB_LABELS, cx))
             .children(held)
             .child(
                 div()

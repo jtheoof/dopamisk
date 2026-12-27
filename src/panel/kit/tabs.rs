@@ -2,17 +2,21 @@
 //! `text-strong` over a 1 px `tab-underline`, the others in
 //! `text-secondary`; no boxes. A tab that can be closed has a `×` at its
 //! right end. A press selects, not a click: there's nothing to take
-//! back. More than fit scroll sideways. Those that lead nowhere yet, the
+//! back. More than fit scroll sideways. Those that are named after
+//! something ([`TabName`]) share the room first: their names are cut. Those that lead nowhere yet, the
 //! later steps of a form, are in `text-disabled` and can't be reached.
 //!
 //! One stop for the Tab key: Left and Right move between the tabs, Enter
 //! or Space selects, Delete closes. Behaviour from gpui-base's tabs.
 
+use std::cell::Cell;
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, App, ElementId, IntoElement, KeyDownEvent, MouseButton, RenderOnce, Role,
-    ScrollHandle, SharedString, Window,
+    canvas, div, prelude::*, AnyElement, App, Bounds, ElementId, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, Pixels, Point, RenderOnce, Role, ScrollHandle, SharedString,
+    Window,
 };
 use gpui_component::Icon;
 
@@ -20,11 +24,25 @@ use super::{icons, Tip as _};
 use crate::panel::theme::{color, size, text, tokens};
 
 type OnTab = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+type OnMenu = Rc<dyn Fn(usize, Point<Pixels>, Option<Pixels>, &mut Window, &mut App)>;
+
+/// A name that's cut where there's no room for it.
+pub struct TabName {
+    pub text: SharedString,
+    /// Where: the rest of it stays. None is at its end.
+    pub cut: Option<Range<usize>>,
+    pub tip: SharedString,
+}
 
 #[derive(IntoElement)]
 pub struct Tabs {
     id: SharedString,
     labels: Vec<SharedString>,
+    /// Of the same, if they're names.
+    names: Vec<TabName>,
+    on_rename: Option<OnTab>,
+    on_menu: Option<OnMenu>,
+    field: Option<(usize, AnyElement)>,
     selected: usize,
     on_select: Option<OnTab>,
     on_close: Option<OnTab>,
@@ -42,6 +60,10 @@ impl Tabs {
         Tabs {
             id: id.into(),
             labels: labels.into_iter().map(Into::into).collect(),
+            names: Vec::new(),
+            on_rename: None,
+            on_menu: None,
+            field: None,
             selected: 0,
             on_select: None,
             on_close: None,
@@ -49,6 +71,37 @@ impl Tabs {
             disabled_from: usize::MAX,
             in_header: false,
         }
+    }
+
+    /// Tabs that the player can name.
+    pub fn named(id: impl Into<SharedString>, names: Vec<TabName>) -> Self {
+        let labels: Vec<SharedString> = names.iter().map(|n| n.text.clone()).collect();
+        Tabs {
+            names,
+            ..Tabs::new(id, labels)
+        }
+    }
+
+    /// By a double-click or F2.
+    pub fn on_rename(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_rename = Some(Rc::new(f));
+        self
+    }
+
+    /// By the right button at a place in the window, or by a key: then
+    /// under a tab this high.
+    pub fn on_menu(
+        mut self,
+        f: impl Fn(usize, Point<Pixels>, Option<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_menu = Some(Rc::new(f));
+        self
+    }
+
+    /// What's in the place of a tab: where its name is typed.
+    pub fn field(mut self, field: Option<(usize, AnyElement)>) -> Self {
+        self.field = field;
+        self
     }
 
     pub fn selected(mut self, index: usize) -> Self {
@@ -87,7 +140,7 @@ impl Tabs {
 }
 
 impl RenderOnce for Tabs {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(window, cx);
         let count = self.labels.len();
         let id = |part: &str, i: usize| -> ElementId {
@@ -98,16 +151,25 @@ impl RenderOnce for Tabs {
             false => size::TAB,
         };
         let ring = window.is_window_active();
-        // Keep the selected tab in sight when another is selected.
+        // Keep the selected tab in sight when another is selected, or when
+        // there's more or less room.
         let scroll = window.use_keyed_state(id("scroll", 0), cx, |_, _| {
-            (ScrollHandle::new(), usize::MAX, 0)
+            (ScrollHandle::new(), usize::MAX, 0, Pixels::ZERO)
         });
-        let (handle, shown, of) = scroll.read(cx).clone();
-        if (shown, of) != (self.selected, count) {
+        let (handle, shown, of, room) = scroll.read(cx).clone();
+        let now = (self.selected, count, handle.bounds().size.width);
+        if (shown, of, room) != now {
             handle.scroll_to_item(self.selected);
-            scroll.update(cx, |s, _| (s.1, s.2) = (self.selected, count));
+            scroll.update(cx, |s, _| (s.1, s.2, s.3) = now);
         }
+        let mut field = self.field.take();
         let tabs = self.labels.iter().enumerate().map(|(i, label)| {
+            if let Some((_, field)) = field.take_if(|(at, _)| *at == i) {
+                return field;
+            }
+            let name = self.names.get(i);
+            let (rename, rename_key) = (self.on_rename.clone(), self.on_rename.clone());
+            let (menu, menu_key) = (self.on_menu.clone(), self.on_menu.clone());
             let selected = i == self.selected;
             let disabled = i >= self.disabled_from;
             let select = self.on_select.clone().filter(|_| !disabled);
@@ -138,11 +200,50 @@ impl RenderOnce for Tabs {
                 .when(ring, |d| {
                     d.focus_visible(|s| s.border_color(color(t.border_primary)))
                 })
+                .when_some(name, |d, name| {
+                    let (whole, least) = widths(name, close.is_some(), window, cx);
+                    d.flex_shrink(1.)
+                        .w(whole)
+                        .min_w(least)
+                        .tip(name.tip.clone())
+                })
+                .when_some(menu, |d, menu| {
+                    d.on_mouse_down(
+                        MouseButton::Right,
+                        move |ev: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            menu(i, ev.position, None, window, cx)
+                        },
+                    )
+                })
+                .when(rename_key.is_some() || menu_key.is_some(), |d| {
+                    let place: Rc<Cell<Bounds<Pixels>>> = Rc::default();
+                    let drawn = place.clone();
+                    d.on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                        let keys = &ev.keystroke;
+                        let is_menu =
+                            keys.key == "menu" || (keys.key == "f10" && keys.modifiers.shift);
+                        if let Some(rename) = rename_key.as_ref().filter(|_| keys.key == "f2") {
+                            cx.stop_propagation();
+                            rename(i, window, cx)
+                        } else if let Some(menu) = menu_key.as_ref().filter(|_| is_menu) {
+                            cx.stop_propagation();
+                            let at = place.get();
+                            menu(i, at.bottom_left(), Some(at.size.height), window, cx)
+                        }
+                    })
+                    .child(
+                        canvas(move |b, _, _| drawn.set(b), |_, _, _, _| {})
+                            .absolute()
+                            .inset_0(),
+                    )
+                })
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .h_full()
+                        .when(name.is_some(), |d| d.flex_1().min_w_0())
                         .px(size::S8)
                         // Before the tab hears of it, which takes the focus.
                         .when_some(press, |d, press| {
@@ -150,7 +251,10 @@ impl RenderOnce for Tabs {
                                 press(i, window, cx)
                             })
                         })
-                        .child(label.clone()),
+                        .map(|d| match name {
+                            Some(name) => d.children(parts(name)),
+                            None => d.child(label.clone()),
+                        }),
                 )
                 .when(selected, |d| {
                     d.child(
@@ -170,6 +274,7 @@ impl RenderOnce for Tabs {
                             .flex()
                             .items_center()
                             .justify_center()
+                            .flex_none()
                             .size(size::TAB_CLOSE)
                             .text_color(color(t.text_secondary))
                             .hover(|s| s.bg(color(t.hover)).text_color(color(t.text_strong)))
@@ -195,14 +300,67 @@ impl RenderOnce for Tabs {
                 })
                 // From the keyboard or a screen reader; a press did it.
                 .when_some(select, |d, select| {
-                    d.on_click(move |_, window, cx| select(i, window, cx))
+                    d.on_click(move |ev, window, cx| match &rename {
+                        // Now, not as it's pressed: the tab takes the focus.
+                        Some(rename) if ev.click_count() == 2 => rename(i, window, cx),
+                        _ => select(i, window, cx),
+                    })
                 })
+                .into_any_element()
         });
+        let tabs: Vec<AnyElement> = tabs.collect();
         gpui_base::Tabs::new(SharedString::from(format!("{}-tabs", self.id)))
             .flex()
             .min_w_0()
             .overflow_x_scroll()
             .track_scroll(&handle)
             .children(tabs)
+    }
+}
+
+/// Its name before what's cut, that, and the rest.
+fn split(name: &TabName) -> [&str; 3] {
+    let all = 0..name.text.len();
+    let cut = name.cut.clone().unwrap_or(all);
+    [
+        &name.text[..cut.start],
+        &name.text[cut.clone()],
+        &name.text[cut.end..],
+    ]
+}
+
+fn parts(name: &TabName) -> [AnyElement; 3] {
+    let [before, cut, after] = split(name).map(|part| SharedString::from(part.to_string()));
+    let whole = |part| div().flex_none().child(part).into_any_element();
+    // Higher than the letters: what's cut is cut below them too.
+    let cut = div().min_w_0().truncate().line_height(size::TAB).child(cut);
+    [whole(before), cut.into_any_element(), whole(after)]
+}
+
+/// How wide a tab is with all of its name, and at least.
+fn widths(name: &TabName, closes: bool, window: &Window, cx: &App) -> (Pixels, Pixels) {
+    let mut style = window.text_style();
+    style.font_family = crate::panel::theme::font(cx);
+    let measure = |text: &str| {
+        let (text, run) = (
+            SharedString::from(text.to_string()),
+            style.to_run(text.len()),
+        );
+        let system = window.text_system();
+        system.shape_line(text, text::BODY, &[run], None).width
+    };
+    let around = size::S8 * 2. + size::LINE * 2.;
+    let around = if closes {
+        around + size::TAB_CLOSE
+    } else {
+        around
+    };
+    let [before, _, after] = split(name);
+    let kept = measure(before) + measure(after) + size::TAB_CUT;
+    // A pixel more, as the width is rounded where it's drawn.
+    let whole = (measure(&name.text) + around).ceil() + size::LINE;
+    match whole <= size::TAB_WHOLE {
+        true => (whole, whole),
+        false => (whole, (kept + around).ceil().min(whole)),
     }
 }

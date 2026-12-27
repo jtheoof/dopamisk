@@ -9,15 +9,21 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{prelude::*, App, Context, Entity};
+use gpui::{prelude::*, App, Context, Entity, EventEmitter};
 
 use self::sources::Sources;
+use super::crew::Took;
 use super::intel::Intel;
 use super::store::Store;
 use crate::eve_data::universe;
 use crate::intel::positions::now;
 use crate::mining::book::{count, Book, Site, Source, Undo};
 use crate::mining::copied::{Copied, Scan};
+use crate::mining::log::Mined;
+use crate::mining::price::Terms;
+use crate::mining::sessions::{self, Sessions};
+use crate::mining::survey::Survey;
+use crate::mining::tally;
 use crate::notify::{self, Urgency};
 
 /// How often it's looked whether a site is back. A timer that ends then
@@ -26,6 +32,17 @@ const TICK: Duration = Duration::from_secs(10);
 /// How often the file is read again by a map that runs by itself, next to a
 /// Dopamisk that writes it.
 const READ_AGAIN: i64 = 60;
+/// How often what's mined goes to its file, for after the logs lost it.
+const KEEP: i64 = 60;
+
+/// What to put on the clipboard, and how.
+pub const COPIES: &str = "What to copy, in EVE or on a page:\n\
+                          • Survey scan: expand all ores in the results, click one, Ctrl+A, \
+                          Ctrl+C\n\
+                          • Mining hold: click in it in the Inventory, Ctrl+A, Ctrl+C\n\
+                          • Probe Scanner: click one of its results, Ctrl+A, Ctrl+C\n\
+                          • Sovereignty hub: the upgrades in its window, Ctrl+A, Ctrl+C\n\
+                          • Page with mining sites: select its table, Ctrl+C";
 
 /// What was copied last, to take it back.
 pub struct Taken {
@@ -38,6 +55,20 @@ pub struct Taken {
 
 pub struct Mining {
     intel: Entity<Intel>,
+    /// What my characters mined, and what's left.
+    pub sessions: Sessions,
+    /// The session picked in the Mining window. None is the newest, also when
+    /// another begins.
+    picked: Option<u64>,
+    /// The Mining window is open: it needs the game logs.
+    pub watched: bool,
+    /// The sessions as they're in their file, and since when.
+    kept: sessions::Stamp,
+    kept_at: i64,
+    /// Their file is there, but can't be read or set aside.
+    locked: bool,
+    /// Where my characters were when it last looked.
+    seen: Rc<Vec<(String, usize)>>,
     path: PathBuf,
     book: Book,
     /// By the system's index in the universe.
@@ -59,6 +90,8 @@ pub struct Mining {
     unsaved: bool,
 }
 
+impl EventEmitter<Took> for Mining {}
+
 impl Mining {
     /// `follows`: for a map that runs by itself.
     pub fn start(
@@ -71,6 +104,13 @@ impl Mining {
         cx.new(|cx| {
             let mut mining = Mining {
                 intel: intel.clone(),
+                sessions: Sessions::default(),
+                picked: None,
+                watched: false,
+                kept: Default::default(),
+                kept_at: 0,
+                locked: false,
+                seen: Rc::default(),
                 path,
                 book: Book::default(),
                 sites: Rc::default(),
@@ -85,6 +125,29 @@ impl Mining {
                 unsaved: false,
             };
             mining.load(cx);
+            if !follows {
+                // Small, and it has to be there before the logs are.
+                match Sessions::load(&mining.sessions_path()) {
+                    Ok(Some(kept)) => {
+                        mining.kept = kept.stamp();
+                        mining.sessions = kept;
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        eprintln!("Mining: the sessions can't be read, nor written now: {e}");
+                        mining.locked = true;
+                    }
+                }
+                mining.settings_changed(store, cx);
+                cx.observe(store, |m, store, cx| {
+                    if m.settings_changed(&store, cx) {
+                        cx.notify();
+                    }
+                })
+                .detach();
+                cx.observe(intel, |m, _, cx| m.look_where(false, cx))
+                    .detach();
+            }
             mining.sync_sources(cx);
             cx.spawn(async move |this, cx| loop {
                 cx.background_executor().timer(TICK).await;
@@ -95,6 +158,18 @@ impl Mining {
             .detach();
             mining
         })
+    }
+
+    /// What sessions have from the settings. Whether they're called
+    /// something else now.
+    fn settings_changed(&mut self, store: &Entity<Store>, cx: &App) -> bool {
+        let settings = &store.read(cx).config().mining;
+        self.sessions.usual = settings.terms();
+        let renamed = self.sessions.form != settings.names;
+        if renamed {
+            self.sessions.form.clone_from(&settings.names);
+        }
+        renamed
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -122,6 +197,9 @@ impl Mining {
     fn tick(&mut self, cx: &mut Context<Self>) {
         self.tick_sources(cx);
         let now = now();
+        if !self.sessions.is_over(now) && now - self.kept_at >= KEEP {
+            self.write_sessions();
+        }
         if self.follows && now - self.read >= READ_AGAIN {
             self.read = now;
             self.load(cx);
@@ -176,6 +254,9 @@ impl Mining {
 
     /// `copied` was copied, by `character` if it was in the game.
     pub fn copied(&mut self, copied: Copied, character: Option<&str>, cx: &mut Context<Self>) {
+        if !matches!(copied, Copied::Hold(_) | Copied::Unclear) {
+            cx.emit(Took);
+        }
         match copied {
             Copied::Scan(scan) => {
                 let positions = self.intel.read(cx).positions.clone();
@@ -205,6 +286,9 @@ impl Mining {
                 let undo = self.book.replace_in(&Source::Hub, &[system], reports);
                 self.took(Source::Hub, what, undo, cx);
             }
+            Copied::Survey(survey) => self.surveyed(survey, character, cx),
+            // `Crew` has those.
+            Copied::Hold(_) => {}
             Copied::Unclear => tell(
                 "Not all of this table could be read",
                 "So none of it is on the map. Set its page up in Dopamisk's settings, under \
@@ -225,9 +309,166 @@ impl Mining {
         }
     }
 
+    pub fn watch(&mut self, watched: bool, cx: &mut Context<Self>) {
+        self.watched = watched;
+        cx.notify();
+    }
+
+    /// Open an empty session, unless the newest is one, and show it.
+    pub fn new_session(&mut self, cx: &mut Context<Self>) {
+        self.sessions.begin(now());
+        self.picked = None;
+        self.keep_sessions(cx);
+        cx.notify();
+    }
+
+    /// Show the one that goes on, or an empty one if there's none: something
+    /// was said of a hold, and that's where the holds are.
+    pub fn show_holds(&mut self, cx: &mut Context<Self>) {
+        match self.sessions.current() {
+            Some(_) => self.picked = None,
+            None => self.new_session(cx),
+        }
+        cx.notify();
+    }
+
+    pub fn pick(&mut self, id: u64, cx: &mut Context<Self>) {
+        let newest = self.sessions.tabs(now()).last().map(|tab| tab.id);
+        self.picked = Some(id).filter(|id| Some(*id) != newest);
+        cx.notify();
+    }
+
+    /// The session shown, if there's any.
+    pub fn shown(&self) -> Option<u64> {
+        let tabs = self.sessions.tabs(now());
+        let picked = tabs.iter().find(|tab| Some(tab.id) == self.picked);
+        picked.or(tabs.last()).map(|tab| tab.id)
+    }
+
+    /// See [`Sessions::rename`].
+    pub fn rename_session(&mut self, id: u64, name: &str, cx: &mut Context<Self>) {
+        self.sessions.rename(id, name);
+        self.write_sessions();
+        cx.notify();
+    }
+
+    /// What was said of a session was read, or: it's the same site.
+    pub fn told_heard(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.sessions.heard(id);
+        self.write_sessions();
+        cx.notify();
+    }
+
+    /// What came since it was asked is of another site: show that.
+    pub fn split_session(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(new) = self.sessions.split(id, now()) {
+            self.keep_sessions(cx);
+            self.pick(new, cx);
+        }
+    }
+
+    /// Take that back.
+    pub fn join_session(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(whole) = self.sessions.join(id) {
+            self.keep_sessions(cx);
+            self.pick(whole, cx);
+        }
+    }
+
+    /// What a session's ore is sold at.
+    pub fn set_terms(&mut self, id: u64, terms: Terms, cx: &mut Context<Self>) {
+        self.sessions.set_terms(id, terms);
+        self.write_sessions();
+        cx.notify();
+    }
+
+    /// Remove these for good. What's in the holds stays known.
+    pub fn close_sessions(&mut self, ids: &[u64], cx: &mut Context<Self>) {
+        let tabs = self.sessions.tabs(now());
+        // The one left of it is shown next, as in the Intel Scanner.
+        if let Some(shown) = self.shown().filter(|id| ids.contains(id)) {
+            let at = tabs.iter().position(|tab| tab.id == shown).unwrap_or(0);
+            let stays = |tab: &&sessions::Tab| !ids.contains(&tab.id);
+            let next = tabs[..at].iter().rev().chain(&tabs[at..]).find(stays);
+            self.picked = next.map(|tab| tab.id);
+        }
+        for id in ids {
+            self.sessions.close(*id, now());
+        }
+        if let Some(id) = self.picked {
+            self.pick(id, cx);
+        }
+        self.keep_sessions(cx);
+        cx.notify();
+    }
+
+    fn sessions_path(&self) -> PathBuf {
+        self.path.with_file_name("mining-sessions.json")
+    }
+
+    /// Write the sessions to their file, if it's more than a bit of ore.
+    fn keep_sessions(&mut self, cx: &mut Context<Self>) {
+        let stamp = self.sessions.stamp();
+        if stamp != self.kept {
+            self.kept = stamp;
+            self.write_sessions();
+            cx.notify();
+        }
+    }
+
+    fn write_sessions(&mut self) {
+        if self.follows || self.locked {
+            return;
+        }
+        self.kept_at = now();
+        // Small, and rare: done at once, so that a later one stays later.
+        if let Err(e) = Sessions::save(&self.sessions_path(), &self.sessions.text()) {
+            eprintln!("Mining: the sessions can't be kept: {e}");
+        }
+    }
+
+    /// Something was mined just now.
+    pub fn mined(&mut self, mined: &Mined, cx: &mut Context<Self>) {
+        self.sessions.add(mined);
+        self.keep_sessions(cx);
+    }
+
+    /// What was mined before Dopamisk started, by time.
+    pub fn mined_earlier(&mut self, lines: &[Mined], cx: &mut Context<Self>) {
+        self.sessions.earlier(lines, now());
+        self.look_where(true, cx);
+    }
+
+    fn surveyed(&mut self, survey: Survey, character: Option<&str>, cx: &mut Context<Self>) {
+        let positions = self.intel.read(cx).positions.clone();
+        let system = system_of(character, &positions).map(|i| universe().systems[i].id);
+        let by = character.map(str::to_string);
+        self.sessions.scanned(tally::Scan::new(survey, by, system));
+        self.picked = None;
+        self.keep_sessions(cx);
+        cx.notify();
+    }
+
+    /// Tell the tally where my characters are, if that changed or `anew`.
+    fn look_where(&mut self, anew: bool, cx: &mut Context<Self>) {
+        let positions = self.intel.read(cx).positions.clone();
+        if positions == self.seen && !anew {
+            return;
+        }
+        let systems = &universe().systems;
+        let ids = positions.iter().map(|(n, i)| (n.clone(), systems[*i].id));
+        self.sessions.at(&ids.collect::<Vec<_>>(), now());
+        self.seen = positions;
+        self.keep_sessions(cx);
+    }
+
     /// `scan` is of `system`, an index in the universe.
     pub fn scanned(&mut self, scan: Scan, system: usize, cx: &mut Context<Self>) {
         let id = universe().systems[system].id;
+        if let Some(site) = scan.near.clone() {
+            self.sessions.probed(site, id, scan.heard);
+            self.keep_sessions(cx);
+        }
         let reports = scan.reports(id);
         let what = format!("{} in {}", in_words(reports.len()), name_of(id));
         let undo = if scan.single {

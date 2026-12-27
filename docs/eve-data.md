@@ -68,6 +68,9 @@ with `source`: the SDE URL, `release` and `buildNumber`.
   d-scan (wrecks, beacons, NPCs)
 - `npcs`: the names of all NPCs, to tell a rat from a player in the game
   log
+- `mining_holds`: `[typeID, least, most]`, how many m³ of ore a ship's mining
+  hold takes, without skills and with all of them at 5. No module or rig
+  changes it
 
 `sites.json`, read by `src/eve_data/sites.rs`:
 

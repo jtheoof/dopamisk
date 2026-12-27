@@ -21,12 +21,13 @@ use std::rc::Rc;
 
 use gpui::{
     canvas, div, prelude::*, uniform_list, AnyElement, App, ClickEvent, ElementId, FocusHandle,
-    IntoElement, KeyDownEvent, Pixels, RenderOnce, Role, ScrollHandle, ScrollStrategy,
+    IntoElement, KeyDownEvent, MouseButton, Pixels, RenderOnce, Role, ScrollHandle, ScrollStrategy,
     SharedString, UniformListScrollHandle, Window,
 };
 use gpui_base::{Scrollbar, ScrollbarMode};
 
 use super::frame::{self, Cut, KeyPress};
+use super::share::row_bar;
 use super::{icons, NameLink, Tip as _, Truncated};
 use crate::panel::theme::{color, size, text, tokens};
 
@@ -98,6 +99,39 @@ impl TableScroll {
     }
 }
 
+/// A scrollbar that doesn't fade: nothing else says there's more.
+pub fn always_there(id: &'static str, scroll: &ScrollHandle) -> impl IntoElement {
+    gpui_base::Scrollbar::vertical(scroll)
+        .id(id)
+        .mode(gpui_base::ScrollbarMode::Always)
+}
+
+/// A page that a table is in as high as all of its rows are: only the page
+/// scrolls, and the header stays in sight for as long as rows are.
+#[derive(Clone)]
+pub struct Page {
+    pub scroll: ScrollHandle,
+    /// How far down in the page the table begins.
+    pub top: Pixels,
+}
+
+impl Page {
+    /// How much of a table so high is over the page's top edge.
+    fn past(&self, most: Pixels) -> Pixels {
+        (-self.scroll.offset().y - self.top).clamp(Pixels::ZERO, most.max(Pixels::ZERO))
+    }
+
+    /// Scroll no further than it takes to see what's from `top` to `bottom`
+    /// in the table, under its header.
+    fn show(&self, top: Pixels, bottom: Pixels) {
+        let mut offset = self.scroll.offset();
+        let high = self.scroll.bounds().size.height;
+        let (first, last) = (self.top + top - size::TABLE_ROW, self.top + bottom);
+        offset.y = offset.y.min(high - last).max(-first).min(Pixels::ZERO);
+        self.scroll.set_offset(offset);
+    }
+}
+
 /// The width a column needs for its title and `texts`, within
 /// `theme::size`'s limits. Work it out when the rows change, not at every
 /// frame.
@@ -159,9 +193,12 @@ pub enum TableCell {
 }
 
 /// The group of a row, for what changes when it's under the pointer.
-const ROW: &str = "table-row";
+pub const ROW: &str = "table-row";
 
 type Cell = Rc<dyn Fn(usize, usize, &mut Window, &mut App) -> TableCell>;
+/// How long a row's bar is.
+type Bar = Rc<dyn Fn(usize, &App) -> f32>;
+type Whole = Rc<dyn Fn(usize, &mut Window, &mut App) -> Option<AnyElement>>;
 type OnSort = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type OnRow = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type OnHover = Rc<dyn Fn(bool, &mut Window, &mut App)>;
@@ -179,6 +216,10 @@ pub struct Table {
     on_select: Option<OnRow>,
     on_open: Option<OnRow>,
     on_hover: Option<OnHover>,
+    row: Pixels,
+    bar: Option<Bar>,
+    whole: Option<Whole>,
+    page: Option<Page>,
 }
 
 impl Table {
@@ -202,7 +243,39 @@ impl Table {
             on_select: None,
             on_open: None,
             on_hover: None,
+            row: size::TABLE_ROW,
+            bar: None,
+            whole: None,
+            page: None,
         }
+    }
+
+    /// What's in place of a row's cells, if anything: details of the row
+    /// over it.
+    pub fn whole(
+        mut self,
+        row: impl Fn(usize, &mut Window, &mut App) -> Option<AnyElement> + 'static,
+    ) -> Self {
+        self.whole = Some(Rc::new(row));
+        self
+    }
+
+    /// As high as all of its rows, in a page that scrolls.
+    pub fn within(mut self, page: Option<Page>) -> Self {
+        self.page = page;
+        self
+    }
+
+    /// Rows with pictures are higher.
+    pub fn row_height(mut self, row: Pixels) -> Self {
+        self.row = row;
+        self
+    }
+
+    /// Each row is a bar too, this much of it (0 to 1).
+    pub fn bar(mut self, share: impl Fn(usize, &App) -> f32 + 'static) -> Self {
+        self.bar = Some(Rc::new(share));
+        self
     }
 
     /// The column the rows are sorted by, and whether largest first.
@@ -376,6 +449,7 @@ impl RenderOnce for Table {
         let (columns, cell, selected) = (self.columns.clone(), self.cell.clone(), self.selected);
         let (select, open) = (self.on_select.clone(), self.on_open.clone());
         let table = self.id.clone();
+        let (high, bar, whole) = (self.row, self.bar.clone(), self.whole.clone());
         let focus = window
             .use_keyed_state(id("focus"), cx, |_, cx| cx.focus_handle().tab_stop(true))
             .read(cx)
@@ -411,6 +485,21 @@ impl RenderOnce for Table {
             }
             range
                 .map(|row| {
+                    if let Some(inside) = whole.as_ref().and_then(|w| w(row, window, cx)) {
+                        return div()
+                            .id(ElementId::NamedInteger(
+                                format!("{table}-row").into(),
+                                row as u64,
+                            ))
+                            .w_full()
+                            .h(high)
+                            .pr(size::SCROLLBAR)
+                            // A field in it keeps the focus it just took.
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.prevent_default()
+                            })
+                            .child(inside);
+                    }
                     let chosen = selected == Some(row);
                     let mut label = None;
                     let cells: Vec<_> = columns
@@ -472,7 +561,7 @@ impl RenderOnce for Table {
                         .when_some(label, |d, label| d.aria_label(label))
                         .flex()
                         .w_full()
-                        .h(size::TABLE_ROW)
+                        .h(high)
                         .pr(size::SCROLLBAR)
                         .hover(|s| s.bg(color(t.hover)))
                         .when(chosen, |d| d.bg(color(t.selected)))
@@ -489,6 +578,9 @@ impl RenderOnce for Table {
                                 },
                             )
                         })
+                        .when_some(bar.as_ref(), |d, bar| {
+                            d.relative().child(row_bar(bar(row, cx), t))
+                        })
                         .children(cells)
                 })
                 .collect()
@@ -498,15 +590,27 @@ impl RenderOnce for Table {
 
         let ring = frame::shows_ring(&focus, window);
         let (rows, scroll) = (self.rows, self.scroll.clone());
+        let (page_of, all) = (self.page.clone(), high * self.rows as f32);
         let (select, open) = (self.on_select.clone(), self.on_open.clone());
+        let here = focus.clone();
         let keys = move |ev: &KeyDownEvent, window: &mut Window, cx: &mut App| {
-            if ev.keystroke.modifiers.modified() || rows == 0 {
+            // A field in a row has its own keys.
+            let is_ours = here.is_focused(window);
+            if ev.keystroke.modifiers.modified() || rows == 0 || !is_ours {
                 return;
             }
             let (top, page) = {
                 let handle = &scroll.rows.0.borrow().base_handle;
-                let rows = |height: Pixels| (height / size::TABLE_ROW).floor().max(0.) as usize;
-                (rows(-handle.offset().y), rows(handle.bounds().size.height))
+                let rows = |height: Pixels| (height / high).floor().max(0.) as usize;
+                match &page_of {
+                    // The first that's whole under the header.
+                    Some(page) => {
+                        let past = (page.past(all) / high).ceil() as usize;
+                        let sight = page.scroll.bounds().size.height - size::TABLE_ROW;
+                        (past, rows(sight))
+                    }
+                    None => (rows(-handle.offset().y), rows(handle.bounds().size.height)),
+                }
             };
             let page = page.max(1);
             // From the selected row; the first press selects the first in
@@ -542,6 +646,13 @@ impl RenderOnce for Table {
                 _ => return,
             };
             let to = to.min(rows - 1);
+            if let Some(page) = &page_of {
+                let top = size::TABLE_ROW + high * to as f32;
+                // Without a row that's selected, it's the first in sight.
+                let sight = page.scroll.bounds().size.height - size::TABLE_ROW;
+                let bottom = if select.is_some() { high } else { sight };
+                page.show(top, top + bottom);
+            }
             if let Some(select) = &select {
                 // No further than it takes to see it.
                 let strategy = if to < top {
@@ -549,11 +660,11 @@ impl RenderOnce for Table {
                 } else {
                     ScrollStrategy::Bottom
                 };
-                if !(top..top + page).contains(&to) {
+                if page_of.is_none() && !(top..top + page).contains(&to) {
                     scroll.rows.scroll_to_item_strict(to, strategy);
                 }
                 select(to, window, cx);
-            } else {
+            } else if page_of.is_none() {
                 scroll.rows.scroll_to_item_strict(to, ScrollStrategy::Top);
             }
             cx.stop_propagation();
@@ -564,9 +675,40 @@ impl RenderOnce for Table {
         let wider = self.scroll.columns.max_offset().x > Pixels::ZERO;
         let bar = |axis: Scrollbar| axis.mode(ScrollbarMode::Always).viewport_from_layout();
 
+        let header = div()
+            .flex()
+            .flex_none()
+            .h(size::TABLE_ROW)
+            .pr(size::SCROLLBAR)
+            .border_b_1()
+            .border_color(color(t.divider))
+            .text_color(color(t.text_secondary))
+            .children(headers);
+        // In a page it lies over the rows that went past it.
+        let past = self.page.as_ref().map(|page| page.past(all));
+        let (header, over) = match past {
+            Some(past) => {
+                let header = header
+                    .absolute()
+                    .top(past)
+                    .left_0()
+                    .right_0()
+                    .bg(color(t.surface))
+                    .block_mouse_except_scroll();
+                (div().flex_none().h(size::TABLE_ROW), Some(header))
+            }
+            None => (header, None),
+        };
+        let alone = self.page.is_none();
+        let across = if wider { size::SCROLLBAR } else { Pixels::ZERO };
+
         div()
             .relative()
-            .size_full()
+            .w_full()
+            .map(|d| match alone {
+                true => d.h_full(),
+                false => d.flex_none().h(size::TABLE_ROW + all + across),
+            })
             .min_h_0()
             .overflow_hidden()
             .text_size(text::DETAIL)
@@ -579,23 +721,14 @@ impl RenderOnce for Table {
                     .restrict_scroll_to_axis()
                     .child(
                         div()
+                            .relative()
                             .flex()
                             .flex_col()
                             .h_full()
                             .min_w_full()
                             .w(width)
                             .when(wider, |d| d.pb(size::SCROLLBAR))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_none()
-                                    .h(size::TABLE_ROW)
-                                    .pr(size::SCROLLBAR)
-                                    .border_b_1()
-                                    .border_color(color(t.divider))
-                                    .text_color(color(t.text_secondary))
-                                    .children(headers),
-                            )
+                            .child(header)
                             .child(
                                 div()
                                     .id(id("body"))
@@ -609,20 +742,21 @@ impl RenderOnce for Table {
                                     .flex_1()
                                     .min_h_0()
                                     .child(list),
-                            ),
+                            )
+                            .children(over),
                     ),
             )
             // Over the rows, at the window's edge however far the columns
             // are scrolled.
-            .child(
+            .children(alone.then(|| {
                 div()
                     .absolute()
                     .top(size::TABLE_ROW)
-                    .bottom(if wider { size::SCROLLBAR } else { Pixels::ZERO })
+                    .bottom(across)
                     .right_0()
                     .w(size::SCROLLBAR)
-                    .child(bar(Scrollbar::vertical(&self.scroll.rows).id(id("down")))),
-            )
+                    .child(bar(Scrollbar::vertical(&self.scroll.rows).id(id("down"))))
+            }))
             .child(
                 div()
                     .absolute()

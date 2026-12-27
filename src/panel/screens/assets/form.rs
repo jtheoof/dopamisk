@@ -11,14 +11,13 @@ use gpui::{
 };
 
 use super::draft::{Draft, Line};
-use super::strip::always_there;
 use super::Assets;
 use crate::assets::filter::{How, Match, What};
 use crate::assets::tree::Tree;
 use crate::eve_data;
 use crate::panel::kit::{
-    column, content_size, icons, set_text, Button, ButtonRow, Choice, Choices, Dropdown, Group,
-    InputEvent, InputState, Note, Radios, TextInput, Tone,
+    always_there, column, content_size, icons, set_text, Button, ButtonRow, Choice, Choices,
+    Dropdown, Group, InputEvent, InputState, Note, Radios, TextInput, Tone,
 };
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, size, text, tokens};

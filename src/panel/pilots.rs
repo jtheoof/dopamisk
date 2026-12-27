@@ -103,6 +103,8 @@ pub enum Viewer {
     NotificationFaces,
     /// Who of mine is held, and the ships.
     NotificationTackled,
+    /// The same in the Mining window.
+    Mining,
     /// The ships of a tackle in the Intel Scanner.
     Scanner,
 }

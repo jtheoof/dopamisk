@@ -1,22 +1,28 @@
-//! Sites in what was copied: the Probe Scanner's results, a sovereignty
-//! hub's upgrades, or a table from a website or a spreadsheet. Any other
-//! text is none of these and is dropped. A table is taken as a whole or not
-//! at all: a few of its sites would look like all there are. It's looked at after the Intel
-//! Scanner had its turn, so what that takes doesn't come here.
+//! What to mine in what was copied: a survey scan, or sites: the Probe
+//! Scanner's results, a sovereignty hub's upgrades, or a table from a
+//! website or a spreadsheet. Any other text is none of these and is
+//! dropped. A table is taken as a whole or not at all: a few of its sites
+//! would look like all there are. It's looked at after the Intel Scanner
+//! had its turn, so what that takes doesn't come here.
 //!
 //! The hub's upgrades are read as Rift does.
 
 use super::book::{Report, State, MOST};
 use super::columns::{read as read_table, Picks, Reading, Role};
+use super::holds::Stacks;
 use super::html;
+use super::survey::{self, units, Survey};
 use super::table::{system_in, Table};
 use crate::eve_data::sites::Named;
 use crate::eve_data::{sites, universe};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 /// A longer text than this isn't looked at: a table of a thousand sites is
 /// a tenth of it.
 const LONGEST: usize = 1 << 20;
+/// The shortest warp, in km.
+const WARP: u64 = 150;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Copied {
@@ -28,6 +34,11 @@ pub enum Copied {
         reports: Vec<Report>,
     },
     Table(Vec<Report>),
+    /// The rocks around a ship: no site, but it would look like a table of
+    /// them.
+    Survey(Survey),
+    /// What's in a mining hold, or in a hangar with nothing but ore.
+    Hold(Stacks),
     /// A table of sites, but not all of it could be read.
     Unclear,
 }
@@ -36,9 +47,19 @@ pub enum Copied {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scan {
     pub sites: Vec<Named>,
+    /// The one its pilot is in.
+    pub near: Option<Near>,
     /// One result alone: the rest of them is as it was.
     pub single: bool,
     pub heard: i64,
+}
+
+/// A site by the ID that the Probe Scanner gives it: "ABC-123". It's the
+/// same until the site is gone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Near {
+    pub id: String,
+    pub name: String,
 }
 
 impl Scan {
@@ -60,39 +81,94 @@ impl Scan {
 /// as a piece of a page, if it was copied from one. It's only asked for if
 /// the text may be a table of sites.
 pub fn read(text: &str, html: impl FnOnce() -> Option<String>, now: i64) -> Option<Copied> {
-    if text.len() > LONGEST || !text.contains('\t') {
+    if text.len() > LONGEST {
         return None;
     }
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    if !text.contains('\t') {
+        return hold(&lines);
+    }
+    if let Some(survey) = survey::read(&lines, now) {
+        return Some(Copied::Survey(survey));
+    }
     if let Some(results) = lines.iter().map(|l| result(l)).collect::<Option<Vec<_>>>() {
         let single = results.len() == 1;
-        let sites: Vec<Named> = results
-            .iter()
-            .filter_map(|name| sites().find(name))
+        let sites: Vec<(&Found, Named)> = (results.iter())
+            .filter_map(|found| Some((found, sites().find(found.name)?)))
             .collect();
+        let near = near(&sites);
+        let sites: Vec<Named> = sites.into_iter().map(|(_, site)| site).collect();
         // A list without any may be filtered: it doesn't say there are none.
         return (!sites.is_empty()).then_some(Copied::Scan(Scan {
             sites,
+            near,
             single,
             heard: now,
         }));
     }
-    hub(&lines, now).or_else(|| table(text, html, now))
+    // Before the tables: a list of ore has no system, but may look like one
+    // that couldn't be read.
+    let hold = || hold(&lines);
+    hub(&lines, now)
+        .or_else(hold)
+        .or_else(|| table(text, html, now))
 }
 
-/// The name of a Probe Scanner result, "" for one not scanned down: "ABC-123",
-/// its group, its kind, its name, the signal and the distance.
-fn result(line: &str) -> Option<&str> {
+/// Stacks, a line for each: "Compressed Veldspar", a tab and "9589". All of
+/// them ore, ice or gas, or it's another inventory.
+fn hold(lines: &[&str]) -> Option<Copied> {
+    let mut stacks = Stacks::new();
+    for line in lines {
+        let line = line.trim();
+        let split = match line.contains('\t') {
+            true => line.split_once('\t'),
+            false => line.rsplit_once(' '),
+        };
+        let (name, count) = split?;
+        let ore = sites().stack(name.trim())?;
+        let there = stacks.entry(ore).or_default();
+        *there = u64::saturating_add(*there, units(count.trim())?);
+    }
+    (!stacks.is_empty()).then_some(Copied::Hold(stacks))
+}
+
+/// A Probe Scanner result.
+struct Found<'a> {
+    id: &'a str,
+    /// "" for one not scanned down.
+    name: &'a str,
+    distance: &'a str,
+}
+
+/// "ABC-123", its group, its kind, its name, the signal and the distance.
+fn result(line: &str) -> Option<Found<'_>> {
     let fields: Vec<&str> = line.split('\t').collect();
-    let [id, _, _, name, _, _] = fields[..] else {
+    let [id, _, _, name, _, distance] = fields[..] else {
         return None;
     };
-    let (letters, digits) = id.trim().split_once('-')?;
+    let id = id.trim();
+    let (letters, digits) = id.split_once('-')?;
     let is_id = letters.len() == 3
         && letters.bytes().all(|b| b.is_ascii_uppercase())
         && digits.len() == 3
         && digits.bytes().all(|b| b.is_ascii_digit());
-    is_id.then_some(name)
+    is_id.then_some(Found { id, name, distance })
+}
+
+/// The site they're in: the only one so close that EVE wouldn't warp there.
+fn near(sites: &[(&Found, Named)]) -> Option<Near> {
+    let close = |(found, _): &&(&Found, Named)| {
+        let distance = found.distance.trim();
+        let km = distance.strip_suffix("km").and_then(units);
+        let m = || distance.strip_suffix('m').and_then(units);
+        km.map_or_else(|| m().is_some(), |km| km < WARP)
+    };
+    let mut close = sites.iter().filter(close);
+    let (found, site) = close.next()?;
+    close.next().is_none().then(|| Near {
+        id: found.id.into(),
+        name: site.name.clone(),
+    })
 }
 
 /// "Sovereignty Hub HED-GP", then a line for each upgrade: a number, its
@@ -250,6 +326,15 @@ mod tests {
         JKL-012\tCosmic Anomaly\tOre Site\tSmall Mercoxit Deposit\t100.0%\t8,342 km\r\n";
 
     #[test]
+    fn a_hold_of_more_than_there_can_be() {
+        let line = format!("Veldspar\t{}\n", u64::MAX);
+        let Some(Copied::Hold(stacks)) = read(&line.repeat(2), NOW) else {
+            panic!("not read")
+        };
+        assert_eq!(stacks.into_values().collect::<Vec<_>>(), [u64::MAX]);
+    }
+
+    #[test]
     fn probe_scanner_results() {
         let Some(Copied::Scan(scan)) = read(SCAN, NOW) else {
             panic!("not read")
@@ -264,6 +349,25 @@ mod tests {
         assert!(matches!(read(first, NOW), Some(Copied::Scan(s)) if s.single));
         // Nothing to mine in it.
         assert_eq!(read(SCAN.lines().nth(1).unwrap(), NOW), None);
+    }
+
+    #[test]
+    fn the_site_they_are_in() {
+        let near = |text: &str| match read(text, NOW) {
+            Some(Copied::Scan(scan)) => scan.near.map(|n| (n.id, n.name)),
+            _ => panic!("not read"),
+        };
+        // None is close: 8,342 km is a warp.
+        assert_eq!(near(SCAN), None);
+        let there = Some(("JKL-012".to_string(), "Small Mercoxit Deposit".to_string()));
+        assert_eq!(near(&SCAN.replace("8,342 km", "27 km")), there);
+        assert_eq!(near(&SCAN.replace("8,342 km", "950 m")), there);
+        // Only what's mined counts, and of two there's no telling.
+        let haven = SCAN.replace("12.01 AU", "12 km");
+        assert_eq!(near(&haven), None);
+        assert_eq!(near(&haven.replace("8,342 km", "149 km")), there);
+        let both = SCAN.replace("3.23 AU", "90 km");
+        assert_eq!(near(&both.replace("8,342 km", "27 km")), None);
     }
 
     #[test]
@@ -433,6 +537,37 @@ mod tests {
         ] {
             assert_eq!(read(text, NOW), None, "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_hold() {
+        let id = |name: &str| sites().stack(name).unwrap();
+        let stacks = Stacks::from([
+            (id("Compressed Veldspar"), 9_012),
+            (id("Compressed Veldspar II-Grade"), 310_456),
+            (id("Blue Ice"), 7),
+            (id("Compressed Fullerite-C50"), 40),
+        ]);
+        let text = "Compressed Veldspar\t9012\r\nCompressed Veldspar II-Grade\t310456\r\n\
+                    Blue Ice\t7\r\nCompressed Fullerite-C50\t40";
+        assert_eq!(read(text, NOW), Some(Copied::Hold(stacks.clone())));
+        let spaced = text.replace('\t', "    ");
+        assert_eq!(read(&spaced, NOW), Some(Copied::Hold(stacks)));
+        assert_ne!(id("Veldspar"), id("Compressed Veldspar"));
+        // Two stacks of the same.
+        let twice = read("Veldspar\t10\nVeldspar\t5", NOW);
+        let both = Stacks::from([(id("Veldspar"), 15)]);
+        assert_eq!(twice, Some(Copied::Hold(both)));
+        for other in [
+            "Compressed Veldspar\t9012\nTritanium\t5",
+            "Compressed Veldspar\t9012\nHulk",
+            "Compressed Veldspar",
+            "Compressed Veldspar\tmany",
+            "Compressed Tritanium\t5",
+        ] {
+            assert_eq!(read(other, NOW), None, "{other:?}");
+        }
+        assert_eq!(parse::read(text), None, "not the Intel Scanner's");
     }
 
     /// What the Intel Scanner takes and what's read here don't overlap.

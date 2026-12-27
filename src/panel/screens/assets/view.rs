@@ -1452,7 +1452,7 @@ impl AssetsView {
                     .child(format!("EVE didn't answer for {}", listed(&names)))
             });
         let known = !holdings.is_empty();
-        let value = "From EVE's average prices. Blueprint copies have none";
+        let value = "From EVE's average prices over all regions. Blueprint copies have none";
         div()
             .flex()
             .flex_none()
