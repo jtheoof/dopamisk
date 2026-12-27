@@ -332,6 +332,9 @@ pub struct Config {
     /// never asked.
     #[serde(default = "default_check_for_new_versions")]
     pub check_for_new_versions: bool,
+    /// Open the windows at the start that were open when Dopamisk stopped.
+    #[serde(default = "default_true")]
+    pub reopen_windows: bool,
     /// The character whose settings the Sync tab copies to the others
     /// (the "main" box in the Characters tab).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1595,6 +1598,7 @@ impl Config {
             close_to_tray: false,
             start_in_tray: false,
             check_for_new_versions: true,
+            reopen_windows: true,
             main_character: None,
             route_characters: None,
             eve_settings_dir: None,
@@ -2092,6 +2096,7 @@ mod tests {
             close_to_tray: false,
             start_in_tray: false,
             check_for_new_versions: true,
+            reopen_windows: true,
             main_character: None,
             route_characters: None,
             eve_settings_dir: None,
@@ -2166,6 +2171,7 @@ mod tests {
             close_to_tray: false,
             start_in_tray: false,
             check_for_new_versions: true,
+            reopen_windows: true,
             main_character: None,
             route_characters: None,
             eve_settings_dir: None,
@@ -2239,6 +2245,7 @@ mod tests {
             close_to_tray: false,
             start_in_tray: false,
             check_for_new_versions: true,
+            reopen_windows: true,
             main_character: None,
             route_characters: None,
             eve_settings_dir: None,

@@ -24,6 +24,9 @@ use super::screens::AnyScreen;
 use super::theme;
 use crate::preview_common::{MAIN_TITLE, WINDOW_TITLE_PREFIX};
 
+/// The `dopamisk.desktop` basename, for the desktop's icon.
+pub const APP_ID: &str = "dopamisk";
+
 /// Which feature it is, whatever comes before it or goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FeatureId(pub usize);
@@ -54,7 +57,16 @@ pub enum Own {
 }
 
 impl Own {
-    const ALL: [Own; 3] = [Own::Main, Own::Settings, Own::About];
+    pub const ALL: [Own; 3] = [Own::Main, Own::Settings, Own::About];
+
+    /// What the list of open windows knows it by. No feature has the same.
+    pub fn key(self) -> &'static str {
+        match self {
+            Own::Main => "main",
+            Own::Settings => "settings",
+            Own::About => "about",
+        }
+    }
 
     /// Its title for the desktop: the previews tell by it that Dopamisk has
     /// the focus.
@@ -120,6 +132,38 @@ impl Panel {
         self.features.iter_mut().find(|f| f.id == id)
     }
 
+    #[cfg(unix)]
+    pub fn open_windows(&self) -> Vec<AnyWindowHandle> {
+        let features = self.features.iter().map(|f| &f.at);
+        let all = self.owned.0.iter().chain(features);
+        all.filter_map(|at| at.window).collect()
+    }
+
+    pub fn feature_by_key(&self, key: &str) -> Option<FeatureId> {
+        self.features.iter().find(|f| f.key == key).map(|f| f.id)
+    }
+
+    /// The title of the window with this key, for the desktop.
+    pub fn title_of(&self, key: &str, cx: &App) -> Option<String> {
+        if let Some(own) = Own::ALL.into_iter().find(|own| own.key() == key) {
+            return Some(own.title());
+        }
+        let feature = self.features.iter().find(|f| f.key == key)?;
+        Some(window_title(&feature.screen.title(cx)))
+    }
+
+    /// The keys of the windows that are open, or about to be.
+    pub fn open_keys(&self) -> Vec<&'static str> {
+        let own = Own::ALL
+            .into_iter()
+            .map(|o| (o.key(), &self.owned.0[o as usize]));
+        let features = self.features.iter().map(|f| (f.key, &f.at));
+        own.chain(features)
+            .filter(|(_, at)| at.window.is_some() || at.opening)
+            .map(|(key, _)| key)
+            .collect()
+    }
+
     fn feature_keys(&self) -> Vec<&'static str> {
         self.features.iter().map(|f| f.key).collect()
     }
@@ -180,7 +224,8 @@ impl Panel {
         let (w, h) = (shared.config(cx).windows.get(&*title).copied())
             .unwrap_or_else(|| screen.default_size());
         let least = size(theme::size::FEATURE_MIN_W, theme::size::FEATURE_MIN_H);
-        let options = options(window_title(&title), (w, h), least, cx);
+        let again = self.reopen.under_way;
+        let options = options(window_title(&title), (w, h), least, again, cx);
         let opened = cx.open_window(options, move |window, cx| {
             let frame = cx.new(|cx| Frame::new(panel, id, screen, window, cx));
             cx.new(|cx| Root::new(frame, window, cx))
@@ -196,6 +241,7 @@ impl Panel {
                     Ok(window) => {
                         feature.at.window = Some(window.into());
                         feature.screen.shown(true, cx);
+                        panel.keep_open(cx);
                         cx.notify();
                     }
                     Err(e) => {
@@ -269,7 +315,8 @@ impl Panel {
         // One kept from when it could be smaller.
         let whole = |p: Pixels| f32::from(p) as u32;
         let first = (first.0.max(whole(least.0)), first.1.max(whole(least.1)));
-        let options = options(own.title(), first, size(least.0, least.1), cx);
+        let again = self.reopen.under_way;
+        let options = options(own.title(), first, size(least.0, least.1), again, cx);
         let panel = cx.entity();
         let opened = cx.open_window(options, move |window, cx| {
             let view: AnyView = match own {
@@ -290,6 +337,7 @@ impl Panel {
                         if own == Own::Settings {
                             panel.show_active(true, cx);
                         }
+                        panel.keep_open(cx);
                         cx.notify();
                     }
                     Err(e) => {
@@ -325,8 +373,25 @@ impl Panel {
     }
 }
 
-/// What all of these windows are opened with.
-fn options(title: String, (w, h): (u32, u32), least: Size<Pixels>, cx: &App) -> WindowOptions {
+/// What a window opened `again` is to the desktop at first.
+fn first_app_id(again: bool) -> &'static str {
+    #[cfg(unix)]
+    if again {
+        return crate::window_places::first_app_id();
+    }
+    let _ = again;
+    APP_ID
+}
+
+/// What all of these windows are opened with: `again` if it was open when
+/// Dopamisk stopped.
+fn options(
+    title: String,
+    (w, h): (u32, u32),
+    least: Size<Pixels>,
+    again: bool,
+    cx: &App,
+) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
@@ -337,8 +402,7 @@ fn options(title: String, (w, h): (u32, u32), least: Size<Pixels>, cx: &App) -> 
             title: Some(title.into()),
             ..Default::default()
         }),
-        // The `dopamisk.desktop` basename, for the desktop's icon.
-        app_id: Some("dopamisk".into()),
+        app_id: Some(first_app_id(again).into()),
         window_min_size: Some(least),
         // Our own title bar, everywhere: no second one from KWin, and
         // one at all on GNOME.

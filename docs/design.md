@@ -643,7 +643,9 @@ waiting for the release. Quit acts on release.
 With the dock on there's no need for it: Dopamisk opens the settings
 instead, and "Open Main Window" is in their `⋮`. Without the dock or a
 tray icon, Dopamisk quits once its last window is closed. The first time
-it runs, both open, with the settings on Characters.
+it runs, both open, with the settings on Characters. Otherwise it opens
+what was open when it stopped, without taking the focus where the
+compositor lets it, unless "Reopen Windows" is off.
 
 **About.** A small window: the app's icon and name, its version and
 whether it's up to date, whose work it builds on, the licence, a button to
@@ -1055,7 +1057,9 @@ isn't kept:
   open, and the map's place and zoom, which last until Dopamisk stops.
 - **What wasn't chosen by hand**: a tab opened by a notification, a link or a
   command lasts until Dopamisk stops. Back and Forward are by hand.
-- **The window's place on the screen**: Wayland leaves it to the desktop.
+- **The window's place on the screen**, but on Hyprland: elsewhere Wayland
+  leaves it to the desktop. There a window opens again on its workspace, and
+  a floating one at its place and size.
 
 A choice that isn't there now, as a channel no longer read, counts as none
 until it's there again. One that leaves something out says so, as it may have
