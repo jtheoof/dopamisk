@@ -9,7 +9,9 @@ use super::colours::says;
 use super::preview::sign;
 use super::tabs::{hex, parse, SwatchButton};
 use super::*;
-use crate::eve_settings::overview_setup::groups::{self, parts, Part as Category};
+use crate::eve_settings::overview_setup::groups::{
+    self, parts, Count, Listed, Part as Category, NPC,
+};
 use crate::eve_settings::overview_setup::{
     is_eves, name_like, state_name, Exception, Filter, TAB_COLORS, WRECKS,
 };
@@ -45,6 +47,12 @@ pub(super) struct Filters {
     own_open: bool,
     /// The categories whose types are listed.
     open: BTreeSet<u32>,
+    /// The rows of several groups that show them.
+    open_rows: BTreeSet<String>,
+    /// What's found is open by itself, but for these, until something else is
+    /// searched for.
+    shut: BTreeSet<u32>,
+    shut_rows: BTreeSet<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -73,6 +81,8 @@ impl Filters {
             cx.subscribe(&types, |this, _, ev, cx| {
                 if let InputEvent::Change = ev {
                     this.filters.still_listed.clear();
+                    this.filters.shut.clear();
+                    this.filters.shut_rows.clear();
                     cx.notify();
                 }
             }),
@@ -96,6 +106,9 @@ impl Filters {
             still_listed: BTreeSet::new(),
             own_open: false,
             open: BTreeSet::new(),
+            open_rows: BTreeSet::new(),
+            shut: BTreeSet::new(),
+            shut_rows: BTreeSet::new(),
             _subs,
         }
     }
@@ -489,21 +502,26 @@ impl Overview {
         account: u64,
         name: &str,
         category: &Category,
-        (open, locked): (bool, bool),
+        (few, locked): (bool, bool),
         t: &Tokens,
         cx: &Context<Self>,
     ) -> gpui::Div {
         let key = category.id;
-        let on = category.groups.iter().filter(|g| g.on).count();
-        let all = category.groups.len();
-        let new = category.groups.iter().filter(|g| g.is_new).count();
-        let ids: Vec<i128> = category.groups.iter().map(|g| g.id).collect();
-        let tick = |ids: Vec<i128>| {
-            let (page, name) = (cx.entity(), name.to_string());
-            move |on: bool, _: &mut Window, cx: &mut App| {
-                page.update(cx, |this, cx| this.tick(account, &name, &ids, on, cx))
-            }
+        // What's found is open until it's closed.
+        let open = match few {
+            true => !self.filters.shut.contains(&key),
+            false => self.filters.open.contains(&key),
         };
+        let (on, all) = (category.rows_on, category.rows_all);
+        let new = category.groups().filter(|g| g.is_new).count();
+        let listed: Vec<&Listed> = category.groups().collect();
+        let ids = listed.iter().map(|g| g.id).collect();
+        let tick = self.on_tick(account, name, ids, cx);
+        let check = Checkbox::new(("category", u64::from(key))).label(category.name.clone());
+        let check = div()
+            .id(("category-tip", u64::from(key)))
+            .child(box_of(check, &listed, category.count, tick).disabled(locked))
+            .when_some(only_listed(&listed, category.count), |d, tip| d.tip(tip));
         let caret = match open {
             true => icons::caret_down(),
             false => icons::caret_right(),
@@ -526,64 +544,156 @@ impl Overview {
                     .bare()
                     .small()
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.filters.open.remove(&key) {
-                            this.filters.open.insert(key);
+                        let set = match few {
+                            true => &mut this.filters.shut,
+                            false => &mut this.filters.open,
+                        };
+                        if !set.remove(&key) {
+                            set.insert(key);
                         }
                         cx.notify();
                     })),
             )
-            .child(
-                Checkbox::new(("category", u64::from(key)))
-                    .label(category.name.clone())
-                    .checked(on == all)
-                    .some(on > 0 && on < all)
-                    .disabled(locked)
-                    .on_change(tick(ids)),
-            )
+            .child(check)
             .child(Note::new(counts, Tone::Normal).dense());
         let groups = open.then(|| {
-            let ink = color(match locked {
-                true => t.text_disabled_label,
-                false => t.text,
-            });
-            let each = category.groups.iter().map(|group| {
-                let says = match group.is_new {
-                    true => format!("{} (New)", group.name),
-                    false => group.name.clone(),
-                };
-                let holds = u32::try_from(group.id).ok();
-                let holds = holds.and_then(|id| crate::eve_data::listed().examples(id));
-                let check = div()
-                    .id(("group-types", group.id as u64))
-                    .min_w_0()
-                    .child(
-                        Checkbox::new(("group", group.id as u64))
-                            .label(says)
-                            .truncate()
-                            .checked(group.on)
-                            .disabled(locked)
-                            .on_change(tick(vec![group.id])),
-                    )
-                    .when_some(holds, |d, holds| d.tip(holds));
-                // The tooltip is by the name, not by the empty rest.
-                div()
-                    .w(gpui::relative(0.5))
-                    .min_w(size::FILTER_PART)
-                    .pr(size::S16)
-                    .flex()
-                    .items_center()
-                    .gap(size::S8)
-                    .child(div().flex_1().min_w_0().flex().child(check))
-                    .child(pictures::signs(group.id, ink))
-            });
-            div()
-                .flex()
-                .flex_wrap()
-                .pl(size::CONTROL)
-                .py(size::S4)
-                .children(each)
+            let rows = div().py(size::S4);
+            if category.id == NPC {
+                let each = category.rows.iter();
+                let each = each.map(|r| self.several(account, name, r, locked, t, cx));
+                return rows.pl(size::S8).children(each);
+            }
+            let groups = self.group_rows(account, name, &listed, locked, t, cx);
+            rows.pl(size::CONTROL).child(groups)
         });
         column(size::LINE).child(head).children(groups)
+    }
+
+    fn on_tick(
+        &self,
+        account: u64,
+        name: &str,
+        ids: Vec<i128>,
+        cx: &Context<Self>,
+    ) -> impl Fn(bool, &mut Window, &mut App) + 'static {
+        let (page, name) = (cx.entity(), name.to_string());
+        move |on, _, cx| page.update(cx, |this, cx| this.tick(account, &name, &ids, on, cx))
+    }
+
+    /// A row of EVE's list that's several groups, and those if it's open.
+    fn several(
+        &self,
+        account: u64,
+        name: &str,
+        row: &groups::Row,
+        locked: bool,
+        t: &Tokens,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let found = row.found;
+        let open = match found {
+            true => !self.filters.shut_rows.contains(&row.name),
+            false => self.filters.open_rows.contains(&row.name),
+        };
+        let its = row.name.clone();
+        let all = row.count.all;
+        let caret = (all > 1).then(|| {
+            let caret = match open {
+                true => icons::caret_down(),
+                false => icons::caret_right(),
+            };
+            let id = SharedString::from(format!("open {}", row.name));
+            Button::icon_only(id, caret, format!("Groups of {}", row.name))
+                .expanded(open)
+                .bare()
+                .small()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let set = match found {
+                        true => &mut this.filters.shut_rows,
+                        false => &mut this.filters.open_rows,
+                    };
+                    if !set.remove(&its) {
+                        set.insert(its.clone());
+                    }
+                    cx.notify();
+                }))
+        });
+        let listed: Vec<&Listed> = row.groups.iter().collect();
+        let ids = listed.iter().map(|g| g.id).collect();
+        let tick = self.on_tick(account, name, ids, cx);
+        let check = Checkbox::new(SharedString::from(format!("row {}", row.name)));
+        let check = check.label(row.name.clone());
+        let check = div()
+            .id(SharedString::from(format!("holds {}", row.name)))
+            .child(box_of(check, &listed, row.count, tick).disabled(locked))
+            .tip(only_listed(&listed, row.count).unwrap_or_else(|| holds(&listed)));
+        let counts = (all > 1).then(|| {
+            let says = match (row.count.on, all) {
+                (on, all) if on > 0 && on < all => format!("{on} of {all} groups"),
+                (_, all) => format!("{all} groups"),
+            };
+            Note::new(says, Tone::Secondary).dense()
+        });
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(size::S8)
+            .child(div().flex_none().w(size::ICON_BARE).children(caret))
+            .child(check)
+            .children(counts);
+        let inside = (open && all > 1).then(|| {
+            self.group_rows(account, name, &listed, locked, t, cx)
+                .pl(size::CONTROL * 2.0)
+        });
+        div().child(head).children(inside)
+    }
+
+    /// Groups, two in a line where there's room.
+    fn group_rows(
+        &self,
+        account: u64,
+        name: &str,
+        groups: &[&Listed],
+        locked: bool,
+        t: &Tokens,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let ink = color(match locked {
+            true => t.text_disabled_label,
+            false => t.text,
+        });
+        let each = groups.iter().map(|group| {
+            let says = match group.is_new {
+                true => format!("{} (New)", group.name),
+                false => group.name.clone(),
+            };
+            let holds = u32::try_from(group.id).ok();
+            let holds = holds.and_then(|id| crate::eve_data::listed().examples(id));
+            let holds = match group.unseen {
+                true => holds
+                    .into_iter()
+                    .chain(Some(UNSEEN.into()))
+                    .reduce(|a, b| a + ". " + &b),
+                false => holds,
+            };
+            let check = Checkbox::new(("group", group.id as u64))
+                .label(says)
+                .truncate_told(holds)
+                .checked(group.on)
+                .disabled(locked)
+                .on_change(self.on_tick(account, name, vec![group.id], cx));
+            // The tooltip is by the name, not by the empty rest.
+            div()
+                .w(gpui::relative(0.5))
+                .min_w(size::FILTER_PART)
+                .pr(size::S16)
+                .flex()
+                .items_center()
+                .gap(size::S8)
+                .child(div().flex_1().min_w_0().child(check))
+                .child(pictures::signs(group.id, ink))
+        });
+        div().flex().flex_wrap().children(each)
     }
 
     fn types(
@@ -598,15 +708,13 @@ impl Overview {
         let only = self.filters.only_selected;
         let (mut all, unknown) = parts(filter, &self.known);
         let still = &self.filters.still_listed;
-        let listed = |g: &groups::Listed| !only || g.on || still.contains(&g.id);
-        // A category that's called so has all its types.
-        for category in &mut all {
-            let named = category.name.to_lowercase().contains(&search);
-            (category.groups)
-                .retain(|g| (named || g.name.to_lowercase().contains(&search)) && listed(g));
-        }
-        all.retain(|c| !c.groups.is_empty());
-        let ids: Vec<i128> = all.iter().flat_map(|c| &c.groups).map(|g| g.id).collect();
+        let listed = |g: &Listed| (!only && !g.unseen) || g.on || still.contains(&g.id);
+        groups::search(&mut all, &search, listed);
+        let ids: Vec<i128> = all
+            .iter()
+            .flat_map(Category::groups)
+            .map(|g| g.id)
+            .collect();
         let every = |on: bool| {
             let (name, ids) = (filter.name.clone(), ids.clone());
             cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
@@ -654,10 +762,9 @@ impl Overview {
         };
         let none = (all.is_empty()).then(|| Note::new(none, Tone::Secondary));
         let few = ids.len() <= FEW && !search.is_empty();
-        let categories = all.iter().map(|c| {
-            let open = few || self.filters.open.contains(&c.id);
-            self.category(account, &filter.name, c, (open, locked), t, cx)
-        });
+        let categories = all
+            .iter()
+            .map(|c| self.category(account, &filter.name, c, (few, locked), t, cx));
         let unknown = (!unknown.is_empty()).then(|| {
             let says: Vec<_> = unknown
                 .iter()
@@ -772,8 +879,10 @@ impl Overview {
             Some(filter) => {
                 let locked = is_eves(name);
                 let page = cx.entity();
+                let (types, unknown) = parts(filter, &self.known);
+                let types = types.iter().map(|p| p.rows_on).sum::<usize>() + unknown.len();
                 let kinds = [
-                    format!("Types ({})", filter.groups.len()),
+                    format!("Types ({types})"),
                     format!("Exceptions ({})", filter.exceptions.len()),
                 ];
                 let kinds = Tabs::new("filter-kinds", kinds)
@@ -829,6 +938,40 @@ impl Overview {
         column(size::S8).children(back).child(page)
     }
 }
+
+/// The box of several groups, `listed` those of them that are shown: it says
+/// how all of them are, and a click changes what's shown.
+fn box_of(
+    check: Checkbox,
+    listed: &[&Listed],
+    count: Count,
+    tick: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> Checkbox {
+    // All that's shown may be in the filter, though not all there is.
+    let to = !listed.iter().all(|g| g.on);
+    check
+        .checked(count.is_every())
+        .some(count.is_some() && !count.is_every())
+        .on_change(move |_, window, cx| tick(to, window, cx))
+}
+
+/// What a click on the box changes, if that's not all that it's for.
+fn only_listed(listed: &[&Listed], count: Count) -> Option<String> {
+    let is_part = listed.len() < count.all;
+    is_part.then(|| format!("Changes only what's listed: {}.", holds(listed)))
+}
+
+/// "Mission Drone, Mission Generic Battle Cruisers, Mission Generic
+/// Battleships and 15 more".
+fn holds(groups: &[&Listed]) -> String {
+    let first: Vec<_> = groups.iter().take(3).map(|g| &*g.name).collect();
+    match groups.len() - first.len() {
+        0 => first.join(", "),
+        more => format!("{} and {more} more", first.join(", ")),
+    }
+}
+
+const UNSEEN: &str = "EVE's own list doesn't have it";
 
 /// So many types that are found are listed without opening their categories.
 const FEW: usize = 60;

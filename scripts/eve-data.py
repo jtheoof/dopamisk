@@ -71,6 +71,36 @@ NOT_LISTED = {
 # Groups that are listed, of categories that aren't: bombs, probes, mercenary
 # and capsuleer bases, and what homefront operations are about.
 ALSO_LISTED = {90, 479, 492, 548, 863, 864, 1081, 1082, 1548, 4088, 4575}
+# EVE's own list has these groups in six rows under "NPC", not each by itself.
+# docs/eve-data.md says how it was found which is in which.
+NPC = {
+    "CONCORD NPC": [301],
+    "Customs NPC": [446],
+    "Faction Navy NPC": [288],
+    "Mission NPC": [
+        337, 520, 522, 523, 527, 533, 534, 816, 817, 818, 822, 823, 824, 825,
+        826, 827, 828, 829,
+    ],
+    "Pirate NPC": [
+        550, 551, 552, 553, 554, 555, 556, 557, 558, 559, 560, 561, 562, 563,
+        564, 565, 566, 567, 568, 569, 570, 571, 572, 573, 574, 575, 576, 577,
+        578, 579, 580, 581, 582, 583, 584, 593, 594, 595, 596, 597, 602, 603,
+        604, 605, 606, 611, 612, 613, 614, 615, 620, 621, 622, 623, 624, 629,
+        630, 631, 632, 633, 755, 756, 757, 758, 759, 760, 761, 789, 790, 791,
+        792, 793, 794, 795, 796, 797, 798, 799, 800, 801, 802, 803, 804, 805,
+        806, 807, 808, 809, 810, 811, 812, 813, 814, 819, 820, 821, 843, 844,
+        845, 846, 847, 848, 849, 850, 851, 852, 861, 865, 866, 867, 868, 875,
+        959, 960, 961, 982, 983, 984, 985, 986, 987, 1051, 1052, 1053, 1054,
+        1056, 1174, 1252, 1255, 1259, 1262, 1265, 1288,
+    ],
+    "Police NPC": [182],
+}
+# Those a filter can have but EVE's own list doesn't show: most have nothing
+# in them.
+UNSEEN = [
+    335, 492, 549, 920, 934, 1004, 1005, 1023, 1071, 1073, 1081, 1082, 1149,
+    1165, 1274, 1297, 1312, 1405, 1407, 1409, 1410, 4575, 4828,
+]
 # Types to name of each group, to say what it is.
 NAMED = 3
 # CCP's own leftovers among those: "Wei Todaki_", "TEST Structure".
@@ -242,6 +272,10 @@ def build_overview(tables, source):
         "not_listed": sorted(
             g["groupID"] for g in tables["groups"] if g["categoryID"] in used and not listed(g)
         ),
+        # [name, [groupID]], the rows of EVE's list that are several groups
+        "npc": [[name, ids] for name, ids in NPC.items()],
+        # Listed only in a filter that has them.
+        "unseen": UNSEEN,
         # [groupID, how many types are in it, the names of the first ones]
         "types": sorted(
             [g["groupID"], len(types[g["groupID"]]), types[g["groupID"]][:NAMED]]

@@ -85,11 +85,34 @@ with `source`: the SDE URL, `release` and `buildNumber`.
 - `whole`: the IDs of those whole categories: a new group of one is taken
   as listed
 - `not_listed`: the IDs of the others in these categories
+- `npc`: `[name, [groupID]]`, the six rows of EVE's own list, under "NPC",
+  that each stand for several groups (`NPC` in the script)
+- `unseen`: the IDs of groups that EVE's list doesn't show but filters have
+  (`UNSEEN` in the script): most have nothing in them
 - `types`: `[groupID, count, names]`, how many types a group has and the
   names of its first three, as EVE describes types but not groups. Those
   that aren't published count only where nothing else is in the group, as
   with NPCs, and CCP's own leftovers never do (`LEFT_OVER` in the script:
   look at the names after an update)
+
+No file of CCP's says what's in `npc` and `unseen`. They were found on
+2026-12-26 by comparing EVE's own list, on pictures of it, with the groups:
+
+- Of the Entity groups 157 aren't among the 275 that EVE's list has there.
+  Eight of those 275 were between two pictures, but the count fits.
+- 144 of the 157 are ticked and unticked together, in two blocks, in the 90
+  different filters looked at: the 126 of "Pirate NPC" and the 18 of
+  "Mission NPC". That's very likely right, also where a name says otherwise:
+  the missions' carriers go with the pirates.
+- Seven more, the Ghost Sites' and Asteroid Rogue Drone Officer, are only in
+  filters that have the pirates too, but not in the five that are likely
+  older. They're taken as EVE's later additions to "Pirate NPC": likely.
+- Concord Drone, Customs Official, Police Drone and Faction Drone are the
+  only ones their rows can mean, by their names.
+- Temporary Cloud and Zombie Entities go with none of the rows: `unseen`.
+
+To be sure of a row, tick only that one in a new filter in EVE, save it, close
+the client and look at which groups the filter has.
 
 `words.txt` isn't CCP's: common English words, from the English Speller
 Database, with its notice at the top, which must stay. It doesn't follow
