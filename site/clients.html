@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clients and windows - Dopamisk</title>
+<meta name="description" content="Switch between your EVE clients, see live pictures of them, and arrange Dopamisk&#39;s windows.">
+<link rel="icon" href="img/icon.svg">
+<link rel="stylesheet" href="style.css">
+<header>
+  <a class="home" href="index.html"><img src="img/icon.svg" alt="" width="32" height="32">Dopamisk</a>
+  <a href="install.html">Install</a>
+  <a href="guide.html" aria-current="page">Guide</a>
+  <a href="data.html">Your Data</a>
+  <a href="https://github.com/jtheoof/dopamisk">GitHub</a>
+</header>
+<main>
+<h1>Clients and windows</h1>
+<p class="lead">You see a small live picture of each client. Click one, or press a key, and you're there.</p>
+<figure><picture><source media="(max-width: 600px)" srcset="img/previews-narrow.webp" width="540" height="441"><img src="img/previews.webp" width="1040" height="585" alt="A game client that fills the screen, with live pictures of four clients in a row above the ship's controls"></picture>
+<figcaption>The game in this picture is a drawing, and the pilots are made up.</figcaption></figure>
+
+<h2>Switch between clients</h2>
+<p>Out of the box, the two side buttons of your mouse go to the next and the previous client. You can turn that off, or use keys, under <b>Shortcuts</b> in the settings. To give a character its own key, pick the character under <b>Characters</b>. The keys work in every program until you tick <b>Only When an EVE Client Is Focused</b>. <a href="install.html#input">The shortcuts need one step first</a>.</p>
+<p>Dopamisk goes through your clients in the order you gave the pictures, row by row. If you want another order, choose <b>Custom Order</b> under <b>Display</b> and drag them.</p>
+
+<h2>Place the pictures</h2>
+<figure><img src="img/layout.png" width="678" height="382" alt="The drawing of a monitor with four previews in a row above the ship's controls, two of them shared by the characters of an account">
+<figcaption>EVE's windows are only drawn into this picture. In Dopamisk you just see your previews on black.</figcaption></figure>
+<p>Drag a picture right on your screen, or arrange them all in <b>Preview Layout</b>, under <b>Display</b>. They snap to each other. In Preview Layout you can hold <b>Alt</b> to stop that. Drop one on another character of the same account, and they share the place. Drag a face out to give it its own again.</p>
+<p><b>Lock Positions</b> keeps them where they are while you play. On the same page you set their size and how see-through they are. If pictures take too much room, <b>Client List</b> shows the names in one small window instead.</p>
+<p>If you log in with EVE, <b>Mark Fleet Commanders</b> puts chevrons on the characters who command a squad, a wing or the fleet.</p>
+
+<h2>Save your graphics card some work</h2>
+<p>On Hyprland, a lower <b>Frame Rate</b> makes the pictures cheaper to draw. You can also put <code>minimize_inactive = true</code> in <code>~/.config/dopamisk/config.toml</code>, and the client you leave is minimized. A minimized client can't be watched for <a href="alerts.html#watch">hostiles in Local</a>.</p>
+
+<h2 id="windows">Open Dopamisk's windows</h2>
+<p>The main window lists them all. You can also have a <b>Dock</b>, a narrow bar of icons at the edge of your screen like EVE's Neocom, or keep Dopamisk behind a <b>tray icon</b>. Both are in the settings, under <b>Display</b>.</p>
+<p>If you close the last window, Dopamisk quits. To keep it running, turn on the dock or tick <b>Keep Running in the Tray</b>. You can then also tick <b>Start Hidden in the Tray</b>, and Dopamisk starts without opening a window.</p>
+<p>In every window, <b>Alt+Left</b> and <b>Alt+Right</b> go back and forward.</p>
+
+<h2 id="reopen">Your windows come back after a restart</h2>
+<p>When you start Dopamisk again, it opens the windows you had open. On Hyprland they're back on the same workspace and monitor, and floating ones have their old place and size. On Hyprland and Sway, <code>dopamisk restart</code> keeps each one exactly where it was, tiled ones too.</p>
+<p>On other desktops they open wherever your desktop puts them. If you don't want them back, untick <b>Reopen Windows</b> under <b>Display</b>. If you start Dopamisk hidden in the tray, only <code>dopamisk restart</code> brings them back.</p>
+
+<h2>Pick your colours</h2>
+<p>Dopamisk takes the EVE theme of the character you ticked as <b>Main</b>. Under <b>Display</b>, <b>Theme</b>, you can follow another character, choose one of EVE's themes, or paste one you made in EVE. On Hyprland, the live pictures and the client list get the same colours. On other desktops, the client you're in is always marked in red.</p>
+</main>
+<footer>
+  <p><a href="data.html">Your data</a><a href="https://github.com/jtheoof/dopamisk/blob/master/LICENSE.md">MIT licence</a><a href="https://github.com/jtheoof/dopamisk/issues">Report a bug</a></p>
+  <p>Dopamisk is made by players. EVE Online, its ships, items, names and logos belong to Fenris Creations, not to us.</p>
+  <p>This material is used with limited permission of CCP Games. No official affiliation or endorsement by CCP Games is stated or implied. CCP Games is now called Fenris Creations.</p>
+</footer>
+</html>

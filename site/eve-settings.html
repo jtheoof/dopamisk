@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EVE&#39;s settings - Dopamisk</title>
+<meta name="description" content="Copy your overview, window layout and shortcuts to all your EVE characters, and edit your overview outside the game.">
+<link rel="icon" href="img/icon.svg">
+<link rel="stylesheet" href="style.css">
+<header>
+  <a class="home" href="index.html"><img src="img/icon.svg" alt="" width="32" height="32">Dopamisk</a>
+  <a href="install.html">Install</a>
+  <a href="guide.html" aria-current="page">Guide</a>
+  <a href="data.html">Your Data</a>
+  <a href="https://github.com/jtheoof/dopamisk">GitHub</a>
+</header>
+<main>
+<h1>EVE's settings</h1>
+<p class="lead">Set your main up the way you like it, then copy that to your other characters.</p>
+<p>EVE writes its own settings when it closes, so Dopamisk only saves once all your clients are closed. It makes a backup before it changes anything.</p>
+
+<h2 id="sync">Copy your main's settings</h2>
+<figure><img src="img/sync.png" width="1100" height="620" alt="The Sync tab: seven characters on four accounts, and what is copied to them"></figure>
+<ol>
+  <li>Tick <b>Main</b> on a character, under <b>Characters</b>.</li>
+  <li>Open <b>EVE</b>, <b>Sync</b>, and tick the characters who should get its settings.</li>
+  <li>Choose what to copy, such as the window layout, the overview, shortcuts and chat channels.</li>
+  <li>Press <b>Preview</b> to see every change, then <b>Apply Settings</b>.</li>
+</ol>
+<p>EVE keeps the overview and the shortcuts per account, so all characters of an account share them. EVE's files don't say who's on which account. <b>Detect Account</b> finds out while you log one client in, or you drag the characters to their account.</p>
+<p>What belongs to one character stays as it is unless you tick it, for example its weapon groups and its autopilot route. <b>Graphics Profiles</b> copies the graphics settings from one launcher profile to another.</p>
+
+<h2 id="overview">Edit your overview</h2>
+<figure><picture><source media="(max-width: 600px)" srcset="img/overview-narrow.png" width="700" height="860"><img src="img/overview.png" width="1100" height="860" alt="The overview editor: sample ships in the colours they would have in the game, and the tabs below them"></picture></figure>
+<p>Under <b>Overview</b> you change tabs, filters and colours, and see at once how sample ships would look. <b>Import From</b> starts from another account's overview, or from one you had before.</p>
+<p>You can do this while you play. <b>Save When Clients Close</b> waits until your last client is closed, and then saves your changes.</p>
+
+<h2>Other pages</h2>
+<dl>
+  <div><dt>Window Layout</dt><dd>You move and resize EVE's windows on a drawing of the screen, and can give the layout to other characters.</dd></div>
+  <div><dt>Drone Groups</dt><dd>You sort drones into groups by dragging them. The character has to be logged in with EVE.</dd></div>
+  <div><dt>Confirmations</dt><dd>You choose which "Don't show again" questions each account still gets.</dd></div>
+</dl>
+
+<h2 id="backups">Go back</h2>
+<p><b>Undo</b> takes the last change back. For an older one, pick it under <b>Backups</b> in <b>Sync</b> and press <b>Restore</b>. Dopamisk keeps the last 10, in <code>~/.local/state/dopamisk/settings-backups</code>.</p>
+</main>
+<footer>
+  <p><a href="data.html">Your data</a><a href="https://github.com/jtheoof/dopamisk/blob/master/LICENSE.md">MIT licence</a><a href="https://github.com/jtheoof/dopamisk/issues">Report a bug</a></p>
+  <p>Dopamisk is made by players. EVE Online, its ships, items, names and logos belong to Fenris Creations, not to us.</p>
+  <p>This material is used with limited permission of CCP Games. No official affiliation or endorsement by CCP Games is stated or implied. CCP Games is now called Fenris Creations.</p>
+</footer>
+</html>

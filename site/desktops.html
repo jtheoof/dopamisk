@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What works on your desktop - Dopamisk</title>
+<meta name="description" content="What Dopamisk can do on KDE Plasma, Hyprland, Sway, GNOME and X11.">
+<link rel="icon" href="img/icon.svg">
+<link rel="stylesheet" href="style.css">
+<header>
+  <a class="home" href="index.html"><img src="img/icon.svg" alt="" width="32" height="32">Dopamisk</a>
+  <a href="install.html">Install</a>
+  <a href="guide.html" aria-current="page">Guide</a>
+  <a href="data.html">Your Data</a>
+  <a href="https://github.com/jtheoof/dopamisk">GitHub</a>
+</header>
+<main>
+<h1>What works on your desktop</h1>
+<p class="lead">Dopamisk is made for Wayland. It also runs on X11, but that gets less testing.</p>
+<div class="scroll"><table>
+  <thead><tr><td></td><th scope="col">Hyprland</th><th scope="col">Sway</th><th scope="col">KDE Plasma</th><th scope="col">GNOME</th><th scope="col">X11</th></tr></thead>
+  <tbody>
+  <tr><th scope="row">Previews, switching, shortcuts</th><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+  <tr><th scope="row">Map, intel, mining, assets, EVE's settings</th><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+  <tr><th scope="row">Restack EVE Windows</th><td>Yes</td><td>Yes</td><td>Yes</td><td>No</td><td>Yes</td></tr>
+  <tr><th scope="row">Dock</th><td>Yes</td><td>Yes</td><td>Yes</td><td>No</td><td>No</td></tr>
+  <tr><th scope="row">Notifications over the game</th><td>Yes</td><td>Yes</td><td>Yes</td><td>Your desktop's own</td><td>Your desktop's own</td></tr>
+  <tr><th scope="row">Watching Local and the overview</th><td>Yes</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
+  <tr><th scope="row">Windows stay in place with <code>dopamisk restart</code></th><td>Yes</td><td>Yes</td><td>No</td><td>No</td><td>No</td></tr>
+  </tbody>
+</table></div>
+<h2>Good to know</h2>
+<ul>
+  <li><b>KDE Plasma and X11</b> need <code>wmctrl</code>. Your distribution has it.</li>
+  <li><b>Hyprland</b> has to be version 0.57 or later to put Dopamisk's windows back in place.</li>
+  <li><b>Sway</b> can't show a window over a full screen one. Leave EVE's full screen mode to see what you open on the same workspace.</li>
+  <li><b>GNOME</b> doesn't let programs move windows, so Dopamisk can't stack your clients there. In a GNOME session on X11 it can.</li>
+  <li><b>The tray icon</b> works on KDE Plasma, with the <code>tray</code> module of waybar, and on GNOME with the AppIndicator extension.</li>
+  <li><b>If you run EVE without XWayland</b> (<code>PROTON_ENABLE_WAYLAND</code>), use Hyprland. On other desktops there are no previews of those clients, and on KDE Plasma and GNOME you can't switch to them either.</li>
+</ul>
+</main>
+<footer>
+  <p><a href="data.html">Your data</a><a href="https://github.com/jtheoof/dopamisk/blob/master/LICENSE.md">MIT licence</a><a href="https://github.com/jtheoof/dopamisk/issues">Report a bug</a></p>
+  <p>Dopamisk is made by players. EVE Online, its ships, items, names and logos belong to Fenris Creations, not to us.</p>
+  <p>This material is used with limited permission of CCP Games. No official affiliation or endorsement by CCP Games is stated or implied. CCP Games is now called Fenris Creations.</p>
+</footer>
+</html>

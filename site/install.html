@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install - Dopamisk</title>
+<meta name="description" content="Install Dopamisk on Linux, turn on its shortcuts, or build it yourself.">
+<link rel="icon" href="img/icon.svg">
+<link rel="stylesheet" href="style.css">
+<header>
+  <a class="home" href="index.html"><img src="img/icon.svg" alt="" width="32" height="32">Dopamisk</a>
+  <a href="install.html" aria-current="page">Install</a>
+  <a href="guide.html">Guide</a>
+  <a href="data.html">Your Data</a>
+  <a href="https://github.com/jtheoof/dopamisk">GitHub</a>
+</header>
+<main>
+<h1>Install</h1>
+<p class="lead">Dopamisk runs on Linux. Paste this in a terminal, and it installs the latest release for your user.</p>
+<pre><code>curl -sSL https://raw.githubusercontent.com/jtheoof/dopamisk/master/install-github.sh | bash</code></pre>
+<p>Then open a new terminal and start it. It's in your desktop's menu too.</p>
+<pre><code>dopamisk start</code></pre>
+<p>On KDE Plasma and X11 you also need <code>wmctrl</code>, which your distribution has. <a href="desktops.html">Read what works on your desktop</a></p>
+<p>Windows isn't supported for now. <a href="https://github.com/jtheoof/dopamisk/releases/tag/v1.0.0">Version 1.0.0</a> is the last one that has a Windows download.</p>
+
+<h2 id="input">Turn on the shortcuts</h2>
+<p>To switch clients with a key or a mouse button, your user has to be in the <code>input</code> group. Run this once, then log out of your desktop and back in.</p>
+<pre><code>sudo usermod -a -G input $USER</code></pre>
+<p>Keep in mind that this lets every program you run read your keyboard and mouse, not only Dopamisk. If you'd rather not, let your desktop's own shortcuts run the commands below.</p>
+
+<h2 id="first">The first start</h2>
+<ol>
+  <li>Open <b>Settings</b>, then <b>Characters</b>, and press <b>Find Characters</b> to add yours.</li>
+  <li>Tick <b>Main</b> on the one you play most. Dopamisk takes its colours, and the map follows it.</li>
+  <li>In EVE's settings, turn on <b>Log chat to file</b> and <b>Log game info to file</b>. Intel, mining and most alerts come from those logs.</li>
+  <li>If you like, <a href="data.html#login">log in with EVE</a>. You need it for assets, jump clones, contacts, setting destinations, EVE's notifications and how full your holds are.</li>
+</ol>
+
+<h2 id="commands">Commands</h2>
+<dl>
+  <div><dt><code>dopamisk start</code></dt><dd>Starts everything in the background.</dd></div>
+  <div><dt><code>dopamisk stop</code></dt><dd>Stops everything.</dd></div>
+  <div><dt><code>dopamisk restart</code></dt><dd>Stops it and starts it again, for example after an update.</dd></div>
+  <div><dt><code>dopamisk forward</code>, <code>dopamisk backward</code></dt><dd>Goes to the next or the previous client.</dd></div>
+  <div><dt><code>dopamisk 2</code></dt><dd>Goes to the second client in your order. Any other number works too.</dd></div>
+  <div><dt><code>dopamisk stack</code></dt><dd>Puts all EVE windows on top of each other, in the middle of the screen.</dd></div>
+  <div><dt><code>dopamisk map Catch</code></dt><dd>Opens the map at a region or a system.</dd></div>
+</dl>
+
+<h2 id="trouble">If a key or a button does nothing</h2>
+<ul>
+  <li>Run <code>groups</code>. If <code>input</code> isn't in the list, log out and back in.</li>
+  <li>In Settings, <b>Shortcuts</b>, look whether the shortcut is on. If <b>Only When an EVE Client Is Focused</b> is ticked, the keys do nothing in other programs.</li>
+  <li>Dopamisk may listen to the wrong device. <code>sudo evtest</code> lists yours. Put the right one in <code>~/.config/dopamisk/config.toml</code> and restart Dopamisk.</li>
+</ul>
+<pre><code>mouse_device_name = "Example Mouse"            # exactly as evtest writes it
+keyboard_device_path = "/dev/input/event11"    # some keyboards have several</code></pre>
+
+<h2 id="build">Build it yourself</h2>
+<p>You need the latest stable <a href="https://rustup.rs">Rust</a>, and these libraries.</p>
+<pre><code># Arch
+sudo pacman -S --needed mesa libxcb libxkbcommon libxkbcommon-x11 fontconfig freetype2 pkgconf
+
+# Ubuntu, Debian
+sudo apt install libgbm-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev libfreetype6-dev pkg-config</code></pre>
+<p>This builds Dopamisk and installs it for your user.</p>
+<pre><code>git clone https://github.com/jtheoof/dopamisk
+cd dopamisk
+./install-local.sh</code></pre>
+</main>
+<footer>
+  <p><a href="data.html">Your data</a><a href="https://github.com/jtheoof/dopamisk/blob/master/LICENSE.md">MIT licence</a><a href="https://github.com/jtheoof/dopamisk/issues">Report a bug</a></p>
+  <p>Dopamisk is made by players. EVE Online, its ships, items, names and logos belong to Fenris Creations, not to us.</p>
+  <p>This material is used with limited permission of CCP Games. No official affiliation or endorsement by CCP Games is stated or implied. CCP Games is now called Fenris Creations.</p>
+</footer>
+</html>
