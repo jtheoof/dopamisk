@@ -296,13 +296,17 @@ impl Tackles {
         Some(new)
     }
 
-    /// `pilot` jumped to `system`: whoever held them doesn't any more.
-    pub fn jumped(&mut self, pilot: &str, system: &str, now: i64) {
+    /// `pilot` jumped to `system`: whoever held them doesn't any more. Whether
+    /// that's news: a player did, and their card is there.
+    pub fn jumped(&mut self, pilot: &str, system: &str, now: i64) -> bool {
         self.forget(now);
         self.jumps.insert(pilot.into(), (system.to_string(), now));
+        let mut is_news = false;
         for tackle in self.all.iter_mut().filter(|t| t.pilot == pilot) {
+            is_news |= matches!(tackle.stage(now), Some(Stage::Held | Stage::Quiet));
             tackle.jumped.get_or_insert((system.to_string(), now));
         }
+        is_news
     }
 
     fn forget(&mut self, now: i64) {
@@ -378,6 +382,24 @@ mod tests {
     fn shown(tackles: &Tackles, now: i64) -> Vec<(Stage, &str)> {
         let shown = tackles.shown(now).into_iter();
         shown.map(|(stage, t)| (stage, t.pilot.as_str())).collect()
+    }
+
+    #[test]
+    fn getting_away_from_a_player_is_news() {
+        let away = |who: &str, close: bool, at: i64| {
+            let mut tackles = Tackles::default();
+            tackles.held("Mia", who, None, 100);
+            if close {
+                tackles.close("Mia");
+            }
+            let first = tackles.jumped("Mia", "HED-GP", at);
+            assert!(!tackles.jumped("Mia", "SV5-8N", at + 1), "once");
+            first
+        };
+        assert!(away(SABRE, false, 110) && away(SABRE, false, 200));
+        assert!(!away(RAT, false, 105));
+        // Whoever closed the card knows, and so long after it's no news.
+        assert!(!away(SABRE, true, 110) && !away(SABRE, false, 900));
     }
 
     #[test]

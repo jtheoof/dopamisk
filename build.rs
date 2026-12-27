@@ -14,6 +14,7 @@
 //   rsvg-convert -w 512 assets/icon.svg -o assets/icon.png
 //   rsvg-convert -w 1056 assets/icon-small.svg -o assets/icon-small.png
 //   rsvg-convert -w 2112 assets/icon-tray.svg -o assets/icon-tray.png
+//   rsvg-convert -w 96 assets/icon-clear.svg -o assets/icon-clear.png
 //
 // We do the PNG→ICO conversion in Rust (image + ico crates) so there's
 // no external image tool required on the host. For the .res compile we

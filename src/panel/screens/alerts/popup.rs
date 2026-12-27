@@ -53,7 +53,7 @@ use crate::panel::pilots::{Drawn, Viewer};
 use crate::panel::screens::intel_card::{
     self, alert, friendly, line, named, pilots, worst, Look, ROW,
 };
-use crate::panel::screens::intel_rows::source_mark;
+use crate::panel::screens::intel_rows::{clear, source_mark};
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, font, size, text, tokens};
 use crate::panel::tokens::Tokens;
@@ -95,6 +95,8 @@ struct Card {
     about: Option<About>,
     /// ...and what was, while the pointer was on the cards.
     more: Option<Alert>,
+    /// It isn't true any more: it goes once the pointer isn't on the cards.
+    gone: bool,
     /// The system, by its index, and what's there, if it's about intel or
     /// a kill: drawn as on the map.
     intel: Option<(usize, Rc<card::Card>)>,
@@ -149,6 +151,19 @@ pub struct Popups {
     /// Why the one that was to show where they are didn't.
     pub trouble: Option<SharedString>,
     _subs: Vec<Subscription>,
+}
+
+impl Card {
+    /// What it says, or will once the pointer isn't on the cards.
+    fn latest(&self) -> &Notification {
+        &self.more.as_ref().unwrap_or(&self.alert).note
+    }
+}
+
+/// Whether it's about hostiles in a system, as intel has it.
+fn tells_of_hostiles(note: &Notification) -> bool {
+    let is_intel = matches!(note.origin, Origin::Intel | Origin::Website);
+    is_intel && !note.good && !note.found.is_empty()
 }
 
 impl Popups {
@@ -241,6 +256,55 @@ impl Popups {
         self.add(alert, false, None, cx);
     }
 
+    /// Hostiles are in these systems, by their EVE IDs: they aren't clear any
+    /// more.
+    pub fn hostile(&mut self, systems: &[u32], cx: &mut Context<Self>) {
+        for card in &mut self.cards {
+            let note = card.latest();
+            let is_there = note.system.is_some_and(|s| systems.contains(&s));
+            card.gone |= is_there && note.is_clear();
+        }
+        self.drop_gone(cx);
+    }
+
+    /// The system by this EVE ID is clear: the card of hostiles there turns
+    /// into `alert`'s, or goes if there's nothing to say.
+    pub fn cleared(&mut self, system: u32, alert: Option<&Alert>, cx: &mut Context<Self>) {
+        let until = self.until(cx);
+        let mut alert = alert;
+        // The newest one, if there are several.
+        for card in self.cards.iter_mut().rev() {
+            let note = card.latest();
+            if card.sample || note.system != Some(system) || !tells_of_hostiles(note) {
+                continue;
+            }
+            match alert.take() {
+                Some(alert) => (card.more, card.until) = (Some(alert.clone()), until),
+                None => card.gone = true,
+            }
+        }
+        self.unsorted = true;
+        self.sort(cx);
+        self.drop_gone(cx);
+        if let Some(alert) = alert {
+            self.show(alert, cx);
+        }
+        cx.notify();
+    }
+
+    /// Those that aren't true any more go, unless that moved what the pointer
+    /// is on.
+    fn drop_gone(&mut self, cx: &mut Context<Self>) {
+        if !self.cards.iter().any(|c| c.gone) || self.is_held(cx) {
+            return;
+        }
+        self.cards.retain(|c| !c.gone);
+        let there = |id: &mut usize| !self.cards.iter().any(|c| c.id == *id);
+        self.open.take_if(there);
+        // The rest is as when one's time is over.
+        cx.notify();
+    }
+
     /// Show those that wait, as far as there's room now.
     fn show_waiting(&mut self, cx: &mut Context<Self>) {
         while self.cards.len() < CARDS {
@@ -314,10 +378,12 @@ impl Popups {
             sample,
             about,
             more: None,
+            gone: false,
         });
         if self.cards.len() > CARDS {
-            let oldest = self.cards.iter().position(|c| self.open != Some(c.id));
-            self.cards.remove(oldest.unwrap_or(0));
+            let all = self.cards.iter();
+            let all = all.map(|c| (self.open == Some(c.id), c.latest().good));
+            self.cards.remove(goes(&all.collect::<Vec<_>>()));
         }
         self.look_up(cx);
         self.mark(cx);
@@ -557,7 +623,12 @@ impl Popups {
         let now = positions::now();
         let mut changed = false;
         for card in &mut self.cards {
-            let marks = (card.way.as_ref()).map_or_else(Vec::new, |w| w.marks(&known, &who, now));
+            let mut marks =
+                (card.way.as_ref()).map_or_else(Vec::new, |w| w.marks(&known, &who, now));
+            let clear = card.intel.as_ref().is_some_and(|(_, drawn)| drawn.clear);
+            if let Some(end) = marks.last_mut().filter(|_| clear) {
+                *end = Some(route::cleared(*end, card.alert.note.time));
+            }
             if marks != card.marks {
                 card.marks = marks;
                 changed = true;
@@ -617,6 +688,7 @@ impl Popups {
         // They stay while the pointer is on them.
         if !self.is_held(cx) {
             self.sort(cx);
+            self.drop_gone(cx);
             let now = Instant::now();
             let open = self.open;
             self.cards.retain(|c| c.until > now || open == Some(c.id));
@@ -821,7 +893,10 @@ fn way(note: &Notification, intel: Option<&(usize, Rc<card::Card>)>) -> Option<R
 pub fn send_to_desktop(alert: &Alert) {
     let note = &alert.note;
     let lines = note.lines(positions::now()).join("\n");
-    notify::send(&note.title, &lines, alert.urgency);
+    match note.good {
+        true => notify::send_good(&note.title, &lines, alert.urgency),
+        false => notify::send(&note.title, &lines, alert.urgency),
+    }
 }
 
 /// Where ours can't be shown.
@@ -910,6 +985,14 @@ fn room(system: usize, place: Option<&str>, window: &Window, cx: &App) -> f32 {
 /// A portrait on a way, in pixels a side.
 fn face_side(window: &Window) -> u32 {
     (route::FACE * window.scale_factor()).round() as u32
+}
+
+/// Which card goes where there are too many, the oldest first: whether it's
+/// open, and good news. Good news goes before any other, also if it just came.
+fn goes(cards: &[(bool, bool)]) -> usize {
+    let good = cards.iter().position(|(open, good)| *good && !open);
+    let oldest = || cards.iter().position(|(open, _)| !open);
+    good.or_else(oldest).unwrap_or(0)
 }
 
 /// Where the cards are, as last laid out.
@@ -1095,7 +1178,10 @@ impl PopupView {
                         None => popups.update(cx, |p, cx| p.show_details(id, cx)),
                     })
             })
-            .child(bar(color(t.warning)))
+            .child(bar(color(match card.alert.note.good {
+                true => t.positive,
+                false => t.warning,
+            })))
             .child(content)
             .child(
                 // The card under it isn't hovered or pressed with it.
@@ -1157,6 +1243,7 @@ impl PopupView {
         let card::Card {
             alerts,
             says,
+            clear: is_clear,
             popup,
         } = drawn;
         let shared = self.popups.read(cx).shared.clone();
@@ -1237,13 +1324,14 @@ impl PopupView {
             };
             // The details say it below.
             let says = says.clone().filter(|_| !shows_details);
+            let is_clear = *is_clear;
             let says = says.map(|s| Truncated::new(("says", card.id), s));
             let says = says.map(|s| {
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_color(color(t.text_strong))
-                    .child(s)
+                let ink = match is_clear {
+                    true => t.text_secondary,
+                    false => t.text_strong,
+                };
+                div().flex_1().min_w_0().text_color(color(ink)).child(s)
             });
             // A watcher's: "3 hostiles in Local, 1 joined".
             let note = &card.alert.note;
@@ -1262,11 +1350,12 @@ impl PopupView {
             });
             let count = count.or(says.map(|s| s.into_any_element()));
             let alerts = (!alerts.is_empty()).then(|| alert(alerts, &look));
-            let summary = (count.is_some() || alerts.is_some()).then(|| {
+            let summary = (is_clear || count.is_some() || alerts.is_some()).then(|| {
                 let from = card.alert.note.source();
                 line()
                     .gap(size::S8)
                     .child(source_mark("from", &from, None, None, &t))
+                    .children(is_clear.then(|| div().flex_none().child(clear(&t))))
                     .children(count)
                     .children(local)
                     .children(alerts)
@@ -1560,5 +1649,15 @@ mod tests {
         );
         let mia = ("Mia Hart".into(), false, false, Vec::new(), "5s".into());
         assert_eq!(kept.iter().map(of).collect::<Vec<_>>(), [ben, mia]);
+    }
+
+    #[test]
+    fn good_news_pushes_nothing_out() {
+        let (red, green, open) = ((false, false), (false, true), (true, false));
+        assert_eq!(goes(&[red, red, red, green]), 3, "it just came");
+        assert_eq!(goes(&[red, green, red, red]), 1);
+        assert_eq!(goes(&[red, red, red, red]), 0);
+        assert_eq!(goes(&[open, red, red, red]), 1);
+        assert_eq!(goes(&[(true, true), red, red, red]), 1, "it's being read");
     }
 }

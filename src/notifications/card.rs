@@ -28,6 +28,8 @@ pub struct Card {
     pub alerts: Vec<&'static str>,
     /// What's there in words, as long as nothing else is known.
     pub says: Option<String>,
+    /// No hostiles are left there.
+    pub clear: bool,
     pub popup: Popup,
 }
 
@@ -45,6 +47,9 @@ pub fn card<'a>(
     // clear again or blind.
     let says = (matches!(note.origin, Origin::Grid | Origin::Website) && note.found.is_empty())
         .then(|| note.text.clone());
+    let clear = note.is_clear();
+    // What was said in a channel is some word for it: who said it is news.
+    let says = says.or_else(|| note.author.clone().filter(|_| clear));
     if !drawn || note.system.is_none() || (note.found.is_empty() && says.is_none()) {
         return None;
     }
@@ -76,6 +81,7 @@ pub fn card<'a>(
     Some(Card {
         alerts,
         says,
+        clear,
         popup,
     })
 }
@@ -302,6 +308,18 @@ mod tests {
         let rows = rows(&note, false);
         assert!(matches!(rows[0], What::Lost { kill: 7, .. }));
         assert_eq!(rows.len(), 3);
+    }
+
+    #[test]
+    fn clear_says_who_says_so() {
+        let said = Notification {
+            good: true,
+            author: Some("Ana Prime".into()),
+            ..note(Origin::Intel, vec![])
+        };
+        let card = card(&said, false, &Standings::default(), |_| None).unwrap();
+        assert!(card.clear);
+        assert_eq!(card.says.as_deref(), Some("Ana Prime"));
     }
 
     #[test]

@@ -64,6 +64,15 @@ pub enum Mark {
     Friends,
 }
 
+/// What a system shows that was seen to be clear `at`, unless something was
+/// said of it since.
+pub fn cleared(mark: Option<Mark>, at: i64) -> Mark {
+    match mark {
+        Some(said @ (Mark::Intel(.., time) | Mark::Clear(time))) if time > at => said,
+        _ => Mark::Clear(at),
+    }
+}
+
 impl Way {
     /// The way from `nearest` to `to` through gates, if there's one.
     pub fn new(nearest: &Nearest, to: usize) -> Option<Way> {
@@ -377,6 +386,15 @@ pub fn strip(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clear_system_isnt_red_until_more_is_said() {
+        let intel = |time| Mark::Intel(Age::New, true, time);
+        assert_eq!(cleared(None, 100), Mark::Clear(100));
+        assert_eq!(cleared(Some(intel(90)), 100), Mark::Clear(100));
+        assert_eq!(cleared(Some(intel(101)), 100), intel(101));
+        assert_eq!(cleared(Some(Mark::Clear(120)), 100), Mark::Clear(120));
+    }
 
     #[test]
     fn every_system_is_a_dot_up_to_six_jumps() {

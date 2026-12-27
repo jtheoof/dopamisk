@@ -1389,6 +1389,16 @@ details in place: all that was said, then a line each for the rest, the
 label in `text-secondary`, and buttons for what can be done. It then
 stays until it's dismissed, while the other cards are cut down to a title
 and a line. The intel report it's about has the same bar.
+**Good news** mustn't look like a threat: its bar is `positive`. That's a system
+clear again, a fight that's over, a structure back at full power or online. A clear
+system's card says "Clear" after a check, both in `positive`, then in
+`text-secondary` "No hostiles in Local", or only the pilot's name if it was said in a
+channel, and the way there ends in the map's green ring. Which watcher or channel is in
+its icon's tooltip. The desktop notification has a green check for its icon.
+The card of hostiles there turns into it, in place, and its time starts anew; with
+Good News off in Settings it goes instead. Nothing changes under the pointer. It's
+only told where an alert told of the system, and once. Its sound is a sign, under half a
+second and far quieter than an alert's, and silent for 5 seconds after one of those.
 
 **Tackled.** The notification of a character who's held, the one that must not be
 missed, yet as calm as the others: it has their frame, width and place, and the
@@ -1407,7 +1417,7 @@ leaves no gap; without a system, "TACKLED" is at the left. It never blinks.
 
 - **Quiet**, a minute after the last attempt: bar and ring at half strength,
   "scrambled by" and "last 1m 20s ago" in grey, no steps. It never says that they're
-  free: only "Got away", if they jumped.
+  free: only "Got away", if they jumped, and bar and ring are `positive` then.
 - **Closed** by its cross, the sound and the red edge go with it. It comes back only for
   a new tackle: another player's, one after a minute without any, or one behind the
   gate they jumped through.
@@ -1507,8 +1517,8 @@ About what an intel watcher saw, it's the same card, with the tower before
 the count and "in Local" after it, and ", 2 joined" when some came where
 others were: they're the first rows. A system clear again, or one the
 watcher can't see any more, has words in place of the count ("No hostiles
-in Local any more, says Tower."). The watcher's name is in the tower's
-tooltip. The bell of an alert that went off is on the watcher's line in
+in Local"). The watcher's name is only in the tower's tooltip and in the
+details. The bell of an alert that went off is on the watcher's line in
 Messages (see below), not on the map or in Systems, which show the
 watcher's Local as it is now.
 

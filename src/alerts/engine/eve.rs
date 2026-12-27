@@ -134,9 +134,18 @@ pub fn note(message: &Rc<Message>, who: &Standings, positions: &[(String, usize)
         place: near.map(|(jumps, name)| from(name, jumps)),
         system: message.system_id(),
         facts: message.rows(who),
+        good: is_good(&message.kind),
         eve: vec![message.clone()],
         ..Notification::new(message.time, Origin::Eve, message.words(who))
     }
+}
+
+/// Whether a structure is back, or there at last.
+fn is_good(kind: &str) -> bool {
+    matches!(
+        kind,
+        "StructureWentHighPower" | "StructureOnline" | "SkyhookOnline"
+    )
 }
 
 /// One that stands for all of `messages`: "2 attacked, 1 war".
@@ -192,6 +201,17 @@ mod tests {
 
     fn attacked(about: u64, ago: i64) -> News {
         news(Group::Attacked, "StructureUnderAttack", about, ago)
+    }
+
+    #[test]
+    fn a_structure_thats_back_is_good_news() {
+        let good = |kind| {
+            let mut message = examples::of(Group::Structures, NOW).unwrap();
+            message.kind = String::from(kind);
+            note(&Rc::new(message), &Standings::default(), &[]).good
+        };
+        assert!(good("StructureWentHighPower") && good("StructureOnline"));
+        assert!(!good("StructureUnanchoring"));
     }
 
     #[test]

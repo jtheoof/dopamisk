@@ -74,6 +74,8 @@ pub struct Told {
     pub new: Option<New>,
     /// Their card tells of it: no other has to be there.
     pub has_card: bool,
+    /// Whom a player held jumped, and their card is still there.
+    pub got_away: bool,
 }
 
 impl Tackled {
@@ -139,9 +141,12 @@ impl Tackled {
                 };
             }
             Event::JumpedTo(system) => {
-                self.tackles.jumped(pilot, system, now);
+                let got_away = self.tackles.jumped(pilot, system, now);
                 self.look(cx);
-                return Told::default();
+                return Told {
+                    got_away,
+                    ..Told::default()
+                };
             }
             _ => return Told::default(),
         };
@@ -157,6 +162,7 @@ impl Tackled {
         Told {
             new,
             has_card: self.has_card(pilot),
+            got_away: false,
         }
     }
 
@@ -187,7 +193,10 @@ impl Tackled {
         let settings = self.settings(cx);
         let front = eve_focus::front();
         let shown = self.sample.iter().map(|t| (Stage::Held, t));
-        let shown = shown.chain(self.tackles.shown(now));
+        // Good news may be off: the card just goes then.
+        let says_away = self.store.read(cx).config().alerts.good_news.show;
+        let is_said = |(stage, _): &(Stage, &Tackle)| says_away || *stage != Stage::Away;
+        let shown = shown.chain(self.tackles.shown(now).into_iter().filter(is_said));
         let cards = shown.enumerate().map(|(i, (stage, tackle))| {
             let is_full = i == 0 && stage == Stage::Held;
             let steps = settings.steps_in(tackle.ship.as_ref().map(|s| s.name.as_str()));

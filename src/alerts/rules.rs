@@ -22,6 +22,8 @@ pub struct AlertSettings {
     pub popup: PopupSettings,
     /// `[alerts.tackled]`: the one there's from the start.
     pub tackled: Tackled,
+    /// `[alerts.good_news]`.
+    pub good_news: GoodNews,
     /// `[[alerts.rules]]`.
     pub rules: Vec<Rule>,
     /// Those there that make no sense, from a typo or a later version.
@@ -40,6 +42,8 @@ struct Written {
     popup: PopupSettings,
     #[serde(skip_serializing_if = "Tackled::is_untouched")]
     tackled: Tackled,
+    #[serde(skip_serializing_if = "GoodNews::is_untouched")]
+    good_news: GoodNews,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     rules: Vec<WrittenRule>,
 }
@@ -64,6 +68,7 @@ impl From<Written> for AlertSettings {
             groups_off: written.groups_off,
             popup: written.popup,
             tackled: written.tackled,
+            good_news: written.good_news,
             rules: Vec::new(),
             unread: Vec::new(),
         };
@@ -86,6 +91,7 @@ impl From<AlertSettings> for Written {
             groups_off: settings.groups_off,
             popup: settings.popup,
             tackled: settings.tackled,
+            good_news: settings.good_news,
             rules: rules.chain(unread).collect(),
         }
     }
@@ -106,9 +112,49 @@ impl Default for AlertSettings {
             groups_off: Vec::new(),
             popup: PopupSettings::default(),
             tackled: Tackled::default(),
+            good_news: GoodNews::default(),
             rules: Vec::new(),
             unread: Vec::new(),
         }
+    }
+}
+
+/// `[alerts.good_news]` table: how what an alert told of is said to be over,
+/// a system clear again or one of my characters away. Only for alerts that
+/// have the like of it themselves.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GoodNews {
+    /// A notification, ours and the desktop's.
+    pub show: bool,
+    /// Off, with `false` in the file.
+    #[serde(with = "good_or_off")]
+    pub sound: Option<Sound>,
+}
+
+impl Default for GoodNews {
+    fn default() -> Self {
+        GoodNews {
+            show: true,
+            sound: Some(Sound::BuiltIn(BuiltIn::TwoNotes)),
+        }
+    }
+}
+
+impl GoodNews {
+    pub fn is_untouched(&self) -> bool {
+        *self == GoodNews::default()
+    }
+}
+
+/// A sound, or `false` for none.
+mod good_or_off {
+    use super::{GoodNews, Sound};
+    pub use crate::tackled::settings::or_off::serialize;
+    use serde::Deserializer;
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Sound>, D::Error> {
+        crate::tackled::settings::or_off::read(d, GoodNews::default().sound)
     }
 }
 
@@ -264,6 +310,10 @@ fn a_minute() -> u32 {
 }
 
 impl Rule {
+    pub fn does_something(&self) -> bool {
+        self.popup || self.desktop || self.sound.is_some()
+    }
+
     /// Whether who they are is looked up: only where it can be shown.
     pub fn looks_up(&self) -> bool {
         self.popup && matches!(&self.when, When::Threat(t) if t.names)
@@ -742,11 +792,15 @@ pub enum BuiltIn {
     Warning,
     Alarm,
     Rise,
+    TwoNotes,
+    SoftChime,
 }
 
 impl BuiltIn {
     /// From the quietest to what can't be missed.
-    pub const ALL: [BuiltIn; 7] = [
+    pub const ALL: [BuiltIn; 9] = [
+        BuiltIn::TwoNotes,
+        BuiltIn::SoftChime,
         BuiltIn::Ping,
         BuiltIn::Rise,
         BuiltIn::Chime,
@@ -765,6 +819,8 @@ impl BuiltIn {
             BuiltIn::Warning => "Warning",
             BuiltIn::Alarm => "Alarm",
             BuiltIn::Rise => "Rise",
+            BuiltIn::TwoNotes => "Two Notes",
+            BuiltIn::SoftChime => "Soft Chime",
         }
     }
 }
@@ -1104,6 +1160,23 @@ mod tests {
             to,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn good_news_is_kept() {
+        let read = |text: &str| toml::from_str::<AlertSettings>(text).unwrap();
+        assert_eq!(read("").good_news, GoodNews::default());
+        assert!(!toml::to_string(&read("")).unwrap().contains("good_news"));
+        for sound in [None, Some(Sound::BuiltIn(BuiltIn::SoftChime))] {
+            let settings = AlertSettings {
+                good_news: GoodNews { show: false, sound },
+                ..Default::default()
+            };
+            let again = read(&toml::to_string(&settings).unwrap());
+            assert_eq!(again.good_news, settings.good_news);
+        }
+        let named = read("[good_news]\nsound = \"two notes\"").good_news;
+        assert_eq!(named, GoodNews::default());
     }
 
     #[test]
