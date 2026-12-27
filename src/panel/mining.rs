@@ -7,6 +7,7 @@ pub mod sources;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{prelude::*, App, Context, Entity, EventEmitter};
@@ -15,14 +16,16 @@ use self::sources::Sources;
 use super::crew::Took;
 use super::intel::Intel;
 use super::store::Store;
-use crate::eve_data::contents::Full;
-use crate::eve_data::universe;
+use crate::eve_data::contents::{Full, Known};
+use crate::eve_data::{contents, universe};
 use crate::intel::positions::now;
-use crate::mining::book::{count, Book, Site, Source, Undo};
+use crate::mining::book::{count, security_of, Book, Site, Source, Undo};
 use crate::mining::copied::{Copied, Scan};
+use crate::mining::full::all_of;
+use crate::mining::learned::{Before, Learned, News, There};
 use crate::mining::log::Mined;
 use crate::mining::price::Terms;
-use crate::mining::sessions::{self, Sessions};
+use crate::mining::sessions::{self, Fresh, Sessions};
 use crate::mining::survey::Survey;
 use crate::mining::tally;
 use crate::notify::{self, Urgency};
@@ -53,6 +56,17 @@ pub struct Taken {
     undo: Undo,
 }
 
+/// The player said what a kind of site holds, or that their scans don't.
+pub struct Taught {
+    /// The tab they did it in.
+    pub tab: u64,
+    pub says: String,
+    at: i64,
+    before: Before,
+    /// What its session was called after, if they said what site it is.
+    kind: Option<Option<String>>,
+}
+
 /// How long it can be.
 const UNDO: i64 = 10 * 60;
 
@@ -68,7 +82,7 @@ pub struct FullSite {
     pub site: Site,
     /// Its system, by its EVE ID.
     pub place: u32,
-    pub holds: &'static Full,
+    pub holds: Arc<Full>,
 }
 
 pub struct Mining {
@@ -99,6 +113,10 @@ pub struct Mining {
     pub taken: Option<Taken>,
     /// A scan nobody knows the system of: the user has to say.
     pub asking: Option<Scan>,
+    /// What full sites hold, from the player's scans. None if its file can't
+    /// be read: then it stays as it is.
+    learned: Option<Learned>,
+    pub taught: Option<Taught>,
     /// Only what another Dopamisk writes is shown.
     follows: bool,
     /// The websites.
@@ -139,6 +157,8 @@ impl Mining {
                 next: None,
                 taken: None,
                 asking: None,
+                learned: None,
+                taught: None,
                 follows,
                 sources: Sources::start(store, follows, cx),
                 loaded: false,
@@ -195,20 +215,25 @@ impl Mining {
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
-        let path = self.path.clone();
+        let (path, learned) = (self.path.clone(), self.learned_path());
         let book = cx.background_spawn(async move {
             // They take a moment the first time.
             crate::eve_data::sites();
-            Book::load(&path)
+            let learned = Learned::load(&learned).map_err(|e| {
+                eprintln!("Mining: what your scans taught can't be read, nor written now: {e}");
+            });
+            (Book::load(&path), learned.ok())
         });
         cx.spawn(async move |this, cx| {
-            let book = book.await;
+            let (book, learned) = book.await;
             let _ = this.update(cx, |m, cx| {
+                m.learned = learned;
                 // Something may have come while it was read.
                 if m.follows || m.book == Book::default() {
                     m.book = book;
-                    m.refresh(cx);
                 }
+                m.refresh(cx);
+                m.learn(cx);
                 m.loaded = true;
                 m.sync_sources(cx);
             });
@@ -226,6 +251,9 @@ impl Mining {
             self.read = now;
             self.load(cx);
         }
+        if self.taught.take_if(|t| now - t.at >= UNDO).is_some() {
+            cx.notify();
+        }
         if self.taken.take_if(|t| now - t.at >= UNDO).is_some() {
             cx.notify();
         }
@@ -242,7 +270,16 @@ impl Mining {
         let now = now();
         let systems = &universe().systems;
         let index = |id: u32| systems.binary_search_by_key(&id, |s| s.id).ok();
-        let sites = self.book.sites(now).into_iter();
+        let mut sites = self.book.sites(now);
+        if let Some(learned) = &self.learned {
+            for (system, sites) in &mut sites {
+                let security = security_of(*system);
+                for site in sites {
+                    site.holds = learned.full(&site.name, security, site.holds.take());
+                }
+            }
+        }
+        let sites = sites.into_iter();
         self.sites = Rc::new(sites.filter_map(|(id, s)| Some((index(id)?, s))).collect());
         self.next = self.book.next_change(now);
         cx.notify();
@@ -428,7 +465,7 @@ impl Mining {
 
     /// The session of a site of the map, by its system's EVE ID.
     pub fn session_of(&self, site: &Site, place: u32) -> Option<u64> {
-        let name = site.holds.map_or(&site.name, |full| &full.name);
+        let name = site.holds.as_ref().map_or(&site.name, |full| &full.name);
         self.sessions.of_site(place, name, now())
     }
 
@@ -437,7 +474,7 @@ impl Mining {
         if let Some(id) = self.session_of(&site, place) {
             return self.pick(id, cx);
         }
-        if let Some(holds) = site.holds {
+        if let Some(holds) = site.holds.clone() {
             self.full = Some(FullSite { site, place, holds });
             self.pick(FULL, cx);
         }
@@ -573,7 +610,144 @@ impl Mining {
         self.sessions.scanned(tally::Scan::new(survey, by, system));
         self.drop_full(system);
         self.picked = None;
+        self.learn(cx);
         self.keep_sessions(cx);
+        cx.notify();
+    }
+
+    fn learned_path(&self) -> PathBuf {
+        self.path.with_file_name("mining-learned.json")
+    }
+
+    /// Keep what the last survey scan says of a full site, if it's sure which
+    /// site that was.
+    fn learn(&mut self, cx: &mut Context<Self>) {
+        let Some((scan, site)) = self.sessions.scanned_site().filter(|_| !self.follows) else {
+            return;
+        };
+        let (Some(system), Some(learned)) = (scan.system, &mut self.learned) else {
+            return;
+        };
+        let there = there(&site.name, &site.id, system);
+        if learned.learn(&there, &scan.survey) {
+            self.keep_learned(cx);
+        }
+    }
+
+    fn keep_learned(&mut self, cx: &mut Context<Self>) {
+        let Some(learned) = &self.learned else {
+            return;
+        };
+        // Small, and it's rare.
+        if let Err(e) = learned.save(&self.learned_path()) {
+            eprintln!("Mining: what your scans taught can't be saved: {e}");
+        }
+        // The one that's open, too.
+        if let Some(full) = &mut self.full {
+            let security = security_of(full.place);
+            let name = full.holds.name.clone();
+            let table = contents().at(&name, security).cloned();
+            let holds = learned.full(&name, security, table);
+            full.holds = holds.unwrap_or_else(|| {
+                Arc::new(Full {
+                    ores: Vec::new(),
+                    known: Known::Table,
+                    ..Full::clone(&full.holds)
+                })
+            });
+        }
+        self.refresh(cx);
+    }
+
+    /// The scan of a session that can be kept as what a full site holds, and
+    /// what it would tell. None if it can't be, or if it's known already.
+    pub fn teaches(&self, id: u64) -> Option<(Fresh, News)> {
+        let learned = self.learned.as_ref().filter(|_| !self.follows)?;
+        let fresh = self.sessions.fresh(id)?;
+        let news = match &fresh.site {
+            Some(site) => {
+                let there = there(site, &fresh.id, fresh.scan.system?);
+                let table = contents().at(there.site, there.security).cloned();
+                learned.news(&there, &fresh.scan.survey, table)
+            }
+            None => News::More,
+        };
+        (news != News::None).then_some((fresh, news))
+    }
+
+    /// A session's scan is of a full site, says the player, and of that
+    /// `kind` if nobody else told.
+    pub fn use_as_full(&mut self, id: u64, kind: Option<String>, cx: &mut Context<Self>) {
+        let Some((fresh, _)) = self.teaches(id) else {
+            return;
+        };
+        let (Some(site), Some(system)) = (fresh.site.as_ref().or(kind.as_ref()), fresh.scan.system)
+        else {
+            return;
+        };
+        let there = there(site, &fresh.id, system);
+        let Some(learned) = &mut self.learned else {
+            return;
+        };
+        let before = learned.confirm(&there, &fresh.scan.survey);
+        let says = format!("Kept for {}.", all_of(there.site));
+        let named = fresh
+            .site
+            .is_none()
+            .then(|| self.sessions.set_kind(id, kind));
+        self.taught = Some(Taught {
+            tab: id,
+            says,
+            at: now(),
+            before,
+            kind: named,
+        });
+        self.write_sessions();
+        self.keep_learned(cx);
+    }
+
+    /// What was scanned of the site that's open from the map doesn't count.
+    pub fn forget_scanned(&mut self, cx: &mut Context<Self>) {
+        let (Some(full), Some(learned)) = (&self.full, &mut self.learned) else {
+            return;
+        };
+        let (name, security) = (&full.holds.name, security_of(full.place));
+        let Some(before) = learned.forget(name, security) else {
+            return;
+        };
+        self.taught = Some(Taught {
+            tab: FULL,
+            says: format!("Scanned amounts forgotten for {}.", all_of(name)),
+            at: now(),
+            before,
+            kind: None,
+        });
+        self.keep_learned(cx);
+    }
+
+    /// Take back what was said last.
+    pub fn undo_taught(&mut self, _: u64, cx: &mut Context<Self>) {
+        let (Some(taught), Some(learned)) = (self.taught.take(), &mut self.learned) else {
+            return;
+        };
+        learned.take_back(taught.before);
+        if let Some(kind) = taught.kind {
+            self.sessions.set_kind(taught.tab, kind);
+            self.write_sessions();
+        }
+        self.keep_learned(cx);
+    }
+
+    /// It stays as it is.
+    pub fn taught_heard(&mut self, _: u64, cx: &mut Context<Self>) {
+        self.taught = None;
+        cx.notify();
+    }
+
+    /// Its scan isn't to be kept.
+    pub fn decline(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.sessions.decline(id);
+        self.write_sessions();
         cx.notify();
     }
 
@@ -595,6 +769,7 @@ impl Mining {
         let id = universe().systems[system].id;
         if let Some(site) = scan.near.clone() {
             self.sessions.probed(site, id, scan.heard);
+            self.learn(cx);
             self.keep_sessions(cx);
         }
         let reports = scan.reports(id);
@@ -690,6 +865,17 @@ fn system_of(character: Option<&str>, positions: &[(String, usize)]) -> Option<u
     }
     let (_, first) = positions.first()?;
     positions.iter().all(|(_, s)| s == first).then_some(*first)
+}
+
+/// Where a scan is of, as the game calls it.
+fn there<'a>(site: &'a str, id: &'a str, system: u32) -> There<'a> {
+    let security = security_of(system);
+    There {
+        site: contents().in_game(site, security).unwrap_or(site),
+        id,
+        system,
+        security,
+    }
 }
 
 #[cfg(test)]

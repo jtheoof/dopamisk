@@ -374,7 +374,7 @@ pub mod size {
     /// The columns of the Mining window's Sites tab.
     pub const SITES_NAME: Pixels = px(190.);
     pub const SITES_ID: Pixels = px(80.);
-    pub const SITES_FULL: Pixels = px(96.);
+    pub const SITES_FULL: Pixels = px(110.);
     pub const SITES_EACH: Pixels = px(84.);
     pub const SITES_NOW: Pixels = px(124.);
     pub const SITES_SOURCE: Pixels = px(60.);

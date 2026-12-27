@@ -7,6 +7,7 @@ use gpui::{div, prelude::*, AnyElement, Context, Pixels, Window};
 
 use super::{named, number, rock, MiningWindowView, Pictures};
 use crate::clock::ago;
+use crate::eve_data::contents::Known;
 use crate::map::mining::state;
 use crate::mining::full::{amount, each_m3, from, source, up_to};
 use crate::mining::price::Prices;
@@ -31,6 +32,8 @@ pub struct FullShown {
     /// Whose word its amounts are, if that matters, and what that means.
     source: Option<String>,
     from: String,
+    /// The player's scans say them.
+    is_scanned: bool,
     pub ores: Vec<FullOre>,
     place: u32,
 }
@@ -44,9 +47,9 @@ pub struct FullOre {
 
 impl FullShown {
     pub fn new(full: &FullSite, prices: Prices, now: i64) -> Self {
-        let all = amount(full.holds, prices);
+        let all = amount(&full.holds, prices);
         let m3 = format!("{} m³", short(all.m3));
-        let (large, small) = match (up_to(full.holds, &all), each_m3(&all)) {
+        let (large, small) = match (up_to(&full.holds, &all), each_m3(&all)) {
             (Some(isk), Some(each)) => (format!("{isk} ISK"), format!("{m3}, about {each}")),
             _ => (m3, String::new()),
         };
@@ -67,8 +70,9 @@ impl FullShown {
             large,
             small,
             says: format!("{}, {}, said {said} ago", site.name, state(site, now)),
-            source: source(full.holds),
-            from: from(full.holds),
+            source: source(&full.holds),
+            from: from(&full.holds),
+            is_scanned: full.holds.known != Known::Table,
             ores,
             place: full.place,
         }
@@ -137,6 +141,12 @@ impl MiningWindowView {
             .on_click(move |_, _, _| {
                 panel_bridge::request(UiRequest::ShowOnMap(Some(place)));
             });
+        let mining = self.shared.mining.clone();
+        let forget = full.is_scanned.then(|| {
+            Button::new("forget-scanned", "Forget Scanned Amounts")
+                .tip("What's known without your scans counts again")
+                .on_click(move |_, _, cx| mining.update(cx, |m, cx| m.forget_scanned(cx)))
+        });
         let there = div()
             .flex()
             .flex_col()
@@ -146,7 +156,14 @@ impl MiningWindowView {
             .gap(size::S4)
             .child(quiet().child("When You're There"))
             .child(quiet().text_color(color(t.text)).child(THERE))
-            .child(map);
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(size::S8)
+                    .child(map)
+                    .children(forget),
+            );
         let edge = color(t.divider);
         let numbers = div()
             .flex()

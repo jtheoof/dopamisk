@@ -2,14 +2,14 @@
 //! or the player's own, typed in the tab's place.
 
 use gpui::{
-    div, prelude::*, AnyElement, ClipboardItem, Context, Entity, Focusable as _, Pixels, Point,
-    Subscription, Window,
+    div, prelude::*, AnyElement, App, ClipboardItem, Context, Entity, Focusable as _, Pixels,
+    Point, Subscription, Window,
 };
 use gpui_component::input::Escape;
 
 use super::MiningWindowView;
 use crate::eve_data::universe;
-use crate::mining::sessions::Tab;
+use crate::mining::sessions::{could_be, Tab};
 use crate::panel::kit::{icons, set_text, InputEvent, InputState, MenuItem, TabName, TextInput};
 use crate::panel::mining::FULL;
 use crate::panel::theme::size;
@@ -113,6 +113,27 @@ impl MiningWindowView {
         cx.notify();
     }
 
+    /// To keep what a session's scan had for all sites like it, of a name to
+    /// choose if nobody told.
+    fn full_item(&self, id: u64, cx: &App) -> Option<MenuItem> {
+        const LABEL: &str = "Use as Full Site";
+        let mining = &self.shared.mining;
+        let (fresh, _) = mining.read(cx).teaches(id)?;
+        let item = |label: &'static str, kind: Option<String>| {
+            let mining = mining.clone();
+            MenuItem::new(label, move |_, cx| {
+                mining.update(cx, |m, cx| m.use_as_full(id, kind.clone(), cx));
+            })
+        };
+        if fresh.site.is_some() {
+            return Some(item(LABEL, None));
+        }
+        let ores: Vec<u32> = fresh.scan.survey.ores.keys().copied().collect();
+        let names = could_be(&ores).into_iter();
+        let names = names.map(|name| item(name, Some(name.to_string())));
+        Some(MenuItem::submenu(LABEL, names.collect()).filtered(true))
+    }
+
     pub(super) fn open_menu(
         &mut self,
         tab: usize,
@@ -167,6 +188,7 @@ impl MiningWindowView {
         });
         let mut groups = vec![names];
         groups.extend(map);
+        groups.extend(self.full_item(id, cx).map(|item| vec![item]));
         groups.push(vec![close.icon(icons::REMOVE)]);
         (self.menu).update(cx, |menu, cx| menu.open(groups, at, by_key, window, cx));
     }

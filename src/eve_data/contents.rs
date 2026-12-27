@@ -5,6 +5,7 @@
 use super::sites::{key, Sites};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 const JSON: &str = include_str!("../../assets/eve/contents.json");
 
@@ -15,8 +16,28 @@ const PATCHED: &str = "2025-11-18";
 /// From here on it's high security, as it's rounded.
 const HIGH: f32 = 0.45;
 
+/// These have other ice in other space. The wiki only knows them in high
+/// security, and the last one not at all.
+const BELTS: [&str; 4] = [
+    "white glaze belt",
+    "clear icicle belt",
+    "glacial mass belt",
+    "blue ice belt",
+];
+
 /// So many ores with exactly what a full site has of them are no accident.
 const FULL: usize = 3;
+
+/// Where it's from what a full site holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Known {
+    /// Of `contents.json`.
+    Table,
+    /// The player scanned that much. There may be more in a full one.
+    AtLeast,
+    /// The player's scans say that it's all there is.
+    Scanned,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Full {
@@ -28,6 +49,7 @@ pub struct Full {
     pub looked: String,
     /// Units of each ore, by type.
     pub ores: Vec<(u32, u64)>,
+    pub known: Known,
 }
 
 #[derive(Deserialize)]
@@ -43,13 +65,13 @@ type Row = (String, Option<String>, String, Vec<(String, u64)>);
 impl Full {
     /// The amounts are from before a patch that changed many.
     pub fn is_old(&self) -> bool {
-        self.looked.as_str() < PATCHED
+        self.known == Known::Table && self.looked.as_str() < PATCHED
     }
 }
 
 #[derive(Debug)]
 pub struct Contents {
-    sites: Vec<Full>,
+    sites: Vec<Arc<Full>>,
     /// By the mineral.
     arrays: HashMap<u32, u32>,
 }
@@ -62,12 +84,13 @@ impl Contents {
                 let id = sites.ore(&ore);
                 Ok((id.ok_or(format!("{ore} isn't an ore"))?, units))
             });
-            Ok(Full {
+            Ok(Arc::new(Full {
+                known: Known::Table,
                 name,
                 array,
                 looked,
                 ores: ores.collect::<Result<_, String>>()?,
-            })
+            }))
         });
         let arrays = file.arrays.iter().map(|(mineral, ore)| {
             let mineral = sites.ores(mineral).first().copied();
@@ -82,10 +105,25 @@ impl Contents {
     }
 
     /// Of the site, or the upgrade that brings it, of that name.
-    pub fn of(&self, name: &str) -> Option<&Full> {
+    pub fn of(&self, name: &str) -> Option<&Arc<Full>> {
         let name = key(name);
         let is = |is: &str| key(is) == name;
         (self.sites.iter()).find(|s| is(&s.name) || s.array.as_deref().is_some_and(is))
+    }
+
+    pub fn is_same_everywhere(name: &str) -> bool {
+        !BELTS.contains(&key(name).as_str())
+    }
+
+    pub fn space(security: f32) -> &'static str {
+        match security {
+            s if s >= HIGH => "high security",
+            // The game rounds the least there is up, and only there it has
+            // one more kind of ice.
+            s if s >= 0.15 => "low security",
+            s if s > 0.0 => "0.1",
+            _ => "null security",
+        }
     }
 
     /// What the site called `name` in a system of that security is called in the
@@ -113,13 +151,11 @@ impl Contents {
     /// White Glaze is the Pristine one, also for who leaves that out. The
     /// belts of high security have more kinds of ice elsewhere, and it isn't
     /// known how much.
-    pub fn at(&self, name: &str, security: f32) -> Option<&Full> {
+    pub fn at(&self, name: &str, security: f32) -> Option<&Arc<Full>> {
         let is_null = security <= 0.0;
         match key(name).as_str() {
             "white glaze" | "white glaze belt" if is_null => self.of("Pristine White Glaze Belt"),
-            "white glaze belt" | "clear icicle belt" | "glacial mass belt" if security < HIGH => {
-                None
-            }
+            belt if security < HIGH && BELTS.contains(&belt) => None,
             _ => self.of(name),
         }
     }
@@ -127,8 +163,8 @@ impl Contents {
     /// The only one that `ores`, scanned there, can be of. Some have to be
     /// as in a full one: a small site has the same ores as a large one.
     /// There may be more of others: the scan is right, and the table old.
-    pub fn known_by(&self, ores: &BTreeMap<u32, u64>) -> Option<&Full> {
-        let is = |site: &&Full| {
+    pub fn known_by(&self, ores: &BTreeMap<u32, u64>) -> Option<&Arc<Full>> {
+        let is = |site: &&Arc<Full>| {
             let full = |ore: &u32| site.ores.iter().find(|(id, _)| id == ore).map(|(_, n)| *n);
             let same = ores.iter().filter(|(ore, n)| full(ore) == Some(**n));
             ores.keys().all(|ore| full(ore).is_some()) && same.count() >= FULL
@@ -195,7 +231,8 @@ mod tests {
         let old = |name| contents().of(name).unwrap().is_old();
         assert!(old("Small Arkonor and Bistot Deposit"));
         assert!(!old("Large Kylixium Deposit"));
-        let day = |s: &super::Full| s.looked.len() == 10 && s.looked.starts_with("202");
+        let day =
+            |s: &std::sync::Arc<super::Full>| s.looked.len() == 10 && s.looked.starts_with("202");
         assert!(contents().sites.iter().all(day));
     }
 

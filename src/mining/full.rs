@@ -4,7 +4,8 @@ use super::book::Site;
 use super::price::Prices;
 use super::tally::Amount;
 use crate::clock::MONTHS;
-use crate::eve_data::{contents::Full, sites};
+use crate::eve_data::contents::{Full, Known};
+use crate::eve_data::sites;
 use crate::mining::words::{name, short};
 use std::collections::BTreeMap;
 
@@ -69,16 +70,21 @@ pub fn ores(full: &Full) -> Vec<u32> {
 }
 
 /// "up to 3.02B": how much of it is left isn't known. "about 58M" if EVE
-/// changed its ores since somebody looked. None without prices.
+/// changed its ores since somebody looked, and "at least 58M" if the player
+/// scanned that much and nobody knows whether it was all. None without prices.
 pub fn up_to(full: &Full, amount: &Amount) -> Option<String> {
-    let most = if full.is_old() { "about" } else { "up to" };
+    let most = match full.known {
+        Known::AtLeast => "at least",
+        Known::Table if full.is_old() => "about",
+        _ => "up to",
+    };
     (amount.isk > 0.).then(|| format!("{most} {}", short(amount.isk)))
 }
 
 /// What a m³ there is worth. Without its contents, what its name says. 0 if
 /// it isn't known.
 pub fn each_there(site: &Site, prices: Prices) -> f64 {
-    let all = match (site.holds, &site.ores[..]) {
+    let all = match (&site.holds, &site.ores[..]) {
         (Some(full), _) => amount(full, prices),
         (None, [ore]) => Amount::of([(ore, &1)], prices),
         _ => return 0.,
@@ -89,28 +95,48 @@ pub fn each_there(site: &Site, prices: Prices) -> f64 {
     }
 }
 
-/// When somebody last looked at what it holds: "June 2024".
-fn looked(full: &Full) -> Option<String> {
-    let mut day = full.looked.split('-');
-    let (year, month) = (day.next()?, day.next()?.parse::<usize>().ok()?);
-    Some(format!("{} {year}", MONTHS.get(month.checked_sub(1)?)?))
+/// When somebody last looked at what it holds: the day, "June 2024".
+fn looked(full: &Full) -> Option<(usize, String)> {
+    let mut parts = full.looked.split('-');
+    let (year, month) = (parts.next()?, parts.next()?.parse::<usize>().ok()?);
+    let month = MONTHS.get(month.checked_sub(1)?)?;
+    Some((parts.next()?.parse().ok()?, format!("{month} {year}")))
+}
+
+/// "all Large Hezorime Deposits".
+pub fn all_of(name: &str) -> String {
+    match name.ends_with('s') {
+        true => format!("all {name}"),
+        false => format!("all {name}s"),
+    }
 }
 
 /// Whose word it is what it holds, where that matters: "From before Catalyst
 /// (June 2024)".
 pub fn source(full: &Full) -> Option<String> {
-    let looked = looked(full).filter(|_| full.is_old())?;
-    Some(format!("From before Catalyst ({looked})"))
+    let (day, month) = looked(full)?;
+    match full.known {
+        Known::Table if full.is_old() => Some(format!("From before Catalyst ({month})")),
+        Known::Table => None,
+        Known::AtLeast | Known::Scanned => Some(format!("From your scans, {day} {month}")),
+    }
 }
 
 /// The same with what that means, for a tooltip.
 pub fn from(full: &Full) -> String {
-    match looked(full) {
-        Some(_) if full.is_old() => "From before the Catalyst expansion: EVE changed many ore \
-                                     sites since, and it may hold something else now."
+    match full.known {
+        Known::AtLeast => "At least: it's the most of each ore in your own survey scans, and a \
+                           full one may have more. Once two sites had the same, it's sure."
             .into(),
-        Some(looked) => format!("Its amounts are of {looked}."),
-        None => String::new(),
+        Known::Scanned => "Its amounts are from your own survey scans.".into(),
+        Known::Table if full.is_old() => "From before the Catalyst expansion: EVE changed many \
+                                          ore sites since. A survey scan of a full one corrects \
+                                          it."
+        .into(),
+        Known::Table => match looked(full) {
+            Some((_, month)) => format!("Its amounts are of {month}."),
+            None => String::new(),
+        },
     }
 }
 
@@ -166,5 +192,12 @@ mod tests {
         assert_eq!(source(old).unwrap(), "From before Catalyst (June 2024)");
         assert_eq!(source(full), None);
         assert_eq!(from(full), "Its amounts are of December 2026.");
+        let scanned = Full {
+            known: Known::AtLeast,
+            ..old.as_ref().clone()
+        };
+        let worth = up_to(&scanned, &amount(&scanned, prices));
+        assert_eq!(worth.as_deref(), Some("at least 7.0M"));
+        assert_eq!(source(&scanned).unwrap(), "From your scans, 30 June 2024");
     }
 }

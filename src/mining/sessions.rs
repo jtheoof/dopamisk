@@ -27,6 +27,10 @@ pub const BREAK: i64 = 3600;
 const MOST: usize = 8;
 /// How long the Probe Scanner says where they are.
 const LATELY: i64 = 1800;
+
+/// A survey scan and a copy of the Probe Scanner this close together are of
+/// the same site: it takes longer to go to another and scan there.
+const AT_ONCE: i64 = 120;
 /// Without a sign that it's the same site, one of longer ago isn't asked of.
 const DAY: i64 = 86_400;
 /// How long it's said what was done by itself.
@@ -59,6 +63,9 @@ struct Label {
     /// From this stretch on it may be another site: the player is asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     asks: Option<usize>,
+    /// The player doesn't want its scan kept as a full site's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    declined: bool,
 }
 
 /// What's said of a session in its tab.
@@ -75,6 +82,20 @@ pub enum Told {
     },
     /// It was made of what came from then on. It can be undone.
     Split { since: i64 },
+}
+
+/// A scan from before the player mined anything there: it may be of a full
+/// site.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fresh {
+    pub scan: Scan,
+    /// None if nobody told.
+    pub site: Option<String>,
+    /// In the Probe Scanner, or nothing.
+    pub id: String,
+    /// Nothing was mined since either.
+    pub is_still: bool,
+    pub is_declined: bool,
 }
 
 /// Where a pilot was when the Probe Scanner was copied.
@@ -309,6 +330,60 @@ impl Sessions {
         let site = self.site_here(heard, place, &ores.unwrap_or_default());
         if let Some(label) = self.now.as_mut().filter(|l| goes_on && l.site.is_none()) {
             label.site = site;
+        }
+    }
+
+    /// The newest survey scan, and the site it was made in, if that's sure:
+    /// the Probe Scanner was copied there at about the same time, and nothing
+    /// says that the session is of another.
+    pub fn scanned_site(&self) -> Option<(&Scan, &Near)> {
+        let (scan, here) = (self.scan()?, self.here.as_ref()?);
+        let ores: Vec<u32> = scan.survey.ores.keys().copied().collect();
+        let site = self.now.as_ref()?.site.as_ref()?;
+        let is_sure = *site == here.site
+            && scan.system == Some(here.system)
+            && (scan.survey.heard - here.heard).abs() <= AT_ONCE
+            && holds(&site.name, &ores);
+        is_sure.then_some((scan, site))
+    }
+
+    /// The first scan of `id` that has all ores, if none was mined before it.
+    pub fn fresh(&self, id: u64) -> Option<Fresh> {
+        let label = self.label(id)?;
+        let all = match self.current() == Some(id) {
+            true => self.all(),
+            false => self.past.iter().find(|s| s.label.id == id)?.all(),
+        };
+        let mined = all.iter().filter_map(|kept| kept.mined()).map(|(at, _)| at);
+        let mined = mined.min();
+        let mut scans = all.iter().flat_map(Kept::scans);
+        let scan = scans.find(|scan| {
+            let survey = &scan.survey;
+            survey.closed.is_empty() && !survey.ores.is_empty() && scan.system.is_some()
+        })?;
+        let near = label.site.as_ref();
+        mined
+            .is_none_or(|at| at > scan.survey.heard)
+            .then(|| Fresh {
+                scan,
+                site: label.site_name().map(str::to_string),
+                id: near.map_or(String::new(), |site| site.id.clone()),
+                is_still: mined.is_none(),
+                is_declined: label.declined,
+            })
+    }
+
+    /// The player says what kind of site it is, if nobody else did. What it
+    /// was before.
+    pub fn set_kind(&mut self, id: u64, kind: Option<String>) -> Option<String> {
+        let label = self.label_mut(id)?;
+        std::mem::replace(&mut label.kind, kind)
+    }
+
+    /// Its scan isn't to be kept.
+    pub fn decline(&mut self, id: u64) {
+        if let Some(label) = self.label_mut(id) {
+            label.declined = true;
         }
     }
 
@@ -828,19 +903,36 @@ fn kind_of(scan: &Scan) -> Option<String> {
     Some(full.name.clone())
 }
 
+/// The sites that a full one with `ores` can be: those named after some of
+/// them, and then those whose name doesn't say.
+pub fn could_be(ores: &[u32]) -> Vec<&'static str> {
+    let (mut named, mut others) = (Vec::new(), Vec::new());
+    let ice = ores.iter().any(|ore| sites().is_ice(*ore));
+    for name in sites().places(ice) {
+        match &sites().ores(name)[..] {
+            [] => others.push(name),
+            of if of.iter().all(|ore| has_rock(ores, *ore)) => named.push(name),
+            _ => {}
+        }
+    }
+    named.extend(others);
+    named
+}
+
+/// Whether `ore` is one of `ores`, in any grade.
+fn has_rock(ores: &[u32], ore: u32) -> bool {
+    let rock = |ore: u32| {
+        let name = types().get(ore).map_or("", |t| t.name.as_str());
+        super::full::ungraded(name)
+    };
+    ores.iter().any(|one| rock(*one) == rock(ore))
+}
+
 /// Whether a site of that name can have one of `ores`: it's named after one
 /// that it has, in any grade.
 fn holds(site: &str, ores: &[u32]) -> bool {
-    let rock = |ore: &u32| {
-        let name = types().get(*ore).map_or("", |t| t.name.as_str());
-        super::full::ungraded(name)
-    };
     let named = sites().ores(site);
-    ores.is_empty()
-        || named.is_empty()
-        || named
-            .iter()
-            .any(|a| ores.iter().any(|b| rock(a) == rock(b)))
+    ores.is_empty() || named.is_empty() || named.iter().any(|ore| has_rock(ores, *ore))
 }
 
 /// "18:04", EVE time, or "Dec 25, 18:04" if that's another day than `now`.
@@ -1378,6 +1470,70 @@ mod tests {
             id: id.into(),
             name: name.into(),
         }
+    }
+
+    #[test]
+    fn a_scan_from_before_anything_was_mined() {
+        let mut s = Sessions::default();
+        s.scanned(scan(0, 1_000));
+        let mut closed = scan(5, 1_000);
+        closed.survey.closed = vec![ore("Scordite")];
+        let fresh = s.fresh(0).unwrap();
+        assert!(fresh.is_still && !fresh.is_declined && fresh.site.is_none());
+        s.decline(0);
+        s.add(&mines(20, 100));
+        s.scanned(scan(30, 900));
+        let fresh = s.fresh(0).unwrap();
+        assert_eq!(fresh.scan.survey.ores[&ore("Veldspar")], 1_000, "the first");
+        assert!(!fresh.is_still && fresh.is_declined);
+        assert_eq!(s.set_kind(0, Some("Small Veldspar Deposit".into())), None);
+        let named = s.fresh(0).unwrap().site;
+        assert_eq!(named.as_deref(), Some("Small Veldspar Deposit"));
+        let mut s = Sessions::default();
+        s.scanned(closed);
+        assert_eq!(s.fresh(0), None, "a closed group");
+        let mut s = Sessions::default();
+        s.add(&mines(0, 100));
+        s.scanned(scan(10, 1_000));
+        assert_eq!(s.fresh(0), None, "mined before");
+    }
+
+    #[test]
+    fn sites_it_could_be() {
+        let could = could_be(&[ore("Veldspar")]);
+        assert_eq!(
+            could[..3],
+            [
+                "Large Veldspar Deposit",
+                "Small Veldspar Deposit",
+                "Veldspar Deposit"
+            ]
+        );
+        assert!(could.contains(&"Large Asteroid Cluster"));
+        let is = |name: &&str| name.contains("Array") || name.contains("Arkonor");
+        assert!(!could.iter().any(is));
+        let ice = could_be(&[ore("Glare Crust")]);
+        assert!(ice.contains(&"Shattered Ice Field"));
+        assert!(!could.iter().any(|name| ice.contains(name)));
+    }
+
+    #[test]
+    fn a_scan_is_surely_of_a_site() {
+        let hed = system("HED-GP");
+        let site = |id| near(id, "Large Veldspar Deposit");
+        let sure = |s: &Sessions| s.scanned_site().map(|(_, site)| site.id.clone());
+        let mut s = Sessions::default();
+        s.scanned(scan(0, 1_000));
+        assert_eq!(sure(&s), None);
+        s.probed(site("ABC-123"), hed, START + AT_ONCE);
+        assert_eq!(sure(&s).as_deref(), Some("ABC-123"));
+        // Gone to another: the scan isn't of that.
+        s.probed(site("DEF-456"), hed, START + AT_ONCE);
+        assert_eq!(sure(&s), None);
+        let mut s = Sessions::default();
+        s.probed(site("ABC-123"), hed, START - AT_ONCE - 1);
+        s.scanned(scan(0, 1_000));
+        assert_eq!(sure(&s), None, "too long ago");
     }
 
     #[test]
