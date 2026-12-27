@@ -1821,7 +1821,9 @@ Ships reported are small symbols around their system, their classes told
 apart by shape and not by colour. Friends' are in `friend`, with a small
 plus at the top right, and come after the others; the rest are white,
 also those nobody knows whose they are. They're drawn by us, with the outlines EVE's
-overview has, so that players know them at once. Somebody whose ship
+overview has, so that players know them at once: a corvette or a mining
+frigate is smaller than a frigate or a barge, and the Rorqual has the
+freighter's, though the legend and tooltips name it apart. Somebody whose ship
 nobody named gets an outline EVE doesn't have, and a fainter one: it
 mustn't pass for a frigate. The legend names the classes on the chart,
 eight at most and always that one, and counts the rest. Over the ships

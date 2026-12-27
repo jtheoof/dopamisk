@@ -22,16 +22,20 @@ pub enum Class {
     Battlecruiser,
     Cruiser,
     Destroyer,
-    /// Corvettes too.
     Frigate,
-    /// The ships that command miners, up to the Rorqual.
+    Corvette,
+    /// The Rorqual.
+    CapitalIndustrial,
+    /// The Orca and the Porpoise.
     IndustrialCommand,
     /// Somebody, and nobody said in what.
     Unknown,
     Freighter,
     Hauler,
-    /// Barges and mining frigates.
+    /// Barges and exhumers.
     Miner,
+    MiningDestroyer,
+    MiningFrigate,
     Shuttle,
     Capsule,
 }
@@ -40,6 +44,14 @@ impl Class {
     /// Of a ship, by its group in the game's data.
     pub fn of(ship: u32, types: &Types) -> Class {
         let group = types.group_of(ship).map_or("", |g| g.name.as_str());
+        let name = types.get(ship).map_or("", |s| s.name.as_str());
+        // Miners that EVE has in a group with warships.
+        if name.starts_with("Venture") {
+            return Class::MiningFrigate;
+        }
+        if name.starts_with("Pioneer") || name == "Outrider" {
+            return Class::MiningDestroyer;
+        }
         match group {
             "Titan" => Class::Titan,
             "Supercarrier" => Class::Supercarrier,
@@ -47,9 +59,10 @@ impl Class {
             "Carrier" | "Command Carrier" => Class::Carrier,
             "Force Auxiliary" => Class::ForceAuxiliary,
             "Battleship" | "Black Ops" | "Marauder" => Class::Battleship,
-            "Combat Battlecruiser" | "Attack Battlecruiser" | "Command Ship" => {
-                Class::Battlecruiser
-            }
+            "Combat Battlecruiser"
+            | "Attack Battlecruiser"
+            | "Command Ship"
+            | "Expedition Command Ship" => Class::Battlecruiser,
             "Cruiser"
             | "Heavy Assault Cruiser"
             | "Strategic Cruiser"
@@ -67,15 +80,14 @@ impl Class {
             | "Covert Ops"
             | "Stealth Bomber"
             | "Electronic Attack Ship"
-            | "Logistics Frigate"
-            | "Prototype Exploration Ship"
-            | "Corvette" => Class::Frigate,
+            | "Logistics Frigate" => Class::Frigate,
+            "Corvette" | "Prototype Exploration Ship" => Class::Corvette,
             "Freighter" | "Jump Freighter" => Class::Freighter,
             "Hauler" | "Deep Space Transport" | "Blockade Runner" => Class::Hauler,
-            "Industrial Command Ship" | "Capital Industrial Ship" | "Expedition Command Ship" => {
-                Class::IndustrialCommand
-            }
-            "Mining Barge" | "Exhumer" | "Expedition Frigate" => Class::Miner,
+            "Capital Industrial Ship" => Class::CapitalIndustrial,
+            "Industrial Command Ship" => Class::IndustrialCommand,
+            "Mining Barge" | "Exhumer" => Class::Miner,
+            "Expedition Frigate" => Class::MiningFrigate,
             "Shuttle" => Class::Shuttle,
             "Capsule" => Class::Capsule,
             _ => Class::Unknown,
@@ -285,6 +297,27 @@ mod tests {
                 known || Class::of(ship, types()) != Class::Unknown,
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn a_ship_has_the_size_eve_gives_it() {
+        use Class::*;
+        let of = |name| Class::of(types().ship(name).unwrap().id, types());
+        for (class, ships) in [
+            (Corvette, &["Ibis", "Zephyr"][..]),
+            (MiningFrigate, &["Venture", "Prospect"]),
+            (MiningDestroyer, &["Pioneer", "Outrider"]),
+            (Miner, &["Retriever", "Hulk"]),
+            (CapitalIndustrial, &["Rorqual"]),
+            (IndustrialCommand, &["Orca", "Porpoise"]),
+            (Battlecruiser, &["Odysseus", "Drake"]),
+            (Destroyer, &["Catalyst", "Magus"]),
+            (Frigate, &["Rifter", "Astero"]),
+        ] {
+            for ship in ships {
+                assert_eq!(of(ship), class, "{ship}");
+            }
         }
     }
 

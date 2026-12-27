@@ -30,11 +30,15 @@ pub fn label(class: Class) -> &'static str {
         Class::Cruiser => "Cruiser",
         Class::Destroyer => "Destroyer",
         Class::Frigate => "Frigate",
+        Class::Corvette => "Corvette",
+        Class::CapitalIndustrial => "Capital industrial",
         Class::IndustrialCommand => "Industrial command",
         Class::Unknown => "Unknown ship",
         Class::Freighter => "Freighter",
         Class::Hauler => "Hauler",
         Class::Miner => "Miner",
+        Class::MiningDestroyer => "Mining destroyer",
+        Class::MiningFrigate => "Mining frigate",
         Class::Shuttle => "Shuttle",
         Class::Capsule => "Capsule",
     }
@@ -105,6 +109,10 @@ pub fn of(class: Class) -> (&'static str, &'static [u8]) {
         Class::Cruiser => symbol!("cruiser", r#"<path d="M8 3l4.5 4.500V13h-9V7.500z"/>"#),
         Class::Destroyer => symbol!("destroyer", r#"<path d="M8 3l5 5.500H3zM3 11.500h10"/>"#),
         Class::Frigate => symbol!("frigate", r#"<path d="M8 5l5 5.5H3z"/>"#),
+        Class::Corvette => symbol!(
+            "corvette",
+            r#"<path d="M4.8 9.800L8 6.500l3.200 3.300" fill="none"/>"#
+        ),
         Class::IndustrialCommand => symbol!(
             "industrial-command",
             r#"<path d="M5 2.5h6l2 2V14l-2-2.5H5L3 14V4.5z"/>"#
@@ -113,7 +121,8 @@ pub fn of(class: Class) -> (&'static str, &'static [u8]) {
             "unknown-ship",
             r#"<path d="M8 2l1.5 4.500L13.5 10v1.500l-4-.8V13h-3v-2.300l-4 .8V10l4-3.500z" fill-opacity="0"/>"#
         ),
-        Class::Freighter => symbol!(
+        // EVE has one for both.
+        Class::Freighter | Class::CapitalIndustrial => symbol!(
             "freighter",
             r#"<path d="M4.5 1.500h7l2 2v4.700h-11V3.500zM5.200 10.500h5.600l1.700 1.800-1.700 1.800H5.200l-1.700-1.800z"/>"#
         ),
@@ -122,6 +131,14 @@ pub fn of(class: Class) -> (&'static str, &'static [u8]) {
             r#"<path d="M5.5 3.500h5l2 2V10h-9V5.500zM3.5 12.800h9"/>"#
         ),
         Class::Miner => symbol!("miner", r#"<path d="M5.5 5h5l2 2v4.500h-9V7z"/>"#),
+        Class::MiningDestroyer => symbol!(
+            "mining-destroyer",
+            r#"<path d="M6.500 4.800h3L11 6.300v2.600H5V6.300zM5 11.500h6"/>"#
+        ),
+        Class::MiningFrigate => symbol!(
+            "mining-frigate",
+            r#"<path d="M6.500 6.200h3L11 7.700v2.600H5V7.700z"/>"#
+        ),
         Class::Shuttle => symbol!(
             "shuttle",
             r#"<path d="M2 10h2.800L8 6.500l3.200 3.500H14" fill="none"/>"#
