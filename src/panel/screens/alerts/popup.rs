@@ -1403,7 +1403,7 @@ mod tests {
         let mut tackles = crate::tackled::Tackles::default();
         tackles.held("Mia Hart", "Sabre [CORP] [Rook Dane]", None, 100);
         let card = Warning {
-            held: crate::tackled::held::Held::new(tackles.of("Mia Hart").unwrap()),
+            held: crate::tackled::held::Held::new(tackles.of("Mia Hart").unwrap(), None),
             stage: Stage::Held,
             is_full: true,
             has_line: true,
@@ -1423,7 +1423,7 @@ mod tests {
         tackles.held("Ben Holt", "Rook Dane", None, 100);
         tackles.held("Mia Hart", "Sabre [CORP] [Rook Dane]", None, 100);
         let card = |pilot: &str, is_full: bool, step: &str| Warning {
-            held: crate::tackled::held::Held::new(tackles.of(pilot).unwrap()),
+            held: crate::tackled::held::Held::new(tackles.of(pilot).unwrap(), None),
             stage: Stage::Held,
             is_full,
             has_line: is_full,

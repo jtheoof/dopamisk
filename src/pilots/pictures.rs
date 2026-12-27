@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 /// What's asked for, in pixels a side: the server has 32, 64, 128...
 const SIDE: u32 = 64;
+const LARGE: u32 = 512;
 const DAY: Duration = Duration::from_secs(24 * 3600);
 /// Pilots change their portraits, the rest stays the same.
 const PORTRAIT_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -28,6 +29,8 @@ pub enum Picture {
     /// The same of ore, ice and gas, without the empty edges it has there: a
     /// rock is small in its square, and nothing to see at 18 px.
     Ore(u32),
+    /// A ship in space, to be drawn large.
+    Render(u32),
     Blueprint(u32),
     BlueprintCopy(u32),
     /// What Triglavians and Sleepers left, which is taken apart.
@@ -48,11 +51,17 @@ impl Picture {
             Picture::Corporation(id) => format!("corporations/{id}/logo"),
             Picture::Alliance(id) => format!("alliances/{id}/logo"),
             Picture::Item(id) | Picture::Ore(id) => format!("types/{id}/icon"),
+            Picture::Render(id) => format!("types/{id}/render"),
             Picture::Blueprint(id) => format!("types/{id}/bp"),
             Picture::BlueprintCopy(id) => format!("types/{id}/bpc"),
             Picture::Relic(id) => format!("types/{id}/relic"),
         };
-        format!("{path}?size={SIDE}")
+        let side = if matches!(self, Picture::Render(_)) {
+            LARGE
+        } else {
+            SIDE
+        };
+        format!("{path}?size={side}")
     }
 
     fn file(self, dir: &Path) -> PathBuf {
@@ -61,6 +70,7 @@ impl Picture {
             Picture::Corporation(id) => format!("corporation-{id}"),
             Picture::Alliance(id) => format!("alliance-{id}"),
             Picture::Item(id) | Picture::Ore(id) => format!("item-{id}"),
+            Picture::Render(id) => format!("render-{id}"),
             Picture::Blueprint(id) => format!("blueprint-{id}"),
             Picture::BlueprintCopy(id) => format!("copy-{id}"),
             Picture::Relic(id) => format!("relic-{id}"),

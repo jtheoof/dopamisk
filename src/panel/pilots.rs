@@ -103,6 +103,8 @@ pub enum Viewer {
     NotificationFaces,
     /// Who of mine is held, and the ships.
     NotificationTackled,
+    /// The ships of a tackle in the Intel Scanner.
+    Scanner,
 }
 
 /// Pictures came while [`Viewer::Assets`] shows any. Those who observe

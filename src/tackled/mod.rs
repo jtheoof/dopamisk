@@ -5,7 +5,7 @@
 //! It's an alert that's there from the start, and what a rule can't do: its
 //! card stays for as long as they're held, and says what became of it.
 //!
-//! - `held`: what's known of it later, with the intel.
+//! - `held`: what's known of it later, over a d-scan and with the intel.
 //! - `message`: what's copied, for the user to paste.
 //! - `settings`: `[alerts.tackled]`.
 //! - `ships`: what my characters fly.
@@ -329,7 +329,6 @@ impl Tackles {
     }
 
     /// The last one of `pilot`, if it's still known.
-    #[cfg(test)]
     pub fn of(&self, pilot: &str) -> Option<&Tackle> {
         self.all.iter().find(|t| t.pilot == pilot)
     }

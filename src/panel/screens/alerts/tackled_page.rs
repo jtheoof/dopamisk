@@ -672,9 +672,9 @@ impl TackledPage {
                  {pilot}, {ship}, {system}, {tackler}, {tackler ship}, {tickers} and {dscan} \
                  stand for what is known. What isn't is left out, and a line with nothing known in it too. The \
                  game log doesn't say what ship you fly, EVE does, once a login allows it. {dscan} \
-                 is the link to a D-Scan you shared from the Intel Scanner in the last 10 \
-                 minutes. A D-Scan you copy while held has both buttons over it, too, and \
-                 there it's the link to that scan. A text copied once it's over says so: \"last \
+                 is the link to a D-Scan you copied while held and shared from the Intel \
+                 Scanner in the last 10 minutes. That scan has both buttons over it, too, and \
+                 there it's always the link to that one. A text copied once it's over says so: \"last \
                  held 4m ago\".",
             )
             .child(

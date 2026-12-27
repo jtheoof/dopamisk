@@ -131,6 +131,12 @@ impl DScan {
         self.items.iter().filter(is_ship).count()
     }
 
+    /// How many of its ships are of the type `name`, on grid or not.
+    pub fn ships_called(&self, name: &str) -> usize {
+        let is_one = |i: &&Item| i.category == Some(SHIP) && i.type_name == name;
+        self.items.iter().filter(is_one).count()
+    }
+
     /// The parts there's something in, most telling first.
     pub fn sections(&self, filter: Filter) -> Vec<Section> {
         let mut ships = Vec::new();

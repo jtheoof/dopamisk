@@ -17,7 +17,7 @@ use crate::panel::kit::{
 use crate::panel::screens::intel_rows::{on_zkillboard, options_label};
 use crate::panel::screens::Shared;
 use crate::panel::theme::{self, color, size, text, tokens};
-use crate::panel::tokens::Tokens;
+use crate::panel::tokens::{Tokens, HELD_SHIP};
 use crate::pilots;
 use crate::pilots::stats::Stats;
 use crate::pilots::tags::Mark;
@@ -31,7 +31,7 @@ use std::collections::{HashMap, HashSet};
 
 /// The lines shown of a part of a d-scan that lists things one by one.
 const LINES: usize = 100;
-const SHARE: &str = "Share on dscan.info";
+pub(super) const SHARE: &str = "Share on dscan.info";
 /// The group of a line: what's faint isn't on the lit up one.
 const LINE: &str = "line";
 
@@ -80,6 +80,13 @@ impl ScannerView {
                 this.stale = true;
                 cx.notify();
             }),
+            // The pictures of ships.
+            cx.observe(&shared.pilots, |this, _, cx| {
+                let scan = this.state.read(cx).scan();
+                if scan.is_some_and(|s| s.held.is_some()) {
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(
                 &name,
                 window,
@@ -91,6 +98,7 @@ impl ScannerView {
                 },
             ),
         ];
+        super::held::open_pictures(shared, cx);
         ScannerView {
             state,
             name,
@@ -527,7 +535,7 @@ impl ScannerView {
             let shortest = (0..count).min_by_key(|&i| stacks[i].0).unwrap_or(0);
             let stack = &mut stacks[shortest];
             stack.0 += part.lines.len().min(LINES) + 2;
-            stack.1.push(self.part(part, window, cx));
+            stack.1.push(self.part(part, scan, window, cx));
         }
         let stacks = stacks.into_iter().map(|(_, parts)| {
             column(size::S12)
@@ -580,13 +588,29 @@ impl ScannerView {
     }
 
     /// A part of a d-scan: its title and count, then its lines.
-    fn part(&self, part: &Section, window: &Window, cx: &App) -> AnyElement {
+    fn part(&self, part: &Section, scan: &DScan, window: &Window, cx: &App) -> AnyElement {
         let t = tokens(window, cx);
         let hover = color(t.hover);
         let some_on_grid = |l: &Line| l.count.is_some_and(|c| c.on_grid > 0 && c.on_grid < c.all);
         let grids = part.lines.iter().any(some_on_grid);
         let far = part.lines.iter().any(|l| l.distance.is_some());
+        let held = self.state.read(cx).scan().and_then(|s| s.held.as_ref());
+        let held = held.filter(|_| part.title == "Ships");
+        let now = pilots::now();
+        let red = color(t.alarm);
         let line = |(i, line): (usize, &Line)| {
+            let mark = held.and_then(|h| h.mark(&line.name, scan, now));
+            // What's cut off, and what's said of it, are in its tooltip.
+            let is_one_of = mark.as_ref().is_some_and(|m| m.is_one_of);
+            // Dim words are too faint on the red.
+            let is_marked = mark.is_some();
+            let named = (!line.names.is_empty()).then(|| names(&line.names));
+            let tip = mark
+                .as_ref()
+                .map(|m| m.tip.clone())
+                .into_iter()
+                .chain(named);
+            let tip = tip.collect::<Vec<_>>().join("\n");
             let id = |what: &str| SharedString::from(format!("{}-{what}-{i}", part.title));
             let grid = line.count.filter(|_| some_on_grid(line));
             let amount = match (line.count, line.distance) {
@@ -605,20 +629,40 @@ impl ScannerView {
                 .mx(-size::S8)
                 .text_size(text::DETAIL)
                 .hover(|s| s.bg(hover))
-                .when(!line.names.is_empty(), |d| d.tip(names(&line.names)))
-                .child(
-                    div()
+                .when(!tip.is_empty(), |d| d.tip(tip))
+                .when(mark.is_some(), |d| {
+                    let edge = div().absolute().left_0().top_0().bottom_0();
+                    d.relative()
+                        .bg(color(t.alarmed(HELD_SHIP)))
+                        .child(edge.w(size::HELD_EDGE).bg(red))
+                })
+                .child(match mark {
+                    None => div()
                         .flex_1()
                         .min_w_0()
                         .child(Truncated::new(id("name"), line.name.clone())),
-                )
-                .when(!line.detail.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(self.secondary_line(id("detail"), line.detail.clone())),
-                    )
+                    Some(mark) => div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(size::S12)
+                        .child(div().flex_none().child(line.name.clone()))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(color(t.text_strong))
+                                .child(mark.says),
+                        ),
+                })
+                // The words on one of several need its room.
+                .when(!line.detail.is_empty() && !is_one_of, |d| {
+                    let (id, says) = (id("detail"), line.detail.clone());
+                    let place = div().flex_1().min_w_0();
+                    d.child(match is_marked {
+                        true => place.child(Truncated::new(id, says)),
+                        false => place.child(self.secondary_line(id, says)),
+                    })
                 })
                 .when(grids, |d| {
                     let text = grid.map(|c| format!("{} on grid", thousands(c.on_grid as u64)));
@@ -628,7 +672,7 @@ impl ScannerView {
                             .flex_none()
                             .min_w(size::ON_GRID)
                             .justify_end()
-                            .text_color(color(t.text_secondary))
+                            .when(!is_marked, |d| d.text_color(color(t.text_secondary)))
                             .group_hover(LINE, |s| s.text_color(color(t.text)))
                             .children(text),
                     )
@@ -981,6 +1025,8 @@ impl Render for ScannerView {
                 _ => self.empty(window, cx),
             }
         };
+        let held = self.held(width < size::SCANNER_LABELS, window, cx);
+        self.ask_ships(window, cx);
         let status = status.map(|status| {
             let (text, tone): (SharedString, _) = match &status {
                 Status::Busy(text) | Status::Done(text) => ((*text).into(), Tone::Secondary),
@@ -1006,6 +1052,7 @@ impl Render for ScannerView {
             .flex()
             .flex_col()
             .child(self.top(width < size::SCANNER_LABELS, cx))
+            .children(held)
             .child(
                 div()
                     .relative()
