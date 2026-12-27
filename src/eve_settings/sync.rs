@@ -441,17 +441,21 @@ pub fn plan(
             left_out: &opts.left_out,
             closed: &closed,
         };
-        let data = if choice.is_whole() {
+        let of_character = Some(&step.source) == src_char.as_ref();
+        let own = match &base {
+            Some(base) => {
+                staged.watch(base);
+                Some(read(layout, base)?)
+            }
+            None => None,
+        };
+        let keeps_themes = || {
+            !of_character && (own.as_ref()).is_some_and(|own| choose::has_other_themes(src, own))
+        };
+        let data = if choice.is_whole() && !keeps_themes() {
             src.clone()
         } else {
-            let own = match &base {
-                Some(base) => {
-                    staged.watch(base);
-                    Some(read(layout, base)?)
-                }
-                None => None,
-            };
-            let groups = match Some(&step.source) == src_char.as_ref() {
+            let groups = match of_character {
                 true => Group::CHARACTER,
                 false => Group::ACCOUNT,
             };
@@ -465,6 +469,60 @@ pub fn plan(
         };
         staged.write(step.target.clone(), data);
         steps.push(step);
+    }
+
+    // A custom theme is no use to a character whose account doesn't have it.
+    let main_theme = match &src_char {
+        Some(file) if !do_user && opts.copies(&[Group::ColourTheme]) => {
+            choose::custom_theme_of(source_data(file))
+        }
+        _ => None,
+    };
+    let from = src_user_file.as_ref().and_then(|f| layout.existing(f));
+    if let (Some(_), Some(from)) = (main_theme, from) {
+        staged.watch(&from);
+        let themes = read(layout, &from)?;
+        for &id in targets.iter().filter(|id| **id != source) {
+            let name = scan.name(id);
+            let Some(to) = scan.user_file(accounts, id) else {
+                skips.push(format!(
+                    "{name}'s custom colour theme: account not known (map it under Accounts)"
+                ));
+                continue;
+            };
+            if Some(&to) == src_user_file.as_ref() || !planned.insert(to.clone()) {
+                continue;
+            }
+            let Some(base) = layout
+                .existing(&to)
+                .filter(|_| to.parent().is_some_and(Path::is_dir))
+            else {
+                skips.push(format!(
+                    "{name}'s custom colour theme: no account settings yet"
+                ));
+                continue;
+            };
+            staged.watch(&base);
+            let new = choose::with_themes(&themes, &read(layout, &base)?).map_err(|e| {
+                format!(
+                    "can't add the colour theme to {}: {e}; nothing changed",
+                    layout.show(&base)
+                )
+            })?;
+            let Some(data) = new else { continue };
+            let account = accounts.of(&name).map(|a| a.label()).unwrap_or_default();
+            steps.push(CopyStep {
+                source: from.clone(),
+                target: to.clone(),
+                label: format!("only the custom colour themes, account {account}"),
+                base: match base == to {
+                    true => Base::Target,
+                    false => Base::Default,
+                },
+                without: Vec::new(),
+            });
+            staged.write(to, data);
+        }
     }
 
     Ok(Plan {
@@ -1330,6 +1388,56 @@ mod tests {
             plan.skips,
             vec!["Loner's account settings: same account (Main) as Main"]
         );
+    }
+
+    #[test]
+    fn a_custom_theme_goes_with_characters_copied_alone() {
+        use marshal::test_util::*;
+
+        let mut f = fixture("theme");
+        let id = "a5bc3bf9-15ce-49e6-bc02-2eab1ff44e4a";
+        let theme = |id: &str| dict(vec![(s("id"), s(id))]);
+        let account = |themes: Vec<Node>| {
+            let themes = Node::Seq {
+                op: 0x15,
+                items: themes,
+            };
+            let themes = setting(dict(vec![(s("themes"), themes)]));
+            let ui = dict(vec![(s("custom_color_themes"), themes)]);
+            marshal::dump(&dict(vec![(s("ui"), ui)]))
+        };
+        let def = f.scan.layout.default_dir();
+        let windows = dict(vec![(s("wndColorThemeID"), setting(s(id)))]);
+        let main = marshal::dump(&dict(vec![(s("windows"), windows)]));
+        std::fs::write(def.join("core_char_1.dat"), main).unwrap();
+        std::fs::write(def.join("core_user_10.dat"), account(vec![theme(id)])).unwrap();
+        std::fs::write(def.join("core_user_20.dat"), account(vec![theme("own")])).unwrap();
+        let plan_of = |f: &Fixture, left_out: Vec<Group>| {
+            let options = Options {
+                left_out,
+                ..Options::default()
+            };
+            plan(&f.scan, &f.accounts, 1, &[2, 3, 4], options).unwrap()
+        };
+        let accounts_written = |plan: &Plan| -> Vec<Vec<u8>> {
+            let user = |path: &Path| path.to_string_lossy().contains("core_user_");
+            let writes = plan.staged.writes.iter().filter(|(path, _)| user(path));
+            writes.map(|(_, data)| data.clone()).collect()
+        };
+        // Once for the account of both, next to its own.
+        let only_characters = Group::ACCOUNT.to_vec();
+        let plan = plan_of(&f, only_characters.clone());
+        let written = accounts_written(&plan);
+        assert_eq!(written, [account(vec![theme("own"), theme(id)])]);
+        let unknown = "Loner's custom colour theme: account not known";
+        assert!(plan.skips.iter().any(|skip| skip.starts_with(unknown)));
+        // Not without the theme.
+        let mut left_out = only_characters.clone();
+        left_out.push(Group::ColourTheme);
+        assert!(accounts_written(&plan_of(&f, left_out)).is_empty());
+        // Nor if the main's account isn't known: that was never needed for it.
+        f.accounts.unassign("Main");
+        assert!(accounts_written(&plan_of(&f, only_characters)).is_empty());
     }
 
     #[test]

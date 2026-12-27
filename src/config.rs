@@ -986,67 +986,72 @@ impl ScanSettings {
 
 /// `[sync]` table: what the Sync tab copies from the main.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "StoredSync")]
+#[serde(from = "StoredSync", into = "StoredSync")]
 pub struct SyncSettings {
     /// Sync automatically once every client has closed after Dopamisk's
     /// "Stop EVE Clients" (tray menu or Sync tab).
-    #[serde(default)]
     pub after_stop: bool,
     /// What isn't copied: each character and account keeps its own.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub leave_out: Vec<Group>,
     /// What's copied too though it's each character's own: its ships' and
     /// drones' setup, its route...
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub own: Vec<Own>,
     /// First unescape overview filter names saved with escaped tags in
     /// the main's own files.
-    #[serde(default = "default_true")]
     pub fix_tags: bool,
     /// Cycle-list characters not synced to.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skip: Vec<String>,
     /// How many backups of every settings profile to keep (1 to 100);
     /// one is made before each write.
-    #[serde(default = "default_backups")]
     pub backups: usize,
     /// Chat channels of the main's that not everybody gets.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub channels: Vec<ChannelRule>,
 }
 
-/// [`SyncSettings`] as read: also those of before 2.1, which had one choice
+/// [`SyncSettings`] in the file: also those of before 2.1, which had one choice
 /// between both files.
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct StoredSync {
     #[serde(default)]
     after_stop: bool,
     /// "both", "char-only" or "user-only".
+    #[serde(default, skip_serializing)]
     what: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     leave_out: Vec<Group>,
+    /// The colour theme is copied though Everything Else isn't: it was a part
+    /// of that before, and still is where this isn't said.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    colour_theme: bool,
     /// All of what's now chosen by `own`.
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     full: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     own: Vec<Own>,
     #[serde(default = "default_true")]
     fix_tags: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     skip: Vec<String>,
     #[serde(default = "default_backups")]
     backups: usize,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     channels: Vec<ChannelRule>,
 }
 
 impl From<StoredSync> for SyncSettings {
     fn from(s: StoredSync) -> Self {
-        let leave_out = match s.what.as_deref() {
+        let mut leave_out = match s.what.as_deref() {
             Some("char-only") => Group::ACCOUNT.to_vec(),
             Some("user-only") => Group::CHARACTER.to_vec(),
             _ => s.leave_out,
         };
+        let theme = Group::ColourTheme;
+        if leave_out.contains(&Group::OtherCharacter)
+            && !leave_out.contains(&theme)
+            && !s.colour_theme
+        {
+            leave_out.push(theme);
+        }
         // Of the files that were copied alone.
         let whole = Own::ALL
             .iter()
@@ -1064,6 +1069,24 @@ impl From<StoredSync> for SyncSettings {
             after_stop: s.after_stop,
             leave_out,
             own,
+            fix_tags: s.fix_tags,
+            skip: s.skip,
+            backups: s.backups,
+            channels: s.channels,
+        }
+    }
+}
+
+impl From<SyncSettings> for StoredSync {
+    fn from(s: SyncSettings) -> Self {
+        let copies = |g: Group| !s.leave_out.contains(&g);
+        StoredSync {
+            colour_theme: copies(Group::ColourTheme) && !copies(Group::OtherCharacter),
+            after_stop: s.after_stop,
+            what: None,
+            leave_out: s.leave_out,
+            full: false,
+            own: s.own,
             fix_tags: s.fix_tags,
             skip: s.skip,
             backups: s.backups,
@@ -2261,6 +2284,21 @@ mod tests {
         assert_eq!(accounts.leave_out, Group::CHARACTER);
         assert_eq!(accounts.own, [Own::HudPositions, Own::WeaponGroups]);
         assert!(!accounts.options().copies_characters());
+
+        // The colour theme was a part of Everything Else.
+        let read = |text: &str| toml::from_str::<SyncSettings>(text).unwrap();
+        let other = "leave_out = [\"other-character\"]";
+        let both = [Group::OtherCharacter, Group::ColourTheme];
+        assert_eq!(read(other).leave_out, both);
+        assert_eq!(read("leave_out = [\"sound\"]").leave_out, [Group::Sound]);
+        // Copied alone since, that stays so.
+        for leave_out in [vec![Group::OtherCharacter], vec![Group::ColourTheme]] {
+            let alone = SyncSettings {
+                leave_out,
+                ..SyncSettings::default()
+            };
+            assert_eq!(read(&toml::to_string(&alone).unwrap()), alone);
+        }
 
         // An older config without [sync] gets the defaults: fix tags on,
         // nothing automatic.
