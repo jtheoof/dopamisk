@@ -475,17 +475,27 @@ if it's mined out, its place empty if the name doesn't say what's there), its
 name, and how it is at the right. The name's tooltip says who told of it and
 when. A press, Enter or Space opens it, one at a time, to 20 px lines in line
 with its name: for each ore the m³ of a unit and about how many ISK a m³ is
-worth, how long it takes to come back, and the source. The card gets longer at
-its bottom, so its rows stay where they are. Without room there the sites
-scroll, and it only grows at its top if what's open wouldn't fit. A card with
-sites is never the narrow one: their names are long.
+worth, how long it takes to come back, and the source. Of a site whose contents
+are known (`docs/eve-data.md`) it says instead what a full one holds: "13M m³, 232
+ISK per m³", its ores without their grades, dearest first, each with its m³ and
+what one is worth in `text-secondary`, "17M m³ · 158", and its ISK, and its name
+"In the Game" if it's listed by its array's. While it's available its row then
+says "up to 3.02B" and not "Available": never more than that, as nobody knows how
+much is left. It's "about 56M" where the amounts are from before EVE changed its
+ore sites, and a line under "Full Site" says so in `text-secondary`, "From before
+Catalyst (June 2024)". The tooltip of "about" says what that means. Without
+contents, a site named after its one ore says "about 240 ISK per m³". The open row
+has the pickaxe at its right, 24 px, "Open in Mining", if there's something to
+open. The card gets longer at its bottom, so its rows stay where they are. Without
+room there the sites scroll, and it only grows at its top if what's open wouldn't
+fit. A card with sites is never the narrow one: their names are long.
 
 The price is EVE's average one, "about" as it's no offer. The compressed
 ore's by the m³ of the raw one, as raw ore is hardly traded, or the raw one's if
 the player chose that for new mining sessions; where EVE has none, the other
 one's, and the `?` beside it says so. "Unknown" without either. A site named
-after a mineral says "For Mexallon", and has no price: nobody mines a mineral,
-and at 0.01 m³ a unit it would read far too high next to the ores.
+after a mineral has the ore its array brings, never the mineral: nobody mines
+one, and at 0.01 m³ a unit it would read far too high next to the ores.
 
 In the legend the rings are "Upgrade installed" if that's so of all those
 shown, or else "Could be there".
@@ -1126,6 +1136,12 @@ A line under the tabs says once how it knows the site, with a `×`; if it can't 
 left edge is orange and it asks, with "It's Another Site" and "Same Site", and nothing
 is lost if nobody answers.
 
+**A full site** (Mining), opened from the map, has a tab with the `map` icon before its
+name, always last, and there's only one. It's no session: the ring is empty and says "Full",
+the title is "A Full Site, Not Scanned Yet", the number is "up to 3.02B ISK", and beside it
+"When You're There" says what to do. It can't be renamed, and its menu closes a tab, not a
+session. The first scan or ore in that system takes its place.
+
 **What the numbers are at** (Mining). One quiet choice for all of a session's ISK is in
 `text-secondary` in line with the title of the first number, at its right: "Prices:
 Compressed", with what's not usual after it, "Compressed, 90%". It has a caret, and opens
@@ -1605,7 +1621,7 @@ left, by Back as by anything else.
 | Map | a tab with the system picked, or none; for Nearby also what it's around |
 | Intel Scanner | each scan, also one that opens by a copy; the options |
 | Intel | Messages, and the messages of one system |
-| Mining | each session |
+| Mining | each session, and the site opened from the map |
 | Assets | one: nothing to go back to |
 
 The dock and the notifications aren't windows one goes around in.

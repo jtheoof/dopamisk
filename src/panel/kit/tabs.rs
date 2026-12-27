@@ -19,6 +19,7 @@ use gpui::{
     Window,
 };
 use gpui_component::Icon;
+use gpui_kit_assets::IconName;
 
 use super::{icons, Tip as _};
 use crate::panel::theme::{color, size, text, tokens};
@@ -32,6 +33,8 @@ pub struct TabName {
     /// Where: the rest of it stays. None is at its end.
     pub cut: Option<Range<usize>>,
     pub tip: SharedString,
+    /// Before it, if it's of another kind than the others.
+    pub icon: Option<IconName>,
 }
 
 #[derive(IntoElement)]
@@ -252,7 +255,12 @@ impl RenderOnce for Tabs {
                             })
                         })
                         .map(|d| match name {
-                            Some(name) => d.children(parts(name)),
+                            Some(name) => d
+                                .children(name.icon.map(|icon| {
+                                    let icon = Icon::new(icon).size(size::ICON_SMALL);
+                                    icon.flex_none().mr(size::S4)
+                                }))
+                                .children(parts(name)),
                             None => d.child(label.clone()),
                         }),
                 )
@@ -354,6 +362,10 @@ fn widths(name: &TabName, closes: bool, window: &Window, cx: &App) -> (Pixels, P
         around + size::TAB_CLOSE
     } else {
         around
+    };
+    let around = match name.icon {
+        Some(_) => around + size::ICON_SMALL + size::S4,
+        None => around,
     };
     let [before, _, after] = split(name);
     let kept = measure(before) + measure(after) + size::TAB_CUT;

@@ -11,6 +11,7 @@ use super::MiningWindowView;
 use crate::eve_data::universe;
 use crate::mining::sessions::Tab;
 use crate::panel::kit::{icons, set_text, InputEvent, InputState, MenuItem, TabName, TextInput};
+use crate::panel::mining::FULL;
 use crate::panel::theme::size;
 use crate::panel_bridge::{self, UiRequest};
 
@@ -25,6 +26,9 @@ pub struct Renaming {
 pub fn on_tab(tab: &Tab) -> TabName {
     let title = tab.title.text.clone();
     let mut tip = title.clone();
+    if tab.id == FULL {
+        tip += "\nFrom the map: no session yet";
+    }
     if tab.is_named {
         tip += &format!("\n{}", tab.usual);
     }
@@ -32,6 +36,7 @@ pub fn on_tab(tab: &Tab) -> TabName {
         tip += &format!("\nBegan {began}, EVE time");
     }
     TabName {
+        icon: (tab.id == FULL).then_some(icons::MAP),
         text: title.into(),
         cut: tab.title.cut.clone(),
         tip: tip.into(),
@@ -60,7 +65,7 @@ impl MiningWindowView {
     }
 
     pub(super) fn rename(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.shown.tabs.get(tab) else {
+        let Some(tab) = self.shown.tabs.get(tab).filter(|tab| tab.id != FULL) else {
             return;
         };
         let (id, was) = (tab.id, tab.title.text.clone());
@@ -119,7 +124,10 @@ impl MiningWindowView {
         let rename = MenuItem::new("Rename", move |window, cx| {
             let _ = view.update(cx, |v, cx| v.rename(i, window, cx));
         });
-        let mut names = vec![rename.icon(icons::EDIT)];
+        let mut names = Vec::new();
+        if id != FULL {
+            names.push(rename.icon(icons::EDIT));
+        }
         if tab.is_named {
             names.push(MenuItem::new("Use Site's Name", move |_, cx| {
                 ours.update(cx, |m, cx| m.rename_session(id, "", cx));
@@ -140,7 +148,11 @@ impl MiningWindowView {
             };
             vec![MenuItem::new("Show on Map", show).icon(icons::MAP)]
         });
-        let close = MenuItem::new("Close Session", move |_, cx| {
+        let label = match id {
+            FULL => "Close Tab",
+            _ => "Close Session",
+        };
+        let close = MenuItem::new(label, move |_, cx| {
             close.update(cx, |m, cx| m.close_sessions(&[id], cx));
         });
         let mut groups = vec![names];

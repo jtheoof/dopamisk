@@ -47,6 +47,7 @@ use crate::map::popup::{
 use crate::map::search::{self, Found};
 use crate::map::ships::{self, Class};
 use crate::map::watch::Eye;
+use crate::mining::full::ores;
 use crate::mining::settings::Filter;
 use crate::panel::app::show_screen;
 use crate::panel::kit::frame;
@@ -1917,9 +1918,15 @@ impl MapView {
         let side = |side: f32| (side * window.scale_factor()).round() as u32;
         // The card's first, then what the map has most.
         let card = map.picked.and_then(|picked| map.sites.get(&picked));
-        let card = card.into_iter().flatten().flat_map(|site| &site.ores);
+        let contents = crate::eve_data::contents();
+        let card = card.into_iter().flatten().flat_map(|site| {
+            let full = site.holds.map(ores).unwrap_or_default();
+            let mined = site.ores.iter().map(|id| contents.mined_for(*id));
+            let own = site.ores.first().copied().into_iter();
+            own.chain(mined).chain(full).collect::<Vec<u32>>()
+        });
         let mut pictures: Vec<(Picture, u32)> = Vec::new();
-        for &ore in card {
+        for ore in card {
             let picture = (Picture::Ore(ore), side(size::POPUP_PICTURE.into()));
             if !pictures.contains(&picture) {
                 pictures.push(picture);

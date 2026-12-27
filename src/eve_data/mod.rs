@@ -3,12 +3,14 @@
 //! (`overview`), and English words to tell names from plain talk (`words`). From `assets/eve/`, made by
 //! `scripts/eve-data.py`; see `docs/eve-data.md`.
 
+pub mod contents;
 pub mod overview;
 pub mod sites;
 pub mod types;
 pub mod universe;
 pub mod words;
 
+use contents::Contents;
 use overview::Listed;
 use sites::Sites;
 use std::sync::OnceLock;
@@ -32,6 +34,12 @@ pub fn types() -> &'static Types {
 pub fn sites() -> &'static Sites {
     static DATA: OnceLock<Sites> = OnceLock::new();
     DATA.get_or_init(|| Sites::load(types()).expect("assets/eve/sites.json"))
+}
+
+/// What a full site holds, for those that's known of. Read on first use.
+pub fn contents() -> &'static Contents {
+    static DATA: OnceLock<Contents> = OnceLock::new();
+    DATA.get_or_init(|| Contents::load(sites()).expect("assets/eve/contents.json"))
 }
 
 /// Every group an overview's filter can show. Read on first use.

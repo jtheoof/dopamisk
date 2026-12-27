@@ -13,7 +13,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use super::menu::From;
 use super::MapView;
 use crate::clock::ago;
-use crate::eve_data::{self, types::Types};
+use crate::eve_data::{self, contents::Full, types::Types};
 use crate::intel::popup::{Most, Popup};
 use crate::intel::positions::now;
 use crate::intel::state::{Dated, Replaced};
@@ -22,9 +22,13 @@ use crate::map::colors::Mode;
 use crate::map::mining;
 use crate::map::popup::{contains, make_room, overlaps, place, Area, Room, Side, Spot, XY};
 use crate::mining::book::{Now, Site, Source};
+use crate::mining::full::{amount, each_m3, each_there, families, from, ores, source, up_to};
 use crate::mining::price::{Priced, Prices, Terms};
 use crate::mining::time::span;
-use crate::panel::kit::{frame, icons, square, Button, ButtonRow, HelpIcon, Link, Truncated};
+use crate::mining::words::short;
+use crate::panel::kit::{
+    frame, icons, square, Button, ButtonRow, HelpIcon, Link, Tip as _, Truncated,
+};
 use crate::panel::pilots::Drawn;
 use crate::panel::screens::intel_card;
 use crate::panel::screens::map::canvas::Shown;
@@ -169,17 +173,31 @@ fn sites_high(sites: usize) -> f32 {
     rows_high(sites.min(SITES) + usize::from(sites > SITES))
 }
 
-/// And what's known of one, under its row: two lines for each ore, one for
-/// each mineral, how long it takes to come back if that's known, and who
-/// told of it.
+/// And what's known of one, under its row: what a full one holds, all of it,
+/// by ore, and what it's called in the game; or else two lines for each ore
+/// and one for each mineral. Then how long it takes to come back if that's
+/// known, and who told of it.
 fn site_high(site: &Site) -> f32 {
     let sites = eve_data::sites();
-    let ores = site.ores.iter();
-    let ores: usize = ores
-        .map(|id| if sites.is_mineral(*id) { 1 } else { 2 })
-        .sum();
+    let named = site.ores.iter();
+    let ores: usize = match site.holds {
+        Some(full) => {
+            let lines = [source(full).is_some(), is_upgrade(full, site)];
+            1 + ores(full).len() + lines.into_iter().filter(|is| *is).count()
+        }
+        None => named
+            .map(|id| eve_data::contents().mined_for(*id))
+            .map(|id| if sites.is_mineral(id) { 1 } else { 2 })
+            .sum(),
+    };
     let lines = ores + usize::from(site.respawn.is_some()) + 1;
     lines as f32 * f32::from(size::MAP_FACT) + f32::from(size::S4)
+}
+
+/// Whether it's called after the hub upgrade that brings it, and not as in
+/// the game.
+fn is_upgrade(full: &Full, site: &Site) -> bool {
+    full.name != site.name
 }
 
 /// A site of a system: its name, and which of those so called.
@@ -1031,6 +1049,23 @@ impl MapView {
             .vertical_scrollbar(&self.sites_scroll)
     }
 
+    /// How `site` is, at the right of its row.
+    fn said_of(&self, site: &Site, cx: &gpui::App) -> String {
+        let map = self.state.read(cx);
+        let prices = Prices {
+            each: &map.prices.each,
+            terms: map.shared.config(cx).mining.terms(),
+        };
+        // How much of it is left isn't known: no more than all.
+        let holds = site.holds.filter(|_| site.now == Now::Available);
+        let worth = holds.and_then(|full| up_to(full, &amount(full, prices)));
+        // Without that, at least whether it's worth the trip.
+        let each = each_there(site, prices);
+        let is_there = site.now == Now::Available && site.holds.is_none();
+        let each = (is_there && each > 0.).then(|| format!("about {} ISK per m³", short(each)));
+        worth.or(each).unwrap_or_else(|| state(site, now()))
+    }
+
     /// The row of the site at `i`, with what's known of it if it's open, and
     /// whether the keyboard is on it.
     fn site(
@@ -1043,9 +1078,16 @@ impl MapView {
     ) -> (Div, bool) {
         let (site, key, now) = (&sites[i], site_key(sites, i), now());
         let open = self.site_open.as_ref() == Some(&key);
-        let state = state(site, now);
-        let gone = matches!(site.now, Now::Mined(_));
+        let holds = site.holds;
         let map = self.state.read(cx);
+        // As a new session's.
+        let terms = map.shared.config(cx).mining.terms();
+        let prices = Prices {
+            each: &map.prices.each,
+            terms,
+        };
+        let state = self.said_of(site, cx);
+        let gone = matches!(site.now, Now::Mined(_));
         let sources = &map.shared.config(cx).mining.sources;
         let who = match &site.source {
             Source::Scan => "Probe Scanner",
@@ -1092,9 +1134,102 @@ impl MapView {
             } else {
                 inset
             };
-            let prices = map.ore_prices(cx);
+            let full = holds.map(|full| {
+                let all = amount(full, prices);
+                let m3 = format!("{} m³", short(all.m3));
+                let says = match each_m3(&all) {
+                    Some(each) => format!("{m3}, {each}"),
+                    None => m3,
+                };
+                let help = format!(
+                    "What it holds when nobody mined there yet, at EVE's average prices of {} \
+                     ore {}{}. How much is left isn't known. {}",
+                    terms.prices.label().to_lowercase(),
+                    map.prices.over(now),
+                    match terms.pays() {
+                        100 => String::new(),
+                        pays => format!(", {pays}% of them as in the settings"),
+                    },
+                    from(full),
+                );
+                let label = div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(size::S4)
+                    .child(label("Full Site"))
+                    .child(HelpIcon::new("full-help", help));
+                let strong = || div().flex_none().text_color(color(t.text_strong));
+                let ores = families(full, prices).into_iter().map(|family| {
+                    let isk = match family.amount.isk > 0. {
+                        true => short(family.amount.isk),
+                        false => "–".into(),
+                    };
+                    let name = div()
+                        .flex()
+                        .flex_1()
+                        .items_center()
+                        .min_w_0()
+                        .gap(size::S4)
+                        .children(pictures.then(|| picture(Some(&family.ore), false)))
+                        .child(div().min_w_0().truncate().child(family.name))
+                        .text_color(color(t.text_strong));
+                    // What each m³ is worth, as in the line over them.
+                    let m3 = format!("{} m³", short(family.amount.m3));
+                    let m3 = match family.amount.isk > 0. {
+                        true => {
+                            let each = family.amount.isk / family.amount.m3.max(1.);
+                            format!("{m3} · {}", short(each))
+                        }
+                        false => m3,
+                    };
+                    line()
+                        .child(name)
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_color(color(t.text_secondary))
+                                .child(m3),
+                        )
+                        .child(strong().flex().justify_end().w(size::SITE_ISK).child(isk))
+                });
+                let called = is_upgrade(full, site).then(|| {
+                    let name = Truncated::new("site-in-game", full.name.clone());
+                    line()
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_color(color(t.text_secondary))
+                                .child("In the Game"),
+                        )
+                        .child(div().min_w_0().child(name))
+                });
+                let mut lines = vec![line().child(label).child(strong().child(says))];
+                lines.extend(source(full).map(|said| {
+                    let said = Truncated::new("full-source", said);
+                    let quiet = div().min_w_0().text_color(color(t.text_secondary));
+                    line().child(quiet.child(said))
+                }));
+                lines.extend(ores);
+                lines.extend(called);
+                lines
+            });
+            // Its ores are said already.
+            // For one ore it's what EVE says, whatever a buyer pays.
+            let prices = Prices {
+                terms: Terms {
+                    prices: map.ore_prices(cx),
+                    ..Terms::default()
+                },
+                ..prices
+            };
             let over = map.prices.over(now);
-            let ores = site.ores.iter().flat_map(|ore| {
+            let named: &[u32] = if full.is_some() { &[] } else { &site.ores };
+            // An array is called after a mineral: that says nothing of what
+            // to mine there.
+            let named = named.iter().map(|id| eve_data::contents().mined_for(*id));
+            let ores = named.flat_map(|ore| {
+                let ore = &ore;
                 let name = eve_data::types().get(*ore).map_or("", |t| t.name.as_str());
                 // Nobody mines a mineral, and by its m³ it'd be worth far
                 // more than any ore.
@@ -1102,13 +1237,6 @@ impl MapView {
                 let called = match mineral {
                     true => format!("For {name}"),
                     false => name.to_string(),
-                };
-                let prices = Prices {
-                    each: &map.prices.each,
-                    terms: Terms {
-                        prices,
-                        ..Terms::default()
-                    },
                 };
                 let worth = prices.worth(*ore);
                 let help = price_help(
@@ -1129,7 +1257,9 @@ impl MapView {
                     .gap(size::S4)
                     .children((several && pictures).then(|| picture(Some(ore), false)))
                     .child(div().min_w_0().truncate().child(called));
-                let volume = mining::volume(*ore).unwrap_or_default();
+                // A mineral's m³ say nothing of the ore's.
+                let volume = mining::volume(*ore).filter(|_| !mineral);
+                let volume = volume.unwrap_or_default();
                 let price = div()
                     .flex()
                     .flex_none()
@@ -1163,11 +1293,34 @@ impl MapView {
                 // In line with its name.
                 .pl(inset)
                 .pr(ASIDE)
+                .children(full.into_iter().flatten())
                 .children(ores)
                 .children(respawn)
                 .child(source)
         });
         let icon = pictures.then(|| picture(site.ores.first(), gone));
+        // Alone in its process, the map has no Mining window.
+        let alone = map.shared.status.read(cx).one_window;
+        let place = (self.sites_of).map(|i| eve_data::universe().systems[i].id);
+        let mining = map.shared.mining.clone();
+        let mines = place.filter(|_| open && !alone).and_then(|place| {
+            let session = mining.read(cx).session_of(site, place).is_some();
+            let tip = match session {
+                true => "Show your session there",
+                false => "See what it holds in the Mining window",
+            };
+            (session || holds.is_some()).then(|| {
+                let site = site.clone();
+                Button::icon_only("open-mining", icons::MINING, "Open in Mining")
+                    .small()
+                    .tip(format!("Open in Mining\n{tip}"))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        mining.update(cx, |m, cx| m.open_site(site.clone(), place, cx));
+                        panel_bridge::request(UiRequest::ShowMining);
+                    })
+            })
+        });
 
         let id = ElementId::from(("site", i));
         let focus =
@@ -1217,9 +1370,16 @@ impl MapView {
             )
             .child({
                 let ink = if gone { t.text_secondary } else { t.text };
-                let said = div().flex_none().ml(size::S4).child(state);
+                let why = holds.filter(|full| site.now == Now::Available && source(full).is_some());
+                let said = div().id(("site-said", i)).child(state);
+                let said = match why {
+                    Some(full) => said.tip(from(full)),
+                    None => said,
+                };
+                let said = div().flex_none().ml(size::S4).child(said);
                 intel_card::inked(said, ink, t)
             })
+            .children(mines)
             .when(ring, |d| d.child(frame::edge_ring(color(t.border_primary))));
         let drawn = div().flex().flex_col().flex_none().child(row);
         (drawn.children(known), ring)
@@ -1333,6 +1493,7 @@ mod tests {
             name: name.into(),
             kind: Kind::Ore,
             ores,
+            holds: None,
             now: Now::Available,
             respawn,
             source: Source::Copied,
