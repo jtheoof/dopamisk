@@ -637,7 +637,7 @@ impl MiningSourcesView {
             )
             .child(
                 Checkbox::new("watch-copies")
-                    .label("Take Sites from What I Copy")
+                    .label("Take Copied Sites")
                     .checked(on)
                     .on_change(move |on, _, cx| {
                         shared.edit(cx, move |c| c.mining.watch_copies = on)

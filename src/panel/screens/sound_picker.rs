@@ -184,7 +184,7 @@ impl SoundPicker {
     /// What asks for a file. `picker`: this one.
     pub fn button(picker: &Entity<Self>) -> Button {
         let picker = picker.clone();
-        Button::new("pick", "Use My Own File")
+        Button::new("pick", "Choose Another File")
             .on_click(move |_, window, cx| picker.update(cx, |p, cx| p.pick_file(window, cx)))
     }
 
@@ -205,7 +205,7 @@ impl SoundPicker {
 fn sounds(installed: &[Theme], chosen: &Played, or_none: bool) -> Vec<Group<Choice<Played>>> {
     let ours = BuiltIn::ALL.map(|b| Choice::new(Played::BuiltIn(b), b.label()));
     let none = or_none.then(|| Choice::new(Played::Nothing, "No Sound"));
-    let own = Choice::new(Played::File, "My Own File");
+    let own = Choice::new(Played::File, "Chosen File");
     let mut groups = vec![
         Group::new("General", none.into_iter().chain([own]).collect()),
         Group::new("Dopamisk", ours.into()),

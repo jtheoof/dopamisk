@@ -1006,7 +1006,7 @@ impl MapView {
         let whose = match map.chosen() {
             Some(name) if map.main(cx).is_none() => format!("{name}, not in the game"),
             Some(name) => name.to_string(),
-            None => "my main".into(),
+            None => "main".into(),
         };
         let field = |field: &SystemField, name: &'static str| {
             let placeholder = match home {

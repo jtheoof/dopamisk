@@ -328,7 +328,7 @@ impl Editor {
         names.sort();
         names.dedup();
         let mut places = vec![
-            Choice::new(Place::AnyCharacter, "Any of My Characters"),
+            Choice::new(Place::AnyCharacter, "Any Character of Yours"),
             Choice::new(Place::System, "A System"),
         ];
         let name = |n: String| Choice::new(Place::Character(n.clone()), n);

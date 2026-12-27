@@ -1663,7 +1663,7 @@ impl Config {
     ///
     /// The Feed listed what an alert asked for even of the kinds left out,
     /// and the window doesn't. So with neither intel nor kills, or only
-    /// alerts, it's "Only My Alerts" with all that they may ask for.
+    /// alerts, it's "Only Alerts" with all that they may ask for.
     fn migrate_intel(&mut self) {
         let history = self.old_feed.take().unwrap_or_default();
         let now = self.intel.old_feed.take().unwrap_or_default();
