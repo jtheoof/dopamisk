@@ -22,6 +22,7 @@ use super::logins::Logins;
 use super::mining::Mining;
 use super::pilots::Known;
 use super::places::Places;
+use super::reopen::Reopen;
 use super::screens::{self, AnyScreen, Regions, Shared, Status};
 use super::standings::Standings;
 use super::store::Store;
@@ -45,12 +46,21 @@ const SLOW: u32 = 10;
 pub enum Mode {
     /// `dopamisk start`: with the daemon, the tray icon and its settings.
     WithDaemon,
+    /// `dopamisk restart`: the same, going on where it was, so with its
+    /// windows also when it starts hidden.
+    Restarted,
     /// `dopamisk panel`: the window alone, for development. No tray
     /// (it would show on the desktop's real tray), and closing quits.
     Alone,
     /// `dopamisk map` when no Dopamisk runs: only the feature's window
     /// this request opens. Closing it quits.
     Window(UiRequest),
+}
+
+impl Mode {
+    pub fn with_daemon(self) -> bool {
+        matches!(self, Mode::WithDaemon | Mode::Restarted)
+    }
 }
 
 /// Run the panel on this (the main) thread until it quits.
@@ -116,6 +126,8 @@ pub struct Panel {
     /// Whether the tray icon was wanted when last looked at.
     tray_wanted: bool,
     pub mode: Mode,
+    /// The windows open, for the next start.
+    pub reopen: Reopen,
     /// `show_previews` in the live settings at the last tick, to tell
     /// the toggle-previews hotkey (live changed) from a hand edit of
     /// config.toml (the config changed).
@@ -140,7 +152,7 @@ impl Panel {
         let status = cx.new(|_| Status {
             tray_error: None,
             restack_supported,
-            with_daemon: mode == Mode::WithDaemon,
+            with_daemon: mode.with_daemon(),
             one_window: matches!(mode, Mode::Window(_)),
             update: None,
         });
@@ -224,6 +236,7 @@ impl Panel {
             tray: None,
             tray_wanted: false,
             mode,
+            reopen: Reopen::default(),
             last_live,
             _subs: subs,
         }
@@ -240,13 +253,14 @@ impl Panel {
         // Start hidden only if the tray came up, so there's always a way
         // back to the window.
         let hidden = self.tray.is_some() && self.shared.config(cx).start_in_tray;
-        if !hidden {
+        if !self.reopen(hidden, cx) && !hidden {
             self.open_first(cx);
             if config::was_created() {
                 // Nothing is set up yet: begin with the characters.
                 self.show("Characters", cx);
             }
         }
+        self.keep_open(cx);
         self.listen(cx);
         self.tick(cx);
     }
@@ -349,6 +363,7 @@ impl Panel {
         });
         self.sync_show_previews(cx);
         crate::version_check::follow(self.shared.config(cx).check_for_new_versions);
+        self.look_where(cx);
         let update = crate::version_check::get_update_status();
         let status = self.shared.status.clone();
         status.update(cx, |status, cx| {
@@ -380,9 +395,13 @@ impl Panel {
         }
     }
 
+    pub fn has_tray(&self) -> bool {
+        self.tray.is_some()
+    }
+
     /// Show or remove the tray icon to match "keep running in the tray".
     fn sync_tray(&mut self, cx: &mut Context<Self>) {
-        if self.mode != Mode::WithDaemon {
+        if !self.mode.with_daemon() {
             return;
         }
         let want = self.shared.config(cx).close_to_tray;
@@ -524,7 +543,10 @@ impl Panel {
         self.leaving = None;
         self.flush(cx);
         match quits {
-            true => cx.quit(),
+            true => {
+                self.reopen.stop();
+                cx.quit();
+            }
             false => window.remove_window(),
         }
     }
@@ -543,6 +565,7 @@ impl Panel {
         let ours =
             !self.dock_closed(id, cx) && (self.feature_closed(id, cx) || self.own_closed(id, cx));
         if ours {
+            self.keep_open(cx);
             self.quit_after_last(cx);
         }
     }
@@ -597,7 +620,10 @@ impl Panel {
             if asks {
                 return panel.update(cx, |p, cx| p.open_own(Own::Settings, cx));
             }
-            panel.update(cx, |panel, cx| panel.flush(cx));
+            panel.update(cx, |panel, cx| {
+                panel.flush(cx);
+                panel.reopen.stop();
+            });
             cx.quit();
         });
     }

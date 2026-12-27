@@ -35,6 +35,7 @@ mod map;
 mod mining;
 mod notifications;
 mod notify;
+mod open_windows;
 mod panel;
 mod panel_bridge;
 mod paths;
@@ -81,6 +82,8 @@ mod preview_x11;
 mod text_render;
 #[cfg(unix)]
 mod wayland_backends;
+#[cfg(unix)]
+mod window_places;
 #[cfg(unix)]
 mod x11_manager;
 
@@ -195,7 +198,7 @@ fn open_log(dir: &std::path::Path, name: &str) -> std::fs::File {
 }
 
 #[cfg(unix)]
-fn start_command(wm: Arc<dyn WindowManager>, config: Config) -> Result<()> {
+fn start_command(wm: Arc<dyn WindowManager>, config: Config, mode: panel::Mode) -> Result<()> {
     let live = LiveSettings::from_config(&config);
 
     // Daemonize so the launching terminal returns immediately while the
@@ -240,14 +243,14 @@ fn start_command(wm: Arc<dyn WindowManager>, config: Config) -> Result<()> {
     // Config panel = the visible app, like the Windows side. Blocks
     // until the user closes the window, at which point the process
     // exits and the daemon thread terminates with it.
-    if let Err(e) = panel::run(config, live, panel::Mode::WithDaemon) {
+    if let Err(e) = panel::run(config, live, mode) {
         eprintln!("Config panel error: {}", e);
     }
     Ok(())
 }
 
 #[cfg(windows)]
-fn start_command(wm: Arc<dyn WindowManager>, config: Config) -> Result<()> {
+fn start_command(wm: Arc<dyn WindowManager>, config: Config, mode: panel::Mode) -> Result<()> {
     let live = LiveSettings::from_config(&config);
 
     // Kick off the GitHub-release check on a detached thread. The
@@ -278,7 +281,7 @@ fn start_command(wm: Arc<dyn WindowManager>, config: Config) -> Result<()> {
     // thread terminates with it. The shared LiveSettings lets the panel
     // push slider changes straight to the preview manager without
     // waiting for a save-to-disk round-trip.
-    if let Err(e) = panel::run(config, live, panel::Mode::WithDaemon) {
+    if let Err(e) = panel::run(config, live, mode) {
         eprintln!("Config panel error: {}", e);
     }
     Ok(())
@@ -312,7 +315,7 @@ fn launch(config: Config) -> Result<()> {
         return Ok(());
     }
     println!("Starting Dopamisk");
-    start_command(create_window_manager()?, config)
+    start_command(create_window_manager()?, config, panel::Mode::WithDaemon)
 }
 
 /// Pids of the other processes running under this binary's name (`comm`,
@@ -369,7 +372,7 @@ fn restart_command() -> Result<()> {
     println!("Restarting Dopamisk");
     stop_command();
     // Read after the stop, to get the last settings the panel saved.
-    start_command(wm, Config::load()?)
+    start_command(wm, Config::load()?, panel::Mode::Restarted)
 }
 
 /// Fallback cycle when no daemon answers IPC: a one-shot window manager

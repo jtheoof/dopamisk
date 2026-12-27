@@ -112,6 +112,7 @@ mod motion;
 mod order;
 mod pilots;
 mod places;
+mod reopen;
 mod routes;
 mod screens;
 mod sources;
@@ -127,3 +128,4 @@ mod windows;
 mod wording;
 
 pub use app::{run, Mode};
+pub use windows::APP_ID;
