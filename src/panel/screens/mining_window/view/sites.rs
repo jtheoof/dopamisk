@@ -184,7 +184,7 @@ impl SitesShown {
             let mut all: Vec<Listed> = Vec::new();
             for site in sites {
                 let nth = seen.entry(&site.name).or_default();
-                let holds = site.holds;
+                let holds = site.holds.as_deref();
                 let full = holds.and_then(|full| up_to(full, &amount(full, prices)));
                 all.push(Listed {
                     key: (at, site.name.clone(), *nth),

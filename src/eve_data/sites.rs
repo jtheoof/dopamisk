@@ -193,6 +193,21 @@ impl Sites {
         found.into_iter().map(|(.., id)| id).collect()
     }
 
+    /// The names of the game's sites with ice, or of those with ore, in
+    /// English and in order.
+    pub fn places(&self, ice: bool) -> BTreeSet<&str> {
+        let is = |kind: &Kind| *kind != Kind::Gas && (*kind == Kind::Ice) == ice;
+        let names = self.names.values().filter(|(_, kind)| is(kind));
+        let names = names.map(|(name, _)| name.as_str());
+        names.filter(|name| !name.contains(" Array")).collect()
+    }
+
+    /// Whether it's ice.
+    pub fn is_ice(&self, id: u32) -> bool {
+        let mut mined = self.mined.iter();
+        mined.any(|(_, kind, of)| *of == id && *kind == Kind::Ice)
+    }
+
     /// The type of what's mined that is called exactly that, in English.
     pub fn ore(&self, name: &str) -> Option<u32> {
         if name.len() > LONGEST {

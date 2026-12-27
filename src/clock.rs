@@ -19,6 +19,14 @@ pub const MONTHS: [&str; 12] = [
     "December",
 ];
 
+/// "2026-12-26", of a Unix time, in UTC.
+pub fn day(secs: i64) -> String {
+    let LocalTime {
+        year, month, day, ..
+    } = LocalTime::from_secs(secs);
+    format!("{year}-{month:02}-{day:02}")
+}
+
 /// A local date and time, to the second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LocalTime {

@@ -1920,7 +1920,7 @@ impl MapView {
         let card = map.picked.and_then(|picked| map.sites.get(&picked));
         let contents = crate::eve_data::contents();
         let card = card.into_iter().flatten().flat_map(|site| {
-            let full = site.holds.map(ores).unwrap_or_default();
+            let full = site.holds.as_deref().map(ores).unwrap_or_default();
             let mined = site.ores.iter().map(|id| contents.mined_for(*id));
             let own = site.ores.first().copied().into_iter();
             own.chain(mined).chain(full).collect::<Vec<u32>>()

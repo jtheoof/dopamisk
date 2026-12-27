@@ -13,6 +13,7 @@ use crate::eve_data::{
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 const DAY: i64 = 24 * 3600;
 /// The most sites one source can tell of.
@@ -167,7 +168,7 @@ pub struct Site {
     /// What's mined there, by type, as far as its name says.
     pub ores: Vec<u32>,
     /// What it has when it's full, if that's known of it there.
-    pub holds: Option<&'static Full>,
+    pub holds: Option<Arc<Full>>,
     pub now: Now,
     pub respawn: Option<i64>,
     /// Whose word `now` is, and from when.
@@ -395,7 +396,7 @@ impl Book {
             upgrade: upgrade.next().map(|w| w.name.clone()),
             kind: best.kind,
             ores: eve_data::sites().ores(&name),
-            holds: contents.at(&name, security),
+            holds: contents.at(&name, security).cloned(),
             now: state,
             respawn,
             source: best.source.clone(),
@@ -525,7 +526,7 @@ impl Now {
 }
 
 /// Somewhere unknown it isn't null security.
-fn security_of(system: u32) -> f32 {
+pub fn security_of(system: u32) -> f32 {
     let all = &eve_data::universe().systems;
     let at = all.binary_search_by_key(&system, |s| s.id);
     at.map_or(1.0, |i| all[i].security)
@@ -607,7 +608,7 @@ mod tests {
         let sites = book.sites(NOW);
         let holds = |system, i: usize| {
             let site: &Site = &sites[&system][i];
-            site.holds.map(|full| full.name.as_str())
+            site.holds.as_ref().map(|full| full.name.as_str())
         };
         assert_eq!(holds(HED_GP, 0), Some("Pristine White Glaze Belt"));
         assert_eq!(holds(JITA, 0), Some("Large Hezorime Deposit"));

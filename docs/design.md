@@ -483,8 +483,10 @@ what one is worth in `text-secondary`, "17M m³ · 158", and its ISK. While it's
 available its row then says "up to 3.02B" and not "Available": never more than
 that, as nobody knows how much is left. It's "about 56M" where the amounts are
 from before EVE changed its ore sites, and a line under "Full Site" says so in
-`text-secondary`, "From before Catalyst (June 2024)". The tooltip of "about" says what
-that means. Without
+`text-secondary`, "From before Catalyst (June 2024)", or "From your scans, 26 December
+2026". The tooltip of "about" says what that means and how to correct it. "At least
+58M" is the most the player's own survey scans had, where nobody knows whether that was
+all. Without
 contents, a site named after its one ore says "about 240 ISK per m³". The open row has the pickaxe at its right, 24 px, "Open in Mining", if
 there's something to open. The card gets longer at its bottom, so its rows
 stay where they are. Without room there the sites scroll, and it only grows at
@@ -1157,6 +1159,13 @@ between two. Without room beside what's left, the three numbers are in a line un
 A line under the tabs says once how it knows the site, with a `×`; if it can't know, its
 left edge is orange and it asks, with "It's Another Site" and "Same Site", and nothing
 is lost if nobody answers.
+
+**What a full site holds** (Mining) can be corrected by the player. Where a scan could
+tell something new and nothing was mined yet, the line under the tabs offers it, with
+"Keep Them" and a `×` that ends it for that session. "Use as Full Site" in the tab's menu
+does the same later on; if the site's name isn't known its submenu has those it can be,
+with a field to filter them. The full site's tab has "Forget Scanned Amounts". Each says
+in that line what it did, with **Undo**, for ten minutes.
 
 **Sites** (Mining) is the first tab, always there, without a `×` or a menu. It lists
 every site that's known, whoever told of it, and is what's open first unless a session

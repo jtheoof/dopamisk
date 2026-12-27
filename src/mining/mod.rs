@@ -12,6 +12,7 @@
 //! - `log`: what my characters mine, from EVE's game logs; `survey` a copied
 //!   survey scan; `tally` makes totals, rates and what's left of them, and
 //!   `sessions` keeps those of each session.
+//! - `learned`: what a full site holds, from the player's own scans.
 //! - `settings`: what the user set up.
 //! - `table`: rows and columns out of a copied text; `html` out of a copied
 //!   piece of a page.
@@ -25,6 +26,7 @@ pub mod feed;
 pub mod full;
 pub mod holds;
 pub mod html;
+pub mod learned;
 pub mod listen;
 pub mod log;
 pub mod names;

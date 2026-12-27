@@ -38,7 +38,7 @@ use crate::panel::kit::{
     Choices, ContextMenu, InputState, Link, Note, Page, Table, TableCell, TableColumn, TableScroll,
     Tabs, Tip as _, Tone, Truncated, ROW,
 };
-use crate::panel::mining::{Mining, COPIES, SITES};
+use crate::panel::mining::{Mining, COPIES, FULL, SITES};
 use crate::panel::pilots::{Drawn, Viewer};
 use crate::panel::screens::ore_prices::{OrePrices, NOT_PAID};
 use crate::panel::screens::Shared;
@@ -259,6 +259,7 @@ impl MiningWindowView {
                 tab: tabs.iter().position(|tab| Some(tab.id) == id).unwrap_or(0),
                 tabs,
                 full: Some(FullShown::new(full, crew.prices(terms), now)),
+                told: Hint::of(mining, FULL, None),
                 which: which_of(mining),
                 ..Shown::default()
             };
@@ -355,6 +356,7 @@ impl MiningWindowView {
         });
         let told = id.and_then(|id| mining.sessions.told(id, now));
         let told = told.map(|told| Hint::new(&told, prices, now));
+        let told = id.and_then(|id| Hint::of(mining, id, told));
         let head = says.as_ref().map(|f| f.head.clone());
         let head = head.filter(|_| summary.left.is_some());
         let again = says.as_ref().and_then(|f| f.again.clone());

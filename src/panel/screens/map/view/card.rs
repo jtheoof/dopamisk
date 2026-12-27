@@ -178,7 +178,7 @@ fn sites_high(sites: usize) -> f32 {
 fn site_high(site: &Site) -> f32 {
     let sites = eve_data::sites();
     let named = site.ores.iter();
-    let ores: usize = match site.holds {
+    let ores: usize = match &site.holds {
         Some(full) => 1 + usize::from(source(full).is_some()) + ores(full).len(),
         None => named
             .map(|id| eve_data::contents().mined_for(*id))
@@ -1042,7 +1042,7 @@ impl MapView {
             terms: map.shared.config(cx).mining.terms(),
         };
         // How much of it is left isn't known: no more than all.
-        let holds = site.holds.filter(|_| site.now == Now::Available);
+        let holds = site.holds.as_ref().filter(|_| site.now == Now::Available);
         let worth = holds.and_then(|full| up_to(full, &amount(full, prices)));
         // Without that, at least whether it's worth the trip.
         let each = each_there(site, prices);
@@ -1065,7 +1065,7 @@ impl MapView {
     ) -> (Div, bool) {
         let (site, key, now) = (&sites[i], site_key(sites, i), now());
         let open = self.site_open.as_ref() == Some(&key);
-        let holds = site.holds;
+        let holds = site.holds.as_deref();
         let map = self.state.read(cx);
         // As a new session's.
         let terms = map.shared.config(cx).mining.terms();
