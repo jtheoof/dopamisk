@@ -14,7 +14,7 @@ use reqwest::Url;
 
 use super::history::{Form, Forms};
 use super::intel::Intel;
-use super::sources::{self, Keeper, KeepsKeys, Setup, Silent};
+use super::sources::{Keeper, KeepsKeys, Setup, Silent};
 use super::standings::Standings;
 use super::store::Store;
 use crate::alerts::rules::When;
@@ -29,8 +29,9 @@ use crate::intel::watched::{Sights, Watched};
 use crate::intel::website::{self, Change, Clock, Kind, Local, Seen, Told, Watch, Who};
 use crate::mining::listen::new_key;
 use crate::source::address::{self, BadAddress};
-use crate::source::ask;
+use crate::source::ask::{self, Secret};
 use crate::source::keys::{self, Keys};
+use crate::source::renewed::{Cookies, Unsaved, Wrote};
 
 /// How often it's looked whether there's something to ask, while there is
 /// a source. A timer that ends then would be late after the computer slept.
@@ -216,6 +217,17 @@ impl Doing {
         website::every(self.chosen, self.kind, self.said_every)
     }
 
+    /// Its cookie wasn't taken, and there's another: that's asked with as
+    /// soon as the website wants to be asked again.
+    fn tries_another(&mut self, failed: &ask::Failed, now: i64) {
+        let every = self.every();
+        let asks = failed
+            .wait
+            .map(|_| website::wait(Some(failed), 1, every, 0.0));
+        self.due = now + asks.unwrap_or(every);
+        (self.kept, self.etag) = (None, None);
+    }
+
     /// When to ask again is in `failed`, if it's the address.
     fn fails(&mut self, why: Trouble, failed: Option<&ask::Failed>, now: i64) {
         let since = self.trouble.as_ref().map_or(now, |(_, since)| *since);
@@ -290,6 +302,17 @@ pub struct Draft {
     pub replacing: bool,
     /// Its field has to take the keyboard, once.
     pub paste: bool,
+    /// What a website sent in the place of the cookie that was typed.
+    renewed: Option<Renewed>,
+}
+
+/// A cookie that a website sent in the place of `of`, for that website and
+/// that name only.
+struct Renewed {
+    site: String,
+    name: String,
+    of: Token,
+    value: Token,
 }
 
 /// What the user is told when a source is logged out: a title, and what to
@@ -352,6 +375,15 @@ impl Draft {
     fn may_use_kept(&self) -> bool {
         let url = self.address().ok();
         self.source.log_in == self.was.log_in && self.setup.may_have_key(url.as_ref())
+    }
+
+    /// The cookie that came in the place of the one typed, if that's still
+    /// for the same website and name.
+    fn renewed(&self) -> Option<&Renewed> {
+        let site = address::site(&self.address().ok()?);
+        let (name, typed) = (self.source.shown_cookie()?, self.setup.key()?);
+        let renewed = self.renewed.as_ref()?;
+        ((&renewed.site, &renewed.name, &renewed.of) == (&site, &name, &typed)).then_some(renewed)
     }
 
     /// What's wrong with the cookie's name or the value typed.
@@ -440,6 +472,8 @@ pub struct IntelSources {
     pub flown: Rc<Flown>,
     next: Option<i64>,
     doing: HashMap<String, Doing>,
+    /// The cookies the websites sent anew.
+    cookies: Cookies,
     /// Whether an EVE client runs, when last looked: nobody is asked
     /// otherwise.
     pub playing: bool,
@@ -485,6 +519,7 @@ impl IntelSources {
         cx.new(|cx| {
             if asks {
                 cx.observe(store, |s: &mut Self, _, cx| s.sync(cx)).detach();
+                cx.on_app_quit(Self::save_last_cookies).detach();
             }
             cx.observe(intel, |s: &mut Self, _, cx| s.flow(cx)).detach();
             let mut sources = IntelSources {
@@ -497,6 +532,7 @@ impl IntelSources {
                 flown: intel.read(cx).flown.clone(),
                 next: None,
                 doing: HashMap::new(),
+                cookies: Cookies::default(),
                 playing: true,
                 looking: false,
                 look: 0,
@@ -544,6 +580,9 @@ impl IntelSources {
             on.get(id)
                 .is_some_and(|(a, c, _)| (a, c) == (&d.address, &d.cookie))
         });
+        let listed = &self.store.read(cx).config().intel.sources;
+        self.cookies
+            .keep(|id, site, name| shows(listed, id, site, name));
         let same: Vec<String> = self.doing.keys().cloned().collect();
         self.watched.keep(&same);
         let listed: Vec<&String> = self.listed(cx).iter().map(|s| &s.id).collect();
@@ -580,6 +619,7 @@ impl IntelSources {
     fn tick(&mut self, cx: &mut Context<Self>) {
         let now = now();
         self.blind(now, cx);
+        self.save_cookies(now, cx);
         if self.next.is_some_and(|next| next <= now) {
             self.refresh(cx);
         }
@@ -605,6 +645,53 @@ impl IntelSources {
             });
         })
         .detach();
+    }
+
+    /// Write the cookies that were renewed to the keyring, now and then. One
+    /// that can't be is still in memory, and tried again much later.
+    fn save_cookies(&mut self, now: i64, cx: &mut Context<Self>) {
+        // What the user does with a key goes first.
+        if self.keeper.is_changing() {
+            return;
+        }
+        for unsaved in self.cookies.due(now) {
+            let (gate, turn) = (self.keeper.gate.clone(), self.keeper.gate.turn());
+            let (id, value) = (unsaved.id.clone(), unsaved.value.clone());
+            let wrote = cx.background_spawn(async move {
+                match gate.change_since(turn, || write(&unsaved)) {
+                    Some(Ok(true)) => Wrote::Done,
+                    Some(Ok(false)) => Wrote::Replaced,
+                    Some(Err(_)) => Wrote::Failed,
+                    None => Wrote::NotNow,
+                }
+            });
+            cx.spawn(async move |this, cx| {
+                let wrote = wrote.await;
+                let _ = this.update(cx, |s, _| {
+                    s.cookies.wrote(&id, &value, wrote);
+                    if let (Wrote::Replaced, Some(doing)) = (wrote, s.doing.get_mut(&id)) {
+                        // The keyring is read again.
+                        doing.kept = None;
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// Write those that are left when Dopamisk quits, which waits for it, but
+    /// not for long.
+    fn save_last_cookies(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        let unsaved = match self.keeper.is_changing() {
+            true => Vec::new(),
+            false => self.cookies.unsaved(),
+        };
+        let (gate, turn) = (self.keeper.gate.clone(), self.keeper.gate.turn());
+        cx.background_spawn(async move {
+            for unsaved in unsaved {
+                let _ = gate.change_since(turn, || write(&unsaved));
+            }
+        })
     }
 
     /// Work out what's shown.
@@ -674,31 +761,38 @@ impl IntelSources {
             doing.asking = Some(question);
             let (of, etag, clock) = (id.clone(), doing.etag.clone(), doing.clock);
             let (cookie, kept) = (doing.cookie.clone(), doing.kept.clone());
+            let mut asked = Asked {
+                site: address::site(&url),
+                name: cookie.clone(),
+                turn: self.cookies.turn(&id),
+                sent: None,
+            };
+            let name = cookie.as_deref();
+            let held = name.and_then(|n| self.cookies.held(&id, &asked.site, n));
             let said = cx.background_spawn(async move {
+                let ask = |sent: &Option<Token>| {
+                    let (cookie, etag) = (cookie.as_deref(), etag.as_deref());
+                    ask(&url, sent.as_ref(), cookie, etag, clock)
+                };
+                if held.is_some() {
+                    let said = ask(&held);
+                    asked.sent = held;
+                    return (asked, None, said);
+                }
                 let kept = match kept {
                     Some(kept) => kept,
-                    None => match website::KEYS.read(&of, &address::site(&url)) {
+                    None => match website::KEYS.read(&of, &asked.site) {
                         Ok(kept) => kept,
-                        Err(why) => return (None, Err(Silent::Key(why))),
+                        Err(why) => return (asked, None, Err(Silent::Key(why))),
                     },
                 };
-                let showing = match &kept {
-                    Some(key) => Showing::Typed(key.clone()),
-                    None => Showing::Nothing,
-                };
-                let said = ask(
-                    &of,
-                    &url,
-                    showing,
-                    cookie.as_deref(),
-                    etag.as_deref(),
-                    clock,
-                );
-                (Some(kept), said)
+                let said = ask(&kept);
+                asked.sent.clone_from(&kept);
+                (asked, Some(kept), said)
             });
             cx.spawn(async move |this, cx| {
-                let (kept, said) = said.await;
-                let _ = this.update(cx, |s, cx| s.said(&id, question, kept, said, cx));
+                let (asked, kept, said) = said.await;
+                let _ = this.update(cx, |s, cx| s.said(&id, question, asked, kept, said, cx));
             })
             .detach();
         }
@@ -708,17 +802,25 @@ impl IntelSources {
         &mut self,
         id: &str,
         question: u32,
+        asked: Asked,
         kept: Option<Option<Token>>,
-        said: Result<Option<(Told, Option<String>)>, Silent>,
+        said: Result<Said, Silent>,
         cx: &mut Context<Self>,
     ) {
+        let is_new = asked.turn != self.cookies.turn(id);
+        let said = said.map(|said| {
+            // Also if it was paused meanwhile, or asked elsewhere there.
+            let listed = &self.store.read(cx).config().intel.sources;
+            learn(&mut self.cookies, listed, id, &asked, said.renewed);
+            said.told
+        });
         // It may have been paused, or set up for another address or key.
         let doing = self.doing.get_mut(id);
         let Some(doing) = doing.filter(|d| d.asking == Some(question)) else {
             return;
         };
         doing.asking = None;
-        if kept.is_some() {
+        if kept.is_some() && !is_new {
             doing.kept = kept;
         }
         let now = now();
@@ -746,6 +848,16 @@ impl IntelSources {
             Err(Silent::Address(failed)) => {
                 let why = Trouble::Address(failed.trouble.clone());
                 let out = why.is_logged_out(doing.log_in());
+                let sent = asked.sent.as_ref().filter(|_| asked.name.is_some());
+                // It may be a new cookie that never worked, also if it leads
+                // to a page: the one before is tried next.
+                if sent.is_some_and(|sent| {
+                    let page = why.is_format() && self.cookies.is_unproven(id, sent);
+                    (out || page) && self.cookies.refused(id, sent, now)
+                }) {
+                    doing.tries_another(&failed, now);
+                    return;
+                }
                 doing.fails(why, Some(&failed), now);
                 if out {
                     // Not again until it has another key, or is checked.
@@ -922,6 +1034,7 @@ impl IntelSources {
     /// Its key goes too.
     pub fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
         self.out.remove(id);
+        self.cookies.forget(id);
         let of = id.to_string();
         let name = self.find(id, cx).map(|s| s.name);
         self.drop_keys(id, name.unwrap_or_default(), None, cx);
@@ -1042,6 +1155,7 @@ impl IntelSources {
             tried: Tried::Nothing,
             replacing: false,
             paste: false,
+            renewed: None,
         });
         cx.notify();
     }
@@ -1221,21 +1335,63 @@ impl IntelSources {
         let cookie = draft.source.shown_cookie();
         // Never what's kept for another way to log in, or another website.
         let kept = draft.may_use_kept();
-        let showing = match draft.setup.key() {
-            Some(key) => Showing::Typed(key),
-            None if kept => Showing::Kept,
-            None => Showing::Nothing,
+        let mut asked = Asked {
+            site: address::site(&url),
+            name: cookie.clone(),
+            turn: self.cookies.turn(&id),
+            sent: None,
+        };
+        let name = cookie.as_deref();
+        let typed = draft.setup.key();
+        let was_typed = typed.is_some();
+        // What was renewed goes first.
+        let newer = match &typed {
+            Some(_) => draft.renewed().map(|r| r.value.clone()),
+            None => {
+                (name.filter(|_| kept)).and_then(|name| self.cookies.latest(&id, &asked.site, name))
+            }
         };
         let turn = self.begin("Asking the website…", cx);
         let at = now();
         let of = id.clone();
-        let asked =
-            cx.background_spawn(
-                async move { ask(&of, &url, showing, cookie.as_deref(), None, None) },
-            );
+        let said = cx.background_spawn(async move {
+            let ask = |sent: Option<&Token>| ask(&url, sent, cookie.as_deref(), None, None);
+            let mut refused = None;
+            if let Some(newer) = newer {
+                let said = ask(Some(&newer));
+                if !is_refused(&said) {
+                    asked.sent = Some(newer);
+                    return (asked, None, said);
+                }
+                refused = Some(newer);
+            }
+            let sent = match typed {
+                None if kept => website::KEYS.read(&of, &asked.site).map_err(Silent::Key),
+                typed => Ok(typed),
+            };
+            let said = sent.and_then(|sent| {
+                let said = ask(sent.as_ref());
+                asked.sent = sent;
+                said
+            });
+            (asked, refused, said)
+        });
         cx.spawn(async move |this, cx| {
-            let asked = asked.await;
+            let (asked_with, refused, said) = said.await;
             let _ = this.update(cx, |s, cx| {
+                let mut typed = None;
+                let asked = said.map(|said| {
+                    if was_typed {
+                        typed = said.renewed;
+                    } else if kept {
+                        if let Some(refused) = &refused {
+                            s.cookies.refused(&id, refused, at);
+                        }
+                        let listed = &s.store.read(cx).config().intel.sources;
+                        learn(&mut s.cookies, listed, &id, &asked_with, said.renewed);
+                    }
+                    said.told
+                });
                 // What's saved works again: it's asked again, after this.
                 let due = |d: &&mut Doing| d.due == i64::MAX;
                 if let Some(doing) = s.doing.get_mut(&id).filter(due).filter(|_| kept) {
@@ -1245,6 +1401,17 @@ impl IntelSources {
                 }
                 s.answer(turn, |draft| {
                     draft.setup.end();
+                    // By what was typed, which is what's saved.
+                    let at_name = (asked_with.name, draft.setup.key());
+                    if let (Some(value), (Some(name), Some(of))) = (typed, at_name) {
+                        let site = asked_with.site;
+                        draft.renewed = Some(Renewed {
+                            site,
+                            name,
+                            of,
+                            value,
+                        });
+                    }
                     draft.tried = match asked {
                         Ok(Some((told, _))) => Tried::Told(told, at),
                         // Not without an ETag.
@@ -1289,6 +1456,13 @@ impl IntelSources {
             let Some(draft) = draft.filter(|d| d.setup.turn() == turn) else {
                 // It was given up meanwhile, and so is its key.
                 let source = s.find(&id, cx);
+                if kept.is_ok() && source.is_some() {
+                    // The keyring has it already: no cookie from before may
+                    // take its place.
+                    s.cookies.forget(&id);
+                    s.doing.remove(&id);
+                    s.sync(cx);
+                }
                 s.keep_keys(&id, source.as_ref(), cx);
                 return;
             };
@@ -1306,13 +1480,24 @@ impl IntelSources {
     }
 
     fn keep_draft(&mut self, cx: &mut Context<Self>) {
-        let Some(draft) = self.draft.take() else {
+        let Some(mut draft) = self.draft.take() else {
             return;
         };
+        let renewed = draft.renewed().is_some().then(|| draft.renewed.take());
         // Nothing new for another way to log in: what's kept isn't for it.
         let other = draft.source.log_in != draft.was.log_in && draft.setup.key().is_none();
+        let pasted = draft.setup.key().is_some();
         let (source, was) = (draft.source, draft.was);
         let dropped = other && !draft.is_new;
+        if pasted || dropped {
+            self.cookies.forget(&source.id);
+        }
+        // The keyring has what was pasted: what came in its place is yet to
+        // be tried.
+        if let Some(new) = renewed.flatten() {
+            let (at, turn) = ((&*new.site, &*new.name), self.cookies.turn(&source.id));
+            (self.cookies).take(&source.id, at, turn, &new.of, new.value, now());
+        }
         match dropped {
             true => self.drop_keys(&source.id, source.name.clone(), None, cx),
             false => self.keep_keys(&source.id, Some(&source), cx),
@@ -1392,42 +1577,99 @@ fn jitter() -> f64 {
     f64::from(nanos.map_or(0, |d| d.subsec_nanos()) % 1000) / 1000.0
 }
 
-/// What shows a website who asks.
-enum Showing {
-    /// The key or cookie in the keyring, if there's one.
-    Kept,
-    Typed(Token),
-    /// Nothing: what's kept is for another way to log in.
-    Nothing,
+/// How a website was asked: at which one, with the cookie of this name, if
+/// it's no key, and of this turn (see [`Cookies::turn`]), and its value.
+struct Asked {
+    site: String,
+    name: Option<String>,
+    turn: u32,
+    sent: Option<Token>,
 }
 
-/// Ask an address, showing it `showing`, as the cookie named `cookie` if
-/// there's one, for what it tells and its name for that. None if nothing
-/// changed since `etag`.
-fn ask(
+/// Whether the source `id` is one of `listed`, paused or not, that shows
+/// `site` the cookie `name`.
+fn shows(listed: &[IntelSource], id: &str, site: &str, name: &str) -> bool {
+    let source = listed.iter().find(|s| s.id == id);
+    source.is_some_and(|s| {
+        s.shown_cookie().as_deref() == Some(name)
+            && address(&s.address).is_ok_and(|url| address::site(&url) == site)
+    })
+}
+
+/// What a good answer says of the cookie of the source `id`: it works, and
+/// `renewed` is the next.
+fn learn(
+    cookies: &mut Cookies,
+    listed: &[IntelSource],
     id: &str,
+    asked: &Asked,
+    renewed: Option<Token>,
+) {
+    let (Some(name), Some(sent)) = (&asked.name, &asked.sent) else {
+        return;
+    };
+    if !shows(listed, id, &asked.site, name) {
+        return;
+    }
+    cookies.works(id, sent);
+    if let Some(new) = renewed {
+        cookies.take(id, (&asked.site, name), asked.turn, sent, new, now());
+    }
+}
+
+/// Whether a cookie wasn't taken.
+fn is_refused(said: &Result<Said, Silent>) -> bool {
+    let Err(Silent::Address(failed)) = said else {
+        return false;
+    };
+    let why = Trouble::Address(failed.trouble.clone());
+    why.is_logged_out(LogIn::Cookie) || why.is_format()
+}
+
+/// Write a renewed cookie to the keyring. Not for the UI thread.
+fn write(unsaved: &Unsaved) -> Result<bool, keys::Trouble> {
+    let Unsaved {
+        id,
+        site,
+        was,
+        value,
+    } = unsaved;
+    website::KEYS.renew(id, site, was, value)
+}
+
+/// What a website answered.
+struct Said {
+    /// What it tells, and its name for that. None if nothing changed.
+    told: Option<(Told, Option<String>)>,
+    /// The cookie it was asked with, sent anew.
+    renewed: Option<Token>,
+}
+
+/// Ask an address, showing it `sent`, as the cookie named `cookie` if
+/// there's one, for what's new since `etag`. An answer that can't be read
+/// renews no cookie: it may be the page where one logs in.
+fn ask(
     url: &Url,
-    showing: Showing,
+    sent: Option<&Token>,
     cookie: Option<&str>,
     etag: Option<&str>,
     clock: Option<Clock>,
-) -> Result<Option<(Told, Option<String>)>, Silent> {
+) -> Result<Said, Silent> {
     // Before the answer was made, so that no read seems newer than it is.
     let before = now();
-    let (keys, longest) = (website::KEYS, website::LONGEST);
-    let answer = match showing {
-        Showing::Kept => sources::ask(keys, id, url, None, cookie, etag, longest)?,
-        Showing::Typed(key) => sources::ask(keys, id, url, Some(key), cookie, etag, longest)?,
-        Showing::Nothing => ask::ask(url, None, etag, longest).map_err(Silent::Address)?,
-    };
+    let secret = sent.map(|value| Secret { value, cookie });
+    let answer = ask::ask(url, secret, etag, website::LONGEST).map_err(Silent::Address)?;
+    let renewed = answer.renewed;
     let Some(text) = answer.text else {
-        return Ok(None);
+        let told = None;
+        return Ok(Said { told, renewed });
     };
     let told = website::read(&text, before - answer.age, clock).map_err(|trouble| {
         let wait = None;
         Silent::Address(ask::Failed { trouble, wait })
     })?;
-    Ok(Some((told, answer.etag)))
+    let told = Some((told, answer.etag));
+    Ok(Said { told, renewed })
 }
 
 #[cfg(test)]
@@ -1469,6 +1711,99 @@ mod tests {
         );
         // Saved as it was, it's no other.
         assert_eq!(put(&mut config.intel.sources, &now, &now), None);
+    }
+
+    #[test]
+    fn a_renewed_cookie_is_taken_though_its_website_was_paused_or_edited() {
+        let token = |value: &str| Token::new(value.into());
+        let source = IntelSource {
+            id: "a".into(),
+            address: "https://intel.example/a".into(),
+            log_in: LogIn::Cookie,
+            ..IntelSource::default()
+        };
+        let site = "https://intel.example";
+        let taken = |now: IntelSource| {
+            let mut cookies = Cookies::default();
+            let asked = Asked {
+                site: site.into(),
+                name: source.shown_cookie(),
+                turn: cookies.turn("a"),
+                sent: Some(token("old")),
+            };
+            learn(&mut cookies, &[now], "a", &asked, Some(token("new")));
+            cookies.held("a", site, "session") == Some(token("new"))
+        };
+        let with = |change: fn(&mut IntelSource)| {
+            let mut source = source.clone();
+            change(&mut source);
+            source
+        };
+        assert!(taken(with(|_| {})));
+        assert!(taken(with(|s| s.paused = true)));
+        assert!(taken(
+            with(|s| s.address = "https://intel.example/b".into())
+        ));
+        // It's for another website now, another cookie or a key, or gone.
+        assert!(!taken(with(
+            |s| s.address = "https://other.example/a".into()
+        )));
+        assert!(!taken(with(|s| s.cookie = "sid".into())));
+        assert!(!taken(with(|s| s.log_in = LogIn::Key)));
+        assert!(!taken(with(|s| s.id = "b".into())));
+    }
+
+    #[test]
+    fn a_cookie_renewed_in_a_form_stays_with_its_website() {
+        let token = |value: &str| Token::new(value.into());
+        let mut draft = Draft {
+            source: IntelSource {
+                address: "https://intel.example/a".into(),
+                log_in: LogIn::Cookie,
+                ..IntelSource::default()
+            },
+            was: IntelSource::default(),
+            is_new: true,
+            setup: Setup::new(None),
+            tried: Tried::Nothing,
+            replacing: false,
+            paste: false,
+            renewed: Some(Renewed {
+                site: "https://intel.example".into(),
+                name: "session".into(),
+                of: token("typed"),
+                value: token("new"),
+            }),
+        };
+        draft.setup.type_key("typed");
+        let has = |d: &Draft| d.renewed().is_some_and(|r| r.value == token("new"));
+        assert!(has(&draft));
+        draft.source.address = "https://intel.example/b".into();
+        assert!(has(&draft));
+        draft.source.address = "https://other.example/a".into();
+        assert!(!has(&draft));
+        draft.source.address = "https://intel.example/a".into();
+        draft.source.cookie = "sid".into();
+        assert!(!has(&draft));
+        draft.source.cookie.clear();
+        draft.source.log_in = LogIn::Key;
+        assert!(!has(&draft));
+        draft.source.log_in = LogIn::Cookie;
+        draft.setup.type_key("another");
+        assert!(!has(&draft));
+    }
+
+    #[test]
+    fn another_cookie_is_tried_no_sooner_than_the_website_wants() {
+        let mut doing = Doing::new("https://intel.example/", Some("session".into()), None, 0);
+        doing.said_every = Some(20);
+        doing.kind = Some(Kind::Dopamisk);
+        let mut due = |wait| {
+            let trouble = ask::Trouble::Key;
+            doing.tries_another(&ask::Failed { trouble, wait }, 100);
+            doing.due - 100
+        };
+        assert_eq!((due(None), due(Some(5)), due(Some(300))), (20, 20, 300));
     }
 
     #[test]
@@ -1602,6 +1937,7 @@ mod tests {
             tried: Tried::Nothing,
             replacing: false,
             paste: false,
+            renewed: None,
         };
         assert_eq!(draft.source.cookie_name(), "session");
         assert_eq!(draft.source.shown_cookie().as_deref(), Some("session"));
@@ -1690,6 +2026,7 @@ mod tests {
             tried: Tried::Nothing,
             replacing: false,
             paste: false,
+            renewed: None,
         };
         // Only its name: nothing to ask.
         assert!(draft.is_changed() && draft.can_be_saved());

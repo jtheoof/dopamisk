@@ -935,7 +935,7 @@ fn ask(
 ) -> Asked {
     let said = (|| {
         let etag = last.as_ref().map(|(etag, _)| etag.as_str());
-        let answer = sources::ask(feed::KEYS, id, url, typed, None, etag, feed::LONGEST);
+        let answer = sources::ask(feed::KEYS, id, url, typed, etag, feed::LONGEST);
         let answer = answer.map_err(|silent| match silent {
             Silent::Address(failed) => {
                 let wait = feed::wait(&failed);
