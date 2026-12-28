@@ -1408,7 +1408,8 @@ mod tests {
         history.tell(|h| h.eve(&first, false));
         assert_eq!((history.entries().len(), history.unseen()), (1, 0));
         let said = all(&history)[0].1.clone();
-        let wanted = "Attacked; Shield 94%; Jorin Vask (Example Raiders); Astrahus Example Haven";
+        let wanted =
+            "Under attack; Shield 94%; Jorin Vask (Example Raiders); Astrahus Example Haven";
         assert_eq!(said, wanted);
         assert!(history.entries()[0].is_danger(&Standings::default()));
         // Another was told as well, then an alert asks for it.

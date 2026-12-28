@@ -28,9 +28,9 @@ const HELP: &str =
      Structures Attacked: yours or your corporation's are attacked, reinforced or destroyed, \
      customs offices, skyhooks, mercenary dens and starbases too.\n\
      Structures Running Low: fuel, Magmatic Gas, low power or services offline.\n\
-     Other Structure News: anchored, online, a new owner or items delivered.\n\
+     Other Structure News: anchored, online, ownership transferred or items delivered.\n\
      Sovereignty: entosis links, command nodes, claims and bills.\n\
-     Moon Mining: an extraction starts, is ready or breaks up.\n\
+     Moon Mining: an extraction starts, finishes or breaks up.\n\
      Wars: declared, ended, allies and surrenders.\n\
      Corporation: applications, members, votes, taxes and bills.\n\
      Anything Else: insurance, kill rights, bounties, projects and what's new in EVE.";

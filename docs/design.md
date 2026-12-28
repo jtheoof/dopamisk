@@ -1603,7 +1603,7 @@ Messages (see below), not on the map or in Systems, which show the
 watcher's Local as it is now.
 
 About what EVE notifies of, it's words: what happened to what, and in
-which system, is the title ("Attacked: Astrahus in HED-GP"). How long ago
+which system, is the title ("Under attack: Astrahus in HED-GP"). How long ago
 comes first under it, before how far it is, as it's minutes old when it
 comes; from two days on it's in days. These come several at once: three
 cards at most, the last of which counts the rest ("5 more from EVE"), with

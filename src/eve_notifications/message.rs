@@ -16,6 +16,7 @@ use crate::clock::LocalTime;
 use crate::eve_api::Affiliation;
 use crate::eve_data;
 use crate::notifications::tidy;
+use crate::pilots::pictures::Picture;
 use crate::standings::Standings;
 
 /// The longest name of somebody or something.
@@ -132,7 +133,7 @@ pub struct Message {
     pub group: Group,
     /// The type, as EVE calls it.
     pub kind: String,
-    /// "Shield gone".
+    /// "Shields lost".
     pub short: String,
     /// It says by itself that one's own is in danger.
     pub danger: bool,
@@ -154,8 +155,14 @@ pub struct Message {
     pub unread: bool,
     /// What tells one structure, or one applicant, from another.
     pub about: Option<u64>,
+    /// How much a standing changed, in thousandths.
+    pub change: Option<i32>,
+    /// What it's about, as EVE draws it.
+    pub picture: Option<Picture>,
     /// Those of my characters it was told to.
     pub to: Vec<(u64, String)>,
+    /// The IDs of the same, as told to others of them.
+    pub also: Vec<u64>,
 }
 
 impl fmt::Debug for Message {
@@ -221,7 +228,7 @@ impl Asks {
         // ESI refuses them all for one that nobody can have.
         self.names.extend(named.filter(|id| *id < HIGHEST));
         self.names.extend(corporation_shown(&text));
-        if is_standing(&raw.kind) {
+        if is_standing(&raw.kind) || is_contact(&raw.kind) {
             self.names.extend((raw.sender > 0).then_some(raw.sender));
         }
         let planet = text.id(&["planetID"]).filter(|id| *id < HIGHEST);
@@ -234,6 +241,53 @@ impl Asks {
 
 fn is_standing(kind: &str) -> bool {
     kind.starts_with("NPCStandings")
+}
+
+/// Its sender is who added them.
+fn is_contact(kind: &str) -> bool {
+    ["ContactAdd", "ContactEdit", "BuddyConnectContactAdd"].contains(&kind)
+}
+
+/// How much a standing changed, in thousandths, and how many others did. After
+/// Rift's `formatNpcStandingChange`. None if that isn't what it says.
+fn standing_change(text: &Value) -> Option<(i32, usize)> {
+    let Value::List(changes) = text else {
+        return None;
+    };
+    let Value::List(first) = changes.first()? else {
+        return None;
+    };
+    // A tenth of what the game shows.
+    let change = first.get(2)?.as_number()? * 10.;
+    let fits = change.abs() <= 10.;
+    let change = (change * 1000.).round() as i32;
+    (fits && change != 0).then_some((change, changes.len() - 1))
+}
+
+/// "+0.12", from thousandths.
+pub fn signed(change: i32) -> String {
+    let said = format!("{:.3}", f64::from(change.abs()) / 1000.);
+    let said = said.trim_end_matches('0').trim_end_matches('.');
+    match change < 0 {
+        true => format!("−{said}"),
+        false => format!("+{said}"),
+    }
+}
+
+/// The logo or portrait of a pilot, corporation or alliance, where the ID says
+/// which it is.
+fn picture_of(id: u64) -> Option<Picture> {
+    match id {
+        // Factions have theirs among the corporations.
+        500_000..600_000 | 1_000_000..2_000_000 | 98_000_000..99_000_000 => {
+            Some(Picture::Corporation(id))
+        }
+        99_000_000..100_000_000 => Some(Picture::Alliance(id)),
+        3_000_000..4_000_000 | 90_000_000..98_000_000 | 2_100_000_000..HIGHEST => {
+            Some(Picture::Pilot(id))
+        }
+        _ => None,
+    }
 }
 
 /// The corporation in `corpLinkData`: "showinfo", 2 and its ID.
@@ -309,7 +363,8 @@ fn amounts(list: &[Value]) -> Vec<String> {
             Value::List(pair) => (pair.first()?.as_number()?, pair.get(1)?.as_id()?),
             fields => (fields.number(&["quantity"])?, fields.id(&["typeID"])?),
         };
-        Some(format!("{} {}", grouped(count), type_name(id)?))
+        // Its name is that of one: "30 × Hydrogen Fuel Block".
+        Some(format!("{} × {}", grouped(count), type_name(id)?))
     };
     list.iter().filter_map(of).take(MOST).collect()
 }
@@ -382,7 +437,10 @@ impl Message {
             more: Vec::new(),
             unread: read.is_none(),
             about: None,
+            change: None,
+            picture: None,
             to: vec![to],
+            also: Vec::new(),
         };
         message.danger = message.is_danger();
         let Some(text) = read else {
@@ -432,10 +490,11 @@ impl Message {
         let planet = text.id(&["planetID"]);
         self.about = structure.or(planet);
         let shown = text.list(&["structureShowInfoData"]).get(1);
-        let kind = text
-            .id(THING)
-            .or_else(|| shown?.as_id())
-            .and_then(type_name);
+        let thing = text.id(THING).or_else(|| shown?.as_id());
+        self.picture = thing
+            .filter(|id| type_name(*id).is_some())
+            .and_then(|id| Some(Picture::Item(u32::try_from(id).ok()?)));
+        let kind = thing.and_then(type_name);
         let usual = || {
             let of = |start: &str| self.kind.starts_with(start);
             let usual = [
@@ -473,7 +532,15 @@ impl Message {
             "StructureItemsDelivered" => self.say("From", fill.named(&["charID"])),
             "OwnershipTransferred" => {
                 let to = fill.named(&["newOwnerCorpID"]);
-                self.say("To", to.or_else(|| text.words(&["toCorporationName"])));
+                let to = to.or_else(|| text.words(&["toCorporationName"]));
+                self.say("To", to);
+                let from = fill.named(&["oldOwnerCorpID"]);
+                self.say(
+                    "From",
+                    from.or_else(|| text.words(&["fromCorporationName"])),
+                );
+                let by = fill.named(&["charID"]);
+                self.say("By", by.or_else(|| text.words(&["characterName"])));
             }
             _ => {
                 self.by = fill.party(&AGGRESSOR);
@@ -586,6 +653,7 @@ impl Message {
             (by, against) => by.or(against),
         };
         self.name = None;
+        self.picture = text.id(DECLARED_BY).and_then(picture_of);
         match (by, against) {
             (Some(by), Some(against)) => self.what = Some(format!("{by} against {against}")),
             (by, against) => {
@@ -626,6 +694,8 @@ impl Message {
         self.what = own.or_else(|| text.words(&["corpName", "corporationName"]));
         self.name = None;
         self.about = text.id(&["charID", "characterID"]);
+        let logo = text.id(OWN).map(Picture::Corporation);
+        self.picture = self.about.map(Picture::Pilot).or(logo);
         let who = fill.named(&["charID", "characterID"]);
         let label = match self.kind.as_str() {
             "CorpAppNewMsg" => "From",
@@ -647,14 +717,82 @@ impl Message {
 
     fn other(&mut self, fill: &Fill, sender: u64) {
         let text = fill.text;
+        let from = || fill.names.all.get(&sender).cloned();
         if is_standing(&self.kind) {
-            self.say("With", fill.names.all.get(&sender).cloned());
+            self.standing(text, sender);
+            self.what = from();
+            let others = standing_change(text).map_or(0, |(_, others)| others);
+            self.more.extend(match others {
+                0 => None,
+                1 => Some("1 other changed".to_string()),
+                n => Some(format!("{n} others changed")),
+            });
+            return;
         }
+        let pilot = text.id(&["charID", "characterID"]);
         self.say("About", text.words(&["goal_name", "project_name"]));
-        if !self.kind.starts_with("KillRight") {
-            self.say("Pilot", fill.named(&["charID", "characterID"]));
+        match self.kind.as_str() {
+            "DailyItemRewardAutoClaimed" => {
+                let item = text.id(&["item_type_id"]);
+                self.picture = item.and_then(|id| Some(Picture::Item(u32::try_from(id).ok()?)));
+                self.what = item.and_then(type_name);
+            }
+            "CharMedalMsg" => {
+                self.what = text.words(&["title"]);
+                self.say("From", text.words(&["issuerCorp"]));
+                self.say("For", text.words(&["reason"]));
+            }
+            "CustomsMsg" => {
+                self.say("By", text.words(&["factionName"]));
+                let fine = text.number(&["total"]).filter(|n| *n > 0.);
+                let fine = fine.map(|n| format!("Fine {} ISK", grouped(n)));
+                self.more.extend(fine);
+            }
+            // The game's words for whose it is differ with each.
+            kind if kind.starts_with("KillRight") => {
+                let who = text.words(&["charName"]);
+                let label = match kind {
+                    "KillRightEarned" => "Against",
+                    "KillRightUsed" => "Killed",
+                    _ => "Held by",
+                };
+                self.say(label, who.or_else(|| fill.named(&["charID"])));
+                self.say("For", text.words(&["availableToName"]));
+            }
+            "BountyPlacedAlliance" | "BountyPlacedChar" | "BountyPlacedCorp" => {
+                self.say("By", text.words(&["bountyPlacer"]));
+            }
+            kind if is_contact(kind) => {
+                self.picture = picture_of(sender);
+                self.say("By", from());
+            }
+            _ => {
+                self.picture = self.picture.or(pilot.and_then(picture_of));
+                self.say("Pilot", fill.named(&["charID", "characterID"]));
+            }
         }
+        // Or else whose news it is: a militia's, an insurer's, CONCORD's.
+        let corporation = text.id(OWN).or_else(|| text.id(&["factionID"]));
+        let theirs = corporation.and_then(picture_of);
+        self.picture = self.picture.or(theirs).or_else(|| picture_of(sender));
         self.paid(text);
+    }
+
+    /// Whose it is, and how much, if the text says what the title does.
+    fn standing(&mut self, text: &Value, sender: u64) {
+        self.about = (sender > 0).then_some(sender);
+        self.picture = picture_of(sender);
+        let change = standing_change(text).map(|(change, _)| change);
+        self.change = change.filter(|change| match self.kind.as_str() {
+            "NPCStandingsGained" => *change > 0,
+            "NPCStandingsLost" => *change < 0,
+            _ => true,
+        });
+        if let Some(change) = self.change {
+            let said = if change > 0 { "increased" } else { "decreased" };
+            self.short = format!("Standings {said}");
+            self.more.push(signed(change));
+        }
     }
 
     /// How much was paid: most of it is ISK, but not all.
@@ -714,7 +852,7 @@ impl Message {
         Some(eve_data::universe().systems[system].name.as_str())
     }
 
-    /// "Shield gone: Astrahus in HED-GP".
+    /// "Shields lost: Astrahus in HED-GP".
     pub fn title(&self) -> String {
         let short = &self.short;
         match (&self.what, self.system_name()) {
@@ -730,7 +868,7 @@ impl Message {
         let mut short = self.short.clone();
         // Not "CEO", nor what has a name.
         let goes_on = short.chars().nth(1).is_some_and(|c| !c.is_uppercase());
-        let named = ["Magmatic Gas", "HyperNet"];
+        let named = ["Low Power", "Full Power", "Blockade Unit", "HyperNet"];
         let goes_on = goes_on && !named.iter().any(|name| short.starts_with(name));
         if let Some(first) = short.get_mut(..1).filter(|_| goes_on) {
             first.make_ascii_lowercase();
@@ -866,19 +1004,47 @@ impl Message {
         names.join(", ")
     }
 
+    /// It's the same as `other`: this one is for all who were told.
+    pub fn take_in(&mut self, other: Message) {
+        other.to.into_iter().for_each(|to| self.tell(to));
+        let ids = [other.id].into_iter().chain(other.also);
+        for id in ids {
+            if !self.has_id(id) {
+                self.also.push(id);
+            }
+        }
+    }
+
+    /// Whether EVE has it under this ID, for any of my characters.
+    pub fn has_id(&self, id: u64) -> bool {
+        self.id == id || self.also.contains(&id)
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = u64> + '_ {
+        [self.id].into_iter().chain(self.also.iter().copied())
+    }
+
     /// Whether both are the same, told to two of my characters.
     pub fn is(&self, other: &Message) -> bool {
+        if other.ids().any(|id| self.has_id(id)) {
+            return true;
+        }
         let same = |m: &Message| {
             let by = m.by.as_ref().map(|by| by.pilot);
             (m.kind.clone(), m.time, m.about, by)
         };
-        // Without anything to tell it by, two could be of two things.
-        let told = self.about.is_some() && same(self) == same(other);
-        self.id == other.id || told && self.words_alike(other)
+        // Without anything to tell it by, two could be of two things: two
+        // ships that were insured, but not two wars.
+        let shared = self.about.is_some() || self.group != Group::Other;
+        // Nobody is told the same thing twice.
+        let twice = self.to.iter().any(|to| other.to.contains(to));
+        shared && !twice && same(self) == same(other) && self.words_alike(other)
     }
 
     fn words_alike(&self, other: &Message) -> bool {
+        let words = |m: &Message| (m.system, m.timer.clone(), m.unread);
         (&self.what, &self.left, &self.more) == (&other.what, &other.left, &other.more)
+            && words(self) == words(other)
     }
 }
 

@@ -254,7 +254,7 @@ mod tests {
         ];
         let told = engine.notified(&batch, NOW);
         let titles: Vec<&str> = told.alerts.iter().map(|a| a.note.title.as_str()).collect();
-        let attack = "Attacked: Astrahus in HED-GP";
+        let attack = "Under attack: Astrahus in HED-GP";
         assert_eq!(titles, [attack, attack, "3 more from EVE"]);
         // The newest of what's attacked is first.
         assert_eq!(told.alerts[0].note.time, NOW - 600);

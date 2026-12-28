@@ -52,18 +52,17 @@ impl Book {
     pub fn take(&mut self, answer: Answer, now: i64) -> Vec<News> {
         let mut news = Vec::new();
         for (id, to) in answer.again {
-            let same = self.messages.iter_mut().find(|m| m.id == id);
+            let same = self.messages.iter_mut().find(|m| m.has_id(id));
             if let Some(message) = same.filter(|m| !m.to.contains(&to)) {
                 Rc::make_mut(message).tell(to);
                 news.push((message.clone(), false));
             }
         }
         for message in answer.new {
-            self.before.known.insert(message.id);
+            self.before.known.extend(message.ids());
             match self.messages.iter_mut().find(|m| m.is(&message)) {
                 Some(same) => {
-                    let same_now = Rc::make_mut(same);
-                    message.to.into_iter().for_each(|to| same_now.tell(to));
+                    Rc::make_mut(same).take_in(message);
                     news.push((same.clone(), false));
                 }
                 None => {
@@ -145,7 +144,11 @@ impl Book {
     /// known. Asking again costs little.
     pub fn forget_names(&mut self) {
         self.before = Before {
-            known: self.messages.iter().map(|m| m.id).collect(),
+            known: self
+                .messages
+                .iter()
+                .flat_map(|m| m.ids().collect::<Vec<_>>())
+                .collect(),
             ..Before::default()
         };
     }
