@@ -65,6 +65,8 @@ copy() {
     sleep 2
 }
 open() { # its entry in the main window, and what's in its title
+    # A client that had the focus is over it.
+    swaymsg '[title="^Dopamisk$"] focus' >/dev/null
     click 80 "$1" Dopamisk
     sleep 2
     W=$(title "$2")
