@@ -12,6 +12,7 @@ use evdev::{Device, EventType, InputEvent, KeyCode};
 use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
 use std::collections::{HashMap, HashSet};
 use std::os::fd::AsFd;
+use std::os::unix::fs::DirEntryExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -122,6 +123,79 @@ impl Keyboard {
             device: Device::open(path)?,
             state: Device::open(path)?,
         })
+    }
+}
+
+/// Whether one of the keys that are `down` keeps a binding without a
+/// modifier from firing.
+fn blocks_bare(down: impl IntoIterator<Item = u16>) -> bool {
+    let mut down = down.into_iter();
+    down.any(|code| BLOCKS_BARE_KEYS.contains(&left_modifier(code)))
+}
+
+/// Tells whether Ctrl, Alt or Super is held, for the mouse's buttons: they
+/// come from another device than the keys. The keyboards are only asked when
+/// a button is pressed, and what's typed on them is never read.
+#[derive(Default)]
+pub struct HeldModifiers {
+    keyboards: Vec<(Node, Device)>,
+    /// Those that were looked at and have no such key.
+    others: HashSet<Node>,
+    last_scan: Option<Instant>,
+}
+
+/// A device node's path and inode: another device may get the same path.
+type Node = (PathBuf, u64);
+
+impl HeldModifiers {
+    /// Look for keyboards that came or went, now and then.
+    pub fn keep_up(&mut self) {
+        if self
+            .last_scan
+            .is_some_and(|at| at.elapsed() < RESCAN_INTERVAL)
+        {
+            return;
+        }
+        self.last_scan = Some(Instant::now());
+        let Ok(entries) = std::fs::read_dir("/dev/input") else {
+            return;
+        };
+        let nodes: HashSet<Node> = entries
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_str().and_then(event_number).is_some())
+            .map(|e| (e.path(), e.ino()))
+            .collect();
+        self.keyboards.retain(|(node, _)| nodes.contains(node));
+        self.others.retain(|node| nodes.contains(node));
+        for node in nodes {
+            if self.others.contains(&node) || self.keyboards.iter().any(|(n, _)| *n == node) {
+                continue;
+            }
+            // One that can't be opened yet is tried again.
+            let Ok(device) = Device::open(&node.0) else {
+                continue;
+            };
+            let keys = device.supported_keys();
+            if keys.is_some_and(|keys| blocks_bare(keys.iter().map(|k| k.code()))) {
+                self.keyboards.push((node, device));
+            } else {
+                self.others.insert(node);
+            }
+        }
+    }
+
+    /// Whether one is held, on any keyboard.
+    pub fn block_bare(&mut self) -> bool {
+        let mut blocked = false;
+        self.keyboards.retain(|(_, keyboard)| {
+            // A keyboard that went away holds nothing.
+            let Ok(down) = keyboard.get_key_state() else {
+                return false;
+            };
+            blocked |= blocks_bare(down.iter().map(|k| k.code()));
+            true
+        });
+        blocked
     }
 }
 
@@ -759,6 +833,15 @@ mod tests {
         // A binding saved with a right-hand code still matches.
         let c = cycle_config((15, None), (15, Some(54)));
         assert_eq!(resolve_binding(&c, 15, &held(&[42])), Some(Bound::Backward));
+    }
+
+    #[test]
+    fn ctrl_alt_and_super_of_either_side_block_bare_buttons() {
+        for code in [29, 97, 56, 100, 125, 126] {
+            assert!(blocks_bare([30, code]), "{code}");
+        }
+        // Nothing, Shift, Tab and a letter.
+        assert!(!blocks_bare([]) && !blocks_bare([42, 54, 15, 30]));
     }
 
     #[test]
