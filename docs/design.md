@@ -381,8 +381,9 @@ region has. The system pointed at says "Ansiblex to HED-GP" in the same green,
 and so do both of a system's cards, on a line after the count.
 "Ansiblex Routes", at the end of Show in the map's options, switches them off.
 It's on at first, and disabled without a login that finds structures. Its tooltip
-says that EVE tells neither which are online nor who may use them, and when they
-were read, if EVE answered everything. Jumps are counted by gates alone.
+says when they were read, if EVE answered everything, and the `?` after it who
+may use them, and that EVE tells neither that nor which are online. Jumps are
+counted by gates alone.
 
 **Sovereignty**: the client has a list of eleven colours and gives each
 alliance and faction the one at its ID modulo 11 (`HOLDERS`). Seven
@@ -1967,8 +1968,9 @@ icons only if nothing is where they'd go; if not, they're on a plate near.
 The system pointed at shows them in any case. The options have a line for
 them, Show, a checkbox each: Home Station, Characters' Portraits, Jump
 Clones, Assets, and the legend has the same order. Ansiblex Routes comes last, and is disabled without
-a login that allows it. If a login doesn't allow one of the others that's on, a
-warning at its end says whose, with the way to Characters.
+a login that allows it. If a login doesn't allow one of those that are on, a
+warning at the end says whose, with the way to Characters. If no login finds
+Ansiblexes, it's silent about them: the disabled option says why itself.
 The icon for assets is the only one of them that a press does something with,
 so it alone has the `hover` and `pressed` fills.
 

@@ -34,7 +34,7 @@ use super::{eyes, popup};
 use super::{Map, Shared, Tab, MOST_JUMPS};
 use crate::clock::ago;
 use crate::config::MapSettings;
-use crate::eve_login::{Known, Use};
+use crate::eve_login::{Known, Login, Use};
 use crate::intel::popup::{Most, Popup};
 use crate::intel::positions::now;
 use crate::map::chart::{Camera, Chart, Kind};
@@ -1330,12 +1330,16 @@ impl MapView {
         let on = map.settings.ansiblex_routes && able;
         let read = map.shared.structures.read(cx).bridges().read;
         let says = bridges_say(known, read.map(|at| now() - at));
-        div().id("ansiblex-tip").flex_none().tip(says).child(
+        let option = div().id("ansiblex-tip").flex_none().tip(says).child(
             self.option("ansiblex-routes", "Ansiblex Routes", on, |s, on| {
                 s.ansiblex_routes = on
             })
             .disabled(!able),
-        )
+        );
+        row()
+            .flex_none()
+            .child(option)
+            .child(HelpIcon::new("ansiblex-help", ANSIBLEXES))
     }
 
     /// Keeps in `at` where its parent is drawn, from the map's corner.
@@ -2419,6 +2423,12 @@ fn tab_group(at: isize) -> Div {
         .tab_stop(false)
 }
 
+/// Who may use the Ansiblexes on the map: since that day EVE lets nobody else.
+const ANSIBLEXES: &str = "Since 22 September 2026, only pilots of the alliance that holds \
+    sovereignty over the system an Ansiblex is in can jump from there, and its owner can leave \
+    some of them out. No capitals can, except Rorquals, freighters and jump freighters.\n\
+    EVE doesn't say who may use which, or which ones are online.";
+
 /// What the option for Ansiblexes says: what it takes to find them, or how
 /// long ago they were `read`, in seconds.
 fn bridges_say(known: &Known, read: Option<i64>) -> String {
@@ -2433,8 +2443,7 @@ fn bridges_say(known: &Known, read: Option<i64>) -> String {
     }
     let read = read.map(|secs| format!("\nRead {} ago.", ago(secs)));
     format!(
-        "The Ansiblexes that your characters can see, as lines. EVE doesn't say which are \
-         online, or who may use them.{}",
+        "The Ansiblexes that your characters can see, as lines.{}",
         read.unwrap_or_default()
     )
 }
@@ -2466,7 +2475,6 @@ fn kind_lines() -> Vec<(&'static str, &'static [&'static str], bool)> {
 #[cfg(test)]
 mod search_tests {
     use super::*;
-    use crate::eve_login::Login;
 
     #[test]
     fn says_whose_login_lacks_the_search() {
@@ -2491,7 +2499,8 @@ mod search_tests {
     }
 }
 
-/// Whose logins don't let the icons that are on be drawn, if any.
+/// Whose logins don't let the icons and the Ansiblexes that are on be drawn,
+/// if any.
 fn lacks(settings: &MapSettings, known: &Known) -> Option<String> {
     let uses = [
         (settings.assets, Use::Assets),
@@ -2514,12 +2523,21 @@ fn lacks(settings: &MapSettings, known: &Known) -> Option<String> {
         ));
     }
     let mut lines = Vec::new();
-    for what in uses {
-        let lack = logins.iter().filter(|l| !l.allows(what));
+    let mut say = |words: &str, allows: &dyn Fn(&Login) -> bool| {
+        let lack = logins.iter().filter(|l| !allows(l));
         let lack: Vec<&str> = lack.map(|l| l.name.as_str()).collect();
         if !lack.is_empty() {
-            let (who, words) = (lack.join(", "), what.words());
-            lines.push(format!("Log in again for {words}: {who}."));
+            lines.push(format!("Log in again for {words}: {}.", lack.join(", ")));
+        }
+    };
+    for what in uses {
+        say(what.words(), &|login| login.allows(what));
+    }
+    if settings.ansiblex_routes {
+        let able = structures::able(logins);
+        // With none, the option is disabled, and its tooltip says why.
+        if !able.is_empty() {
+            say("Ansiblexes", &|login| able.contains(&login.id));
         }
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
@@ -2528,7 +2546,6 @@ fn lacks(settings: &MapSettings, known: &Known) -> Option<String> {
 #[cfg(test)]
 mod own_tests {
     use super::*;
-    use crate::eve_login::Login;
 
     #[test]
     fn a_plate_opens_no_popup_in_its_own_place() {
@@ -2543,7 +2560,10 @@ mod own_tests {
         let settings = MapSettings::default();
         let known = |uses: &[Use]| Known::Read(vec![Login::made_up(1, "Ana Prime", uses)]);
         assert_eq!(lacks(&settings, &known(&Use::ALL)), None);
-        let old = lacks(&settings, &known(&[Use::Assets]));
+        let old = lacks(
+            &settings,
+            &known(&[Use::Assets, Use::Search, Use::Structures]),
+        );
         let want = "Log in again for home station and jump clones: Ana Prime.";
         assert_eq!(old.as_deref(), Some(want));
         assert!(lacks(&settings, &Known::Read(Vec::new())).is_some());
@@ -2554,6 +2574,29 @@ mod own_tests {
             jump_clones: false,
             ..settings
         };
+        // The option for Ansiblexes is disabled then, and says why itself.
         assert_eq!(lacks(&off, &Known::Read(Vec::new())), None);
+    }
+
+    #[test]
+    fn says_whose_login_finds_no_ansiblexes() {
+        let mut settings = MapSettings {
+            assets: false,
+            home_stations: false,
+            jump_clones: false,
+            ..MapSettings::default()
+        };
+        let known = Known::Read(vec![
+            Login::made_up(1, "Ana Prime", &[Use::Search, Use::Structures]),
+            // It takes both.
+            Login::made_up(2, "Mira Testpilot", &[Use::Structures]),
+            Login::made_up(3, "Ben Sample", &[Use::Search]),
+        ]);
+        let want = "Log in again for Ansiblexes: Mira Testpilot, Ben Sample.";
+        assert_eq!(lacks(&settings, &known).as_deref(), Some(want));
+        let none = Known::Read(vec![Login::made_up(1, "Ana Prime", &[Use::Search])]);
+        assert_eq!(lacks(&settings, &none), None);
+        settings.ansiblex_routes = false;
+        assert_eq!(lacks(&settings, &known), None);
     }
 }
