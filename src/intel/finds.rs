@@ -21,7 +21,7 @@ use crate::assets::load::{read, write};
 use crate::config::IntelKind;
 use crate::scanner::probes::{Found, Is};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -35,6 +35,8 @@ pub const SOURCE: Source = Source::Kind(IntelKind::OwnFinds);
 pub struct Finds {
     holes: Vec<Find>,
     lists: Vec<List>,
+    /// When a d-scan last had one, by the system's EVE ID: nothing tells which.
+    seen: BTreeMap<u32, i64>,
 }
 
 /// A wormhole in the Probe Scanner.
@@ -143,6 +145,11 @@ impl Finds {
         }
     }
 
+    /// There was a wormhole on a d-scan made in `system` (its EVE ID).
+    pub fn on_dscan(&mut self, system: u32, now: i64) {
+        self.seen.insert(system, now);
+    }
+
     /// Add those of `before`, where nothing was found since.
     pub fn add(&mut self, before: Finds) {
         let same = |a: &Find, b: &Find| (a.system, &a.id) == (b.system, &b.id);
@@ -150,6 +157,9 @@ impl Finds {
             if !self.holes.iter().any(|h| same(h, &hole)) {
                 self.holes.push(hole);
             }
+        }
+        for (system, time) in before.seen {
+            self.seen.entry(system).or_insert(time);
         }
         for list in before.lists {
             let same = |l: &&mut List| (l.system, &l.character) == (list.system, &list.character);
@@ -168,13 +178,16 @@ impl Finds {
     pub fn forget(&mut self, now: i64) {
         let counts = now - i64::from(MAX_EXPIRE)..=now + AHEAD;
         self.holes.retain(|h| counts.contains(&h.time));
+        self.seen.retain(|_, time| counts.contains(time));
         self.lists.retain(|l| l.day == day_of(now));
     }
 
     /// Tell `wormholes`, which has what everybody else said.
     pub fn tell(&self, wormholes: &mut Wormholes, now: i64) {
         let universe = crate::eve_data::universe();
-        let mut said = Vec::new();
+        let seen =
+            (self.seen.iter()).filter_map(|(id, time)| Some((*time, universe.with_id(*id)?, Open)));
+        let mut said: Vec<_> = seen.collect();
         for hole in &self.holes {
             let Some(system) = universe.with_id(hole.system) else {
                 continue;
@@ -182,7 +195,8 @@ impl Finds {
             // Others may have told of another one there.
             let only = |gone: Gone| {
                 let mut near = self.holes.iter().filter(|h| h.system == hole.system);
-                gone.all || (!wormholes.is_open(system) && near.all(|h| h.gone.is_some()))
+                let others = wormholes.is_open(system) || self.seen.contains_key(&hole.system);
+                gone.all || (!others && near.all(|h| h.gone.is_some()))
             };
             match hole.gone {
                 None => said.push((hole.time, system, Open)),
@@ -276,6 +290,23 @@ mod tests {
     }
 
     #[test]
+    fn one_on_a_dscan() {
+        let mut finds = after(&[(NOON, ANA, FULL)]);
+        finds.on_dscan(HED, NOON + 60);
+        // It may be another one than what's gone, until nothing is left.
+        finds.listed(HED, ANA, &list(&["DEF-456 R", "GHI-789 ?"]), NOON + HOUR);
+        assert_eq!(open(&finds, Wormholes::default(), NOON), ids(&[]));
+        let mut finds = after(&[(NOON, ANA, FULL)]);
+        finds.on_dscan(HED, NOON + 60);
+        finds.listed(HED, ANA, &list(&["DEF-456 R", "GHI-789 R"]), NOON + HOUR);
+        assert_eq!(open(&finds, Wormholes::default(), NOON), None);
+        finds.on_dscan(HED, NOON + 2 * HOUR);
+        assert_eq!(open(&finds, Wormholes::default(), NOON), ids(&[]));
+        finds.forget(NOON + 27 * HOUR);
+        assert_eq!(finds, Finds::default());
+    }
+
+    #[test]
     fn they_are_kept() {
         let dir = crate::test_dir::TestDir::new();
         assert_eq!(load(Some(&dir)), Finds::default());
@@ -366,12 +397,13 @@ mod tests {
         finds.listed(HED, ANA, &list(&many), NOON + HOUR);
         assert_eq!(finds.holes.len(), MOST_HOLES);
         assert!(finds.holes.iter().all(|h| h.time == NOON + HOUR));
+        finds.on_dscan(HED, NOON + HOUR);
         // The computer's clock was a little ahead then.
         finds.forget(NOON);
-        assert_eq!(finds.holes.len(), MOST_HOLES);
+        assert_eq!((finds.holes.len(), finds.seen.len()), (MOST_HOLES, 1));
         // It was wrong, or the file was changed.
         finds.forget(NOON - 24 * HOUR);
-        assert!(finds.holes.is_empty());
+        assert_eq!((finds.holes.len(), finds.seen.len()), (0, 0));
     }
 
     #[test]

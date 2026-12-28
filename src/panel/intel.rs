@@ -22,6 +22,7 @@ use crate::intel::positions::now;
 use crate::intel::source::{Mention, Source};
 use crate::intel::state::{Earlier, Flown, Known};
 use crate::intel::wormholes::{Closed, Wormhole, Wormholes};
+use crate::scanner::dscan::DScan;
 use crate::scanner::probes::Found;
 
 /// How many messages of each channel are kept: a busy one pushes out none of
@@ -250,6 +251,16 @@ impl Intel {
         };
         let system = eve_data::universe().systems[system].id;
         self.find(|finds| finds.listed(system, character, found, now()), cx);
+    }
+
+    /// `scan` was made by one of the characters, who's in `there`.
+    pub fn dscanned(&mut self, scan: &DScan, there: usize, cx: &mut Context<Self>) {
+        let there = &eve_data::universe().systems[there];
+        // What's in it may say that it's of another system: an old one, or
+        // somebody else's.
+        if scan.has_wormhole() && scan.system == Some(there.name.as_str()) {
+            self.find(|finds| finds.on_dscan(there.id, now()), cx);
+        }
     }
 
     /// The player found something: show it, and keep it.

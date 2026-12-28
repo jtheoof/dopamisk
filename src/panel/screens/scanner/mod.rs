@@ -350,7 +350,13 @@ impl Scanner {
         character: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.add(copied, character.as_deref(), cx);
+        let by = character.as_deref();
+        let there = by.and_then(|who| self.shared.tackled.read(cx).place_of(who, cx));
+        if let (Copied::DScan(entries), Some(there)) = (&copied, there) {
+            let scan = DScan::new(entries.clone(), Some(there));
+            (self.shared.intel).update(cx, |intel, cx| intel.dscanned(&scan, there, cx));
+        }
+        self.add(copied, by, cx);
         let open = self.view.as_ref().is_some_and(|v| v.upgrade().is_some());
         if open {
             return;
