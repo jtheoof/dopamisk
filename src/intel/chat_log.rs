@@ -144,13 +144,10 @@ pub fn said_since(dir: &Path, since: i64, now: i64, wanted: impl Fn(&str) -> boo
         let Some(name) = file.to_str().and_then(parse_file_name) else {
             continue;
         };
-        // Nothing was said in it since.
-        let written = entry.metadata().and_then(|m| m.modified()).ok();
-        let written = written.and_then(|at| at.duration_since(SystemTime::UNIX_EPOCH).ok());
-        if written.is_some_and(|at| (at.as_secs() as i64) < since) {
+        let path = entry.path();
+        if !written_since(&path, since) {
             continue;
         }
-        let path = entry.path();
         if !channel_of(&path).is_some_and(|channel| wanted(&channel)) {
             continue;
         }
@@ -171,6 +168,13 @@ pub fn said_since(dir: &Path, since: i64, now: i64, wanted: impl Fn(&str) -> boo
     }
     not_ahead(&mut said, now, true, |m| &mut m.time);
     said
+}
+
+/// Whether something may have been said in a log since `since`.
+fn written_since(path: &Path, since: i64) -> bool {
+    let written = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let written = written.and_then(|at| at.duration_since(SystemTime::UNIX_EPOCH).ok());
+    written.is_none_or(|at| at.as_secs() as i64 >= since)
 }
 
 /// The channel a log is of, from its first lines: its file's name may have
@@ -242,6 +246,9 @@ pub struct ChatLogs {
     recent: VecDeque<Message>,
     /// When the folder last changed, as of the last look in it.
     looked: Option<SystemTime>,
+    /// To begin with, those of earlier logins too: until they were read.
+    earlier: Vec<Follow>,
+    begun: bool,
 }
 
 impl ChatLogs {
@@ -251,15 +258,22 @@ impl ChatLogs {
             logs: HashMap::new(),
             recent: VecDeque::new(),
             looked: None,
+            earlier: Vec::new(),
+            begun: false,
         }
     }
 
     /// The messages sent from `since` to `now` (Unix time) that the logs
     /// gained since the last call, oldest first.
     pub fn poll(&mut self, since: i64, now: i64) -> Vec<Message> {
-        let first = self.looked.is_none();
-        self.look();
+        let first = !self.begun;
+        self.look(since);
         let mut read = Vec::new();
+        for mut follow in std::mem::take(&mut self.earlier) {
+            if let Err(e) = follow.read_new(&mut read) {
+                eprintln!("Intel: could not read {}: {e}", follow.log.path().display());
+            }
+        }
         self.logs
             .retain(|_, follow| match follow.read_new(&mut read) {
                 // It was deleted.
@@ -278,8 +292,9 @@ impl ChatLogs {
     }
 
     /// Find the newest log of each channel of each character, if a file
-    /// came since the last time: there can be thousands.
-    fn look(&mut self) {
+    /// came since the last time: there can be thousands. The first time also
+    /// the others written to since `since`.
+    fn look(&mut self, since: i64) {
         let changed = std::fs::metadata(&self.dir).and_then(|m| m.modified()).ok();
         // Another may come within the time's precision.
         let just_now = |at: SystemTime| at.elapsed().is_ok_and(|e| e < Duration::from_secs(2));
@@ -294,10 +309,16 @@ impl ChatLogs {
             };
             let key = (name.channel.to_string(), name.character);
             let newer = |f: &Follow| f.started.as_str() < name.started;
-            if self.logs.get(&key).is_none_or(newer) {
-                self.logs.insert(key, Follow::new(entry.path(), &name));
-            }
+            let newest = self.logs.get(&key).is_none_or(newer);
+            let old = match newest {
+                true => self.logs.insert(key, Follow::new(entry.path(), &name)),
+                false => Some(Follow::new(entry.path(), &name)),
+            };
+            // Later it was read while it was the newest.
+            let old = old.filter(|f| !self.begun && written_since(f.log.path(), since));
+            self.earlier.extend(old);
         }
+        self.begun = true;
     }
 
     /// Whether `m` isn't another character's copy of a message already

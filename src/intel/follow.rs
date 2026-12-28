@@ -8,7 +8,7 @@ use super::lookback::{self, OfWormhole};
 use super::positions::{self, now};
 use super::read::{self, Kind};
 use super::scans::Scans;
-use super::state::{Earlier, Flown, Known, Report, Sense, State};
+use super::state::{Earlier, Flown, Known, Report, Sense, State, CONTEXT_WITHIN};
 use crate::config::IntelSettings;
 use crate::dscan_site::Link;
 use crate::eve_api::Api;
@@ -28,8 +28,17 @@ const RETRY: Duration = Duration::from_secs(10);
 /// How far back to read the channels to begin with, in seconds: further for
 /// the wormholes alone.
 pub const HISTORY: i64 = 3600;
+/// And at most, for what's known of the systems: who each pilot is has to be
+/// asked, so not for a day.
+const MOST_HISTORY: i64 = 2 * HISTORY;
 /// How long intel counts at most, in seconds: kills keep coming.
 pub const MAX_EXPIRE: u32 = 24 * 3600;
+/// How long after it happened zKillboard has a kill, more or less, in seconds.
+const KILL_KNOWN_AFTER: i64 = 90;
+/// How long the kills from before the start may take to come, in seconds. Until
+/// then all is kept, and taken in again with each of them. Not later: zKillboard
+/// has some only after hours, and what's kept by then is less than what's known.
+const STARTING: i64 = 900;
 
 /// What to follow.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -189,12 +198,16 @@ struct Follower {
     /// They're being read. Dropped with the follower: they'd be of the
     /// channels there were.
     looking: Option<Receiver<Vec<OfWormhole>>>,
+    /// When it began, Unix time.
+    started: Option<i64>,
     tracker: SystemTracker,
     /// The kills, if they count as intel.
     watch: Option<Watch>,
     state: State,
     /// The last reports, for what comes after them.
     reports: Vec<Report>,
+    /// The kills of the same time.
+    kills: Vec<Kill>,
     scans: Scans,
     /// Those with a link to a scan that wasn't read yet.
     linking: Vec<Heard>,
@@ -214,10 +227,12 @@ impl Follower {
             dir: logs.clone(),
             looked_back: 0,
             looking: None,
+            started: None,
             tracker: SystemTracker::new(logs),
             watch: None,
             state: State::default(),
             reports: Vec::new(),
+            kills: Vec::new(),
             scans,
             linking: Vec::new(),
             known: Known::new(),
@@ -286,12 +301,77 @@ impl Follower {
         self.settings.intel.expire_secs.clamp(1, MAX_EXPIRE)
     }
 
+    /// How far back what's known of the systems comes from, in seconds: what
+    /// a report means may depend on what was known when it was written.
+    fn history(&self) -> i64 {
+        let expire = i64::from(self.expire_secs());
+        let ships = ships_secs(self.settings.intel.ships_secs, self.expire_secs());
+        let shown = HISTORY.max(expire).max(ships.into());
+        (shown + expire).min(MOST_HISTORY)
+    }
+
+    fn is_starting(&self, now: i64) -> bool {
+        self.started.is_none_or(|started| now - started < STARTING)
+    }
+
+    /// From when on the reports and kills are kept.
+    fn kept_since(&self, now: i64) -> i64 {
+        let started = self.started.filter(|_| self.is_starting(now));
+        started.unwrap_or(now) - self.history()
+    }
+
+    /// Take in a report, as if it had just been written.
+    fn report(&mut self, report: &Report, before: usize) -> (Sense, Option<usize>) {
+        let before = &self.reports[..before];
+        // The state looks no further back.
+        let near = before.partition_point(|r| r.time <= report.time - CONTEXT_WITHIN);
+        (self.state).forget(report.time - i64::from(self.expire_secs()));
+        self.state.report(report, &before[near..])
+    }
+
+    /// Take in new kills. Those from before it began come one by one, the
+    /// last first: then all is taken in again, each when it was known.
+    fn take_kills(&mut self, kills: &[Kill], now: i64) {
+        let started = self.started.unwrap_or(now);
+        let (since, starting) = (self.kept_since(now), self.is_starting(now));
+        self.kills.retain(|k| starting || k.time >= since);
+        let new = |k: &&Kill| !self.kills.iter().any(|known| known.id == k.id);
+        let new: Vec<Kill> = kills.iter().filter(new).cloned().collect();
+        let before = |k: &Kill| k.time >= since && k.time + KILL_KNOWN_AFTER < started;
+        let past = starting && new.iter().any(before);
+        self.kills.extend(new.iter().cloned());
+        if !past {
+            new.iter().for_each(|kill| self.state.kill(kill));
+            return;
+        }
+        self.kills.sort_by_key(|k| (k.time, k.id));
+        self.state = State::default();
+        let ships = ships_secs(self.settings.intel.ships_secs, self.expire_secs());
+        self.state.remember_ships_for(ships.into());
+        let kills = std::mem::take(&mut self.kills);
+        let mut left = kills.iter().peekable();
+        for i in 0..=self.reports.len() {
+            let report = self.reports.get(i).cloned();
+            let until = report.as_ref().map_or(i64::MAX, |r| r.time);
+            while let Some(kill) = left.next_if(|k| k.time + KILL_KNOWN_AFTER < until) {
+                let known = kill.time + KILL_KNOWN_AFTER;
+                (self.state).forget(known - i64::from(self.expire_secs()));
+                self.state.kill(kill);
+            }
+            if let Some(report) = report {
+                self.report(&report, i);
+            }
+        }
+        self.kills = kills;
+    }
+
     fn poll(&mut self, now: i64, kills: &[Kill], ask: impl Fn(&[String]) -> read::Names) -> Update {
         let mut update = Update::default();
         let ships = ships_secs(self.settings.intel.ships_secs, self.expire_secs());
         self.state.remember_ships_for(ships.into());
-        let intel = &self.settings.intel;
-        let mut messages = self.logs.poll(now - HISTORY, now);
+        let intel = self.settings.intel.clone();
+        self.started.get_or_insert(now);
+        let mut messages = self.logs.poll(self.kept_since(now), now);
         messages.retain(|m| {
             m.author != EVE_SYSTEM && intel.channels.iter().any(|c| c.name == m.channel)
         });
@@ -310,22 +390,24 @@ impl Follower {
                     }
                 }
                 let report = Report::new(m.time, m.channel, m.author, tokens);
-                let (sense, system) = self.state.report(&report, &self.reports);
+                let (sense, system) = self.report(&report, self.reports.len());
                 self.reports.push(report.clone());
+                if report.time < now - HISTORY {
+                    // Only for what's known.
+                    continue;
+                }
                 let heard = Heard::new(report, sense, system);
                 if links(&heard.report).any(|(_, read)| !read) {
                     self.linking.push(heard.clone());
                 }
                 update.heard.push(heard);
             }
-            // The state looks at the last ten of a channel.
-            let old = self.reports.partition_point(|r| r.time < now - HISTORY);
+            let since = self.kept_since(now);
+            let old = self.reports.partition_point(|r| r.time < since);
             self.reports.drain(..old);
         }
         update.scanned = self.read_scans(now);
-        for kill in kills {
-            self.state.kill(kill);
-        }
+        self.take_kills(kills, now);
         self.state.forget(now - i64::from(self.expire_secs()));
         if *self.state.known() != self.known {
             self.known = self.state.known().clone();
@@ -498,14 +580,14 @@ mod tests {
             let name = |s: usize| eve_data::universe().systems[s].name.clone();
             told.into_iter().map(|w| name(w.system)).collect()
         };
-        assert_eq!(systems(looked_back(&mut follower, now)), ["GE-8JV"]);
-        assert!(looked_back(&mut follower, now).is_empty(), "once");
+        assert_eq!(systems(looked_back(&mut follower, now, nobody)), ["GE-8JV"]);
+        assert!(looked_back(&mut follower, now, nobody).is_empty(), "once");
         // Kept for longer now, then for less.
         follower.settings.intel.wormhole_secs = 24 * 3600;
-        let all = systems(looked_back(&mut follower, now));
+        let all = systems(looked_back(&mut follower, now, nobody));
         assert_eq!(all, ["HED-GP", "GE-8JV"]);
         follower.settings.intel.wormhole_secs = 4 * 3600;
-        assert!(looked_back(&mut follower, now).is_empty());
+        assert!(looked_back(&mut follower, now, nobody).is_empty());
         assert_eq!(follower.poll(now + 1, &[], nobody), Update::default());
     }
 
@@ -544,7 +626,7 @@ mod tests {
         assert_eq!(update.heard.len(), 1, "meanwhile");
         assert!(follower.look_back(now + 2, nobody).is_empty());
         answer.send(()).unwrap();
-        assert_eq!(looked_back(&mut follower, now + 3).len(), 1);
+        assert_eq!(looked_back(&mut follower, now + 3, nobody).len(), 1);
     }
 
     /// With another system on the same computer it may be hours off.
@@ -609,7 +691,7 @@ mod tests {
                         holes.said(system, says, &said);
                     }
                 }
-                for told in looked_back(follower, now) {
+                for told in looked_back(follower, now, nobody) {
                     holes.said(told.system, told.says, &told.said);
                 }
                 let name = |s: usize| eve_data::universe().systems[s].name.as_str();
@@ -634,10 +716,14 @@ mod tests {
     }
 
     /// What's read back, once it's there.
-    fn looked_back(follower: &mut Follower, now: i64) -> Vec<OfWormhole> {
+    fn looked_back(
+        follower: &mut Follower,
+        now: i64,
+        ask: fn(&[String]) -> read::Names,
+    ) -> Vec<OfWormhole> {
         let end = std::time::Instant::now() + Duration::from_secs(10);
         loop {
-            let told = follower.look_back(now, |_: &[String]| read::Names::new());
+            let told = follower.look_back(now, ask);
             if follower.looking.is_none() {
                 return told;
             }
@@ -707,5 +793,281 @@ mod tests {
         assert_eq!(known[&hed][0].found, ships);
         assert!(follower.linking.is_empty());
         assert_eq!(follower.poll(now, &[], nobody), Update::default());
+    }
+
+    /// A made-up evening: what's said, by whom, and kills. One follower was
+    /// there all along; the other is started at its end, and has to know the
+    /// same.
+    mod after_a_start {
+        use super::*;
+        use crate::eve_api::{Activity, Pilot};
+        use crate::intel::chat_log::parse_time;
+        use crate::intel::kills;
+        use crate::intel::wormholes::Wormholes;
+        use std::io::Write;
+
+        const SYSTEMS: [&str; 4] = ["HED-GP", "SV5-8N", "GE-8JV", "36N-HZ"];
+        const PILOTS: [&str; 4] = ["Ana Prime", "Rook Mockup", "Zia Notreal", "Odo Example"];
+        /// zKillboard has a kill so long after it happened, in seconds.
+        const LATE: i64 = KILL_KNOWN_AFTER;
+
+        enum Event {
+            /// In a channel, by its number.
+            Said(usize, String),
+            Kill(Kill),
+        }
+
+        /// The same numbers every time.
+        struct Dice(u64);
+
+        impl Dice {
+            fn roll(&mut self, sides: usize) -> usize {
+                self.0 = self
+                    .0
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                (self.0 >> 33) as usize % sides
+            }
+        }
+
+        fn who(name: &str) -> u64 {
+            1 + PILOTS.iter().position(|p| *p == name).unwrap() as u64
+        }
+
+        fn names(asked: &[String]) -> read::Names {
+            let known = asked.iter().filter(|n| PILOTS.contains(&n.as_str()));
+            let pilot = |name: &String| Pilot {
+                id: who(name),
+                name: name.clone(),
+                activity: Activity::Active,
+            };
+            known.map(|n| (n.clone(), Some(pilot(n)))).collect()
+        }
+
+        fn made_up(seed: u64, from: i64, to: i64) -> Vec<(i64, Event)> {
+            let mut dice = Dice(seed * 7919 + 1);
+            let mut events = Vec::new();
+            let mut time = from;
+            let ship = |name| eve_data::types().ship(name).unwrap().id;
+            let ships = [ship("Sabre"), ship("Loki")];
+            loop {
+                time += 5 + dice.roll(170) as i64;
+                if time >= to {
+                    break;
+                }
+                let system = SYSTEMS[dice.roll(4)];
+                let (first, second) = (PILOTS[dice.roll(4)], PILOTS[dice.roll(4)]);
+                if dice.roll(5) == 0 {
+                    let pilot = |name: &str, ship| kills::Pilot {
+                        id: who(name),
+                        name: name.into(),
+                        corporation: None,
+                        alliance: None,
+                        ship: Some(ship),
+                    };
+                    let (lost, flown) = (ships[dice.roll(2)], ships[dice.roll(2)]);
+                    let attackers = (first != second).then(|| pilot(second, flown));
+                    let kill = Kill {
+                        id: events.len() as u64 + 1,
+                        time: time - LATE,
+                        system: eve_data::universe().find(system).unwrap(),
+                        lost,
+                        victim: Some(pilot(first, lost)),
+                        ships: attackers.iter().map(|_| (flown, 1)).collect(),
+                        attackers: attackers.into_iter().collect(),
+                    };
+                    events.push((time, Event::Kill(kill)));
+                    continue;
+                }
+                let said = match dice.roll(14) {
+                    0 | 1 => format!("{system}  {first}"),
+                    2 => format!("{system}  {first}  Sabre"),
+                    3 => format!("{system}  {first}  {second}  Loki  +2"),
+                    4 => format!("{first}  Loki"),
+                    5 => first.to_string(),
+                    6 => format!("{system} clr"),
+                    7 => "clr".into(),
+                    8 => format!("{system} wh"),
+                    9 => format!("{system} wh closed"),
+                    10 => "wh rolled".into(),
+                    11 => format!("{system}  gate camp"),
+                    12 => format!("{system}?"),
+                    _ => format!("{system}  +3 nv"),
+                };
+                events.push((time, Event::Said(dice.roll(2), said)));
+            }
+            events
+        }
+
+        /// The logs of two characters: the first logged in again at `again`.
+        fn write(dir: &std::path::Path, again: i64, time: i64, channel: usize, said: &str) {
+            let of = |character: u64, started: i64| {
+                let channel = ["north", "south"][channel];
+                let at = crate::clock::LocalTime::from_secs(started);
+                let name = format!(
+                    "{channel}_{:04}{:02}{:02}_{:02}{:02}{:02}_{character}.txt",
+                    at.year, at.month, at.day, at.hour, at.minute, at.second
+                );
+                let mut text = String::new();
+                if !dir.join(&name).exists() {
+                    text = format!(
+                        "\u{feff}\n  Channel Name:    {channel}\n  Listener:        Main{character}\n"
+                    );
+                }
+                let at = crate::clock::LocalTime::from_secs(time);
+                text += &format!(
+                    "[ {:04}.{:02}.{:02} {:02}:{:02}:{:02} ] Scout > {said}\n",
+                    at.year, at.month, at.day, at.hour, at.minute, at.second
+                );
+                let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+                let mut open = std::fs::OpenOptions::new();
+                let mut file = open.create(true).append(true).open(dir.join(name)).unwrap();
+                file.write_all(&bytes).unwrap();
+            };
+            of(
+                1,
+                if time < again {
+                    again - 6 * 3600
+                } else {
+                    again
+                },
+            );
+            // The other closed their client a while before that.
+            if time < again - 600 {
+                of(2, again - 6 * 3600 + 60);
+            }
+        }
+
+        fn follower(dir: &std::path::Path, expire_secs: u32) -> Follower {
+            let mut intel = IntelSettings::default();
+            intel.expire_secs = expire_secs;
+            let channel = |name: &str| IntelChannel {
+                name: name.into(),
+                region: None,
+            };
+            intel.channels = vec![channel("north"), channel("south")];
+            let settings = Settings {
+                intel,
+                eve_settings_dir: None,
+            };
+            Follower::new(dir.to_path_buf(), settings, Scans::default())
+        }
+
+        /// As `panel::intel` has it.
+        fn take(wormholes: &mut Wormholes, update: &Update, back: &[OfWormhole]) {
+            for heard in &update.heard {
+                if let Some((system, says)) = heard.sense.wormhole_in(heard.system) {
+                    let by = crate::intel::source::Source::channel(&heard.report.channel);
+                    let said = crate::intel::source::Mention::new(by, heard.report.time);
+                    wormholes.said(system, says, &said);
+                }
+            }
+            for told in back {
+                wormholes.said(told.system, told.says, &told.said);
+            }
+        }
+
+        /// What differs: how many times of `runs`, by what it is.
+        fn differ(expire: u32, runs: u64) -> std::collections::BTreeMap<&'static str, Vec<u64>> {
+            let now = parse_time("2026.12.18 21:00:00").unwrap();
+            // No more is read back, however long it counts.
+            let long = MOST_HISTORY;
+            let mut differs = std::collections::BTreeMap::<_, Vec<u64>>::new();
+            for seed in 0..runs {
+                let dir = crate::test_dir::TestDir::new();
+                let mut events = made_up(seed, now - long, now);
+                // One from before all that's read back isn't known.
+                events.retain(|(_, e)| !matches!(e, Event::Kill(k) if k.time < now - long));
+                let mut live = follower(&dir, expire);
+                let mut live_holes = Wormholes::default();
+                live.poll(now - long, &[], names);
+                for (time, event) in &events {
+                    // It looks twice a second.
+                    live.poll(*time, &[], names);
+                    let update = match event {
+                        Event::Said(channel, said) => {
+                            write(&dir, now - 1500, *time, *channel, said);
+                            live.poll(*time, &[], names)
+                        }
+                        Event::Kill(kill) => live.poll(*time, std::slice::from_ref(kill), names),
+                    };
+                    take(&mut live_holes, &update, &[]);
+                }
+                live.poll(now, &[], names);
+
+                let mut started = follower(&dir, expire);
+                let mut holes = Wormholes::default();
+                let update = started.poll(now, &[], names);
+                let back = looked_back(&mut started, now, names);
+                take(&mut holes, &update, &back);
+                // The past comes from the last on.
+                for (_, event) in events.iter().rev() {
+                    if let Event::Kill(kill) = event {
+                        if now - kill.time < started.history() {
+                            started.poll(now, std::slice::from_ref(kill), names);
+                        }
+                    }
+                }
+                let mut check = |what, same: bool| {
+                    if !same {
+                        differs.entry(what).or_default().push(seed);
+                    }
+                };
+                check("known", live.known == started.known);
+                check("earlier", live.earlier == started.earlier);
+                check("flown", live.flown == started.flown);
+                let since = now - 24 * 3600;
+                let open = |all: &Wormholes| -> Vec<(usize, i64)> {
+                    all.open(since).map(|(s, hole)| (s, hole.time)).collect()
+                };
+                check("wormholes", open(&live_holes) == open(&holes));
+            }
+            differs
+        }
+
+        /// zKillboard gets some kills hours after they happened.
+        #[test]
+        fn a_late_kill_undoes_nothing() {
+            let start = parse_time("2026.12.18 09:00:00").unwrap();
+            let hed = eve_data::universe().find("HED-GP").unwrap();
+            let kill = |id, time| Kill {
+                id,
+                time,
+                system: eve_data::universe().find("36N-HZ").unwrap(),
+                lost: eve_data::types().ship("Loki").unwrap().id,
+                victim: None,
+                ships: Vec::new(),
+                attackers: Vec::new(),
+            };
+            let dir = crate::test_dir::TestDir::new();
+            write(&dir, start - 9000, start - 3000, 0, "HED-GP  +3");
+            let mut follower = follower(&dir, 86_400);
+            follower.poll(start, &[], names);
+            write(&dir, start - 9000, start + 60, 0, "SV5-8N  Ana Prime  Loki");
+            follower.poll(start + 60, &[], names);
+            // One from before the start, while those are read: in order.
+            follower.poll(start + 120, &[kill(1, start - 4000)], names);
+            assert_eq!(follower.known.len(), 3);
+            for (id, hours) in [(2, 2), (3, 5), (4, 20)] {
+                let now = start + hours * 3600;
+                follower.poll(now, &[], names);
+                let late = [kill(10 * id, start - 600), kill(10 * id + 1, now - 7000)];
+                follower.poll(now + 1, &late, names);
+                assert!(follower.known.contains_key(&hed), "{hours} h");
+                assert_eq!(follower.known.len(), 3, "{hours} h");
+                assert_eq!(follower.flown.len(), 1, "{hours} h");
+            }
+        }
+
+        #[test]
+        fn all_is_as_if_it_had_been_running() {
+            let mut all_same = true;
+            for (expire, runs) in [(600, 60), (3600, 30), (86_400, 30)] {
+                let differs = differ(expire, runs);
+                println!("{expire}: {differs:?}");
+                all_same &= differs.is_empty();
+            }
+            assert!(all_same);
+        }
     }
 }

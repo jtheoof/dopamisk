@@ -45,6 +45,8 @@ What's known of each system
 - [x] keep: an answer is read with the question before it
 - [x] keep: intel expires after a time you choose
 - [x] keep: kills from zKillboard as intel (the Feed shows them)
+- [x] not from Rift: after a start, what's known is what it would be if
+  Dopamisk had been running
 
 EVE login
 

@@ -26,6 +26,7 @@ use crate::notifications::{Nearest, Notification, Origin, Own};
 use crate::notify::Urgency;
 use crate::standings::Standings;
 use crate::tackled::Holder;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
@@ -206,7 +207,8 @@ impl Engine {
 
     /// The sentences of the rules that what was just [`Engine::heard`] or
     /// [`Engine::killed`] fits, whether it alerted or a rule's pause held
-    /// it back. None for what isn't judged: what's old, or repeated.
+    /// it back. Also for what's from before Dopamisk started, which never
+    /// alerts. None for what isn't judged: what's old, or repeated.
     pub fn take_fits(&mut self) -> Vec<String> {
         std::mem::take(&mut self.fits)
     }
@@ -295,6 +297,7 @@ impl Engine {
     /// Something was said in an intel channel.
     pub fn heard(&mut self, heard: &Heard, now: i64) -> Option<Alert> {
         self.fits.clear();
+        self.fit_before_the_start(heard);
         let report = &heard.report;
         if !self.is_news(report.time, now, FRESH) || report.author == EVE_SYSTEM {
             return None;
@@ -312,6 +315,7 @@ impl Engine {
     /// isn't done again.
     pub fn scanned(&mut self, heard: &Heard, now: i64) -> Option<Alert> {
         self.fits.clear();
+        self.fit_before_the_start(heard);
         let report = &heard.report;
         if !self.is_news(report.time, now, FRESH) || report.author == EVE_SYSTEM {
             return None;
@@ -337,11 +341,7 @@ impl Engine {
         if !heard.sense.questions.is_empty() {
             return None;
         }
-        let mut found = heard.sense.found.clone();
-        if heard.sense.clears() {
-            found.retain(|f| !f.clearable());
-        }
-        found.retain(|f| !matches!(f, Found::Pilot { name, .. } if self.mine.contains(name)));
+        let found = self.whom(heard);
         let systems = places(heard);
         // Whoever moved on isn't where it was said to be clear.
         if heard.sense.clears() {
@@ -404,9 +404,74 @@ impl Engine {
         alert.does_something().then_some(alert)
     }
 
+    /// Whether we, or friends, made it.
+    fn is_ours(&self, kill: &Kill) -> bool {
+        kill.attackers.iter().any(|p| {
+            self.mine.contains(&p.name)
+                || (p.who())
+                    .is_some_and(|p| self.who.of_one(&p).is_some_and(|s| s.flag.is_friend()))
+        })
+    }
+
+    /// What was `heard` of others than my characters.
+    fn whom(&self, heard: &Heard) -> Vec<Found> {
+        let mut found = heard.sense.found.clone();
+        if heard.sense.clears() {
+            found.retain(|f| !f.clearable());
+        }
+        found.retain(|f| !matches!(f, Found::Pilot { name, .. } if self.mine.contains(name)));
+        found
+    }
+
+    /// What was said before Dopamisk started sets nothing off any more, but
+    /// is what the rules ask for all the same.
+    fn fit_before_the_start(&mut self, heard: &Heard) {
+        let report = &heard.report;
+        if report.time < self.started && report.author != EVE_SYSTEM {
+            self.fits = self.fitting(&self.whom(heard), &places(heard), false);
+        }
+    }
+
+    /// The sentences of the rules that ask for this.
+    fn fitting(&self, found: &[Found], systems: &[usize], is_kill: bool) -> Vec<String> {
+        let asks = |rule: &&Rule| match &rule.when {
+            When::Intel(intel) => self.asks(intel, found, systems, is_kill).is_some(),
+            _ => false,
+        };
+        let fits = self.rules.iter().filter(asks);
+        let mut fits: Vec<String> = fits.map(|rule| rule.when.sentence()).collect();
+        // Rules that differ in what they do say the same.
+        fits.dedup();
+        fits
+    }
+
+    /// What of `found` in `systems` a rule asks for, for a title, and the
+    /// nearest of them: how far from what.
+    fn asks(
+        &self,
+        intel: &Intel,
+        found: &[Found],
+        systems: &[usize],
+        is_kill: bool,
+    ) -> Option<(String, usize, u32, From)> {
+        if found.is_empty() || (is_kill && !intel.kills) {
+            return None;
+        }
+        let title = self.what(intel, found)?;
+        let places = systems.iter().filter_map(|&system| {
+            let (jumps, from) = intel.place(system, &self.positions, &self.docked)?;
+            Some((system, jumps, from))
+        });
+        let (system, jumps, from) = places.min_by_key(|p| p.1)?;
+        Some((title, system, jumps, from))
+    }
+
     /// Somebody was killed.
     pub fn killed(&mut self, kill: &Kill, now: i64) -> Option<Alert> {
         self.fits.clear();
+        if kill.time < self.started && !self.is_ours(kill) {
+            self.fits = self.fitting(&seen(kill), &[kill.system], true);
+        }
         if !self.is_news(kill.time, now, FRESH_KILL) {
             return None;
         }
@@ -416,13 +481,7 @@ impl Engine {
             return None;
         }
         self.kills.push_back((kill.time, kill.id));
-        // Not by us.
-        let ours = |p: &crate::intel::kills::Pilot| {
-            self.mine.contains(&p.name)
-                || (p.who())
-                    .is_some_and(|p| self.who.of_one(&p).is_some_and(|s| s.flag.is_friend()))
-        };
-        if kill.attackers.iter().any(ours) {
+        if self.is_ours(kill) {
             return None;
         }
         let found = seen(kill);
@@ -458,17 +517,8 @@ impl Engine {
             let When::Intel(intel) = &rule.when else {
                 continue;
             };
-            if killed.is_some() && !intel.kills {
-                continue;
-            }
-            let Some(title) = self.what(intel, found) else {
-                continue;
-            };
-            let places = systems.iter().filter_map(|&system| {
-                let (jumps, from) = intel.place(system, &self.positions, &self.docked)?;
-                Some((system, jumps, from))
-            });
-            let Some((system, jumps, from)) = places.min_by_key(|p| p.1) else {
+            let asks = self.asks(intel, found, systems, killed.is_some());
+            let Some((title, system, jumps, from)) = asks else {
                 continue;
             };
             self.fits.push(rule.when.sentence());
@@ -1329,7 +1379,7 @@ impl Intel {
         match &self.near {
             Near::System(name) => {
                 let there = universe.find(name)?;
-                let jumps = *universe.jumps([system], self.to).get(&there)?;
+                let jumps = *within(there, self.to).get(&system)?;
                 let name = &universe.systems[there].name;
                 let words = (jumps > 0).then(|| from(name, jumps));
                 let nearest = Nearest {
@@ -1360,7 +1410,7 @@ impl Intel {
         system: usize,
         positions: &'a [(String, usize)],
     ) -> impl Iterator<Item = (u32, (&'a String, usize))> + use<'a, '_> {
-        let jumps = eve_data::universe().jumps([system], self.to);
+        let (from, to) = (self.from, self.to);
         let chosen = |name: &str| match &self.near {
             Near::AnyCharacter => true,
             Near::Character(chosen) => chosen.eq_ignore_ascii_case(name),
@@ -1368,9 +1418,29 @@ impl Intel {
         };
         (positions.iter())
             .filter(move |(name, _)| chosen(name))
-            .filter_map(move |(name, at)| Some((*jumps.get(at)?, (name, *at))))
-            .filter(|(jumps, _)| *jumps >= self.from)
+            .filter_map(move |(name, at)| Some((*within(*at, to).get(&system)?, (name, *at))))
+            .filter(move |(jumps, _)| *jumps >= from)
     }
+}
+
+/// The systems at most `to` jumps from `there`, a rule's system or that of a
+/// character, and how far each is. As far as from them: gates go both ways.
+/// Worked out once, as all that's said at the start asks for the same few.
+fn within(there: usize, to: u32) -> Rc<HashMap<usize, u32>> {
+    /// More than the rules and characters need, as those move around.
+    const MOST: usize = 64;
+    type Ranges = HashMap<(usize, u32), Rc<HashMap<usize, u32>>>;
+    thread_local! {
+        static RANGES: RefCell<Ranges> = RefCell::default();
+    }
+    RANGES.with_borrow_mut(|ranges| {
+        if ranges.len() >= MOST && !ranges.contains_key(&(there, to)) {
+            ranges.clear();
+        }
+        let range = ranges.entry((there, to));
+        let range = range.or_insert_with(|| Rc::new(eve_data::universe().jumps([there], to)));
+        Rc::clone(range)
+    })
 }
 
 /// How far it is from a character or system.
@@ -1823,6 +1893,24 @@ mod tests {
         assert_eq!(game.say(1002, "Scout", "HED-GP  Ana"), None);
         assert!(game.say(1005, "Scout", "HED-GP  Bob").is_some());
         assert!(game.say(1040, "Scout", "HED-GP  Ana").is_some());
+    }
+
+    #[test]
+    fn what_was_said_before_the_start_fits_and_is_quiet() {
+        let mut game = intel(near(system("HED-GP"), 0, 2));
+        let before = START - 600;
+        assert_eq!(game.say(before, "Scout", "HED-GP  Ana"), None);
+        let fits = game.engine.take_fits();
+        assert_eq!(
+            fits,
+            ["When any pilot is reported within 2 jumps of HED-GP"]
+        );
+        assert_eq!(game.say(before, "Scout", "Jita  Ana"), None);
+        assert!(game.engine.take_fits().is_empty(), "too far");
+        assert_eq!(game.say(before, "Scout", "HED-GP clr"), None);
+        assert!(game.engine.take_fits().is_empty(), "nobody's there");
+        // Nor does it hold back the next.
+        assert!(game.say(START + 1, "Scout", "HED-GP  Bob").is_some());
     }
 
     #[test]
@@ -2412,6 +2500,33 @@ mod tests {
         assert_eq!(alerts[0].note.lines(0), ["Last with Guristas Arrogator"]);
         assert!(!game.engine.is_waiting());
         assert!(game.engine.tick(1030).is_empty());
+    }
+
+    /// An hour of busy channels, read at the start: prints how long it takes.
+    #[test]
+    #[ignore = "only prints"]
+    fn a_busy_hour_before_the_start() {
+        let mut rules = Vec::new();
+        for (n, name) in ["HED-GP", "Jita", "Amarr", "GE-8JV"].iter().enumerate() {
+            rules.push(rule(When::Intel(near(system(name), 0, 5 + n as u32))));
+            rules.push(rule(When::Intel(near(Near::AnyCharacter, 0, 5 + n as u32))));
+        }
+        let mut game = game(rules);
+        game.engine.positions = vec![("Mia".into(), at("HED-GP")), ("Max".into(), at("Jita"))];
+        let all: Vec<Heard> = (0..2000)
+            .map(|n| {
+                let system = away("HED-GP", n % 8);
+                game.reports.clear();
+                game.hear(i64::from(n) / 4, "Scout", &format!("{system}  Ana  Loki"))
+            })
+            .collect();
+        let start = std::time::Instant::now();
+        let mut fits = 0;
+        for heard in &all {
+            game.engine.heard(heard, START);
+            fits += game.engine.take_fits().len();
+        }
+        println!("{} messages, {fits} fit, {:?}", all.len(), start.elapsed());
     }
 
     #[test]
