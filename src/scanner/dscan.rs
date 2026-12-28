@@ -19,6 +19,7 @@ const STRUCTURE: u32 = 65;
 const SUN: u32 = 6;
 const PLANET: u32 = 7;
 const MOON: u32 = 8;
+const BELT: u32 = 9;
 const STARGATE: u32 = 10;
 const BIOMASS: u32 = 14;
 const WRECK: u32 = 186;
@@ -97,12 +98,13 @@ pub struct Section {
 #[derive(Debug, Clone, PartialEq)]
 pub struct DScan {
     pub items: Vec<Item>,
-    /// The system it was made in, from its planets, moons and structures.
+    /// The system it was made in, if anything tells.
     pub system: Option<&'static str>,
 }
 
 impl DScan {
-    pub fn new(entries: Vec<Entry>) -> Self {
+    /// `there`: where the character is who copied it, if that's known.
+    pub fn new(entries: Vec<Entry>, there: Option<usize>) -> Self {
         let data = types();
         let items: Vec<Item> = entries
             .into_iter()
@@ -121,8 +123,25 @@ impl DScan {
                 }
             })
             .collect();
-        let system = system(&items);
-        DScan { items, system }
+        let mut scan = DScan {
+            items,
+            system: None,
+        };
+        scan.be_in(there);
+        scan
+    }
+
+    /// Work out its system. What's in the scan says it best, then `there`,
+    /// where the character is who copied it, unless the scan says otherwise.
+    pub fn be_in(&mut self, there: Option<usize>) {
+        let system = named(&self.items).or_else(|| match gates(&self.items) {
+            None => there,
+            Some(fit) => match fit[..] {
+                [only] => Some(only),
+                _ => there.filter(|t| fit.contains(t)),
+            },
+        });
+        self.system = system.map(|s| universe().systems[s].name.as_str());
     }
 
     /// How many ships there are, on grid or not.
@@ -272,14 +291,16 @@ fn by(items: &[&Item], key: impl Fn(&Item) -> (String, String)) -> Vec<Line> {
     lines
 }
 
-/// The system most names of planets, moons and structures start with.
-fn system(items: &[Item]) -> Option<&'static str> {
+/// The system most names of planets, moons, belts, stations and structures
+/// start with.
+fn named(items: &[Item]) -> Option<usize> {
     let mut named: HashMap<usize, usize> = HashMap::new();
     for item in items {
         let name = match (item.category, item.group) {
-            // "Jita IV", "Jita IV - Moon 4", "Jita - Star".
+            // "Jita IV", "Jita IV - Moon 4", "Jita IV - Asteroid Belt 1",
+            // "Jita - Star".
             (_, Some(PLANET)) => item.name.rsplit_once(' ').map(|(system, _)| system),
-            (_, Some(MOON)) => item
+            (_, Some(MOON | BELT)) => item
                 .name
                 .split_once(" - ")
                 .and_then(|(planet, _)| planet.rsplit_once(' '))
@@ -291,12 +312,30 @@ fn system(items: &[Item]) -> Option<&'static str> {
                 .map(|(system, _)| system),
             _ => None,
         };
-        if let Some(system) = name.and_then(|n| universe().find(n)) {
+        // The game's data has no type of a station, but they're all known by name.
+        let station = || match item.category {
+            None => universe().station_called(&item.name),
+            Some(_) => None,
+        };
+        let system = name.and_then(|n| universe().find(n)).or_else(station);
+        if let Some(system) = system {
             *named.entry(system).or_default() += 1;
         }
     }
     let (system, _) = named.into_iter().max_by_key(|&(s, n)| (n, s))?;
-    Some(universe().systems[system].name.as_str())
+    Some(system)
+}
+
+/// The systems with a gate to each of those the scan's gates lead to: a gate
+/// is named after the system behind it. None without a gate.
+fn gates(items: &[Item]) -> Option<Vec<usize>> {
+    let gates = items.iter().filter(|i| i.group == Some(STARGATE));
+    let mut behind = gates.filter_map(|i| universe().find(&i.name));
+    let mut fit = universe().next_to(behind.next()?).to_vec();
+    for system in behind {
+        fit.retain(|s| universe().next_to(*s).contains(&system));
+    }
+    Some(fit)
 }
 
 /// "950 m", "1,234 km" or "14.3 AU", as the game writes it.
@@ -317,10 +356,16 @@ mod tests {
     use super::*;
 
     fn scan(text: &str) -> DScan {
+        copied_in(None, text)
+    }
+
+    /// Copied by a character who's in `there`.
+    fn copied_in(there: Option<&str>, text: &str) -> DScan {
         let Some(Copied::DScan(entries)) = read(text) else {
             panic!("not a d-scan")
         };
-        DScan::new(entries)
+        let there = there.map(|name| universe().find(name).unwrap());
+        DScan::new(entries, there)
     }
 
     const SCAN: &str = "22456\tone\tSabre\t12 km\n\
@@ -365,6 +410,58 @@ mod tests {
         assert_eq!(sections[2].lines[0].detail, "Astrahus");
         // A type the game data doesn't have keeps the d-scan's name.
         assert_eq!(sections[5].lines[0].name, "New Thing");
+    }
+
+    const SHIPS: &str = "22456\tone\tSabre\t12 km\n587\ttwo\tRifter\t-";
+
+    fn gates_to(systems: &[&str]) -> String {
+        let gate = |s: &&str| format!("\n16\t{s}\tStargate (Caldari System)\t5.0 AU");
+        SHIPS.to_string() + &systems.iter().map(gate).collect::<String>()
+    }
+
+    #[test]
+    fn names_tell_the_system() {
+        let one = |line: &str| scan(&format!("{SHIPS}\n{line}")).system;
+        let belt = "15\tHED-GP II - Asteroid Belt 1\tAsteroid Belt\t3.1 AU";
+        assert_eq!(one(belt), Some("HED-GP"));
+        let station = "1529\tJita IV - Moon 4 - Caldari Navy Assembly Plant\t\
+            Caldari Administrative Station\t100 km";
+        assert_eq!(one(station), Some("Jita"));
+        let two_words = "15\tKor-Azor Prime IV - Asteroid Belt 1\tAsteroid Belt\t-";
+        assert_eq!(one(two_words), Some("Kor-Azor Prime"));
+        assert_eq!(scan(SHIPS).system, None);
+    }
+
+    #[test]
+    fn gates_tell_the_system() {
+        assert_eq!(
+            scan(&gates_to(&["SV5-8N", "Keberz"])).system,
+            Some("HED-GP")
+        );
+        // Each of Jita's neighbours has a gate to Jita, and others have too.
+        assert_eq!(scan(&gates_to(&["Perimeter"])).system, None);
+        // HED-GP isn't the only one with a gate to it.
+        let several = gates_to(&["SV5-8N"]);
+        assert_eq!(scan(&several).system, None);
+        assert_eq!(copied_in(Some("HED-GP"), &several).system, Some("HED-GP"));
+        // They jumped meanwhile, or it's a scan of somebody else's.
+        assert_eq!(copied_in(Some("Jita"), &several).system, None);
+        // None has a gate to both.
+        let none = gates_to(&["SV5-8N", "Perimeter"]);
+        assert_eq!(copied_in(Some("HED-GP"), &none).system, None);
+    }
+
+    #[test]
+    fn who_copied_it_tells_the_system_last() {
+        assert_eq!(copied_in(Some("HED-GP"), SHIPS).system, Some("HED-GP"));
+        // What the scan says wins.
+        assert_eq!(copied_in(Some("HED-GP"), SCAN).system, Some("Jita"));
+        let gates = gates_to(&["SV5-8N", "Keberz"]);
+        assert_eq!(copied_in(Some("Jita"), &gates).system, Some("HED-GP"));
+        // Pasted first, then copied in the game.
+        let mut pasted = scan(SHIPS);
+        pasted.be_in(universe().find("Amarr"));
+        assert_eq!(pasted.system, Some("Amarr"));
     }
 
     #[test]

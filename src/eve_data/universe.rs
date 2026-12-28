@@ -201,6 +201,13 @@ impl Universe {
         self.stations.get(&id).map(|(_, name)| name.as_str())
     }
 
+    /// The system of the NPC station with this name.
+    pub fn station_called(&self, name: &str) -> Option<usize> {
+        let mut stations = self.stations.values();
+        let (system, _) = stations.find(|(_, n)| n == name)?;
+        Some(*system)
+    }
+
     /// The NPC stations in a system.
     pub fn stations_in(&self, system: usize) -> &[u64] {
         self.stations_in.get(&system).map_or(&[], Vec::as_slice)
@@ -229,6 +236,11 @@ impl Universe {
         };
         let mut there = found.iter().copied().filter(there);
         there.next().filter(|_| there.next().is_none())
+    }
+
+    /// The systems a gate of `system` leads to.
+    pub fn next_to(&self, system: usize) -> &[usize] {
+        &self.neighbours[system]
     }
 
     /// How many gates away each system is from the nearest of `from`, up

@@ -395,8 +395,16 @@ impl Scanner {
         self.moved_on();
         self.options = false;
         self.refresh_left_out(cx);
+        // Where they are says where a d-scan was made that names no system.
+        let there = by.and_then(|who| self.shared.tackled.read(cx).place_of(who, cx));
         if let Some(same) = self.scans.iter().position(|s| s.copied == copied) {
             self.active = same;
+            if let Content::DScan { scan, .. } = &mut self.scans[same].content {
+                // Pasted before, say.
+                if scan.system.is_none() {
+                    scan.be_in(there);
+                }
+            }
             // Copied again since they were caught.
             if let Some(held) = self.held_in(&self.scans[same].content, by, cx) {
                 self.scans[same].held = Some(held);
@@ -422,7 +430,7 @@ impl Scanner {
                 }
             }
             Copied::DScan(entries) => {
-                let scan = DScan::new(entries.clone());
+                let scan = DScan::new(entries.clone(), there);
                 let filter = self.settings(cx).grid;
                 Content::DScan {
                     sections: scan.sections(filter),

@@ -219,7 +219,7 @@ mod tests {
         let sabre = types().ship("Sabre").unwrap().id;
         let line = format!("{sabre}\tMine\tSabre\t10 km\n");
         match read(&line.repeat(sabres)) {
-            Some(Copied::DScan(entries)) => DScan::new(entries),
+            Some(Copied::DScan(entries)) => DScan::new(entries, None),
             _ => panic!("no d-scan"),
         }
     }

@@ -26,6 +26,8 @@ size "$W" 1000 340; click 40 70 "$W"; sleep 1; click 977 318 "$W"; shot mining-s
 
 open 122 "- Intel"
 size "$W" 900 400; sleep 2; shot intel "$W"; away "$W"
+# As if copied in the game: the tab has her system then.
+swaymsg '[title="^EVE - Ana Prime$"] focus' >/dev/null; sleep .5
 copy "$HOME/dscan.txt"
 open 166 Scanner
 size "$W" 900 420; sleep 1; shot scanner "$W"; away "$W"
