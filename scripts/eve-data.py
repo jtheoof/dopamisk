@@ -58,8 +58,8 @@ LIGHT_YEAR = 9.4607304725808e15
 # Types by category. Those nobody names in chat, sees on a d-scan or looks
 # for among their assets are left out, which keeps the file to a half.
 SKIPPED = {"SKINs", "Personalization", "Special Edition Assets", "Expert Systems"}
-# Not published, but on a d-scan: wrecks, beacons, NPCs.
-ON_SCAN = {"Celestial", "Entity"}
+# Not published, but on a d-scan: wrecks, beacons, NPCs, NPC stations.
+ON_SCAN = {"Celestial", "Entity", "Station"}
 # Archetypes of dungeons to mine in: ore anomalies, hidden belts, ice belts.
 MINED = {27: "ore", 81: "ore", 28: "ice"}
 # CCP's own leftovers among them, which no player sees.

@@ -211,7 +211,8 @@ impl DScan {
         for (title, items) in &rest {
             // Named after what's there, and few: each its own line.
             let lines = match *title {
-                "Stations" | "Stargates" => self.one_each(items),
+                "Stations" => self.stations(items),
+                "Stargates" => self.one_each(items),
                 _ => by_type(items),
             };
             sections.push(section(title, items, lines));
@@ -235,6 +236,22 @@ impl DScan {
                 names: Vec::new(),
             })
             .collect()
+    }
+
+    /// A station's name ends in what tells it from the others, and a line has
+    /// no room for all of it: "Caldari Navy Assembly Plant", then where it is,
+    /// "IV - Moon 4".
+    fn stations(&self, items: &[&Item]) -> Vec<Line> {
+        let mut lines = self.one_each(items);
+        for line in &mut lines {
+            let Some((place, name)) = line.name.rsplit_once(" - ") else {
+                continue;
+            };
+            let there = self.system.and_then(|s| place.strip_prefix(s));
+            let there = there.and_then(|p| p.strip_prefix(' ')).unwrap_or(place);
+            (line.detail, line.name) = (there.to_string(), name.to_string());
+        }
+        lines
     }
 
     /// A structure's name starts with its system's: said once is enough.
@@ -312,9 +329,9 @@ fn named(items: &[Item]) -> Option<usize> {
                 .map(|(system, _)| system),
             _ => None,
         };
-        // The game's data has no type of a station, but they're all known by name.
+        // Also of a type that's newer than the game's data.
         let station = || match item.category {
-            None => universe().station_called(&item.name),
+            Some(STATION) | None => universe().station_called(&item.name),
             Some(_) => None,
         };
         let system = name.and_then(|n| universe().find(n)).or_else(station);
@@ -478,6 +495,31 @@ mod tests {
         let towers = &sections[0].lines;
         assert!(towers.iter().any(|l| l.detail == "Caldari Control Tower"));
         assert_eq!(sections[1].lines.len(), 1);
+    }
+
+    #[test]
+    fn stations_are_a_part_of_their_own() {
+        let text = "1529\tJita IV - Moon 4 - Caldari Navy Assembly Plant\t\
+            Caldari Administrative Station\t14.2 AU\n\
+            54\tJita IV - Moon 6 - Ytiri Storage\tCaldari Logistics Station\t100 km\n\
+            14\tJita IV - Moon 4\tMoon\t14.2 AU\n\
+            35832\tJita - Home\tAstrahus\t5,000 km";
+        let sections = scan(text).sections(Filter::All);
+        let counts: Vec<_> = sections.iter().map(|s| (s.title, s.count.all)).collect();
+        assert_eq!(
+            counts,
+            [("Structures", 1), ("Stations", 2), ("Celestials", 1)]
+        );
+        // Each on its own line, the nearest first, its own name before the place.
+        let lines = sections[1].lines.iter();
+        let lines: Vec<_> = lines.map(|l| (&l.name[..], &l.detail[..])).collect();
+        assert_eq!(
+            lines,
+            [
+                ("Ytiri Storage", "IV - Moon 6"),
+                ("Caldari Navy Assembly Plant", "IV - Moon 4")
+            ]
+        );
     }
 
     #[test]
