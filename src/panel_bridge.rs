@@ -52,6 +52,9 @@ pub enum UiRequest {
     /// Save everything, then tell [`handed_over`].
     #[cfg_attr(windows, allow(dead_code))]
     HandOver,
+    /// The desktop's tray went, or it's back.
+    #[cfg_attr(windows, allow(dead_code))]
+    TrayChanged,
     /// Quit Dopamisk.
     Quit,
     /// "Stop EVE Clients" was sent from the tray: Sync may copy settings

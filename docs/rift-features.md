@@ -165,5 +165,6 @@ Not from Rift: the sidebar as EVE's Neocom, opening every window.
 
 - [x] off (a window, as now), or docked left or right of a chosen screen
 - [x] a click opens, focuses or closes a window; open ones are marked
+- [x] only on workspaces with an EVE client, on Hyprland and Sway
 - [x] Hyprland, Sway and KDE Plasma; a window elsewhere, as GNOME and X11
   have nothing to dock it with

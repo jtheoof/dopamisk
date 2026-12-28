@@ -124,7 +124,7 @@ pub struct Panel {
     first_waits: bool,
     /// The features as a bar along a screen's edge, if it's wanted.
     pub dock: Dock,
-    tray: Option<crate::tray::Tray>,
+    pub(super) tray: Option<crate::tray::Tray>,
     /// Whether the tray icon was wanted when last looked at.
     tray_wanted: bool,
     pub mode: Mode,
@@ -316,6 +316,7 @@ impl Panel {
                 self.shared.edit(cx, move |c| c.show_previews = show);
             }
             UiRequest::HandOver => self.hand_over(cx),
+            UiRequest::TrayChanged => self.sync_dock(cx),
             UiRequest::Quit => self.quit(cx),
             other => {
                 for screen in self.all_screens() {

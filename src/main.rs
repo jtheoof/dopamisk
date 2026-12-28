@@ -22,6 +22,7 @@ mod eve_fonts;
 mod eve_login;
 mod eve_notifications;
 mod eve_settings;
+mod eve_workspaces;
 mod feed;
 mod intel;
 mod ipc;

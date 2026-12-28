@@ -15,11 +15,21 @@
 //! A right click opens a menu, to lock them, to put them all back, to
 //! stop the EVE clients or to quit.
 //!
-//! [`Panel::sync_dock`] opens, moves or closes it to match the config and
-//! the screens connected, and is called whenever either changes.
+//! It can be only on the workspaces with an EVE client: see
+//! [`eve_workspaces`]. On the others its window stays, with nothing in it and
+//! no room taken: a new one would come too late after a switch. An icon that
+//! was being dragged is back where it was, and the menu closes.
+//!
+//! [`Panel::sync_dock`] opens, moves or closes it to match the config, the
+//! screens connected and where EVE is, and is called whenever one changes.
 
 use std::time::Duration;
 
+#[cfg(unix)]
+use futures::{
+    future::{select, Either},
+    StreamExt as _,
+};
 use gpui::layer_shell::Anchor;
 use gpui::{
     canvas, div, point, prelude::*, AnyWindowHandle, App, Bounds, ClickEvent, Context, CursorStyle,
@@ -35,11 +45,15 @@ use super::layer;
 use super::theme::{color, font, size, tokens};
 use super::windows::{FeatureId, Own};
 use crate::config::DockSide;
+use crate::eve_workspaces::{self, Eve};
 use crate::feed::News;
 
 /// How long after the compositor closed the dock to try again: its screen
 /// may be back, with nothing else to say so.
 const RETRY: Duration = Duration::from_secs(1);
+/// How long to wait for the desktop to say where EVE is: the dock shows then.
+#[cfg(unix)]
+const ANSWER: Duration = Duration::from_secs(2);
 /// How often its menu looks whether the pointer has left, twice in a row.
 const LEFT: Duration = Duration::from_millis(200);
 
@@ -62,6 +76,19 @@ pub struct Dock {
     retrying: bool,
     /// Its menu, while it's open.
     menu: Option<AnyWindowHandle>,
+    /// Where EVE is, while the dock is only there.
+    eve: Option<EveWatch>,
+    /// Whether EVE isn't on the workspace shown: the window is there, with
+    /// nothing in it.
+    hidden: bool,
+}
+
+/// Following the clients from workspace to workspace.
+struct EveWatch {
+    /// `None` until the desktop answered, a moment after it's asked, or
+    /// [`ANSWER`] at most.
+    eve: Option<Eve>,
+    _told: Task<()>,
 }
 
 /// What an icon opens.
@@ -100,6 +127,7 @@ impl Panel {
             // Looked at again once it's open.
             return;
         }
+        self.watch_eve(cx);
         let spot = self.has_dock(cx).then(|| {
             let dock = &self.shared.config(cx).dock;
             let screens = layer::screens(cx).read(cx);
@@ -110,6 +138,17 @@ impl Panel {
             })
         });
         let spot = spot.flatten();
+        let hidden = (spot.as_ref()).is_some_and(|s| !self.dock_belongs(&s.screen));
+        if hidden != self.dock.hidden {
+            self.dock.hidden = hidden;
+            let panel = cx.entity();
+            if hidden {
+                cx.defer(move |cx| {
+                    close_menu(&panel, cx);
+                });
+            }
+            cx.notify();
+        }
         if spot == self.dock.at {
             return;
         }
@@ -126,6 +165,63 @@ impl Panel {
             self.open_dock(spot, cx);
         }
     }
+
+    /// Whether the dock is to be seen on the monitor `screen` now. Hidden, it
+    /// still counts as there: see `has_dock`.
+    fn dock_belongs(&self, screen: &str) -> bool {
+        let Some(watch) = &self.dock.eve else {
+            return true;
+        };
+        let tray = self.tray.is_some() && crate::tray::is_shown();
+        match &watch.eve {
+            Some(eve) => eve.shows_dock(screen, tray),
+            // As it is until that's known: a new one waits, not to flash.
+            None => self.dock.window.is_some() && !self.dock.hidden,
+        }
+    }
+
+    /// Follow the clients while the dock is only where they are.
+    #[cfg(unix)]
+    fn watch_eve(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.has_dock(cx)
+            && self.shared.config(cx).dock.only_on_eve_workspaces
+            && eve_workspaces::supported();
+        if wanted == self.dock.eve.is_some() {
+            return;
+        }
+        self.dock.eve = wanted.then(|| {
+            let (send, mut told) = futures::channel::mpsc::unbounded();
+            eve_workspaces::spawn(send);
+            let late = cx.background_executor().timer(ANSWER);
+            EveWatch {
+                eve: None,
+                _told: cx.spawn(async move |this, cx| {
+                    let mut set = |eve| {
+                        let _ = this.update(cx, |panel, cx| {
+                            if let Some(watch) = &mut panel.dock.eve {
+                                watch.eve = Some(eve);
+                            }
+                            panel.sync_dock(cx);
+                        });
+                    };
+                    match select(told.next(), late).await {
+                        Either::Left((Some(eve), _)) => set(eve),
+                        // It may still answer.
+                        Either::Right(_) => set(Eve::Unknown),
+                        Either::Left((None, _)) => {}
+                    }
+                    while let Some(eve) = told.next().await {
+                        set(eve);
+                    }
+                    // Nobody watches any more.
+                    set(Eve::Unknown);
+                }),
+            }
+        });
+    }
+
+    #[cfg(not(unix))]
+    fn watch_eve(&mut self, _: &mut Context<Self>) {}
 
     fn open_dock(&mut self, spot: Spot, cx: &mut Context<Self>) {
         let Some(screen) = layer::display(&spot.screen, cx) else {
@@ -147,7 +243,10 @@ impl Panel {
             gpui::size(size::DOCK + size::DOCK_TIP, Pixels::ZERO),
             Edges::default(),
         );
-        if let (true, WindowKind::LayerShell(shell)) = (spot.reserve, &mut options.kind) {
+        let reserve = spot.reserve;
+        if let (true, WindowKind::LayerShell(shell)) =
+            (reserve && !self.dock.hidden, &mut options.kind)
+        {
             // The bar's room alone, not what's beside it.
             shell.exclusive_zone = Some(size::DOCK);
         }
@@ -155,7 +254,7 @@ impl Panel {
         self.dock.opening = true;
         let panel = cx.entity();
         let opened = cx.open_window(options, move |window, cx| {
-            cx.new(|cx| Bar::new(panel, side, window, cx))
+            cx.new(|cx| Bar::new(panel, side, reserve, window, cx))
         });
         cx.spawn(async move |this, cx| {
             let opened = opened.await;
@@ -370,6 +469,10 @@ fn close_menu(panel: &Entity<Panel>, cx: &mut App) -> bool {
 struct Bar {
     panel: Entity<Panel>,
     side: DockSide,
+    /// Whether other windows make room for it.
+    reserve: bool,
+    /// Whether nothing of it is seen, on a workspace without EVE.
+    hidden: bool,
     /// The icon under the pointer, or the last one that was: see `item`.
     over: Option<Entry>,
     held: Option<Held>,
@@ -383,13 +486,18 @@ impl Bar {
     fn new(
         panel: Entity<Panel>,
         side: DockSide,
+        reserve: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let hidden = panel.read(cx).dock.hidden;
         let shared = &panel.read(cx).shared;
         let (happened, store) = (shared.happened.clone(), shared.store.clone());
         let subs = vec![
-            cx.observe(&panel, |_, _, cx| cx.notify()),
+            cx.observe_in(&panel, window, |bar, panel, window, cx| {
+                bar.hide(panel.read(cx).dock.hidden, window);
+                cx.notify();
+            }),
             cx.observe(&happened, |_, _, cx| cx.notify()),
             // What an Intel window shows, which its number goes by, and the
             // icons' order.
@@ -399,6 +507,8 @@ impl Bar {
         let mut bar = Bar {
             panel,
             side,
+            reserve,
+            hidden,
             over: None,
             held: None,
             opening_menu: false,
@@ -409,6 +519,22 @@ impl Bar {
         bar
     }
 
+    /// Leave nothing of it to see, or show it again. Its window stays, for it
+    /// to be there as soon as the workspace is: opening one takes a while.
+    fn hide(&mut self, hidden: bool, window: &mut Window) {
+        if hidden == self.hidden {
+            return;
+        }
+        self.hidden = hidden;
+        // What was being dragged goes back.
+        (self.held, self.over) = (None, None);
+        self.region = Pixels::ZERO;
+        self.keep_to_bar(window);
+        if self.reserve {
+            window.set_exclusive_zone(if hidden { Pixels::ZERO } else { size::DOCK });
+        }
+    }
+
     /// Take the pointer on the bar, not on what's see-through.
     fn keep_to_bar(&mut self, window: &mut Window) {
         let view = window.viewport_size();
@@ -416,7 +542,8 @@ impl Bar {
             return;
         }
         self.region = view.height;
-        window.set_input_region(Some(&[self.bounds(window)]));
+        let bar = (!self.hidden).then(|| self.bounds(window));
+        window.set_input_region(Some(bar.as_slice()));
     }
 
     /// Where the bar is in its window.
@@ -748,6 +875,9 @@ impl Bar {
 
 impl Render for Bar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.hidden {
+            return div();
+        }
         let t = tokens(window, cx);
         let right = self.side == DockSide::Right;
         let mut bar = div()
