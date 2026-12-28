@@ -1291,7 +1291,7 @@ impl MapView {
                 map.list_places(kinds::all().collect(), false, cx);
                 map.list_places(of(line), true, cx);
             }
-            Checked::Open(_) => {}
+            Checked::Open(_) | Checked::Bell(_) => {}
             Checked::Link => {}
         });
     }

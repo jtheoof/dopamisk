@@ -1339,11 +1339,15 @@ pointed at, or with the keyboard on it, has **Only This**, which leaves out
 the others. What's new is ticked. A line may have others under it, indented
 (Refineries in the map's Places in Menus), which it ticks and unticks
 together: with only some of them on it has a dash in `primary`. Such a list
-needs no icons. Below a `divider`, a link, if there's one, leads to where
+needs no icons. Where there are many under each (Kinds in Notifications) a
+caret before the box shows them, and Right does. A **bell** at a line's end, in
+`primary` if there's an alert for all of it, leads to that alert ("Edit
+Alert"), or to a new one for it ("New Alert"). Two words over the lines say
+then what the boxes and the bells are for. Below a `divider`, a link, if there's one, leads to where
 the things are set up, with notes in `text-secondary`: where else the choice
 counts, and what can't be had, with why, a line each. It ends at the
 window's edge and scrolls, with a scrollbar. The arrows go through the lines
-and the link, and Right to Only This. A screen reader hears each.
+and the link, and Right to Only This and then the bell. A screen reader hears each.
 
 **Filters.** The player's own, as EVE's "My filters", in a strip under
 the toolbar. A funnel in the toolbar shows or hides it, with how many
@@ -2368,7 +2372,7 @@ for what's near and now, and only has the attacks among these.
   beside what happened: whom it's about is below.
 - **Kinds** lists the groups, each with what's in it under a caret, and
   **Characters** those who are logged in. What's left out isn't counted as new.
-  An alert comes all the same.
+  An alert comes all the same. The bell beside a kind leads to its alert.
 - **A text that Dopamisk can't read** shows its title alone: never a number that
   may be wrong.
 - **What's been seen** is kept as one time for each character's ID, nothing

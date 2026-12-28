@@ -1,21 +1,21 @@
 //! The details of an alert for what EVE notifies of: which groups of it, and
 //! the last ones there were, to see that they come. Those are real.
 
-use gpui::{div, prelude::*, AnyElement, Context, Div, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Div, Pixels, Window};
 use gpui_component::Icon;
 
 use super::super::draft::{Draft, Kind};
-use super::{several, Editor};
+use super::Editor;
 use crate::clock::ago;
 use crate::eve_login::Problem;
 use crate::eve_notifications::book::LATEST;
-use crate::eve_notifications::kinds::Group;
+use crate::eve_notifications::kinds::{Group, Pick};
 use crate::eve_notifications::message::Message;
 use crate::intel::positions::now;
 use crate::panel::app::show_screen;
 use crate::panel::eve_notifications::{Lacks, SILENT};
 use crate::panel::kit::{
-    column, icons, row, Button, ButtonRow, Link, Note, Section, Spinner, Tone, Truncated,
+    column, icons, row, Button, ButtonRow, Checkbox, Link, Note, Section, Spinner, Tone, Truncated,
 };
 use crate::panel::screens::logins;
 use crate::panel::theme::{color, size, text, tokens};
@@ -37,12 +37,12 @@ const HELP: &str =
 
 impl Editor {
     pub(super) fn eve(&self, d: &Draft, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
-        let boxes = Group::ALL.map(|g| self.check(g.label(), g, &d.eve.of, |d| &mut d.eve.of));
+        let groups = Group::ALL.map(|group| self.group(group, d, cx));
         let what = Section::new("What EVE Notifies You Of")
             .subtitle("Any one of these sets it off, up to ten minutes after it happened.")
             .help(HELP)
             .children(self.rows_start(d))
-            .child(several(boxes));
+            .child(column(Pixels::ZERO).children(groups));
         let lacks = Lacks::of(&self.shared.logins.read(cx).known);
         let all = lacks.as_ref().is_some_and(Lacks::is_all);
         let some = lacks.filter(|l| !l.is_all()).map(|l| lacks_some(&l));
@@ -55,6 +55,53 @@ impl Editor {
             some,
         ];
         parts.into_iter().flatten().collect()
+    }
+
+    /// A group's checkbox, and those of its kinds once they're listed.
+    fn group(&self, group: Group, d: &Draft, cx: &Context<Self>) -> Div {
+        let open = self.eve_open.contains(&group);
+        let label = match open {
+            true => format!("Hide what's in {}", group.label()),
+            false => format!("Show what's in {}", group.label()),
+        };
+        let form = cx.entity();
+        let toggle = move |cx: &mut App| {
+            form.update(cx, |form, cx| {
+                if !form.eve_open.remove(&group) {
+                    form.eve_open.insert(group);
+                }
+                cx.notify();
+            })
+        };
+        let caret = Link::to(("eve-group", group as usize), label.clone(), toggle)
+            .open(open)
+            .only_caret()
+            .tip(label);
+        let kinds = open.then(|| {
+            let kinds = Pick::within(group).into_iter();
+            let kinds = kinds.map(|pick| div().w(size::CHECK_LIST).child(self.pick(pick, d)));
+            (div().flex().flex_wrap())
+                .pl(size::CHECKBOX + size::S8)
+                .pb(size::S4)
+                .children(kinds)
+        });
+        div()
+            .child(row().child(self.pick(Pick::Group(group), d)).child(caret))
+            .children(kinds)
+    }
+
+    fn pick(&self, pick: Pick, d: &Draft) -> Checkbox {
+        let state = self.state.clone();
+        let there = d.eve.how_much(pick);
+        let id = (pick.label(), pick.group() as usize);
+        Checkbox::new(id)
+            .label(pick.label())
+            .truncate_told(None)
+            .checked(there == Some(true))
+            .some(there.is_none())
+            .on_change(move |on, _, cx| {
+                state.update(cx, |s, cx| s.change(|d| d.eve.put(pick, on), cx))
+            })
     }
 
     /// What keeps all of it from being read, with what helps, and how that
@@ -113,10 +160,10 @@ impl Editor {
     fn latest(&self, d: &Draft, window: &Window, cx: &Context<Self>) -> Section {
         let t = tokens(window, cx);
         let eve = self.shared.eve.read(cx);
-        let (latest, asked) = eve.latest(&d.eve.of);
+        let (latest, asked) = eve.latest(|m| d.eve.asks(m.group, &m.kind));
         let says = |words: &'static str, tone| Note::new(words, tone).into_any_element();
         let head = if !latest.is_empty() {
-            let other = match d.eve.of.is_empty() {
+            let other = match d.eve.is_empty() {
                 true => "The last one:",
                 false => "None of these lately. The last one was something else:",
             };

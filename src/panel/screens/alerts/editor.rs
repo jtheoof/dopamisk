@@ -13,6 +13,7 @@ use gpui::{
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
+use std::collections::HashSet;
 
 use super::draft::{split, typed, Draft, Kind, Step};
 use super::popup::Popups;
@@ -21,6 +22,7 @@ use crate::alerts::rules::{duration, Happening, Near, Reported, Sees, Sound};
 use crate::alerts::sound;
 use crate::eve_data;
 use crate::eve_login::{Known, Use};
+use crate::eve_notifications::kinds::{Group, Pick};
 use crate::local_scan;
 use crate::notify::Urgency;
 use crate::panel::app::show_screen;
@@ -98,6 +100,8 @@ pub struct Editor {
     step: Step,
     /// What's between the steps and the buttons, scrolled.
     scroll: ScrollHandle,
+    /// The groups of what EVE notifies of whose kinds are listed.
+    eve_open: HashSet<Group>,
     /// It was just gone to: the keyboard has yet to follow.
     entered: bool,
     /// The mouse hasn't been pressed on it yet, but for the second press of
@@ -250,6 +254,7 @@ impl Editor {
             scroll: ScrollHandle::new(),
             entered: true,
             fresh: true,
+            eve_open: HashSet::new(),
             held: false,
             _subs: subs,
         };
@@ -286,6 +291,10 @@ impl Editor {
         let Some(d) = self.draft(cx).cloned() else {
             return;
         };
+        // Those that only have some of theirs ticked, to see which.
+        let some = d.eve.groups();
+        let some = some.filter(|g| d.eve.how_much(Pick::Group(*g)).is_none());
+        self.eve_open = some.collect();
         let some = |text: &Option<String>| text.clone().unwrap_or_default();
         let system = match &d.intel.near {
             Near::System(name) => name.clone(),

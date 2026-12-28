@@ -5,8 +5,8 @@
 //! The view keeps a [`CheckList`] entity, gives it its lines with
 //! [`CheckList::set`], and hears of [`Checked`]. The keys are a menu's: Down,
 //! Enter and Space open it, the arrows move in it, Enter and Space pick once
-//! they come up, and Escape closes it. Right goes to a line's "Only This", or
-//! first lists what's under it, and Left hides that again.
+//! they come up, and Escape closes it. Right goes to a line's "Only This"
+//! and its bell, or first lists what's under it, and Left goes back.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -21,7 +21,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{window_paddings, Icon};
 
 use super::frame::{self, Cut};
-use super::{checkbox, icons, picture};
+use super::{checkbox, icons, picture, Tip};
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::Tokens;
 
@@ -45,6 +45,15 @@ pub struct CheckLine {
     pub on: bool,
     /// How many there are of it.
     pub count: usize,
+    pub bell: Option<Bell>,
+}
+
+/// Whether there's an alert for what a line is, at its end. It leads there.
+#[derive(Clone)]
+pub struct Bell {
+    pub on: bool,
+    /// What a press does.
+    pub does: SharedString,
 }
 
 /// What's in the list.
@@ -52,6 +61,8 @@ pub struct CheckLine {
 pub enum Item {
     /// What the lines after it are.
     Title(SharedString, Icon),
+    /// What the boxes and the bells of the lines after it are for.
+    Heads(SharedString, SharedString),
     Line(CheckLine),
 }
 
@@ -76,6 +87,8 @@ pub enum Checked {
     Only(usize),
     /// List the lines under it, or don't any more.
     Open(usize),
+    /// The bell of a line was pressed.
+    Bell(usize),
     /// The link was followed.
     Link,
 }
@@ -87,7 +100,18 @@ impl EventEmitter<Checked> for CheckList {}
 enum At {
     Line(usize),
     Only(usize),
+    Bell(usize),
     Link,
+}
+
+impl At {
+    /// The line it's on, or what's in it.
+    fn line(self) -> Option<usize> {
+        match self {
+            At::Line(i) | At::Only(i) | At::Bell(i) => Some(i),
+            At::Link => None,
+        }
+    }
 }
 
 pub struct CheckList {
@@ -145,10 +169,7 @@ impl CheckList {
     ) {
         (self.says, self.items, self.foot) = (says.into(), items, foot);
         let count = self.lines().count();
-        self.lit.take_if(|at| match at {
-            At::Line(i) | At::Only(i) => *i >= count,
-            At::Link => false,
-        });
+        self.lit.take_if(|at| at.line().is_some_and(|i| i >= count));
         cx.notify();
     }
 
@@ -159,13 +180,17 @@ impl CheckList {
     fn lines(&self) -> impl Iterator<Item = &CheckLine> {
         self.items.iter().filter_map(|item| match item {
             Item::Line(line) => Some(line),
-            Item::Title(..) => None,
+            Item::Title(..) | Item::Heads(..) => None,
         })
     }
 
     /// Whether what's under this line is listed, if there's anything.
     fn opens(&self, line: usize) -> Option<bool> {
         self.lines().nth(line)?.open
+    }
+
+    fn has_bell(&self, line: usize) -> bool {
+        self.lines().nth(line).is_some_and(|l| l.bell.is_some())
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
@@ -198,6 +223,10 @@ impl CheckList {
                 }
             }
             At::Only(i) => cx.emit(Checked::Only(i)),
+            At::Bell(i) => {
+                self.close(cx);
+                cx.emit(Checked::Bell(i));
+            }
             At::Link => {
                 self.close(cx);
                 cx.emit(Checked::Link);
@@ -213,21 +242,19 @@ impl CheckList {
     /// the notes under the link.
     fn reveal(&self) {
         let is_line = |item: &(usize, &Item)| matches!(item.1, Item::Line(_));
-        match self.lit {
-            Some(At::Line(0) | At::Only(0)) => self.scroll.scroll_to_item(0),
+        match self.lit.map(|at| at.line()) {
+            Some(Some(0)) => self.scroll.scroll_to_item(0),
             // Then the notes come right after it.
-            Some(At::Line(i) | At::Only(i))
-                if self.foot.link.is_empty() && i + 1 == self.lines().count() =>
-            {
+            Some(Some(i)) if self.foot.link.is_empty() && i + 1 == self.lines().count() => {
                 self.scroll.scroll_to_bottom()
             }
-            Some(At::Line(i) | At::Only(i)) => {
+            Some(Some(i)) => {
                 let mut lines = self.items.iter().enumerate().filter(is_line);
                 if let Some((row, _)) = lines.nth(i) {
                     self.scroll.scroll_to_item(row);
                 }
             }
-            Some(At::Link) => self.scroll.scroll_to_bottom(),
+            Some(None) => self.scroll.scroll_to_bottom(),
             None => {}
         }
     }
@@ -256,16 +283,15 @@ impl CheckList {
                 self.lit = Some(self.step(self.lit, key == "down"));
                 self.reveal();
             }
-            "right" => {
-                if let Some(At::Line(i)) = self.lit {
-                    match self.opens(i) {
-                        Some(false) => cx.emit(Checked::Open(i)),
-                        _ => self.lit = Some(At::Only(i)),
-                    }
-                }
-            }
+            "right" => match self.lit {
+                Some(At::Line(i)) if self.opens(i) == Some(false) => cx.emit(Checked::Open(i)),
+                Some(At::Line(i)) => self.lit = Some(At::Only(i)),
+                Some(At::Only(i)) if self.has_bell(i) => self.lit = Some(At::Bell(i)),
+                _ => {}
+            },
             "left" => match self.lit {
                 Some(At::Only(i)) => self.lit = Some(At::Line(i)),
+                Some(At::Bell(i)) => self.lit = Some(At::Only(i)),
                 Some(At::Line(i)) if self.opens(i) == Some(true) => cx.emit(Checked::Open(i)),
                 _ => {}
             },
@@ -296,6 +322,7 @@ impl CheckList {
         for item in &self.items {
             match item {
                 Item::Title(title, icon) => rows.push(title_row(title, icon, t)),
+                Item::Heads(boxes, bells) => rows.push(heads_row(boxes, bells, t)),
                 Item::Line(line) => {
                     rows.push(self.line(place, line, t, cx));
                     place += 1;
@@ -374,7 +401,8 @@ impl CheckList {
 
     fn line(&self, i: usize, line: &CheckLine, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let on_only = self.lit == Some(At::Only(i));
-        let lit = on_only || self.lit == Some(At::Line(i));
+        let on_bell = self.lit == Some(At::Bell(i));
+        let lit = self.lit.and_then(At::line) == Some(i);
         let pressed = self.held && self.lit == Some(At::Line(i));
         let (count, ink) = match (line.on, line.count) {
             (_, 0) => (String::new(), t.text_secondary),
@@ -420,6 +448,37 @@ impl CheckList {
                 }))
                 .child(icon.size(size::CARET))
         });
+        let bell = line.bell.as_ref().map(|bell| {
+            // Where there's an alert it's lit.
+            let (icon, ink) = match bell.on {
+                true => (icons::ALERTS, t.primary),
+                false => (icons::NO_ALERTS, t.text_secondary),
+            };
+            div()
+                .id(("bell", i))
+                .role(Role::MenuItem)
+                .aria_label(format!("{}: {}", bell.does, line.label))
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .w(size::ICON)
+                .h_full()
+                .text_color(color(ink))
+                .hover(|s| s.text_color(color(t.text_strong)))
+                .when(on_bell, |d| {
+                    d.text_color(color(t.text_strong))
+                        .aria_active_descendant()
+                        .child(frame::edge_ring(color(t.border_primary)))
+                })
+                .on_click(cx.listener(move |list, _, _, cx| {
+                    cx.stop_propagation();
+                    list.pick(At::Bell(i), cx);
+                }))
+                .tip(bell.does.clone())
+                .child(Icon::new(icon).size(size::ICON))
+        });
         div()
             .id(("line", i))
             .role(Role::MenuItemCheckBox)
@@ -447,7 +506,7 @@ impl CheckList {
             .cursor_pointer()
             .text_size(text::BODY)
             .text_color(color(t.text))
-            .when(lit && !on_only, |d| d.aria_active_descendant())
+            .when(lit && !on_only && !on_bell, |d| d.aria_active_descendant())
             .when(lit, |d| {
                 d.bg(color(if pressed { t.pressed } else { t.hover }))
                     .text_color(color(t.text_strong))
@@ -491,8 +550,25 @@ impl CheckList {
                         false => d.text_color(color(ink)).child(count),
                     }),
             )
+            .children(bell)
             .into_any_element()
     }
+}
+
+fn heads_row(boxes: &SharedString, bells: &SharedString, t: &Tokens) -> AnyElement {
+    div()
+        .flex()
+        .flex_none()
+        .justify_between()
+        .items_center()
+        .h(size::TABLE_ROW)
+        .pl(size::S12)
+        .pr(size::S16)
+        .text_size(text::DETAIL)
+        .text_color(color(t.text_secondary))
+        .child(boxes.clone())
+        .child(bells.clone())
+        .into_any_element()
 }
 
 fn title_row(title: &SharedString, icon: &Icon, t: &Tokens) -> AnyElement {
@@ -517,11 +593,7 @@ fn step(at: Option<At>, down: bool, lines: usize, link: bool) -> At {
         true => lines,
         false => lines.saturating_sub(1),
     };
-    let now = match at {
-        Some(At::Line(i) | At::Only(i)) => Some(i),
-        Some(At::Link) => Some(last),
-        None => None,
-    };
+    let now = at.map(|at| at.line().unwrap_or(last));
     let to = match (now, down) {
         (None, true) => 0,
         (None, false) => last,
@@ -629,6 +701,7 @@ mod tests {
         assert_eq!(step(Some(At::Line(0)), false, 2, true), At::Link);
         assert_eq!(step(None, false, 2, true), At::Link);
         assert_eq!(step(None, true, 0, true), At::Link);
+        assert_eq!(step(Some(At::Bell(0)), true, 2, true), At::Line(1));
         // Without one.
         assert_eq!(step(Some(At::Line(1)), true, 2, false), At::Line(0));
         assert_eq!(step(Some(At::Line(0)), false, 2, false), At::Line(1));

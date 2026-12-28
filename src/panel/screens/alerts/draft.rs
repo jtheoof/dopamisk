@@ -6,7 +6,7 @@ use crate::alerts::rules::{
     Threat, Watchers, When,
 };
 use crate::eve_data;
-use crate::eve_notifications::kinds::Group;
+use crate::eve_notifications::kinds::{self, Group, Pick};
 use crate::local_scan::Watch;
 use crate::notify::Urgency;
 
@@ -155,9 +155,7 @@ impl Draft {
             chat: Chat::default(),
             threat: Threat::default(),
             sort: None,
-            eve: Eve {
-                of: vec![Group::Attacked],
-            },
+            eve: Eve::of(Pick::Group(Group::Attacked)),
             boxed: false,
             start: None,
             own_sound: false,
@@ -440,7 +438,9 @@ impl Draft {
             Kind::Eve => {
                 let of = Group::ALL.into_iter();
                 let of = of.filter(|g| self.eve.of.contains(g)).collect();
-                When::Eve(Eve { of })
+                let mut types = self.eve.types.clone();
+                types.sort_by_key(|name| kinds::KINDS.iter().position(|k| k.name == name));
+                When::Eve(Eve { of, types })
             }
         };
         Rule {
@@ -507,7 +507,7 @@ fn suits(when: &When) -> BuiltIn {
         When::Chat(_) => BuiltIn::Ping,
         When::Threat(_) => BuiltIn::Warning,
         When::Eve(eve) => {
-            let sounds = eve.of.iter().map(|group| match group {
+            let sounds = eve.groups().map(|group| match group {
                 Group::Attacked | Group::Sovereignty => BuiltIn::Warning,
                 Group::RunningLow | Group::Wars => BuiltIn::Bell,
                 _ => BuiltIn::Chime,
@@ -548,6 +548,11 @@ pub fn threat(watch: Watch) -> Rule {
         of: vec![watch],
         ..Default::default()
     }))
+}
+
+/// What to start from for something EVE notifies of.
+pub fn eve(pick: Pick) -> Rule {
+    suited(When::Eve(Eve::of(pick)))
 }
 
 /// An alert that's on and covers some of what `draft` would be for: which.
@@ -785,6 +790,17 @@ mod tests {
         assert_eq!(does(&draft), (3600, Urgency::Normal));
         draft.eve.of.clear();
         assert!(!draft.reaches(Step::Does) && draft.problem().is_some());
+        // Single types, in the order of the list.
+        let fuel = Pick::within(Group::RunningLow);
+        draft.eve.put(fuel[1], true);
+        draft.eve.put(fuel[0], true);
+        let When::Eve(eve) = draft.rule().when else {
+            panic!("another kind");
+        };
+        assert_eq!(eve.types[0], "StructureFuelAlert");
+        assert!(draft.reaches(Step::Does) && eve.of.is_empty());
+        let made = super::eve(fuel[0]);
+        assert_eq!((made.repeat_secs, made.urgency), (3600, Urgency::Normal));
     }
 
     #[test]

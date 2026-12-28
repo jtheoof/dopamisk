@@ -65,7 +65,7 @@ pub use act::{Act, ActLine};
 pub use badge::Badge;
 pub use beta::Beta;
 pub use button::{Button, ButtonRow};
-pub use check_list::{CheckLine, CheckList, Checked, Foot, Item as CheckItem};
+pub use check_list::{Bell, CheckLine, CheckList, Checked, Foot, Item as CheckItem};
 pub use checkbox::{mark as check_mark, Checkbox};
 pub use chevrons::chevrons;
 pub use colors::Colors;

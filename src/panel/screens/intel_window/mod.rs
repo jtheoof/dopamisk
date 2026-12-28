@@ -911,7 +911,7 @@ impl IntelWindowView {
         let all = self.listed.clone();
         self.pointer = Pointer::default();
         match ev {
-            Checked::Open(_) => {}
+            Checked::Open(_) | Checked::Bell(_) => {}
             Checked::Link => cx.defer(|cx| show_screen(SOURCES, cx)),
             Checked::Switch(i, on) => {
                 let Some(source) = all.get(i).cloned() else {
