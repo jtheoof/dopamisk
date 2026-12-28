@@ -915,7 +915,8 @@ screen's help, and in what a screen reader says), and the next key
 pressed is bound, Tab and Enter included. Esc, pressing it again,
 clicking elsewhere or moving focus away cancels. The modifier is a
 dropdown before it (None, Shift, Ctrl, Alt, Super). With None, the key
-does nothing while Ctrl, Alt or Super is held. Where a binding is
+does nothing while Ctrl, Alt or Super is held. The mouse's side buttons
+do nothing then either, whatever is picked. Where a binding is
 optional, a `×` inside it, at its right end, clears it (spoken "Clear
 <name>", with the tooltip "Clear"), and looks as a search field's does;
 no separate Clear button. Holding it down doesn't press the binding.

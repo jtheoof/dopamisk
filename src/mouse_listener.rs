@@ -19,6 +19,7 @@
 use crate::config::Config;
 use crate::cycle_state::CycleState;
 use crate::input_actions::{fetch_bounded, ActionQueue, InputAction};
+use crate::keyboard_listener::HeldModifiers;
 use crate::window_manager::WindowManager;
 use anyhow::Result;
 use evdev::{Device, EventType, KeyCode};
@@ -48,6 +49,20 @@ impl MouseConfig {
             mouse_device_path: c.mouse_device_path.clone(),
             minimize_inactive: c.minimize_inactive,
         }
+    }
+
+    /// What a button switches to, if anything. With Ctrl, Alt or Super held
+    /// (`blocked`), nothing, as with a key that's bound without a modifier.
+    fn action(&self, code: u16, blocked: impl FnOnce() -> bool) -> Option<InputAction> {
+        let minimize_inactive = self.minimize_inactive;
+        let action = if code == self.forward_button {
+            InputAction::Forward { minimize_inactive }
+        } else if code == self.backward_button {
+            InputAction::Backward { minimize_inactive }
+        } else {
+            return None;
+        };
+        (!blocked()).then_some(action)
     }
 }
 
@@ -94,6 +109,7 @@ impl MouseListener {
         // Last time we acted on a cycle trigger, for de-duping echoed presses
         // across multiple device nodes. See `CYCLE_DEBOUNCE`.
         let mut last_cycle: Option<Instant> = None;
+        let mut held = HeldModifiers::default();
 
         loop {
             let snap = shared.lock().unwrap().clone();
@@ -105,10 +121,13 @@ impl MouseListener {
                     announced_listening = false;
                 }
                 devices.clear();
+                held = HeldModifiers::default();
                 current_dev_key = (None, None);
                 std::thread::sleep(Duration::from_millis(500));
                 continue;
             }
+
+            held.keep_up();
 
             // Rebuild the device list on (a) startup / empty list (e.g.
             // all devices died), or (b) any panel-driven change to the
@@ -217,9 +236,8 @@ impl MouseListener {
                         if event.value() != 1 {
                             continue;
                         }
-                        let code = event.code();
-                        let is_cycle = code == snap.forward_button || code == snap.backward_button;
-                        if is_cycle {
+                        let action = snap.action(event.code(), || held.block_bare());
+                        if let Some(action) = action {
                             // Drop a duplicate press echoed by a second device
                             // node within the debounce window.
                             let now = Instant::now();
@@ -227,12 +245,7 @@ impl MouseListener {
                                 continue;
                             }
                             last_cycle = Some(now);
-                            let minimize_inactive = snap.minimize_inactive;
-                            actions.push(if code == snap.forward_button {
-                                InputAction::Forward { minimize_inactive }
-                            } else {
-                                InputAction::Backward { minimize_inactive }
-                            });
+                            actions.push(action);
                         }
                     }
                 }
@@ -347,5 +360,31 @@ impl MouseListener {
         }
 
         Ok(found)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_side_button_does_nothing_while_a_modifier_is_held() {
+        let config = MouseConfig {
+            enable: true,
+            forward_button: 276,
+            backward_button: 275,
+            mouse_device_name: None,
+            mouse_device_path: None,
+            minimize_inactive: false,
+        };
+        let minimize_inactive = false;
+        let forward = Some(InputAction::Forward { minimize_inactive });
+        let backward = Some(InputAction::Backward { minimize_inactive });
+        assert_eq!(config.action(276, || false), forward);
+        assert_eq!(config.action(275, || false), backward);
+        assert_eq!(config.action(276, || true), None);
+        assert_eq!(config.action(275, || true), None);
+        // The keyboards aren't asked about a button that isn't bound.
+        assert_eq!(config.action(272, || panic!("asked")), None);
     }
 }
