@@ -21,16 +21,22 @@ impl Spinner {
     }
 }
 
+/// `icon` as it's turned after `past`.
+pub(super) fn turned(icon: Icon, past: Duration) -> Icon {
+    let turns = past.as_secs_f32() / TURN.as_secs_f32();
+    icon.transform(Transformation::rotate(percentage(turns.fract())))
+}
+
 impl RenderOnce for Spinner {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(window, cx);
         let start = window.use_keyed_state("spinner-start", cx, |_, _| Instant::now());
-        let turns = start.read(cx).elapsed().as_secs_f32() / TURN.as_secs_f32();
+        let past = start.read(cx).elapsed();
         // Draw the next angle in the next frame, for as long as it shows.
         window.request_animation_frame();
-        Icon::new(IconName::Loader)
+        let icon = Icon::new(IconName::Loader)
             .size(size::ICON)
-            .text_color(color(t.text_secondary))
-            .transform(Transformation::rotate(percentage(turns.fract())))
+            .text_color(color(t.text_secondary));
+        turned(icon, past)
     }
 }

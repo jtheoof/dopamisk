@@ -29,16 +29,13 @@ fn copy(held: &Held, to: To, icon: bool, shared: &Shared, cx: &App) -> Button {
         To::Fleet => ("fleet", "Copy for Fleet", "Paste it in fleet chat"),
         To::Discord => ("discord", "Copy for Discord", "Paste it in Discord"),
     };
-    let is_copied = shared.tackled.read(cx).is_copied(held.pilot(), to);
+    let act = shared.tackled.read(cx).copied(held.pilot(), to);
     let (tackled, of) = (shared.tackled.clone(), held.clone());
     let id = format!("copy-{id}-{}", held.pilot());
-    let says = if is_copied { "Copied" } else { label };
-    Button::new(gpui::ElementId::Name(id.into()), says)
-        .room_for(label)
-        .when(icon, |b| {
-            b.icon(if is_copied { icons::CLEAR } else { icons::COPY })
-        })
-        .accessibility_label(format!("{says}: {}", held.pilot()))
+    Button::new(gpui::ElementId::Name(id.into()), label)
+        .when(icon, |b| b.icon(icons::COPY))
+        .act(act, "Copying…", "Copied")
+        .about(held.pilot().to_string())
         .tip(paste)
         .on_click(move |_, _, cx| {
             cx.stop_propagation();

@@ -24,6 +24,7 @@ pub struct Link {
     focus: Option<FocusHandle>,
     ink: Option<Hsla>,
     open: Option<bool>,
+    disabled: bool,
 }
 
 impl Link {
@@ -37,6 +38,7 @@ impl Link {
             focus: None,
             ink: None,
             open: None,
+            disabled: false,
         }
     }
 
@@ -80,6 +82,13 @@ impl Link {
         self.focus = Some(focus.clone());
         self
     }
+
+    /// What it does is under way, or can't be done now: in `text-disabled`,
+    /// if it has no `ink`.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
 }
 
 impl RenderOnce for Link {
@@ -95,6 +104,19 @@ impl RenderOnce for Link {
         let click = (self.follow).unwrap_or_else(|| Rc::new(move |cx| cx.open_url(&url)));
         let key = click.clone();
         let label = self.label.unwrap_or(self.url);
+        if self.disabled {
+            return div()
+                .id(self.id)
+                .role(Role::Link)
+                .aria_label(label.clone())
+                // It keeps the focus for when it can be pressed again.
+                .track_focus(&focus)
+                .relative()
+                .min_w_0()
+                .text_color(self.ink.unwrap_or(color(t.text_disabled)))
+                .child(label)
+                .when(ring, |d| d.child(frame::edge_ring(color(t.border_primary))));
+        }
         div()
             .id(self.id)
             .role(Role::Link)

@@ -820,6 +820,38 @@ frame, and its action spoken by screen readers in Title Case. Its
 tooltip says it as well: an icon alone has to be guessed. A tooltip that
 only names the action is in Title Case too.
 
+**A button says what it did.** One that copies or makes something says so in
+its own place: nobody looks for a line of small print elsewhere, and its
+tooltip would be over one beside it. `Button::act` in the kit does all of
+this:
+
+- **What.** While it takes time, what it's doing, "Generating…", in
+  `text` after the spinner, or its own icon turning, in `primary`, if
+  that's round. Not in the first 150 ms: what's done at once doesn't flicker. Then
+  a check and what's there now, "Link Copied", in `text-strong` on
+  `primary-hover` with a `border-primary` frame, and a band of light passes over it
+  once, in 0.45 s, under the words. They're fainter while it does.
+- **Without an icon**, for want of room, the words, the colour and the light say it. A
+  link in a sentence that does the same as such a button says "Generating…" in its place,
+  and can't be followed.
+- **How long.** Done shows for 2 seconds. Then it says what a click does next, which
+  can be another thing: "Copy dscan.info Link", once there is one. While it's busy a
+  click does nothing, and what can't be done meanwhile is disabled. A call for help
+  never is: copied meanwhile, it stays on the clipboard. A button only says "Copied"
+  for what's still there.
+- **Out of sight**, with another tab open, a line at the top right says it instead.
+- **Width.** That of its longest label, all along: nothing beside it moves.
+- **Tooltip.** It goes when the button is pressed, and stays away until the pointer has
+  left it. While it's busy or done, a button with a label has none.
+- **Icons only.** The turning icon, the check and the light say it alone. The
+  words are the tooltip then, for a pointer that comes back to it, and a screen reader
+  has them in any case.
+- **Less motion**, if the desktop asks for it: nothing turns and no light passes. Words,
+  icon and colours still change.
+
+What went wrong is a line in `negative`, not on the button, and no tooltip of the
+button is over it.
+
 **One action, one name.** An action has the same name, icon and place in
 every Dopamisk window. A new control that does what another one does
 takes over all three; if it does something else, it has another name. What
@@ -861,7 +893,8 @@ taken:
 | Replace | gives way to paste another key or cookie where one is saved | after "Saved", in the form, before Check |
 | Unlock Keyring | has the desktop ask for the keyring's password | on the row of the source whose key is in it |
 | Log In Again | opens the form of a website that logged one out, its key or cookie field empty | on its row, where Unlock Keyring is; on its card; after its message in Intel |
-| Share on dscan.info | puts a scan on that website, for anyone with its link, and copies the link | the Intel Scanner, right of Copy as Image |
+| Generate dscan.info Link | puts a scan on that website, for anyone with its link, and copies the link | the Intel Scanner, right of Copy as Image, with an open radar as its icon; in the sentence over a scan copied while tackled |
+| Copy dscan.info Link | copies the link again, for a scan that has one | in the place of the button that made it, with the `copy` icon |
 | Reload | reads or asks again for what's shown, with the turning arrow | next to what it reloads |
 | Close … ("Close V-3YG7") | puts away a window, a tab or a panel; one a Show … button opened is put away by Hide … ("Hide Intel List") | its cross, at its top right (on a tab, at its right end); a box opened by a button: where that button was ("Close the Box"); several at once ("Close Other Scans", "Close All Scans"): the window's `⋮` |
 | Dismiss | puts away a message once read | its cross, or after the message |
@@ -1460,7 +1493,7 @@ leaves no gap; without a system, "TACKLED" is at the left. It never blinks.
   line under the tabs, which pushes the scan down and belongs to it: a block of
   `alarm` with "TACKLED" in black, then both ships at 24 px with the names, the
   system and for how long, on a ground of that red that fades to the right; under it who
-  copied the scan, or the link once it's shared; then the same two buttons and a close
+  copied the scan, or the link once there is one; then the same two buttons and a close
   button. Under 900 px the buttons are below the words. In the list, the ship that holds
   them has a 2 px edge and a faint ground of the red, with "holds Mia Hart"; of several of
   its type, "like the one that holds Mia Hart", in the room of the class. It turns quiet
@@ -1658,7 +1691,8 @@ the steps' place. The form has the screen for itself, with Cancel and Save
 under it, always in sight. What was found by itself is behind a button
 ("Change Columns"), open only if something wasn't found.
 
-**Busy.** While a job runs, a spinner and what it does show over the
+**Busy.** A button that copies or makes something says so itself (see "A
+button says what it did"). For any other job, a spinner and what it does show over the
 top right of the screen, without moving anything, and the buttons that
 wait for it grey out. A job over within 150 ms shows neither: the
 screen would only flicker. A job that leads straight to another keeps
@@ -2288,8 +2322,9 @@ late feels sluggish even when nothing is slow.
   at once: no fade, slide or show delay, a toolkit's defaults included.
   Only a submenu waits a moment on hover, or each one the pointer passes
   would open (Context menu).
-  Four things move, and all say something: the spinner, while a job
-  runs, the ships around a system with fresh intel on the map, the
+  Five things move, and all say something: the spinner, or a button's icon, while a
+  job runs, the light that passes once over a button that's done (see "A button says
+  what it did"), the ships around a system with fresh intel on the map, the
   map itself when it brings the character followed back into view (see
   Map: a short glide says which way they went), and what blinks in EVE, on
   the Overview page: there it shows a setting, has a button that pauses it,
@@ -2418,6 +2453,9 @@ text).
 - zKillboard's icon is a bar over a triangle, drawn by us, and Local, the
   overview and what happens to the player's characters are Threats, with the
   shield (2026-12-22).
+- The Intel Scanner's icon is waves over a dot, like the one EVE has for its
+  Directional Scanner, and the one for a dscan.info link is a radar that's open
+  at a corner. Both are drawn by us (2026-12-27).
 - A heading in a menu is `text-secondary` mixed with a little of `text`: by
   itself it's 4.48 on `surface-menu` in Nord, just under 4.5 (2026-12-24).
 
