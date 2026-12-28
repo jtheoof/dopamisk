@@ -1976,6 +1976,16 @@ says an alert asked for the row. Pressing it doesn't press the row. Without
 intel it says "No hostiles" in `positive`, or "Unknown". Reads come every
 few seconds, so they open no card by themselves.
 
+**Hostiles in the player's own Local**, as Threats counts them, show like
+those of a watched system: the tower with its eye full, and on the card
+"In Local now, read 5s ago" with the shield and "Threats", without a bell. A
+watcher that sees hostiles there too has the line, with its name and bell. In
+the legend, with no watched system there, its tower is "Hostiles in Local".
+A card opens when they come, not at each reading. Own Local only adds to
+what was reported: the list may be scrolled or partly covered, so nobody is
+taken away by it, and one without hostiles has no tower and doesn't say
+"clear". Once it isn't read any more, who was seen ages like other intel.
+
 **A wormhole somebody reported** stays on the map long after its report has
 run out: for a day, or what Keep Wormholes For says in Intel's settings,
 over a restart too. It's not a hostile, so it has no ring and counts in no

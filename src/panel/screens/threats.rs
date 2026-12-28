@@ -50,7 +50,8 @@ const LOCAL: Words = Words {
            and counts the red, orange, yellow and teal \
            flags (war, bad or terrible standing, criminal, suspect, low security \
            status, limited engagement). An In-Game Threat alert goes off once per system, \
-           and again when more arrive. Neutral standing and no standing are grey in EVE at first, and a grey flag \
+           and again when more arrive. While it's on, the map and Intel show them as well, in \
+           the system they're in. Neutral standing and no standing are grey in EVE at first, and a grey flag \
            isn't counted: give them a colour in the overview settings to count neutrals too. \
            Other colours are found by the overview of the client's account, if it's known \
            which that is (Accounts, in Settings > EVE > Sync).",

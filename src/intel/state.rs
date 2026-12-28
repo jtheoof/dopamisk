@@ -6,10 +6,13 @@
 //! or clears what another said. Who said what is still there is kept with it.
 
 use super::kills::Kill;
+use super::own_local::{Here, Heres};
 use super::read::{Keyword, Kind, Question, Token};
 use super::source::{Mention, Source};
 use super::watched::{Sight, Sights};
+use crate::config::IntelKind;
 use crate::eve_data::universe::Space;
+use crate::standings::Standings;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// How long after a question another message may answer it, without
@@ -963,7 +966,12 @@ impl State {
                 }),
             }
         }
-        // They left where they were before, but not where they were seen since.
+        self.came_to(at, found, &said, places);
+    }
+
+    /// The pilots `found` in `at`, by who `said` so, left where they were
+    /// before, but not where they were seen since.
+    fn came_to(&mut self, at: usize, mut found: Vec<Found>, said: &Mention, places: &mut Places) {
         found.retain(|f| {
             let Found::Pilot { id, .. } = f else {
                 return false;
@@ -976,11 +984,61 @@ impl State {
                 })
                 .collect();
             places.insert(at);
-            !elsewhere.is_empty() && elsewhere.iter().all(|&time| time <= read.read)
+            !elsewhere.is_empty() && elsewhere.iter().all(|&time| time <= said.time)
         });
         if !found.is_empty() {
             self.leave_others(at, &found, &said.by, Some(places));
         }
+    }
+
+    /// Hostiles are in Local with one of the player's characters, or were. It
+    /// adds to what's reported and takes nobody away: not all of Local may
+    /// have been read. `time`: when that was.
+    fn own(&mut self, at: usize, here: &Here, time: i64, who: &Standings, places: &mut Places) {
+        let said = Mention::new(Source::Kind(IntelKind::Threats), time);
+        let known = self.known.entry(at).or_default();
+        // It was said to be clear, and it isn't.
+        let over = |d: &mut Dated| d.cleared.is_some() && d.found.with_pilots();
+        let over: Vec<Dated> = known.extract_if(.., over).collect();
+        for pilot in &here.pilots {
+            let mut pilot = pilot.clone();
+            let before = over.iter().find(|d| d.found.same(&pilot));
+            let flew = before.and_then(|d| d.found.flown());
+            if let Found::Pilot { ship, .. } = &mut pilot {
+                *ship = ship.or(flew);
+            }
+            see(known, pilot, &said);
+        }
+        // Whoever was reported is among those counted, as far as it's known.
+        let is_counted = |d: &&Dated| {
+            let Found::Pilot { id, .. } = d.found else {
+                return false;
+            };
+            !who.is_friend(id) || here.pilots.iter().any(|p| p.same(&d.found))
+        };
+        let counted = known.iter().filter(is_counted).count() as u32;
+        if here.hostiles > counted {
+            see(known, Found::Others(here.hostiles - counted), &said);
+        }
+        self.came_to(at, here.pilots.clone(), &said, places);
+    }
+}
+
+/// `found` is there, as `said`, with what's known: at least so many of
+/// those that nobody named.
+fn see(known: &mut Vec<Dated>, found: Found, said: &Mention) {
+    match known.iter_mut().find(|d| d.found.same(&found)) {
+        Some(there) => {
+            if let (Found::Others(n), Found::Others(more)) = (&mut there.found, &found) {
+                *n = (*n).max(*more);
+            }
+            there.time = there.time.max(said.time);
+            said.add_to(&mut there.mentions);
+        }
+        None => known.push(Dated {
+            mentions: vec![said.clone()],
+            ..Dated::new(said.time, found)
+        }),
     }
 }
 
@@ -1035,9 +1093,8 @@ pub fn with_ships(found: &mut Vec<Found>) {
 /// all have to be searched.
 type Places = HashMap<u64, BTreeSet<usize>>;
 
-/// `known`, with who was read in Local where somebody watches.
-pub fn with_sights(known: &Known, sights: &Sights) -> Known {
-    let mut state = State {
+fn to_add_to(known: &Known) -> (State, Places) {
+    let state = State {
         known: known.clone(),
         ..State::default()
     };
@@ -1049,6 +1106,37 @@ pub fn with_sights(known: &Known, sights: &Sights) -> Known {
             }
         }
     }
+    (state, places)
+}
+
+/// `known`, with the hostiles in Local with the player's own characters, as
+/// of `time`. `sights`: who else read these systems, maybe since.
+pub fn with_own(
+    known: &Known,
+    own: &Heres,
+    sights: &Sights,
+    who: &Standings,
+    time: impl Fn(&Here) -> i64,
+) -> Known {
+    let (mut state, mut places) = to_add_to(known);
+    let mut own: Vec<_> = own.iter().collect();
+    own.sort_by_key(|(_, here)| (here.live, here.read));
+    for (&system, here) in own {
+        let since = |at: i64| at > here.read;
+        let cleared = known.get(&system).into_iter().flatten();
+        let is_over = cleared.filter_map(|d| d.cleared).any(since)
+            || sights.get(&system).is_some_and(|s| since(s.read.read));
+        if here.live || !is_over {
+            state.own(system, here, time(here), who, &mut places);
+        }
+    }
+    state.tidy();
+    state.known
+}
+
+/// `known`, with who was read in Local where somebody watches.
+pub fn with_sights(known: &Known, sights: &Sights) -> Known {
+    let (mut state, mut places) = to_add_to(known);
     let mut sights: Vec<_> = sights.iter().collect();
     sights.sort_by_key(|(_, sight)| sight.read.read);
     for (&system, sight) in sights {
@@ -2171,5 +2259,105 @@ mod tests {
         assert_eq!(state.flown().len(), FLOWN);
         assert!(!state.flown().contains_key(&9), "the oldest go");
         assert!(state.flown().contains_key(&10));
+    }
+
+    #[test]
+    fn own_local_adds_and_takes_nobody_away() {
+        let at = |name: &str| crate::eve_data::universe().find(name).unwrap();
+        use crate::intel::own_local::{Here, Heres};
+        let mut chat = Chat::default();
+        chat.say(100, "Scout", "HED-GP  Ana  Sabre");
+        chat.say(110, "Scout", "HED-GP  bubbles");
+        chat.say(120, "Scout", "SV5-8N  Bob");
+        let who = Standings::default();
+        let found = |name: &str| {
+            let all = chat.state.known().values().flatten();
+            let mut all = all.map(|d| d.found.clone());
+            let named = |f: &Found| matches!(f, Found::Pilot { name: n, .. } if n == name);
+            all.find(named).unwrap()
+        };
+        let here = |hostiles, pilots: Vec<Found>, live| Here {
+            read: 200,
+            came: 190,
+            hostiles,
+            pilots,
+            live,
+        };
+        let with = |known: &Known, system: &str, here: Here| {
+            let heres: Heres = [(at(system), here)].into();
+            with_own(known, &heres, &Sights::new(), &who, |h| h.read)
+        };
+        let in_hed = |known: &Known| {
+            let there = known.get(&at("HED-GP")).into_iter().flatten();
+            let there = there.filter(|d| d.cleared.is_none());
+            let (mut pilots, mut others, mut rest) = (0, 0, 0);
+            for d in there {
+                match d.found {
+                    Found::Pilot { .. } => pilots += 1,
+                    Found::Others(n) => others += n,
+                    _ => rest += 1,
+                }
+            }
+            (pilots, others, rest)
+        };
+        let known = chat.state.known();
+        // Ana is one of three; her ship and the bubbles stay.
+        assert_eq!(
+            in_hed(&with(known, "HED-GP", here(3, vec![], true))),
+            (1, 2, 2)
+        );
+        // Fewer are seen than reported: not all may be in view.
+        assert_eq!(
+            in_hed(&with(known, "HED-GP", here(1, vec![], true))),
+            (1, 0, 2)
+        );
+        // Bob is here by name, so he left where he was.
+        let both = with(known, "HED-GP", here(3, vec![found("Bob")], true));
+        assert_eq!(in_hed(&both), (2, 1, 2));
+        assert!(!both.contains_key(&at("SV5-8N")));
+        // Said to be clear since: it isn't while they're in Local.
+        chat.say(210, "Scout", "HED-GP clr");
+        let known = chat.state.known();
+        let live = with(known, "HED-GP", here(2, vec![], true));
+        assert_eq!((in_hed(&live).0, in_hed(&live).1), (0, 2));
+        let left = with(known, "HED-GP", here(2, vec![], false));
+        assert_eq!((in_hed(&left).0, in_hed(&left).1), (0, 0));
+        // Threats says so, and when.
+        let others = live[&at("HED-GP")]
+            .iter()
+            .find(|d| d.found == Found::Others(2));
+        let mention = Mention::new(Source::Kind(IntelKind::Threats), 200);
+        assert_eq!(others.unwrap().mentions, [mention]);
+    }
+
+    #[test]
+    fn a_website_that_read_it_since_knows_better() {
+        use crate::intel::own_local::{Here, Heres};
+        use crate::intel::watched::{Read, Sight};
+        let here = |live| Here {
+            read: 200,
+            came: 190,
+            hostiles: 2,
+            pilots: vec![],
+            live,
+        };
+        let sight = Sight {
+            source: "a".into(),
+            name: "a".into(),
+            read: Read {
+                read: 205,
+                found: vec![],
+            },
+            dark: false,
+        };
+        let sights: Sights = [(1, sight)].into();
+        let known = |live| {
+            let heres: Heres = [(1, here(live))].into();
+            with_own(&Known::new(), &heres, &sights, &Standings::default(), |h| {
+                h.read
+            })
+        };
+        assert!(known(false).is_empty());
+        assert_eq!(known(true)[&1][0].found, Found::Others(2));
     }
 }

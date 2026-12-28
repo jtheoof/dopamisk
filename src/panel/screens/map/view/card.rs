@@ -653,13 +653,13 @@ impl MapView {
                 let summary = popup::summary(&head, pilots, look);
                 let watch = (head.watch.as_ref()).map(|w| {
                     let name = &map.data.systems[system].name;
-                    let watching = intel_card::Watching {
-                        id: w.id.clone(),
+                    let watching = w.id.clone().map(|id| intel_card::Watching {
+                        id,
                         name: w.source.clone(),
                         alerts: w.alerts,
                         sources: map.shared.sources.clone(),
-                    };
-                    popup::watch_line(w, look).child(watching.bell(system, name))
+                    });
+                    popup::watch_line(w, look).children(watching.map(|w| w.bell(system, name)))
                 });
                 let summary = div()
                     .flex()

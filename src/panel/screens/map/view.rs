@@ -1426,15 +1426,22 @@ impl MapView {
             .tip("The Mining tab of the settings: where the sites to mine come from");
             div().flex().occlude().child(link)
         });
-        let eyes = [Eye::Empty, Eye::Hostiles, Eye::Unknown];
-        let eyes = eyes.map(|eye| {
-            let drawn = div().flex_none().size(size::ICON);
-            let drawn = drawn.child(eyes::drawn(eye, t).size_full());
-            entry(drawn, eyes::eye_label(eye).into())
-        });
         // Those on the chart; all of New Eden from afar has none.
         let is_stub = |s: usize| map.chart.stubs.iter().any(|stub| stub.outside == s);
         let on_chart = |&s: &usize| map.chart.node(s).is_some() || is_stub(s);
+        // The player's own Local only ever tells of hostiles.
+        let eyes: Vec<(Eye, &str)> = match map.sights.keys().any(on_chart) {
+            true => [Eye::Empty, Eye::Hostiles, Eye::Unknown]
+                .map(|eye| (eye, eyes::eye_label(eye)))
+                .to_vec(),
+            false => vec![(Eye::Hostiles, "Hostiles in Local")],
+        };
+        let eyes = eyes.into_iter().map(|(eye, label)| {
+            let drawn = div().flex_none().size(size::ICON);
+            let drawn = drawn.child(eyes::drawn(eye, t).size_full());
+            entry(drawn, label.into())
+        });
+        let eyes: Vec<Div> = eyes.collect();
         let eyed = map.eyes.keys().any(on_chart);
         let eyed = eyed
             && (map.chart.kind != Kind::NewEden || {

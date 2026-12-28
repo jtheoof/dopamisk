@@ -1,5 +1,6 @@
 //! The systems somebody watches, as the map shows them: an eye each.
 
+use crate::intel::own_local::Heres;
 use crate::intel::watched::{Sight, Sights};
 use crate::map::intel::Layer;
 use crate::standings::Standings;
@@ -19,14 +20,21 @@ pub enum Eye {
 /// By the systems' index in the universe.
 pub type Eyes = HashMap<usize, Eye>;
 
-/// `who`: friends are no hostiles, whoever sends them. `intel`: with who was
-/// read there, and reported since.
-pub fn eyes(sights: &Sights, who: &Standings, intel: &Layer) -> Eyes {
+/// Whether a watcher sees hostiles there now.
+pub fn sees_hostiles(sight: &Sight, who: &Standings) -> bool {
+    !sight.dark && who.crowd(sight.read.found.iter()).hostiles > 0
+}
+
+/// `own`: where the player's own characters see hostiles in Local; one that
+/// sees none says nothing, as not all may be in view. `who`: friends are no
+/// hostiles, whoever sends them. `intel`: with who was read there, and
+/// reported since.
+pub fn eyes(sights: &Sights, own: &Heres, who: &Standings, intel: &Layer) -> Eyes {
     let eye = |system: &usize, sight: &Sight| {
         if sight.dark {
             return Eye::Unknown;
         }
-        if who.crowd(sight.read.found.iter()).hostiles > 0 {
+        if sees_hostiles(sight, who) {
             return Eye::Hostiles;
         }
         // Nobody was there, but somebody came: until it's read again.
@@ -35,9 +43,10 @@ pub fn eyes(sights: &Sights, who: &Standings, intel: &Layer) -> Eyes {
             false => Eye::Empty,
         }
     };
-    sights
-        .iter()
-        .map(|(&s, sight)| (s, eye(&s, sight)))
+    let hostile = |system: &usize| intel.get(system).is_some_and(|i| i.crowd.hostiles > 0);
+    let own = own.iter().filter(|(s, here)| here.live && hostile(s));
+    (sights.iter().map(|(&s, sight)| (s, eye(&s, sight))))
+        .chain(own.map(|(&s, _)| (s, Eye::Hostiles)))
         .collect()
 }
 
@@ -65,6 +74,9 @@ mod tests {
         ]
         .into();
         let who = Standings::default();
+        // Where the player's own Local has some too, these say so themselves.
+        let seeing = [1, 2, 3, 4].map(|system| sees_hostiles(&sights[&system], &who));
+        assert_eq!(seeing, [false, true, false, false]);
         // Somebody was reported in the empty one, before it was read and
         // after.
         let mut known = Known::new();
@@ -72,7 +84,7 @@ mod tests {
             known.insert(1, vec![Dated::new(time, Found::Others(1))]);
             let (data, types) = (crate::eve_data::universe(), crate::eve_data::types());
             let intel = layer(&with_sights(&known, &sights), data, types, &who);
-            eyes(&sights, &who, &intel)
+            eyes(&sights, &Heres::new(), &who, &intel)
         };
         assert_eq!(see(110)[&1], Eye::Unknown);
         let eyes = see(90);

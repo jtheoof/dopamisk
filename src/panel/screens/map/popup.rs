@@ -53,8 +53,8 @@ pub struct Watch {
     pub eye: Eye,
     /// When Local was last read, Unix time.
     pub read: i64,
-    /// Who says so: the source's ID and name.
-    pub id: String,
+    /// Who says so: the website's ID, if it's one, and what it's called.
+    pub id: Option<String>,
     pub source: SharedString,
     /// Whether what it sees there may alert.
     pub alerts: bool,
@@ -84,10 +84,14 @@ impl Watch {
             .gap(size::S8)
             .text_size(text::DETAIL)
             .child(
-                div()
-                    .flex_none()
-                    .size(size::ICON)
-                    .child(eyes::drawn(self.eye, t).size_full()),
+                div().flex_none().size(size::ICON).child(match self.id {
+                    Some(_) => eyes::drawn(self.eye, t).size_full().into_any_element(),
+                    // The player's own Local.
+                    None => Icon::new(icons::THREATS)
+                        .size_full()
+                        .text_color(color(t.text_strong))
+                        .into_any_element(),
+                }),
             )
             .child(div().flex_none().text_color(color(t.text)).child(said))
             .child(

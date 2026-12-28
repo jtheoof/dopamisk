@@ -35,13 +35,15 @@ use self::own::Own;
 use super::intel_window::IntelWindow;
 use super::{Screen, Shared};
 use crate::assets::load::{self, Disk, Esi, Prices};
-use crate::config::{FeedAt, Following, MapSettings};
+use crate::config::{FeedAt, Following, IntelKind, MapSettings};
 use crate::eve_api::Api;
 use crate::eve_data::{self, universe::Universe};
 use crate::eve_focus;
 use crate::intel::kills::Kill;
+use crate::intel::own_local::{Here, Heres};
 use crate::intel::positions::now;
-use crate::intel::state::{with_sights, Known};
+use crate::intel::source::Source;
+use crate::intel::state::{with_own, with_sights, Known};
 use crate::intel::watched::Sights;
 use crate::intel::wormholes::Wormhole;
 use crate::map::bridges::Lines;
@@ -52,7 +54,7 @@ use crate::map::jump_range::{self, Ship};
 use crate::map::mining::Sites;
 use crate::map::popup::{contains, left};
 use crate::map::status::{Status, Timer};
-use crate::map::watch::{eyes, Eyes};
+use crate::map::watch::{eyes, sees_hostiles, Eye, Eyes};
 use crate::mining::price::Priced;
 use crate::mining::settings::Filter;
 use crate::panel::history::{Arrival, Place};
@@ -232,6 +234,8 @@ pub struct Map {
     /// What was reported, and who is in Local where somebody watches.
     reported: Rc<Known>,
     sights: Rc<Sights>,
+    /// Who's in Local with the player's own characters.
+    local: Rc<Heres>,
     /// The two together.
     known: Rc<Known>,
     intel: Rc<Layer>,
@@ -309,9 +313,12 @@ impl Screen for Map {
                 }
             }),
             cx.observe(&shared.sources, |map, sources, cx| {
-                let sights = sources.read(cx).sights.clone();
-                if !Rc::ptr_eq(&sights, &map.sights) {
-                    map.sights = sights;
+                let (sights, own) = (
+                    sources.read(cx).sights.clone(),
+                    sources.read(cx).own.clone(),
+                );
+                if !Rc::ptr_eq(&sights, &map.sights) || !Rc::ptr_eq(&own, &map.local) {
+                    (map.sights, map.local) = (sights, own);
                     map.lay(cx);
                     map.changed(cx);
                 }
@@ -374,6 +381,7 @@ impl Screen for Map {
             }),
             reported: Rc::default(),
             sights: Rc::default(),
+            local: Rc::default(),
             known: Rc::default(),
             intel: Rc::default(),
             eyes: Rc::default(),
@@ -623,7 +631,21 @@ impl Map {
     fn lay(&mut self, cx: &mut Context<Self>) {
         let who = self.shared.standings.read(cx).known();
         let layer = |known: &Known| intel::layer(known, self.data, eve_data::types(), &who);
-        let news = Rc::new(layer(&self.reported));
+        // Those in Local are news when they come, not each time it's read.
+        let news = match self.local.is_empty() {
+            true => layer(&self.reported),
+            false => {
+                let came = |here: &Here| here.came;
+                layer(&with_own(
+                    &self.reported,
+                    &self.local,
+                    &self.sights,
+                    &who,
+                    came,
+                ))
+            }
+        };
+        let news = Rc::new(news);
         self.turned
             .retain(|system, at| news.get(system).is_some_and(|i| i.time == *at));
         for (&system, now) in news.iter().filter(|(_, i)| i.only_friends) {
@@ -632,14 +654,16 @@ impl Map {
                 self.turned.insert(system, now.time);
             }
         }
-        if self.sights.is_empty() {
+        if self.sights.is_empty() && self.local.is_empty() {
             self.known = self.reported.clone();
             self.intel = news.clone();
         } else {
-            self.known = Rc::new(with_sights(&self.reported, &self.sights));
+            let known = with_sights(&self.reported, &self.sights);
+            let read = |here: &Here| here.read;
+            self.known = Rc::new(with_own(&known, &self.local, &self.sights, &who, read));
             self.intel = Rc::new(layer(&self.known));
         }
-        self.eyes = Rc::new(eyes(&self.sights, &who, &self.intel));
+        self.eyes = Rc::new(eyes(&self.sights, &self.local, &who, &self.intel));
         self.news = news;
     }
 
@@ -1099,13 +1123,28 @@ impl Map {
 
     /// Who watches a system, if somebody does.
     fn watch(&self, system: usize, cx: &gpui::App) -> Option<popup::Watch> {
-        let sight = self.sights.get(&system)?;
+        let eye = *self.eyes.get(&system)?;
+        let sight = self.sights.get(&system);
+        // A watcher that sees them too has a name, and a bell.
+        let who = self.shared.standings.read(cx).known();
+        let watched = sight.is_some_and(|sight| sees_hostiles(sight, &who));
+        let own = self.local.get(&system).filter(|_| !watched);
+        if let Some(here) = own.filter(|h| h.live && eye == Eye::Hostiles) {
+            return Some(popup::Watch {
+                eye,
+                read: here.read,
+                id: None,
+                source: Source::Kind(IntelKind::Threats).name().to_string().into(),
+                alerts: false,
+            });
+        }
+        let sight = sight?;
         let sources = &self.shared.config(cx).intel.sources;
         let source = sources.iter().find(|s| s.id == sight.source);
         Some(popup::Watch {
-            eye: *self.eyes.get(&system)?,
+            eye,
             read: sight.read.read,
-            id: sight.source.clone(),
+            id: Some(sight.source.clone()),
             source: source.map(|s| s.name.clone()).unwrap_or_default().into(),
             alerts: source.is_none_or(|s| s.alerts_in(system)),
         })

@@ -514,6 +514,20 @@ impl Alerts {
             who::News::Counted(told) => (told, sighted::counted(told)),
             who::News::Found(report) => (&report.told, sighted::note(report)),
         };
+        if let (who::News::Found(report), Watch::Local, true) =
+            (news, told.watch, told.known_system)
+        {
+            let pilots = note
+                .found
+                .iter()
+                .filter(|f| matches!(f, Found::Pilot { .. }));
+            let pilots: Vec<Found> = pilots.cloned().collect();
+            let count = report.seen.len() as u32 + report.others;
+            if let Some(system) = crate::eve_data::universe().find(&told.place) {
+                let sources = self.shared.sources.clone();
+                sources.update(cx, |s, cx| s.name_own(system, pilots, count, cx));
+            }
+        }
         let happened = self.shared.happened.clone();
         happened.update(cx, |h, cx| match news {
             who::News::Counted(told) => {
