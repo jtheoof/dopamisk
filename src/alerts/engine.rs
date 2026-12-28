@@ -383,7 +383,14 @@ impl Engine {
         let said: String = said.chars().filter(|c| c.is_alphanumeric()).collect();
         let old = |(at, ..): &mut (i64, String, Alert)| time - *at > FRESH;
         while self.told.pop_front_if(old).is_some() {}
-        for (_, _, told) in (self.told.iter()).filter(|(t, s, _)| *t == time && *s == said) {
+        // Intel and chat are read apart: with this computer's clock behind,
+        // each has the time when it read it.
+        let same = |(at, text, told): &&(i64, String, Alert)| {
+            let apart = (time - at).abs();
+            let other = told.note.origin != alert.note.origin;
+            *text == said && (apart == 0 || (other && apart <= SAME_REPORT))
+        };
+        for (_, _, told) in self.told.iter().filter(same) {
             alert.repeats = true;
             // Either kind of notification says it.
             if told.popup || told.desktop {
@@ -1847,6 +1854,21 @@ mod tests {
         assert!(game.engine.heard(&later, 1061).is_some());
         assert_eq!(game.engine.heard(&heard, 1070), None);
         assert_eq!(game.engine.heard(&later, 1070), None);
+    }
+
+    #[test]
+    fn intel_read_later_than_chat_alerts_once() {
+        let chat = When::Chat(Chat {
+            text: vec!["ana".into()],
+            ..Default::default()
+        });
+        let rules = vec![rule(When::Intel(near(system("HED-GP"), 0, 0))), rule(chat)];
+        let mut game = game(rules);
+        let said = message(1001, "intel", "Scout", "HED-GP  Ana");
+        assert!(game.engine.said(&said, 1001).is_some());
+        // This computer's clock is behind: it's as if it was said when read.
+        let heard = game.hear(1003, "Scout", "HED-GP  Ana");
+        assert_eq!(game.engine.heard(&heard, 1003), None);
     }
 
     #[test]

@@ -28,6 +28,8 @@ use crate::map::mining::{self, Icons};
 use crate::map::popup::{contains, leader};
 pub use crate::map::popup::{Area, XY};
 use crate::map::watch::{Eye, Eyes};
+use crate::panel::kit::assets;
+use crate::panel::screens::intel_card;
 use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::{Rgb, Tokens};
 
@@ -153,6 +155,8 @@ pub struct Scene {
     /// The icons by the systems, of what my characters have there, and
     /// how many there are of each.
     pub own: Rc<HashMap<usize, Vec<(Own, usize)>>>,
+    /// When the wormhole in each system was last reported.
+    pub wormholes: HashMap<usize, i64>,
     /// Characters are on the plates from afar.
     pub portraits: bool,
     /// The portraits of who's in each, the main first; none if they're off.
@@ -402,6 +406,8 @@ struct Label {
     /// At the end of the first line.
     eye: Option<(Eye, Rgb)>,
     /// After it.
+    wormhole: Option<Hole>,
+    /// After that.
     own: Vec<Own>,
     /// Those that are wanted there, if there's room.
     wants: Vec<Own>,
@@ -435,6 +441,13 @@ struct Label {
     lone: bool,
     /// The longer one is there instead: it only keeps its place.
     behind: bool,
+}
+
+/// A wormhole's icon, and after it when it was reported, or how many there
+/// are.
+struct Hole {
+    ink: Rgb,
+    said: Option<ShapedLine>,
 }
 
 /// What's mined at a site, and whether it's gone. None: there's no picture.
@@ -606,6 +619,7 @@ impl Label {
             eye: None,
             own: Vec::new(),
             wants: Vec::new(),
+            wormhole: None,
             faces: (0, Vec::new()),
             ores: HashMap::new(),
             sites: None,
@@ -633,7 +647,7 @@ impl Label {
         self
     }
 
-    /// Only its eye.
+    /// Only its eye, and the sign of a wormhole.
     fn only_marks(&mut self) {
         if self.lone {
             return;
@@ -645,6 +659,9 @@ impl Label {
         self.ores.clear();
         self.own.clear();
         self.wants.clear();
+        if let Some(hole) = &mut self.wormhole {
+            hole.said = None;
+        }
         self.measure();
     }
 
@@ -772,7 +789,12 @@ impl Label {
             .iter()
             .map(|(eye, ink)| (Part::Eye(*eye, *ink), EYE));
         let own = self.own.iter().map(|own| (Part::Own(*own), EYE));
-        let marks = eye.chain(own).filter(|_| line == 0);
+        let hole = self.wormhole.iter().flat_map(|hole| {
+            let said = hole.said.iter();
+            let said = said.map(|said| (Part::Text(said), f32::from(said.width)));
+            std::iter::once((Part::Wormhole(hole.ink), EYE)).chain(said)
+        });
+        let marks = eye.chain(hole).chain(own).filter(|_| line == 0);
         let mut x = 0.0;
         let mut parts: Vec<(Part, f32, f32)> = Vec::new();
         for (part, wide) in faces.chain(ore).chain(pieces).chain(marks) {
@@ -798,6 +820,7 @@ impl Label {
                 let shown = match part {
                     Part::Face(_) => Shown::Faces,
                     Part::Own(own) => Shown::Own(own),
+                    Part::Wormhole(_) => Shown::Wormhole,
                     _ => continue,
                 };
                 let left = self.at.0 + x;
@@ -939,6 +962,10 @@ impl Label {
                     }
                     Part::Eye(eye, ink) => icon(eyes::eye(eye), square(EYE), ink, window, cx),
                     Part::Own(own) => icon(own.picture(), square(EYE), t.text, window, cx),
+                    Part::Wormhole(ink) => {
+                        let picture = (assets::WORMHOLE, assets::WORMHOLE_SVG);
+                        icon(picture, square(EYE), ink, window, cx)
+                    }
                     Part::Face(Some(face)) => {
                         let (at, round) = (square(FACE), Corners::all(px(FACE / 2.0)));
                         let _ = window.paint_image(at, at, round, face.clone(), 0, false);
@@ -963,6 +990,7 @@ enum Part<'a> {
     Text(&'a ShapedLine),
     Eye(Eye, Rgb),
     Own(Own),
+    Wormhole(Rgb),
 }
 
 /// What's by a system's name to point at: what's there of my characters, or
@@ -971,6 +999,7 @@ enum Part<'a> {
 pub enum Shown {
     Faces,
     Own(Own),
+    Wormhole,
     /// A plate, by the system its line goes to.
     Plate,
     Site(usize),
@@ -983,7 +1012,8 @@ impl Shown {
             Shown::Faces => 0,
             Shown::Own(own) => 1 + own as usize,
             Shown::Plate => 1 + Own::ALL.len(),
-            Shown::Site(i) => 2 + Own::ALL.len() + i,
+            Shown::Wormhole => 2 + Own::ALL.len(),
+            Shown::Site(i) => 3 + Own::ALL.len() + i,
         }
     }
 }
@@ -1644,6 +1674,20 @@ impl Scene {
         }
     }
 
+    /// The sign of the wormhole in a system, with how old its report is.
+    fn hole(&self, system: usize, shaped: &mut Shaped, window: &Window) -> Option<Hole> {
+        let age = self.now - self.wormholes.get(&system)?;
+        let (said, ink) = (intel_card::age(age).into(), self.tokens.text_secondary);
+        Some(Hole {
+            ink: self.wormhole_ink(colors::wormhole_strength(age)),
+            said: Some(shaped.shape(said, text::DETAIL, ink, window)),
+        })
+    }
+
+    fn wormhole_ink(&self, strength: f32) -> Rgb {
+        (self.tokens.map_background).mix(Rgb(colors::WORMHOLE), strength)
+    }
+
     fn intel_color(&self, intel: &Intel) -> Hsla {
         color(self.intel_ink(intel))
     }
@@ -1775,12 +1819,21 @@ impl Scene {
             say_all(said.into_iter().collect(), shaped);
             least += 1;
         }
-        if let Some(intel) = intel {
+        // The mark after the name says it, with its age.
+        let hole = self.wormholes.contains_key(&system);
+        let told = intel.map_or(&[][..], |i| &i.lines[..]).iter();
+        let told: Vec<_> = told
+            .filter(|l| !hole || *l != "Wormhole")
+            .cloned()
+            .collect();
+        let more_than_a_hole =
+            |i: &&Intel| !hole || i.clear || i.crowd.said().is_some() || !told.is_empty();
+        if let Some(intel) = intel.filter(more_than_a_hole) {
             least += 1;
             let ago = ago(self.now - intel.time);
             // What there is in a word: how many, or the first thing said
             // when nobody counted.
-            let (what, rest) = match (intel.clear, intel.crowd.said(), &intel.lines[..]) {
+            let (what, rest) = match (intel.clear, intel.crowd.said(), &told[..]) {
                 (true, ..) => ("Clear".to_string(), &[][..]),
                 (_, None, lines) if intel.crowd.friends > 0 => {
                     // A camp, with nobody seen but friends.
@@ -1841,10 +1894,12 @@ impl Scene {
             (Eye::Hostiles, Some(intel)) => self.intel_ink(intel),
             _ => eyes::eye_ink(eye, t),
         };
-        let on_top = new || always || eye.is_some() || !faces.is_empty();
+        let marked = eye.is_some() || self.wormholes.contains_key(&system);
+        let on_top = new || always || marked || !faces.is_empty();
         let mut label = Label::new(at, lines, on_top).with_eye(eye.map(|e| (e, ink(e))));
         label.faces = (1, in_line);
         label.ores = ores;
+        label.wormhole = self.hole(system, shaped, window);
         label.measure();
         let own = self.own.get(&system).into_iter().flatten();
         label.wants = own.map(|(own, _)| *own).collect();
@@ -1901,10 +1956,10 @@ impl Scene {
             let said = if new_eden { &self.news } else { &self.intel };
             let new = said.get(&system).filter(is_new).is_some();
             let far = gap < NAMES && !new && Some(n) != self.picked;
-            // Without its name, an eye still says enough; not among the
+            // Without its name, an eye or a wormhole still says enough; not among the
             // names of regions, where the rings are what counts.
-            let eyed = !new_eden && self.eyes.contains_key(&system);
-            if far && !eyed {
+            let marked = self.eyes.contains_key(&system) || self.wormholes.contains_key(&system);
+            if far && (new_eden || !marked) {
                 continue;
             }
             let mut label = self.label(n, false, places[n], gap, &pilots, shaped, window);
@@ -1922,6 +1977,8 @@ impl Scene {
             let eye = self.eyes.get(&system).map(|&e| (e, eyes::eye_ink(e, t)));
             let lines = vec![vec![name, security], vec![region]];
             let mut label = Label::new(end, lines, false).with_eye(eye);
+            label.wormhole = self.hole(system, shaped, window);
+            label.measure();
             (label.region, label.end) = (Some(id), Some(end));
             labels.push((end, label));
         }
@@ -1931,8 +1988,8 @@ impl Scene {
         // map moves.
         labels.sort_by_key(|(_, l)| {
             let lines = l.lines.len() as i32;
-            // An eye alone has what's left.
-            let first = (l.lone, !l.always, !l.on_top);
+            // A mark alone goes before the names of other regions' systems.
+            let first = (!l.always, !l.on_top, l.lone);
             (first, if l.always { lines } else { -lines })
         });
         let mut taken = Taken::default();
@@ -2004,7 +2061,7 @@ impl Scene {
         }
         labels.retain_mut(|(at, label)| {
             let mut placed = !label.lone && label.place(*at, r, &mut taken, &dots, &beside);
-            let marked = label.lone || label.eye.is_some();
+            let marked = label.lone || label.eye.is_some() || label.wormhole.is_some();
             if !placed && marked && label.region.is_none() {
                 label.only_marks();
                 let ringed = ringed.contains(&(at.0.to_bits(), at.1.to_bits()));
@@ -2257,10 +2314,23 @@ impl Scene {
         window: &Window,
     ) -> Option<Label> {
         let name = self.data.region(region).map_or("", |r| r.name.as_str());
-        let ink = self.tokens.text_strong;
+        let t = &self.tokens;
+        let ink = t.text_strong;
         let name = shaped.shape(name.to_string().into(), text::BODY, ink, window);
         let mut label = Label::new((x, y), vec![vec![name]], false);
         label.region = Some(region);
+        // From afar they're counted: a sign each would hide the map.
+        let there = self.wormholes.keys();
+        let there = there.filter(|&&s| self.data.systems[s].region == region);
+        let count = there.count();
+        if count > 0 {
+            let said = count.to_string().into();
+            label.wormhole = Some(Hole {
+                ink: self.wormhole_ink(1.0),
+                said: Some(shaped.shape(said, text::DETAIL, t.text, window)),
+            });
+            label.measure();
+        }
         let (w, h) = label.size;
         let near = [0.0, -1.0, 1.0];
         let further = [0.0, -1.0, 1.0, -2.0, 2.0];

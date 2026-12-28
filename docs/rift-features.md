@@ -119,6 +119,8 @@ Dopamisk has a region map (`dopamisk map`) with your characters on it.
 
 - [x] keep: intel on each system, coloured by how recent it is and
   counted; its details on hover, or shown by themselves for a while
+- [x] change: a reported wormhole stays for up to a day, also over a
+  restart, or until somebody says that it's closed
 - [x] keep: all of New Eden, regions in tabs, search
 - [x] keep: the systems around a character, by distance
 - [x] keep: system colours by security, hostiles, jumps, kills, NPC

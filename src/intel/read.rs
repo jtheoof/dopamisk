@@ -26,6 +26,8 @@ pub enum Keyword {
     NoVisual,
     Clear,
     Wormhole,
+    /// "wh closed", "no wh": there isn't one any more.
+    WormholeClosed,
     Spike,
     Ess,
     Skyhook,
@@ -234,6 +236,15 @@ fn is_lowercase(word: &str) -> bool {
     word.chars().all(char::is_lowercase)
 }
 
+/// Whether `text` may be about a wormhole: quick to tell, before it's read.
+pub fn may_tell_of_wormhole(text: &str) -> bool {
+    text.split(' ').any(|word| {
+        let word = word.strip_suffix('*').unwrap_or(word);
+        let word = word.replace(['(', ')', ',', '.'], "").to_lowercase();
+        keyword(&word) == Some(Keyword::Wormhole)
+    })
+}
+
 /// What `text` says. `regions` (names) settle the systems whose name is
 /// only begun; `names` is who `possible_names` are.
 pub fn read(text: &str, regions: &[String], names: &Names) -> Vec<Token> {
@@ -250,7 +261,8 @@ pub fn read(text: &str, regions: &[String], names: &Names) -> Vec<Token> {
             return vec![Token { text, kind }];
         }
     };
-    best.into_iter()
+    let tokens = best
+        .into_iter()
         .map(|t| {
             let mut text = reader.text(t.start, t.end);
             // The game's mark of a translated name, not part of it.
@@ -259,7 +271,168 @@ pub fn read(text: &str, regions: &[String], names: &Names) -> Vec<Token> {
             }
             Token { text, kind: t.kind }
         })
-        .collect()
+        .collect();
+    wormholes(tokens)
+}
+
+/// Who comes out of a wormhole, or lives in one, isn't one: "wh guys".
+const NOT_A_WORMHOLE: [&str; 21] = [
+    "guy",
+    "guys",
+    "dude",
+    "dudes",
+    "people",
+    "pilot",
+    "pilots",
+    "corp",
+    "corps",
+    "alliance",
+    "group",
+    "groups",
+    "gang",
+    "gangs",
+    "fleet",
+    "fleets",
+    "resident",
+    "residents",
+    "space",
+    "system",
+    "systems",
+];
+const CLOSED: [&str; 6] = [
+    "closed",
+    "rolled",
+    "collapsed",
+    "gone",
+    "popped",
+    "despawned",
+];
+
+/// A word as it's compared: "Isn't," is "isnt".
+fn bare(word: &str) -> String {
+    let word = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '?');
+    word.to_lowercase().replace(['\'', '’', '\u{60}'], "")
+}
+
+fn ends_sentence(word: &str) -> bool {
+    word.ends_with([',', '.', ';', '!', ':'])
+}
+
+/// "wh" stays for hours once it's taken for a wormhole, so what's said around
+/// it counts: it may be closed, or be about who lives in one.
+fn wormholes(mut tokens: Vec<Token>) -> Vec<Token> {
+    let is_one = |t: &Token| t.kind == Some(Kind::Keyword(Keyword::Wormhole));
+    let mut i = 0;
+    while i < tokens.len() {
+        if !is_one(&tokens[i]) {
+            i += 1;
+            continue;
+        }
+        let whole = !ends_sentence(&tokens[i].text);
+        let next = tokens.get(i + 1).filter(|t| whole && t.kind.is_none());
+        let next = next.and_then(|t| t.text.split(' ').find(|w| !w.is_empty()));
+        if next.is_some_and(|w| NOT_A_WORMHOLE.contains(&bare(w).as_str())) {
+            tokens[i].kind = None;
+            i = join_plain(&mut tokens, i) + 1;
+            continue;
+        }
+        if let Some((at, words)) = is_closed_after(&tokens, i) {
+            tokens[i].kind = Some(Kind::Keyword(Keyword::WormholeClosed));
+            // Not over a system: that's a word of its own.
+            if at == i + 1 {
+                let said = tokens[i + 1].text.clone();
+                let said: Vec<&str> = said.split(' ').collect();
+                let (its, rest) = said.split_at(words);
+                tokens[i].text = format!("{} {}", tokens[i].text, its.join(" "));
+                match rest.is_empty() {
+                    true => _ = tokens.remove(i + 1),
+                    false => tokens[i + 1].text = rest.join(" "),
+                }
+            }
+        } else if let Some(from) = is_closed_before(&tokens, i) {
+            tokens[i].kind = Some(Kind::Keyword(Keyword::WormholeClosed));
+            let said = tokens[i - 1].text.clone();
+            let said: Vec<&str> = said.split(' ').collect();
+            let (rest, its) = said.split_at(from);
+            tokens[i].text = format!("{} {}", its.join(" "), tokens[i].text);
+            match rest.is_empty() {
+                true => _ = tokens.remove(i - 1),
+                false => tokens[i - 1].text = rest.join(" "),
+            }
+        }
+        i += 1;
+    }
+    tokens
+}
+
+/// Make one of the plain token at `i` and those beside it; where that is now.
+fn join_plain(tokens: &mut Vec<Token>, mut i: usize) -> usize {
+    if tokens.get(i + 1).is_some_and(|t| t.kind.is_none()) {
+        let next = tokens.remove(i + 1);
+        tokens[i].text = format!("{} {}", tokens[i].text, next.text);
+    }
+    if i > 0 && tokens[i - 1].kind.is_none() {
+        let this = tokens.remove(i);
+        i -= 1;
+        tokens[i].text = format!("{} {}", tokens[i].text, this.text);
+    }
+    i
+}
+
+/// "wh is closed", "wh in HED-GP rolled": how many words of the token that
+/// says so it takes, and which that is. Not "wh not closed", nor "wh, 2 reds gone".
+fn is_closed_after(tokens: &[Token], i: usize) -> Option<(usize, usize)> {
+    const BETWEEN: [&str; 16] = [
+        "is", "was", "has", "been", "got", "just", "now", "already", "the", "in", "at", "to",
+        "from", "there", "here", "also",
+    ];
+    if ends_sentence(&tokens[i].text) {
+        return None;
+    }
+    for (at, token) in tokens.iter().enumerate().skip(i + 1) {
+        match token.kind {
+            None => {}
+            Some(Kind::System(_)) if !ends_sentence(&token.text) => continue,
+            _ => return None,
+        }
+        for (n, said) in token.text.split(' ').enumerate() {
+            let word = bare(said);
+            if CLOSED.contains(&word.as_str()) {
+                return Some((at, n + 1));
+            }
+            let between = word.is_empty() || BETWEEN.contains(&word.as_str());
+            if !between || ends_sentence(said) {
+                return None;
+            }
+        }
+    }
+    None
+}
+
+/// "no wh", "rolled the wh": from which word of the token before it.
+fn is_closed_before(tokens: &[Token], i: usize) -> Option<usize> {
+    const BETWEEN: [&str; 8] = ["a", "an", "the", "that", "this", "more", "longer", "any"];
+    let before = tokens[..i].last().filter(|t| t.kind.is_none())?;
+    let words: Vec<&str> = before.text.split(' ').collect();
+    for (n, said) in words.iter().enumerate().rev() {
+        let word = bare(said);
+        if ends_sentence(said) {
+            return None;
+        }
+        if word == "no" {
+            return Some(n);
+        }
+        // Not "gone": "2 reds gone wh" went there.
+        if CLOSED.contains(&word.as_str()) && word != "gone" {
+            let not = n.checked_sub(1).map(|n| bare(words[n]));
+            let not = not.is_some_and(|w| ["not", "never", "isnt", "havent"].contains(&w.as_str()));
+            return (!not).then_some(n);
+        }
+        if !(word.is_empty() || BETWEEN.contains(&word.as_str())) {
+            return None;
+        }
+    }
+    None
 }
 
 struct Reader<'a> {
@@ -806,6 +979,24 @@ mod tests {
                 "[HED-GP] Scan(https://dscan.info/v/0123456789ab)",
             ),
             ("J105934 wh", "[J105934] Wormhole"),
+            ("HED-GP  wh closed", "[HED-GP] WormholeClosed"),
+            ("wh in HED-GP rolled", "WormholeClosed in [HED-GP] rolled"),
+            ("no wh in HED-GP", "WormholeClosed in [HED-GP]"),
+            ("we rolled the wh HED-GP", "we WormholeClosed [HED-GP]"),
+            (
+                "HED-GP wh is gone, thanks",
+                "[HED-GP] WormholeClosed thanks",
+            ),
+            // Still there, or nobody knows.
+            ("HED-GP wh not closed", "[HED-GP] Wormhole not closed"),
+            ("HED-GP wh closing soon", "[HED-GP] Wormhole closing soon"),
+            ("HED-GP wh closed?", "[HED-GP] Wormhole closed?"),
+            ("HED-GP wh, Bob gone", "[HED-GP] Wormhole <Bob> gone"),
+            ("HED-GP wh to 36N-HZ", "[HED-GP] Wormhole to [36N-HZ]"),
+            // Who's from one isn't one.
+            ("HED-GP wh guys on gate", "[HED-GP] wh guys on gate"),
+            ("HED-GP they are a wh corp", "[HED-GP] they are a wh corp"),
+            ("HED-GP wh?", "[HED-GP] wh?"),
             ("сlr hed", "Clear [HED-GP]"),
             ("HED-GP*  Bob (剑齿虎级)", "[HED-GP] <Bob> {1 Sabre}"),
         ] {
@@ -832,7 +1023,17 @@ mod tests {
 
     #[test]
     fn every_word_is_kept() {
-        for text in ["", " ", "a  b", "HED-GP  ", "  x", "Ana Prime   Bob"] {
+        for text in [
+            "",
+            " ",
+            "a  b",
+            "HED-GP  ",
+            "  x",
+            "Ana Prime   Bob",
+            "so no  wh",
+            "a wh guys b",
+            "wh  closed  x",
+        ] {
             let tokens = read(text, &[], &names());
             let words: Vec<&str> = tokens.iter().map(|t| t.text.as_str()).collect();
             assert_eq!(words.join(" "), text);
@@ -861,7 +1062,7 @@ mod tests {
     fn real_intel() {
         let logs = std::env::var("DOPAMISK_TEST_LOGS").unwrap();
         let start = std::env::var("DOPAMISK_TEST_INTEL").unwrap();
-        let mut messages = super::super::chat_log::ChatLogs::new(logs.into()).poll(0);
+        let mut messages = super::super::chat_log::ChatLogs::new(logs.into()).poll(0, i64::MAX);
         messages.retain(|m| m.channel.starts_with(&start));
         let mut asked: Vec<String> = Vec::new();
         for m in &messages {

@@ -138,10 +138,10 @@ impl Follower {
         }
         if wanted.chat {
             match &mut self.chat {
-                Some(chat) => news.extend(chat.poll(now - 600).into_iter().map(News::Said)),
+                Some(chat) => news.extend(chat.poll(now - 600, now).into_iter().map(News::Said)),
                 none => {
                     let mut chat = ChatLogs::new(SystemTracker::chatlogs_dir(logs));
-                    chat.poll(now);
+                    chat.poll(now, now);
                     *none = Some(chat);
                 }
             }

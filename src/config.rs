@@ -455,6 +455,10 @@ pub struct IntelSettings {
     /// seconds, never shorter than `expire_secs`: 0 for not at all.
     #[serde(skip_serializing_if = "is_an_hour")]
     pub ships_secs: u32,
+    /// How long a wormhole counts after it's reported, in seconds, at most a
+    /// day: 0 for as long as the rest.
+    #[serde(skip_serializing_if = "is_a_day")]
+    pub wormhole_secs: u32,
     /// The intel channels, `[[intel.channels]]`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub channels: Vec<IntelChannel>,
@@ -631,6 +635,12 @@ impl Default for IntelWindow {
 }
 
 impl IntelSettings {
+    /// The regions a channel is about.
+    pub fn regions_of(&self, channel: &str) -> Vec<String> {
+        let its = self.channels.iter().filter(|c| c.name == channel);
+        its.filter_map(|c| c.region.clone()).collect()
+    }
+
     /// What the Intel window with this number shows.
     pub fn window(&self, number: u32) -> IntelWindow {
         let own = self.windows.iter().find(|w| w.number == number);
@@ -649,6 +659,13 @@ impl IntelSettings {
 /// How long a pilot's last known ship is shown, unless it's set.
 pub const SHIPS_SECS: u32 = 3600;
 
+/// Most wormholes are gone after a day.
+pub const WORMHOLE_SECS: u32 = 24 * 3600;
+
+fn is_a_day(secs: &u32) -> bool {
+    *secs == WORMHOLE_SECS
+}
+
 fn is_an_hour(secs: &u32) -> bool {
     *secs == SHIPS_SECS
 }
@@ -666,6 +683,7 @@ impl Default for IntelSettings {
             expire_secs: 300,
             kills: true,
             ships_secs: SHIPS_SECS,
+            wormhole_secs: WORMHOLE_SECS,
             channels: Vec::new(),
             sources: Vec::new(),
             old_reports: None,
@@ -1890,6 +1908,17 @@ mod tests {
         c.intel.ships_secs = 0;
         let text = toml::to_string_pretty(&c).unwrap();
         assert!(text.contains("ships_secs = 0"));
+        assert_eq!(Config::parse(&text).unwrap().intel, c.intel);
+    }
+
+    #[test]
+    fn how_long_wormholes_count_is_kept() {
+        let mut c = Config::build_default(1920, 1080);
+        assert_eq!(c.intel.wormhole_secs, 86_400);
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(!text.contains("wormhole_secs"), "a day isn't written");
+        c.intel.wormhole_secs = 0;
+        let text = toml::to_string_pretty(&c).unwrap();
         assert_eq!(Config::parse(&text).unwrap().intel, c.intel);
     }
 

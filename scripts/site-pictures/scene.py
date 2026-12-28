@@ -105,6 +105,13 @@ intel = [
     (now - 75, "Scout Example", "SV5-8N  Rook Mockup  (Loki)  +3"),
     (now - 32, "Scout Example", "SV5-8N  Rook Mockup  Vex Placeholder  Loki  Sabre  Sabre"),
 ]
+# Hours ago, for the picture of them.
+if sys.argv[4] == "wormholes":
+    intel = [
+        (now - 22200, "Scout Example", "F9E-KX wh"),
+        (now - 9900, "Watch Example", "Keberz wh"),
+        (now - 2500, "Scout Example", "D-GTMI  wh to nullsec"),
+    ]
 for n in WHO:
     chat("Local", n, [(start + 5, "EVE System", "Channel changed to Local : HED-GP")])
     chat("example.intel", n, intel)

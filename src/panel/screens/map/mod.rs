@@ -43,6 +43,7 @@ use crate::intel::kills::Kill;
 use crate::intel::positions::now;
 use crate::intel::state::{with_sights, Known};
 use crate::intel::watched::Sights;
+use crate::intel::wormholes::Wormhole;
 use crate::map::bridges::Lines;
 use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{Hollow, Inputs, Mode, Painted};
@@ -482,8 +483,9 @@ impl Screen for Map {
                         // When sites are back is said in minutes.
                         let sites = map.mode == Mode::Mining && !map.sites.is_empty();
                         let next = now() / 60 != std::mem::replace(&mut minute, now() / 60);
+                        let holes = map.shared.intel.read(cx).wormholes_there().next().is_some();
                         let ages = !map.intel.is_empty() || !map.eyes.is_empty();
-                        if ages || (sites && next) {
+                        if ages || ((sites || holes) && next) {
                             cx.notify();
                         }
                     });
@@ -1060,8 +1062,11 @@ impl Map {
         let mine = intel.positions.iter().filter(|(_, at)| *at == system);
         let mine: Vec<&str> = mine.map(|(name, _)| name.as_str()).collect();
         let heard = self.intel.get(&system);
+        let hole = intel.wormhole(system);
+        let open = hole.is_some_and(Wormhole::is_open);
         popup::Head {
             system,
+            only_wormhole: open && heard.is_some_and(|i| i.is_only_a_wormhole()),
             crowd: heard.map(|i| i.crowd).unwrap_or_default(),
             time: heard.map_or(0, |i| i.time),
             clear: heard.is_some_and(|i| i.clear),
@@ -1069,6 +1074,7 @@ impl Map {
             alerts: self.alerts_of(system, cx),
             watch: self.watch(system, cx),
             bridge: self.bridge_of(system),
+            wormhole: hole.cloned(),
             holder: holder.map(|h| h.clone().into()),
             jumps: intel.jumps.get(&system).copied(),
             mine: (!mine.is_empty()).then(|| {

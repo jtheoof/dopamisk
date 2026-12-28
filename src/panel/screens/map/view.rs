@@ -37,8 +37,9 @@ use crate::config::MapSettings;
 use crate::eve_login::{Known, Login, Use};
 use crate::intel::popup::{Most, Popup};
 use crate::intel::positions::now;
+use crate::intel::wormholes::Wormhole;
 use crate::map::chart::{Camera, Chart, Kind};
-use crate::map::colors::{age_color, notes, Inputs, Mode};
+use crate::map::colors::{self, age_color, notes, Inputs, Mode};
 use crate::map::intel::Age;
 use crate::map::jump_range::Ship;
 use crate::map::mining::{self, Icons};
@@ -1471,7 +1472,14 @@ impl MapView {
             let at = own.iter().take_while(|(own, _)| *own == Own::Home).count();
             own.insert(at, (Own::Home, entry(sign, "Characters".into())));
         }
-        let own: Vec<Div> = own.into_iter().map(|(_, entry)| entry).collect();
+        let mut own: Vec<Div> = own.into_iter().map(|(_, entry)| entry).collect();
+        let mut holes = map.shared.intel.read(cx).wormholes_there();
+        if wanted && holes.any(|(s, _)| map.chart.node(s).is_some() || is_stub(s)) {
+            let sign = icons::wormhole().size(size::ICON);
+            let sign = sign.text_color(color(Rgb(colors::WORMHOLE)));
+            let sign = div().flex_none().size(size::ICON).child(sign);
+            own.push(entry(sign, "Wormhole".into()));
+        }
         let nothing = entries.is_empty() && hollow.is_none() && intel.is_empty();
         if nothing && eyes.is_none() && own.is_empty() && missing.is_none() {
             self.legend_at.set(None);
@@ -1787,7 +1795,12 @@ impl MapView {
             let watched = map.eyes.contains_key(&system);
             let (wide, high) = (
                 popup::width(&popup, watched),
-                popup::height(&popup, watched, map.bridge_of(system).is_some()),
+                popup::height(
+                    &popup,
+                    watched,
+                    map.bridge_of(system).is_some(),
+                    popup::tells_wormhole(map.shared.intel.read(cx).wormhole(system), &popup),
+                ),
             );
             let size = (wide.into(), high.into());
             let Some((spot, area)) = place(at, aside, size, before.get(&system).copied(), room)
@@ -2077,6 +2090,10 @@ impl MapView {
                 let names = there.get(&system)?.iter().map(name);
                 names.collect::<Vec<_>>().join("\n")
             }
+            Shown::Wormhole => {
+                let intel = map.shared.intel.read(cx);
+                wormhole_says(intel.wormhole(system)?, now())
+            }
             Shown::Plate => self.plate_says(system, cx),
             Shown::Site(i) => {
                 let site = map.sites.get(&system)?.get(i)?;
@@ -2185,6 +2202,9 @@ impl MapView {
             origin: map.lens.borrow().origin,
             ships_around: map.settings.ships_around,
             own: map.own.clone(),
+            wormholes: (map.shared.intel.read(cx).wormholes_there())
+                .map(|(system, hole)| (system, hole.time))
+                .collect(),
             portraits: map.settings.portraits,
             faces: self.faces.clone(),
             icons: Box::new(icons),
@@ -2430,6 +2450,14 @@ const ANSIBLEXES: &str = "Since 22 September 2026, only pilots of the alliance t
     sovereignty over the system an Ansiblex is in can jump from there, and its owner can leave \
     some of them out. No capitals can, except Rorquals, freighters and jump freighters.\n\
     EVE doesn't say who may use which, or which ones are online.";
+
+/// When a wormhole was reported, and by whom.
+fn wormhole_says(hole: &Wormhole, now: i64) -> String {
+    let when = format!("{} ago", crate::clock::ago(now - hole.time));
+    let mut lines = vec![format!("Wormhole, reported {when}")];
+    lines.extend(hole.mentions.iter().map(|m| format!("In {}", m.by.name())));
+    lines.join("\n")
+}
 
 /// What the option for Ansiblexes says: what it takes to find them, or how
 /// long ago they were `read`, in seconds.

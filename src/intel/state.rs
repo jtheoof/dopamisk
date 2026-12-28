@@ -9,14 +9,15 @@ use super::kills::Kill;
 use super::read::{Keyword, Kind, Question, Token};
 use super::source::{Mention, Source};
 use super::watched::{Sight, Sights};
+use crate::eve_data::universe::Space;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// How long after a question another message may answer it, without
 /// saying whose.
 const ANSWER_WITHIN: i64 = 15;
 /// The messages before one, in its channel, that it may follow on from.
-const CONTEXT: usize = 10;
-const CONTEXT_WITHIN: i64 = 300;
+pub const CONTEXT: usize = 10;
+pub const CONTEXT_WITHIN: i64 = 300;
 /// The most of what was replaced that's kept of a system: a busy channel
 /// replaces a lot.
 const EARLIER: usize = 12;
@@ -153,6 +154,14 @@ pub struct Sense {
     pub questions: Vec<Question>,
     pub moved_to: Option<usize>,
     pub clear: bool,
+    /// What it says of a wormhole, if that's sure enough to count for hours.
+    pub wormhole: Option<Hole>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hole {
+    Open,
+    Closed,
 }
 
 /// Whether what's said before "clear" turns it round: "not clear", "no longer
@@ -175,6 +184,7 @@ impl Sense {
         let mut sense = Sense::default();
         let mut others = 0;
         let mut all = 0;
+        let mut closed = false;
         let mut scanned: Vec<(u32, u32)> = Vec::new();
         let mut before: Vec<&str> = Vec::new();
         // "HED-GP clear now?" asks, also with words between.
@@ -231,6 +241,10 @@ impl Sense {
                 }
                 Kind::Keyword(Keyword::NoVisual) => Found::NoVisual,
                 Kind::Keyword(Keyword::Wormhole) => Found::Wormhole,
+                Kind::Keyword(Keyword::WormholeClosed) => {
+                    closed |= !asks;
+                    continue;
+                }
                 Kind::Keyword(Keyword::Spike) => Found::Spike,
                 Kind::Keyword(Keyword::Ess) => Found::Ess,
                 Kind::Keyword(Keyword::Skyhook) => Found::Skyhook,
@@ -240,6 +254,12 @@ impl Sense {
             };
             sense.found.push(found);
         }
+        // "wh clr" may be of who came out of it.
+        let sure = !asks && !sense.clear && sense.questions.is_empty() && sense.moved_to.is_none();
+        sense.wormhole = match sense.found.contains(&Found::Wormhole) {
+            true => sure.then_some(Hole::Open),
+            false => (closed && sense.questions.is_empty()).then_some(Hole::Closed),
+        };
         let named = sense.found.iter().filter(|f| f.is_pilot()).count() as u32;
         let others = others.max(u32::saturating_sub(all, named));
         if others > 0 {
@@ -279,6 +299,25 @@ impl Sense {
     pub fn clears(&self) -> bool {
         let one = self.systems.iter().all(|s| *s == self.systems[0]);
         self.clear && one && self.moved_to.is_none() && self.questions.is_empty()
+    }
+
+    /// What it says of a wormhole, and in which system, when it was about
+    /// `about`: nothing if it names several of known space, as it may be in any
+    /// of them, or only one that's in a wormhole itself.
+    pub fn wormhole_in(&self, about: Option<usize>) -> Option<(usize, Hole)> {
+        let says = self.wormhole?;
+        let universe = crate::eve_data::universe();
+        let known = |&s: &usize| {
+            let region = universe.region(universe.systems[s].region);
+            region.is_some_and(|r| r.space() == Space::Known)
+        };
+        let mut named = self.systems.iter().copied().filter(known);
+        let at = match named.next() {
+            Some(first) => named.all(|s| s == first).then_some(first)?,
+            None if self.systems.is_empty() => about.filter(known)?,
+            None => return None,
+        };
+        Some((at, says))
     }
 
     fn answers(&self, question: &Sense) -> bool {
@@ -337,6 +376,10 @@ impl Sense {
         merged.questions = self.questions.clone();
         merged.moved_to = self.moved_to.or(before.moved_to);
         merged.clear = self.clear;
+        merged.wormhole = self.wormhole;
+        if self.wormhole == Some(Hole::Closed) {
+            merged.found.retain(|f| *f != Found::Wormhole);
+        }
         merged
     }
 }
@@ -502,6 +545,7 @@ impl State {
         let system = sense.systems.first().copied();
         let about = system.or_else(|| last_seen(&sense, &context));
         let about = about.or_else(|| self.where_known(&sense));
+        let about = about.or_else(|| wormhole_spoken_of(&sense, &context));
         if let (Some(at), true) = (about, sense.questions.is_empty()) {
             let said = Mention::new(Source::channel(&report.channel), report.time);
             self.update(&said, at, system.is_some(), &sense);
@@ -673,6 +717,11 @@ impl State {
             return;
         }
         let mut found = sense.found.clone();
+        if let Some((at, Hole::Closed)) = sense.wormhole_in(Some(at)) {
+            if let Some(known) = self.known.get_mut(&at) {
+                known.retain(|d| d.found != Found::Wormhole);
+            }
+        }
         if sense.clears() {
             for dated in self.known.entry(at).or_default() {
                 if dated.found.clearable() && dated.cleared.is_none() {
@@ -1063,6 +1112,19 @@ fn last_seen(sense: &Sense, context: &[&Report]) -> Option<usize> {
     reports
         .filter_map(|r| r.sense.systems.last().copied())
         .next()
+}
+
+/// "wh closed" that names no system is of the wormhole the channel was just
+/// speaking of, if the last system it named had one.
+fn wormhole_spoken_of(sense: &Sense, context: &[&Report]) -> Option<usize> {
+    if sense.wormhole != Some(Hole::Closed) || !sense.systems.is_empty() {
+        return None;
+    }
+    let last = context.iter().find(|r| !r.sense.systems.is_empty())?;
+    match last.sense.wormhole_in(None)? {
+        (at, Hole::Open) => Some(at),
+        (_, Hole::Closed) => None,
+    }
 }
 
 #[cfg(test)]
@@ -1828,6 +1890,59 @@ mod tests {
         chat.say(140, "Scout", "HED-GP  clr");
         let there = watch(&chat, &[("HED-GP", 150, false, vec![Found::Others(1)])]);
         assert!(there.at("HED-GP").ends_with("+1"));
+    }
+
+    #[test]
+    fn a_wormhole_is_sure_or_only_counts_as_the_rest() {
+        let says = |text: &str| {
+            let mut chat = Chat::default();
+            let (sense, at) = chat.say(0, "Scout", text);
+            let name = |s: usize| universe().systems[s].name.clone();
+            let known = chat.at("HED-GP").contains("Wormhole");
+            (
+                sense.wormhole_in(at).map(|(s, hole)| (name(s), hole)),
+                known,
+            )
+        };
+        let hed = |hole| Some(("HED-GP".to_string(), hole));
+        assert_eq!(says("HED-GP  wh"), (hed(Hole::Open), true));
+        assert_eq!(says("HED-GP  Ana  wh"), (hed(Hole::Open), true));
+        assert_eq!(says("wh HED-GP to J105934"), (hed(Hole::Open), true));
+        assert_eq!(says("HED-GP  wh closed"), (hed(Hole::Closed), false));
+        // For minutes only.
+        assert_eq!(says("HED-GP wh to 36N-HZ"), (None, true));
+        assert_eq!(says("HED-GP wh anyone scanning?"), (None, true));
+        assert_eq!(says("HED-GP wh clr"), (None, true));
+        // Not at all.
+        assert_eq!(says("J105934 wh"), (None, false));
+        assert_eq!(says("HED-GP wh guys"), (None, false));
+        assert_eq!(says("HED-GP wh?"), (None, false));
+    }
+
+    #[test]
+    fn a_wormhole_goes_when_it_is_closed() {
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "HED-GP  wh  bubbles");
+        chat.say(60, "Bob", "HED-GP wh closed");
+        assert_eq!(chat.at("HED-GP"), "Bubbles");
+        // Without the system, right after it.
+        let mut chat = Chat::default();
+        chat.say(0, "Scout", "HED-GP  wh");
+        let (sense, at) = chat.say(60, "Scout", "wh rolled");
+        assert_eq!(at, universe().find("HED-GP"));
+        assert_eq!(sense.wormhole_in(at).map(|w| w.1), Some(Hole::Closed));
+        assert_eq!(chat.at("HED-GP"), "");
+        // Another system was spoken of since, or it's too long ago.
+        for (time, between) in [(60, Some("SV5-8N  Bob")), (600, None)] {
+            let mut chat = Chat::default();
+            chat.say(0, "Scout", "HED-GP  wh");
+            if let Some(between) = between {
+                chat.say(30, "Scout", between);
+            }
+            let (_, at) = chat.say(time, "Scout", "wh rolled");
+            assert_eq!(at, None);
+            assert_eq!(chat.at("HED-GP"), "Wormhole");
+        }
     }
 
     #[test]

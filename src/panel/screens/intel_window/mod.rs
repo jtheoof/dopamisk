@@ -33,7 +33,7 @@ use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
 use self::details::Details;
-use self::model::{Asked, Listed, Message, System, Told};
+use self::model::{Asked, Listed, Message, Says, System, Told};
 use super::intel_pictures::{self, Pictured, Pictures};
 use super::intel_rows::{self, elsewhere, instead, nothing_near, part, source_icon, Pointer, Rows};
 use super::intel_search::{Flying, STILL_ASKING};
@@ -49,6 +49,7 @@ use crate::intel::range::{label, Range};
 use crate::intel::source::Source;
 use crate::intel::state::{with_sights, Known as Said};
 use crate::intel::watched::Sights;
+use crate::intel::wormholes::Wormhole;
 use crate::panel::app::show_screen;
 use crate::panel::eve_notifications::Lacks;
 use crate::panel::history::{self, Arrival};
@@ -267,6 +268,7 @@ impl Screen for IntelWindow {
 /// A line of the first tab.
 enum Line {
     /// What the systems after it are.
+    Wormholes,
     Earlier,
     System(System),
 }
@@ -274,6 +276,7 @@ enum Line {
 impl intel_rows::Row for Line {
     fn key(line: &Rc<Self>) -> usize {
         match &**line {
+            Line::Wormholes => usize::MAX - 1,
             Line::Earlier => usize::MAX,
             Line::System(row) => row.system,
         }
@@ -734,8 +737,11 @@ impl IntelWindowView {
 
         let happened = self.shared.happened.read(cx);
         let alerts_for = |system, time| happened.alerts_for(system, time);
+        let wormholes = self.shared.intel.read(cx).wormholes_there();
+        let wormholes: Vec<(usize, Wormhole)> = wormholes.map(|(s, w)| (s, w.clone())).collect();
         let told = Told {
             known: &known,
+            wormholes: &wormholes,
             flown: &flown,
             entries: &entries,
             heard: &heard,
@@ -773,7 +779,12 @@ impl IntelWindowView {
     fn list_systems(&mut self, rows: Vec<System>) -> bool {
         self.open
             .take_if(|open| !rows.iter().any(|r| r.system == *open));
-        let first = rows.iter().position(|r| !r.is_now());
+        let first = |says: fn(&Says) -> bool| rows.iter().position(|r| says(&r.says));
+        // From the last on, so that each is where it was found.
+        let titles = [
+            (Line::Earlier, first(|s| matches!(s, Says::Earlier(..)))),
+            (Line::Wormholes, first(|s| matches!(s, Says::Wormhole(_)))),
+        ];
         let mut lines: Vec<Rc<Line>> = rows
             .into_iter()
             .map(|row| match self.lines.get(&row.system) {
@@ -783,11 +794,14 @@ impl IntelWindowView {
                 _ => Rc::new(Line::System(row)),
             })
             .collect();
-        if let Some(first) = first {
-            let title = self.lines.get(&usize::MAX).cloned();
-            lines.insert(first, title.unwrap_or_else(|| Rc::new(Line::Earlier)));
-        }
         let key = |line: &Rc<Line>| <Line as intel_rows::Row>::key(line);
+        for (title, first) in titles {
+            if let Some(first) = first {
+                let title = Rc::new(title);
+                let title = self.lines.get(&key(&title)).cloned().unwrap_or(title);
+                lines.insert(first, title);
+            }
+        }
         self.lines = lines.iter().map(|l| (key(l), l.clone())).collect();
         self.unfitted = true;
         let height = self.row_height();
@@ -821,7 +835,7 @@ impl IntelWindowView {
                 let width = systems::place_width(row, region, window, cx);
                 Some((row.system, width))
             }
-            Line::Earlier => None,
+            Line::Wormholes | Line::Earlier => None,
         });
         // What's said wraps elsewhere then.
         if self.column.fit(&places.collect::<Vec<_>>()) {
@@ -953,7 +967,7 @@ impl IntelWindowView {
             Tab::Systems => {
                 let systems = self.systems.in_sight().filter_map(|line| match line {
                     Line::System(row) => Some(row.system),
-                    Line::Earlier => None,
+                    Line::Wormholes | Line::Earlier => None,
                 });
                 let systems: HashSet<usize> = systems.collect();
                 self.see(|e| e.system.is_some_and(|s| systems.contains(&s)), cx);
@@ -1024,7 +1038,7 @@ impl IntelWindowView {
         let now = now();
         let times = self.systems.in_sight().filter_map(|line| match line {
             Line::System(row) => Some(row.times()),
-            Line::Earlier => None,
+            Line::Wormholes | Line::Earlier => None,
         });
         let ages: Vec<String> = times.flatten().map(|time| ago(now - time)).collect();
         if self.ages != ages {
@@ -1114,7 +1128,7 @@ impl Pictured for IntelWindowView {
         let named = |line: &Line| -> Vec<Picture> {
             match line {
                 Line::System(row) => row.named(),
-                Line::Earlier => Vec::new(),
+                Line::Wormholes | Line::Earlier => Vec::new(),
             }
         };
         match self.tab {
@@ -1256,7 +1270,7 @@ impl IntelWindowView {
         let open = self.open.filter(|_| self.tab == Tab::Systems)?;
         match &**self.lines.get(&open)? {
             Line::System(row) => Some(Details::of(row, &self.own, self.viewer, &self.shared, cx)),
-            Line::Earlier => None,
+            Line::Wormholes | Line::Earlier => None,
         }
     }
 
@@ -1478,18 +1492,20 @@ fn draw_line(
     cx: &mut App,
 ) -> AnyElement {
     let t = tokens(window, cx);
+    let title = |said: &'static str| {
+        div()
+            .flex()
+            .items_center()
+            .h(size::CHECK_ROW)
+            .px(size::S12)
+            .text_size(text::DETAIL)
+            .text_color(color(t.text_secondary))
+            .child(said)
+            .into_any_element()
+    };
     let row = match &**line {
-        Line::Earlier => {
-            return div()
-                .flex()
-                .items_center()
-                .h(size::CHECK_ROW)
-                .px(size::S12)
-                .text_size(text::DETAIL)
-                .text_color(color(t.text_secondary))
-                .child("Earlier")
-                .into_any_element();
-        }
+        Line::Wormholes => return title("Wormholes"),
+        Line::Earlier => return title("Earlier"),
         Line::System(row) => row,
     };
     let this = view.read(cx);
