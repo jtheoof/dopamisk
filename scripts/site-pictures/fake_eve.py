@@ -1,5 +1,5 @@
-# A made-up EVE inside the box: it only knows which ship the made-up characters fly. Its key is made here, at each start.
-import json, time, base64, http.server, pathlib
+# A made-up EVE inside the box: it only knows which ship the made-up characters fly, and in the box for the Notifications window what it told them. Its key is made here, at each start.
+import json, os, sys, time, base64, http.server, pathlib
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 from cryptography.hazmat.primitives import hashes
 
@@ -37,6 +37,13 @@ def token(i):
     return h + "." + c + "." + b(r.to_bytes(32, "big") + s.to_bytes(32, "big"))
 
 
+# Only for the picture of them: the attack would be in Intel and on the map too.
+notes = None
+if os.environ.get("THEME") == "notifications":
+    sys.path.insert(0, "/kit")
+    sys.dont_write_bytecode = True
+    import notifications as notes
+
 SHIP = {"90000001": 22544, "90000002": 22548, "90000003": 22548, "90000004": 17478}
 
 
@@ -68,12 +75,16 @@ class H(http.server.BaseHTTPRequestHandler):
                     ]
                 ),
             )
+        if p[-1] == "notifications" and notes:
+            return s.out(200, notes.told(p[-2]))
         if p[-1] == "ship":
             return s.out(200, dict(ship_item_id=1, ship_name="Example", ship_type_id=SHIP[p[-2]]))
         s.out(404, dict(error="not here"))
 
     def do_POST(s):
         d = s.rfile.read(int(s.headers.get("content-length", 0))).decode()
+        if notes and s.path.split("?")[0].rstrip("/").endswith("/names"):
+            return s.out(200, notes.names(json.loads(d)))
         if s.path.endswith("/token"):
             i = d.split("made-up-")[1].split("&")[0]
             return s.out(

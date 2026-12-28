@@ -74,13 +74,40 @@ open() { # its entry in the main window, and what's in its title
 panel() {
     /dopamisk panel >/box/panel.log 2>&1 &
     sleep 4
-    size Dopamisk 300 428
+    size Dopamisk 300 472
     swaymsg '[title="^Dopamisk$"] move position 1600 640' >/dev/null
 }
 
+if [ "${THEME:-}" = notifications ]; then
+    # What came in the last hour and a half is new.
+    seen=$(($(date +%s) - 5000))
+    jq -n --argjson t $seen '[range(90000001; 90000005) | {(tostring): $t}] | add' \
+        >"$HOME/.local/state/dopamisk/notifications-seen.json"
+    cat >>"$DOPAMISK_CONFIG_DIR/config.toml" <<'EOF'
+[[alerts.rules]]
+popup = true
+when = { what = "eve", of = ["attacked", "running-low"] }
+EOF
+    panel
+    sleep 6
+    open 210 Notifications
+    size "$W" 640 560
+    # Off the rows: the one under the pointer is lit.
+    click 300 550 "$W"
+    shot notifications-narrow "$W"
+    size "$W" 900 640
+    click 500 270 "$W"
+    click 450 630 "$W"
+    shot notifications "$W"
+    # The kinds, and what's in the second group.
+    click 450 78 "$W"
+    click 272 173 "$W"
+    shot notification-kinds "$W"
+    exit
+fi
 if [ -n "${THEME:-}" ]; then
     panel
-    open 210 Mining
+    open 254 Mining
     size "$W" 560 500
     copy "$HOME/survey.txt"
     copy "$HOME/survey2.txt"
@@ -105,7 +132,7 @@ sleep 6
 grim /out/previews.png
 
 panel
-open 303 Settings
+open 347 Settings
 size "$W" 760 560
 click 100 170 "$W"
 shot characters "$W"

@@ -48,8 +48,9 @@ What's known of each system
 
 EVE login
 
-- [ ] keep: log in with EVE, per character, for what needs it: undocked
-  pilots, EVE notifications, contact labels and standings
+- [x] keep: log in with EVE, per character, for what needs it: undocked
+  pilots, EVE notifications and standings
+- [ ] keep: contact labels
 
 ## 2. Intel Reports
 
@@ -93,8 +94,10 @@ When
 - [x] keep: in combat, attacked, scrambled, decloaked, combat over, out
   of charges, invited to a conversation, asteroid depleted
 - [ ] later: any line of the game log you choose
-- [ ] keep: only undocked characters; EVE notifications; contact labels
-  (all need an EVE login)
+- [x] keep: EVE notifications, by group or kind (needs an EVE login)
+- [x] not from Rift: a window that lists all that EVE told your characters
+- [x] keep: only undocked characters (needs an EVE login)
+- [ ] keep: contact labels (needs an EVE login)
 - [ ] later: planetary industry, Jabber
 
 Then

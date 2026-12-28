@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notifications - Dopamisk</title>
+<meta name="description" content="Read what EVE told all your characters in one list, with search and filters.">
+<link rel="icon" href="img/icon.svg">
+<link rel="stylesheet" href="style.css">
+<header>
+  <a class="home" href="index.html"><img src="img/icon.svg" alt="" width="32" height="32">Dopamisk</a>
+  <a href="install.html">Install</a>
+  <a href="guide.html" aria-current="page">Guide</a>
+  <a href="data.html">Your Data</a>
+  <a href="https://github.com/jtheoof/dopamisk">GitHub</a>
+</header>
+<main>
+<h1>Notifications</h1>
+<p class="lead">EVE keeps the notifications of each character apart. Dopamisk puts them in one list, so you can read them without starting a client for every alt.</p>
+<figure><img src="img/notifications.png" width="900" height="640" alt="The Notifications window: two structures under attack at the top, then five structures handed to Example Corp and standings that decreased 17 times"></figure>
+<p>Open <b>Notifications</b> from the main window. You need <a href="data.html#login">a login with EVE</a> for each character you want in the list, but they don't have to be in the game.</p>
+
+<h2>What you see first</h2>
+<p>The newest is at the top, and the days are in EVE time. A structure under attack stays above everything else. If EVE gave a timer, you see how much time is left, and the structure stays there until it runs out. If not, it stays for an hour after the last attack EVE told you about.</p>
+<p>When several characters are told the same thing, you usually get one row with all their portraits. When the same thing happens three times or more, that's one row too, for example when your standings with a corporation went down four times today. Three or more structures that go to the same corporation, each within an hour of the last, are one row as well. Click the row to see each of them. If you want them all apart, untick <b>Group Similar Notifications</b> in the window's menu.</p>
+
+<h2>Find something</h2>
+<p>You can search for a pilot, a structure, a system or a region. The two lists beside the search let you choose which kinds and which characters you see.</p>
+<p>Click a pilot to open them on EVE Who, a corporation or an alliance to open it on Dotlan, and a system to see it on the <a href="map.html">map</a>. Right-click a name for more, such as <b>Copy Name</b> or <b>Open on zKillboard</b>.</p>
+
+<h2 id="alerts">Get an alert for it</h2>
+<figure><img src="img/notification-kinds.png" width="900" height="640" alt="The list of kinds, open at the structures that run low, with a bell beside each kind"></figure>
+<p>Open the list of kinds and click the bell beside one. That takes you to its <a href="alerts.html#notifications">alert</a>, or to a new one with the kind filled in. If you leave a kind out of the list, you still get its alert.</p>
+
+<h2>How far back it goes</h2>
+<p>That's up to EVE. Dopamisk shows what EVE still has, and new ones can take up to ten minutes to arrive. Dopamisk doesn't save the notifications on your computer. It only remembers how far you've read, so that it can mark what's new.</p>
+</main>
+<footer>
+  <p><a href="data.html">Your data</a><a href="https://github.com/jtheoof/dopamisk/blob/master/LICENSE.md">MIT licence</a><a href="https://github.com/jtheoof/dopamisk/issues">Report a bug</a></p>
+  <p>Dopamisk is made by players. EVE Online, its ships, items, names and logos belong to Fenris Creations, not to us.</p>
+  <p>This material is used with limited permission of CCP Games. No official affiliation or endorsement by CCP Games is stated or implied. CCP Games is now called Fenris Creations.</p>
+</footer>
+</html>
