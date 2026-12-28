@@ -491,10 +491,10 @@ fn resize_edges(tiling: Tiling) -> Vec<AnyElement> {
 }
 
 /// Puts what's new in a window over the corner of its icon or button: how
-/// much the player asked for, or a dot for other news. Neither moves
+/// much the player asked for, or all of it, or a dot for other news. Neither moves
 /// anything as it comes and goes.
 pub fn over_corner(under: impl IntoElement, news: News, t: &Tokens) -> Div {
-    let said = match news.asked {
+    let said = match news.asked + news.new {
         0 => None,
         n @ 1..=99 => Some(n.to_string()),
         _ => Some("99+".to_string()),
@@ -531,6 +531,9 @@ pub fn over_corner(under: impl IntoElement, news: News, t: &Tokens) -> Div {
 /// What a tooltip and a screen reader say of it: "Intel, 3 from your
 /// alerts".
 pub fn say_news(title: &str, news: News) -> SharedString {
+    if news.new > 0 {
+        return format!("{title}, {} new", news.new).into();
+    }
     match (news.asked, news.others) {
         (0, 0) => title.to_string().into(),
         (0, _) => format!("{title}, other news").into(),

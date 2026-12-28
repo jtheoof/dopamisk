@@ -355,13 +355,21 @@ impl History {
     }
 
     /// EVE notified my characters of this, or another of them of the same.
+    /// Only what's in danger is listed: all of it is in the Notifications
+    /// window.
     pub fn eve(&mut self, message: &Rc<eve::Message>, is_new: bool) {
+        if !message.is_intel() {
+            return;
+        }
         self.eve_entry(message, is_new);
         self.tidy();
     }
 
     /// It's what the alerts with these sentences ask for.
     pub fn asked_eve(&mut self, message: &Rc<eve::Message>, because: &[String], held_back: bool) {
+        if !message.is_intel() {
+            return;
+        }
         let because: Vec<String> = because.iter().map(|b| reason(b)).collect();
         let i = self.eve_entry(message, false);
         let entry = Rc::make_mut(&mut self.kept[i]);
@@ -704,6 +712,8 @@ impl History {
 pub struct News {
     pub asked: usize,
     pub others: usize,
+    /// All that's new, for a window that has nothing else.
+    pub new: usize,
 }
 
 /// Where a notification is about, by its index in the universe.
@@ -1303,7 +1313,8 @@ mod tests {
             history.news(),
             News {
                 asked: 2,
-                others: 0
+                others: 0,
+                ..News::default()
             }
         );
         history.see();
@@ -1345,7 +1356,8 @@ mod tests {
                 history.news(),
                 News {
                     asked: 1,
-                    others: 0
+                    others: 0,
+                    ..News::default()
                 }
             );
             // Somebody else's is another.
@@ -1440,6 +1452,62 @@ mod tests {
         assert!(matches!(&left[0].what, What::Eve(m) if m.told_to() == "Pilot 2"));
         history.tell(|h| h.logged_out(&HashSet::from([2])));
         assert!(history.entries().is_empty());
+    }
+
+    /// EVE's own notifications have a window: only attacks stay, and nothing
+    /// that comes from elsewhere goes with the rest.
+    #[test]
+    fn only_eves_own_news_left_for_its_window() {
+        use crate::config::{IntelKind, IntelWindow};
+        use crate::eve_notifications::{examples, kinds::Group};
+        let mut history = all_intel();
+        let because = ["When it happens".to_string()];
+        for (id, group) in Group::ALL.into_iter().enumerate() {
+            let mut message = examples::of(group, 1_797_711_600).unwrap();
+            (message.id, message.time) = (id as u64, 100);
+            let message = Rc::new(message);
+            history.tell(|h| h.eve(&message, true));
+            // Nor with an alert for it.
+            history.tell(|h| h.asked_eve(&message, &because, false));
+        }
+        let of_eve: Vec<bool> = history
+            .entries()
+            .iter()
+            .map(|e| e.system.is_some())
+            .collect();
+        assert_eq!(of_eve, [true, true], "an attack, and an entosis link");
+
+        history.report(200, HERE, &sense(&[pilot(1)]), 200);
+        history.kill(&kill(300 + QUIET), true, 300 + QUIET);
+        let watch = local(HERE, 100, 0, &[1], &[1]);
+        history.tell(|h| h.watched("Tower", &watch));
+        history.tell(|h| h.asked_watch("Tower", &watch, &["Near".into()]));
+        history.tell(|h| h.threat(threat(1, 100, Origin::Local, 1, "Mia"), false, false));
+        history.tell(|h| {
+            h.note(
+                Notification::new(100, Origin::Chat, "In a chat"),
+                None,
+                false,
+            )
+        });
+        history.tell(|h| h.say(100, "Logged out".into(), String::new(), None));
+        let entries = history.entries();
+        let sources: HashSet<Source> = entries.iter().flat_map(|e| e.sources()).collect();
+        let kinds = [
+            IntelKind::EveNotifications,
+            IntelKind::ZKillboard,
+            IntelKind::Threats,
+            IntelKind::OtherChats,
+            IntelKind::Dopamisk,
+        ];
+        let wanted = kinds.map(Source::Kind).into_iter();
+        let wanted = wanted.chain([Source::channel("test.intel"), Source::website("Tower")]);
+        assert_eq!(sources, wanted.collect());
+        // The website's line has its alert, and a window shows all of them.
+        let tower = |e: &&Rc<Entry>| e.sources() == [Source::website("Tower")];
+        assert_eq!(entries.iter().find(tower).unwrap().alerts, ["Near"]);
+        let own = IntelWindow::default();
+        assert!(sources.iter().all(|s| s.is_shown(&own)));
     }
 
     #[test]

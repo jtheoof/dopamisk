@@ -24,6 +24,7 @@ pub struct Link {
     focus: Option<FocusHandle>,
     ink: Option<Hsla>,
     open: Option<bool>,
+    only_caret: bool,
     disabled: bool,
 }
 
@@ -38,6 +39,7 @@ impl Link {
             focus: None,
             ink: None,
             open: None,
+            only_caret: false,
             disabled: false,
         }
     }
@@ -74,6 +76,13 @@ impl Link {
     /// It shows or hides what's with it, which is `open` now: a caret says so.
     pub fn open(mut self, open: bool) -> Self {
         self.open = Some(open);
+        self
+    }
+
+    /// Beside what it opens the caret is enough: only a screen reader says
+    /// the label.
+    pub fn only_caret(mut self) -> Self {
+        self.only_caret = true;
         self
     }
 
@@ -143,7 +152,7 @@ impl RenderOnce for Link {
                     }
                 }
             })
-            .child(label)
+            .when(!self.only_caret, |d| d.child(label))
             .when_some(self.open, |d, open| {
                 let caret = match open {
                     true => icons::caret_up(),

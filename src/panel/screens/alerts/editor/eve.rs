@@ -13,7 +13,7 @@ use crate::eve_notifications::kinds::Group;
 use crate::eve_notifications::message::Message;
 use crate::intel::positions::now;
 use crate::panel::app::show_screen;
-use crate::panel::eve_notifications::Lacks;
+use crate::panel::eve_notifications::{Lacks, SILENT};
 use crate::panel::kit::{
     column, icons, row, Button, ButtonRow, Link, Note, Section, Spinner, Tone, Truncated,
 };
@@ -128,8 +128,7 @@ impl Editor {
             let asking = asking.child(Note::new("Asking EVE", Tone::Normal));
             Some(asking.into_any_element())
         } else if eve.is_silent() {
-            let silent = "EVE didn't answer. Dopamisk asks again in a few minutes.";
-            Some(says(silent, Tone::Secondary))
+            Some(says(SILENT, Tone::Secondary))
         } else {
             None
         };

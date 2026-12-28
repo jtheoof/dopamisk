@@ -6,8 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 
-use super::book::{is_recent, DAY, LATEST};
-use super::kinds::{self, Group};
+use super::book::DAY;
 use super::message::{Asks, Message, Names, Raw};
 use crate::eve_api::{in_parallel, Api};
 use crate::eve_login::{Logins, Problem, Use};
@@ -43,8 +42,7 @@ pub struct Before {
 /// What EVE said.
 #[derive(Default)]
 pub struct Answer {
-    /// What each was told: notifications that are new, as far as they
-    /// matter.
+    /// What each was told: notifications that are new.
     pub new: Vec<Message>,
     /// Those known before, by their ID, and who they were told to as well.
     pub again: Vec<(u64, (u64, String))>,
@@ -125,9 +123,8 @@ pub fn ask(eve: &impl Eve, who: &[Who], before: Before, now: i64) -> Answer {
     let told = in_parallel(who, |who| eve.notifications(who.id));
     let mut new: Vec<(&Who, Raw)> = Vec::new();
     for (who, told) in who.iter().zip(told) {
-        // What isn't shown isn't asked about either, also the next time.
         let mut told = match told {
-            Ok(told) => matter(told, now),
+            Ok(told) => dated(told, now),
             Err(problem) => {
                 answer.problems.insert(who.id, problem);
                 continue;
@@ -157,40 +154,35 @@ pub fn ask(eve: &impl Eve, who: &[Who], before: Before, now: i64) -> Answer {
     answer
 }
 
-/// Those that are shown somewhere: of the last day, and the last of each
-/// group. None from the future, but for what clocks that differ make so.
-fn matter(mut told: Vec<Raw>, now: i64) -> Vec<Raw> {
-    let time = |raw: &Raw| raw.time().unwrap_or(i64::MIN);
+/// All that can be shown, the newest first. None from the future, but for what
+/// clocks that differ make so.
+fn dated(mut told: Vec<Raw>, now: i64) -> Vec<Raw> {
     told.retain(|raw| raw.time().is_some_and(|at| at <= now + DAY));
-    told.sort_by_key(|raw| std::cmp::Reverse(time(raw)));
-    let mut each: HashMap<Group, usize> = HashMap::new();
-    told.retain(|raw| {
-        let known = kinds::find(&raw.kind);
-        let group = known.map_or_else(|| kinds::guess(&raw.kind), |k| k.group);
-        let count = each.entry(group).or_default();
-        *count += 1;
-        *count <= LATEST || is_recent(time(raw), now)
-    });
+    told.sort_by_key(|raw| std::cmp::Reverse(raw.time()));
     told
 }
 
 /// Ask for the names in `new` that aren't known.
 fn learn_names(eve: &impl Eve, new: &[(&Who, Raw)], answer: &mut Answer) {
     let mut asks = Asks::default();
+    // In the order they're asked: there may be too many.
+    let mut planets: Vec<u64> = Vec::new();
     let mut structures: Vec<(u64, &Who)> = Vec::new();
+    // What happened last matters the most, whoever was told.
+    let mut new: Vec<&(&Who, Raw)> = new.iter().collect();
+    new.sort_by_key(|(_, raw)| std::cmp::Reverse(raw.time()));
     for (who, raw) in new {
         let mut of = Asks::default();
         of.add(raw);
         asks.names.extend(of.names);
-        asks.planets.extend(of.planets);
+        planets.extend(of.planets);
         structures.extend(of.structures.into_iter().map(|id| (id, *who)));
     }
     let Answer { names, closed, .. } = answer;
-    let unknown = |ids: HashSet<u64>| -> Vec<u64> {
-        let unknown = ids.into_iter().filter(|id| !names.all.contains_key(id));
-        unknown.collect()
-    };
-    let (ids, mut planets) = (unknown(asks.names), unknown(asks.planets));
+    let is_unknown = |id: &u64| !names.all.contains_key(id);
+    let ids: Vec<u64> = asks.names.into_iter().filter(is_unknown).collect();
+    let mut seen = HashSet::new();
+    planets.retain(|id| is_unknown(id) && seen.insert(*id));
     planets.truncate(MOST);
     if !ids.is_empty() {
         names.all.extend(eve.names(&ids));
@@ -288,9 +280,9 @@ mod tests {
         let answer = ask(&eve, &[who(1), who(2), who(3)], Before::default(), NOW);
         assert_eq!(answer.answered, HashSet::from([1, 2]));
         assert_eq!(answer.problems, HashMap::from([(3, Problem::NoAnswer)]));
-        // The attack, and the last three of the old ones.
+        // However old, but not what's yet to come.
         let ids: Vec<u64> = answer.new.iter().map(|m| m.id).collect();
-        assert_eq!(ids, [1, 10, 11, 12]);
+        assert_eq!(ids, [1, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
         assert!(answer.new.iter().all(|m| m.to.len() == 2));
         // The second may see what the first may not.
         assert_eq!(answer.new[0].name.as_deref(), Some("Example Haven"));
@@ -309,8 +301,8 @@ mod tests {
             closed: answer.closed,
         };
         let next = ask(&eve, &[who(1)], before, NOW);
-        assert_eq!(next.again.len(), 4);
-        assert!(next.new.is_empty(), "nor what isn't shown");
+        assert_eq!(next.again.len(), 11);
+        assert!(next.new.is_empty());
         assert!(eve.asked().is_empty());
     }
 

@@ -309,8 +309,8 @@ impl Panel {
             Own::Main => {
                 let kept = config.windows.get(main_window::KEY).copied();
                 let usual = (theme::size::MAIN_W, theme::size::MAIN_H);
-                let before = (theme::size::MAIN_W, theme::size::MAIN_H_BEFORE);
-                let first = kept.filter(|kept| *kept != before).unwrap_or(usual);
+                let before = theme::size::MAIN_H_BEFORE.map(|high| (theme::size::MAIN_W, high));
+                let first = kept.filter(|kept| !before.contains(kept)).unwrap_or(usual);
                 (first, (theme::size::MAIN_MIN_W, theme::size::FEATURE_MIN_H))
             }
             Own::Settings => (

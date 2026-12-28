@@ -22,6 +22,7 @@ mod logins;
 mod map;
 mod mining;
 mod mining_window;
+mod notifications;
 mod ore_prices;
 mod scanner;
 mod session_names;
@@ -96,6 +97,10 @@ pub fn windows(shared: &Shared, cx: &mut App) -> Vec<(&'static str, Rc<dyn AnySc
         ("map", new::<map::Map>(shared, cx)),
         ("intel", new::<intel_window::IntelWindow>(shared, cx)),
         ("intel-scanner", new::<scanner::Scanner>(shared, cx)),
+        (
+            "notifications",
+            new::<notifications::Notifications>(shared, cx),
+        ),
         ("mining", new::<mining_window::MiningWindow>(shared, cx)),
         ("assets", new::<assets::Assets>(shared, cx)),
     ]

@@ -5,21 +5,23 @@
 //! The view keeps a [`CheckList`] entity, gives it its lines with
 //! [`CheckList::set`], and hears of [`Checked`]. The keys are a menu's: Down,
 //! Enter and Space open it, the arrows move in it, Enter and Space pick once
-//! they come up, and Escape closes it. Right goes to a line's "Only This".
+//! they come up, and Escape closes it. Right goes to a line's "Only This", or
+//! first lists what's under it, and Left hides that again.
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     canvas, deferred, div, prelude::*, AnyElement, Context, Div, EventEmitter, FocusHandle,
-    IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseMoveEvent, Pixels, Render, Role,
-    ScrollHandle, SharedString, Subscription, Toggled, Window,
+    IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseMoveEvent, Pixels, Render,
+    RenderImage, Role, ScrollHandle, SharedString, Subscription, Toggled, Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{window_paddings, Icon};
 
 use super::frame::{self, Cut};
-use super::{checkbox, icons};
+use super::{checkbox, icons, picture};
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::Tokens;
 
@@ -27,10 +29,14 @@ use crate::panel::tokens::Tokens;
 const ONLY: &str = "Only This";
 
 /// A line of the list.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct CheckLine {
     pub label: SharedString,
     pub icon: Option<Icon>,
+    /// In the place of the icon, once it's there.
+    pub picture: Option<Arc<RenderImage>>,
+    /// It has lines under it, which are listed or not: a caret says so.
+    pub open: Option<bool>,
     /// Off, but some of the lines under it are on.
     pub partly: bool,
     /// One of those under the title or the line before it, which has the
@@ -57,11 +63,19 @@ pub struct Foot {
     pub notes: Vec<SharedString>,
 }
 
+impl Foot {
+    fn is_empty(&self) -> bool {
+        self.link.is_empty() && self.notes.is_empty()
+    }
+}
+
 /// The player picked something: a line by its place among the lines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Checked {
     Switch(usize, bool),
     Only(usize),
+    /// List the lines under it, or don't any more.
+    Open(usize),
     /// The link was followed.
     Link,
 }
@@ -147,6 +161,11 @@ impl CheckList {
             Item::Line(line) => Some(line),
             Item::Title(..) => None,
         })
+    }
+
+    /// Whether what's under this line is listed, if there's anything.
+    fn opens(&self, line: usize) -> Option<bool> {
+        self.lines().nth(line)?.open
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
@@ -239,14 +258,17 @@ impl CheckList {
             }
             "right" => {
                 if let Some(At::Line(i)) = self.lit {
-                    self.lit = Some(At::Only(i));
+                    match self.opens(i) {
+                        Some(false) => cx.emit(Checked::Open(i)),
+                        _ => self.lit = Some(At::Only(i)),
+                    }
                 }
             }
-            "left" => {
-                if let Some(At::Only(i)) = self.lit {
-                    self.lit = Some(At::Line(i));
-                }
-            }
+            "left" => match self.lit {
+                Some(At::Only(i)) => self.lit = Some(At::Line(i)),
+                Some(At::Line(i)) if self.opens(i) == Some(true) => cx.emit(Checked::Open(i)),
+                _ => {}
+            },
             _ if frame::is_press(ev) => self.held |= !ev.is_held,
             _ => {}
         }
@@ -335,13 +357,15 @@ impl CheckList {
                     .track_scroll(&self.scroll)
                     .py(size::S8)
                     .children(rows)
-                    .child(
-                        div()
-                            .flex_none()
-                            .my(size::S8)
-                            .h(size::LINE)
-                            .bg(color(t.divider)),
-                    )
+                    .when(!self.foot.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .my(size::S8)
+                                .h(size::LINE)
+                                .bg(color(t.divider)),
+                        )
+                    })
                     .when(!self.foot.link.is_empty(), |d| d.child(link))
                     .children(notes),
             )
@@ -374,9 +398,32 @@ impl CheckList {
                 list.pick(At::Only(i), cx);
             }))
             .child(ONLY);
+        let caret = line.open.map(|open| {
+            let (icon, says) = match open {
+                true => (icons::caret_down(), "Hide"),
+                false => (icons::caret_right(), "Show"),
+            };
+            div()
+                .id(("caret", i))
+                .aria_label(format!("{says} what's in {}", line.label))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .w(size::ICON)
+                .h_full()
+                .text_color(color(t.text_secondary))
+                .hover(|s| s.text_color(color(t.text_strong)))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(Checked::Open(i));
+                }))
+                .child(icon.size(size::CARET))
+        });
         div()
             .id(("line", i))
             .role(Role::MenuItemCheckBox)
+            .when_some(line.open, |d, open| d.aria_expanded(open))
             .aria_label(said)
             .aria_toggled(match line.on {
                 true => Toggled::True,
@@ -391,7 +438,12 @@ impl CheckList {
             .pl(size::S12)
             // The scrollbar lies over them.
             .pr(size::S16)
-            .when(line.inset, |d| d.pl(size::S12 + size::ICON + size::S8))
+            .when(line.inset, |d| {
+                // Farther than the caret of the line it's under.
+                let carets = self.lines().any(|line| line.open.is_some());
+                let steps = if carets { 2. } else { 1. };
+                d.pl(size::S12 + (size::ICON + size::S8) * steps)
+            })
             .cursor_pointer()
             .text_size(text::BODY)
             .text_color(color(t.text))
@@ -405,13 +457,21 @@ impl CheckList {
                 cx.listener(move |list, _: &MouseMoveEvent, _, cx| list.light(At::Line(i), cx)),
             )
             .on_click(cx.listener(move |list, _, _, cx| list.pick(At::Line(i), cx)))
+            .children(caret)
             .child(match line.partly && !line.on {
                 true => checkbox::mark_some(t),
                 false => checkbox::mark(line.on, false, t),
             })
             .when_some(line.icon.clone().filter(|_| !line.inset), |d, icon| {
-                let icon = icon.size(size::ICON).flex_none();
-                d.child(icon.text_color(color(t.text_secondary)))
+                let ink = color(t.text_secondary);
+                d.child(match line.picture.clone() {
+                    None => icon
+                        .size(size::ICON)
+                        .flex_none()
+                        .text_color(ink)
+                        .into_any_element(),
+                    there => picture(there, size::POPUP_PICTURE, icon, ink).into_any_element(),
+                })
             })
             .child(
                 div()

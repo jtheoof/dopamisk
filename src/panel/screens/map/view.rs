@@ -1268,6 +1268,7 @@ impl MapView {
                 inset,
                 on: kinds.iter().all(|kind| on(kind)),
                 count: 0,
+                ..CheckLine::default()
             })
         };
         let lines = kind_lines()
@@ -1290,6 +1291,7 @@ impl MapView {
                 map.list_places(kinds::all().collect(), false, cx);
                 map.list_places(of(line), true, cx);
             }
+            Checked::Open(_) => {}
             Checked::Link => {}
         });
     }

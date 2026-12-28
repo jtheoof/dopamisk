@@ -53,6 +53,26 @@ impl fmt::Debug for Raw {
     }
 }
 
+impl Timer {
+    /// After how long it takes still: "until attackable".
+    pub fn until(&self) -> &'static str {
+        match self.what {
+            "Attackable again" => "until attackable",
+            "Command nodes appear" => "until nodes appear",
+            "Counts from" => "until it counts",
+            "Goes off" => "until it goes off",
+            "Breaks up" => "until it breaks up",
+            "Fighting starts" => "until fighting starts",
+            "Fighting ends" => "until fighting ends",
+            "Ready" => "until ready",
+            "Gone" => "until gone",
+            "Ends" => "until it ends",
+            "Open until" => "left to answer",
+            _ => "until due",
+        }
+    }
+}
+
 impl Raw {
     /// When it was sent, in Unix time.
     pub fn time(&self) -> Option<i64> {
@@ -155,6 +175,8 @@ pub struct Message {
     pub unread: bool,
     /// What tells one structure, or one applicant, from another.
     pub about: Option<u64>,
+    /// The corporation that a structure is handed over to.
+    pub new_owner: Option<String>,
     /// How much a standing changed, in thousandths.
     pub change: Option<i32>,
     /// What it's about, as EVE draws it.
@@ -437,6 +459,7 @@ impl Message {
             more: Vec::new(),
             unread: read.is_none(),
             about: None,
+            new_owner: None,
             change: None,
             picture: None,
             to: vec![to],
@@ -488,7 +511,10 @@ impl Message {
         self.system = there.or_else(|| universe.of_station(station?));
         let structure = text.id(STRUCTURE);
         let planet = text.id(&["planetID"]);
-        self.about = structure.or(planet);
+        // A starbase has no ID there, but there's one at a moon.
+        let moon = text.id(&["moonID"]);
+        let moon = moon.filter(|_| self.kind.starts_with("Tower"));
+        self.about = structure.or(planet).or(moon);
         let shown = text.list(&["structureShowInfoData"]).get(1);
         let thing = text.id(THING).or_else(|| shown?.as_id());
         self.picture = thing
@@ -533,7 +559,8 @@ impl Message {
             "OwnershipTransferred" => {
                 let to = fill.named(&["newOwnerCorpID"]);
                 let to = to.or_else(|| text.words(&["toCorporationName"]));
-                self.say("To", to);
+                self.new_owner = to.and_then(name);
+                self.say("To", self.new_owner.clone());
                 let from = fill.named(&["oldOwnerCorpID"]);
                 self.say(
                     "From",
@@ -847,7 +874,7 @@ impl Message {
         Some(eve_data::universe().systems[system].id)
     }
 
-    fn system_name(&self) -> Option<&'static str> {
+    pub fn system_name(&self) -> Option<&'static str> {
         let system = self.system?;
         Some(eve_data::universe().systems[system].name.as_str())
     }
@@ -932,6 +959,22 @@ impl Message {
         let thing = (!thing.is_empty()).then_some(thing);
         let facts = self.news(who).into_iter().chain(thing);
         facts.chain(self.more.iter().cloned()).collect()
+    }
+
+    /// What's in danger, and where: that's for the Intel window as well.
+    pub fn is_intel(&self) -> bool {
+        self.danger && self.system.is_some()
+    }
+
+    /// What's below its title in a list, without what it's of and its timer.
+    pub fn details(&self, who: &Standings) -> Vec<String> {
+        if self.unread {
+            return vec!["EVE's text couldn't be read".into()];
+        }
+        let left = (self.left.as_ref()).map(|(part, n)| format!("{part} {n}"));
+        let known = [self.name.clone(), self.by_words("by ", who), left];
+        let known = known.into_iter().flatten();
+        known.chain(self.more.iter().cloned()).collect()
     }
 
     /// What happened to it, without what it is.

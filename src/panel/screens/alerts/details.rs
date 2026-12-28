@@ -73,11 +73,10 @@ pub fn actions(
     }
     if note.eve.len() > 1 {
         // It only counts them.
-        let system = note.system;
-        let open = Button::new("intel", "Open Intel").on_click(move |_, _, _| {
-            panel_bridge::request(UiRequest::ShowHistory(system));
+        let open = Button::new("notifications", "Open Notifications").on_click(|_, _, _| {
+            panel_bridge::request(UiRequest::ShowNotifications);
         });
-        buttons.push(open);
+        buttons.push(open.icon(icons::EVE));
     }
     if let Some(kill) = note.kill {
         let open = Button::new("kill", "Open on zKillboard").on_click(move |_, _, cx| {
