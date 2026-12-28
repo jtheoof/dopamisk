@@ -171,7 +171,7 @@ pub fn said_since(dir: &Path, since: i64, now: i64, wanted: impl Fn(&str) -> boo
 }
 
 /// Whether something may have been said in a log since `since`.
-fn written_since(path: &Path, since: i64) -> bool {
+pub(crate) fn written_since(path: &Path, since: i64) -> bool {
     let written = std::fs::metadata(path).and_then(|m| m.modified()).ok();
     let written = written.and_then(|at| at.duration_since(SystemTime::UNIX_EPOCH).ok());
     written.is_none_or(|at| at.as_secs() as i64 >= since)

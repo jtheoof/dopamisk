@@ -14,6 +14,7 @@
 //! is where the character is. The member list itself is never logged,
 //! which is why the threat count comes from the screen.
 
+use crate::intel::chat_log::{parse_time, written_since};
 use crate::log_tail::LogTail;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -44,6 +45,12 @@ fn parse_line(line: &str) -> Line<'_> {
     Line::Other
 }
 
+/// When a line was written, Unix time.
+fn time_of(line: &str) -> Option<i64> {
+    let (stamp, _) = line.split_once("[ ")?.1.split_once(" ]")?;
+    parse_time(stamp)
+}
+
 /// The character ID of a `Local_<date>_<time>_<characterID>.txt` name.
 fn local_log_id(file_name: &str) -> Option<u64> {
     file_name
@@ -69,6 +76,8 @@ struct Tail {
     log: LogTail,
     listener: Option<String>,
     system: Option<String>,
+    /// From one system to another, since they were taken.
+    moves: Vec<(i64, String, String)>,
 }
 
 impl Tail {
@@ -77,6 +86,7 @@ impl Tail {
             log: LogTail::new(path),
             listener: None,
             system: None,
+            moves: Vec::new(),
         }
     }
 
@@ -84,12 +94,43 @@ impl Tail {
         for line in self.log.read_new()? {
             match parse_line(&line) {
                 Line::Listener(name) => self.listener = Some(name.to_string()),
-                Line::System(system) => self.system = Some(system.to_string()),
+                Line::System(system) => {
+                    let from = self.system.replace(system.to_string());
+                    let from = from.filter(|from| from != system);
+                    if let (Some(from), Some(time)) = (from, time_of(&line)) {
+                        self.moves.push((time, from, system.to_string()));
+                    }
+                }
                 Line::Other => {}
             }
         }
         Ok(())
     }
+
+    fn take_moves(&mut self) -> Vec<Moved> {
+        let moves = std::mem::take(&mut self.moves);
+        let Some(character) = &self.listener else {
+            return Vec::new();
+        };
+        let moved = |(time, from, to)| Moved {
+            time,
+            character: character.clone(),
+            from,
+            to,
+        };
+        moves.into_iter().map(moved).collect()
+    }
+}
+
+/// A character went from one system to another without logging out: each
+/// login has a log of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moved {
+    /// Unix time.
+    pub time: i64,
+    pub character: String,
+    pub from: String,
+    pub to: String,
 }
 
 /// A character entered a system.
@@ -106,6 +147,8 @@ pub struct SystemTracker {
     tails: HashMap<u64, Tail>,
     /// Character name -> system.
     systems: HashMap<String, String>,
+    /// What the last `poll` read.
+    moves: Vec<Moved>,
 }
 
 impl SystemTracker {
@@ -114,6 +157,7 @@ impl SystemTracker {
             dir,
             tails: HashMap::new(),
             systems: HashMap::new(),
+            moves: Vec::new(),
         }
     }
 
@@ -146,6 +190,7 @@ impl SystemTracker {
             }
         }
         let mut changes = Vec::new();
+        self.moves.clear();
         for (id, path) in newest {
             let tail = self
                 .tails
@@ -161,6 +206,7 @@ impl SystemTracker {
                 );
                 continue;
             }
+            self.moves.extend(tail.take_moves());
             let (Some(character), Some(system)) = (&tail.listener, &tail.system) else {
                 continue;
             };
@@ -173,6 +219,33 @@ impl SystemTracker {
             }
         }
         changes
+    }
+
+    /// Where the characters went, by what the last `poll` read.
+    pub fn moves(&self) -> &[Moved] {
+        &self.moves
+    }
+
+    /// The same since `since` (Unix time), by the logs of sessions that are
+    /// over: `poll` only reads each character's last one.
+    pub fn earlier_moves(&self, since: i64) -> Vec<Moved> {
+        let mut moves = Vec::new();
+        for entry in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let Some(id) = name.to_str().and_then(local_log_id) else {
+                continue;
+            };
+            let path = entry.path();
+            let is_last = self.tails.get(&id).is_some_and(|t| t.log.path() == path);
+            if is_last || !written_since(&path, since) {
+                continue;
+            }
+            let mut tail = Tail::new(path);
+            if tail.read_new().is_ok() {
+                moves.extend(tail.take_moves());
+            }
+        }
+        moves
     }
 
     /// Everyone who has a Local log: they were played on this computer.

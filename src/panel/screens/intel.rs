@@ -629,10 +629,11 @@ impl Render for IntelView {
                     "A reported wormhole stays on the map this long after the last report, also \
                      when Dopamisk is started again. It goes early when somebody says it's closed \
                      (\"wh closed\", \"wh rolled\", \"no wh\").\n\
-                     The ones your characters find are kept as long. They find one when you copy \
-                     the Probe Scanner's results in the game (click one, then Ctrl+A and Ctrl+C), \
-                     which count for the system the character is in. It goes early when a later \
-                     copy doesn't have it any more. This stays on this computer.",
+                     The ones your characters find are kept as long. They find one by jumping \
+                     between known space and wormhole space, or when you copy the Probe \
+                     Scanner's results in the game (click one, then Ctrl+A and Ctrl+C), which \
+                     count for the system the character is in. It goes early when a later copy \
+                     doesn't have it any more. This stays on this computer.",
                 )),
             )));
         column(size::SECTION_GAP)

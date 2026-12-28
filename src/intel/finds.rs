@@ -1,6 +1,7 @@
 //! The wormholes the player's own characters found, by what was copied in
-//! the game. They're kept in a file that only the user may read, and go
-//! nowhere else: nothing else tells of them after a restart.
+//! the game: those they went through are in `jumps`. They're kept in a file
+//! that only the user may read, and go nowhere else: nothing else tells of
+//! them after a restart.
 //!
 //! **When one is gone.** The Probe Scanner lists a wormhole for as long as
 //! it's there, but a list may also leave one out: by a filter, as an ignored

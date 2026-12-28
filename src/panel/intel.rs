@@ -183,6 +183,10 @@ impl Intel {
         if self.heard.first().is_some_and(|h| h.report.time < since) {
             Rc::make_mut(&mut self.heard).retain(|h| h.report.time >= since);
         }
+        // Before what's said of them: "closed" is for those too.
+        for jumped in &update.jumped {
+            (self.told).said(jumped.system, jumped.says, &jumped.said);
+        }
         // From hours ago: nothing else is told of it, so it's no news.
         for told in &update.wormholes {
             self.told.said(told.system, told.says, &told.said);
