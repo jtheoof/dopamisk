@@ -171,11 +171,16 @@ impl Tackled {
         }
     }
 
-    /// Where `pilot`, one of mine, is.
-    fn system_of(&self, pilot: &str, cx: &App) -> Option<String> {
+    /// Where `pilot`, one of mine, is, as an index in the universe's systems.
+    pub fn place_of(&self, pilot: &str, cx: &App) -> Option<usize> {
         let positions = &self.intel.read(cx).positions;
         let there = positions.iter().find(|(name, _)| name == pilot)?;
-        Some(universe().systems[there.1].name.clone())
+        Some(there.1)
+    }
+
+    fn system_of(&self, pilot: &str, cx: &App) -> Option<String> {
+        let there = self.place_of(pilot, cx)?;
+        Some(universe().systems[there].name.clone())
     }
 
     /// Work out what's said, and tell those who show it if that's something
