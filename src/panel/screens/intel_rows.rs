@@ -661,6 +661,7 @@ pub fn source_icon(source: &Source) -> Icon {
         Source::Kind(IntelKind::Threats) => Icon::new(icons::THREATS),
         Source::Kind(IntelKind::EveNotifications) => Icon::new(icons::EVE),
         Source::Kind(IntelKind::Dopamisk) => icons::dopamisk(),
+        Source::Kind(IntelKind::OwnFinds) => icons::scanner(),
         Source::Website(_) => icons::website(),
     }
 }

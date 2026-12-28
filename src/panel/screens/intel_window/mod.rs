@@ -683,6 +683,7 @@ impl IntelWindowView {
             IntelKind::OtherChats,
             IntelKind::ZKillboard,
             IntelKind::Threats,
+            IntelKind::OwnFinds,
             IntelKind::EveNotifications,
             IntelKind::Dopamisk,
         ];

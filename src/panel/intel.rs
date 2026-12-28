@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -14,12 +15,14 @@ use gpui::{prelude::*, App, Context, Entity, EventEmitter};
 use super::store::Store;
 use crate::config::Config;
 use crate::eve_data;
+use crate::intel::finds::{self, Finds};
 use crate::intel::follow::{self, wormhole_secs, Heard, Settings, Update, HISTORY, MAX_EXPIRE};
 use crate::intel::kills::Kill;
 use crate::intel::positions::now;
 use crate::intel::source::{Mention, Source};
 use crate::intel::state::{Earlier, Flown, Known};
 use crate::intel::wormholes::{Closed, Wormhole, Wormholes};
+use crate::scanner::probes::Found;
 
 /// How many messages of each channel are kept: a busy one pushes out none of
 /// the others'.
@@ -57,6 +60,10 @@ pub struct Intel {
     /// What's known as the follower has it, with the wormholes that were
     /// closed since.
     reported: Known,
+    /// The wormholes as the channels have them.
+    told: Wormholes,
+    /// Those the player found.
+    finds: Arc<Mutex<Finds>>,
     settings: Arc<Mutex<Settings>>,
     _subs: Vec<gpui::Subscription>,
 }
@@ -118,6 +125,12 @@ impl Intel {
                     }
                 }
             });
+            let kept = cx.background_spawn(async { finds::load(finds_dir().as_deref()) });
+            cx.spawn(async move |this, cx| {
+                let kept = kept.await;
+                let _ = this.update(cx, |intel: &mut Intel, cx| intel.found_before(kept, cx));
+            })
+            .detach();
             Intel {
                 settings,
                 _subs: vec![follow_config],
@@ -142,7 +155,7 @@ impl Intel {
             self.earlier = Rc::default();
             self.flown = Rc::default();
             // They're read back from these channels.
-            self.wormholes = Rc::default();
+            self.told = Wormholes::default();
         }
         let mut scanned = Vec::new();
         for one in update.scanned {
@@ -170,22 +183,21 @@ impl Intel {
         if self.heard.first().is_some_and(|h| h.report.time < since) {
             Rc::make_mut(&mut self.heard).retain(|h| h.report.time >= since);
         }
-        let mut wormholes = Wormholes::clone(&self.wormholes);
         // From hours ago: nothing else is told of it, so it's no news.
         for told in &update.wormholes {
-            wormholes.said(told.system, told.says, &told.said);
+            self.told.said(told.system, told.says, &told.said);
         }
         for heard in &news.heard {
             if let Some((system, says)) = heard.sense.wormhole_in(heard.system) {
                 let by = Source::channel(&heard.report.channel);
-                wormholes.said(system, says, &Mention::new(by, heard.report.time));
+                (self.told).said(system, says, &Mention::new(by, heard.report.time));
             }
         }
         let known = update.known.is_some();
         if let Some(known) = update.known {
             self.reported = known;
         }
-        self.set_wormholes(wormholes, known);
+        self.set_wormholes(known);
         if let Some(earlier) = update.earlier {
             self.earlier = Rc::new(earlier);
         }
@@ -226,10 +238,63 @@ impl Intel {
         hole.closed.as_ref().is_none_or(lately).then_some(hole)
     }
 
+    /// `character` copied the Probe Scanner's results.
+    pub fn probed(&mut self, found: &[Found], character: &str, cx: &mut Context<Self>) {
+        let there = self.positions.iter().find(|(name, _)| name == character);
+        let Some(&(_, system)) = there else {
+            return;
+        };
+        let system = eve_data::universe().systems[system].id;
+        self.find(|finds| finds.listed(system, character, found, now()), cx);
+    }
+
+    /// The player found something: show it, and keep it.
+    fn find(&mut self, find: impl FnOnce(&mut Finds), cx: &mut Context<Self>) {
+        if let Ok(mut finds) = self.finds.lock() {
+            finds.forget(now());
+            find(&mut finds);
+        }
+        self.set_wormholes(false);
+        cx.notify();
+        self.keep_finds(cx);
+    }
+
+    /// Write them to their file, off the UI thread.
+    fn keep_finds(&self, cx: &mut Context<Self>) {
+        let (finds, dir) = (Arc::clone(&self.finds), finds_dir());
+        cx.background_spawn(async move {
+            if let Err(e) = finds::save(&finds, dir.as_deref()) {
+                eprintln!("Intel: the wormholes found can't be saved: {e}");
+            }
+        })
+        .detach();
+    }
+
+    /// These were found before Dopamisk was started.
+    fn found_before(&mut self, kept: Finds, cx: &mut Context<Self>) {
+        let mut fresh = kept.clone();
+        fresh.forget(now());
+        let has_old = fresh != kept;
+        if let Ok(mut finds) = self.finds.lock() {
+            // Something may have been copied while they were read.
+            finds.add(fresh);
+        }
+        // What's too old goes from the disk too.
+        if has_old {
+            self.keep_finds(cx);
+        }
+        self.set_wormholes(false);
+        cx.notify();
+    }
+
     /// `known`: what's reported changed too.
-    fn set_wormholes(&mut self, mut wormholes: Wormholes, known: bool) {
+    fn set_wormholes(&mut self, known: bool) {
         // Not by the setting: a longer time brings them back.
-        wormholes.forget(now() - i64::from(MAX_EXPIRE));
+        self.told.forget(now() - i64::from(MAX_EXPIRE));
+        let mut wormholes = self.told.clone();
+        if let Ok(finds) = self.finds.lock() {
+            finds.tell(&mut wormholes, now());
+        }
         let changed = wormholes != *self.wormholes;
         if changed {
             self.wormholes = Rc::new(wormholes);
@@ -242,6 +307,11 @@ impl Intel {
             }
         }
     }
+}
+
+/// Where the wormholes found are kept.
+fn finds_dir() -> Option<PathBuf> {
+    dirs::cache_dir().map(|cache| cache.join("dopamisk").join("wormholes"))
 }
 
 /// How long a system's card tells that its wormhole was closed, in seconds.

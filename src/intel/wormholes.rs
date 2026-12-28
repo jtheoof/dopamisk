@@ -3,7 +3,8 @@
 //! when somebody says that it's closed.
 //!
 //! They're as the channels have it, and kept nowhere else: `lookback` reads
-//! those of the last hours again when Dopamisk is started.
+//! those of the last hours again when Dopamisk is started. Those the player
+//! found are in `finds`.
 
 use super::source::{Mention, Source};
 use super::state::{Found, Hole, Known};
@@ -17,6 +18,9 @@ pub struct Wormhole {
     pub closed: Option<Closed>,
     /// Who said that it's there.
     pub mentions: Vec<Mention>,
+    /// What the Probe Scanner tells it by, "ABC-123", if the player has it
+    /// there. Several if there are more.
+    pub ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -42,6 +46,19 @@ impl Wormholes {
             .keys()
             .filter_map(move |&s| Some((s, self.at(s, since)?)));
         all.filter(|(_, hole)| hole.closed.is_none())
+    }
+
+    pub fn is_open(&self, system: usize) -> bool {
+        self.0.get(&system).is_some_and(Wormhole::is_open)
+    }
+
+    /// The player finds an open one in the Probe Scanner by this.
+    pub fn has_id(&mut self, system: usize, id: &str) {
+        let hole = self.0.get_mut(&system).filter(|hole| hole.is_open());
+        if let Some(hole) = hole.filter(|hole| !hole.ids.iter().any(|i| i == id)) {
+            hole.ids.push(id.to_string());
+            hole.ids.sort();
+        }
     }
 
     /// Somebody said this of the one in a system.
@@ -78,6 +95,7 @@ impl Wormholes {
                     time: said.time,
                     closed: None,
                     mentions,
+                    ids: Vec::new(),
                 };
                 self.0.insert(system, hole);
             }
@@ -104,6 +122,14 @@ impl Wormholes {
 }
 
 impl Wormhole {
+    /// "Wormhole", with what the Probe Scanner tells it by.
+    pub fn name(&self) -> String {
+        match self.ids.is_empty() {
+            true => "Wormhole".to_string(),
+            false => format!("Wormhole {}", self.ids.join(", ")),
+        }
+    }
+
     pub fn is_open(&self) -> bool {
         self.closed.is_none()
     }

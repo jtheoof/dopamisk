@@ -19,7 +19,10 @@ impl ScannerView {
         let shown = state.columns(cx);
 
         let opening = Section::new("When You Copy in the Game")
-            .subtitle("A copied scan opens here by itself. Any other text is ignored.")
+            .subtitle(
+                "A copied scan opens here by itself. Probe Scanner results don't open, but \
+                 their wormholes go on the map.",
+            )
             .help(
                 "In the game, click in Local's member list or the directional scanner's \
                  results, then press Ctrl+A and Ctrl+C. Pilots' names are sent to EVE's \

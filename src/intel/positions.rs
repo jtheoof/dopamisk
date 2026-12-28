@@ -26,11 +26,15 @@ pub fn now() -> i64 {
         .unwrap_or(0)
 }
 
+/// When EVE's day began that `secs` is in: both are Unix time.
+pub fn day_of(secs: i64) -> i64 {
+    (secs - DOWNTIME).div_euclid(86_400) * 86_400 + DOWNTIME
+}
+
 /// The last downtime at or before `secs` (Unix time), as a Local log
 /// session stamp, `YYYYmmdd_HHMMSS`.
 fn last_downtime(secs: i64) -> String {
-    let start = (secs - DOWNTIME).div_euclid(86_400) * 86_400 + DOWNTIME;
-    let t = LocalTime::from_secs(start);
+    let t = LocalTime::from_secs(day_of(secs));
     format!(
         "{:04}{:02}{:02}_{:02}{:02}{:02}",
         t.year, t.month, t.day, t.hour, t.minute, t.second
