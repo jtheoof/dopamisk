@@ -32,6 +32,7 @@ impl Source {
             Source::Kind(IntelKind::Threats) => "Threats",
             Source::Kind(IntelKind::EveNotifications) => "Structures Attacked",
             Source::Kind(IntelKind::Dopamisk) => "Dopamisk",
+            Source::Kind(IntelKind::OwnFinds) => "Scans and Jumps",
         }
     }
 

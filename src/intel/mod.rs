@@ -10,6 +10,7 @@
 //! - `website` reads who's in Local where a website has somebody watching, and
 //!   `watched` keeps it.
 //! - `wormholes` keeps those reported, for hours.
+//! - `finds`: those the player's own characters found.
 //! - `lookback` finds those reported before Dopamisk was started.
 //! - `popup`: what's said of a system, for whoever shows it.
 //! - `positions` tells where my characters are.
@@ -17,6 +18,7 @@
 //! - `follow` does it all on a thread, for `panel::intel`.
 
 pub mod chat_log;
+pub mod finds;
 pub mod follow;
 pub mod kills;
 pub mod lookback;

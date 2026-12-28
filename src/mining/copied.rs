@@ -15,6 +15,7 @@ use super::survey::{self, units, Survey};
 use super::table::{system_in, Table};
 use crate::eve_data::sites::Named;
 use crate::eve_data::{sites, universe};
+use crate::scanner::probes::{self, Line};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -98,9 +99,13 @@ pub fn read(text: &str, html: impl FnOnce() -> Option<String>, now: i64) -> Opti
     if let Some(survey) = survey::read(&lines, now) {
         return Some(Copied::Survey(survey));
     }
-    if let Some(results) = lines.iter().map(|l| result(l)).collect::<Option<Vec<_>>>() {
+    if let Some(results) = lines
+        .iter()
+        .map(|l| probes::line(l))
+        .collect::<Option<Vec<_>>>()
+    {
         let single = results.len() == 1;
-        let sites: Vec<(&Found, Named)> = (results.iter())
+        let sites: Vec<(&Line, Named)> = (results.iter())
             .filter_map(|found| Some((found, sites().find(found.name)?)))
             .collect();
         let near = near(&sites);
@@ -146,32 +151,9 @@ fn hold(lines: &[&str]) -> Option<Copied> {
     (!stacks.is_empty()).then_some(Copied::Hold(stacks))
 }
 
-/// A Probe Scanner result.
-struct Found<'a> {
-    id: &'a str,
-    /// "" for one not scanned down.
-    name: &'a str,
-    distance: &'a str,
-}
-
-/// "ABC-123", its group, its kind, its name, the signal and the distance.
-fn result(line: &str) -> Option<Found<'_>> {
-    let fields: Vec<&str> = line.split('\t').collect();
-    let [id, _, _, name, _, distance] = fields[..] else {
-        return None;
-    };
-    let id = id.trim();
-    let (letters, digits) = id.split_once('-')?;
-    let is_id = letters.len() == 3
-        && letters.bytes().all(|b| b.is_ascii_uppercase())
-        && digits.len() == 3
-        && digits.bytes().all(|b| b.is_ascii_digit());
-    is_id.then_some(Found { id, name, distance })
-}
-
 /// The site they're in: the only one so close that EVE wouldn't warp there.
-fn near(sites: &[(&Found, Named)]) -> Option<Near> {
-    let close = |(found, _): &&(&Found, Named)| {
+fn near(sites: &[(&Line, Named)]) -> Option<Near> {
+    let close = |(found, _): &&(&Line, Named)| {
         let distance = found.distance.trim();
         let km = distance.strip_suffix("km").and_then(units);
         let m = || distance.strip_suffix('m').and_then(units);

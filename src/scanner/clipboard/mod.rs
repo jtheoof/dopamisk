@@ -15,6 +15,7 @@ mod wayland;
 mod x11;
 
 use super::parse::{self, Copied};
+use super::probes;
 use crate::intel::positions::now;
 use crate::mining::copied as mining;
 use anyhow::{anyhow, Result};
@@ -77,6 +78,9 @@ impl Put {
 pub enum Found {
     Scan(Copied),
     Mining(mining::Copied),
+    /// The Probe Scanner's results. They may have sites to mine as well,
+    /// which come on their own.
+    Probes(Vec<probes::Found>),
 }
 
 /// What to look for. Nothing is read when it's none.
@@ -90,6 +94,9 @@ pub struct Watched {
     pub surveys: bool,
     /// What's in a mining hold.
     pub holds: bool,
+    /// The Probe Scanner's results, for the wormholes: only if they're copied
+    /// in the game, or it isn't known where they're from.
+    pub probes: bool,
 }
 
 impl Watched {
@@ -329,7 +336,16 @@ impl Watcher {
             if watched.wants(&copied, client.is_some()) {
                 (self.found)(Found::Scan(copied), client);
             }
-        } else if watched.mining || watched.surveys || watched.holds {
+            return;
+        }
+        if watched.probes {
+            if let Some(found) = probes::read(&text) {
+                if let Some(client) = (self.in_game)() {
+                    (self.found)(Found::Probes(found), Some(client));
+                }
+            }
+        }
+        if watched.mining || watched.surveys || watched.holds {
             let html = || watched.mining.then(|| backend.read_html())?;
             let copied = mining::read(&text, html, now());
             let wanted = |c: &mining::Copied| match c {
@@ -458,6 +474,7 @@ mod tests {
             mining: false,
             surveys: false,
             holds: false,
+            probes: false,
         };
         let pilots = |n: usize| Copied::Pilots(vec!["Ana Prime".into(); n]);
         assert!(both.wants(&pilots(2), true));
@@ -536,6 +553,7 @@ mod tests {
                 mining,
                 surveys,
                 holds: false,
+                probes: false,
             };
             let watcher = Watcher {
                 watched: Arc::new(Mutex::new(watched)),

@@ -8,6 +8,7 @@
 //! - `load`: asks EVE's public API and zKillboard, in steps (with
 //!   `crate::pilots`).
 //! - `clipboard`: tells when a list or a d-scan is copied in the game.
+//! - `probes`: the Probe Scanner's results.
 //! - `picture`: a scan as an image, to share.
 //!
 //! Based on Rift's Intel Scanner.
@@ -19,6 +20,7 @@ pub mod load;
 pub mod parse;
 pub mod picture;
 pub mod pilots;
+pub mod probes;
 
 /// `n` with a comma every three digits, as in the game.
 pub fn thousands(n: u64) -> String {

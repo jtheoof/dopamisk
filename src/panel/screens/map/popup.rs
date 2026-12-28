@@ -122,24 +122,23 @@ pub fn wormhole_line(hole: &Wormhole, now: i64, t: &Tokens) -> Div {
         None => (
             icons::wormhole(),
             Rgb(WORMHOLE),
-            ("Wormhole", t.text_strong),
+            (hole.name(), t.text_strong),
             hole.time,
         ),
         Some(closed) => (
             icons::wormhole_closed(),
             t.text_secondary,
-            ("Wormhole closed", t.text_secondary),
+            ("Wormhole closed".to_string(), t.text_secondary),
             closed.time,
         ),
     };
     let icon = icon.size(size::ICON).flex_none();
-    let when = div()
-        .min_w_0()
-        .truncate()
-        .child(format!("{} ago", ago(now - time)));
+    let when = div().flex_none().child(format!("{} ago", ago(now - time)));
+    // With several IDs it may be too long.
+    let name = Truncated::new("wormhole", words.0);
     line()
         .child(icon.text_color(color(ink)))
-        .child(div().flex_none().text_color(color(words.1)).child(words.0))
+        .child(div().min_w_0().text_color(color(words.1)).child(name))
         .child(when.text_color(color(t.text_secondary)))
 }
 

@@ -37,6 +37,7 @@ use crate::config::MapSettings;
 use crate::eve_login::{Known, Login, Use};
 use crate::intel::popup::{Most, Popup};
 use crate::intel::positions::now;
+use crate::intel::source::Source;
 use crate::intel::wormholes::Wormhole;
 use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{self, age_color, notes, Inputs, Mode};
@@ -2458,11 +2459,14 @@ const ANSIBLEXES: &str = "Since 22 September 2026, only pilots of the alliance t
     some of them out. No capitals can, except Rorquals, freighters and jump freighters.\n\
     EVE doesn't say who may use which, or which ones are online.";
 
-/// When a wormhole was reported, and by whom.
+/// When a wormhole was last told of, and by whom.
 fn wormhole_says(hole: &Wormhole, now: i64) -> String {
     let when = format!("{} ago", crate::clock::ago(now - hole.time));
-    let mut lines = vec![format!("Wormhole, reported {when}")];
-    lines.extend(hole.mentions.iter().map(|m| format!("In {}", m.by.name())));
+    let mut lines = vec![format!("{}, {when}", hole.name())];
+    lines.extend(hole.mentions.iter().map(|m| match &m.by {
+        by @ Source::Kind(_) => format!("From {}", by.name()),
+        by => format!("In {}", by.name()),
+    }));
     lines.join("\n")
 }
 

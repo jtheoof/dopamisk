@@ -2009,8 +2009,15 @@ crowd.
 - **Reported before Dopamisk was started**, it's there too: the channels are
   read back for as long as wormholes are kept. Of what's older than an hour
   only the wormholes show: no message, card, alert or sound comes of it.
+- **The player's own finds are wormholes too**, from the source "Scans and
+  Jumps": one in the Probe Scanner's results that a character copied in the
+  game. Nothing opens or sounds for them. One is gone when a later copy
+  hasn't got it, if that surely isn't by a filter or a part of the list:
+  `intel::finds` says how that's told. In doubt it stays.
 - **The picked system's card has a line for it**: the mark, "Wormhole" and
-  "6h 00m ago". For an hour after somebody said that it's closed, that's
+  "6h 00m ago", with the Probe Scanner's ID until the next downtime if the
+  player has it: "Wormhole ABC-123". With several IDs the name is cut short,
+  never the age. For an hour after somebody said that it's closed, that's
   "Wormhole closed 5m ago" in `text-secondary`, the mark struck through.
   With a wormhole and nobody reported, the card says "No recent hostiles".
 
@@ -2311,8 +2318,9 @@ notification about one system opens it on that system's messages.
   `text-secondary` before it, and its name: a speech bubble for chat, a bar
   over a triangle for zKillboard, the shield of the In-Game Threat alert for
   Threats, an envelope for Structures Attacked, a tower with an eye for an
-  intel watcher (a website that watches Local), Dopamisk's logo for its
-  own.
+  intel watcher (a website that watches Local), the scanner's sign for
+  Scans and Jumps (the wormholes that the player's characters found),
+  Dopamisk's logo for its own.
   Threats is Local, the overview and what happens to the player's own
   characters: the words tell them apart. Under 480 px, or with Source Names
   off, the icon is alone. Its tooltip has the name in any case, who and

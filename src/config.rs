@@ -564,6 +564,8 @@ pub enum IntelKind {
     Threats,
     EveNotifications,
     Dopamisk,
+    /// Wormholes that the player's characters found.
+    OwnFinds,
 }
 
 /// What the Notifications window lists, and how.

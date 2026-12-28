@@ -260,6 +260,8 @@ fn watched(config: &Config, mines: bool) -> Watched {
         mining,
         holds: mining && (mines || reminds),
         surveys: mining && mines,
+        // Whoever has neither read wants nothing read.
+        probes: mining || config.scanner.watch_dscans,
     }
 }
 
@@ -298,6 +300,11 @@ fn watch(shared: &Shared, game: &Game, cx: &mut Context<Scanner>) -> Option<Clip
                     // A hangar somewhere else, or a list on a page.
                     if client.is_some() {
                         o.hold_copied(stacks, character, cx);
+                    }
+                }),
+                Found::Probes(found) => s.shared.intel.update(cx, |intel, cx| {
+                    if let Some(character) = &character {
+                        intel.probed(&found, character, cx);
                     }
                 }),
                 Found::Mining(copied) => s.shared.mining.update(cx, |mining, cx| {
