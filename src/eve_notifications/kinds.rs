@@ -586,6 +586,14 @@ impl Pick {
         }
     }
 
+    /// "Sovereignty", or "Shields lost".
+    pub fn label(self) -> &'static str {
+        match self {
+            Pick::Group(group) => group.label(),
+            Pick::Called(_, short) => short,
+        }
+    }
+
     fn types(self) -> impl Iterator<Item = &'static Kind> {
         KINDS.iter().filter(move |k| match self {
             Pick::Group(group) => k.group == group,

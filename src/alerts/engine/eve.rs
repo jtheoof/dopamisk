@@ -41,7 +41,8 @@ impl Engine {
         let mut hits: Vec<(Rc<Message>, Vec<Rule>)> = Vec::new();
         for news in news {
             let message = &news.message;
-            let asks = |r: &&Rule| matches!(&r.when, When::Eve(e) if e.of.contains(&message.group));
+            let asks =
+                |r: &&Rule| matches!(&r.when, When::Eve(e) if e.asks(message.group, &message.kind));
             let mut rules: Vec<Rule> = self.rules.iter().filter(asks).cloned().collect();
             // What's older than that is only in Notifications.
             if rules.is_empty() || !news.alerts {
@@ -175,7 +176,9 @@ mod tests {
     const NOW: i64 = 1_797_711_600;
 
     fn rule(of: &[Group], sound: BuiltIn) -> Rule {
-        Rule::new(When::Eve(Eve { of: of.to_vec() }), sound)
+        let of = of.to_vec();
+        let types = Vec::new();
+        Rule::new(When::Eve(Eve { of, types }), sound)
     }
 
     fn engine(rules: Vec<Rule>) -> Engine {

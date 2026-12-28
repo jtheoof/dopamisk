@@ -21,7 +21,6 @@ use crate::alerts::rules::{Rule, When};
 use crate::config::{Config, IntelKind, IntelWindow, Near};
 use crate::eve_login::{Known, Login, Problem, Use};
 use crate::eve_notifications::book::{Book, News};
-use crate::eve_notifications::kinds::Group;
 use crate::eve_notifications::load::{self, Who};
 use crate::eve_notifications::message::Message;
 use crate::eve_notifications::seen::Seen;
@@ -132,10 +131,10 @@ impl EveNotifications {
         })
     }
 
-    /// The last ones of these groups, or else the last of any, and whether
-    /// they're of these.
-    pub fn latest(&self, of: &[Group]) -> (Vec<Rc<Message>>, bool) {
-        self.book.latest(of)
+    /// The last ones that are asked for, or else the last of any, and whether
+    /// they were asked for.
+    pub fn latest(&self, asks: impl Fn(&Message) -> bool) -> (Vec<Rc<Message>>, bool) {
+        self.book.latest(asks)
     }
 
     /// Whether EVE has told anything yet, also that there's nothing.

@@ -23,7 +23,7 @@ use crate::intel::positions::now;
 use crate::panel::app::show_screen;
 use crate::panel::eve_notifications::{able, Lacks};
 use crate::panel::kit::{
-    content_size, icons, Button, CheckItem, CheckLine, CheckList, Checked, Foot, InputEvent,
+    content_size, icons, Bell, Button, CheckItem, CheckLine, CheckList, Checked, Foot, InputEvent,
     InputState, Link, Note, TextInput, Tone,
 };
 use crate::panel::pilots::{Drawn, Known, Viewer};
@@ -32,6 +32,7 @@ use crate::panel::screens::intel_rows::{self, instead, part, Pointer, Row, Rows}
 use crate::panel::screens::logins;
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::Tokens;
+use crate::panel_bridge::{self, UiRequest};
 use crate::pilots::pictures::Picture;
 
 const TICK: Duration = Duration::from_secs(1);
@@ -155,6 +156,8 @@ impl NotificationsView {
     fn configured(&mut self, cx: &mut Context<Self>) {
         let own = self.shared.config(cx).notifications.clone();
         if own == self.own {
+            // There may be another alert.
+            self.show_kinds(cx);
             return;
         }
         self.rows.set_newest_last(own.newest_last);
@@ -216,6 +219,7 @@ impl NotificationsView {
     /// The Kinds field and its list.
     fn show_kinds(&mut self, cx: &mut Context<Self>) {
         let (groups, types) = (&self.own.left_out, &self.own.left_out_types);
+        let alerts = &self.shared.config(cx).alerts;
         // What EVE has added since has no line of its own.
         let count = |pick: Pick| -> usize {
             let of = |(group, words): &(Group, String)| match pick {
@@ -227,12 +231,18 @@ impl NotificationsView {
         };
         let line = |pick: Pick| {
             let out = kinds::how_much(groups, types, pick);
-            let (label, open) = match pick {
-                Pick::Group(group) => (group.label(), Some(self.kinds_open.contains(&group))),
-                Pick::Called(_, short) => (short, None),
+            let open = match pick {
+                Pick::Group(group) => Some(self.kinds_open.contains(&group)),
+                Pick::Called(..) => None,
+            };
+            let on = alerts.for_eve(pick).is_some();
+            let bell = Bell {
+                on,
+                does: if on { "Edit Alert" } else { "New Alert" }.into(),
             };
             CheckItem::Line(CheckLine {
-                label: label.into(),
+                label: pick.label().into(),
+                bell: Some(bell),
                 open,
                 partly: out.is_none(),
                 inset: open.is_none(),
@@ -249,7 +259,9 @@ impl NotificationsView {
                 std::iter::once(Pick::Group(group)).chain(within)
             })
             .collect();
-        let lines = picks.iter().map(|pick| line(*pick)).collect();
+        let heads = CheckItem::Heads("In the List".into(), "Alert".into());
+        let lines = picks.iter().map(|pick| line(*pick));
+        let lines = std::iter::once(heads).chain(lines).collect();
         let on = |group: &Group| kinds::how_much(groups, types, Pick::Group(*group)) != Some(true);
         let on = Group::ALL.iter().filter(|g| on(g)).count();
         let says = match (on, groups.is_empty() && types.is_empty()) {
@@ -289,6 +301,11 @@ impl NotificationsView {
                         self.kinds_open.insert(group);
                     }
                     self.show_kinds(cx);
+                }
+            }
+            Checked::Bell(i) => {
+                if let Some(pick) = pick(i) {
+                    panel_bridge::request(UiRequest::AlertForEve(pick));
                 }
             }
             Checked::Link => {}
@@ -343,7 +360,7 @@ impl NotificationsView {
                     n.left_out_characters.clone_from(&others)
                 });
             }
-            Checked::Open(_) | Checked::Link => {}
+            Checked::Open(_) | Checked::Bell(_) | Checked::Link => {}
         }
     }
 

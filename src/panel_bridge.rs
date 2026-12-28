@@ -51,6 +51,8 @@ pub enum UiRequest {
     TogglePreviews,
     /// Make an alert for what a watcher sees.
     NewThreatAlert(crate::local_scan::Watch),
+    /// The alert for something EVE notifies of, or a new one for it.
+    AlertForEve(crate::eve_notifications::kinds::Pick),
     /// Save everything, then tell [`handed_over`].
     #[cfg_attr(windows, allow(dead_code))]
     HandOver,

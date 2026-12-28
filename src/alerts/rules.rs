@@ -2,7 +2,7 @@
 //! how it reads as a sentence.
 
 use super::installed;
-use crate::eve_notifications::kinds::Group;
+use crate::eve_notifications::kinds::{self, Group, Pick};
 use crate::local_scan::Watch;
 use crate::notifications::reason;
 use crate::notify::Urgency;
@@ -246,6 +246,12 @@ impl AlertSettings {
     pub fn threats(&self, watch: Watch) -> impl Iterator<Item = &Rule> {
         self.active()
             .filter(move |r| matches!(&r.when, When::Threat(t) if t.of.contains(&watch)))
+    }
+
+    /// The rule that counts for all of `pick`, of what EVE notifies of.
+    pub fn for_eve(&self, pick: Pick) -> Option<&Rule> {
+        self.active()
+            .find(|r| matches!(&r.when, When::Eve(eve) if eve.how_much(pick) == Some(true)))
     }
 
     /// The rule that a notification says it's because of, unless it was
@@ -679,18 +685,71 @@ fn nothing_happens(happens: &Game) -> bool {
     happens.of.is_empty()
 }
 
-/// Any of `of` is what EVE notifies of.
+/// Any of `of`, or of `types`, is what EVE notifies of.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Eve {
     pub of: Vec<Group>,
+    /// Single types of other groups, as EVE calls them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<String>,
 }
 
+/// So many of a group are named in a sentence. More are counted.
+const NAMED: usize = 3;
+
 impl Eve {
+    pub fn of(pick: Pick) -> Self {
+        let mut eve = Eve::default();
+        eve.put(pick, true);
+        eve
+    }
+
+    /// Whether it's for this type.
+    pub fn asks(&self, group: Group, name: &str) -> bool {
+        kinds::has(&self.of, &self.types, group, name)
+    }
+
+    /// All, some or none of it.
+    pub fn how_much(&self, pick: Pick) -> Option<bool> {
+        kinds::how_much(&self.of, &self.types, pick)
+    }
+
+    pub fn put(&mut self, pick: Pick, there: bool) {
+        kinds::put(&mut self.of, &mut self.types, pick, there);
+    }
+
+    /// The groups it's for, or for some of, in their order.
+    pub fn groups(&self) -> impl Iterator<Item = Group> + '_ {
+        let any = |g: &Group| self.how_much(Pick::Group(*g)) != Some(false);
+        Group::ALL.into_iter().filter(any)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.of.is_empty() && self.types.is_empty()
+    }
+
     /// Some of it may cost a structure.
     fn is_urgent(&self) -> bool {
-        let urgent = [Group::Attacked, Group::Sovereignty];
-        urgent.iter().any(|group| self.of.contains(group))
+        self.groups()
+            .any(|group| matches!(group, Group::Attacked | Group::Sovereignty))
+    }
+
+    /// What it's for, after "When EVE notifies you of".
+    fn words(&self) -> Vec<String> {
+        let words = self.groups().flat_map(|group| {
+            if self.of.contains(&group) {
+                return vec![group.words().to_string()];
+            }
+            let within = Pick::within(group).into_iter();
+            let some = within.filter(|pick| self.how_much(*pick) != Some(false));
+            let some: Vec<String> = some.map(|pick| pick.label().to_string()).collect();
+            match some.len() {
+                n if n > NAMED => vec![format!("{n} kinds in {}", group.label())],
+                _ => quoted(&some),
+            }
+        });
+        words.collect()
     }
 }
 
@@ -946,7 +1005,7 @@ impl When {
                 Some("Choose what sets it off.")
             }
             When::Threat(_) => None,
-            When::Eve(e) if e.of.is_empty() => Some("Choose what EVE notifies you of."),
+            When::Eve(e) if e.is_empty() => Some("Choose what EVE notifies you of."),
             When::Eve(_) => None,
         }
     }
@@ -1042,10 +1101,10 @@ impl When {
                 }
             }
             When::Eve(e) => {
-                let of: Vec<String> = e.of.iter().map(|g| g.words().to_string()).collect();
+                let of = e.words();
                 match &of[..] {
                     [] => "When EVE notifies you of …".to_string(),
-                    _ if e.of == [Group::Other] => {
+                    _ if e.of == [Group::Other] && e.types.is_empty() => {
                         "When EVE notifies you of news that's in no other group".to_string()
                     }
                     of => format!("When EVE notifies you of {}", any_of(of)),
@@ -1578,7 +1637,9 @@ mod tests {
         "#;
         let rule: Rule = toml::from_str(toml).unwrap();
         let of = vec![Group::Attacked, Group::RunningLow];
-        assert_eq!(rule.when, When::Eve(Eve { of }));
+        let types = Vec::new();
+        assert_eq!(rule.when, When::Eve(Eve { of, types }));
+        assert!(!toml::to_string(&rule).unwrap().contains("types"));
         assert_eq!(
             rule.when.sentence(),
             "When EVE notifies you of attacked structures or structures running low"
@@ -1587,13 +1648,59 @@ mod tests {
             rule.then(),
             "Show a notification, at most once in 1 hour for the same thing"
         );
-        let wars = When::Eve(Eve {
-            of: vec![Group::Wars],
-        });
+        let wars = When::Eve(Eve::of(Pick::Group(Group::Wars)));
         assert_eq!(rule.when.usual_urgency(), Urgency::Critical);
         assert_eq!(wars.usual_urgency(), Urgency::Normal);
         assert_eq!(wars.usual_pause(), 3600);
         let none = When::Eve(Eve::default());
         assert!(none.problem().is_some() && wars.problem().is_none());
+    }
+
+    #[test]
+    fn an_alert_for_single_types() {
+        let toml = r#"
+            popup = true
+            when = { what = "eve", of = ["wars"], types = ["StructureFuelAlert"] }
+        "#;
+        let rule: Rule = toml::from_str(toml).unwrap();
+        let When::Eve(eve) = &rule.when else {
+            panic!("{rule:?}");
+        };
+        assert!(eve.asks(Group::RunningLow, "StructureFuelAlert"));
+        assert!(eve.asks(Group::Wars, "WarDeclared"));
+        assert!(!eve.asks(Group::RunningLow, "StructureWentLowPower"));
+        assert_eq!(
+            rule.when.sentence(),
+            "When EVE notifies you of “Low on fuel” or wars"
+        );
+        // It's written as it was read.
+        let again: Rule = toml::from_str(&toml::to_string(&rule).unwrap()).unwrap();
+        assert_eq!(again, rule);
+
+        let shield = Pick::within(Group::Attacked)[1];
+        let one = When::Eve(Eve::of(shield));
+        assert_eq!(one.usual_urgency(), Urgency::Critical);
+        assert!(one.problem().is_none());
+        // All but one of a group are too many to name.
+        let mut most = Eve::of(Pick::Group(Group::Moons));
+        most.put(Pick::within(Group::Moons)[0], false);
+        let count = Pick::within(Group::Moons).len() - 1;
+        let says = format!("When EVE notifies you of {count} kinds in Moon Mining");
+        assert_eq!(When::Eve(most).sentence(), says);
+
+        // The alert for all of what's picked, if it's on.
+        let fuel = Pick::within(Group::RunningLow)[0];
+        let rule = Rule {
+            when: When::Eve(Eve::of(fuel)),
+            ..rule
+        };
+        let mut settings = AlertSettings {
+            rules: vec![rule.clone()],
+            ..Default::default()
+        };
+        assert_eq!(settings.for_eve(fuel), Some(&rule));
+        assert_eq!(settings.for_eve(Pick::Group(Group::RunningLow)), None);
+        settings.rules[0].enabled = false;
+        assert_eq!(settings.for_eve(fuel), None);
     }
 }

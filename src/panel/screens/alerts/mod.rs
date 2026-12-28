@@ -208,6 +208,22 @@ impl Screen for Alerts {
                 let draft = Draft::filled(0, draft::threat(*watch), Step::Details);
                 self.lead_to(draft, cx);
             }
+            UiRequest::AlertForEve(pick) => {
+                let rule = self.shared.config(cx).alerts.for_eve(*pick).cloned();
+                let draft = match rule {
+                    Some(rule) => Draft::change(0, rule),
+                    None => {
+                        // What sets it off is known, unless nobody's logged in.
+                        let lacks = eve::Lacks::of(&self.shared.logins.read(cx).known);
+                        let step = match lacks.is_some_and(|l| l.is_all()) {
+                            true => Step::Details,
+                            false => Step::Does,
+                        };
+                        Draft::filled(0, draft::eve(*pick), step)
+                    }
+                };
+                self.lead_to(draft, cx);
+            }
             UiRequest::NewAlertFor(id) => {
                 let systems = &crate::eve_data::universe().systems;
                 let Some(system) = systems.iter().find(|s| s.id == *id) else {
@@ -230,7 +246,12 @@ impl Screen for Alerts {
         use UiRequest::*;
         matches!(
             request,
-            EditAlert(_) | EditAlertOf(_) | EditTackled | NewAlertFor(_) | NewThreatAlert(_)
+            EditAlert(_)
+                | EditAlertOf(_)
+                | EditTackled
+                | NewAlertFor(_)
+                | NewThreatAlert(_)
+                | AlertForEve(_)
         )
     }
 
@@ -917,8 +938,10 @@ impl Alerts {
         // up shows what it looks like.
         let example = match &rule.when {
             When::Eve(eve) => {
-                let of = eve.of.first().copied().unwrap_or(Group::Attacked);
-                examples::of(of, now() - EXAMPLE_AGE)
+                let of = eve.groups().next().unwrap_or(Group::Attacked);
+                // There isn't one for each type.
+                let example = examples::of(of, now() - EXAMPLE_AGE);
+                example.filter(|m| eve.is_empty() || eve.asks(m.group, &m.kind))
             }
             _ => None,
         };
