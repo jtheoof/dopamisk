@@ -407,7 +407,7 @@ impl AlertsView {
 
     /// Where our own notifications are.
     fn notifications(&self, narrow: bool, window: &Window, cx: &Context<Self>) -> Section {
-        let section = Section::new("Notifications");
+        let section = Section::new("On Screen");
         if layer::screens(cx).read(cx).supported() == Some(false) {
             return section.child(Note::new(
                 "They can't show over the game on this desktop, so desktop notifications are \

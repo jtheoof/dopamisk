@@ -2250,7 +2250,8 @@ what moves may still be there. So that it stays worth it:
 ## Intel
 
 All the intel there is: what the intel channels say, kills, what the
-player's clients saw, what EVE notifies of and what Dopamisk says of itself. A
+player's clients saw, structures that EVE says are attacked and what Dopamisk
+says of itself. What else EVE notifies of is in Notifications. A
 notification interrupts and goes; Intel keeps what it said. It's one view
 in two places over the same intel: **Systems**, where hostiles are, over the
 map (see Map), and **Messages**, what came in, word for word, in its window.
@@ -2263,7 +2264,7 @@ notification about one system opens it on that system's messages.
 - **Every piece says where it's from**, by an icon of 14 px in
   `text-secondary` before it, and its name: a speech bubble for chat, a bar
   over a triangle for zKillboard, the shield of the In-Game Threat alert for
-  Threats, an envelope for EVE Notifications, a tower with an eye for an
+  Threats, an envelope for Attacked Structures, a tower with an eye for an
   intel watcher (a website that watches Local), Dopamisk's logo for its
   own.
   Threats is Local, the overview and what happens to the player's own
@@ -2294,9 +2295,9 @@ notification about one system opens it on that system's messages.
   not a search.
 - **What's listed**: a source that's unticked is gone, also what an alert asked
   for of it, and what's new doesn't count it: one rule is easier to trust, and
-  the notification came all the same. How near leaves out neither what an
-  alert asked for nor what EVE notifies of, which is the player's own; with
-  "Only Alerts" an alert has to have asked. A message that names no system
+  the notification came all the same. How near never leaves out what an
+  alert asked for; with "Only Alerts" an alert has to have asked. All that
+  EVE says of the player's own is in Notifications, however far. A message that names no system
   is always there: how near it is can't be known.
 - **A number, or a dot.** On the icon's corner, 16 px high, in the map's
   dark colour on `primary`: how much of what alerts asked for is new, also
@@ -2314,8 +2315,9 @@ notification about one system opens it on that system's messages.
   showed when an alert went off, however that told of it: "3 hostiles in
   Local". Who they are comes into it as it's read, which is nothing new to
   count.
-- **What EVE notifies of** has the `warning` icon for a structure of the
-  player's in danger. If EVE can't be asked for some character, the Sources
+- **What EVE notifies of** is only here if a structure of the player's, or
+  sovereignty, is in danger in a system: that's for whoever is near. It has the
+  `warning` icon. If EVE can't be asked for some character, the Sources
   list says so in `text-secondary`, as nobody may miss it; only an alert that
   can't go off says it in `negative`.
 - **Rows wait for the pointer to rest**, and stay where they are under it or
@@ -2323,6 +2325,56 @@ notification about one system opens it on that system's messages.
 - **With nothing to list** it says why, with one button that helps: "Show All
   Sources", "Show All of New Eden", "Choose Intel Channels" or "Open Alerts". A
   search that only matches what's farther away says that.
+
+## Notifications
+
+All that EVE has told the characters who are logged in, as far back as EVE
+still has it, in a window of its own: a list to look things up in. Intel is
+for what's near and now, and only has the attacks among these.
+
+- **Its icon** is the envelope, which stands for what EVE notifies of
+  everywhere. The number on its corner is how many are new, of those the
+  window's filters let in: all of them, as there's nothing else in it.
+- **Bands** of 24 px part the days, by EVE time: Today, Yesterday, then the
+  date. Over them, **Under Attack** has what goes on, one row for each
+  structure: until the time EVE gave is over, or for an hour after the last
+  it told of if it gave none. What else EVE told of the same attack is in its
+  row, which a press opens, also if similar ones aren't grouped.
+- **What happened** is in the game's own words, shortened to fit a row:
+  "Standings decreased", "Under attack", "Ownership transferred".
+- **A row** is 48 px: a dot if it's new, the picture of what it's about
+  (32 px: the structure, a logo or a portrait, or the envelope), what happened
+  in `text-strong`, to what, and the system in `primary`, which leads to the
+  map; the picture is of whoever sent it if it's about no thing, such as the
+  logo of a faction or an NPC corporation that changed a standing; below it its name, by whom and the rest in `text-secondary`. At the
+  right how long until what's next ("**1d 4h** until attackable"), whom it was
+  told, as portraits of 20 px, and when. One told to several characters is
+  one row.
+- **What's in danger** has the alert icon and what happened in `negative`. What
+  goes on also has a 2 px edge and a ground that's a bit red, and only `text`
+  and `text-strong` beside the red.
+- **What says the same is one row**, from three on: how many there are is
+  after the name, with the caret ("24 times"), in `text-secondary`; since when,
+  and how much each or in all, are below. A press opens it, the last three
+  first, on `surface-sunken`. Structures handed to one corporation within an
+  hour of each other are one row too, whichever they are and with others in
+  between: "Ownership transferred to Example Corp", with "5 structures" and
+  the picture of their type if it's the same. Opened, each has its name and
+  system. "Group Similar Notifications" in the window menu turns it off.
+- **Under 640 px** the time that's left has no words, so that what happened
+  isn't cut.
+- **Under 480 px** the filters are under the search, one portrait stands for
+  those told, and the type of a structure is left to its picture. A row that stands for several has only their number
+  beside what happened: whom it's about is below.
+- **Kinds** lists the groups, each with what's in it under a caret, and
+  **Characters** those who are logged in. What's left out isn't counted as new.
+  An alert comes all the same.
+- **A text that Dopamisk can't read** shows its title alone: never a number that
+  may be wrong.
+- **What's been seen** is kept as one time for each character's ID, nothing
+  else. The first time, all that's there counts as seen.
+- **With nothing to list** it says so in the middle: that EVE has nothing yet,
+  or that nobody is logged in, with "Log In with EVE".
 
 ## Responsiveness
 
@@ -2452,8 +2504,8 @@ text).
 - EVE's own themes are changed in the game, not here (2026-12-26).
 - Dopamisk follows "Only tint active window's background"; it ignores
   "Match theme to active ship" (2026-12-17).
-- Compact mode is for the window with lists of messages, Intel, from the
-  window menu (2026-12-21).
+- Compact mode is for the windows with lists of messages, Intel and
+  Notifications, from the window menu (2026-12-21).
   Before that there was to be none (2026-12-17).
 - Menu items are at detail size: their capitals are 10 px, as in the client
   (2026-12-21).

@@ -91,7 +91,10 @@ impl Picture {
     /// The picture, `side` pixels a side. None: no answer, or there's none.
     pub fn load(self, side: u32, ask: &Asker) -> Option<Pixels> {
         let file = self.file(&folder());
-        let pixels = |bytes: &[u8], side| pixels(bytes, side, matches!(self, Picture::Ore(_)));
+        let pixels = |bytes: &[u8], side| {
+            let is_none = !bytes.is_empty() && self.stands_for_none(bytes, ask);
+            (!is_none).then(|| pixels(bytes, side, matches!(self, Picture::Ore(_))))?
+        };
         let kept = || std::fs::read(&file).ok();
         if let Some(bytes) = self.is_fresh(&file).then(kept).flatten() {
             // An empty file: the server has none.
@@ -121,6 +124,30 @@ impl Picture {
             }
         }
         pixels
+    }
+}
+
+/// A corporation there isn't.
+const NOBODY: Picture = Picture::Corporation(1);
+
+impl Picture {
+    /// The server has a star for each corporation and faction without a
+    /// logo, which says nothing. It's told by asking for nobody's, once.
+    fn stands_for_none(self, bytes: &[u8], ask: &Asker) -> bool {
+        // Those of players all have one.
+        let Picture::Corporation(500_000..600_000 | 1_000_000..2_000_000) = self else {
+            return false;
+        };
+        let file = NOBODY.file(&folder());
+        let kept = NOBODY.is_fresh(&file).then(|| std::fs::read(&file).ok());
+        let star = kept.flatten().or_else(|| {
+            let star = ask.api.image(&NOBODY.path())?;
+            if let Err(e) = keep(&file, &star) {
+                eprintln!("Couldn't keep a picture: {e}");
+            }
+            Some(star)
+        });
+        star.is_some_and(|star| star == bytes)
     }
 }
 

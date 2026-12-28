@@ -381,6 +381,9 @@ pub struct Config {
     /// Sites to mine: where they're from.
     #[serde(default)]
     pub mining: MiningSettings,
+    /// The Notifications window.
+    #[serde(default)]
+    pub notifications: NotificationSettings,
     /// The filters in Assets.
     #[serde(default)]
     pub assets: AssetSettings,
@@ -556,6 +559,53 @@ pub enum IntelKind {
     Threats,
     EveNotifications,
     Dopamisk,
+}
+
+/// What the Notifications window lists, and how.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotificationSettings {
+    pub compact: bool,
+    pub newest_last: bool,
+    /// Those that say the same are one row.
+    pub grouped: bool,
+    /// Structures, logos and portraits, from EVE's servers.
+    pub pictures: bool,
+    /// What isn't listed: groups, and single types of the others, as EVE
+    /// calls them. Those that are new are listed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<crate::eve_notifications::kinds::Group>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_out_types: Vec<String>,
+    /// Whose aren't listed, by their IDs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_out_characters: Vec<u64>,
+}
+
+impl NotificationSettings {
+    /// Whether notifications of this type are listed.
+    pub fn lists(&self, group: crate::eve_notifications::kinds::Group, name: &str) -> bool {
+        !crate::eve_notifications::kinds::has(&self.left_out, &self.left_out_types, group, name)
+    }
+
+    /// Whether what these were told is listed: one of them does.
+    pub fn lists_whose(&self, to: &[(u64, String)]) -> bool {
+        (to.iter()).any(|(id, _)| !self.left_out_characters.contains(id))
+    }
+}
+
+impl Default for NotificationSettings {
+    fn default() -> Self {
+        NotificationSettings {
+            compact: false,
+            newest_last: false,
+            grouped: true,
+            pictures: true,
+            left_out: Vec::new(),
+            left_out_types: Vec::new(),
+            left_out_characters: Vec::new(),
+        }
+    }
 }
 
 impl Default for IntelWindow {
@@ -1625,6 +1675,7 @@ impl Config {
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
             mining: MiningSettings::default(),
+            notifications: NotificationSettings::default(),
             assets: AssetSettings::default(),
             windows: BTreeMap::new(),
         }
@@ -2123,6 +2174,7 @@ mod tests {
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
             mining: MiningSettings::default(),
+            notifications: NotificationSettings::default(),
             assets: AssetSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 1000,
@@ -2198,6 +2250,7 @@ mod tests {
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
             mining: MiningSettings::default(),
+            notifications: NotificationSettings::default(),
             assets: AssetSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 1000,
@@ -2272,6 +2325,7 @@ mod tests {
             map: MapSettings::default(),
             scanner: ScannerSettings::default(),
             mining: MiningSettings::default(),
+            notifications: NotificationSettings::default(),
             assets: AssetSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 4147,

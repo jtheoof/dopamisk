@@ -32,6 +32,8 @@ pub enum UiRequest {
     ShowAssets(u32),
     /// Show the Mining window, opened or raised.
     ShowMining,
+    /// Show the Notifications window, opened or raised.
+    ShowNotifications,
     /// Show Settings > EVE > Sync, opened or raised.
     ShowSync,
     /// Edit the alert that a notification is from, by its card's ID.

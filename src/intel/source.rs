@@ -30,7 +30,7 @@ impl Source {
             Source::Kind(IntelKind::OtherChats) => "Other Chats",
             Source::Kind(IntelKind::ZKillboard) => "zKillboard",
             Source::Kind(IntelKind::Threats) => "Threats",
-            Source::Kind(IntelKind::EveNotifications) => "EVE Notifications",
+            Source::Kind(IntelKind::EveNotifications) => "Structures Attacked",
             Source::Kind(IntelKind::Dopamisk) => "Dopamisk",
         }
     }

@@ -1,11 +1,13 @@
-//! What EVE notifies my characters of, for the alerts and the Intel window:
+//! What EVE notifies my characters of, for the Notifications window, the
+//! alerts and the Intel window:
 //! `crate::eve_notifications`, kept on the UI thread for as long as the app
 //! runs. The asking is done on other threads. Those who show them observe
 //! the entity, and what's new is an [`Event`].
 //!
-//! EVE is asked only while somebody wants to know: an alert that's on, the
-//! Intel window, or the form where one is made. Not more often than it has
-//! new ones. A character whose login doesn't allow it isn't asked for.
+//! EVE is asked all the time, for the count of new ones on the window's icon.
+//! In the process of a window that runs by itself it's only asked for what
+//! that shows. Not more often than it has new ones. A character
+//! whose login doesn't allow it isn't asked for.
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -22,6 +24,7 @@ use crate::eve_notifications::book::{Book, News};
 use crate::eve_notifications::kinds::Group;
 use crate::eve_notifications::load::{self, Who};
 use crate::eve_notifications::message::Message;
+use crate::eve_notifications::seen::Seen;
 use crate::intel::positions::now;
 use crate::waypoint::listed;
 
@@ -35,13 +38,15 @@ const RETRY: i64 = 300;
 /// How often the keyring is looked in again when it can't be read.
 const LOOK: i64 = 60;
 /// So many times in a row without any answer is an hour.
-const SILENT: u32 = 12;
+const SILENT_FOR: u32 = 12;
+/// What's said once it didn't answer for anybody.
+pub const SILENT: &str = "EVE didn't answer. Dopamisk asks again in a few minutes.";
 /// A question that's answered before that doesn't show: it would only
 /// flicker.
 const BUSY_AFTER: Duration = Duration::from_millis(150);
 
 pub enum Event {
-    /// These are for the Intel window, and some of them for the alerts. The oldest
+    /// These are of the last day, and some of them for the alerts. The oldest
     /// first.
     Came(Rc<Vec<News>>),
     /// These characters logged out: what only they were told goes.
@@ -50,14 +55,23 @@ pub enum Event {
     Silent,
 }
 
+/// Where they're shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Shown {
+    Window,
+    Form,
+}
+
 pub struct EveNotifications {
     store: Entity<Store>,
     logins: Entity<Logins>,
     book: Book,
-    /// The process of one feature leaves the alerts to the panel's.
-    has_alerts: bool,
-    /// The form for an alert shows them.
-    shown: bool,
+    seen: Seen,
+    /// It counts the new ones. The process of one feature leaves that to the
+    /// panel's.
+    counts: bool,
+    /// The Notifications window, and the form for an alert, show them.
+    shown: HashSet<Shown>,
     /// Somebody wanted them, the last time it was looked.
     wanted: bool,
     asking: bool,
@@ -83,7 +97,7 @@ impl EveNotifications {
     pub fn start(
         store: &Entity<Store>,
         logins: &Entity<Logins>,
-        has_alerts: bool,
+        counts: bool,
         cx: &mut App,
     ) -> Entity<EveNotifications> {
         cx.new(|cx| {
@@ -99,8 +113,9 @@ impl EveNotifications {
                 store: store.clone(),
                 logins: logins.clone(),
                 book: Book::default(),
-                has_alerts,
-                shown: false,
+                seen: Seen::read(crate::paths::log_dir().join("notifications-seen.json")),
+                counts,
+                shown: HashSet::new(),
                 wanted: false,
                 asking: false,
                 busy_shown: false,
@@ -133,10 +148,34 @@ impl EveNotifications {
         self.silent > 0
     }
 
-    /// A form that shows them is open, or it isn't any more.
-    pub fn show(&mut self, shown: bool, cx: &mut Context<Self>) {
-        if self.shown != shown {
-            self.shown = shown;
+    /// All that EVE has told, the newest first.
+    pub fn all(&self) -> &[Rc<Message>] {
+        self.book.all()
+    }
+
+    /// Whether the player hasn't seen it.
+    pub fn is_new(&self, message: &Message) -> bool {
+        self.seen.is_new(message)
+    }
+
+    /// The player saw these.
+    pub fn see<'a>(
+        &mut self,
+        messages: impl IntoIterator<Item = &'a Message>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.seen.see(messages) {
+            cx.notify();
+        }
+    }
+
+    /// They're shown there, or not any more.
+    pub fn show(&mut self, there: Shown, shown: bool, cx: &mut Context<Self>) {
+        let changed = match shown {
+            true => self.shown.insert(there),
+            false => self.shown.remove(&there),
+        };
+        if changed {
             self.ask(cx);
         }
     }
@@ -144,8 +183,7 @@ impl EveNotifications {
     /// Ask EVE, if somebody wants to know and it's time.
     fn ask(&mut self, cx: &mut Context<Self>) {
         let config = self.store.read(cx).config();
-        let wanted = self.shown || is_wanted(config, self.has_alerts);
-        if !wanted {
+        if !self.counts && self.shown.is_empty() && !is_in_intel(config) {
             if std::mem::take(&mut self.wanted) {
                 // What comes after this isn't news either.
                 self.book.pause();
@@ -191,8 +229,12 @@ impl EveNotifications {
             true => self.silent + 1,
             false => 0,
         };
+        let answered = answer.answered.clone();
         let refused = answer.problems.values().any(|p| *p != Problem::NoAnswer);
         let news = self.book.take(answer, now);
+        for id in answered {
+            self.seen.begin(id, self.book.all(), now);
+        }
         if std::mem::take(&mut self.forget) {
             self.book.forget_names();
         }
@@ -207,7 +249,7 @@ impl EveNotifications {
             cx.emit(Event::LoggedOut(Rc::new(gone)));
         }
         let config = self.store.read(cx).config();
-        if self.silent == SILENT && self.has_alerts && has_alert(config) {
+        if self.silent == SILENT_FOR && self.counts && has_alert(config) {
             cx.emit(Event::Silent);
         }
         if refused {
@@ -245,9 +287,10 @@ impl EveNotifications {
     fn drop_logged_out(&mut self, cx: &App) -> HashSet<u64> {
         let known = &self.logins.read(cx).known;
         // A keyring that's locked again doesn't log anybody out.
-        let Known::Read(_) = known else {
+        let Known::Read(logins) = known else {
             return HashSet::new();
         };
+        self.seen.keep_only(&logins.iter().map(|l| l.id).collect());
         let left: HashSet<u64> = able(known).into_iter().map(|w| w.id).collect();
         let before = self.asked.len();
         self.asked.retain(|w| left.contains(&w.id));
@@ -264,17 +307,16 @@ fn has_alert(config: &Config) -> bool {
     config.alerts.active().any(eve)
 }
 
-/// Whether an alert or an Intel window wants them.
-fn is_wanted(config: &Config, has_alerts: bool) -> bool {
+/// Whether an Intel window lists the attacks among them.
+fn is_in_intel(config: &Config) -> bool {
     let in_a_window = |w: &IntelWindow| {
         w.near != Near::Alerts && !w.left_out.contains(&IntelKind::EveNotifications)
     };
-    let listed = config.intel.windows.iter().any(in_a_window);
-    listed || (has_alerts && has_alert(config))
+    config.intel.windows.iter().any(in_a_window)
 }
 
 /// Those whose login allows it.
-fn able(known: &Known) -> Vec<Who> {
+pub fn able(known: &Known) -> Vec<Who> {
     let logins = match known {
         Known::Read(logins) => &logins[..],
         _ => &[],
@@ -356,24 +398,16 @@ impl Lacks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::alerts::rules::{BuiltIn, Eve};
 
     #[test]
-    fn asks_only_for_who_wants_to_know() {
+    fn a_map_by_itself_asks_for_what_it_lists() {
         let mut config = Config::build_default(1920, 1080);
-        assert!(is_wanted(&config, true), "the Intel window lists them");
-        config.intel.windows[0].left_out = vec![IntelKind::EveNotifications];
-        assert!(!is_wanted(&config, true));
-        let of = vec![Group::Attacked];
-        let rule = Rule::new(When::Eve(Eve { of }), BuiltIn::Bell);
-        config.alerts.rules.push(rule);
-        assert!(is_wanted(&config, true));
-        assert!(!is_wanted(&config, false), "another process has the alerts");
-        config.alerts.rules[0].enabled = false;
-        assert!(!is_wanted(&config, true));
-        config.intel.windows[0].left_out.clear();
+        assert!(is_in_intel(&config));
         config.intel.windows[0].near = Near::Alerts;
-        assert!(!is_wanted(&config, true));
+        assert!(!is_in_intel(&config));
+        config.intel.windows[0].near = Near::Everywhere;
+        config.intel.windows[0].left_out = vec![IntelKind::EveNotifications];
+        assert!(!is_in_intel(&config));
     }
 
     #[test]

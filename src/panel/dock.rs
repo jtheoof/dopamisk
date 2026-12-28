@@ -493,12 +493,14 @@ impl Bar {
         let hidden = panel.read(cx).dock.hidden;
         let shared = &panel.read(cx).shared;
         let (happened, store) = (shared.happened.clone(), shared.store.clone());
+        let eve = shared.eve.clone();
         let subs = vec![
             cx.observe_in(&panel, window, |bar, panel, window, cx| {
                 bar.hide(panel.read(cx).dock.hidden, window);
                 cx.notify();
             }),
             cx.observe(&happened, |_, _, cx| cx.notify()),
+            cx.observe(&eve, |_, _, cx| cx.notify()),
             // What an Intel window shows, which its number goes by, and the
             // icons' order.
             cx.observe(&store, |_, _, cx| cx.notify()),

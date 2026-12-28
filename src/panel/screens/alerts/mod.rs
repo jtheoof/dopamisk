@@ -997,7 +997,9 @@ impl Alerts {
             Page::Form(d) => self.visible && d.kind() == Some(Kind::Eve) && details(d),
             Page::Rules | Page::Tackled => false,
         };
-        self.shared.eve.update(cx, |eve, cx| eve.show(lists, cx));
+        self.shared
+            .eve
+            .update(cx, |eve, cx| eve.show(eve::Shown::Form, lists, cx));
     }
 
     /// The watchers whose details are in sight, with what sets where they

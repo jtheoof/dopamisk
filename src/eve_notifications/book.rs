@@ -9,8 +9,8 @@ use super::load::{Answer, Before};
 use super::message::Message;
 
 pub const DAY: i64 = 86_400;
-/// The last ones of each group are kept, however old: to see that they come,
-/// on a day without any.
+/// As many are shown where an alert is made, however old: to see that they
+/// come, on a day without any.
 pub const LATEST: usize = 3;
 /// How old what alerts may be, in seconds: in the first answer, where it's
 /// from before Dopamisk asked, and after that, when ESI may not have
@@ -22,7 +22,7 @@ pub fn is_recent(time: i64, now: i64) -> bool {
     now - time < DAY
 }
 
-/// Something for the Intel window, and maybe an alert.
+/// Something of the last day, and maybe for an alert.
 #[derive(Debug, Clone)]
 pub struct News {
     pub message: Rc<Message>,
@@ -47,7 +47,7 @@ impl Book {
         self.before.clone()
     }
 
-    /// Take in what EVE said. Returns what of it is for the Intel window, the oldest
+    /// Take in what EVE said. Returns what of it is of the last day, the oldest
     /// first.
     pub fn take(&mut self, answer: Answer, now: i64) -> Vec<News> {
         let mut news = Vec::new();
@@ -88,19 +88,12 @@ impl Book {
         self.answered.extend(answer.answered);
         (self.before.names, self.before.closed) = (answer.names, answer.closed);
         self.messages.sort_by_key(|m| std::cmp::Reverse(m.time));
-        self.tidy(now);
         news
     }
 
-    /// Forget those that aren't shown anywhere any more. Their IDs stay
-    /// known: EVE tells of them for weeks.
-    fn tidy(&mut self, now: i64) {
-        let mut each = std::collections::HashMap::new();
-        self.messages.retain(|m| {
-            let count: &mut usize = each.entry(m.group).or_default();
-            *count += 1;
-            *count <= LATEST || is_recent(m.time, now)
-        });
+    /// All of them, the newest first.
+    pub fn all(&self) -> &[Rc<Message>] {
+        &self.messages
     }
 
     /// The last ones of these groups. If there's none, the last of any, and
@@ -214,7 +207,10 @@ mod tests {
         book.pause();
         let news = book.take(answer(&[1], vec![new(8, 50 * 60)]), NOW);
         assert_eq!(told(&news), [(8, false, false)]);
-        assert!(book.before().known.contains(&4), "known, though not kept");
+        // No news, but there to look up.
+        let mut all: Vec<u64> = book.all().iter().map(|m| m.id).collect();
+        all.sort();
+        assert_eq!(all, [1, 2, 3, 4, 5, 6, 7, 8]);
     }
 
     #[test]

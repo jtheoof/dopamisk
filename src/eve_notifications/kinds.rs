@@ -571,6 +571,76 @@ pub const KINDS: &[Kind] = &[
     kind("TutorialMsg", Other, "Tutorial"),
 ];
 
+/// Something the player can pick: a group, or what's called the same in it,
+/// which may be several types.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Pick {
+    Group(Group),
+    Called(Group, &'static str),
+}
+
+impl Pick {
+    pub fn group(self) -> Group {
+        match self {
+            Pick::Group(group) | Pick::Called(group, _) => group,
+        }
+    }
+
+    fn types(self) -> impl Iterator<Item = &'static Kind> {
+        KINDS.iter().filter(move |k| match self {
+            Pick::Group(group) => k.group == group,
+            Pick::Called(group, short) => (k.group, k.short) == (group, short),
+        })
+    }
+
+    /// What there is to pick in a group, each once, in the order of the types.
+    pub fn within(group: Group) -> Vec<Pick> {
+        let mut all: Vec<Pick> = Vec::new();
+        for kind in KINDS.iter().filter(|k| k.group == group) {
+            let pick = Pick::Called(group, kind.short);
+            if !all.contains(&pick) {
+                all.push(pick);
+            }
+        }
+        all
+    }
+}
+
+/// Whether a type is among these: groups, and single types of others.
+pub fn has(groups: &[Group], types: &[String], group: Group, name: &str) -> bool {
+    groups.contains(&group) || types.iter().any(|t| t.eq_ignore_ascii_case(name.trim()))
+}
+
+/// How much of `pick` is among them: all, some or none of it.
+pub fn how_much(groups: &[Group], types: &[String], pick: Pick) -> Option<bool> {
+    let mut there = pick.types().map(|k| has(groups, types, k.group, k.name));
+    let first = there.next().unwrap_or(false);
+    there.all(|there| there == first).then_some(first)
+}
+
+/// Put `pick` among them, or take it out. A group that's all there is one
+/// again.
+pub fn put(groups: &mut Vec<Group>, types: &mut Vec<String>, pick: Pick, there: bool) {
+    let group = pick.group();
+    let is = |kind: &Kind, name: &String| name.eq_ignore_ascii_case(kind.name);
+    if groups.contains(&group) {
+        groups.retain(|g| *g != group);
+        types.extend(Pick::Group(group).types().map(|k| k.name.to_string()));
+    }
+    types.retain(|name| !pick.types().any(|k| is(k, name)));
+    if there {
+        types.extend(pick.types().map(|k| k.name.to_string()));
+    }
+    if Pick::Group(group)
+        .types()
+        .all(|k| types.iter().any(|name| is(k, name)))
+    {
+        types.retain(|name| !Pick::Group(group).types().any(|k| is(k, name)));
+        groups.push(group);
+        groups.sort_by_key(|g| *g as usize);
+    }
+}
+
 /// The type called so. EVE has one with a blank after its name.
 pub fn find(name: &str) -> Option<&'static Kind> {
     let name = name.trim();
@@ -650,6 +720,37 @@ mod tests {
                 kind.short.len() <= 44 && !kind.short.ends_with('.'),
                 "{kind:?}"
             );
+        }
+    }
+
+    #[test]
+    fn groups_and_single_types_are_picked() {
+        let (mut groups, mut types) = (vec![Moons], Vec::new());
+        let ready = Pick::Called(Moons, "Extraction finished");
+        put(&mut groups, &mut types, ready, false);
+        assert_eq!((groups.len(), types.len()), (0, 4));
+        let much = |groups: &[Group], types: &[String], pick| how_much(groups, types, pick);
+        assert_eq!(much(&groups, &types, Pick::Group(Moons)), None);
+        assert_eq!(much(&groups, &types, ready), Some(false));
+        assert!(has(&groups, &types, Moons, "MoonminingLaserFired"));
+        assert!(!has(&groups, &types, Moons, "MoonminingExtractionFinished"));
+        // All of it is the group again, also what EVE adds to it.
+        put(&mut groups, &mut types, ready, true);
+        assert_eq!((groups.clone(), types.len()), (vec![Moons], 0));
+        assert!(has(&groups, &types, Moons, "MoonminingPaused"));
+        // Six types are called the same.
+        let declared = Pick::Called(Wars, "War declared");
+        put(&mut groups, &mut types, declared, true);
+        assert!(has(&groups, &types, Wars, "CorpWarDeclaredMsg") && types.len() == 6);
+        put(&mut groups, &mut types, Pick::Group(Wars), true);
+        assert_eq!((groups.clone(), types.len()), (vec![Moons, Wars], 0));
+        put(&mut groups, &mut types, Pick::Group(Wars), false);
+        assert_eq!((groups, types.len()), (vec![Moons], 0));
+        for group in Group::ALL {
+            let within = Pick::within(group);
+            assert!(!within.is_empty());
+            let unique: HashSet<&Pick> = within.iter().collect();
+            assert_eq!(unique.len(), within.len());
         }
     }
 

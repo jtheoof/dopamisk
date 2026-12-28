@@ -109,6 +109,8 @@ pub enum Viewer {
     Mining,
     /// The ships of a tackle in the Intel Scanner.
     Scanner,
+    /// What EVE's notifications are about, and whom they were told.
+    EveNotifications,
 }
 
 /// Pictures came while [`Viewer::Assets`] shows any. Those who observe

@@ -365,6 +365,11 @@ impl Tokens {
         self.surface.mix(self.alarm, amount)
     }
 
+    /// `negative` for words on [`ATTACKED`], which is a bit red itself.
+    pub fn attacked_ink(self) -> Rgb {
+        self.negative.mix(self.text_strong, 0.25)
+    }
+
     /// For what's written on `surface_menu`, which is a step lighter than the
     /// other surfaces: so is dim text.
     pub fn on_menu(self) -> Tokens {
@@ -514,6 +519,8 @@ impl Tokens {
 /// left and on the right, and how much a ship in it that may hold them.
 pub const HELD_LINE: (f32, f32) = (0.22, 0.06);
 pub const HELD_SHIP: f32 = 0.16;
+/// The same of an attack in Notifications, which is red to be read.
+pub const ATTACKED: (f32, f32) = (0.10, 0.02);
 
 #[cfg(test)]
 mod tests {
@@ -639,6 +646,11 @@ mod tests {
         let red = red.map(|amount| ("alarmed", t.alarmed(amount)));
         need(("text", t.text), &red);
         need(("text_strong", t.text_strong), &red);
+        // What goes on, over the other notifications.
+        let red = [ATTACKED.0, ATTACKED.1].map(|amount| ("attacked", t.alarmed(amount)));
+        need(("text", t.text), &red);
+        need(("text_strong", t.text_strong), &red);
+        need(("attacked_ink", t.attacked_ink()), &red);
         // The scanner's tag.
         let tag = [("alarm", t.alarm)];
         need(("map_background", t.map_background), &tag);

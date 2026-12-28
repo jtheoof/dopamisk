@@ -122,6 +122,7 @@ impl AssetsView {
         let news = News {
             asked: on.len(),
             others: 0,
+            ..News::default()
         };
         over_corner(button, news, t)
     }

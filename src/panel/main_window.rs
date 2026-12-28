@@ -38,6 +38,7 @@ impl MainWindow {
             cx.observe(&panel, |_, _, cx| cx.notify()),
             cx.observe(&shared.status, |_, _, cx| cx.notify()),
             cx.observe(&shared.happened, |_, _, cx| cx.notify()),
+            cx.observe(&shared.eve, |_, _, cx| cx.notify()),
             // The features' order, and what an Intel window shows, which its
             // number goes by.
             cx.observe(&shared.store, |_, _, cx| cx.notify()),

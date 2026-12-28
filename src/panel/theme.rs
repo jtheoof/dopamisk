@@ -108,10 +108,10 @@ pub mod size {
     /// The Main Window: as wide and high as its list needs, the first time,
     /// and at the least.
     pub const MAIN_W: u32 = 300;
-    pub const MAIN_H: u32 = 428;
-    /// What it needed before Mining was in the list. Many configs have it, as
-    /// nobody had to choose it.
-    pub const MAIN_H_BEFORE: u32 = 384;
+    pub const MAIN_H: u32 = 472;
+    /// What it needed before Mining, then Notifications, was in the list. Many
+    /// configs have it, as nobody had to choose it.
+    pub const MAIN_H_BEFORE: [u32; 2] = [384, 428];
     pub const MAIN_MIN_W: Pixels = px(200.);
     /// The About window, and the app icon in it.
     pub const ABOUT_W: u32 = 440;

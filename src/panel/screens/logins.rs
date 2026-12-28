@@ -55,7 +55,7 @@ const PERMISSIONS: [Permission; 8] = [
     },
     Permission {
         what: "EVE's notifications",
-        used_by: "Alerts, Intel",
+        used_by: "Notifications, Alerts, Intel",
         short: "notifications",
         uses: &[Use::Notifications],
     },
@@ -67,7 +67,7 @@ const PERMISSIONS: [Permission; 8] = [
     },
     Permission {
         what: "Names of structures, which ones a system has, and where Ansiblexes lead",
-        used_by: "Assets, Map and its Ansiblex Routes, Alerts, Intel",
+        used_by: "Assets, Map and its Ansiblex Routes, Notifications, Alerts, Intel",
         short: "structures, structure search",
         uses: &[Use::Structures, Use::Search],
     },

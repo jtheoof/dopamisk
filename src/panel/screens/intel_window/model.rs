@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use super::crowds::{self, groups, Group};
-use crate::config::{IntelKind, IntelWindow, Near};
+use crate::config::{IntelWindow, Near};
 use crate::eve_data::{self, types, universe::Space};
 use crate::feed::entry::{self, Entry, Kind, What};
 use crate::intel::follow::Heard;
@@ -201,9 +201,9 @@ impl Asked<'_> {
         source.is_shown(self.window)
     }
 
-    /// Whether how near it is lets it in. What an alert asked for is, and
-    /// what EVE notified of, however far.
-    fn is_near(&self, systems: &[usize], alerted: bool, eve: bool) -> bool {
+    /// Whether how near it is lets it in. What an alert asked for is, however
+    /// far.
+    fn is_near(&self, systems: &[usize], alerted: bool) -> bool {
         if alerted {
             return true;
         }
@@ -217,18 +217,17 @@ impl Asked<'_> {
             region.is_none_or(|r| r.space() != Space::Abyssal)
         };
         let near = |&s: &usize| self.range.has(s, self.jumps) && reached(s);
-        eve || systems.is_empty() || systems.iter().any(near)
+        systems.is_empty() || systems.iter().any(near)
     }
 
     /// Whether the window has an entry in one of its tabs, whatever is
     /// searched for.
     pub fn lists(&self, entry: &Entry) -> bool {
         let sources = entry.sources();
-        let eve = sources.contains(&Source::Kind(IntelKind::EveNotifications));
         let system: Vec<usize> = entry.system.into_iter().collect();
         !self.is_over(entry)
             && sources.iter().any(|s| self.shows(s))
-            && self.is_near(&system, entry.alerted.is_some(), eve)
+            && self.is_near(&system, entry.alerted.is_some())
     }
 
     fn is_called(&self, system: usize) -> bool {
@@ -304,24 +303,19 @@ pub fn systems(told: &Told, asked: &Asked) -> Listed<System> {
         let Some(all) = row(&|_| true) else {
             continue;
         };
-        let eve = Source::Kind(IntelKind::EveNotifications);
-        let sources = all.sources();
-        if !asked.is_near(&[system], !all.alerts.is_empty(), sources.contains(&eve)) {
+        if !asked.is_near(&[system], !all.alerts.is_empty()) {
             listed.farther += 1;
             if !asked.term.is_empty() && has(&all, known, &entries, asked) {
                 listed.found_farther += 1;
             }
             continue;
         }
-        listed.count(&sources);
+        listed.count(&all.sources());
         match row(&|s| asked.shows(s)) {
             // An alert may have asked for what's left out alone.
             Some(row)
-                if asked.is_near(
-                    &[system],
-                    !row.alerts.is_empty(),
-                    row.sources().contains(&eve),
-                ) && has(&row, known, &entries, asked) =>
+                if asked.is_near(&[system], !row.alerts.is_empty())
+                    && has(&row, known, &entries, asked) =>
             {
                 listed.rows.push(row)
             }
@@ -687,8 +681,7 @@ pub fn messages(told: &Told, only: Option<usize>, asked: &Asked) -> Listed<Messa
             Some(only) if !systems.contains(&only) => continue,
             Some(_) => {}
             None => {
-                let eve = message.from == Source::Kind(IntelKind::EveNotifications);
-                if !asked.is_near(&systems, !message.alerts.is_empty(), eve) {
+                if !asked.is_near(&systems, !message.alerts.is_empty()) {
                     listed.farther += 1;
                     if !asked.term.is_empty() && message.has(asked) {
                         listed.found_farther += 1;
@@ -709,6 +702,7 @@ pub fn messages(told: &Told, only: Option<usize>, asked: &Asked) -> Listed<Messa
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::IntelKind;
     use crate::eve_data::{types, universe};
     use crate::intel::source::Mention;
     use crate::intel::state::Report;
