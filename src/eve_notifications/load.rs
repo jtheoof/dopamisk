@@ -150,7 +150,7 @@ pub fn ask(eve: &impl Eve, who: &[Who], before: Before, now: i64) -> Answer {
             continue;
         };
         match answer.new.iter_mut().find(|m| m.is(&message)) {
-            Some(same) => same.tell(to),
+            Some(same) => same.take_in(message),
             None => answer.new.push(message),
         }
     }

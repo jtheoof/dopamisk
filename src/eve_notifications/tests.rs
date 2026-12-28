@@ -7,6 +7,7 @@ use super::examples::{self, at, names};
 use super::kinds::{find, Group, KINDS};
 use super::message::{Asks, Message, Names, Raw};
 use crate::eve_api::in_parallel;
+use crate::pilots::pictures::Picture;
 use crate::standings::Standings;
 
 /// 2026-12-19 20:20 EVE time.
@@ -56,13 +57,13 @@ fn structures_that_are_attacked() {
         (
             "StructureUnderAttack",
             format!("{HAVEN}{attacked}shieldPercentage: 94.2\n"),
-            "Attacked: Astrahus in HED-GP",
+            "Under attack: Astrahus in HED-GP",
             format!("Example Haven, shield 94%, {by}"),
         ),
         (
             "StructureUnderAttack",
             format!("{HAVEN}{attacked}shieldPercentage: 0.0\n"),
-            "Attacked: Astrahus in HED-GP",
+            "Under attack: Astrahus in HED-GP",
             format!("Example Haven, armor 100%, {by}"),
         ),
         (
@@ -70,14 +71,14 @@ fn structures_that_are_attacked() {
             format!(
                 "{HAVEN}timeLeft: 1656000000000\ntimestamp: {LATER}\nvulnerableTime: 9000000000\n"
             ),
-            "Shield gone: Astrahus in HED-GP",
+            "Shields lost: Astrahus in HED-GP",
             "Attackable again 2026-12-21 18:20 EVE time. Example Haven".into(),
         ),
         (
             // Without the time itself, from how long it lasts.
             "StructureLostArmor",
             format!("{HAVEN}timeLeft: 1656000000000\nvulnerableTime: 9000000000\n"),
-            "Armor gone: Astrahus in HED-GP",
+            "Armor lost: Astrahus in HED-GP",
             "Attackable again 2026-12-21 18:20 EVE time. Example Haven".into(),
         ),
         (
@@ -89,7 +90,7 @@ fn structures_that_are_attacked() {
         (
             "OrbitalAttacked",
             format!("{HED}{BY}planetID: 40000002\nshieldLevel: 0.98\ntypeID: 2233\n"),
-            "Attacked: Customs Office in HED-GP",
+            "Under attack: Customs Office in HED-GP",
             format!("Shield 98%, {by}"),
         ),
         (
@@ -104,13 +105,13 @@ fn structures_that_are_attacked() {
         (
             "SkyhookUnderAttack",
             format!("{HED}{attacked}planetID: 40000002\nshieldPercentage: 60\ntypeID: 81080\n"),
-            "Attacked: Orbital Skyhook in HED-GP",
+            "Under attack: Orbital Skyhook in HED-GP",
             format!("Shield 60%, {by}"),
         ),
         (
             "SkyhookLostShields",
             format!("{HED}planetID: 40000002\ntimeLeft: 1656000000000\ntypeID: 81080\n"),
-            "Shield gone: Orbital Skyhook in HED-GP",
+            "Shields lost: Orbital Skyhook in HED-GP",
             "Attackable again 2026-12-21 18:20 EVE time".into(),
         ),
         (
@@ -122,7 +123,7 @@ fn structures_that_are_attacked() {
         (
             "MercenaryDenAttacked",
             format!("{HED}{BY}planetID: 40000002\nshieldPercentage: 80.0\n"),
-            "Attacked: Mercenary Den in HED-GP",
+            "Under attack: Mercenary Den in HED-GP",
             format!("Shield 80%, {by}"),
         ),
         (
@@ -137,7 +138,7 @@ fn structures_that_are_attacked() {
         (
             "TowerAlertMsg",
             format!("{HED}{BY}moonID: 1\nshieldValue: 0.5\narmorValue: 1.0\ntypeID: 16213\n"),
-            "Attacked: Caldari Control Tower in HED-GP",
+            "Under attack: Caldari Control Tower in HED-GP",
             format!("Shield 50%, {by}"),
         ),
     ] {
@@ -154,8 +155,8 @@ fn structures_that_run_low_and_other_news_of_them() {
         (
             "StructureFuelAlert",
             format!("{HAVEN}{fuel}"),
-            "Fuel low: Astrahus in HED-GP",
-            "Example Haven. 30 Hydrogen Fuel Block left",
+            "Low on fuel: Astrahus in HED-GP",
+            "Example Haven. 30 × Hydrogen Fuel Block left",
         ),
         (
             "StructureServicesOffline",
@@ -172,8 +173,8 @@ fn structures_that_run_low_and_other_news_of_them() {
         (
             "TowerResourceAlertMsg",
             format!("{HED}typeID: 16213\nwants:\n- quantity: 1200\n  typeID: 4246\n"),
-            "Fuel low: Caldari Control Tower in HED-GP",
-            "1,200 Hydrogen Fuel Block left",
+            "Low on fuel: Caldari Control Tower in HED-GP",
+            "1,200 × Hydrogen Fuel Block left",
         ),
         (
             "StructureAnchoring",
@@ -190,15 +191,23 @@ fn structures_that_run_low_and_other_news_of_them() {
         (
             "SkyhookDeployed",
             format!("{HED}planetID: 1\ntimeLeft: 1656000000000\ntypeID: 81080\n"),
-            "Deployed: Orbital Skyhook in HED-GP",
+            "Started onlining: Orbital Skyhook in HED-GP",
             "Ready 2026-12-21 18:20 EVE time",
         ),
         (
             "OwnershipTransferred",
             format!(
-                "{HAVEN}charID: 90000002\nnewOwnerCorpID: 98000002\nstructureName: Example Haven\n"
+                "{HAVEN}charID: 90000002\nnewOwnerCorpID: 98000002\n\
+                 oldOwnerCorpID: 98000001\nstructureName: Example Haven\n"
             ),
-            "New owner: Astrahus in HED-GP",
+            "Ownership transferred: Astrahus in HED-GP",
+            "Example Haven. To Example Raiders. From Example Corp. By Jorin Vask",
+        ),
+        // Only what the text has.
+        (
+            "OwnershipTransferred",
+            "structureName: Example Haven\ntoCorporationName: Example Raiders\n".into(),
+            "Ownership transferred",
             "Example Haven. To Example Raiders",
         ),
         (
@@ -225,7 +234,7 @@ fn sovereignty_and_moons() {
         (
             "EntosisCaptureStarted",
             format!("{HED}structureTypeID: 32458\n"),
-            "Entosis link started: Sovereignty Hub in HED-GP",
+            "Being captured: Sovereignty Hub in HED-GP",
             "",
         ),
         (
@@ -237,13 +246,13 @@ fn sovereignty_and_moons() {
         (
             "SovCommandNodeEventStarted",
             format!("{HED}campaignEventType: 1\nconstellationID: 20000169\n"),
-            "Command nodes appear: Territorial Claim Unit in HED-GP",
+            "Command nodes decloak: Territorial Claim Unit in HED-GP",
             "",
         ),
         (
             "SovereigntyIHDamageMsg",
             format!("{HED}{BY}armorValue: 1.0\nhullValue: 1.0\nshieldValue: 0.25\n"),
-            "Attacked: Sovereignty Hub in HED-GP",
+            "Under attack: Sovereignty Hub in HED-GP",
             "Shield 25%, by Jorin Vask (Example Raiders)",
         ),
         (
@@ -255,25 +264,25 @@ fn sovereignty_and_moons() {
         (
             "SovStructureSelfDestructRequested",
             format!("{HED}charID: 90000002\ndestructTime: {LATER}\nstructureTypeID: 32458\n"),
-            "Self-destruct started: Sovereignty Hub in HED-GP",
+            "Self-destruct initiated: Sovereignty Hub in HED-GP",
             "Goes off 2026-12-21 18:20 EVE time",
         ),
         (
             "InfrastructureHubBillAboutToExpire",
             format!("{HED}corpID: 98000001\ndueDate: {LATER}\n"),
-            "Hub's bill due in HED-GP",
+            "Hub's bill about to expire in HED-GP",
             "Due 2026-12-21 18:20 EVE time",
         ),
         (
             "SovCorpBillLateMsg",
             format!("{HED}corporation: Example Corp\ndueInDays: 3\n"),
-            "Sovereignty bill due in HED-GP",
+            "Sovereignty bill almost due in HED-GP",
             "Days left 3",
         ),
         (
             "SovAllClaimLostMsg",
             format!("{HED}corpID: 98000001\n"),
-            "Claim lost in HED-GP",
+            "Sovereignty lost in HED-GP",
             "",
         ),
         (
@@ -285,13 +294,13 @@ fn sovereignty_and_moons() {
         (
             "MoonminingExtractionFinished",
             format!("{DRILL}autoTime: {LATER}\n"),
-            "Moon chunk ready: Athanor in GE-8JV",
+            "Extraction finished: Athanor in GE-8JV",
             "Breaks up 2026-12-21 18:20 EVE time. Example Drill. Ores: Bitumens, Sylvite",
         ),
         (
             "MoonminingLaserFired",
             format!("{DRILL}firedBy: 90000003\n"),
-            "Moon chunk fractured: Athanor in GE-8JV",
+            "Moondrill fired: Athanor in GE-8JV",
             "Example Drill. Ores: Bitumens, Sylvite. By Tess Arkin",
         ),
         (
@@ -303,7 +312,7 @@ fn sovereignty_and_moons() {
         (
             "MoonminingAutomaticFracture",
             DRILL.into(),
-            "Moon chunk fractured by itself: Athanor in GE-8JV",
+            "Extraction autofractured: Athanor in GE-8JV",
             "Example Drill. Ores: Bitumens, Sylvite",
         ),
     ] {
@@ -326,13 +335,13 @@ fn wars_and_corporations() {
         (
             "WarInvalid",
             format!("againstID: 98000001\ndeclaredByID: 98000002\nendDate: {LATER}\n"),
-            format!("War ended by CONCORD: {sides}"),
+            format!("CONCORD invalidates war: {sides}"),
             "Fighting ends 2026-12-21 18:20 EVE time",
         ),
         (
             "MutualWarInviteSent",
             format!("againstID: 98000001\ndeclaredByID: 98000002\nexpireTimeStamp: {LATER}\n"),
-            format!("Invited to a mutual war: {sides}"),
+            format!("Mutual war invite: {sides}"),
             "Open until 2026-12-21 18:20 EVE time",
         ),
         (
@@ -380,7 +389,7 @@ fn wars_and_corporations() {
         (
             "CorpVoteMsg",
             "body: Long words\nsubject: Who leads\n".into(),
-            "Vote".into(),
+            "Corporate vote".into(),
             "About Who leads",
         ),
     ] {
@@ -398,7 +407,125 @@ fn anything_else() {
     let mut raised = raw(1, "NPCStandingsGained", NOW, "- - 1\n  - 2\n  - 0.01\n");
     raised.sender = 98_000_001;
     let raised = Message::new(&raised, &names(), (1, "Ana Prime".into())).unwrap();
-    assert_eq!(raised.words(&Standings::default()), "With Example Corp");
+    let who = Standings::default();
+    assert_eq!(raised.title(), "Standings increased: Example Corp");
+    assert_eq!(raised.words(&who), "+0.1");
+}
+
+/// By the ID that EVE sent, whoever it is.
+#[test]
+fn a_standing_has_the_logo_of_whoever_changed_it() {
+    let picture = |kind: &str, text: &str, sender: u64| {
+        let mut raw = raw(1, kind, NOW, text);
+        raw.sender = sender;
+        let message = Message::new(&raw, &names(), (1, "Ana Prime".into()));
+        message.unwrap().picture
+    };
+    let lost = |sender| picture("NPCStandingsLost", "- [5, 6, -0.1]\n", sender);
+    let logo = |id| Some(Picture::Corporation(id));
+    // An empire, a pirate faction, a corporation of its own, and an agent.
+    assert_eq!(lost(500_001), logo(500_001));
+    assert_eq!(lost(500_010), logo(500_010));
+    assert_eq!(lost(1_000_127), logo(1_000_127));
+    assert_eq!(lost(3_008_416), Some(Picture::Pilot(3_008_416)));
+    assert_eq!(lost(0), None);
+    // The militia that pays, and otherwise who sent it.
+    let paid = "amount: 1200\ncorpID: 1000180\n";
+    assert_eq!(picture("FacWarLPPayoutKill", paid, 1), logo(1_000_180));
+    let insured = picture("InsurancePayoutMsg", "amount: 5.0\n", 1_000_132);
+    assert_eq!(insured, logo(1_000_132));
+}
+
+/// After what Rift makes of them: nobody has seen a real one here.
+#[test]
+fn standings_say_how_much_or_nothing() {
+    let standing = |kind: &str, text: &str, to: u64| {
+        let mut raw = raw(to, kind, NOW, text);
+        raw.sender = 98_000_001;
+        Message::new(&raw, &names(), (to, format!("Pilot {to}"))).unwrap()
+    };
+    let change = |kind: &str, text: &str| {
+        let message = standing(kind, text, 1);
+        (message.short.clone(), message.change)
+    };
+    let (up, down) = ("Standings increased", "Standings decreased");
+    for (kind, text, wanted) in [
+        (
+            "NPCStandingsLost",
+            "- - 5\n  - 6\n  - -0.0007\n",
+            (down, Some(-7)),
+        ),
+        ("NPCStandingsGained", "- [5, 6, 0.012]\n", (up, Some(120))),
+        (
+            "NPCStandingsChanged",
+            "- [5, 6, -0.5]\n",
+            (down, Some(-5000)),
+        ),
+        // Too little to say, too much to be one, or not what the title says.
+        ("NPCStandingsGained", "- [5, 6, 0.00001]\n", (up, None)),
+        ("NPCStandingsGained", "- [5, 6, 12]\n", (up, None)),
+        ("NPCStandingsGained", "- [5, 6, -0.1]\n", (up, None)),
+        ("NPCStandingsGained", "- [5, 6]\n", (up, None)),
+        ("NPCStandingsGained", "- 5\n", (up, None)),
+        ("NPCStandingsLost", "amount: 3\n", (down, None)),
+        ("NPCStandingsLost", "", (down, None)),
+        ("NPCStandingsChanged", "- x\n", ("Standings changed", None)),
+    ] {
+        let (short, amount) = change(kind, text);
+        assert_eq!((short.as_str(), amount), wanted, "{kind} {text}");
+    }
+    let more = standing("NPCStandingsGained", "- [5, 6, 0.012]\n- [7, 6, 0.01]\n", 1);
+    assert_eq!(more.more, ["+0.12", "1 other changed"]);
+    // The same mission, done by two.
+    let of = |to| standing("NPCStandingsGained", "- [5, 6, 0.012]\n", to);
+    assert!(of(1).is(&of(2)));
+    let mut both = of(1);
+    both.take_in(of(2));
+    assert_eq!(both.told_to(), "Pilot 1, Pilot 2");
+    assert!(both.has_id(2) && both.is(&of(2)));
+    // Told once more, it's another.
+    let mut next = of(1);
+    next.id = 3;
+    assert!(!both.is(&next));
+}
+
+#[test]
+fn what_it_is_about_is_named() {
+    for (kind, text, title, words) in [
+        (
+            "DailyItemRewardAutoClaimed",
+            "item_type_id: 35832\nstation_id: 60003760\n",
+            "Daily reward auto-redeemed: Astrahus in Jita",
+            "",
+        ),
+        (
+            "CharMedalMsg",
+            "issuerCorp: Example Corp\nreason: Being there\ntitle: Example Medal\n",
+            "Medal awarded: Example Medal",
+            "From Example Corp. For Being there",
+        ),
+        (
+            "CustomsMsg",
+            "factionName: Example State\nsolarSystemID: 30000142\ntotal: 1500000.0\n",
+            "Contraband confiscated in Jita",
+            "By Example State. Fine 1,500,000 ISK",
+        ),
+        (
+            "KillRightEarned",
+            "charID: 90000002\ncharName: Jorin Vask\n",
+            "Kill right earned",
+            "Against Jorin Vask",
+        ),
+        (
+            "KillRightAvailable",
+            "amount: 5000000\navailableToName: Example Corp\ncharName: Jorin Vask\n",
+            "Kill right available",
+            "Held by Jorin Vask. For Example Corp. 5,000,000 ISK",
+        ),
+    ] {
+        assert_eq!(says(kind, text), (title.into(), words.into()), "{kind}");
+        assert_eq!(says(kind, "").1, "", "{kind}");
+    }
 }
 
 /// EVE has all of them in the same field.
@@ -408,13 +535,13 @@ fn points_are_not_isk() {
         (
             "FacWarLPPayoutKill",
             "amount: 1250\n",
-            "Militia LP paid",
+            "Militia LP awarded",
             "1,250 LP",
         ),
         (
             "FacWarLPPayoutEvent",
             "amount: 20000\nevent: 363\n",
-            "Militia LP paid",
+            "Militia LP awarded",
             "20,000 LP",
         ),
         (
@@ -426,26 +553,31 @@ fn points_are_not_isk() {
         (
             "FacWarLPPayoutEvent",
             "amount: 5\nevent: 371\n",
-            "Militia LP paid",
+            "Militia LP awarded",
             "",
         ),
         (
             "LPAutoRedeemed",
             "amount: 300\nissuer_id: 1000002\n",
-            "LP redeemed",
+            "Goal reward received",
             "300 LP",
         ),
         (
             "LPAutoRedeemed",
             "amount: 300\nissuer_id: 1000419\n",
-            "LP redeemed",
+            "Goal reward received",
             "300 EverMarks",
         ),
-        ("LPAutoRedeemed", "amount: 300\n", "LP redeemed", ""),
+        (
+            "LPAutoRedeemed",
+            "amount: 300\n",
+            "Goal reward received",
+            "",
+        ),
         (
             "SPAutoRedeemed",
             "amount: 10000\n",
-            "Skill points redeemed",
+            "Skill point reward received",
             "10,000 skill points",
         ),
         ("SomethingPaid", "amount: 300\n", "Something paid", ""),
@@ -460,7 +592,7 @@ fn what_eve_does_not_name_is_not_made_up() {
     let raw = raw(1, "StructureUnderAttack", NOW, &text);
     let message = Message::new(&raw, &Names::default(), (1, "Ana Prime".into())).unwrap();
     let who = Standings::default();
-    assert_eq!(message.title(), "Attacked: Astrahus in HED-GP");
+    assert_eq!(message.title(), "Under attack: Astrahus in HED-GP");
     assert_eq!(
         message.words(&who),
         "Shield 94%, by a pilot EVE didn't name"
@@ -481,7 +613,7 @@ fn a_type_or_text_that_is_not_known_is_shown_all_the_same() {
     assert_eq!(new.group, Group::Structures);
     let broken = message("StructureUnderAttack", "a: [");
     assert!(broken.unread && broken.danger);
-    assert_eq!(broken.title(), "Attacked");
+    assert_eq!(broken.title(), "Under attack");
     let says = broken.words(&Standings::default());
     assert!(says.starts_with("EVE's text couldn't be read."), "{says}");
     assert_eq!(message("", "").title(), "Something EVE doesn't name");
@@ -579,7 +711,7 @@ fn the_same_told_to_two_is_one() {
     let attacked = format!("{HAVEN}charID: 90000002\nshieldPercentage: 94.2\n");
     let one = message("StructureUnderAttack", &attacked);
     let mut two = one.clone();
-    two.id = 8;
+    (two.id, two.to) = (8, vec![(2, "Mira Testpilot".into())]);
     assert!(one.is(&two));
     two.time += 1;
     assert!(!one.is(&two));
@@ -590,6 +722,13 @@ fn the_same_told_to_two_is_one() {
         ..paid.clone()
     };
     assert!(!paid.is(&other) && paid.is(&paid));
+    let war = message("WarDeclared", WAR);
+    let other = Message {
+        id: 9,
+        to: vec![(2, "Mira Testpilot".into())],
+        ..war.clone()
+    };
+    assert!(war.is(&other));
 }
 
 #[test]
@@ -602,7 +741,7 @@ fn there_is_an_example_of_each_group() {
         assert!(find(&example.kind).is_some());
     }
     let attacked = examples::of(Group::Attacked, NOW).unwrap();
-    assert_eq!(attacked.within_title(), "Astrahus attacked in HED-GP");
+    assert_eq!(attacked.within_title(), "Astrahus under attack in HED-GP");
     let facts = attacked.facts(&who);
     let wanted = [
         "Shield 94%",
