@@ -51,18 +51,20 @@ pub mod systems;
 #[cfg(unix)]
 pub mod who;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use image::RgbImage;
 
 use crate::alerts::rules::AlertSettings;
 use crate::alerts::sound;
 use crate::clock::LocalTime;
 use crate::config::{Config, OverviewTab, ScanRegion, ScanSettings};
+use crate::eve_data;
 use crate::eve_settings::layout::Layout;
 use crate::notify::{self, Urgency};
 use alerts::{Alerts, Client, Samples, HOLD};
@@ -95,6 +97,9 @@ const KEEP_SCANS: Duration = Duration::from_secs(7 * 24 * 3600);
 const RELABEL: Duration = Duration::from_secs(5);
 /// How long after a pause the alerts wait for every client's frames.
 const RESUME_GRACE: Duration = Duration::from_secs(2);
+/// How long after a jump Local isn't told of: a client's count looks back
+/// for `HOLD`.
+const ARRIVING: Duration = Duration::from_secs(3);
 /// How often config.toml is re-read.
 const RELOAD: Duration = Duration::from_secs(2);
 const RETRY: Duration = Duration::from_secs(30);
@@ -616,6 +621,30 @@ pub fn spawn(config: &Config) {
         .expect("spawn local-scan thread");
 }
 
+/// Who listens to how many hostiles are in Local, by the system's index in
+/// the universe.
+static LOCALS: Mutex<Option<UnboundedSender<BTreeMap<usize, u32>>>> = Mutex::new(None);
+
+/// How many hostiles the Local of each system has that a client shows now,
+/// while there's an alert for it: once a second, in place of who listened
+/// before.
+pub fn locals() -> UnboundedReceiver<BTreeMap<usize, u32>> {
+    let (send, receive) = unbounded();
+    *lock(&LOCALS) = Some(send);
+    receive
+}
+
+/// All of a system see the same Local: the most that any of them has, as one
+/// may be covered.
+fn most(locals: impl IntoIterator<Item = (usize, u32)>) -> BTreeMap<usize, u32> {
+    let mut most = BTreeMap::new();
+    for (system, hostiles) in locals {
+        let there: &mut u32 = most.entry(system).or_default();
+        *there = hostiles.max(*there);
+    }
+    most
+}
+
 /// A threat, as it's told of.
 struct Told<'a> {
     watch: Watch,
@@ -654,6 +683,8 @@ struct ClientState {
     samples: Samples,
     /// Any frame, for either watcher.
     last_shot: Option<Instant>,
+    /// When the character was last seen to enter a system.
+    moved: Option<Instant>,
     /// Logged that the region misses the frame, once per frame size.
     warned_size: Option<(u32, u32)>,
     /// The region with the most hostile flags over the last `HOLD` (when,
@@ -790,6 +821,9 @@ impl Scanner {
                 last_check = Instant::now();
                 for change in tracker.poll() {
                     println!("Local scan: {} is in {}", change.character, change.system);
+                    if let Some(client) = self.clients.get_mut(&change.character) {
+                        client.moved = Some(Instant::now());
+                    }
                     if let Some(s) = lock(&self.shared.status).get_mut(&change.character) {
                         s.system = Some(change.system.clone());
                     }
@@ -804,6 +838,7 @@ impl Scanner {
                     self.check(&tracker);
                     self.check_grid(&tracker);
                 }
+                self.tell_locals(&tracker);
             }
         }
     }
@@ -1298,6 +1333,27 @@ impl Scanner {
         *lock(&self.shared.resting) = resting;
     }
 
+    /// Tell the map who's in Local. Nothing while it isn't watched: what it
+    /// has isn't how it is now, then.
+    fn tell_locals(&mut self, tracker: &SystemTracker) {
+        let listener = lock(&LOCALS);
+        let Some(listener) = listener.as_ref() else {
+            return;
+        };
+        let is_on = !self.shared.paused()
+            && self.shared.alerting(Watch::Local)
+            && self.shared.trial(Watch::Local).is_none();
+        // What was seen lately may be the last system's.
+        let settled = |c: &ClientState| c.moved.is_none_or(|at| at.elapsed() > ARRIVING);
+        let read = self.clients.iter().filter(|(_, c)| c.fresh() && settled(c));
+        let read = read.filter_map(|(character, c)| {
+            let system = eve_data::universe().find(tracker.system_of(character)?)?;
+            Some((system, c.samples.count()?))
+        });
+        let locals = if is_on { most(read) } else { BTreeMap::new() };
+        let _ = listener.unbounded_send(locals);
+    }
+
     fn check(&mut self, tracker: &SystemTracker) {
         self.clients
             .retain(|_, c| c.last_shot.is_some_and(|t| t.elapsed() < GONE));
@@ -1673,6 +1729,12 @@ mod tests {
             version,
             span: None,
         }
+    }
+
+    #[test]
+    fn several_clients_in_a_system_are_one_local() {
+        let most = most([(1, 2), (2, 0), (1, 3), (1, 0)]);
+        assert_eq!(most, BTreeMap::from([(1, 3), (2, 0)]));
     }
 
     #[test]

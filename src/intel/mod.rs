@@ -20,6 +20,7 @@ pub mod chat_log;
 pub mod follow;
 pub mod kills;
 pub mod lookback;
+pub mod own_local;
 pub mod popup;
 pub mod positions;
 pub mod range;

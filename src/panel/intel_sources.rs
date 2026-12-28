@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
+use futures::StreamExt as _;
 use gpui::{prelude::*, App, Context, Entity, EventEmitter, Task};
 use reqwest::Url;
 
@@ -23,6 +24,7 @@ use crate::eve_api::{fake_eve, Api};
 use crate::eve_data::universe;
 use crate::eve_login::Token;
 use crate::intel::follow::{ships_secs, MAX_EXPIRE};
+use crate::intel::own_local::{Heres, OwnLocal};
 use crate::intel::positions::now;
 use crate::intel::state::{remember, Flown, Found, FLOWN};
 use crate::intel::watched::{Sights, Watched};
@@ -463,6 +465,11 @@ pub struct IntelSources {
     watched: Watched,
     /// The watched systems now, and when that changes by itself.
     pub sights: Rc<Sights>,
+    /// Who's in Local with the player's own characters, as Threats reads
+    /// it, and when that changes by itself.
+    local: OwnLocal,
+    pub own: Rc<Heres>,
+    own_next: Option<i64>,
     intel: Entity<Intel>,
     /// The last ship each pilot the watchers read was in, apart from the
     /// channels'.
@@ -527,6 +534,9 @@ impl IntelSources {
                 standings: standings.clone(),
                 watched: Watched::default(),
                 sights: Rc::default(),
+                local: OwnLocal::default(),
+                own: Rc::default(),
+                own_next: None,
                 intel: intel.clone(),
                 ships: Flown::new(),
                 flown: intel.read(cx).flown.clone(),
@@ -545,6 +555,19 @@ impl IntelSources {
             };
             if asks {
                 sources.sync(cx);
+                let mut locals = crate::local_scan::locals();
+                cx.spawn(async move |this, cx| {
+                    while let Some(reads) = locals.next().await {
+                        let read = |s: &mut Self, cx: &mut Context<Self>| {
+                            s.local.tell(&reads, now());
+                            s.look_around(cx);
+                        };
+                        if this.update(cx, read).is_err() {
+                            break;
+                        }
+                    }
+                })
+                .detach();
             }
             sources
         })
@@ -601,7 +624,16 @@ impl IntelSources {
                 }
             }
         }
-        if self.doing.is_empty() {
+        self.keep_ticking(cx);
+        self.refresh(cx);
+        // How long ships are remembered may have changed.
+        self.remember(cx);
+    }
+
+    /// Look again now and then, while there's something that changes by
+    /// itself.
+    fn keep_ticking(&mut self, cx: &mut Context<Self>) {
+        if self.doing.is_empty() && self.own_next.is_none() {
             self.ticking = None;
         } else if self.ticking.is_none() {
             self.ticking = Some(cx.spawn(async move |this, cx| loop {
@@ -611,9 +643,38 @@ impl IntelSources {
                 cx.background_executor().timer(TICK).await;
             }));
         }
-        self.refresh(cx);
-        // How long ships are remembered may have changed.
-        self.remember(cx);
+    }
+
+    /// These are in Local of `system` with one of the player's characters,
+    /// among `count` hostiles.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn name_own(
+        &mut self,
+        system: usize,
+        pilots: Vec<Found>,
+        count: u32,
+        cx: &mut Context<Self>,
+    ) {
+        self.local.name(system, pilots, count);
+        self.look_around(cx);
+    }
+
+    /// Who's in Local with the player's own characters now.
+    fn look_around(&mut self, cx: &mut Context<Self>) {
+        let expire = self.expires(cx);
+        let (own, next) = self.local.here(now(), expire);
+        self.own_next = next;
+        if *self.own != own {
+            self.own = Rc::new(own);
+            cx.notify();
+        }
+        self.keep_ticking(cx);
+    }
+
+    /// How long who was seen counts, in seconds.
+    fn expires(&self, cx: &App) -> i64 {
+        let expire = self.store.read(cx).config().intel.expire_secs;
+        i64::from(expire.clamp(1, MAX_EXPIRE))
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
@@ -622,6 +683,9 @@ impl IntelSources {
         self.save_cookies(now, cx);
         if self.next.is_some_and(|next| next <= now) {
             self.refresh(cx);
+        }
+        if self.own_next.is_some_and(|next| next <= now) {
+            self.look_around(cx);
         }
         let is_due = |d: &Doing| d.asking.is_none() && d.due <= now;
         if self.looking || now < self.look || !self.doing.values().any(is_due) {
@@ -696,8 +760,7 @@ impl IntelSources {
 
     /// Work out what's shown.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let expire = self.store.read(cx).config().intel.expire_secs;
-        let expire = i64::from(expire.clamp(1, MAX_EXPIRE));
+        let expire = self.expires(cx);
         let (sights, next) = self.watched.sights(now(), expire);
         self.next = next;
         if *self.sights != sights {

@@ -44,10 +44,11 @@ use crate::config::{IntelKind, IntelWindow as Filters, Near};
 use crate::eve_data;
 use crate::eve_login::Problem;
 use crate::feed::{Entry, News};
+use crate::intel::own_local::Heres;
 use crate::intel::positions::now;
 use crate::intel::range::{label, Range};
 use crate::intel::source::Source;
-use crate::intel::state::{with_sights, Known as Said};
+use crate::intel::state::{with_own, with_sights, Known as Said};
 use crate::intel::watched::Sights;
 use crate::intel::wormholes::Wormhole;
 use crate::panel::app::show_screen;
@@ -377,6 +378,9 @@ pub enum Event {
 
 impl EventEmitter<Event> for IntelWindowView {}
 
+/// What's reported, read by the websites and by Threats, and who's a friend.
+type From = (Rc<Said>, Rc<Sights>, Rc<Heres>, Rc<Standings>);
+
 pub struct IntelWindowView {
     state: Entity<IntelWindow>,
     shared: Shared,
@@ -396,7 +400,10 @@ pub struct IntelWindowView {
     /// What the websites read, and what's known with it: what's reported
     /// and what's read are the same while they are.
     sights: Rc<Sights>,
-    read: Option<(Rc<Said>, Rc<Sights>, Rc<Said>)>,
+    /// Who's in Local with the player's own characters.
+    local: Rc<Heres>,
+    /// What was put together last, and what of.
+    read: Option<(From, Rc<Said>)>,
     systems: Rows<Line>,
     column: systems::Column,
     /// The rows changed since the column was fitted to them.
@@ -479,7 +486,10 @@ impl IntelWindowView {
             cx.observe(&shared.intel, |this, _, cx| this.changed(cx)),
             // A website read a system's Local.
             cx.observe(&shared.sources, |this, sources, cx| {
-                if !Rc::ptr_eq(&this.sights, &sources.read(cx).sights) {
+                let sources = sources.read(cx);
+                if !Rc::ptr_eq(&this.sights, &sources.sights)
+                    || !Rc::ptr_eq(&this.local, &sources.own)
+                {
                     this.changed(cx);
                 }
             }),
@@ -538,6 +548,7 @@ impl IntelWindowView {
             sources,
             listed: Vec::new(),
             sights: Rc::default(),
+            local: Rc::default(),
             read: None,
             systems: Rows::new(false, cx),
             column: systems::Column::default(),
@@ -686,21 +697,30 @@ impl IntelWindowView {
             .collect()
     }
 
-    /// What's known, with who the websites read in Local.
+    /// What's known, with who the websites read in Local, and Threats.
     fn known(&mut self, cx: &App) -> Rc<Said> {
         let reported = self.shared.intel.read(cx).known.clone();
-        self.sights = self.shared.sources.read(cx).sights.clone();
-        if self.sights.is_empty() {
+        let sources = self.shared.sources.read(cx);
+        (self.sights, self.local) = (sources.sights.clone(), sources.own.clone());
+        if self.sights.is_empty() && self.local.is_empty() {
             self.read = None;
             return reported;
         }
-        if let Some((before, sights, known)) = &self.read {
-            if Rc::ptr_eq(before, &reported) && Rc::ptr_eq(sights, &self.sights) {
+        let who = self.shared.standings.read(cx).known();
+        let from = (reported, self.sights.clone(), self.local.clone(), who);
+        if let Some((before, known)) = &self.read {
+            let same = Rc::ptr_eq(&before.0, &from.0)
+                && Rc::ptr_eq(&before.1, &from.1)
+                && Rc::ptr_eq(&before.2, &from.2)
+                && Rc::ptr_eq(&before.3, &from.3);
+            if same {
                 return known.clone();
             }
         }
-        let known = Rc::new(with_sights(&reported, &self.sights));
-        self.read = Some((reported, self.sights.clone(), known.clone()));
+        let (reported, sights, local, who) = &from;
+        let known = with_sights(reported, sights);
+        let known = Rc::new(with_own(&known, local, sights, who, |here| here.read));
+        self.read = Some((from, known.clone()));
         known
     }
 
