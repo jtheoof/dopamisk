@@ -12,15 +12,17 @@ use serde::Deserialize;
 
 use super::kinds::{self, Group};
 use super::text::{self, Value};
+use super::words::Words;
 use crate::clock::LocalTime;
 use crate::eve_api::Affiliation;
 use crate::eve_data;
 use crate::notifications::tidy;
 use crate::pilots::pictures::Picture;
+use crate::pilots::Page;
 use crate::standings::Standings;
 
 /// The longest name of somebody or something.
-const LONGEST: usize = 100;
+pub(super) const LONGEST: usize = 100;
 /// Only structures have IDs from here on.
 const HIGHEST: u64 = 1 << 32;
 /// The most things listed, such as ores.
@@ -105,15 +107,70 @@ impl Raw {
 pub struct Names {
     /// Pilots, corporations, alliances, stations, planets...
     pub all: HashMap<u64, String>,
+    /// What each is, if ESI said so: the numbers of some old IDs don't.
+    pub is: HashMap<u64, Is>,
     /// The structures of players.
     pub structures: HashMap<u64, String>,
 }
+
+/// What an ID is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Is {
+    Pilot,
+    Corporation,
+    Alliance,
+    /// It has no page anywhere: a faction, a station.
+    Other,
+}
+
+impl Is {
+    /// As ESI says it.
+    pub fn of(category: &str) -> Option<Is> {
+        Some(match category {
+            "" => return None,
+            "character" => Is::Pilot,
+            "corporation" => Is::Corporation,
+            "alliance" => Is::Alliance,
+            _ => Is::Other,
+        })
+    }
+}
+
+impl Names {
+    /// The page of whoever has this ID, if there's one. Agents and factions
+    /// have none.
+    fn page(&self, id: u64) -> Option<Page> {
+        let by_number = || match picture_of(id)? {
+            Picture::Corporation(_) => Some(Is::Corporation),
+            Picture::Alliance(_) => Some(Is::Alliance),
+            Picture::Pilot(_) => Some(Is::Pilot),
+            _ => None,
+        };
+        let is = self.is.get(&id).copied().or_else(by_number);
+        match is? {
+            Is::Pilot if AGENTS.contains(&id) => None,
+            Is::Corporation if FACTIONS.contains(&id) => None,
+            Is::Pilot => Some(Page::Pilot(id)),
+            Is::Corporation => Some(Page::Corporation(id)),
+            Is::Alliance => Some(Page::Alliance(id)),
+            Is::Other => None,
+        }
+    }
+
+    /// Whoever has this ID, by name.
+    fn of(&self, id: u64) -> Option<Words> {
+        Words::named(self.all.get(&id)?, self.page(id))
+    }
+}
+
+const FACTIONS: std::ops::Range<u64> = 500_000..600_000;
+const AGENTS: std::ops::Range<u64> = 3_000_000..4_000_000;
 
 /// Who did it.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Party {
     /// "Jorin Vask (Example Raiders)".
-    pub name: String,
+    pub name: Words,
     pilot: u64,
     corporation: u64,
     alliance: Option<u64>,
@@ -121,7 +178,7 @@ pub struct Party {
 
 impl Party {
     /// With whether they're a friend.
-    pub fn words(&self, who: &Standings) -> String {
+    pub fn words(&self, who: &Standings) -> Words {
         let them = Affiliation {
             pilot: self.pilot,
             corporation: self.corporation,
@@ -130,10 +187,11 @@ impl Party {
         };
         let known = self.pilot > 0 || self.corporation > 0;
         let standing = who.of_one(&them).filter(|_| known);
-        match standing.is_some_and(|s| s.flag.is_friend()) {
-            true => format!("{} (friendly)", self.name),
-            false => self.name.clone(),
+        let mut words = self.name.clone();
+        if standing.is_some_and(|s| s.flag.is_friend()) {
+            words.add(" (friendly)");
         }
+        words
     }
 }
 
@@ -158,7 +216,7 @@ pub struct Message {
     /// It says by itself that one's own is in danger.
     pub danger: bool,
     /// What it's about: "Astrahus", or a corporation.
-    pub what: Option<String>,
+    pub what: Option<Words>,
     /// The name somebody gave it, or where in the system it is.
     pub name: Option<String>,
     /// By its index in the universe.
@@ -170,13 +228,13 @@ pub struct Message {
     /// EVE has a pilot there, but not their name.
     pub by_unnamed: bool,
     /// The rest, a few words each.
-    pub more: Vec<String>,
+    pub more: Vec<Words>,
     /// Its text couldn't be read.
     pub unread: bool,
     /// What tells one structure, or one applicant, from another.
     pub about: Option<u64>,
     /// The corporation that a structure is handed over to.
-    pub new_owner: Option<String>,
+    pub new_owner: Option<Words>,
     /// How much a standing changed, in thousandths.
     pub change: Option<i32>,
     /// What it's about, as EVE draws it.
@@ -532,7 +590,7 @@ impl Message {
             let usual = usual.into_iter().find(|(start, _)| of(start));
             usual.map(|(_, what)| what.to_string())
         };
-        self.what = kind.or_else(usual);
+        self.what = kind.or_else(usual).map(Words::from);
         let given = structure_name(text)
             .or_else(|| fill.names.structures.get(&structure?).cloned())
             .or_else(|| fill.names.all.get(&planet?).cloned())
@@ -557,17 +615,11 @@ impl Message {
             }
             "StructureItemsDelivered" => self.say("From", fill.named(&["charID"])),
             "OwnershipTransferred" => {
-                let to = fill.named(&["newOwnerCorpID"]);
-                let to = to.or_else(|| text.words(&["toCorporationName"]));
-                self.new_owner = to.and_then(name);
+                self.new_owner = fill.called(&["newOwnerCorpID"], &["toCorporationName"]);
                 self.say("To", self.new_owner.clone());
-                let from = fill.named(&["oldOwnerCorpID"]);
-                self.say(
-                    "From",
-                    from.or_else(|| text.words(&["fromCorporationName"])),
-                );
-                let by = fill.named(&["charID"]);
-                self.say("By", by.or_else(|| text.words(&["characterName"])));
+                let from = fill.called(&["oldOwnerCorpID"], &["fromCorporationName"]);
+                self.say("From", from);
+                self.say("By", fill.called(&["charID"], &["characterName"]));
             }
             _ => {
                 self.by = fill.party(&AGGRESSOR);
@@ -618,7 +670,7 @@ impl Message {
                 ("SovereigntySBUDamageMsg", _) => "Sovereignty Blockade Unit",
                 _ => "",
             };
-            self.what = (!what.is_empty()).then(|| what.to_string());
+            self.what = (!what.is_empty()).then(|| what.into());
         }
         // One of each kind is in a system.
         if self.group == Group::Sovereignty && self.about.is_none() {
@@ -629,7 +681,7 @@ impl Message {
         let some = there.into_iter().chain(wanted);
         let some: Vec<String> = some.collect();
         if self.group == Group::RunningLow && !some.is_empty() {
-            self.more.push(format!("{} left", some.join(", ")));
+            self.more.push(format!("{} left", some.join(", ")).into());
         }
         let services = text.list(&["listOfServiceModuleIDs"]).iter();
         let services = services.filter_map(|id| type_name(id.as_id()?));
@@ -639,7 +691,7 @@ impl Message {
             let days = days.filter(|d| (0..1000).contains(d));
             self.more.extend(days.map(|days| match days {
                 1 => "You have things there. Abandoned in 1 day".into(),
-                n => format!("You have things there. Abandoned in {n} days"),
+                n => format!("You have things there. Abandoned in {n} days").into(),
             }));
         }
         if self.kind == "SovCorpBillLateMsg" {
@@ -665,15 +717,13 @@ impl Message {
             self.list("Ores", ores.collect());
         }
         let who = fill.named(&["startedBy", "firedBy", "cancelledBy"]);
-        self.more.extend(who.map(|who| format!("By {who}")));
+        self.say("By", who);
     }
 
     fn war(&mut self, fill: &Fill) {
         let text = fill.text;
-        let by = fill.named(DECLARED_BY);
-        let by = by.or_else(|| text.words(&["declaredByName", "entityName"]));
-        let against = fill.named(AGAINST);
-        let against = against.or_else(|| text.words(&["againstName", "defenderName"]));
+        let by = fill.called(DECLARED_BY, &["declaredByName", "entityName"]);
+        let against = fill.called(AGAINST, &["againstName", "defenderName"]);
         // What tells one war from another.
         self.about = match (text.id(DECLARED_BY), text.id(AGAINST)) {
             (Some(by), Some(against)) => Some(by ^ against.rotate_left(32)),
@@ -682,7 +732,9 @@ impl Message {
         self.name = None;
         self.picture = text.id(DECLARED_BY).and_then(picture_of);
         match (by, against) {
-            (Some(by), Some(against)) => self.what = Some(format!("{by} against {against}")),
+            (Some(by), Some(against)) => {
+                self.what = Some(Words::join([by, against], " against "));
+            }
             (by, against) => {
                 self.say("By", by);
                 self.say("Against", against);
@@ -717,8 +769,7 @@ impl Message {
 
     fn corporation(&mut self, fill: &Fill) {
         let text = fill.text;
-        let own = fill.named(OWN);
-        self.what = own.or_else(|| text.words(&["corpName", "corporationName"]));
+        self.what = fill.called(OWN, &["corpName", "corporationName"]);
         self.name = None;
         self.about = text.id(&["charID", "characterID"]);
         let logo = text.id(OWN).map(Picture::Corporation);
@@ -731,10 +782,11 @@ impl Message {
         self.say(label, who);
         self.say("New CEO", fill.named(&["newCeoID"]));
         self.say("To", fill.named(&["creditorID"]));
-        self.say("Alliance", text.words(&["allianceName"]));
+        self.say("Alliance", fill.called(&["allianceID"], &["allianceName"]));
         let rate = |field: &str| text.number(&[field]).filter(|n| (0. ..=100.).contains(n));
         if let (Some(before), Some(now)) = (rate("oldTaxRate"), rate("newTaxRate")) {
-            self.more.push(format!("From {before:.1}% to {now:.1}%"));
+            let rates = format!("From {before:.1}% to {now:.1}%");
+            self.more.push(rates.into());
         }
         self.say("About", text.words(&["subject"]));
         self.paid(text);
@@ -744,15 +796,15 @@ impl Message {
 
     fn other(&mut self, fill: &Fill, sender: u64) {
         let text = fill.text;
-        let from = || fill.names.all.get(&sender).cloned();
+        let from = || fill.names.of(sender);
         if is_standing(&self.kind) {
             self.standing(text, sender);
             self.what = from();
             let others = standing_change(text).map_or(0, |(_, others)| others);
             self.more.extend(match others {
                 0 => None,
-                1 => Some("1 other changed".to_string()),
-                n => Some(format!("{n} others changed")),
+                1 => Some("1 other changed".into()),
+                n => Some(format!("{n} others changed").into()),
             });
             return;
         }
@@ -762,28 +814,27 @@ impl Message {
             "DailyItemRewardAutoClaimed" => {
                 let item = text.id(&["item_type_id"]);
                 self.picture = item.and_then(|id| Some(Picture::Item(u32::try_from(id).ok()?)));
-                self.what = item.and_then(type_name);
+                self.what = item.and_then(type_name).map(Words::from);
             }
             "CharMedalMsg" => {
-                self.what = text.words(&["title"]);
+                self.what = text.words(&["title"]).map(Words::from);
                 self.say("From", text.words(&["issuerCorp"]));
                 self.say("For", text.words(&["reason"]));
             }
             "CustomsMsg" => {
                 self.say("By", text.words(&["factionName"]));
                 let fine = text.number(&["total"]).filter(|n| *n > 0.);
-                let fine = fine.map(|n| format!("Fine {} ISK", grouped(n)));
+                let fine = fine.map(|n| format!("Fine {} ISK", grouped(n)).into());
                 self.more.extend(fine);
             }
             // The game's words for whose it is differ with each.
             kind if kind.starts_with("KillRight") => {
-                let who = text.words(&["charName"]);
                 let label = match kind {
                     "KillRightEarned" => "Against",
                     "KillRightUsed" => "Killed",
                     _ => "Held by",
                 };
-                self.say(label, who.or_else(|| fill.named(&["charID"])));
+                self.say(label, fill.called(&["charID"], &["charName"]));
                 self.say("For", text.words(&["availableToName"]));
             }
             "BountyPlacedAlliance" | "BountyPlacedChar" | "BountyPlacedCorp" => {
@@ -818,7 +869,7 @@ impl Message {
         if let Some(change) = self.change {
             let said = if change > 0 { "increased" } else { "decreased" };
             self.short = format!("Standings {said}");
-            self.more.push(signed(change));
+            self.more.push(signed(change).into());
         }
     }
 
@@ -845,27 +896,27 @@ impl Message {
         }
         let paid = paid.filter(|n| *n > 0.);
         self.more
-            .extend(paid.map(|n| format!("{} {unit}", grouped(n))));
+            .extend(paid.map(|n| format!("{} {unit}", grouped(n)).into()));
     }
 
     /// "From Tess Arkin", if it's known.
-    fn say(&mut self, label: &str, what: Option<String>) {
-        let what = what.and_then(name);
-        self.more.extend(what.map(|what| format!("{label} {what}")));
+    fn say(&mut self, label: &str, what: Option<impl Into<Words>>) {
+        let what = what.and_then(|what| what.into().tidied(LONGEST));
+        self.more.extend(what.map(|what| what.after(label)));
     }
 
     fn list(&mut self, label: &str, what: Vec<String>) {
         if !what.is_empty() {
-            self.more.push(format!("{label}: {}", what.join(", ")));
+            let all = format!("{label}: {}", what.join(", "));
+            self.more.push(all.into());
         }
     }
 
     fn tidy(&mut self) {
-        self.what = self.what.take().and_then(name);
+        self.what = self.what.take().and_then(|w| w.tidied(LONGEST));
         self.name = self.name.take().and_then(name);
-        for more in &mut self.more {
-            *more = tidy(more, 2 * LONGEST);
-        }
+        let more = std::mem::take(&mut self.more).into_iter();
+        self.more = more.filter_map(|w| w.tidied(2 * LONGEST)).collect();
     }
 
     /// The system's ID.
@@ -916,7 +967,8 @@ impl Message {
         }
         let timer = (self.timer.as_ref()).map(|t| format!("{} {}", t.what, clock(t.at)));
         let left = (self.left.as_ref()).map(|(part, n)| format!("{} {n}", part.to_lowercase()));
-        let facts = [self.name.clone(), left, self.by_words("by ", who)];
+        let by = self.by_words("by ", who).map(|by| by.to_string());
+        let facts = [self.name.clone(), left, by];
         let mut facts = facts.into_iter().flatten().collect::<Vec<_>>().join(", ");
         // Two of them are as good as a sentence.
         if self.name.is_none() {
@@ -928,17 +980,20 @@ impl Message {
         let said: Vec<String> = timer
             .into_iter()
             .chain(facts)
-            .chain(self.more.iter().cloned())
+            .chain(self.more.iter().map(Words::to_string))
             .collect();
         said.join(". ")
     }
 
-    fn by_words(&self, start: &str, who: &Standings) -> Option<String> {
-        match &self.by {
-            Some(by) => Some(format!("{start}{}", by.words(who))),
-            None if self.by_unnamed => Some(format!("{start}a pilot EVE didn't name")),
-            None => None,
-        }
+    fn by_words(&self, start: &str, who: &Standings) -> Option<Words> {
+        let by = match &self.by {
+            Some(by) => by.words(who),
+            None if self.by_unnamed => "a pilot EVE didn't name".into(),
+            None => return None,
+        };
+        let mut words = Words::from(start);
+        words.add(by);
+        Some(words)
     }
 
     /// Whom it's about, if it isn't anywhere.
@@ -954,11 +1009,13 @@ impl Message {
         }
         // Unless the entry begins with it.
         let what = self.what.clone().filter(|_| self.owner().is_none());
-        let thing = [what, self.name.clone()];
+        let thing = [what.map(|w| w.to_string()), self.name.clone()];
         let thing = thing.into_iter().flatten().collect::<Vec<_>>().join(" ");
         let thing = (!thing.is_empty()).then_some(thing);
         let facts = self.news(who).into_iter().chain(thing);
-        facts.chain(self.more.iter().cloned()).collect()
+        facts
+            .chain(self.more.iter().map(Words::to_string))
+            .collect()
     }
 
     /// What's in danger, and where: that's for the Intel window as well.
@@ -967,12 +1024,13 @@ impl Message {
     }
 
     /// What's below its title in a list, without what it's of and its timer.
-    pub fn details(&self, who: &Standings) -> Vec<String> {
+    pub fn details(&self, who: &Standings) -> Vec<Words> {
         if self.unread {
             return vec!["EVE's text couldn't be read".into()];
         }
         let left = (self.left.as_ref()).map(|(part, n)| format!("{part} {n}"));
-        let known = [self.name.clone(), self.by_words("by ", who), left];
+        let (name, left) = (self.name.clone().map(Words::from), left.map(Words::from));
+        let known = [name, self.by_words("by ", who), left];
         let known = known.into_iter().flatten();
         known.chain(self.more.iter().cloned()).collect()
     }
@@ -981,7 +1039,8 @@ impl Message {
     fn news(&self, who: &Standings) -> Vec<String> {
         let timer = (self.timer.as_ref()).map(|t| format!("{} {}", t.what, short_clock(t.at)));
         let left = (self.left.as_ref()).map(|(part, n)| format!("{part} {n}"));
-        let news = [timer, left, self.by_words("", who)];
+        let by = self.by_words("", who).map(|by| by.to_string());
+        let news = [timer, left, by];
         news.into_iter().flatten().collect()
     }
 
@@ -991,7 +1050,7 @@ impl Message {
             self.facts(who).into_iter().next()
         } else {
             let news = self.news(who).into_iter();
-            news.chain(self.more.iter().cloned()).next()
+            news.chain(self.more.iter().map(Words::to_string)).next()
         };
         let line = [Some(self.place_words()), first];
         line.into_iter().flatten().collect::<Vec<_>>().join(", ")
@@ -999,7 +1058,8 @@ impl Message {
 
     /// The same for the details, each with what it is.
     pub fn rows(&self, who: &Standings) -> Vec<(&'static str, String)> {
-        let thing = [self.what.clone(), self.name.clone()];
+        let what = self.what.as_ref().map(Words::to_string);
+        let thing = [what, self.name.clone()];
         let thing = thing.into_iter().flatten().collect::<Vec<_>>().join(", ");
         let label = match self.group {
             Group::Wars => "War",
@@ -1015,7 +1075,7 @@ impl Message {
         }
         rows.extend(self.left.clone());
         if let Some(by) = self.by_words("", who) {
-            rows.push(("Attacker", by));
+            rows.push(("Attacker", by.to_string()));
         }
         if let Some(timer) = &self.timer {
             rows.push((in_title_case(timer.what), clock(timer.at)));
@@ -1032,7 +1092,8 @@ impl Message {
 
     /// "Astrahus Example Haven in HED-GP", on one line of a list.
     fn place_words(&self) -> String {
-        let thing = [self.what.clone(), self.name.clone()];
+        let what = self.what.as_ref().map(Words::to_string);
+        let thing = [what, self.name.clone()];
         let thing = thing.into_iter().flatten().collect::<Vec<_>>().join(" ");
         match (thing.is_empty(), self.system_name()) {
             (false, Some(system)) => format!("{thing} in {system}"),
@@ -1115,19 +1176,31 @@ struct Fill<'a> {
 
 impl Fill<'_> {
     /// Whose ID is in one of these fields.
-    fn named(&self, fields: &[&str]) -> Option<String> {
-        self.names.all.get(&self.text.id(fields)?).cloned()
+    fn named(&self, fields: &[&str]) -> Option<Words> {
+        self.names.of(self.text.id(fields)?)
+    }
+
+    /// The same, or else by the name the text has in one of `words`.
+    fn called(&self, fields: &[&str], words: &[&str]) -> Option<Words> {
+        let page = || self.names.page(self.text.id(fields)?);
+        let written = || Words::named(&self.text.words(words)?, page());
+        self.named(fields).or_else(written)
     }
 
     fn party(&self, who: &Who) -> Option<Party> {
         let text = self.text;
         let corporation = text.id(who.corporation).or_else(|| corporation_shown(text));
-        let of = |id: Option<u64>| self.names.all.get(&id?).cloned();
-        let theirs = text.words(&["corpName", "aggressorCorpName"]);
-        let theirs = theirs.or_else(|| of(corporation)).and_then(name);
-        let pilot = self.named(who.pilot).and_then(name);
-        let name = match (pilot, theirs) {
-            (Some(pilot), Some(theirs)) => format!("{pilot} ({theirs})"),
+        let written = text.words(&["corpName", "aggressorCorpName"]);
+        let page = corporation.and_then(|id| self.names.page(id));
+        let theirs = written.and_then(|name| Words::named(&name, page));
+        let theirs = theirs.or_else(|| self.names.of(corporation?));
+        let name = match (self.named(who.pilot), theirs) {
+            (Some(mut pilot), Some(theirs)) => {
+                pilot.add(" (");
+                pilot.add(theirs);
+                pilot.add(")");
+                pilot
+            }
             (Some(one), None) | (None, Some(one)) => one,
             (None, None) => return None,
         };

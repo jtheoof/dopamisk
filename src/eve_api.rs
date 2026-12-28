@@ -73,6 +73,16 @@ pub struct Pilot {
     pub activity: Activity,
 }
 
+/// Whose ID it is, as ESI's `universe/names` has it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Named {
+    pub id: u64,
+    pub name: String,
+    /// "character", "corporation", "faction"...
+    #[serde(default)]
+    pub category: String,
+}
+
 /// Who a pilot flies for, by ID: `Api::names` has their names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct Affiliation {
@@ -458,11 +468,12 @@ impl Api {
 
     /// The names of pilots, corporations, alliances...
     pub fn names(&self, ids: &[u64]) -> HashMap<u64, String> {
-        #[derive(Deserialize)]
-        struct Named {
-            id: u64,
-            name: String,
-        }
+        let named = self.named(ids).into_iter();
+        named.map(|n| (n.id, n.name)).collect()
+    }
+
+    /// The same, with what each is.
+    pub fn named(&self, ids: &[u64]) -> Vec<Named> {
         // ESI refuses a list that has an ID twice.
         let mut ids = ids.to_vec();
         ids.sort_unstable();
@@ -470,7 +481,6 @@ impl Api {
         ids.chunks(IDS)
             .filter_map(|ids| self.post::<Vec<Named>>("universe/names", &ids))
             .flatten()
-            .map(|n| (n.id, n.name))
             .collect()
     }
 

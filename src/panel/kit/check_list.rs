@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    canvas, deferred, div, prelude::*, AnyElement, Context, Div, EventEmitter, FocusHandle,
+    canvas, deferred, div, prelude::*, AnyElement, Bounds, Context, Div, EventEmitter, FocusHandle,
     IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseMoveEvent, Pixels, Render,
     RenderImage, Role, ScrollHandle, SharedString, Subscription, Toggled, Window,
 };
@@ -21,7 +21,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{window_paddings, Icon};
 
 use super::frame::{self, Cut};
-use super::{checkbox, icons, picture, Tip};
+use super::{checkbox, icons, picture, Tip, Truncated};
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::Tokens;
 
@@ -127,8 +127,12 @@ pub struct CheckList {
     held: bool,
     /// The pointer is on the field: a press there isn't one beside the list.
     on_field: bool,
-    /// Where the field ends, down the window.
-    ends: Rc<Cell<Pixels>>,
+    /// It has nothing to pick from.
+    disabled: bool,
+    /// How wide the list is, where the window has the room.
+    wide: Pixels,
+    /// Where the field is in the window.
+    place: Rc<Cell<Bounds<Pixels>>>,
     scroll: ScrollHandle,
     focus: FocusHandle,
     _subs: [Subscription; 2],
@@ -146,7 +150,9 @@ impl CheckList {
             lit: None,
             held: false,
             on_field: false,
-            ends: Rc::default(),
+            disabled: false,
+            wide: size::CHECK_LIST,
+            place: Rc::default(),
             scroll: ScrollHandle::new(),
             _subs: [
                 cx.on_blur(&focus, window, |list, _, cx| list.close(cx)),
@@ -171,6 +177,21 @@ impl CheckList {
         let count = self.lines().count();
         self.lit.take_if(|at| at.line().is_some_and(|i| i >= count));
         cx.notify();
+    }
+
+    /// With room for longer labels that have a bell as well.
+    pub fn wide(mut self) -> Self {
+        self.wide = size::CHECK_LIST_WIDE;
+        self
+    }
+
+    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
+        if self.disabled != disabled {
+            self.disabled = disabled;
+            self.focus = self.focus.clone().tab_stop(!disabled);
+            self.close(cx);
+            cx.notify();
+        }
     }
 
     pub fn is_open(&self) -> bool {
@@ -353,13 +374,19 @@ impl CheckList {
                 .child(note.clone())
         });
         // Over what's below it, down to the window's edge.
-        let bottom = window.viewport_size().height - window_paddings(window).bottom;
-        let room = bottom - self.ends.get() - size::S4 - size::S8;
+        let (whole, frame) = (window.viewport_size(), window_paddings(window));
+        let place = self.place.get();
+        let room = whole.height - frame.bottom - place.bottom() - size::S4 - size::S8;
+        let (left, wide) = beside(
+            (place.left(), place.right()),
+            (frame.left + size::S8, whole.width - frame.right - size::S8),
+            self.wide,
+        );
         div()
             .absolute()
             .top(size::CONTROL + size::S4)
-            .right_0()
-            .w(size::CHECK_LIST)
+            .left(left)
+            .w(wide)
             .occlude()
             .on_mouse_down_out(cx.listener(|list, _, _, cx| {
                 if !list.on_field {
@@ -536,8 +563,7 @@ impl CheckList {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .child(line.label.clone()),
+                    .child(Truncated::new(("label", i), line.label.clone())),
             )
             .child(
                 div()
@@ -553,6 +579,18 @@ impl CheckList {
             .children(bell)
             .into_any_element()
     }
+}
+
+/// Where a list of this width starts, from the left of its field, and how wide
+/// it is: it ends with the field, or else starts with it, as the window has
+/// the room.
+fn beside(field: (Pixels, Pixels), window: (Pixels, Pixels), wide: Pixels) -> (Pixels, Pixels) {
+    let wide = wide.min(window.1 - window.0);
+    let start = match field.1 - wide {
+        start if start >= window.0 => start,
+        _ => field.0,
+    };
+    (start.min(window.1 - wide) - field.0, wide)
 }
 
 fn heads_row(boxes: &SharedString, bells: &SharedString, t: &Tokens) -> AnyElement {
@@ -609,19 +647,25 @@ fn step(at: Option<At>, down: bool, lines: usize, link: bool) -> At {
 impl Render for CheckList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(window, cx);
+        let enabled = !self.disabled;
         let focused = window.is_window_active() && self.focus.is_focused(window);
-        let border = match self.open || focused {
-            true => t.border_primary,
-            false => t.border_field,
+        let border = match (enabled, self.open || focused) {
+            (false, _) => t.text_disabled,
+            (true, true) => t.border_primary,
+            (true, false) => t.border_field,
+        };
+        let (ink, aside) = match enabled {
+            true => (t.text, t.text_secondary),
+            false => (t.text_disabled, t.text_disabled),
         };
         let arrow = icons::caret_down()
             .size(size::CARET)
-            .text_color(color(t.text_secondary));
+            .text_color(color(aside));
         let list = self.open.then(|| deferred(self.list(window, &t, cx)));
-        let (view, ends) = (cx.entity_id(), self.ends.clone());
+        let (view, place) = (cx.entity_id(), self.place.clone());
         let measure = canvas(
             move |bounds, _, cx| {
-                if ends.replace(bounds.bottom()) != bounds.bottom() {
+                if place.replace(bounds) != bounds {
                     cx.defer(move |cx| cx.notify(view));
                 }
             },
@@ -636,9 +680,11 @@ impl Render for CheckList {
             .relative()
             .w_full()
             .min_w_0()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|list, ev, _, cx| list.key(ev, cx)))
-            .on_key_up(cx.listener(|list, ev, _, cx| list.key_up(ev, cx)))
+            .when(enabled, |d| {
+                d.track_focus(&self.focus)
+                    .on_key_down(cx.listener(|list, ev, _, cx| list.key(ev, cx)))
+                    .on_key_up(cx.listener(|list, ev, _, cx| list.key_up(ev, cx)))
+            })
             .child(
                 div()
                     .id("press")
@@ -647,16 +693,16 @@ impl Render for CheckList {
                     .items_center()
                     .h(size::CONTROL)
                     .w_full()
-                    .cursor_pointer()
+                    .when(enabled, |d| d.cursor_pointer())
                     .hover(|s| s)
                     .text_size(text::BODY)
-                    .text_color(color(t.text))
+                    .text_color(color(ink))
                     .child(
                         frame::backdrop(
                             Cut::BottomRight,
                             Some(color(t.surface_sunken)),
-                            Some(color(t.hover)),
-                            Some(color(t.pressed)),
+                            enabled.then(|| color(t.hover)),
+                            enabled.then(|| color(t.pressed)),
                             color(border),
                         )
                         .held(self.held && !self.open),
@@ -665,6 +711,9 @@ impl Render for CheckList {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|list, _, window, cx| {
+                            if list.disabled {
+                                return;
+                            }
                             list.focus.focus(window, cx);
                             match list.open {
                                 true => list.close(cx),
@@ -691,6 +740,20 @@ impl Render for CheckList {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_list_stays_in_the_window() {
+        let at = |field: (f32, f32), window: f32| {
+            let field = (gpui::px(field.0), gpui::px(field.1));
+            let (left, wide) = beside(field, (gpui::px(8.), gpui::px(window)), gpui::px(340.));
+            (f32::from(left), f32::from(wide))
+        };
+        assert_eq!(at((400., 600.), 900.), (-140., 340.));
+        assert_eq!(at((12., 206.), 412.), (0., 340.));
+        assert_eq!(at((212., 406.), 412.), (-146., 340.));
+        assert_eq!(at((100., 206.), 412.), (-28., 340.));
+        assert_eq!(at((12., 150.), 300.), (-4., 292.));
+    }
 
     #[test]
     fn the_keys_go_around_with_the_link_last() {

@@ -12,7 +12,7 @@
 mod card;
 mod feed;
 pub(super) mod follow;
-mod menu;
+pub(super) mod menu;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

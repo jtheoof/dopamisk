@@ -5,9 +5,10 @@ use std::collections::HashSet;
 
 use super::examples::{self, at, names};
 use super::kinds::{find, Group, KINDS};
-use super::message::{Asks, Message, Names, Raw};
+use super::message::{Asks, Is, Message, Names, Raw};
 use crate::eve_api::in_parallel;
 use crate::pilots::pictures::Picture;
+use crate::pilots::Page;
 use crate::standings::Standings;
 
 /// 2026-12-19 20:20 EVE time.
@@ -424,14 +425,14 @@ fn a_standing_has_the_logo_of_whoever_changed_it() {
     let lost = |sender| picture("NPCStandingsLost", "- [5, 6, -0.1]\n", sender);
     let logo = |id| Some(Picture::Corporation(id));
     // An empire, a pirate faction, a corporation of its own, and an agent.
-    assert_eq!(lost(500_001), logo(500_001));
-    assert_eq!(lost(500_010), logo(500_010));
-    assert_eq!(lost(1_000_127), logo(1_000_127));
-    assert_eq!(lost(3_008_416), Some(Picture::Pilot(3_008_416)));
+    assert_eq!(lost(500_003), logo(500_003));
+    assert_eq!(lost(500_019), logo(500_019));
+    assert_eq!(lost(1_000_161), logo(1_000_161));
+    assert_eq!(lost(3_000_001), Some(Picture::Pilot(3_000_001)));
     assert_eq!(lost(0), None);
     // The militia that pays, and otherwise who sent it.
-    let paid = "amount: 1200\ncorpID: 1000180\n";
-    assert_eq!(picture("FacWarLPPayoutKill", paid, 1), logo(1_000_180));
+    let paid = "amount: 1200\ncorpID: 1000179\n";
+    assert_eq!(picture("FacWarLPPayoutKill", paid, 1), logo(1_000_179));
     let insured = picture("InsurancePayoutMsg", "amount: 5.0\n", 1_000_132);
     assert_eq!(insured, logo(1_000_132));
 }
@@ -452,8 +453,8 @@ fn standings_say_how_much_or_nothing() {
     for (kind, text, wanted) in [
         (
             "NPCStandingsLost",
-            "- - 5\n  - 6\n  - -0.0007\n",
-            (down, Some(-7)),
+            "- - 5\n  - 6\n  - -0.0021\n",
+            (down, Some(-21)),
         ),
         ("NPCStandingsGained", "- [5, 6, 0.012]\n", (up, Some(120))),
         (
@@ -751,4 +752,68 @@ fn there_is_an_example_of_each_group() {
     assert_eq!(facts, wanted);
     // What's a player's isn't in what a log could have.
     assert!(!format!("{attacked:?}").contains("Haven"));
+}
+
+/// Whoever is named leads to a page, if they have one.
+#[test]
+fn names_have_their_pages() {
+    let pages = |kind: &str, text: &str, sender: u64, names: &Names| {
+        let raw = Raw {
+            sender,
+            ..raw(7, kind, NOW, text)
+        };
+        let message = Message::new(&raw, names, (1, "Ana Prime".into())).unwrap();
+        let details = message.details(&Standings::default());
+        let all = message.what.iter().chain(&details);
+        let all = all.flat_map(|words| words.names().map(|(name, page)| (name.to_string(), page)));
+        all.collect::<Vec<_>>()
+    };
+    let (vask, raiders, corp) = (
+        ("Jorin Vask".to_string(), Page::Pilot(90_000_002)),
+        ("Example Raiders".to_string(), Page::Corporation(98_000_002)),
+        ("Example Corp".to_string(), Page::Corporation(98_000_001)),
+    );
+    let given = "charID: 90000002\nnewOwnerCorpID: 98000002\noldOwnerCorpID: 98000001\n";
+    let there = pages("OwnershipTransferred", given, 0, &names());
+    assert_eq!(there, [raiders.clone(), corp.clone(), vask.clone()]);
+    let there = pages("WarDeclared", WAR, 0, &names());
+    assert_eq!(there, [raiders.clone(), corp]);
+    // Its name is in the text, whose ID is elsewhere in it.
+    let attack = "charID: 90000002\ncorpName: Example Raiders\n\
+                  corpLinkData:\n- showinfo\n- 2\n- 98000002\n";
+    let there = pages("StructureUnderAttack", attack, 0, &names());
+    assert_eq!(there, [vask, raiders]);
+    // Without an ID it's a name and no more.
+    assert!(pages("CustomsMsg", "factionName: Example State\n", 0, &names()).is_empty());
+
+    // Of those that aren't players' only corporations have a page.
+    let standing = "- - 5\n  - 6\n  - -0.01\n";
+    let mut known = names();
+    let mut of = |id: u64, is: Option<Is>| {
+        known.all.insert(id, "Somebody".into());
+        is.map(|is| known.is.insert(id, is));
+        let there = pages("NPCStandingsLost", standing, id, &known);
+        there.first().map(|(_, page)| *page)
+    };
+    assert_eq!(of(1_000_161, None), Some(Page::Corporation(1_000_161)));
+    assert_eq!(of(500_019, Some(Is::Other)), None);
+    assert_eq!(of(500_003, None), None);
+    assert_eq!(of(3_000_001, Some(Is::Pilot)), None);
+    // Old IDs don't say what they're of, but ESI does.
+    assert_eq!(of(150_000_001, None), None);
+    let alliance = of(150_000_001, Is::of("alliance"));
+    assert_eq!(alliance, Some(Page::Alliance(150_000_001)));
+}
+
+/// A starbase has no ID in what EVE tells of it, only its moon's.
+#[test]
+fn two_starbases_in_a_system_are_two() {
+    let tower = |id: u64, moon: u64| {
+        let text = format!("{HED}{BY}moonID: {moon}\nshieldValue: 0.5\ntypeID: 16213\n");
+        let raw = raw(id, "TowerAlertMsg", NOW, &text);
+        Message::new(&raw, &names(), (id, format!("Pilot {id}"))).unwrap()
+    };
+    let (one, other) = (tower(1, 40_000_001), tower(2, 40_000_002));
+    assert!(!one.is(&other) && one.is(&tower(2, 40_000_001)));
+    assert_eq!(one.about, Some(40_000_001));
 }

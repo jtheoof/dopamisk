@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet};
 use serde::Deserialize;
 
 use super::book::DAY;
-use super::message::{Asks, Message, Names, Raw};
-use crate::eve_api::{in_parallel, Api};
+use super::message::{Asks, Is, Message, Names, Raw};
+use crate::eve_api::{in_parallel, Api, Named};
 use crate::eve_login::{Logins, Problem, Use};
 use crate::notifications::tidy;
 
@@ -58,7 +58,7 @@ pub struct Answer {
 pub trait Eve: Sync {
     fn notifications(&self, character: u64) -> Result<Vec<Raw>, Problem>;
     /// Of pilots, corporations, alliances and stations.
-    fn names(&self, ids: &[u64]) -> HashMap<u64, String>;
+    fn names(&self, ids: &[u64]) -> Vec<Named>;
     fn planet(&self, id: u64) -> Option<String>;
     fn structure(&self, character: u64, id: u64) -> Result<String, Problem>;
 }
@@ -67,7 +67,7 @@ pub trait Eve: Sync {
 pub struct Esi;
 
 #[derive(Deserialize)]
-struct Named {
+struct Place {
     name: String,
 }
 
@@ -81,9 +81,9 @@ impl Eve for Esi {
         Ok(read.collect())
     }
 
-    fn names(&self, ids: &[u64]) -> HashMap<u64, String> {
-        fn ask(ids: &[u64], halves: u32) -> HashMap<u64, String> {
-            let mut named = Api::shared().names(ids);
+    fn names(&self, ids: &[u64]) -> Vec<Named> {
+        fn ask(ids: &[u64], halves: u32) -> Vec<Named> {
+            let mut named = Api::shared().named(ids);
             let quiet = Api::shared().quiet_for().is_some();
             if named.is_empty() && ids.len() > 1 && halves > 0 && !quiet {
                 // ESI refuses them all for one it doesn't know.
@@ -97,13 +97,13 @@ impl Eve for Esi {
     }
 
     fn planet(&self, id: u64) -> Option<String> {
-        let planet: Named = Api::shared().get(&format!("universe/planets/{id}"))?;
+        let planet: Place = Api::shared().get(&format!("universe/planets/{id}"))?;
         Some(planet.name)
     }
 
     fn structure(&self, character: u64, id: u64) -> Result<String, Problem> {
         let path = format!("universe/structures/{id}");
-        let found: Named = Logins::shared().get(character, Use::Structures, &path)?;
+        let found: Place = Logins::shared().get(character, Use::Structures, &path)?;
         Ok(found.name)
     }
 }
@@ -185,7 +185,12 @@ fn learn_names(eve: &impl Eve, new: &[(&Who, Raw)], answer: &mut Answer) {
     planets.retain(|id| is_unknown(id) && seen.insert(*id));
     planets.truncate(MOST);
     if !ids.is_empty() {
-        names.all.extend(eve.names(&ids));
+        for named in eve.names(&ids) {
+            if let Some(is) = Is::of(&named.category) {
+                names.is.insert(named.id, is);
+            }
+            names.all.insert(named.id, named.name);
+        }
     }
     let found = in_parallel(&planets, |id| eve.planet(*id));
     let found = planets.iter().zip(found);
@@ -249,9 +254,13 @@ mod tests {
             });
             Ok(all)
         }
-        fn names(&self, ids: &[u64]) -> HashMap<u64, String> {
+        fn names(&self, ids: &[u64]) -> Vec<Named> {
             self.note(format!("names {ids:?}"));
-            [(90_000_002, "Jorin Vask".to_string())].into()
+            vec![Named {
+                id: 90_000_002,
+                name: "Jorin Vask".into(),
+                category: "character".into(),
+            }]
         }
         fn planet(&self, id: u64) -> Option<String> {
             self.note(format!("planet {id}"));

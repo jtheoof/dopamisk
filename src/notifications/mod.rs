@@ -14,6 +14,7 @@ use crate::clock::{ago, LocalTime};
 use crate::config::IntelKind;
 use crate::eve_data;
 use crate::eve_notifications::message::Message;
+use crate::eve_notifications::words::Words;
 use crate::intel::source::Source;
 use crate::intel::state::Found;
 use std::rc::Rc;
@@ -208,7 +209,7 @@ impl Notification {
     /// [`Notification::details`] has in rows of their own.
     pub fn said(&self) -> String {
         match &self.eve[..] {
-            [one] if !one.unread => one.more.join(". "),
+            [one] if !one.unread => Words::join(one.more.iter().cloned(), ". ").to_string(),
             _ => self.text.clone(),
         }
     }

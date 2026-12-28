@@ -24,6 +24,7 @@ pub fn names() -> Names {
     Names {
         all: all.map(|(id, name)| (id, name.into())).into(),
         structures: structures.map(|(id, name)| (id, name.into())).into(),
+        ..Names::default()
     }
 }
 

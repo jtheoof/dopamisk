@@ -179,6 +179,11 @@ impl<T: Row> Rows<T> {
         drawn
     }
 
+    /// Each row, in order.
+    pub fn all(&self) -> impl Iterator<Item = &Rc<T>> {
+        self.rows.iter()
+    }
+
     /// The rows last drawn, then up to `ahead` after them, and before.
     pub fn around(&self, ahead: usize) -> impl Iterator<Item = &Rc<T>> {
         let places = around(self.drawn(), ahead);
