@@ -1,4 +1,4 @@
-"""EVE's public prices, item icons and ship pictures, for the site's pictures.
+"""EVE's public prices, item icons, and pictures of ships and structures, for the site's pictures.
 
 Usage: fetch.py SEED. It asks for nothing that's about a player.
 """
@@ -11,13 +11,14 @@ import urllib.request
 
 seed = pathlib.Path(sys.argv[1])
 types = json.load(open(seed / "types.json"))["types"]
-# All that have one of these in their name, and just these ships.
+# All that have one of these in their name, and just these ships and structures.
 ORES = ("Kylixium", "Mercoxit", "Jaspet", "Veldspar", "White Glaze")
 ITEMS = ("Hobgoblin II", "Hammerhead II", "Tritanium", "Pyerite", "Mexallon", "Isogen")
 SHIPS = (
     "Apocalypse Charon Drake Guardian Heron Hulk Ishtar Loki Mackinaw Orca "
     "Procurer Retriever Rorqual Sabre Skiff Stiletto Tengu"
 ).split()
+STRUCTURES = ("Astrahus", "Fortizar", "Athanor")
 
 
 def get(url):
@@ -37,7 +38,7 @@ if not prices.exists():
     prices.write_text(json.dumps({"each": each, "until": int(time.time())}))
 for number, name, *_ in types:
     ore = any(o in name for o in ORES) and "Blueprint" not in name and "Batch" not in name
-    if not (ore or name in ITEMS or name in SHIPS):
+    if not (ore or name in ITEMS + STRUCTURES or name in SHIPS):
         continue
     kinds = {"item": "icon?size=64"} | ({"render": "render?size=512"} if name in SHIPS else {})
     for kind, what in kinds.items():
