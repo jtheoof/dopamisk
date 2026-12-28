@@ -45,6 +45,9 @@ fn without_ids(url: &reqwest::Url) -> String {
 const NAMES: usize = 25;
 /// IDs per request, at most what ESI takes.
 const IDS: usize = 1000;
+/// So many lists of IDs may be refused in a row of questions: ESI allows 100
+/// errors in a minute, for everything that asks.
+const REFUSED: usize = 20;
 /// Requests at the same time.
 const PARALLEL: usize = 8;
 const DAY: u64 = 24 * 3600;
@@ -81,6 +84,14 @@ pub struct Named {
     /// "character", "corporation", "faction"...
     #[serde(default)]
     pub category: String,
+}
+
+/// What ESI said of a list of IDs.
+#[derive(Debug, Clone, Default)]
+pub struct Called {
+    pub named: Vec<Named>,
+    /// Nobody's: it doesn't know them.
+    pub unknown: Vec<u64>,
 }
 
 /// Who a pilot flies for, by ID: `Api::names` has their names.
@@ -468,20 +479,54 @@ impl Api {
 
     /// The names of pilots, corporations, alliances...
     pub fn names(&self, ids: &[u64]) -> HashMap<u64, String> {
-        let named = self.named(ids).into_iter();
+        let named = self.named(ids).named.into_iter();
         named.map(|n| (n.id, n.name)).collect()
     }
 
-    /// The same, with what each is.
-    pub fn named(&self, ids: &[u64]) -> Vec<Named> {
-        // ESI refuses a list that has an ID twice.
+    /// The same, with what each is. ESI refuses a whole list for one ID it
+    /// doesn't know: it's halved until that one is found.
+    pub fn named(&self, ids: &[u64]) -> Called {
+        // It also refuses one that has an ID twice.
         let mut ids = ids.to_vec();
         ids.sort_unstable();
         ids.dedup();
-        ids.chunks(IDS)
-            .filter_map(|ids| self.post::<Vec<Named>>("universe/names", &ids))
-            .flatten()
-            .collect()
+        let (mut called, mut refused) = (Called::default(), 0);
+        let mut lists: Vec<&[u64]> = ids.chunks(IDS).collect();
+        while let Some(ids) = lists.pop() {
+            match self.named_at_once(ids) {
+                Some(Some(named)) => {
+                    called.named.extend(named);
+                    continue;
+                }
+                // The others may be answered.
+                None => continue,
+                Some(None) if ids.len() == 1 => called.unknown.push(ids[0]),
+                Some(None) => {
+                    let (some, others) = ids.split_at(ids.len() / 2);
+                    lists.extend([some, others]);
+                }
+            }
+            refused += 1;
+            if refused >= REFUSED {
+                break;
+            }
+        }
+        called
+    }
+
+    /// None without an answer, and none in it if ESI refuses them all.
+    fn named_at_once(&self, ids: &[u64]) -> Option<Option<Vec<Named>>> {
+        let request = self.client.post(format!("{}/universe/names", self.esi));
+        let request = request.header("X-Compatibility-Date", ESI_DATE);
+        let answer = self.answer(request.json(ids))?;
+        match answer.status() {
+            status if status.is_success() => Some(Some(answer.json().ok()?)),
+            status if matches!(status.as_u16(), 400 | 404) => Some(None),
+            status => {
+                eprintln!("{} answered {status}", without_ids(answer.url()));
+                None
+            }
+        }
     }
 
     /// Ask ESI anything else: `path` without the slash before it. None if
@@ -1090,6 +1135,64 @@ mod tests {
         assert_eq!(in_parallel(&items, |n| n * 2)[..3], [0, 2, 4]);
         assert_eq!(in_parallel(&items, |n| n * 2).len(), 100);
         assert!(in_parallel(&[0; 0], |n| *n).is_empty());
+    }
+
+    /// An ESI that knows all IDs but 13, and how many lists it was asked for.
+    fn names_server() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", server.local_addr().unwrap());
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = asked.clone();
+        std::thread::spawn(move || {
+            for stream in server.incoming() {
+                let mut stream = BufReader::new(stream.unwrap());
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    stream.read_line(&mut line).unwrap();
+                    let line = line.trim().to_lowercase();
+                    if let Some(n) = line.strip_prefix("content-length:") {
+                        length = n.trim().parse().unwrap();
+                    }
+                    if line.is_empty() {
+                        break;
+                    }
+                }
+                let mut body = vec![0; length];
+                stream.read_exact(&mut body).unwrap();
+                let ids: Vec<u64> = serde_json::from_slice(&body).unwrap();
+                count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let named =
+                    |id: &u64| format!(r#"{{"id":{id},"name":"N{id}","category":"character"}}"#);
+                let (status, body) = match ids.contains(&13) {
+                    true => ("404 Not Found", "{}".to_string()),
+                    false => {
+                        let all: Vec<String> = ids.iter().map(named).collect();
+                        ("200 OK", format!("[{}]", all.join(",")))
+                    }
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let stream = stream.get_mut();
+                stream.write_all((head + &body).as_bytes()).unwrap();
+            }
+        });
+        (address, asked)
+    }
+
+    #[test]
+    fn one_unknown_id_costs_no_other_its_name() {
+        let (esi, asked) = names_server();
+        let ids: Vec<u64> = (1..=2500).collect();
+        let called = Api::of(&esi).named(&ids);
+        assert_eq!(called.unknown, [13]);
+        assert_eq!(called.named.len(), 2499);
+        let asked = asked.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(asked < 25, "{asked}");
     }
 
     /// Asks the real servers. `cargo test -- --ignored eve_api`
