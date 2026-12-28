@@ -74,6 +74,12 @@ const RESCAN_INTERVAL: Duration = Duration::from_secs(5);
 /// on more than one interface); act on it once. Far below key-repeat
 /// intervals, so repeats are never swallowed.
 const ECHO_WINDOW: Duration = Duration::from_millis(15);
+/// How often held modifiers are checked against the devices, see
+/// [`KeyboardListener::forget_released`].
+const RELEASE_CHECK_INTERVAL: Duration = Duration::from_millis(200);
+/// Ctrl, Alt and Super, as left-hand codes: a binding without a modifier
+/// does nothing while one is held. Shift isn't one of them.
+const BLOCKS_BARE_KEYS: [u16; 3] = [29, 56, 125];
 
 /// Last key event acted on, for [`is_echo`].
 #[derive(Debug, Clone, Copy)]
@@ -97,6 +103,26 @@ fn is_echo(prev: Option<&KeyStamp>, code: u16, value: i32, device: usize, now: I
 /// `N` of an `eventN` device node name.
 fn event_number(name: &str) -> Option<u32> {
     name.strip_prefix("event")?.parse().ok()
+}
+
+/// A keyboard we listen on.
+struct Keyboard {
+    path: PathBuf,
+    /// Its events.
+    device: Device,
+    /// The same device opened again and never read, to ask which keys are
+    /// down: that drops the key events queued for the handle that asks.
+    state: Device,
+}
+
+impl Keyboard {
+    fn open(path: &Path) -> std::io::Result<Self> {
+        Ok(Self {
+            path: path.to_path_buf(),
+            device: Device::open(path)?,
+            state: Device::open(path)?,
+        })
+    }
 }
 
 pub struct KeyboardListener;
@@ -127,12 +153,13 @@ impl KeyboardListener {
         // real keyboard, a second one, and remappers' virtual keyboards.
         // Mouse nodes deliver 1 kHz motion here too; that's fine now that
         // reading never blocks on cycling and fetches are bounded.
-        let mut devices: Vec<(PathBuf, Device)> = Vec::new();
+        let mut devices: Vec<Keyboard> = Vec::new();
         let mut current_dev_path: Option<String> = None;
         // Modifier-down state. Reset on (re)connect because the kernel
         // doesn't replay release events for keys held during a device
         // disappearance.
         let mut pressed_modifiers: HashSet<u16> = HashSet::new();
+        let mut last_release_check = Instant::now();
         let mut announced_listening = false;
         let mut announced_idle = false;
         let mut last_scan = Instant::now();
@@ -191,7 +218,7 @@ impl KeyboardListener {
                 // Autodetect: add keyboards that appeared since the last
                 // scan (wireless wake-up, hotplug).
                 last_scan = Instant::now();
-                let known: Vec<PathBuf> = devices.iter().map(|(p, _)| p.clone()).collect();
+                let known: Vec<PathBuf> = devices.iter().map(|k| k.path.clone()).collect();
                 if let Ok(new) = Self::find_keyboard_devices(None, &known) {
                     if !new.is_empty() {
                         devices.extend(new);
@@ -212,7 +239,8 @@ impl KeyboardListener {
                 announced_listening = true;
             }
 
-            // Every modifier some binding uses, as left-hand codes.
+            // Every modifier some binding uses, as left-hand codes, and
+            // those that keep a binding without one from firing.
             // Recomputed each iteration so swapping modifiers in the
             // panel takes effect immediately.
             let modifier_codes: HashSet<u16> = [
@@ -225,6 +253,7 @@ impl KeyboardListener {
             .flatten()
             .chain(snap.character_hotkeys.values().filter_map(|hk| hk.modifier))
             .map(left_modifier)
+            .chain(BLOCKS_BARE_KEYS)
             .collect();
             // Forget pressed modifiers that are no longer modifiers in
             // any binding — otherwise a key the user un-bound stays
@@ -235,7 +264,7 @@ impl KeyboardListener {
             // is read or removed.
             let mut pollfds: Vec<PollFd> = devices
                 .iter()
-                .map(|(_, d)| PollFd::new(d.as_fd(), PollFlags::POLLIN))
+                .map(|k| PollFd::new(k.device.as_fd(), PollFlags::POLLIN))
                 .collect();
             let n = match poll(&mut pollfds, PollTimeout::from(POLL_TIMEOUT_MS)) {
                 Ok(n) => n,
@@ -246,6 +275,8 @@ impl KeyboardListener {
                 }
             };
             if n == 0 {
+                Self::forget_released(&mut pressed_modifiers, &devices);
+                last_release_check = Instant::now();
                 continue;
             }
             let mut ready: Vec<usize> = Vec::new();
@@ -266,7 +297,7 @@ impl KeyboardListener {
 
             let mut batches: Vec<(usize, Vec<InputEvent>)> = Vec::new();
             for &i in &ready {
-                match fetch_bounded(&mut devices[i].1) {
+                match fetch_bounded(&mut devices[i].device) {
                     Ok(events) => batches.push((i, events)),
                     Err(_) => dead.push(i),
                 }
@@ -275,7 +306,7 @@ impl KeyboardListener {
                 dead.sort_unstable();
                 dead.dedup();
                 for &i in dead.iter().rev() {
-                    let (path, device) = devices.remove(i);
+                    let Keyboard { path, device, .. } = devices.remove(i);
                     eprintln!(
                         "Keyboard device '{}' ({}) went away; dropping.",
                         device.name().unwrap_or("Unknown"),
@@ -286,6 +317,16 @@ impl KeyboardListener {
                 // release.
                 pressed_modifiers.clear();
                 announced_listening = false;
+            }
+
+            // A moving mouse keeps poll from ever timing out. Never with key
+            // events at hand: they're older than what the devices say.
+            let has_keys = batches
+                .iter()
+                .any(|(_, events)| events.iter().any(|e| e.event_type() == EventType::KEY));
+            if !has_keys && last_release_check.elapsed() >= RELEASE_CHECK_INTERVAL {
+                Self::forget_released(&mut pressed_modifiers, &devices);
+                last_release_check = Instant::now();
             }
 
             for (device_idx, events) in batches {
@@ -351,6 +392,27 @@ impl KeyboardListener {
         }
     }
 
+    /// Forget the modifiers that no device holds down any more. Focus and
+    /// desktop changes don't hide a release from us, but a program that
+    /// takes the keyboard for itself does (a virtual machine, a key
+    /// remapper starting), and a stuck Ctrl would keep every key without a
+    /// modifier dead. Call it once the key events read are handled: what
+    /// the devices say is newer.
+    fn forget_released(pressed: &mut HashSet<u16>, devices: &[Keyboard]) {
+        if pressed.is_empty() {
+            return;
+        }
+        let mut down = HashSet::new();
+        for keyboard in devices {
+            // A device that went away is dropped by the next poll.
+            let Ok(keys) = keyboard.state.get_key_state() else {
+                return;
+            };
+            down.extend(keys.iter().map(|k| left_modifier(k.code())));
+        }
+        pressed.retain(|m| down.contains(m));
+    }
+
     /// Open the keyboard device(s) to listen on: the configured
     /// `keyboard_device_path` alone if set and openable, otherwise every
     /// event node advertising keyboard keys, in event-number order,
@@ -358,17 +420,17 @@ impl KeyboardListener {
     fn find_keyboard_devices(
         configured_path: Option<&str>,
         skip: &[PathBuf],
-    ) -> Result<Vec<(PathBuf, Device)>> {
+    ) -> Result<Vec<Keyboard>> {
         if let Some(path_str) = configured_path {
             let path = Path::new(path_str);
-            match Device::open(path) {
-                Ok(device) => {
+            match Keyboard::open(path) {
+                Ok(keyboard) => {
                     println!(
                         "Using configured keyboard device {} ({})",
-                        device.name().unwrap_or("Unknown"),
+                        keyboard.device.name().unwrap_or("Unknown"),
                         path.display()
                     );
-                    return Ok(vec![(path.to_path_buf(), device)]);
+                    return Ok(vec![keyboard]);
                 }
                 Err(e) => {
                     eprintln!(
@@ -409,7 +471,14 @@ impl KeyboardListener {
                     device.name().unwrap_or("Unknown"),
                     path.display()
                 );
-                found.push((path, device));
+                let Ok(state) = Device::open(&path) else {
+                    continue;
+                };
+                found.push(Keyboard {
+                    path,
+                    device,
+                    state,
+                });
             }
         }
         Ok(found)
@@ -451,7 +520,9 @@ pub fn is_bound(config: &Config, code: u16, held: &[u16]) -> bool {
 /// Every binding is a key plus an optional modifier. A binding *with* a
 /// modifier wins when that modifier is held, so Tab → forward and
 /// Shift+Tab → backward both work, and Shift+F1 → Alpha beats F1 → Beta.
-/// A binding without one fires on its bare key whatever else is held.
+/// A binding without one does nothing while Ctrl, Alt or Super is held, so
+/// Super+Page Down is left to the desktop and Ctrl+Page Down to EVE when
+/// Page Down is bound. Shift doesn't stop it.
 /// Ties go to the preview toggle, then the threat toggle, then forward,
 /// then backward, then characters by name. Cycle keys count only while cycling is enabled;
 /// a character key of 0 is the panel's placeholder (modifier picked,
@@ -489,6 +560,10 @@ fn resolve_binding(
         .chain(cycle)
         .chain(characters);
 
+    // A modifier bound as a key of its own doesn't stop itself.
+    let is_blocked = BLOCKS_BARE_KEYS
+        .iter()
+        .any(|m| *m != left_modifier(code) && pressed_modifiers.contains(m));
     let mut bare = None;
     for (key, modifier, bound) in bindings {
         if key != code {
@@ -497,6 +572,7 @@ fn resolve_binding(
         match modifier {
             Some(m) if pressed_modifiers.contains(&left_modifier(m)) => return Some(bound),
             Some(_) => {}
+            None if is_blocked => {}
             None => {
                 bare.get_or_insert(bound);
             }
@@ -570,6 +646,86 @@ mod tests {
         assert_eq!(resolve_binding(&c, 26, &held(&[56])), Some(Bound::Backward));
         // The wrong modifier doesn't count.
         assert_eq!(resolve_binding(&c, 27, &held(&[29])), None);
+    }
+
+    /// Page Down, Page Up, F1, F2 and F3, each without a modifier.
+    fn bare_config() -> KeyboardConfig {
+        let mut c = cycle_config((109, None), (104, None));
+        c.toggle_previews_key = Some(59);
+        c.toggle_threats_key = Some(60);
+        c.character_hotkeys
+            .insert("Ana Prime".to_string(), hk(61, None));
+        c
+    }
+
+    const BARE_KEYS: [u16; 5] = [109, 104, 59, 60, 61];
+
+    #[test]
+    fn bare_keys_do_nothing_with_ctrl_alt_or_super() {
+        let c = bare_config();
+        // Left and right Ctrl, Alt, Super, as the listener stores them.
+        for modifier in [29, 97, 56, 100, 125, 126] {
+            for with in [vec![], vec![42]] {
+                let mut pressed = held(&with);
+                pressed.insert(left_modifier(modifier));
+                for key in BARE_KEYS {
+                    assert_eq!(
+                        resolve_binding(&c, key, &pressed),
+                        None,
+                        "{key} with {pressed:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bare_keys_work_with_shift_and_alone() {
+        let c = bare_config();
+        for pressed in [
+            held(&[]),
+            held(&[left_modifier(42)]),
+            held(&[left_modifier(54)]),
+        ] {
+            let bound = BARE_KEYS.map(|key| resolve_binding(&c, key, &pressed));
+            assert_eq!(
+                bound,
+                [
+                    Some(Bound::Forward),
+                    Some(Bound::Backward),
+                    Some(Bound::TogglePreviews),
+                    Some(Bound::ToggleThreats),
+                    Some(Bound::Character("Ana Prime".to_string())),
+                ],
+                "with {pressed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_binding_with_a_modifier_ignores_the_others() {
+        // Ctrl+Page Down, and Page Down alone for another.
+        let mut c = cycle_config((109, Some(29)), (109, None));
+        for others in [&[29][..], &[29, 42], &[29, 56], &[29, 125]] {
+            assert_eq!(
+                resolve_binding(&c, 109, &held(others)),
+                Some(Bound::Forward)
+            );
+        }
+        // Shift's too, with Super.
+        c.forward_modifier = Some(42);
+        assert_eq!(
+            resolve_binding(&c, 109, &held(&[42, 125])),
+            Some(Bound::Forward)
+        );
+    }
+
+    #[test]
+    fn a_modifier_bound_as_a_key_doesnt_stop_itself() {
+        let c = cycle_config((97, None), (56, None)); // right Ctrl, left Alt
+        assert_eq!(resolve_binding(&c, 97, &held(&[29])), Some(Bound::Forward));
+        assert_eq!(resolve_binding(&c, 56, &held(&[56])), Some(Bound::Backward));
+        assert_eq!(resolve_binding(&c, 56, &held(&[56, 29])), None);
     }
 
     #[test]
@@ -748,11 +904,12 @@ mod tests {
         (config.backward_key, config.backward_modifier) = (105, Some(56));
         assert!(is_bound(&config, 105, &[56]));
         assert!(!is_bound(&config, 105, &[]) && !is_bound(&config, 106, &[56]));
-        // Without a modifier it counts whatever is held.
-        config.backward_modifier = None;
-        assert!(is_bound(&config, 105, &[56]));
         config.hotkeys_eve_focus_only = true;
         assert!(!is_bound(&config, 105, &[56]));
+        // Without a modifier, Alt and the key is free for our windows.
+        config.hotkeys_eve_focus_only = false;
+        config.backward_modifier = None;
+        assert!(is_bound(&config, 105, &[]) && !is_bound(&config, 105, &[56]));
     }
 
     #[test]

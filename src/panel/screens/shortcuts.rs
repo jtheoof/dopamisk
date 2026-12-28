@@ -287,7 +287,8 @@ impl Render for ShortcutsView {
             .help(
                 "Pick a key field, then press the new key; Esc cancels. Pick a modifier \
                          to require it with the key: Tab forward and Shift + Tab backward, \
-                         for example. Cycle on Mouse Side Buttons uses the back and forward \
+                         for example. With None, the key does nothing while Ctrl, \
+                         Alt or Super is held. Cycle on Mouse Side Buttons uses the back and forward \
                          buttons: leave it off if a remapping tool (Solaar, Piper, \
                          input-remapper...) already gives them another job.",
             )
