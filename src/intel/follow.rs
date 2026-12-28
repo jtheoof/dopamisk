@@ -3,12 +3,14 @@
 //! message comes out up to a second or two after it's written.
 
 use super::chat_log::{ChatLogs, EVE_SYSTEM};
+use super::jumps::Jumps;
 use super::kills::{Kill, Watch};
 use super::lookback::{self, OfWormhole};
 use super::positions::{self, now};
 use super::read::{self, Kind};
 use super::scans::Scans;
 use super::state::{Earlier, Flown, Known, Report, Sense, State, CONTEXT_WITHIN};
+use crate::clones::{self, Clones};
 use crate::config::IntelSettings;
 use crate::dscan_site::Link;
 use crate::eve_api::Api;
@@ -101,6 +103,9 @@ pub struct Update {
     /// What was said of wormholes as far back as they're kept, the oldest
     /// first: once they're read, which may be long after the first of `heard`.
     pub wormholes: Vec<OfWormhole>,
+    /// The wormholes that the player's characters went through, the oldest
+    /// first. They come before what's said of them.
+    pub jumped: Vec<OfWormhole>,
     /// Those zKillboard got, which `known` has too.
     pub kills: Vec<Kill>,
     /// All of it, if it changed.
@@ -179,6 +184,7 @@ fn run(settings: &Mutex<Settings>, updates: &UnboundedSender<Update>) {
             let kills = follower.kills(wanted.intel.kills);
             let mut update = follower.poll(now(), &kills, ask);
             update.wormholes = follower.look_back(now(), ask);
+            update.jumped = follower.jumped(now(), || clones::Disk::shared().kept());
             update.restart = restart;
             update.kills = kills;
             if update != Update::default() && updates.unbounded_send(update).is_err() {
@@ -201,6 +207,8 @@ struct Follower {
     /// When it began, Unix time.
     started: Option<i64>,
     tracker: SystemTracker,
+    /// None until the sessions that are over were read.
+    jumps: Option<Jumps>,
     /// The kills, if they count as intel.
     watch: Option<Watch>,
     state: State,
@@ -229,6 +237,7 @@ impl Follower {
             looking: None,
             started: None,
             tracker: SystemTracker::new(logs),
+            jumps: None,
             watch: None,
             state: State::default(),
             reports: Vec::new(),
@@ -295,6 +304,27 @@ impl Follower {
             Ok(_) => self.looking = Some(told),
             Err(e) => eprintln!("Intel: couldn't read back: {e}"),
         }
+    }
+
+    /// The wormholes the characters went through, by what `poll` just read of
+    /// Local's logs: to begin with, for as long as wormholes are kept.
+    fn jumped(&mut self, now: i64, clones: impl Fn() -> Vec<Clones>) -> Vec<OfWormhole> {
+        let since = now - i64::from(MAX_EXPIRE);
+        let mut moves = self.tracker.moves().to_vec();
+        let first = self.jumps.is_none();
+        if first {
+            moves.extend(self.tracker.earlier_moves(since));
+        }
+        let jumps = self.jumps.get_or_insert_default();
+        if moves.is_empty() {
+            return Vec::new();
+        }
+        let clones = clones();
+        let home = |character: &str| {
+            let theirs = clones.iter().find(|c| c.name == character)?;
+            Some(theirs.place(theirs.home?)?.1)
+        };
+        jumps.wormholes(moves, since, now, first, home)
     }
 
     fn expire_secs(&self) -> u32 {
@@ -551,6 +581,44 @@ mod tests {
         let update = follower.poll(now + 600, &[], nobody);
         assert_eq!(update.known, Some(Known::new()), "expired");
         assert!(update.heard.is_empty());
+    }
+
+    #[test]
+    fn jumps_are_read_back_from_each_login() {
+        let dir = crate::test_dir::TestDir::new();
+        let local = |started: &str, lines: &[(&str, &str)]| {
+            let mut text =
+                "\r\n  Channel Name:    Local\r\n  Listener:        Ana Prime\r\n".into();
+            for (time, system) in lines {
+                text = format!(
+                    "{text}\u{feff}[ 2026.12.18 {time} ] EVE System > Channel changed to Local : \
+                     {system}\r\n"
+                );
+            }
+            let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            std::fs::write(dir.join(format!("Local_20261218_{started}_1.txt")), bytes).unwrap();
+        };
+        let mut last = vec![("08:00:00", "J105934"), ("08:30:00", "J105443")];
+        local("060000", &[("06:00:00", "HED-GP"), ("07:00:00", "J105443")]);
+        // Logged out in wormhole space or not: they woke up here.
+        local("075000", &[("07:50:00", "SV5-8N")]);
+        local("080000", &last);
+        let settings = Settings::default();
+        let mut follower = Follower::new(dir.to_path_buf(), settings, Scans::default());
+        // 2026-12-18 10:01:00 UTC
+        let now = 1_797_588_060;
+        let mut jumped = |now| {
+            follower.poll(now, &[], |_: &[String]| read::Names::new());
+            let told = follower.jumped(now, Vec::new);
+            let name = |s: usize| eve_data::universe().systems[s].name.clone();
+            let told = told.into_iter().map(|w| (name(w.system), w.said.time));
+            told.collect::<Vec<_>>()
+        };
+        assert_eq!(jumped(now), [("HED-GP".to_string(), now - 3 * 3600 - 60)]);
+        assert_eq!(jumped(now + 1), []);
+        last.push(("10:01:30", "HED-GP"));
+        local("080000", &last);
+        assert_eq!(jumped(now + 60), [("HED-GP".to_string(), now + 30)]);
     }
 
     #[test]

@@ -2010,9 +2010,10 @@ crowd.
   read back for as long as wormholes are kept. Of what's older than an hour
   only the wormholes show: no message, card, alert or sound comes of it.
 - **The player's own finds are wormholes too**, from the source "Scans and
-  Jumps": one in the Probe Scanner's results that a character copied in the
-  game. Nothing opens or sounds for them. One is gone when a later copy
-  hasn't got it, if that surely isn't by a filter or a part of the list:
+  Jumps": one they jumped through (`intel::jumps`), and one in the Probe
+  Scanner's results that a character copied in the game. Nothing opens or
+  sounds for them. One is gone when a later copy of the results hasn't got
+  it, if that surely isn't by a filter or a part of the list:
   `intel::finds` says how that's told. In doubt it stays.
 - **The picked system's card has a line for it**: the mark, "Wormhole" and
   "6h 00m ago", with the Probe Scanner's ID until the next downtime if the

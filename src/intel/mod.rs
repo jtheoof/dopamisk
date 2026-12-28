@@ -11,6 +11,7 @@
 //!   `watched` keeps it.
 //! - `wormholes` keeps those reported, for hours.
 //! - `finds`: those the player's own characters found.
+//! - `jumps`: those they went through.
 //! - `lookback` finds those reported before Dopamisk was started.
 //! - `popup`: what's said of a system, for whoever shows it.
 //! - `positions` tells where my characters are.
@@ -20,6 +21,7 @@
 pub mod chat_log;
 pub mod finds;
 pub mod follow;
+pub mod jumps;
 pub mod kills;
 pub mod lookback;
 pub mod own_local;
