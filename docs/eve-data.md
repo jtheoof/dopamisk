@@ -65,7 +65,7 @@ with `source`: the SDE URL, `release` and `buildNumber`.
 - `ship_names`: `[name, typeID]`, the ships' names in the game's other
   languages: players link ships in their own
 - `unnamed`: `[typeID, groupID]` of what isn't published but shows on a
-  d-scan (wrecks, beacons, NPCs)
+  d-scan (wrecks, beacons, NPCs, NPC stations)
 - `npcs`: the names of all NPCs, to tell a rat from a player in the game
   log
 - `mining_holds`: `[typeID, least, most]`, how many m³ of ore a ship's mining

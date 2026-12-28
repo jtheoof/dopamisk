@@ -330,5 +330,9 @@ mod tests {
         assert!(t.is_type_name("Veldspar") && !t.is_type_name("veldspar"));
         // A wreck: not published, but known on a d-scan.
         assert_eq!(t.group_of(26468).unwrap().name, "Wreck");
+        // An NPC station, neither.
+        let station = t.group_of(1529).unwrap();
+        assert_eq!(t.category_name(station.category), Some("Station"));
+        assert!(t.get(1529).is_none() && !super::kinds().contains_key("Station"));
     }
 }
