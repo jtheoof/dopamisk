@@ -438,21 +438,41 @@ impl Render for Tooltip {
 /// it starts when it's wider than the tooltip (a line of text, a cell).
 /// Its triangle, in the gap, points at it.
 fn tip_by(of: Bounds<Pixels>, text: SharedString, window: &Window, cx: &App) -> Anchored {
-    let (on, by, aim) = match of.size.width > tip_width(&text, window, cx) {
+    let wide = tip_width(&text, window, cx);
+    let (on, by, aim, left) = match of.size.width > wide {
         // Where the text starts, in the tooltip and often in the element.
-        true => (Anchor::TopLeft, Anchor::BottomLeft, of.left() + size::S12),
-        false => (Anchor::TopCenter, Anchor::BottomCenter, of.center().x),
+        true => {
+            let left = of.left();
+            (Anchor::TopLeft, Anchor::BottomLeft, left + size::S12, left)
+        }
+        false => {
+            let middle = of.center().x;
+            let left = middle - wide / 2.;
+            (Anchor::TopCenter, Anchor::BottomCenter, middle, left)
+        }
     };
+    // gpui only moves what's past the shadow around the window as well.
+    let around = window_paddings(window);
+    let sides = (
+        around.left + size::S8,
+        window.viewport_size().width - around.right - size::S8,
+    );
     anchored()
         .attach(of, on)
         .anchor(by)
-        .offset(point(Pixels::ZERO, -size::S8))
+        .offset(point(pushed(left, wide, sides), -size::S8))
         .snap_to_window_with_margin(size::S8)
         .child(tooltip_box(text, window, cx).child(arrow(
             move |tip| arrow_by(tip, of, aim),
             window,
             cx,
         )))
+}
+
+/// How far to push a tooltip that would begin at `left`, to keep it between
+/// the two `sides`: from the first, if it's too `wide` for both.
+fn pushed(left: Pixels, wide: Pixels, sides: (Pixels, Pixels)) -> Pixels {
+    left.min(sides.1 - wide).max(sides.0) - left
 }
 
 /// The edge of a tooltip its triangle is on, and where along it.
@@ -798,6 +818,19 @@ mod tests {
         let (tip, of) = (at(8., 58., 100., 34.), at(0., 100., 10., 20.));
         let arrow = arrow_by(tip, of, of.center().x);
         assert_eq!(arrow, Some(Arrow::Bottom(px(14.))));
+    }
+
+    #[test]
+    fn a_tooltip_keeps_off_the_sides() {
+        // The visible part of a window with 12 px of shadow, less 8 px.
+        let sides = (px(20.), px(280.));
+        let pushed = |left, wide| pushed(px(left), px(wide), sides);
+        assert_eq!(pushed(100., 100.), px(0.));
+        // Into the shadow, but not past it.
+        assert_eq!(pushed(195., 100.), px(-15.));
+        assert_eq!(pushed(5., 100.), px(15.));
+        // Too wide: its start is in sight.
+        assert_eq!(pushed(-20., 300.), px(40.));
     }
 
     #[test]

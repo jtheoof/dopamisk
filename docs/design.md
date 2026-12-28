@@ -1129,7 +1129,8 @@ not by the pointer, 8 px above it, and stays put while the pointer
 moves over it (`150325`). It's centred on it, or, on an element wider
 than itself (a line of text, a cell, a field), starts where the element
 does. With no room above, as at the window's top, it's below, as far.
-It keeps 8 px from the window's sides, and goes by the part in sight of
+It keeps 8 px from the window's visible sides, its shadow left out,
+and goes by the part in sight of
 an element that's scrolled half out. The `?`'s, from the keyboard, is
 placed the same way; the dock's is 8 px beside the bar, level with its
 item. In the gap, a triangle in `surface-tooltip`, 12 px at its base and
