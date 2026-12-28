@@ -9,8 +9,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Div, Entity, IntoElement, MouseMoveEvent,
-    Pixels, Render, RenderImage, SharedString, Subscription, Task, Window,
+    div, prelude::*, AnyElement, App, ClipboardItem, Context, Div, Entity, FocusHandle,
+    IntoElement, MouseMoveEvent, Pixels, Point, Render, RenderImage, SharedString, Subscription,
+    Task, Window,
 };
 use gpui_component::Icon;
 
@@ -18,34 +19,43 @@ use super::model::{self, Asked, Line, Listed};
 use super::rows::{self, Drawing};
 use super::{edit, Shared};
 use crate::config::NotificationSettings;
+use crate::eve_data;
+use crate::eve_login::Problem;
 use crate::eve_notifications::kinds::{self, Group, Pick};
 use crate::intel::positions::now;
 use crate::panel::app::show_screen;
-use crate::panel::eve_notifications::{able, Lacks};
+use crate::panel::eve_notifications::{able, Lacks, SILENT};
 use crate::panel::kit::{
-    content_size, icons, Bell, Button, CheckItem, CheckLine, CheckList, Checked, Foot, InputEvent,
-    InputState, Link, Note, TextInput, Tone,
+    content_size, frame, icons, Bell, Button, CheckItem, CheckLine, CheckList, Checked,
+    ContextMenu, Foot, Groups, InputEvent, InputState, Link, MenuItem, Note, TextInput, Tone,
 };
 use crate::panel::pilots::{Drawn, Known, Viewer};
+use crate::panel::routes;
 use crate::panel::screens::intel_pictures::{self, Pictured};
 use crate::panel::screens::intel_rows::{self, instead, part, Pointer, Row, Rows};
 use crate::panel::screens::logins;
+use crate::panel::screens::map::system_menu;
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::Tokens;
 use crate::panel_bridge::{self, UiRequest};
 use crate::pilots::pictures::Picture;
+use crate::pilots::Page;
 
 const TICK: Duration = Duration::from_secs(1);
 /// Rows beyond those in sight, on either side, that get their pictures.
 const AHEAD: usize = 10;
-/// From here on the time that's left has words, which would leave too little
-/// for what happened.
-const TIMER_WORDS: Pixels = px(640.);
 
 impl Row for Line {
     fn key(line: &Rc<Self>) -> usize {
         Line::key(line)
     }
+}
+
+struct Landing {
+    message: u64,
+    focus: FocusHandle,
+    /// The keyboard isn't there yet.
+    is_due: bool,
 }
 
 pub struct NotificationsView {
@@ -66,9 +76,15 @@ pub struct NotificationsView {
     counts: Listed,
     /// The rows of similar ones that are open, and whether with all of them.
     open: HashMap<u64, bool>,
+    /// The first of those that "Show N More" just showed, for the keyboard.
+    landing: Option<Landing>,
     /// What wasn't seen since the window opened, whether it was meanwhile.
     unseen: HashSet<u64>,
     pointer: Pointer,
+    /// What a right click on a name opens, and the row it's in: see
+    /// `Drawing::named`.
+    menu: Entity<ContextMenu>,
+    menu_of: Option<u64>,
     looking: Option<Task<()>>,
     /// Pixels to a logical one, when last drawn.
     scale: f32,
@@ -82,9 +98,17 @@ impl NotificationsView {
     pub fn new(shared: &Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let own = shared.config(cx).notifications.clone();
         let search = cx.new(|cx| InputState::new(window, cx));
-        let kinds = cx.new(|cx| CheckList::new("Kinds", window, cx));
+        let kinds = cx.new(|cx| CheckList::new("Kinds", window, cx).wide());
         let characters = cx.new(|cx| CheckList::new("Characters", window, cx));
+        let menu = cx.new(|cx| ContextMenu::new(window, cx));
         let subs = vec![
+            routes::keep_up(&menu, shared, cx),
+            cx.observe(&menu, |this, menu, cx| {
+                if !menu.read(cx).is_open() {
+                    this.menu_of = None;
+                }
+                cx.notify();
+            }),
             cx.subscribe(&search, |this, _, ev: &InputEvent, cx| {
                 if let InputEvent::Change = ev {
                     this.rows.go_to_top();
@@ -137,8 +161,11 @@ impl NotificationsView {
             lines: HashMap::new(),
             counts: Listed::default(),
             open: HashMap::new(),
+            landing: None,
             unseen: HashSet::new(),
             pointer: Pointer::default(),
+            menu,
+            menu_of: None,
             looking: None,
             scale: window.scale_factor(),
             minute: 0,
@@ -170,7 +197,7 @@ impl NotificationsView {
     /// Something came: it waits for the pointer to rest.
     fn changed(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
-        if self.pointer.holds(now) {
+        if self.pointer.holds(now) || self.menu_of.is_some() {
             self.pointer.waiting.get_or_insert(now);
             return;
         }
@@ -330,12 +357,15 @@ impl NotificationsView {
         let lines: Vec<CheckItem> = lines.collect();
         let on = who.iter().filter(|w| !left_out.contains(&w.id)).count();
         let says = match who.len() {
+            0 => "Characters".to_string(),
             all if all == on => "All Characters".to_string(),
             all => format!("{on} of {all} Characters"),
         };
         self.listed = who.iter().map(|who| who.id).collect();
-        self.characters
-            .update(cx, |list, cx| list.set(says, lines, Foot::default(), cx));
+        self.characters.update(cx, |list, cx| {
+            list.set_disabled(lines.is_empty(), cx);
+            list.set(says, lines, Foot::default(), cx);
+        });
     }
 
     fn character_checked(&mut self, ev: Checked, cx: &mut Context<Self>) {
@@ -375,14 +405,74 @@ impl NotificationsView {
     /// Open a row of similar ones, or close it. With `all` of them, the rest
     /// of one that's open.
     pub(super) fn press(&mut self, group: u64, all: bool, cx: &mut Context<Self>) {
+        self.landing = None;
         if all {
             self.open.insert(group, true);
         } else if self.open.remove(&group).is_none() {
             self.open.insert(group, false);
         }
         self.pointer.moved = None;
+        let before: HashSet<usize> = self.lines.keys().copied().collect();
         self.update(cx);
+        if all {
+            // The link that had the focus is gone.
+            let shown = self.rows.all().find_map(|line| match &**line {
+                Line::Of { message, .. } if !before.contains(&line.key()) => Some(message.id),
+                _ => None,
+            });
+            self.landing = shown.map(|message| Landing {
+                message,
+                focus: cx.focus_handle().tab_stop(true),
+                is_due: true,
+            });
+        }
         self.see_in_sight(cx);
+    }
+
+    /// Where the keyboard goes, if this is where.
+    pub(super) fn landing(&self, message: u64) -> Option<&FocusHandle> {
+        let landing = self.landing.as_ref().filter(|l| l.message == message)?;
+        Some(&landing.focus)
+    }
+
+    /// Whether the menu that's open is of a name in this row.
+    pub(super) fn has_menu(&self, row: u64) -> bool {
+        self.menu_of == Some(row)
+    }
+
+    /// Open the menu of one that's `named` in the row `of`, or
+    /// one that has each of several. `by_key`: how high what it's under is.
+    pub(super) fn open_menu(
+        &mut self,
+        of: u64,
+        named: Vec<(String, Page)>,
+        at: Point<Pixels>,
+        by_key: Option<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu_of = Some(of);
+        let menu = self.menu.clone();
+        if let [(_, Page::System(id))] = named[..] {
+            let Some(system) = eve_data::universe().with_id(id) else {
+                return;
+            };
+            let info = vec![on_map("Show on Map".into(), id)];
+            let make = system_menu(&self.shared, system, info, window, cx);
+            menu.update(cx, |m, cx| m.open_live(make, at, by_key, window, cx));
+            return;
+        }
+        let groups = match &named[..] {
+            [(name, page)] => about(name, *page),
+            several => {
+                let item = |(name, page): &(String, Page)| match page {
+                    Page::System(id) => on_map(format!("Show {name} on Map"), *id),
+                    page => MenuItem::submenu_of(name.clone(), about(name, *page)),
+                };
+                vec![several.iter().map(item).collect()]
+            }
+        };
+        menu.update(cx, |m, cx| m.open(groups, at, by_key, window, cx));
     }
 
     /// The player looks at the list: they see what's in sight.
@@ -440,12 +530,22 @@ impl NotificationsView {
 
     /// Whose notifications can't be read, while others' are.
     fn lacks(&self, cx: &App) -> Option<Div> {
-        let lacks = Lacks::of(&self.shared.logins.read(cx).known)?;
+        let logins = self.shared.logins.clone();
+        let Some(lacks) = Lacks::of(&logins.read(cx).known) else {
+            let silent = self.counts.all > 0 && self.shared.eve.read(cx).is_silent();
+            let silent = silent.then(|| Note::new(SILENT, Tone::Normal));
+            return silent.map(|note| div().flex_none().px(size::S12).pb(size::S8).child(note));
+        };
         if lacks.is_all() && self.counts.all == 0 {
             // It's said in the place of the list.
             return None;
         }
-        let link = Link::to("lacks", lacks.link(), |cx| show_screen("EVE Logins", cx));
+        let link = match &lacks {
+            Lacks::Keyring(Problem::Locked) => Link::to("lacks", "Unlock Keyring", move |cx| {
+                logins.update(cx, |l, cx| l.unlock(cx))
+            }),
+            _ => Link::to("lacks", lacks.link(), |cx| show_screen("EVE Logins", cx)),
+        };
         Some(
             (div().flex().flex_none().flex_wrap().items_center())
                 .gap(size::S8)
@@ -467,21 +567,31 @@ impl NotificationsView {
         let narrow = width < size::INTEL_NARROW;
         let draw = move |line: &Rc<Line>, window: &mut Window, cx: &mut App| {
             let t = tokens(window, cx);
+            let over = window.use_keyed_state(("over", line.key()), cx, |_, _| false);
+            // gpui keeps the one the pointer was on when it left the window.
+            let here = window.is_window_hovered();
+            let pointed = here && *over.read(cx);
             let this = view.read(cx);
             let known = this.shared.pilots.read(cx);
+            let landing = this.landing.as_ref();
+            let landed = landing.is_some_and(|l| frame::shows_ring(&l.focus, window));
+            let who = this.shared.standings.read(cx).known();
             let drawing = Drawing {
                 view: &view,
                 this,
                 known,
-                who: &this.shared.standings.read(cx).known(),
+                who: &who,
                 own: &this.own,
                 unseen: &this.unseen,
                 now: now(),
                 narrow,
-                timer_words: width >= TIMER_WORDS,
+                here,
+                landed,
+                timer_words: width >= size::TIMER_WORDS,
                 t: &t,
+                marks: &t,
             };
-            drawing.line(line)
+            drawing.line(line, over, pointed)
         };
         let list = self.rows.element("notifications", draw, window, cx);
         list.on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
@@ -524,10 +634,19 @@ impl NotificationsView {
         let lacks = Lacks::of(&logins.read(cx).known);
         match lacks.filter(Lacks::is_all) {
             Some(Lacks::Keyring(problem)) => {
-                let open = Button::new("characters", "Open Characters")
-                    .on_click(|_, _, cx| show_screen("EVE Logins", cx));
+                let open = match problem {
+                    Problem::Locked => logins::doing(&logins, cx).unwrap_or_else(|| {
+                        Button::new("unlock", "Unlock Keyring")
+                            .primary()
+                            .on_click(move |_, _, cx| logins.update(cx, |l, cx| l.unlock(cx)))
+                            .into_any_element()
+                    }),
+                    _ => Button::new("characters", "Open Characters")
+                        .on_click(|_, _, cx| show_screen("EVE Logins", cx))
+                        .into_any_element(),
+                };
                 let why = "Without it, EVE's notifications can't be read.";
-                middle(problem.to_string(), why, open.into_any_element(), &t)
+                middle(problem.to_string(), why, open, &t)
             }
             Some(lacks) => {
                 let (title, why) = match lacks {
@@ -548,13 +667,15 @@ impl NotificationsView {
                 });
                 middle(title, why, button, &t)
             }
-            None if !self.shared.eve.read(cx).has_answers() => instead("Asking EVE…", None),
-            None => middle(
-                "Nothing from EVE Yet",
-                "EVE has new ones every 10 minutes.",
-                div().into_any_element(),
-                &t,
-            ),
+            None => {
+                let eve = self.shared.eve.read(cx);
+                let (title, why) = match (eve.has_answers(), eve.is_silent()) {
+                    (true, _) => ("Nothing from EVE Yet", "EVE has new ones every 10 minutes."),
+                    (false, true) => ("EVE Didn't Answer", "Dopamisk asks again in a few minutes."),
+                    (false, false) => ("Asking EVE…", ""),
+                };
+                middle(title, why, div().into_any_element(), &t)
+            }
         }
     }
 
@@ -574,6 +695,29 @@ impl NotificationsView {
             new => format!("{count}, {new} new").into(),
         })
     }
+}
+
+fn on_map(label: String, system: u32) -> MenuItem {
+    let show = move |_: &mut Window, _: &mut App| {
+        panel_bridge::request(UiRequest::ShowOnMap(Some(system)));
+    };
+    MenuItem::new(label, show).icon(icons::MAP)
+}
+
+/// What a right click on somebody's name opens.
+fn about(name: &str, page: Page) -> Groups {
+    let copied = name.to_string();
+    let copy = MenuItem::new("Copy Name", move |_, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+    });
+    let open = |label: &'static str, url: String| {
+        MenuItem::new(label, move |_, cx| cx.open_url(&url)).icon(icons::PAGE)
+    };
+    let who = page.on_eve_who().map(|url| open("Open on EVE Who", url));
+    let dotlan = page.on_dotlan().map(|url| open("Open on Dotlan", url));
+    let kills = open("Open on zKillboard", page.url()).icon(icons::zkillboard());
+    let pages = who.into_iter().chain(dotlan).chain([kills]);
+    vec![vec![copy.icon(icons::COPY)], pages.collect()]
 }
 
 /// Said in the middle of the window, where the list would be.
@@ -602,7 +746,9 @@ fn middle(
                 .text_color(color(t.text_strong))
                 .child(title.into()),
         )
-        .child(part(color(t.text_secondary), why).text_size(text::BODY))
+        .when(!why.is_empty(), |d| {
+            d.child(part(color(t.text_secondary), why).text_size(text::BODY))
+        })
         .child(below)
         .into_any_element()
 }
@@ -654,6 +800,10 @@ impl Pictured for NotificationsView {
 impl Render for NotificationsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.scale = window.scale_factor();
+        if let Some(landing) = self.landing.as_mut().filter(|l| l.is_due) {
+            landing.is_due = false;
+            landing.focus.clone().focus(window, cx);
+        }
         intel_pictures::look(self, cx);
         let t = tokens(window, cx);
         let line = || div().flex_none().h(size::LINE).bg(color(t.divider));
@@ -668,6 +818,7 @@ impl Render for NotificationsView {
             .flex()
             .flex_col()
             .size_full()
+            .relative()
             .pt(size::S8)
             .on_key_down(cx.listener(|this, _, _, cx| this.see_in_sight(cx)))
             .child(self.toolbar(window))
@@ -679,5 +830,6 @@ impl Render for NotificationsView {
                     .child(line())
                     .child(foot)
             }))
+            .child(self.menu.clone())
     }
 }

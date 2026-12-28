@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui::{
     div, linear_color_stop, linear_gradient, prelude::*, AnyElement, Div, ElementId, Entity,
-    FontWeight, Pixels, SharedString,
+    FontWeight, MouseButton, Pixels, SharedString, Stateful,
 };
 use gpui_component::Icon;
 
@@ -15,13 +15,17 @@ use super::view::NotificationsView;
 use crate::config::NotificationSettings;
 use crate::eve_data;
 use crate::eve_notifications::message::Message;
-use crate::panel::kit::{self, icons, Link, Tip as _, Truncated};
+use crate::eve_notifications::words::Words;
+use crate::panel::kit::{
+    self, frame, icons, Link, MenuOn, NameLink, NameStop, NamedLine, Tip as _,
+};
 use crate::panel::pilots::Known;
 use crate::panel::screens::intel_window::messages::clock;
 use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::{Rgb, Tokens, ATTACKED};
 use crate::panel_bridge::{self, UiRequest};
 use crate::pilots::pictures::Picture;
+use crate::pilots::Page;
 use crate::standings::Standings;
 
 /// How much sooner than the title what it's about is cut.
@@ -55,19 +59,40 @@ pub struct Drawing<'a> {
     pub unseen: &'a HashSet<u64>,
     pub now: i64,
     pub narrow: bool,
+    /// The pointer is on the window.
+    pub here: bool,
+    /// The keyboard is on the first of those that were just shown.
+    pub landed: bool,
     /// Whether there's room to say what the time that's left is until.
     pub timer_words: bool,
     pub t: &'a Tokens,
+    /// The same on a row that's lit, for what isn't words.
+    pub marks: &'a Tokens,
 }
 
 impl Drawing<'_> {
-    pub fn line(&self, line: &Rc<Line>) -> AnyElement {
+    /// `over` keeps whether the pointer is on a row that opens, and
+    /// `pointed` is that now.
+    pub fn line(&self, line: &Rc<Line>, over: Entity<bool>, pointed: bool) -> AnyElement {
+        let (row, opens) = match &**line {
+            Line::Attack(attack) => (attack.first.id, !attack.others.is_empty()),
+            Line::Similar(similar) => (similar.first.id, true),
+            Line::One(message) => (message.id, false),
+            Line::Of { message, .. } => (!message.id, false),
+            _ => (0, false),
+        };
+        let lit = self.this.has_menu(row) || (opens && pointed);
+        let ink = if lit { self.t.on_fill() } else { *self.t };
+        Drawing { t: &ink, ..*self }.drawn(line, over)
+    }
+
+    fn drawn(&self, line: &Rc<Line>, over: Entity<bool>) -> AnyElement {
         match &**line {
             Line::UnderAttack => self.band("Under Attack", Some("until it's over")),
             Line::Day(day) => self.band(day_words(*day, self.now), None),
-            Line::Attack(attack) => self.attack(attack),
+            Line::Attack(attack) => self.attack(attack, over),
             Line::One(message) => self.one(message),
-            Line::Similar(similar) => self.similar(similar),
+            Line::Similar(similar) => self.similar(similar, over),
             Line::Of {
                 message,
                 titled,
@@ -99,7 +124,7 @@ impl Drawing<'_> {
     }
 
     /// A row, with the dot if it's new.
-    fn row(&self, new: bool) -> Div {
+    fn row(&self, key: u64, new: bool) -> Div {
         let t = self.t;
         let dot = new.then(|| {
             div()
@@ -108,7 +133,7 @@ impl Drawing<'_> {
                 .top((height(self.own.compact) - size::NEWS_DOT) / 2.)
                 .size(size::NEWS_DOT)
                 .rounded_full()
-                .bg(color(t.primary))
+                .bg(color(self.marks.primary))
         });
         div()
             .relative()
@@ -121,6 +146,7 @@ impl Drawing<'_> {
             // The scrollbar lies over them.
             .pr(size::S16)
             .text_size(text::BODY)
+            .when(self.this.has_menu(key), |d| d.bg(color(t.hover)))
             .when(!self.own.compact, |d| {
                 d.border_b_1().border_color(color(t.divider))
             })
@@ -128,8 +154,8 @@ impl Drawing<'_> {
     }
 
     fn one(&self, message: &Rc<Message>) -> AnyElement {
-        let details = message.details(self.who).join(" · ");
-        self.row(self.unseen.contains(&message.id))
+        let details = Words::join(message.details(self.who), " · ");
+        self.row(message.id, self.unseen.contains(&message.id))
             .children(self.about(message.picture))
             .child(self.words(message, message.danger, false, None, details))
             .children(self.timer(message, false))
@@ -139,7 +165,7 @@ impl Drawing<'_> {
     }
 
     /// On top while it goes on, with what else was told of it.
-    fn attack(&self, attack: &Attack) -> AnyElement {
+    fn attack(&self, attack: &Attack, over: Entity<bool>) -> AnyElement {
         let t = self.t;
         let (first, key) = (&attack.first, attack.key);
         let mut told = attack.others.iter().chain([first]);
@@ -147,17 +173,19 @@ impl Drawing<'_> {
         let others = !attack.others.is_empty();
         let details = {
             let known = first.details(self.who).into_iter();
-            known.chain(attack.before()).collect::<Vec<_>>().join(" · ")
+            Words::join(known.chain(attack.before().map(Words::from)), " · ")
         };
         let edge = div().absolute().left_0().top_0().bottom_0();
         let row = self
-            .row(new)
-            .bg(linear_gradient(
-                90.,
-                linear_color_stop(color(t.alarmed(ATTACKED.0)), 0.),
-                linear_color_stop(color(t.alarmed(ATTACKED.1)), 1.),
-            ))
-            .child(edge.w(size::HELD_EDGE).bg(color(t.negative)));
+            .row(first.id, new)
+            .when(!self.this.has_menu(first.id), |d| {
+                d.bg(linear_gradient(
+                    90.,
+                    linear_color_stop(color(t.alarmed(ATTACKED.0)), 0.),
+                    linear_color_stop(color(t.alarmed(ATTACKED.1)), 1.),
+                ))
+            })
+            .child(edge.w(size::HELD_EDGE).bg(color(self.marks.negative)));
         let caret = others.then(|| self.caret(key, attack.open, None));
         let row = row
             .children(self.about(first.picture))
@@ -166,7 +194,7 @@ impl Drawing<'_> {
             .child(self.faces(first.id, &first.to))
             .child(self.time(first.time));
         match others {
-            true => self.pressed(row, key),
+            true => self.pressed(row, key, over),
             false => row.into_any_element(),
         }
     }
@@ -184,23 +212,33 @@ impl Drawing<'_> {
         });
         let link = link.open(open).tip(says);
         match count {
-            None => link.only_caret(),
+            None => link.only_caret().ink(color(self.t.primary)),
             Some(_) => link.ink(color(self.t.text_secondary)),
         }
         .into_any_element()
     }
 
     /// A press anywhere on the row opens it, or closes it.
-    fn pressed(&self, row: Div, key: u64) -> AnyElement {
+    fn pressed(&self, row: Div, key: u64, over: Entity<bool>) -> AnyElement {
         let view = self.view.clone();
         row.id(("row", key as usize))
             .cursor_pointer()
-            .hover(|s| s.bg(color(self.t.hover)))
+            .hover(|s| match self.here {
+                true => s.bg(color(self.t.hover)),
+                false => s,
+            })
+            .active(|s| s.bg(color(self.t.pressed)))
+            .on_hover(move |on, _, cx| {
+                over.update(cx, |over, cx| {
+                    *over = *on;
+                    cx.notify();
+                })
+            })
             .on_click(move |_, _, cx| view.update(cx, |view, cx| view.press(key, false, cx)))
             .into_any_element()
     }
 
-    fn similar(&self, similar: &Similar) -> AnyElement {
+    fn similar(&self, similar: &Similar, over: Entity<bool>) -> AnyElement {
         let first = &similar.first;
         let new = similar.ids.iter().any(|id| self.unseen.contains(id));
         let (count, says) = (similar.count, similar.says.clone());
@@ -217,22 +255,29 @@ impl Drawing<'_> {
                 let since = since_words(similar.since, self.now);
                 let is_below = self.narrow && !self.is_pictured(first);
                 let what = first.what.clone().filter(|_| is_below);
-                let details = [what, first.name.clone(), Some(since), says];
-                let details = details.into_iter().flatten().collect::<Vec<_>>();
-                self.words(first, first.danger, false, Some(caret), details.join(" · "))
+                let name = first.name.clone().map(Words::from);
+                let details = [what, name, Some(since.into()), says];
+                let details = Words::join(details.into_iter().flatten(), " · ");
+                self.words(first, first.danger, false, Some(caret), details)
             }
         };
         let row = self
-            .row(new)
+            .row(first.id, new)
             .children(self.about(similar.picture))
             .child(words)
             .child(self.faces(similar.key, &similar.to))
             .child(self.time(first.time));
-        self.pressed(row, similar.key)
+        self.pressed(row, similar.key, over)
     }
 
     /// Under the row it's in.
-    fn below(&self) -> Div {
+    fn below(&self, key: Option<u64>) -> Div {
+        let lit = key.is_some_and(|key| self.this.has_menu(key));
+        let ground = if lit {
+            self.t.hover
+        } else {
+            self.t.surface_sunken
+        };
         let about = match self.own.pictures {
             true => picture(self.own.compact) + size::S12,
             false => Pixels::ZERO,
@@ -246,28 +291,37 @@ impl Drawing<'_> {
             .h(size::TABLE_ROW)
             .pl(size::S16 + about)
             .pr(size::S16)
-            .bg(color(self.t.surface_sunken))
+            .bg(color(ground))
             .text_size(text::DETAIL)
             .text_color(color(self.t.text))
     }
 
-    fn of(&self, message: &Rc<Message>, titled: bool, says: Option<String>) -> AnyElement {
+    fn of(&self, message: &Rc<Message>, titled: bool, says: Option<Words>) -> AnyElement {
         let day = day_words(message.time.div_euclid(86_400), self.now);
         let at = format!("{day}, {}", clock(message.time));
         let timer = message.timer.as_ref().filter(|timer| timer.at > self.now);
         let timer = timer.map(|timer| format!("{} {}", left(timer.at - self.now), timer.until()));
-        let title = titled.then(|| message.short.clone());
+        let title = titled.then(|| Words::from(message.short.clone()));
         let details = title
             .into_iter()
             .chain(says.map_or_else(|| message.details(self.who), |says| vec![says]))
-            .chain(timer);
-        let details = details.collect::<Vec<_>>().join(" · ");
-        self.below()
+            .chain(timer.map(Words::from));
+        let details = Words::join(details, " · ");
+        // The newest is in the row above as well.
+        let of = !message.id;
+        let line = self.named(("details", of as usize), &details, of);
+        self.below(Some(of))
+            .when_some(self.this.landing(message.id), |d, focus| {
+                let ring = self
+                    .landed
+                    .then(|| frame::edge_ring(color(self.t.border_primary)));
+                d.track_focus(focus).children(ring)
+            })
             .child(div().flex_none().child(at))
             .child(
                 (div().flex_1().min_w_0())
                     .text_color(color(self.t.text_secondary))
-                    .child(Truncated::new(("details", message.id as usize), details)),
+                    .child(self.stop(of, &[&details], line)),
             )
             .child(self.faces(message.id, &message.to))
             .into_any_element()
@@ -279,7 +333,7 @@ impl Drawing<'_> {
         let link = Link::to(id, format!("Show {count} More"), move |cx| {
             view.update(cx, |view, cx| view.press(group, true, cx))
         });
-        self.below().child(link).into_any_element()
+        self.below(None).child(link).into_any_element()
     }
 
     /// The picture of what it's about, or the envelope.
@@ -307,7 +361,7 @@ impl Drawing<'_> {
         red: bool,
         attack: bool,
         caret: Option<AnyElement>,
-        details: String,
+        details: Words,
     ) -> Div {
         let t = self.t;
         let ink = match (attack, red) {
@@ -328,8 +382,11 @@ impl Drawing<'_> {
                         panel_bridge::request(UiRequest::ShowOnMap(Some(eve_id)));
                     };
                     let ink = if attack { t.text_strong } else { t.primary };
-                    (Link::to(("system", id), name, show).tip("Show on Map"))
-                        .ink(color(ink))
+                    let link = Link::to(("system", id), name, show).tip("Show on Map");
+                    // Or the row would look pressed.
+                    div()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(self.with_menu(eve_id, message.id, link.ink(color(ink))))
                         .into_any_element()
                 }
             };
@@ -346,9 +403,11 @@ impl Drawing<'_> {
         let what = what.map(|what| {
             // It's cut before what happened is.
             (div().min_w_0().flex_shrink(CUT_FIRST))
-                .truncate()
                 .text_color(color(t.text))
-                .child(what)
+                .child(
+                    self.named(("what", id), &what, message.id)
+                        .ink(color(t.primary)),
+                )
         });
         // All of it for whoever has no room for that.
         let short = div()
@@ -369,39 +428,42 @@ impl Drawing<'_> {
             .children(what)
             .children(system)
             .children(caret.map(|caret| div().flex_none().child(caret)));
-        self.over(id, first, details, aside)
+        let names: Vec<&Words> = message.what.iter().chain([&details]).collect();
+        let over = self.over(message.id, first, &details, aside);
+        self.stop(message.id, &names, over)
     }
 
     /// Structures that a corporation was handed, whichever they are.
-    fn given(&self, first: &Message, to: &str, caret: AnyElement, says: Option<String>) -> Div {
+    fn given(&self, given: &Message, to: &Words, caret: AnyElement, says: Option<Words>) -> Div {
         let t = self.t;
-        let id = first.id as usize;
-        let title = format!("{} to {to}", first.short);
-        let below = self.narrow.then(|| format!("To {to}"));
-        let below: Vec<String> = below.into_iter().chain(says).collect();
-        let to = div().text_color(color(t.text)).child(to.to_string());
+        let id = given.id as usize;
+        let title = format!("{} to {to}", given.short);
+        let below = self.narrow.then(|| to.clone().after("To"));
+        let below = Words::join(below.into_iter().chain(says), " · ");
+        let beside = self.named(("what", id), to, given.id).ink(color(t.primary));
         let first = (div().flex().min_w_0().items_center().gap(size::S8))
             .child(
                 (div().id(("title", id)).min_w_0().truncate())
                     .text_color(color(t.text_strong))
                     .tip(title)
-                    .child(first.short.clone()),
+                    .child(given.short.clone()),
             )
             .children((!self.narrow).then(|| {
                 (div().flex().min_w_0().flex_shrink(CUT_FIRST).gap(size::S4))
                     .child(div().text_color(color(t.text_secondary)).child("to"))
-                    .child(to.min_w_0().truncate())
+                    .child(beside)
             }))
             .child(div().flex_none().child(caret));
-        self.over(id, first, below.join(" · "), t.text_secondary)
+        let over = self.over(given.id, first, &below, t.text_secondary);
+        self.stop(given.id, &[to, &below], over)
     }
 
     /// The first line over the details, or beside them in a compact list.
-    fn over(&self, id: usize, first: Div, details: String, aside: Rgb) -> Div {
+    fn over(&self, id: u64, first: Div, details: &Words, aside: Rgb) -> Div {
         let below = (!details.is_empty()).then(|| {
             (div().min_w_0().text_size(text::DETAIL))
                 .text_color(color(aside))
-                .child(Truncated::new(("details", id), details))
+                .child(self.named(("details", id as usize), details, id))
         });
         let all = div().flex().flex_1().min_w_0();
         match self.own.compact {
@@ -414,25 +476,98 @@ impl Drawing<'_> {
         }
     }
 
+    /// `words` with their names as links, in the row `of`: a message's ID, or
+    /// its opposite in one that's opened.
+    fn named(&self, id: (&'static str, usize), words: &Words, of: u64) -> NamedLine {
+        let view = self.view.clone();
+        let parts = words.parts().into_iter();
+        let parts = parts.map(|(text, page)| (text, page.map(|page| (page, text.to_string()))));
+        NamedLine::new(id, parts, &move |id,
+                                         (page, name): &(Page, String),
+                                         drawn| {
+            let link = match (*page, page.about()) {
+                (Page::System(system), _) => NameLink::to(id, "Show on Map", drawn, move |_| {
+                    panel_bridge::request(UiRequest::ShowOnMap(Some(system)));
+                }),
+                (_, Some((site, url))) => {
+                    NameLink::new(id, url, format!("{name} on {site}"), drawn)
+                }
+                (page, None) => NameLink::new(id, page.url(), name.clone(), drawn),
+            };
+            let (view, named) = (view.clone(), (name.clone(), *page));
+            link.on_menu(move |at, window, cx| {
+                let named = vec![named.clone()];
+                view.update(cx, |v, cx| v.open_menu(of, named, at, None, window, cx));
+            })
+        })
+    }
+
+    /// `link`, with the menu of the system it leads to.
+    fn with_menu(&self, system: u32, of: u64, link: Link) -> MenuOn {
+        let view = self.view.clone();
+        MenuOn::new(
+            ("system-menu", of as usize),
+            link,
+            move |at, by_key, window, cx| {
+                let named = vec![(String::new(), Page::System(system))];
+                view.update(cx, |v, cx| v.open_menu(of, named, at, by_key, window, cx));
+            },
+        )
+    }
+
+    /// Around the names of a row: they're one stop for the keyboard.
+    fn stop(&self, of: u64, all: &[&Words], child: impl IntoElement) -> Div {
+        let mut named: Vec<(String, Page)> = Vec::new();
+        for (name, page) in all.iter().flat_map(|words| words.names()) {
+            if !named.iter().any(|(_, there)| *there == page) {
+                named.push((name.to_string(), page));
+            }
+        }
+        let place = div().flex().flex_1().min_w_0();
+        if named.is_empty() {
+            return place.child(child);
+        }
+        let names: Vec<&str> = named.iter().map(|(name, _)| name.as_str()).collect();
+        let said = format!("More on {}", names.join(", "));
+        let view = self.view.clone();
+        let id = ("names", of as usize);
+        place.child(NameStop::new(
+            id,
+            said,
+            child,
+            move |at, by_key, window, cx| {
+                let named = named.clone();
+                view.update(cx, |v, cx| v.open_menu(of, named, at, by_key, window, cx));
+            },
+        ))
+    }
+
     /// How long until what's next, unless that's over.
-    fn timer(&self, message: &Message, attack: bool) -> Option<Div> {
+    fn timer(&self, message: &Message, attack: bool) -> Option<Stateful<Div>> {
         let t = self.t;
         let timer = message.timer.as_ref().filter(|timer| timer.at > self.now)?;
         let aside = if attack { t.text } else { t.text_secondary };
+        let time = left(timer.at - self.now);
+        let tip = (!self.timer_words).then(|| format!("{time} {}", timer.until()));
         let until = self.timer_words.then(|| {
             (div().text_color(color(aside)))
                 .text_size(text::DETAIL)
                 .child(timer.until())
         });
         Some(
-            (div().flex().flex_none().items_center().gap(size::S4))
+            (div().id(("timer", message.id as usize)))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(size::S4)
                 .whitespace_nowrap()
                 .child(
                     (div().font_weight(FontWeight::BOLD))
                         .text_color(color(t.text_strong))
-                        .child(left(timer.at - self.now)),
+                        .child(time),
                 )
-                .children(until),
+                .children(until)
+                .when_some(tip, |d, tip| d.tip(tip)),
         )
     }
 

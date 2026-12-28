@@ -2,6 +2,7 @@
 //! and what goes together. Nothing here draws.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
@@ -10,7 +11,9 @@ use crate::config::NotificationSettings;
 use crate::eve_data;
 use crate::eve_notifications::kinds::Group;
 use crate::eve_notifications::message::{signed, Message};
+use crate::eve_notifications::words::Words;
 use crate::pilots::pictures::Picture;
+use crate::pilots::Page;
 
 /// An attack that EVE gives no time for is over so long after the last it told
 /// of it, in seconds.
@@ -35,8 +38,8 @@ pub struct Asked<'a> {
     pub open: &'a HashMap<u64, bool>,
 }
 
-/// The rows that say the same, as one.
-#[derive(Debug, Clone, PartialEq)]
+/// The rows that say the same, as one. `Debug` says nothing of whom they name.
+#[derive(Clone, PartialEq)]
 pub struct Similar {
     pub key: u64,
     /// The newest.
@@ -45,16 +48,22 @@ pub struct Similar {
     /// When the oldest was.
     pub since: i64,
     /// What each says, or all of them together.
-    pub says: Option<String>,
+    pub says: Option<Words>,
     /// All who were told of one.
     pub to: Vec<(u64, String)>,
     pub open: bool,
     /// Their IDs, to tell whether one is new.
     pub ids: Vec<u64>,
     /// They're structures handed to this corporation, each with its own name.
-    pub given_to: Option<String>,
+    pub given_to: Option<Words>,
     /// What it's about, if that's the same for all.
     pub picture: Option<Picture>,
+}
+
+impl fmt::Debug for Similar {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{} notifications like {:?}", self.count, self.first)
+    }
 }
 
 /// An attack that goes on.
@@ -83,7 +92,7 @@ pub enum Line {
         /// It says something else than those beside it may.
         titled: bool,
         /// What tells it from them, instead of all that's known of it.
-        says: Option<String>,
+        says: Option<Words>,
     },
     /// So many more of them, which a press shows.
     More {
@@ -181,7 +190,7 @@ fn hash(of: &impl Hash) -> u64 {
 fn sameness(message: &Message) -> u64 {
     // Whichever structure it is, and wherever.
     if let Some(owner) = &message.new_owner {
-        return hash(&(&message.kind, owner));
+        return hash(&(&message.kind, &**owner));
     }
     hash(&(
         (&message.kind, &message.short, message.about),
@@ -267,7 +276,7 @@ fn has(message: &Message, term: &str) -> bool {
     if term.is_empty() {
         return true;
     }
-    let by = message.by.as_ref().map(|by| by.name.clone());
+    let by = message.by.as_ref().map(|by| by.name.to_string());
     let region = message.system.and_then(|system| {
         let universe = eve_data::universe();
         universe.region(universe.systems[system].region)
@@ -275,7 +284,7 @@ fn has(message: &Message, term: &str) -> bool {
     let words = [Some(message.title()), message.name.clone(), by];
     let words = words.into_iter().flatten();
     let words = words.chain(region.map(|r| r.name.clone()));
-    let words = words.chain(message.more.iter().cloned());
+    let words = words.chain(message.more.iter().map(Words::to_string));
     let mut words = words.chain(message.to.iter().map(|(_, name)| name.clone()));
     words.any(|words| words.to_lowercase().contains(term))
 }
@@ -328,31 +337,32 @@ pub fn left(secs: i64) -> String {
 }
 
 /// What so many of the same say: how much each, or all together.
-fn says(all: &[&Rc<Message>]) -> Option<String> {
+fn says(all: &[&Rc<Message>]) -> Option<Words> {
     let changes: Option<Vec<i32>> = all.iter().map(|m| m.change).collect();
     if let Some(changes) = changes {
         let first = changes[0];
-        return Some(match changes.iter().all(|c| *c == first) {
+        let says = match changes.iter().all(|c| *c == first) {
             true => format!("{} each", signed(first)),
             false => format!("{} in all", signed(changes.iter().sum())),
-        });
+        };
+        return Some(says.into());
     }
     let more = &all[0].more;
     let same = !more.is_empty() && all.iter().all(|m| m.more == *more);
-    same.then(|| more.join(" · "))
+    same.then(|| Words::join(more.iter().cloned(), " · "))
 }
 
 /// What all the structures of a batch have in common.
 struct Shared {
-    what: Option<String>,
+    what: Option<Words>,
     picture: Option<Picture>,
-    more: Vec<String>,
+    more: Vec<Words>,
 }
 
 impl Shared {
     fn of(all: &[&Rc<Message>]) -> Shared {
         let (first, rest) = (all[0], &all[1..]);
-        let in_all = |more: &&String| rest.iter().all(|m| m.more.contains(more));
+        let in_all = |more: &&Words| rest.iter().all(|m| m.more.contains(more));
         let what = first.what.clone();
         let picture = first.picture;
         Shared {
@@ -363,30 +373,27 @@ impl Shared {
     }
 
     /// Without to whom: that's beside what happened.
-    fn words(&self) -> Option<String> {
+    fn words(&self) -> Option<Words> {
         let more = self.more.iter().filter(|more| !more.starts_with("To "));
-        let words: Vec<String> = self.what.iter().chain(more).cloned().collect();
-        (!words.is_empty()).then(|| words.join(" · "))
+        let words = Words::join(self.what.iter().chain(more).cloned(), " · ");
+        (!words.is_empty()).then_some(words)
     }
 
     /// What tells `message` from the others: "Example Drill in GE-8JV".
-    fn apart(&self, message: &Message) -> String {
+    fn apart(&self, message: &Message) -> Words {
         let what = message.what.clone();
-        let named = message.name.clone().or_else(|| what.clone());
-        let thing = match (named, message.system_name()) {
-            (Some(named), Some(system)) => format!("{named} in {system}"),
-            (Some(named), None) => named,
-            (None, Some(system)) => format!("A structure in {system}"),
-            (None, None) => "A structure".to_string(),
-        };
+        let named = message.name.clone().map(Words::from);
+        let named = named.or_else(|| what.clone());
+        let mut thing = named.unwrap_or_else(|| "A structure".into());
+        let system = message.system_id().map(Page::System);
+        let system = system.and_then(|page| Words::named(message.system_name()?, Some(page)));
+        if let Some(system) = system {
+            thing.add(system.after(" in"));
+        }
         let what = what.filter(|_| self.what.is_none() && message.name.is_some());
         let more = message.more.iter().filter(|more| !self.more.contains(more));
-        let words: Vec<String> = [thing]
-            .into_iter()
-            .chain(what)
-            .chain(more.cloned())
-            .collect();
-        words.join(" · ")
+        let words = [thing].into_iter().chain(what).chain(more.cloned());
+        Words::join(words, " · ")
     }
 }
 
@@ -562,10 +569,10 @@ mod tests {
     }
 
     fn standing(id: u64, change: i32, ago: i64) -> Message {
-        let mut message = told(id, "NPCStandingsLost", 500_001, ago);
+        let mut message = told(id, "NPCStandingsLost", 500_003, ago);
         message.short = "Standings decreased".into();
-        message.what = Some("Example State".into());
-        (message.change, message.more) = (Some(change), vec![signed(change)]);
+        message.what = Some("Example Empire".into());
+        (message.change, message.more) = (Some(change), vec![signed(change).into()]);
         message
     }
 
@@ -694,7 +701,7 @@ mod tests {
         let own = NotificationSettings::default();
         let day = 86_400;
         let mut some: Vec<Message> = (0..6)
-            .map(|i| standing(10 + i, -7, 100 + i as i64 * day))
+            .map(|i| standing(10 + i, -21, 100 + i as i64 * day))
             .collect();
         some[5].to = vec![(2, "Mira Testpilot".into())];
         some.push(told(1, "WarDeclared", 1, 200));
@@ -715,7 +722,7 @@ mod tests {
         let Line::Similar(row) = asked(&HashMap::new())[1].clone() else {
             panic!("no group");
         };
-        assert_eq!(row.says.as_deref(), Some("−0.007 each"));
+        assert_eq!(row.says.as_deref(), Some("−0.021 each"));
         assert_eq!(since_words(row.since, NOW), "Since 14 December");
         assert_eq!((row.to.len(), row.ids.len()), (2, 6));
         // Opened, then with all of them.
@@ -724,7 +731,7 @@ mod tests {
         assert_eq!(lines_open(&some, &own, "", &open(false)), wanted);
         assert_eq!(lines_open(&some, &own, "", &open(true)).len(), 10);
         // Two aren't many, and one may want them all.
-        let two = all(vec![standing(1, -7, 1), standing(2, -7, 2)]);
+        let two = all(vec![standing(1, -21, 1), standing(2, -21, 2)]);
         assert_eq!(lines(&two, &own, ""), ["Today", "1", "2"]);
         let each = NotificationSettings {
             grouped: false,
@@ -732,10 +739,10 @@ mod tests {
         };
         assert_eq!(lines(&some, &each, "").len(), 8 + 6);
         // Amounts that differ add up.
-        let three = [standing(1, -7, 1), standing(2, -3, 2), standing(3, -10, 3)];
+        let three = [standing(1, -21, 1), standing(2, -4, 2), standing(3, -15, 3)];
         let three: Vec<Rc<Message>> = three.into_iter().map(Rc::new).collect();
         let three: Vec<&Rc<Message>> = three.iter().collect();
-        assert_eq!(says(&three).as_deref(), Some("−0.02 in all"));
+        assert_eq!(says(&three).as_deref(), Some("−0.04 in all"));
     }
 
     #[test]
@@ -747,18 +754,18 @@ mod tests {
             message.what = Some("Athanor".into());
             message.system = eve_data::universe().find(system);
             message.new_owner = Some(to.into());
-            message.more = vec![format!("To {to}"), "By Jorin Vask".into()];
+            message.more = vec![format!("To {to}").into(), "By Jorin Vask".into()];
             message
         };
         let (corp, raiders) = ("Example Corp", "Example Raiders");
         let some = vec![
             given(1, corp, "HED-GP", 60),
-            standing(2, -7, 70),
+            standing(2, -21, 70),
             given(3, corp, "GE-8JV", 80),
             // Another corporation at the same time.
             given(4, raiders, "GE-8JV", 85),
             given(5, corp, "GE-8JV", 90),
-            standing(6, -7, 95),
+            standing(6, -21, 95),
             given(7, raiders, "SV5-8N", 100),
             given(8, raiders, "HED-GP", 110),
             // Long before: another batch, and too few for a row.
@@ -790,7 +797,7 @@ mod tests {
             Line::Of { says, .. } => says.clone(),
             _ => None,
         };
-        let each: Vec<String> = row(&messages, &open).iter().filter_map(says).collect();
+        let each: Vec<Words> = row(&messages, &open).iter().filter_map(says).collect();
         let wanted = [
             "Example Drill 1 in HED-GP",
             "Example Drill 3 in GE-8JV",

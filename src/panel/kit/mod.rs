@@ -17,6 +17,8 @@
 //! - [`Badge`]: what zKillboard tags a pilot with, in its colours.
 //! - [`Beta`]: marks a feature that doesn't work everywhere yet.
 //! - [`Link`]: a web address in text.
+//! - [`NamedLine`]: a line of text with links in it, [`NameStop`]: the
+//!   keyboard's way to them, [`MenuOn`]: a link with a menu.
 //! - [`Tabs`]: a strip of tabs, closable or not; also the steps of a form.
 //! - [`WideChoice`]: one of a few to pick from, with a line on what it is.
 //! - [`side_buttons`]: hears the mouse's side buttons, for `history`.
@@ -50,6 +52,7 @@ mod key_recorder;
 mod layout;
 mod link;
 mod menu;
+mod names;
 mod picture;
 mod radio;
 mod share;
@@ -80,6 +83,7 @@ pub use layout::{
 };
 pub use link::{Link, NameLink};
 pub use menu::{content_size, ContextMenu, Groups, MenuItem};
+pub use names::{MenuOn, NameStop, NamedLine};
 pub use picture::{picture, ringed_face, square};
 pub use radio::Radios;
 pub use share::{meter, paint_ring, ring, small_ring, thin_meter};

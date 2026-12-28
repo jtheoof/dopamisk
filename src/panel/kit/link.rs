@@ -6,13 +6,14 @@ use std::rc::Rc;
 
 use gpui::{
     div, prelude::*, AnyElement, App, ElementId, FocusHandle, Hsla, IntoElement, MouseButton,
-    RenderOnce, Role, SharedString, Window,
+    Pixels, Point, RenderOnce, Role, SharedString, Window,
 };
 
 use super::{frame, icons, Tip};
 use crate::panel::theme::{color, size, tokens};
 
 type Follow = Rc<dyn Fn(&mut App)>;
+type OnMenu = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 pub struct Link {
@@ -135,7 +136,11 @@ impl RenderOnce for Link {
             .min_w_0()
             .cursor_pointer()
             .text_color(self.ink.unwrap_or(color(t.primary)))
-            .hover(|s| s.underline())
+            .hover(|s| match self.only_caret {
+                // A line under a caret says nothing.
+                true => s.text_color(color(t.text_strong)),
+                false => s.underline(),
+            })
             .active(|s| s.underline().text_color(color(t.text_strong)))
             // Not for the row it's in as well.
             .on_click(move |ev, _, cx| {
@@ -162,6 +167,15 @@ impl RenderOnce for Link {
                     .items_center()
                     .gap(size::S4)
                     .aria_expanded(open)
+                    // Easier to hit than what's drawn of it, and it moves
+                    // nothing.
+                    .when(self.only_caret, |d| {
+                        let more = (size::CHECK_ROW - size::ICON_SMALL) / 2.;
+                        d.justify_center()
+                            .w(size::ICON)
+                            .h(size::CHECK_ROW)
+                            .my(-more)
+                    })
                     .child(caret.flex_none().size(size::ICON_SMALL))
             })
             .when(ring, |d| d.child(frame::edge_ring(color(t.border_primary))))
@@ -176,7 +190,8 @@ impl RenderOnce for Link {
 #[derive(IntoElement)]
 pub struct NameLink {
     id: ElementId,
-    url: SharedString,
+    follow: Follow,
+    on_menu: Option<OnMenu>,
     /// What a screen reader says, and its tooltip if it has no other.
     said: SharedString,
     tip: Option<SharedString>,
@@ -192,9 +207,21 @@ impl NameLink {
         said: impl Into<SharedString>,
         child: impl IntoElement,
     ) -> Self {
+        let url = url.into();
+        NameLink::to(id, said, child, move |cx| cx.open_url(&url))
+    }
+
+    /// One to something of Dopamisk's, which `follow` shows.
+    pub fn to(
+        id: impl Into<ElementId>,
+        said: impl Into<SharedString>,
+        child: impl IntoElement,
+        follow: impl Fn(&mut App) + 'static,
+    ) -> Self {
         NameLink {
             id: id.into(),
-            url: url.into(),
+            follow: Rc::new(follow),
+            on_menu: None,
             said: said.into(),
             tip: None,
             focus: None,
@@ -205,6 +232,22 @@ impl NameLink {
 
     pub fn tip(mut self, tip: impl Into<SharedString>) -> Self {
         self.tip = Some(tip.into());
+        self
+    }
+
+    /// Say this first in the tooltip: what's cut off.
+    pub fn also(mut self, first: SharedString) -> Self {
+        let tip = self.tip.take().unwrap_or_else(|| self.said.clone());
+        self.tip = Some(format!("{first}\n{tip}").into());
+        self
+    }
+
+    /// What a right click does, at that place.
+    pub fn on_menu(
+        mut self,
+        menu: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_menu = Some(Rc::new(menu));
         self
     }
 
@@ -230,7 +273,7 @@ impl RenderOnce for NameLink {
                 .map(|own| own.read(cx).clone().tab_stop(true))
         });
         let ring = (focus.as_ref()).is_some_and(|f| frame::shows_ring(f, window));
-        let (url, by_key) = (self.url.clone(), self.url);
+        let (follow, by_key) = (self.follow.clone(), self.follow);
         div()
             .id(self.id)
             .role(Role::Link)
@@ -244,15 +287,21 @@ impl RenderOnce for NameLink {
             .on_click(move |ev, _, cx| {
                 cx.stop_propagation();
                 if frame::is_follow(ev) {
-                    cx.open_url(&url);
+                    follow(cx);
                 }
+            })
+            .when_some(self.on_menu, |d, menu| {
+                d.on_mouse_down(MouseButton::Right, move |ev, window, cx| {
+                    cx.stop_propagation();
+                    menu(ev.position, window, cx);
+                })
             })
             .when_some(focus, |d, focus| {
                 d.track_focus(&focus).on_key_down(move |ev, _, cx| {
                     if frame::is_press(ev) {
                         cx.stop_propagation();
                         if frame::follows(ev) {
-                            cx.open_url(&by_key);
+                            by_key(cx);
                         }
                     }
                 })

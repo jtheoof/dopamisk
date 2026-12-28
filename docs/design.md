@@ -649,8 +649,8 @@ or characters, never for going from page to page.
 
 **Main Window.** What `dopamisk start` opens when there's no dock: a
 small window with the app's name and a list, the features first (Map,
-Intel, Intel Scanner, Mining, Assets, until the player changes it), a divider,
-"Settings" and "About", a divider, "Quit". An entry is an icon (24 px) and
+Intel, Intel Scanner, Notifications, Mining, Assets, until the player changes
+it), a divider, "Settings" and "About", a divider, "Quit". An entry is an icon (24 px) and
 a label at header size, 40 px high and 44 apart, inset 12 px, as in the
 sidebar of the client's settings (`145722`, where they're 44 and 48).
 Hover: `hover`. One whose window is open has the 1 px `selected-bar` on its
@@ -688,8 +688,8 @@ leads back to it is over both columns and doesn't scroll.
 along an edge of a monitor, clear of the desktop's own bars, with a 1 px
 `border-field` on its inner side. Items are 44 px high with 4 px between
 them, a 24 px icon each, the features first, in the Main Window's order
-(Map, Intel, Intel Scanner, Mining, Assets, until the player changes it), then a
-`divider` and "Settings". An open window has a 1 px `selected-bar` at
+(Map, Intel, Intel Scanner, Notifications, Mining, Assets, until the player
+changes it), then a `divider` and "Settings". An open window has a 1 px `selected-bar` at
 the screen's edge; the one with the focus has the `selected` fill as
 well, and its icon in `text-strong`. Hover: `hover`. The name is in a
 tooltip beside the bar. Every icon is a window's: no icon opens anything
@@ -1452,7 +1452,7 @@ the alliance's name, or its ticker. While names are asked for, an empty list
 says so instead of "No message matches."
 
 **Link.** In `primary`, underlined under the pointer. Names in a table, in a
-message or on a map's card keep their own colour. The second click of two
+message, on a map's card or below a notification's title keep their own colour. The second click of two
 does nothing. A tab stop, but for those said to be for the mouse alone, the
 focus ring along its edge. It leads to a web page or to something in
 Dopamisk, and has a tooltip where its words don't say which. One that shows
@@ -1772,9 +1772,9 @@ left, by Back as by anything else.
 | Intel Scanner | each scan, also one that opens by a copy; the options |
 | Intel | Messages, and the messages of one system |
 | Mining | Sites, each session, and the site opened from the map |
-| Assets | one: nothing to go back to |
+| Assets, Notifications | one: nothing to go back to |
 
-The dock and the notifications aren't windows one goes around in.
+The dock and the popups of alerts aren't windows one goes around in.
 
 ## Preview Layout
 
@@ -2268,7 +2268,7 @@ notification about one system opens it on that system's messages.
 - **Every piece says where it's from**, by an icon of 14 px in
   `text-secondary` before it, and its name: a speech bubble for chat, a bar
   over a triangle for zKillboard, the shield of the In-Game Threat alert for
-  Threats, an envelope for Attacked Structures, a tower with an eye for an
+  Threats, an envelope for Structures Attacked, a tower with an eye for an
   intel watcher (a website that watches Local), Dopamisk's logo for its
   own.
   Threats is Local, the overview and what happens to the player's own
@@ -2357,8 +2357,18 @@ for what's near and now, and only has the attacks among these.
 - **What's in danger** has the alert icon and what happened in `negative`. What
   goes on also has a 2 px edge and a ground that's a bit red, and only `text`
   and `text-strong` beside the red.
+- **Names lead to more on them**: a pilot's to EVE Who, a corporation's or an
+  alliance's to Dotlan, a system's to the map, as their tooltips say. They're
+  in `primary` beside what happened; below it, and in what's opened, they look
+  like the text around them, so that a row isn't full of colour, and are
+  underlined, in `text-strong`, under the pointer. A right click opens their
+  menu: Copy Name, then the websites, or what a system has on the map. Those
+  without a page (factions, agents) are plain text. The names of a row are one
+  tab stop, with the ring around the words: Enter opens their menu, or one that
+  has each of them if there are several. The row whose menu is open keeps
+  `hover`.
 - **What says the same is one row**, from three on: how many there are is
-  after the name, with the caret ("24 times"), in `text-secondary`; since when,
+  after the name, with the caret ("17 times"), in `text-secondary`; since when,
   and how much each or in all, are below. A press opens it, the last three
   first, on `surface-sunken`. Structures handed to one corporation within an
   hour of each other are one row too, whichever they are and with others in
@@ -2366,10 +2376,14 @@ for what's near and now, and only has the attacks among these.
   the picture of their type if it's the same. Opened, each has its name and
   system. "Group Similar Notifications" in the window menu turns it off.
 - **Under 640 px** the time that's left has no words, so that what happened
-  isn't cut.
-- **Under 480 px** the filters are under the search, one portrait stands for
-  those told, and the type of a structure is left to its picture. A row that stands for several has only their number
-  beside what happened: whom it's about is below.
+  isn't cut: its tooltip says them. **Under 520 px** the filters are under the
+  search. **Under 480 px** one portrait stands for those told, and the type of
+  a structure is left to its picture. A row that stands for several has only
+  their number beside what happened: whom it's about is below.
+- **The row pointed at**, if it opens, and the one whose menu is open have all
+  their words in `text` or `text-strong`: colours can't be read on `hover`. The
+  dot and the red edge keep theirs.
+  "Show 14 More" leaves the keyboard on the first row it showed.
 - **Kinds** lists the groups, each with what's in it under a caret, and
   **Characters** those who are logged in. What's left out isn't counted as new.
   An alert comes all the same. The bell beside a kind leads to its alert.
@@ -2377,8 +2391,10 @@ for what's near and now, and only has the attacks among these.
   may be wrong.
 - **What's been seen** is kept as one time for each character's ID, nothing
   else. The first time, all that's there counts as seen.
-- **With nothing to list** it says so in the middle: that EVE has nothing yet,
-  or that nobody is logged in, with "Log In with EVE".
+- **With nothing to list** it says so in the middle: that EVE is being asked,
+  didn't answer or has nothing yet, that the keyring is locked, with "Unlock
+  Keyring", or that nobody is logged in, with "Log In with EVE". If EVE stops
+  answering later, a line over the list says so.
 
 ## Responsiveness
 

@@ -267,6 +267,12 @@ pub fn is_press(ev: &KeyDownEvent) -> bool {
     matches!(ev.keystroke.key.as_str(), "enter" | "space") && !ev.keystroke.modifiers.modified()
 }
 
+/// Whether a key opens the menu of what has the focus.
+pub fn is_menu(ev: &KeyDownEvent) -> bool {
+    let keys = &ev.keystroke;
+    keys.key == "menu" || (keys.key == "f10" && keys.modifiers.shift)
+}
+
 /// Whether a key follows the link that has the focus: once, however long
 /// it's held.
 pub fn follows(ev: &KeyDownEvent) -> bool {

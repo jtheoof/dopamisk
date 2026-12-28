@@ -61,6 +61,9 @@ pub mod size {
     /// Under this width an Intel window leaves out the sources' names, and has
     /// each system over what's said of it.
     pub const INTEL_NARROW: Pixels = px(480.);
+    /// From this width on, the time that's left of a timer has words in the
+    /// Notifications window: they'd leave too little for what happened.
+    pub const TIMER_WORDS: Pixels = px(640.);
     /// A line of a list of messages: a compact one's whole row.
     pub const MESSAGE_LINE: Pixels = px(24.);
     /// A line of a text area.
@@ -84,6 +87,8 @@ pub mod size {
     /// The list of checkboxes a field opens: fits a name and "Only This" in
     /// the smallest window.
     pub const CHECK_LIST: Pixels = px(280.);
+    /// The same, of lines that have long names and a bell.
+    pub const CHECK_LIST_WIDE: Pixels = px(340.);
     /// The list of how near intel is to be, over the map: fits "My
     /// Characters' Regions" and its check.
     pub const NEAR_LIST: Pixels = px(220.);

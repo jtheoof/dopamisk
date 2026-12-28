@@ -7,7 +7,7 @@ use gpui::{point, px, ClipboardItem, Context, Pixels, Point, SharedString, Windo
 use super::MapView;
 use crate::alerts::docked::docks;
 use crate::eve_data;
-use crate::panel::kit::{glyphs, icons, MenuItem};
+use crate::panel::kit::{glyphs, icons, Groups, MenuItem};
 use crate::panel::routes::{Goal, Goals, Routes, To};
 use crate::panel::screens::map::own::Own;
 use crate::panel::screens::map::{canvas, Map};
@@ -143,6 +143,70 @@ fn goals(system: usize, shared: &Shared, cx: &gpui::App) -> To {
     }
 }
 
+/// The menu of a system in any window: `info` first, which shows more of it,
+/// then all that's the same everywhere. Made again whenever it's drawn anew.
+pub(in crate::panel::screens) fn of_system(
+    shared: &Shared,
+    system: usize,
+    info: Vec<MenuItem>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> impl Fn(&gpui::App) -> Groups {
+    let s = &eve_data::universe().systems[system];
+    let (id, name) = (s.id, s.name.as_str());
+    let alone = shared.status.read(cx).one_window;
+    let alerted = shared.happened.read(cx).alerted(system).map(|e| e.id);
+
+    let places = shared.places.read(cx).known.clone();
+    let here = places.known_in(system).iter();
+    let assets = here.filter(|p| Own::Assets.is_at(p)).count() > 0 && !alone;
+    let assets = assets.then(|| {
+        MenuItem::new("Show Assets", move |_, _| {
+            panel_bridge::request(UiRequest::ShowAssets(id));
+        })
+        .icon(icons::ASSETS)
+    });
+    let info: Vec<MenuItem> = info.into_iter().chain(assets).collect();
+
+    let copied = name.to_string();
+    let copy = MenuItem::new("Copy Name", move |_, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+    });
+    let alert = match alerted {
+        Some(entry) => MenuItem::new("Edit Alert", move |_, _| {
+            panel_bridge::request(UiRequest::EditAlertOf(entry));
+        })
+        .icon(icons::EDIT),
+        None => MenuItem::new("New Alert", move |_, _| {
+            panel_bridge::request(UiRequest::NewAlertFor(id));
+        })
+        .icon(icons::ALERTS),
+    };
+    // Alone in its process, the map has no alerts.
+    let alert = (!alone).then_some(alert);
+    let mine = [copy.icon(icons::COPY)].into_iter().chain(alert).collect();
+
+    let page = |url: String| move |_: &mut Window, cx: &mut gpui::App| cx.open_url(&url);
+    let on_dotlan = format!(
+        "https://evemaps.dotlan.net/system/{}",
+        name.replace(' ', "_")
+    );
+    let on_zkill = format!("https://zkillboard.com/system/{id}/");
+    let pages = vec![
+        MenuItem::new("Open on Dotlan", page(on_dotlan)).icon(icons::PAGE),
+        MenuItem::new("Open on zKillboard", page(on_zkill)).icon(icons::zkillboard()),
+    ];
+
+    shared.structures.update(cx, |s, cx| s.look(system, cx));
+    let routes = Routes::open(shared, window, cx);
+    let shared = shared.clone();
+    move |cx: &gpui::App| {
+        let to = goals(system, &shared, cx);
+        let routes = routes.items(&to, cx);
+        vec![info.clone(), routes, Vec::clone(&mine), pages.clone()]
+    }
+}
+
 impl MapView {
     /// `by_key`: how high what it's under is, if it's by the keyboard.
     pub(super) fn open_menu(
@@ -156,11 +220,6 @@ impl MapView {
     ) {
         let map = self.state.read(cx);
         let shared = map.shared.clone();
-        let s = &map.data.systems[system];
-        let (id, name) = (s.id, s.name.as_str());
-        let alone = shared.status.read(cx).one_window;
-        let alerted = shared.happened.read(cx).alerted(system).map(|e| e.id);
-
         let on_map = |show: fn(&mut Map, usize, &mut Context<Map>)| {
             let state = self.state.clone();
             move |_: &mut Window, cx: &mut gpui::App| {
@@ -181,53 +240,7 @@ impl MapView {
             }
         };
 
-        let places = shared.places.read(cx).known.clone();
-        let here = places.known_in(system).iter();
-        let assets = here.filter(|p| Own::Assets.is_at(p)).count() > 0 && !alone;
-        let assets = assets.then(|| {
-            MenuItem::new("Show Assets", move |_, _| {
-                panel_bridge::request(UiRequest::ShowAssets(id));
-            })
-            .icon(icons::ASSETS)
-        });
-        let info: Vec<MenuItem> = info.into_iter().chain(assets).collect();
-
-        let copied = name.to_string();
-        let copy = MenuItem::new("Copy Name", move |_, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-        });
-        let alert = match alerted {
-            Some(entry) => MenuItem::new("Edit Alert", move |_, _| {
-                panel_bridge::request(UiRequest::EditAlertOf(entry));
-            })
-            .icon(icons::EDIT),
-            None => MenuItem::new("New Alert", move |_, _| {
-                panel_bridge::request(UiRequest::NewAlertFor(id));
-            })
-            .icon(icons::ALERTS),
-        };
-        // Alone in its process, the map has no alerts.
-        let alert = (!alone).then_some(alert);
-        let mine = [copy.icon(icons::COPY)].into_iter().chain(alert).collect();
-
-        let page = |url: String| move |_: &mut Window, cx: &mut gpui::App| cx.open_url(&url);
-        let on_dotlan = format!(
-            "https://evemaps.dotlan.net/system/{}",
-            name.replace(' ', "_")
-        );
-        let on_zkill = format!("https://zkillboard.com/system/{id}/");
-        let pages = vec![
-            MenuItem::new("Open on Dotlan", page(on_dotlan)).icon(icons::PAGE),
-            MenuItem::new("Open on zKillboard", page(on_zkill)).icon(icons::zkillboard()),
-        ];
-
-        shared.structures.update(cx, |s, cx| s.look(system, cx));
-        let routes = Routes::open(&shared, window, cx);
-        let make = move |cx: &gpui::App| {
-            let to = goals(system, &shared, cx);
-            let routes = routes.items(&to, cx);
-            vec![info.clone(), routes, Vec::clone(&mine), pages.clone()]
-        };
+        let make = of_system(&shared, system, info, window, cx);
         self.menu_of = Some((system, from));
         self.menu
             .update(cx, |menu, cx| menu.open_live(make, at, by_key, window, cx));
