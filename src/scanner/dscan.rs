@@ -24,6 +24,7 @@ const STARGATE: u32 = 10;
 const BIOMASS: u32 = 14;
 const WRECK: u32 = 186;
 const CONTROL_TOWER: u32 = 365;
+const WORMHOLE: u32 = 988;
 
 /// As far as a ship can be and still be on the same grid, in metres.
 const GRID: f64 = 8_000_000.;
@@ -142,6 +143,11 @@ impl DScan {
             },
         });
         self.system = system.map(|s| universe().systems[s].name.as_str());
+    }
+
+    /// Whether there's a wormhole in it: they're on scan like anything else.
+    pub fn has_wormhole(&self) -> bool {
+        self.items.iter().any(|i| i.group == Some(WORMHOLE))
     }
 
     /// How many ships there are, on grid or not.
@@ -374,6 +380,14 @@ mod tests {
 
     fn scan(text: &str) -> DScan {
         copied_in(None, text)
+    }
+
+    #[test]
+    fn a_wormhole() {
+        let hole = "30831\tWormhole K162\tWormhole K162\t4.2 AU\n";
+        let ship = "587\tRifter\tRifter\t-\n";
+        assert!(scan(&format!("{ship}{hole}")).has_wormhole());
+        assert!(!scan(ship).has_wormhole());
     }
 
     /// Copied by a character who's in `there`.

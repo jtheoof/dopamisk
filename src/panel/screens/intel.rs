@@ -630,10 +630,11 @@ impl Render for IntelView {
                      when Dopamisk is started again. It goes early when somebody says it's closed \
                      (\"wh closed\", \"wh rolled\", \"no wh\").\n\
                      The ones your characters find are kept as long. They find one by jumping \
-                     between known space and wormhole space, or when you copy the Probe \
-                     Scanner's results in the game (click one, then Ctrl+A and Ctrl+C), which \
-                     count for the system the character is in. It goes early when a later copy \
-                     doesn't have it any more. This stays on this computer.",
+                     between known space and wormhole space, or when you copy a d-scan or the \
+                     Probe Scanner's results in the game (click one, then Ctrl+A and Ctrl+C), \
+                     which count for the system the character is in. It goes early when a later \
+                     copy of the Probe Scanner's results doesn't have it any more. This stays on \
+                     this computer.",
                 )),
             )));
         column(size::SECTION_GAP)
