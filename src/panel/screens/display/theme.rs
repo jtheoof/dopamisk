@@ -13,8 +13,8 @@ use gpui::{
 
 use crate::config::{theme_name, Config, CustomTheme, WindowTheme, THEME_NAME_MAX};
 use crate::panel::kit::{
-    colors, column, row, set_text, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, FormRow,
-    InputEvent, InputState, Note, Radios, Section, TextInput, Tip as _, Tone,
+    colors, column, row, set_text, Act, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown,
+    FormRow, InputEvent, InputState, Note, Radios, Section, TextInput, Tip as _, Tone,
 };
 use crate::panel::screens::Shared;
 use crate::panel::theme::{self, size, tokens, InGame};
@@ -62,6 +62,8 @@ pub struct ThemePage {
     /// The name of a theme that was removed, and what there was before.
     removed: Option<(String, WindowTheme)>,
     problem: Option<Problem>,
+    /// How far the button is that copies all four.
+    copied: Act,
     /// The page's, which is scrolled to the form when it opens.
     scroll: ScrollHandle,
     /// The form is to be scrolled to once it's laid out.
@@ -120,6 +122,7 @@ impl ThemePage {
             editing: None,
             removed: None,
             problem: None,
+            copied: Act::default(),
             scroll: scroll.clone(),
             reveal: Rc::default(),
             edits: Vec::new(),
@@ -227,6 +230,7 @@ impl ThemePage {
         }
         self.editing = None;
         self.problem = None;
+        self.copied = Act::default();
         cx.notify();
     }
 
@@ -532,9 +536,15 @@ impl ThemePage {
             .child(TextInput::new(&self.line).accessibility_label("All Four Colours"))
             .child(
                 ButtonRow::new()
-                    .button(Button::new("copy-theme", "Copy").on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(line.clone()))
-                    }))
+                    .button(
+                        Button::new("copy-theme", "Copy")
+                            .act(self.copied, "Copying…", "Copied")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(line.clone()));
+                                this.copied = Act::done();
+                                cx.notify();
+                            })),
+                    )
                     .button(
                         Button::new("paste-theme", "Paste")
                             .on_click(cx.listener(|this, _, window, cx| this.paste(window, cx))),
