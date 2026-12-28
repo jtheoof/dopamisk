@@ -15,7 +15,7 @@ use crate::clock::ago;
 use crate::eve_data::{self, universe::Universe};
 use crate::intel::popup::{self, Flies, Popup, Row, What};
 use crate::intel::source::Source;
-use crate::map::colors::{rounded_security, security_color};
+use crate::map::colors::{rounded_security, security_color, WORMHOLE};
 use crate::panel::intel_sources::IntelSources;
 use crate::panel::kit::{self, flag, frame, icons, Badge, Button, Tip as _};
 use crate::panel::pilots::{logo, Known, Record, Viewer};
@@ -367,8 +367,12 @@ fn row(
             (None, "".into(), parts)
         }
         What::Said(said) => {
+            let sign = (*said == "Wormhole").then(|| {
+                let sign = icons::wormhole().size(size::ICON);
+                sign.text_color(color(Rgb(WORMHOLE)))
+            });
             let parts = vec![
-                square().into_any_element(),
+                square().children(sign).into_any_element(),
                 words(said.to_string()).into_any_element(),
             ];
             (None, "".into(), parts)

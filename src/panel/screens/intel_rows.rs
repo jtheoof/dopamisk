@@ -20,10 +20,11 @@ use crate::clock::ago;
 use crate::config::{IntelKind, Near};
 use crate::eve_data;
 use crate::intel::source::Source;
+use crate::map::colors::WORMHOLE;
 use crate::panel::intel::Reading;
 use crate::panel::kit::{flag, frame, icons, square, Button, Link, NameLink, Note, Tip as _, Tone};
 use crate::panel::theme::{color, size, tokens};
-use crate::panel::tokens::Tokens;
+use crate::panel::tokens::{Rgb, Tokens};
 use crate::panel_bridge::{self, UiRequest};
 use crate::pilots::Page;
 use crate::standings::{sides, Standings};
@@ -531,6 +532,15 @@ pub fn so_many(name: &str, count: u32) -> String {
 pub fn alert(words: impl Into<SharedString>, t: &Tokens) -> AnyElement {
     let mark = color(t.warning);
     marked(mark, icons::ALERT, color(t.text_strong), text(words)).into_any_element()
+}
+
+/// What's said of a wormhole: that there's one, or that it's closed.
+pub fn wormhole(words: impl Into<SharedString>, closed: bool, t: &Tokens) -> AnyElement {
+    let (mark, icon, ink) = match closed {
+        true => (color(t.text_secondary), icons::wormhole_closed(), t.text),
+        false => (color(Rgb(WORMHOLE)), icons::wormhole(), t.text_strong),
+    };
+    marked(mark, icon, color(ink), text(words)).into_any_element()
 }
 
 /// How a system is told to be clear, whatever word it was.

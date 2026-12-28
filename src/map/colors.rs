@@ -105,6 +105,19 @@ pub fn age_color(age: Age) -> u32 {
     }
 }
 
+/// A wormhole's icon: nothing else on the map is violet.
+pub const WORMHOLE: u32 = 0xB79BFF;
+
+/// How much of that colour it has, by how long ago it was reported, in
+/// seconds: it may be gone since.
+pub fn wormhole_strength(age: i64) -> f32 {
+    match age / 3600 {
+        0..=1 => 1.0,
+        2..=7 => 0.8,
+        _ => 0.62,
+    }
+}
+
 /// Who holds a system, as the client colours them: by the remainder of
 /// their ID, alliances and factions alike. Measured on its map
 /// (docs/design.md), as EVE doesn't publish it.
@@ -384,6 +397,21 @@ pub fn security_color(security: f32) -> u32 {
 mod tests {
     use super::*;
     use crate::map::{intel::Intel, jump_range};
+
+    #[test]
+    fn a_wormhole_is_seen_in_every_theme() {
+        use crate::panel::tokens::{Rgb, Tokens, NORD, PRESETS};
+        for seeds in PRESETS.iter().map(|p| p.seeds).chain([NORD]) {
+            for t in [Tokens::tinted(&seeds), Tokens::neutral(&seeds)] {
+                let violet = Rgb(WORMHOLE);
+                for on in [t.map_background, t.surface, t.surface_popup, t.hover] {
+                    assert!(violet.contrast(on) >= 4.5, "{seeds:?}");
+                }
+                let old = (t.map_background).mix(violet, wormhole_strength(86_400));
+                assert!(old.contrast(t.map_background) >= 3.0, "{seeds:?}");
+            }
+        }
+    }
 
     #[test]
     fn security_colours_follow_the_client() {

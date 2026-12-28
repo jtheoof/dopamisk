@@ -16,6 +16,7 @@ use crate::intel::range::Range;
 use crate::intel::read::{Keyword, Kind as Word};
 use crate::intel::source::Source;
 use crate::intel::state::{Dated, Flown, Found, Known};
+use crate::intel::wormholes::Wormhole;
 use crate::panel::screens::intel_rows::{ship_name, CLEAR};
 use crate::panel::screens::intel_search::Flying;
 use crate::pilots::pictures::Picture;
@@ -38,6 +39,8 @@ pub struct Told<'a> {
     pub entries: &'a [Rc<Entry>],
     pub heard: &'a [Rc<Heard>],
     pub kills: &'a [Rc<Kill>],
+    /// The wormholes that may still be there.
+    pub wormholes: &'a [(usize, Wormhole)],
     pub alerts_for: &'a dyn Fn(usize, i64) -> Vec<String>,
 }
 
@@ -68,6 +71,9 @@ pub struct System {
     pub alerts: Vec<String>,
     /// The entries it's from, for its alert.
     pub entries: Vec<u64>,
+    /// When a wormhole there was reported and by whom, if what's said now
+    /// doesn't tell.
+    pub wormhole: Option<(i64, Vec<Source>)>,
     pub says: Says,
 }
 
@@ -75,6 +81,8 @@ pub struct System {
 pub enum Says {
     /// It still counts: what each source said, the newest first.
     Now(Vec<Part>),
+    /// Nothing but a wormhole that may still be there: who told of it.
+    Wormhole(Vec<Source>),
     /// It's been quiet since: who told of it, and in a few words what it was.
     Earlier(Vec<Source>, String),
 }
@@ -151,7 +159,7 @@ impl System {
 
     fn sources(&self) -> Vec<Source> {
         match &self.says {
-            Says::Earlier(from, _) => from.clone(),
+            Says::Earlier(from, _) | Says::Wormhole(from) => from.clone(),
             Says::Now(parts) => {
                 let mut all: Vec<Source> = Vec::new();
                 for part in parts {
@@ -294,11 +302,20 @@ pub fn systems(told: &Told, asked: &Asked) -> Listed<System> {
             by_system.entry(system).or_default().1.push(entry);
         }
     }
+    for (system, _) in told.wormholes {
+        by_system.entry(*system).or_default();
+    }
+    let wormholes: HashMap<usize, &Wormhole> =
+        (told.wormholes.iter()).map(|(s, w)| (*s, w)).collect();
     let authors = authors(told.heard);
     let mut listed = Listed::new();
     for (system, (known, entries)) in by_system {
         let row = |shows: &dyn Fn(&Source) -> bool| {
-            row(system, known, &entries, &authors, told.flown, shows, asked)
+            let row = row(system, known, &entries, &authors, told.flown, shows, asked);
+            let Some(hole) = wormholes.get(&system) else {
+                return row;
+            };
+            with_wormhole(row, system, known, hole, shows, asked)
         };
         let Some(all) = row(&|_| true) else {
             continue;
@@ -326,9 +343,14 @@ pub fn systems(told: &Told, asked: &Asked) -> Listed<System> {
     let nearest = asked.window.nearest_first;
     listed.rows.sort_by_key(|row| {
         let time = Reverse(row.time);
-        match row.is_now() {
-            true if nearest => (0, far(row), time, 0),
-            now => (u8::from(!now), 0, time, far(row)),
+        let group = match row.says {
+            Says::Now(_) => 0,
+            Says::Wormhole(_) => 1,
+            Says::Earlier(..) => 2,
+        };
+        match nearest && group < 2 {
+            true => (group, far(row), time, 0),
+            false => (group, 0, time, far(row)),
         }
     });
     listed
@@ -337,7 +359,9 @@ pub fn systems(told: &Told, asked: &Asked) -> Listed<System> {
 /// Whether a system's row has what's searched for.
 fn has(row: &System, known: &[Dated], entries: &[&Rc<Entry>], asked: &Asked) -> bool {
     let term = asked.term;
-    if term.is_empty() || asked.is_called(row.system) {
+    let is_hole = row.wormhole.is_some() || matches!(row.says, Says::Wormhole(_));
+    let is_hole = is_hole && "wormhole".contains(term);
+    if term.is_empty() || is_hole || asked.is_called(row.system) {
         return true;
     }
     let shown = |d: &&Dated| d.mentions.iter().any(|m| asked.shows(&m.by));
@@ -356,6 +380,43 @@ fn says(entry: &Entry, term: &str, asked: &Asked) -> bool {
     said.contains(term)
         || (entry.place(eve_data::universe()).to_lowercase()).contains(term)
         || entry.pilots().any(|id| asked.flying.has(id))
+}
+
+/// A system's `row` with the wormhole there: on a line of its own while
+/// something goes on, else it's all the row says.
+fn with_wormhole(
+    row: Option<System>,
+    system: usize,
+    known: &[Dated],
+    hole: &Wormhole,
+    shows: &dyn Fn(&Source) -> bool,
+    asked: &Asked,
+) -> Option<System> {
+    let from = hole.mentions.iter().map(|m| m.by.clone());
+    let from: Vec<Source> = from.filter(|s| shows(s)).collect();
+    if from.is_empty() {
+        return row;
+    }
+    let said = |d: &Dated| d.found == Found::Wormhole && d.cleared.is_none();
+    let time = hole.time;
+    Some(match row {
+        Some(row) if row.is_now() => System {
+            wormhole: (!known.iter().any(said)).then_some((time, from)),
+            ..row
+        },
+        row => {
+            let (alerts, entries) = row.map(|r| (r.alerts, r.entries)).unwrap_or_default();
+            System {
+                system,
+                jumps: asked.jumps.get(&system).copied(),
+                time,
+                alerts,
+                entries,
+                wormhole: None,
+                says: Says::Wormhole(from),
+            }
+        }
+    })
 }
 
 fn row(
@@ -416,7 +477,7 @@ fn row(
     };
     let time = match &says {
         Says::Now(parts) => parts.first()?.time,
-        Says::Earlier(..) => current.first()?.time,
+        Says::Earlier(..) | Says::Wormhole(_) => current.first()?.time,
     };
     let mut alerts: Vec<String> = Vec::new();
     for alert in current.iter().flat_map(|e| &e.alerts) {
@@ -430,6 +491,7 @@ fn row(
         time,
         alerts,
         entries: current.iter().map(|e| e.id).collect(),
+        wormhole: None,
         says,
     })
 }
@@ -705,7 +767,8 @@ mod tests {
     use crate::config::IntelKind;
     use crate::eve_data::{types, universe};
     use crate::intel::source::Mention;
-    use crate::intel::state::Report;
+    use crate::intel::state::{Hole, Report};
+    use crate::intel::wormholes::Wormholes;
     use crate::notifications::{Notification, Origin};
 
     const NOW: i64 = 100_000;
@@ -761,6 +824,7 @@ mod tests {
         term: String,
         flying: Flying,
         jumps: HashMap<usize, u32>,
+        wormholes: Vec<(usize, Wormhole)>,
         alerted: Option<usize>,
     }
 
@@ -777,6 +841,7 @@ mod tests {
                 entries: &self.entries,
                 heard: &self.heard,
                 kills: &[],
+                wormholes: &self.wormholes,
                 alerts_for: &alerts_for,
             };
             let range = Range::of(
@@ -892,6 +957,54 @@ mod tests {
             assert_eq!(listed.rows.len(), usize::from(there), "{ago}");
             assert_eq!(listed.rows.iter().any(System::is_now), now, "{ago}");
         }
+    }
+
+    #[test]
+    fn a_wormhole_is_listed_after_what_goes_on() {
+        let hole = |by: &str| {
+            let mut all = Wormholes::default();
+            let said = Mention::new(Source::channel(by), NOW - 9000);
+            all.said(0, Hole::Open, &said);
+            all.at(0, 0).unwrap().clone()
+        };
+        let mut all = everywhere();
+        let [hed, jita, amarr] = ["HED-GP", "Jita", "Amarr"].map(at);
+        all.known
+            .insert(jita, vec![pilot(1, &[(channel(), NOW - 30)])]);
+        all.entries = vec![event(1, NOW - 700, Some(amarr), Origin::Game)];
+        all.wormholes = vec![(hed, hole("test.intel")), (jita, hole("other.intel"))];
+        let rows = all.systems().rows;
+        let systems: Vec<usize> = rows.iter().map(|r| r.system).collect();
+        assert_eq!(systems, [jita, hed, amarr]);
+        let other = Source::channel("other.intel");
+        assert_eq!(rows[0].wormhole, Some((NOW - 9000, vec![other])));
+        assert_eq!(rows[1].says, Says::Wormhole(vec![channel()]));
+        // It isn't said twice.
+        let mut there = pilot(1, &[(channel(), NOW - 30)]);
+        there.found = Found::Wormhole;
+        all.known.insert(jita, vec![there]);
+        assert_eq!(all.systems().rows[0].wormhole, None);
+        // It's in place of what was there before.
+        all.wormholes[1].0 = amarr;
+        assert_eq!(all.systems().rows.len(), 3);
+        all.term = "worm".into();
+        assert_eq!(all.systems().rows.len(), 3);
+        all.window.left_out_channels = vec!["test.intel".into()];
+        let left: Vec<usize> = all.systems().rows.iter().map(|r| r.system).collect();
+        assert_eq!(left, [amarr], "that one is from the other channel");
+        // An alert asked for what was there before: it still does.
+        let mut all = All {
+            wormholes: vec![(amarr, hole("test.intel"))],
+            ..everywhere()
+        };
+        let mut before = (*event(1, NOW - 700, Some(amarr), Origin::Game)).clone();
+        before.alerts = vec!["Somebody near".into()];
+        all.entries = vec![Rc::new(before)];
+        all.window.near = Near::Alerts;
+        let rows = all.systems().rows;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].says, Says::Wormhole(vec![channel()]));
+        assert!(!rows[0].alerts.is_empty());
     }
 
     #[test]

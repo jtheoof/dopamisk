@@ -1976,8 +1976,36 @@ says an alert asked for the row. Pressing it doesn't press the row. Without
 intel it says "No hostiles" in `positive`, or "Unknown". Reads come every
 few seconds, so they open no card by themselves.
 
-**What's the player's, by a system's name.** After the security status, and a tower
-if there's one, icons of 14 px in `text`, in this order: a house for a home
+**A wormhole somebody reported** stays on the map long after its report has
+run out: for a day, or what Keep Wormholes For says in Intel's settings,
+over a restart too. It's not a hostile, so it has no ring and counts in no
+crowd.
+
+- **Its mark** is a small pinwheel, our own drawing in the spirit of the
+  one in EVE's overview, 14 px after the security status and the tower, then
+  how old the report is in `text-secondary`: "2m", "6h". It has a violet of
+  its own (`#b79bff`), the same in every theme, which no other mark has.
+- **It fades with age**: whole for two hours, 80 % until eight, 62 % after.
+  The age says the same in words.
+- **From afar** on a region's map the mark is alone, close under its system,
+  as a tower is. On all of New Eden the name of a region says how many it
+  has, with one mark: a mark for each would hide the map.
+- **It ends** when its time is over, or when somebody says that it's closed:
+  "wh closed", "rolled", "collapsed", "gone". "Clear" doesn't end it. A new
+  report starts its time again. One only spoken of ("wh guys on gate",
+  "wh?") doesn't count at all.
+- **Nobody edits it**: what the map shows comes from intel, the game or
+  other data, never from a mark made by hand.
+- **Reported before Dopamisk was started**, it's there too: the channels are
+  read back for as long as wormholes are kept. Of what's older than an hour
+  only the wormholes show: no message, card, alert or sound comes of it.
+- **The picked system's card has a line for it**: the mark, "Wormhole" and
+  "6h 00m ago". For an hour after somebody said that it's closed, that's
+  "Wormhole closed 5m ago" in `text-secondary`, the mark struck through.
+  With a wormhole and nobody reported, the card says "No recent hostiles".
+
+**What's the player's, by a system's name.** After the security status, a tower
+and a wormhole if there's one, icons of 14 px in `text`, in this order: a house for a home
 station, two figures for a jump clone, `boxes` for assets (off at first: they
 may be in hundreds of systems). Their characters there are on the line below: one has its portrait, round, 18 px,
 and its name in `primary`; of several there are only portraits, the main
@@ -2287,6 +2315,11 @@ notification about one system opens it on that system's messages.
 - **Earlier** is a header above the systems that have been quiet for longer
   than intel counts, in `text-secondary`: for an hour, a day for what EVE
   notified of, as long as Dopamisk runs for what an alert asked for.
+- **Wormholes** is a header above the systems with nothing going on but a
+  wormhole still open, before Earlier. Anywhere in the list its line has the
+  map's violet mark: "Wormhole, 3h 12m ago". In Messages the words that
+  reported one have the mark before them, and those that closed one the
+  mark struck through, in `text-secondary`.
 - **Pressed, a row picks its system** on the map, with its card (see Map).
   One whose system isn't on the map (a wormhole) opens in place, one at a
   time: what each source said, word for word, the pilots with tags and

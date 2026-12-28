@@ -9,6 +9,8 @@ use gpui_component::Icon;
 use super::eyes;
 use crate::clock::ago;
 use crate::intel::popup::{Popup, Row, What};
+use crate::intel::wormholes::Wormhole;
+use crate::map::colors::WORMHOLE;
 use crate::map::watch::Eye;
 use crate::panel::kit::{icons, HelpIcon, Tip as _, Truncated};
 use crate::panel::screens::intel_card::{
@@ -40,6 +42,10 @@ pub struct Head {
     pub watch: Option<Watch>,
     /// Where its Ansiblexes lead, while they're shown: "Ansiblex to HED-GP".
     pub bridge: Option<SharedString>,
+    /// The last report is of the wormhole that's there, and of nobody.
+    pub only_wormhole: bool,
+    /// The wormhole there, or that was closed lately.
+    pub wormhole: Option<Wormhole>,
 }
 
 /// Somebody watches a system.
@@ -106,6 +112,47 @@ pub fn bridge_line(said: SharedString, t: &Tokens) -> Div {
     line().child(div().min_w_0().text_color(color(t.map_bridge)).child(said))
 }
 
+/// That there's a wormhole, or that it was closed, and when.
+pub fn wormhole_line(hole: &Wormhole, now: i64, t: &Tokens) -> Div {
+    let (icon, ink, words, time) = match &hole.closed {
+        None => (
+            icons::wormhole(),
+            Rgb(WORMHOLE),
+            ("Wormhole", t.text_strong),
+            hole.time,
+        ),
+        Some(closed) => (
+            icons::wormhole_closed(),
+            t.text_secondary,
+            ("Wormhole closed", t.text_secondary),
+            closed.time,
+        ),
+    };
+    let icon = icon.size(size::ICON).flex_none();
+    let when = div()
+        .min_w_0()
+        .truncate()
+        .child(format!("{} ago", ago(now - time)));
+    line()
+        .child(icon.text_color(color(ink)))
+        .child(div().flex_none().text_color(color(words.1)).child(words.0))
+        .child(when.text_color(color(t.text_secondary)))
+}
+
+/// Whether one of a popup's rows says that there's a wormhole.
+fn says_wormhole(popup: &Popup) -> bool {
+    popup.rows.iter().any(|row| row.what == WORMHOLE_ROW)
+}
+
+/// The row of a wormhole that was just reported.
+pub const WORMHOLE_ROW: What = What::Said("Wormhole");
+
+/// Whether a popup has a line for its system's wormhole: one that's open, and
+/// that none of its rows tells of.
+pub fn tells_wormhole(hole: Option<&Wormhole>, popup: &Popup) -> bool {
+    hole.is_some_and(Wormhole::is_open) && !says_wormhole(popup)
+}
+
 /// Narrower when no pilot is named, nor a source: there's nothing to put at
 /// the right. Wider when one is in a ship, which is on their row.
 pub fn width(popup: &Popup, watched: bool) -> Pixels {
@@ -121,14 +168,15 @@ pub fn width(popup: &Popup, watched: bool) -> Pixels {
 }
 
 /// How high a popup is: the same whatever is found out later. `watched`: it
-/// says when Local was read. `bridged`: where an Ansiblex leads.
-pub fn height(popup: &Popup, watched: bool, bridged: bool) -> Pixels {
+/// says when Local was read. `bridged`: where an Ansiblex leads. `wormhole`:
+/// that there's one.
+pub fn height(popup: &Popup, watched: bool, bridged: bool, wormhole: bool) -> Pixels {
     let rows = popup.rows.len() as f32;
     let line = match rows > 0. {
         true => size::LINE + size::S4,
         false => Pixels::ZERO,
     };
-    let head = 2. + f32::from(u8::from(watched) + u8::from(bridged));
+    let head = 2. + f32::from(u8::from(watched) + u8::from(bridged) + u8::from(wormhole));
     size::POPUP_ROW * (head + rows) + size::S4 * 2. + line + size::LINE * 2.
 }
 
@@ -141,9 +189,12 @@ pub fn popup(
     cx: &mut App,
 ) -> Div {
     let t = look.t;
+    let hole = head.wormhole.as_ref();
+    let hole = hole.filter(|_| tells_wormhole(hole, popup));
+    let (watched, bridged) = (head.watch.is_some(), head.bridge.is_some());
     div()
-        .w(width(popup, head.watch.is_some()))
-        .h(height(popup, head.watch.is_some(), head.bridge.is_some()))
+        .w(width(popup, watched))
+        .h(height(popup, watched, bridged, hole.is_some()))
         .flex()
         .flex_col()
         .py(size::S4)
@@ -162,6 +213,7 @@ pub fn popup(
         .child(summary(head, &popup.pilots, look))
         .children(head.watch.as_ref().map(|watch| watch_line(watch, look)))
         .children(head.bridge.clone().map(|said| bridge_line(said, t)))
+        .children(hole.map(|hole| wormhole_line(hole, look.now, t)))
         .when(!popup.rows.is_empty(), |d| d.child(rule(t)))
         .children(rows(popup, head.system, look, window, cx).0)
 }
@@ -249,7 +301,13 @@ pub fn summary(head: &Head, pilots: &[u64], look: &Look) -> Div {
             let nobody = nobody.map(|(said, ink)| words(said.into(), ink));
             div().children(nobody).into_any_element()
         }
-        _ if !head.heard => words("No recent intel".into(), t.text_secondary).into_any_element(),
+        _ if !head.heard || head.only_wormhole => {
+            let said = match head.wormhole {
+                Some(_) => "No recent hostiles",
+                None => "No recent intel",
+            };
+            words(said.into(), t.text_secondary).into_any_element()
+        }
         true => {
             let ago = ago(look.now - head.time);
             words(format!("Reported clear {ago} ago"), t.positive).into_any_element()
@@ -260,7 +318,8 @@ pub fn summary(head: &Head, pilots: &[u64], look: &Look) -> Div {
     };
     // The card's rows may be scrolled away, the newest among them. Not
     // after what Local says: its line has its own time.
-    let when = (look.keys && head.heard && !head.clear && nobody.is_none()).then(|| {
+    let reported = head.heard && !head.only_wormhole;
+    let when = (look.keys && reported && !head.clear && nobody.is_none()).then(|| {
         let ago = ago(look.now - head.time);
         let ago = div().flex_none().child(format!("{ago} ago"));
         ago.text_color(color(t.text_secondary))

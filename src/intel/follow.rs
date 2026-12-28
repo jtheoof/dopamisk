@@ -4,6 +4,7 @@
 
 use super::chat_log::{ChatLogs, EVE_SYSTEM};
 use super::kills::{Kill, Watch};
+use super::lookback::{self, OfWormhole};
 use super::positions::{self, now};
 use super::read::{self, Kind};
 use super::scans::Scans;
@@ -17,13 +18,15 @@ use crate::local_scan::systems::SystemTracker;
 use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const POLL: Duration = Duration::from_millis(500);
 /// How often to look for EVE's logs where there were none.
 const RETRY: Duration = Duration::from_secs(10);
-/// How far back to read the channels to begin with, in seconds.
+/// How far back to read the channels to begin with, in seconds: further for
+/// the wormholes alone.
 pub const HISTORY: i64 = 3600;
 /// How long intel counts at most, in seconds: kills keep coming.
 pub const MAX_EXPIRE: u32 = 24 * 3600;
@@ -86,6 +89,9 @@ pub struct Update {
     pub heard: Vec<Heard>,
     /// Those of before whose links to scans were read since.
     pub scanned: Vec<Scanned>,
+    /// What was said of wormholes as far back as they're kept, the oldest
+    /// first: once they're read, which may be long after the first of `heard`.
+    pub wormholes: Vec<OfWormhole>,
     /// Those zKillboard got, which `known` has too.
     pub kills: Vec<Kill>,
     /// All of it, if it changed.
@@ -108,6 +114,12 @@ pub fn ships_secs(set: u32, expire_secs: u32) -> u32 {
         0 => 0,
         set => set.max(expire_secs),
     }
+}
+
+/// How long a wormhole counts, in seconds, if it's `set` so: never shorter
+/// than the rest of the intel.
+pub fn wormhole_secs(set: u32, expire_secs: u32) -> u32 {
+    set.max(expire_secs).clamp(1, MAX_EXPIRE)
 }
 
 /// Start following. `settings` may change at any time; the thread ends
@@ -153,9 +165,11 @@ fn run(settings: &Mutex<Settings>, updates: &UnboundedSender<Update>) {
         if let Some(follower) = &mut follower {
             follower.settings.intel.expire_secs = wanted.intel.expire_secs;
             follower.settings.intel.ships_secs = wanted.intel.ships_secs;
+            follower.settings.intel.wormhole_secs = wanted.intel.wormhole_secs;
             let ask = |names: &[String]| Api::shared().pilots(names);
             let kills = follower.kills(wanted.intel.kills);
             let mut update = follower.poll(now(), &kills, ask);
+            update.wormholes = follower.look_back(now(), ask);
             update.restart = restart;
             update.kills = kills;
             if update != Update::default() && updates.unbounded_send(update).is_err() {
@@ -169,6 +183,12 @@ fn run(settings: &Mutex<Settings>, updates: &UnboundedSender<Update>) {
 struct Follower {
     settings: Settings,
     logs: ChatLogs,
+    dir: PathBuf,
+    /// How far back the wormholes were read, in seconds.
+    looked_back: u32,
+    /// They're being read. Dropped with the follower: they'd be of the
+    /// channels there were.
+    looking: Option<Receiver<Vec<OfWormhole>>>,
     tracker: SystemTracker,
     /// The kills, if they count as intel.
     watch: Option<Watch>,
@@ -191,6 +211,9 @@ impl Follower {
         Follower {
             settings,
             logs: ChatLogs::new(logs.clone()),
+            dir: logs.clone(),
+            looked_back: 0,
+            looking: None,
             tracker: SystemTracker::new(logs),
             watch: None,
             state: State::default(),
@@ -217,6 +240,48 @@ impl Follower {
         watch.new_kills()
     }
 
+    /// What was said of wormholes for as long as they're kept: to begin with,
+    /// and when that becomes longer. On a thread of its own, as it may have to
+    /// wait for who the pilots are, and nothing new may wait for that.
+    fn look_back(
+        &mut self,
+        now: i64,
+        ask: impl Fn(&[String]) -> read::Names + Send + 'static,
+    ) -> Vec<OfWormhole> {
+        let secs = wormhole_secs(self.settings.intel.wormhole_secs, self.expire_secs());
+        if secs > self.looked_back {
+            self.looked_back = secs;
+            // What's newer was just read.
+            if i64::from(secs) > HISTORY {
+                self.start_looking(now - i64::from(secs), now, ask);
+            }
+        }
+        let told = self.looking.as_ref().and_then(|told| told.try_recv().ok());
+        if told.is_some() {
+            self.looking = None;
+        }
+        told.unwrap_or_default()
+    }
+
+    fn start_looking(
+        &mut self,
+        since: i64,
+        now: i64,
+        ask: impl Fn(&[String]) -> read::Names + Send + 'static,
+    ) {
+        let (dir, intel) = (self.dir.clone(), self.settings.intel.clone());
+        let (sender, told) = channel();
+        let spawned = std::thread::Builder::new()
+            .name("wormholes".into())
+            .spawn(move || {
+                let _ = sender.send(lookback::wormholes(&dir, &intel, since, now, ask));
+            });
+        match spawned {
+            Ok(_) => self.looking = Some(told),
+            Err(e) => eprintln!("Intel: couldn't read back: {e}"),
+        }
+    }
+
     fn expire_secs(&self) -> u32 {
         self.settings.intel.expire_secs.clamp(1, MAX_EXPIRE)
     }
@@ -226,7 +291,7 @@ impl Follower {
         let ships = ships_secs(self.settings.intel.ships_secs, self.expire_secs());
         self.state.remember_ships_for(ships.into());
         let intel = &self.settings.intel;
-        let mut messages = self.logs.poll(now - HISTORY);
+        let mut messages = self.logs.poll(now - HISTORY, now);
         messages.retain(|m| {
             m.author != EVE_SYSTEM && intel.channels.iter().any(|c| c.name == m.channel)
         });
@@ -238,11 +303,7 @@ impl Follower {
             names.dedup();
             let names = ask(&names);
             for m in messages {
-                let regions: Vec<String> = (intel.channels.iter())
-                    .filter(|c| c.name == m.channel)
-                    .filter_map(|c| c.region.clone())
-                    .collect();
-                let mut tokens = read::read(&m.text, &regions, &names);
+                let mut tokens = read::read(&m.text, &intel.regions_of(&m.channel), &names);
                 for token in &mut tokens {
                     if let Some(Kind::DScan { link, scan }) = &mut token.kind {
                         *scan = self.scans.get(link, &m.author, now);
@@ -408,6 +469,181 @@ mod tests {
         let update = follower.poll(now + 600, &[], nobody);
         assert_eq!(update.known, Some(Known::new()), "expired");
         assert!(update.heard.is_empty());
+    }
+
+    #[test]
+    fn only_wormholes_are_read_further_back() {
+        let dir = crate::test_dir::TestDir::new();
+        let lines = "[ 2026.12.18 02:00:00 ] Scout > HED-GP wh\n\
+                     [ 2026.12.18 02:01:00 ] Scout > SV5-8N  +3\n\
+                     [ 2026.12.18 05:00:00 ] Scout > GE-8JV wh\n";
+        log(&dir, "some intel", 1, lines);
+        let mut intel = IntelSettings::default();
+        intel.wormhole_secs = 6 * 3600;
+        intel.channels = vec![IntelChannel {
+            name: "some intel".into(),
+            region: None,
+        }];
+        let settings = Settings {
+            intel,
+            eve_settings_dir: None,
+        };
+        let mut follower = Follower::new(dir.to_path_buf(), settings, Scans::default());
+        // 2026-12-18 10:01:00 UTC
+        let now = 1_797_588_060;
+        let nobody = |_: &[String]| read::Names::new();
+        let update = follower.poll(now, &[], nobody);
+        assert!(update.heard.is_empty() && update.known.is_none());
+        let systems = |told: Vec<OfWormhole>| -> Vec<String> {
+            let name = |s: usize| eve_data::universe().systems[s].name.clone();
+            told.into_iter().map(|w| name(w.system)).collect()
+        };
+        assert_eq!(systems(looked_back(&mut follower, now)), ["GE-8JV"]);
+        assert!(looked_back(&mut follower, now).is_empty(), "once");
+        // Kept for longer now, then for less.
+        follower.settings.intel.wormhole_secs = 24 * 3600;
+        let all = systems(looked_back(&mut follower, now));
+        assert_eq!(all, ["HED-GP", "GE-8JV"]);
+        follower.settings.intel.wormhole_secs = 4 * 3600;
+        assert!(looked_back(&mut follower, now).is_empty());
+        assert_eq!(follower.poll(now + 1, &[], nobody), Update::default());
+    }
+
+    #[test]
+    fn nothing_new_waits_for_what_is_read_back() {
+        let dir = crate::test_dir::TestDir::new();
+        let before = "[ 2026.12.18 02:00:00 ] Scout > HED-GP  Mira Testpilot  wh\n";
+        log(&dir, "some intel", 1, before);
+        let mut intel = IntelSettings::default();
+        intel.channels = vec![IntelChannel {
+            name: "some intel".into(),
+            region: None,
+        }];
+        let settings = Settings {
+            intel,
+            eve_settings_dir: None,
+        };
+        let mut follower = Follower::new(dir.to_path_buf(), settings, Scans::default());
+        // 2026-12-18 10:01:00 UTC
+        let now = 1_797_588_060;
+        let nobody = |_: &[String]| read::Names::new();
+        follower.poll(now, &[], nobody);
+        // EVE's servers don't answer until they're let.
+        let (answer, answers) = channel::<()>();
+        let (asked, is_asked) = channel::<()>();
+        let slow = move |_: &[String]| {
+            let _ = asked.send(());
+            let _ = answers.recv();
+            read::Names::new()
+        };
+        assert!(follower.look_back(now, slow).is_empty());
+        is_asked.recv_timeout(Duration::from_secs(10)).unwrap();
+        let new = "[ 2026.12.18 10:01:01 ] Scout > SV5-8N  +3\n";
+        log(&dir, "some intel", 1, &format!("{before}{new}"));
+        let update = follower.poll(now + 2, &[], nobody);
+        assert_eq!(update.heard.len(), 1, "meanwhile");
+        assert!(follower.look_back(now + 2, nobody).is_empty());
+        answer.send(()).unwrap();
+        assert_eq!(looked_back(&mut follower, now + 3).len(), 1);
+    }
+
+    /// With another system on the same computer it may be hours off.
+    #[test]
+    fn a_clock_that_is_behind_costs_no_intel() {
+        use crate::alerts::engine::Engine;
+        use crate::alerts::rules::{AlertSettings, BuiltIn, Intel, Near, Reported, Rule, When};
+        use crate::intel::wormholes::Wormholes;
+
+        // 2026-12-18 10:00:00 UTC, as EVE has it.
+        const EVE: i64 = 1_797_588_000;
+        let hed = eve_data::universe().find("HED-GP").unwrap();
+        for behind in [600, 5 * 3600] {
+            let dir = crate::test_dir::TestDir::new();
+            let mut lines = "[ 2026.12.18 09:58:00 ] Scout > HED-GP  +2\n\
+                             [ 2026.12.18 09:58:01 ] Scout > SV5-8N wh\n\
+                             [ 2026.12.18 09:58:02 ] Scout > SV5-8N wh closed\n\
+                             [ 2026.12.18 09:58:03 ] Scout > GE-8JV wh closed\n\
+                             [ 2026.12.18 09:58:04 ] Scout > GE-8JV wh\n\
+                             [ 2099.01.01 00:00:00 ] Scout > HED-GP  +9\n"
+                .to_string();
+            log(&dir, "some intel", 1, &lines);
+            let mut intel = IntelSettings::default();
+            intel.channels = vec![IntelChannel {
+                name: "some intel".into(),
+                region: None,
+            }];
+            let settings = Settings {
+                intel,
+                eve_settings_dir: None,
+            };
+            let mut follower = Follower::new(dir.to_path_buf(), settings, Scans::default());
+            let start = EVE - behind;
+            let mut engine = Engine::new(start);
+            let mut rule = Rule::new(
+                When::Intel(Intel {
+                    of: vec![Reported::Pilots],
+                    near: Near::System("HED-GP".into()),
+                    from: 0,
+                    to: 0,
+                    ..Default::default()
+                }),
+                BuiltIn::Chime,
+            );
+            rule.repeat_secs = 0;
+            engine.set_rules(&AlertSettings {
+                rules: vec![rule],
+                ..Default::default()
+            });
+            let nobody = |_: &[String]| read::Names::new();
+            let mut holes = Wormholes::default();
+            // As `panel::intel` has it: how many came, and how many alerts.
+            let mut poll = |follower: &mut Follower, now: i64| {
+                let update = follower.poll(now, &[], nobody);
+                let mut alerts = 0;
+                for heard in &update.heard {
+                    assert!(heard.report.time <= now, "in the future");
+                    alerts += usize::from(engine.heard(heard, now).is_some());
+                    if let Some((system, says)) = heard.sense.wormhole_in(heard.system) {
+                        let by = crate::intel::source::Source::channel("some intel");
+                        let said = crate::intel::source::Mention::new(by, heard.report.time);
+                        holes.said(system, says, &said);
+                    }
+                }
+                for told in looked_back(follower, now) {
+                    holes.said(told.system, told.says, &told.said);
+                }
+                let name = |s: usize| eve_data::universe().systems[s].name.as_str();
+                let mut open: Vec<&str> = holes.open(0).map(|(s, _)| name(s)).collect();
+                open.sort_unstable();
+                (update.heard.len(), alerts, open.join(" "))
+            };
+            // It was said before the start: there, but no news.
+            assert_eq!(poll(&mut follower, start), (5, 0, "GE-8JV".into()));
+            assert!(follower.known.contains_key(&hed), "{behind}");
+            lines += "[ 2026.12.18 10:00:10 ] Scout > HED-GP  +3\n\
+                      [ 2026.12.18 10:00:10 ] Scout > HED-GP wh\n";
+            log(&dir, "some intel", 1, &lines);
+            assert_eq!(
+                poll(&mut follower, start + 10),
+                (2, 1, "GE-8JV HED-GP".into())
+            );
+            lines += "[ 2026.12.18 10:00:20 ] Scout > HED-GP wh closed\n";
+            log(&dir, "some intel", 1, &lines);
+            assert_eq!(poll(&mut follower, start + 20), (1, 0, "GE-8JV".into()));
+        }
+    }
+
+    /// What's read back, once it's there.
+    fn looked_back(follower: &mut Follower, now: i64) -> Vec<OfWormhole> {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let told = follower.look_back(now, |_: &[String]| read::Names::new());
+            if follower.looking.is_none() {
+                return told;
+            }
+            assert!(std::time::Instant::now() < end, "never read");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]

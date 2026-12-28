@@ -55,6 +55,15 @@ const SHIPS: [(u32, &str); 6] = [
     (86_400, "1 Day"),
 ];
 
+/// How long a wormhole counts, in seconds: 0 for as long as the rest.
+const WORMHOLES: [(u32, &str); 5] = [
+    (0, "As Long as Other Intel"),
+    (4 * 3600, "4 Hours"),
+    (8 * 3600, "8 Hours"),
+    (16 * 3600, "16 Hours"),
+    (24 * 3600, "1 Day"),
+];
+
 pub struct Intel {
     shared: Shared,
     at: At,
@@ -118,6 +127,10 @@ impl Intel {
 
     fn set_ships(&mut self, secs: u32, cx: &mut Context<Self>) {
         self.shared.edit(cx, move |c| c.intel.ships_secs = secs);
+    }
+
+    fn set_wormholes(&mut self, secs: u32, cx: &mut Context<Self>) {
+        self.shared.edit(cx, move |c| c.intel.wormhole_secs = secs);
     }
 }
 
@@ -215,6 +228,7 @@ pub struct IntelView {
     typed: Entity<InputState>,
     expires: Choices<Choice<u32>>,
     ships: Choices<Choice<u32>>,
+    wormholes: Choices<Choice<u32>>,
     /// The websites, or the form for one, which has the screen for
     /// itself.
     sources: Entity<SourcesView>,
@@ -239,10 +253,15 @@ impl IntelView {
         let (ships, pick_ships) = Choices::new(window, cx, |this: &mut Self, secs, _, cx| {
             this.state.update(cx, |s, cx| s.set_ships(secs, cx))
         });
+        let (wormholes, pick_wormholes) =
+            Choices::new(window, cx, |this: &mut Self, secs, _, cx| {
+                this.state.update(cx, |s, cx| s.set_wormholes(secs, cx))
+            });
         let subs = vec![
             pick_found,
             pick_expiry,
             pick_ships,
+            pick_wormholes,
             cx.subscribe_in(&typed, window, |this, _, ev: &InputEvent, window, cx| {
                 match ev {
                     InputEvent::PressEnter { .. } => this.add_typed(window, cx),
@@ -270,6 +289,7 @@ impl IntelView {
             typed,
             expires,
             ships,
+            wormholes,
             sources,
             _subs: subs,
         };
@@ -338,6 +358,8 @@ impl IntelView {
         );
         let (ships, shown) = ship_choices(intel.ships_secs, intel.expire_secs);
         self.ships.set(ships, Some(&shown), window, cx);
+        let (holes, shown) = wormhole_choices(intel.wormhole_secs, intel.expire_secs);
+        self.wormholes.set(holes, Some(&shown), window, cx);
         cx.notify();
     }
 }
@@ -442,6 +464,22 @@ fn ship_choices(set: u32, expire_secs: u32) -> (Vec<Choice<u32>>, u32) {
             .position(|c| c.value > shown)
             .unwrap_or(all.len());
         all.insert(at, Choice::new(shown, label));
+    }
+    (all, shown)
+}
+
+/// As long as the rest, and those longer than that; and what that makes of
+/// the one set.
+fn wormhole_choices(set: u32, expire_secs: u32) -> (Vec<Choice<u32>>, u32) {
+    let shown = if set > expire_secs { set } else { 0 };
+    let offered = |&&(secs, _): &&(u32, &str)| secs == 0 || secs > expire_secs;
+    let mut all: Vec<Choice<u32>> = (WORMHOLES.iter().filter(offered))
+        .map(|&(secs, label)| Choice::new(secs, label))
+        .collect();
+    if !all.iter().any(|c| c.value == shown) {
+        let at = all.iter().position(|c| c.value > shown);
+        let label = format!("{shown} Seconds");
+        all.insert(at.unwrap_or(all.len()), Choice::new(shown, label));
     }
     (all, shown)
 }
@@ -566,7 +604,7 @@ impl Render for IntelView {
                 );
         let state = self.state.clone();
         let more = Section::new("What Counts")
-            .subtitle("How long reports and pilots' ships count, and whether kills are reports.")
+            .subtitle("How long reports, ships and wormholes count, and whether kills are reports.")
             .child(
                 Checkbox::new("kills")
                     .label("Kills from zKillboard")
@@ -582,6 +620,15 @@ impl Render for IntelView {
                      is shown if it's this recent, dimmed and with a \"?\": on the map and in \
                      its list of systems. At least as long as Intel Counts For. Messages show only \
                      what was said.",
+                )),
+            )))
+            .child(FormRow::new("Keep Wormholes For").child(with_help(
+                &self.wormholes,
+                Some(HelpIcon::new(
+                    "wormholes-help",
+                    "A reported wormhole stays on the map this long after the last report, also \
+                     when Dopamisk is started again. It goes early when somebody says it's closed \
+                     (\"wh closed\", \"wh rolled\", \"no wh\").",
                 )),
             )));
         column(size::SECTION_GAP)
@@ -643,6 +690,19 @@ mod tests {
         assert_eq!(regions(&Some("Gone".into())).last().unwrap().label, "Gone");
         assert!(expiries(300).len() == EXPIRES.len());
         assert_eq!(expiries(42).last().unwrap().value, 42);
+    }
+
+    #[test]
+    fn wormholes_are_kept_longer_than_intel_counts_or_as_long() {
+        let values = |(all, shown): (Vec<Choice<u32>>, u32)| {
+            (all.iter().map(|c| c.value).collect::<Vec<_>>(), shown)
+        };
+        let all = vec![0, 14_400, 28_800, 57_600, 86_400];
+        assert_eq!(values(wormhole_choices(86_400, 300)), (all, 86_400));
+        assert_eq!(values(wormhole_choices(300, 300)).1, 0);
+        assert_eq!(values(wormhole_choices(86_400, 86_400)), (vec![0], 0));
+        let (all, shown) = wormhole_choices(7200, 300);
+        assert_eq!((shown, all[1].label.as_ref()), (7200, "7200 Seconds"));
     }
 
     #[test]

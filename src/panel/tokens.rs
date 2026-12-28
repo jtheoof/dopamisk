@@ -166,7 +166,7 @@ const ICON: f32 = 3.0;
 const SEEN: f32 = 1.5;
 
 /// The custom theme in docs/design.md, as its settings file has it.
-const NORD: Seeds = Seeds {
+pub const NORD: Seeds = Seeds {
     primary: Rgb(0x88c0d0),
     secondary: Rgb(0x88c0d0),
     background: Rgb(0x1f2126),

@@ -14,10 +14,12 @@ use gpui::{prelude::*, App, Context, Entity, EventEmitter};
 use super::store::Store;
 use crate::config::Config;
 use crate::eve_data;
-use crate::intel::follow::{self, Heard, Settings, Update, HISTORY};
+use crate::intel::follow::{self, wormhole_secs, Heard, Settings, Update, HISTORY, MAX_EXPIRE};
 use crate::intel::kills::Kill;
 use crate::intel::positions::now;
+use crate::intel::source::{Mention, Source};
 use crate::intel::state::{Earlier, Flown, Known};
+use crate::intel::wormholes::{Closed, Wormhole, Wormholes};
 
 /// How many messages of each channel are kept: a busy one pushes out none of
 /// the others'.
@@ -38,6 +40,8 @@ pub struct Intel {
     pub heard: Rc<Vec<Rc<Heard>>>,
     /// What's known of each system now.
     pub known: Rc<Known>,
+    /// The wormholes, which count for longer: see `wormholes_since`.
+    pub wormholes: Rc<Wormholes>,
     /// What newer reports replaced there: only to be shown as it was.
     pub earlier: Rc<Earlier>,
     /// The last ship each pilot was seen in: only a hint of what they fly.
@@ -50,6 +54,9 @@ pub struct Intel {
     pub channels: Rc<Vec<String>>,
     /// Whether the channels were read.
     pub reading: Reading,
+    /// What's known as the follower has it, with the wormholes that were
+    /// closed since.
+    reported: Known,
     settings: Arc<Mutex<Settings>>,
     _subs: Vec<gpui::Subscription>,
 }
@@ -131,8 +138,11 @@ impl Intel {
         if update.restart {
             self.heard = Rc::default();
             self.known = Rc::default();
+            self.reported = Known::new();
             self.earlier = Rc::default();
             self.flown = Rc::default();
+            // They're read back from these channels.
+            self.wormholes = Rc::default();
         }
         let mut scanned = Vec::new();
         for one in update.scanned {
@@ -160,9 +170,22 @@ impl Intel {
         if self.heard.first().is_some_and(|h| h.report.time < since) {
             Rc::make_mut(&mut self.heard).retain(|h| h.report.time >= since);
         }
-        if let Some(known) = update.known {
-            self.known = Rc::new(known);
+        let mut wormholes = Wormholes::clone(&self.wormholes);
+        // From hours ago: nothing else is told of it, so it's no news.
+        for told in &update.wormholes {
+            wormholes.said(told.system, told.says, &told.said);
         }
+        for heard in &news.heard {
+            if let Some((system, says)) = heard.sense.wormhole_in(heard.system) {
+                let by = Source::channel(&heard.report.channel);
+                wormholes.said(system, says, &Mention::new(by, heard.report.time));
+            }
+        }
+        let known = update.known.is_some();
+        if let Some(known) = update.known {
+            self.reported = known;
+        }
+        self.set_wormholes(wormholes, known);
         if let Some(earlier) = update.earlier {
             self.earlier = Rc::new(earlier);
         }
@@ -183,7 +206,46 @@ impl Intel {
         }
         cx.notify();
     }
+
+    /// From when on a wormhole counts, in Unix time.
+    pub fn wormholes_since(&self) -> i64 {
+        let intel = self.settings.lock().map(|s| s.intel.clone());
+        let intel = intel.unwrap_or_default();
+        now() - i64::from(wormhole_secs(intel.wormhole_secs, intel.expire_secs))
+    }
+
+    /// Those that may still be there, and their systems.
+    pub fn wormholes_there(&self) -> impl Iterator<Item = (usize, &Wormhole)> {
+        self.wormholes.open(self.wormholes_since())
+    }
+
+    /// The wormhole in a system, if it's open or was closed lately.
+    pub fn wormhole(&self, system: usize) -> Option<&Wormhole> {
+        let hole = self.wormholes.at(system, self.wormholes_since())?;
+        let lately = |c: &Closed| now() - c.time < CLOSED_LATELY;
+        hole.closed.as_ref().is_none_or(lately).then_some(hole)
+    }
+
+    /// `known`: what's reported changed too.
+    fn set_wormholes(&mut self, mut wormholes: Wormholes, known: bool) {
+        // Not by the setting: a longer time brings them back.
+        wormholes.forget(now() - i64::from(MAX_EXPIRE));
+        let changed = wormholes != *self.wormholes;
+        if changed {
+            self.wormholes = Rc::new(wormholes);
+        }
+        if changed || known {
+            let mut there = self.reported.clone();
+            self.wormholes.strike(&mut there);
+            if there != *self.known {
+                self.known = Rc::new(there);
+            }
+        }
+    }
 }
+
+/// How long a system's card tells that its wormhole was closed, in seconds.
+const CLOSED_LATELY: i64 = 3600;
 
 /// Keep the last `most` of each kind of what's in `all`, the oldest first.
 fn keep_last<T, K: Eq + Hash>(all: &mut Vec<Rc<T>>, most: usize, kind: impl Fn(&T) -> &K) {

@@ -16,13 +16,45 @@
 
 use crate::log_tail::LogTail;
 use std::collections::{HashMap, VecDeque};
-use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::io::{ErrorKind, Read as _};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 /// The same message in two characters' logs: each client writes the time
 /// it got it, so they can differ by a little.
 const SAME_WITHIN: i64 = 4;
+
+/// How far ahead of this computer's clock EVE's may be, in seconds: it may be
+/// hours off with another system on the same computer. A line from later than
+/// that isn't true, and would make all others old.
+pub const AHEAD: i64 = 86_400;
+
+/// What was in the logs already and is dated ahead counts as said so long
+/// ago, in seconds: enough to set off no alert.
+const NO_NEWS: i64 = 180;
+
+/// EVE's clock may be ahead of this computer's: what's dated later than `now`
+/// was said now, at the latest. `all` is in order and stays so, as "closed"
+/// only counts for what's from before. `first`: it was there before.
+pub fn not_ahead<T>(all: &mut [T], now: i64, first: bool, time: impl Fn(&mut T) -> &mut i64) {
+    /// How far back that may move them, in seconds.
+    const MOST: i64 = 600;
+    let Some(last) = all.last_mut().map(|one| *time(one)) else {
+        return;
+    };
+    let was_there = first && last > now.saturating_add(SAME_WITHIN);
+    let latest = now - if was_there { NO_NEWS } else { 0 };
+    let mut limit = latest;
+    for one in all.iter_mut().rev() {
+        let time = time(one);
+        if *time > limit {
+            *time = limit;
+            limit = (limit - 1).max(latest - MOST);
+        } else {
+            limit = *time;
+        }
+    }
+}
 
 /// How many messages are remembered to tell the same one again.
 const REMEMBERED: usize = 500;
@@ -92,6 +124,73 @@ pub(crate) fn parse_time(stamp: &str) -> Option<i64> {
     Some(days * 86_400 + hour * 3600 + minute * 60 + second)
 }
 
+impl Message {
+    /// Whether `other` is the same message in another character's log.
+    fn is_copy_of(&self, other: &Message) -> bool {
+        self.listener != other.listener
+            && (self.time - other.time).abs() <= SAME_WITHIN
+            && (&self.channel, &self.author, &self.text)
+                == (&other.channel, &other.author, &other.text)
+    }
+}
+
+/// All that was said in the `wanted` channels from `since` to `now` (Unix
+/// time), the oldest first. That's in many logs: there's a new one for each
+/// client and each login.
+pub fn said_since(dir: &Path, since: i64, now: i64, wanted: impl Fn(&str) -> bool) -> Vec<Message> {
+    let mut read = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let file = entry.file_name();
+        let Some(name) = file.to_str().and_then(parse_file_name) else {
+            continue;
+        };
+        // Nothing was said in it since.
+        let written = entry.metadata().and_then(|m| m.modified()).ok();
+        let written = written.and_then(|at| at.duration_since(SystemTime::UNIX_EPOCH).ok());
+        if written.is_some_and(|at| (at.as_secs() as i64) < since) {
+            continue;
+        }
+        let path = entry.path();
+        if !channel_of(&path).is_some_and(|channel| wanted(&channel)) {
+            continue;
+        }
+        let mut follow = Follow::new(path, &name);
+        if let Err(e) = follow.read_new(&mut read) {
+            eprintln!("Intel: could not read {}: {e}", follow.log.path().display());
+        }
+    }
+    read.retain(|m| m.time >= since && m.time <= now.saturating_add(AHEAD));
+    read.sort_by(|a, b| (a.time, &a.listener).cmp(&(b.time, &b.listener)));
+    let mut said: Vec<Message> = Vec::new();
+    for m in read {
+        let near = said.iter().rev();
+        let mut near = near.take_while(|r| m.time - r.time <= SAME_WITHIN);
+        if !near.any(|r| m.is_copy_of(r)) {
+            said.push(m);
+        }
+    }
+    not_ahead(&mut said, now, true, |m| &mut m.time);
+    said
+}
+
+/// The channel a log is of, from its first lines: its file's name may have
+/// other letters.
+fn channel_of(path: &Path) -> Option<String> {
+    /// Bytes: more than what comes before the channel's name.
+    const HEAD: u64 = 2048;
+    let mut head = Vec::new();
+    let file = std::fs::File::open(path).ok()?;
+    file.take(HEAD).read_to_end(&mut head).ok()?;
+    let units = head.as_chunks::<2>().0.iter();
+    let units: Vec<u16> = units.map(|&b| u16::from_le_bytes(b)).collect();
+    let head = String::from_utf16_lossy(&units);
+    let mut names = head.lines().filter_map(|l| l.trim().strip_prefix(CHANNEL));
+    names.next().map(|name| name.trim().to_string())
+}
+
+/// What's before the channel's name in a log.
+const CHANNEL: &str = "Channel Name:";
+
 struct Follow {
     log: LogTail,
     started: String,
@@ -100,6 +199,15 @@ struct Follow {
 }
 
 impl Follow {
+    fn new(path: PathBuf, name: &FileName) -> Self {
+        Follow {
+            log: LogTail::new(path),
+            started: name.started.to_string(),
+            channel: None,
+            listener: None,
+        }
+    }
+
     fn read_new(&mut self, out: &mut Vec<Message>) -> std::io::Result<()> {
         for line in self.log.read_new()? {
             if let (Some(channel), Some(listener)) = (&self.channel, &self.listener) {
@@ -115,7 +223,7 @@ impl Follow {
                 continue;
             }
             let line = line.trim();
-            if let Some(name) = line.strip_prefix("Channel Name:") {
+            if let Some(name) = line.strip_prefix(CHANNEL) {
                 self.channel = Some(name.trim().to_string());
             } else if let Some(name) = line.strip_prefix("Listener:") {
                 self.listener = Some(name.trim().to_string());
@@ -146,9 +254,10 @@ impl ChatLogs {
         }
     }
 
-    /// The messages sent since `since` (Unix time) that the logs gained
-    /// since the last call, oldest first.
-    pub fn poll(&mut self, since: i64) -> Vec<Message> {
+    /// The messages sent from `since` to `now` (Unix time) that the logs
+    /// gained since the last call, oldest first.
+    pub fn poll(&mut self, since: i64, now: i64) -> Vec<Message> {
+        let first = self.looked.is_none();
         self.look();
         let mut read = Vec::new();
         self.logs
@@ -161,9 +270,10 @@ impl ChatLogs {
                 }
                 Ok(()) => true,
             });
-        read.retain(|m| m.time >= since);
+        read.retain(|m| m.time >= since && m.time <= now.saturating_add(AHEAD));
         read.sort_by(|a, b| (a.time, &a.listener).cmp(&(b.time, &b.listener)));
         read.retain(|m| self.is_new(m));
+        not_ahead(&mut read, now, first, |m| &mut m.time);
         read
     }
 
@@ -185,13 +295,7 @@ impl ChatLogs {
             let key = (name.channel.to_string(), name.character);
             let newer = |f: &Follow| f.started.as_str() < name.started;
             if self.logs.get(&key).is_none_or(newer) {
-                let follow = Follow {
-                    log: LogTail::new(entry.path()),
-                    started: name.started.to_string(),
-                    channel: None,
-                    listener: None,
-                };
-                self.logs.insert(key, follow);
+                self.logs.insert(key, Follow::new(entry.path(), &name));
             }
         }
     }
@@ -200,12 +304,7 @@ impl ChatLogs {
     /// given. Someone who repeats themselves is heard each time: the
     /// same log has it twice.
     fn is_new(&mut self, m: &Message) -> bool {
-        let same = |r: &Message| {
-            r.listener != m.listener
-                && (r.time - m.time).abs() <= SAME_WITHIN
-                && (&r.channel, &r.author, &r.text) == (&m.channel, &m.author, &m.text)
-        };
-        if self.recent.iter().any(same) {
+        if self.recent.iter().any(|r| m.is_copy_of(r)) {
             return false;
         }
         self.recent.push_back(m.clone());
@@ -232,6 +331,9 @@ impl ChatLogs {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    /// The end of 2026-11-28.
+    const NOW: i64 = 1_795_910_399;
 
     fn utf16(text: &str) -> Vec<u8> {
         text.encode_utf16().flat_map(u16::to_le_bytes).collect()
@@ -290,10 +392,10 @@ mod tests {
         append(&a, &header("Intel", "Ann"));
         append(&b, &header("Intel", "Ben"));
         let mut logs = ChatLogs::new(dir.to_path_buf());
-        assert!(logs.poll(0).is_empty());
+        assert!(logs.poll(0, NOW).is_empty());
         append(&a, &line("01:13:00", "Cat", "Jita clr"));
         append(&b, &line("01:13:01", "Cat", "Jita clr"));
-        let got = logs.poll(0);
+        let got = logs.poll(0, NOW);
         assert_eq!(got.len(), 1);
         assert_eq!(
             (got[0].author.as_str(), got[0].listener.as_str()),
@@ -301,10 +403,10 @@ mod tests {
         );
         // Said again, right away.
         append(&a, &line("01:13:02", "Cat", "Jita clr"));
-        assert_eq!(logs.poll(0).len(), 1);
+        assert_eq!(logs.poll(0, NOW).len(), 1);
         // Ben's client is late: still Ann's message.
         append(&b, &line("01:13:03", "Cat", "Jita clr"));
-        assert!(logs.poll(0).is_empty());
+        assert!(logs.poll(0, NOW).is_empty());
         assert_eq!(logs.channels(), ["Intel"]);
     }
 
@@ -318,9 +420,26 @@ mod tests {
             + &line("02:00:00", "Cat", "recent");
         append(&dir.join("Intel_20261128_011207_1.txt"), &new);
         let mut logs = ChatLogs::new(dir.to_path_buf());
-        let got = logs.poll(parse_time("2026.11.28 01:50:00").unwrap());
+        let got = logs.poll(parse_time("2026.11.28 01:50:00").unwrap(), NOW);
         let texts: Vec<_> = got.iter().map(|m| m.text.as_str()).collect();
         assert_eq!(texts, ["recent"]);
+    }
+
+    #[test]
+    fn lines_from_the_future_are_left_out() {
+        let dir = crate::test_dir::TestDir::new();
+        let text = header("Intel", "Ann")
+            + &line("01:13:00", "Cat", "true")
+            + "\u{feff}[ 2099.01.01 00:00:00 ] Cat > not true\r\n"
+            + &line("06:20:00", "Cat", "a clock behind");
+        append(&dir.join("Intel_20261128_011207_1.txt"), &text);
+        let now = parse_time("2026.11.28 01:16:00").unwrap();
+        let mut logs = ChatLogs::new(dir.to_path_buf());
+        let got = logs.poll(0, now);
+        let texts: Vec<_> = got.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(texts, ["true", "a clock behind"]);
+        let said = said_since(&dir, 0, now, |_| true);
+        assert_eq!(said.len(), 2);
     }
 
     /// The real logs, if there are any: prints counts, not messages.
@@ -331,7 +450,7 @@ mod tests {
         let dir = crate::local_scan::systems::SystemTracker::chatlogs_dir(&layout.logs);
         let mut logs = ChatLogs::new(dir);
         let start = std::time::Instant::now();
-        let got = logs.poll(0);
+        let got = logs.poll(0, i64::MAX);
         println!(
             "{} messages, {} logs, {:?}",
             got.len(),
@@ -339,7 +458,7 @@ mod tests {
             start.elapsed()
         );
         let start = std::time::Instant::now();
-        let more = logs.poll(0).len();
+        let more = logs.poll(0, i64::MAX).len();
         println!("{more} more, {:?}", start.elapsed());
         let mut by: HashMap<&str, HashMap<&str, usize>> = HashMap::new();
         for m in &got {

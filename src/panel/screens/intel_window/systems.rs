@@ -26,9 +26,10 @@ use crate::panel::kit::{flag, icons, Link, Truncated};
 use crate::panel::screens::intel_card::{bell, ship_tip, Watching};
 use crate::panel::screens::intel_pictures::{self, marked};
 use crate::panel::screens::intel_rows::{
-    alert, known_pilot, padding, part, pilot, ship_name, so_many, source_mark, system,
+    alert, known_pilot, padding, part, pilot, ship_name, so_many, source_mark, system, wormhole,
 };
 use crate::panel::theme::{color, font, size, text};
+use crate::panel::tokens::Tokens;
 use crate::panel_bridge::{self, UiRequest};
 use crate::standings::sides;
 
@@ -78,7 +79,7 @@ pub fn row(
         Says::Now(parts) => parts
             .first()
             .map_or(size::MESSAGE_LINE, |p| line_of(p, look)),
-        Says::Earlier(..) => size::MESSAGE_LINE,
+        Says::Wormhole(_) | Says::Earlier(..) => size::MESSAGE_LINE,
     };
     let ink = match age < FRESH && row.is_now() {
         true => t.text_strong,
@@ -104,7 +105,14 @@ pub fn row(
             (div().flex().flex_col().flex_1().min_w_0())
                 .when(!compact, |d| d.gap(size::S4))
                 .children(lines)
+                .children(row.wormhole.as_ref().map(|(time, from)| {
+                    let said = format!("Wormhole, {} ago", ago(look.now - time));
+                    hole_line(said, "hole-from", from, t)
+                }))
         }
+        Says::Wormhole(from) => hole_line("Wormhole".to_string(), "from", from, t)
+            .flex_1()
+            .min_w_0(),
         Says::Earlier(from, said) => {
             let marks = from.iter().enumerate().map(|(i, from)| {
                 source_mark(("from", i), from, None, None, t).h(size::MESSAGE_LINE)
@@ -445,6 +453,20 @@ pub fn say_event(event: &Said, danger: bool, look: &Drawing, words: &mut Vec<Any
     }
 }
 
+/// That there's a wormhole, after the icons of those who said so.
+fn hole_line(said: String, id: &'static str, from: &[Source], t: &Tokens) -> Div {
+    let marks = from.iter().enumerate();
+    let marks =
+        marks.map(|(i, from)| source_mark((id, i), from, None, None, t).h(size::MESSAGE_LINE));
+    let line = div()
+        .flex()
+        .h(size::MESSAGE_LINE)
+        .items_center()
+        .gap(size::S8);
+    line.child(div().flex().flex_none().gap(size::S4).children(marks))
+        .child(wormhole(said, false, t))
+}
+
 /// What a screen reader says of a row.
 fn spoken(row: &System, state: &State, look: &Drawing) -> String {
     let name = &eve_data::universe().systems[row.system].name;
@@ -457,8 +479,11 @@ fn spoken(row: &System, state: &State, look: &Drawing) -> String {
     let from = match &row.says {
         Says::Now(parts) => {
             let said = parts.iter().map(told);
-            said.collect::<Vec<_>>().join(", ")
+            let hole = row.wormhole.as_ref();
+            let hole = hole.map(|(time, _)| format!("Wormhole, {} ago", ago(look.now - time)));
+            said.chain(hole).collect::<Vec<_>>().join(", ")
         }
+        Says::Wormhole(_) => "Wormhole".into(),
         Says::Earlier(_, said) => said.clone(),
     };
     let new = if state.new { "New" } else { "" };
@@ -602,6 +627,7 @@ fn crowd(crowd: &Crowd, there: bool, here: usize, look: &Drawing, words: &mut Ve
                 system(words.len(), to, ("", after), false, None, t)
             }
             (Found::NoVisual, Some(word)) => part(color(t.text_secondary), word).into_any_element(),
+            (Found::Wormhole, Some(word)) if there => wormhole(word, false, t),
             (_, Some(word)) if there => alert(word, t),
             (_, Some(word)) => part(ink, word).into_any_element(),
             (_, None) => continue,

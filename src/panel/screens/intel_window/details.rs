@@ -107,6 +107,7 @@ impl Details {
                     .filter(|d| d.cleared.is_none() && d.mentions.iter().any(|m| shown(&m.by)));
                 there.map(|d| d.found.clone()).collect()
             }
+            Says::Wormhole(_) => vec![Found::Wormhole],
             Says::Earlier(..) => (happened.kept().iter())
                 .filter(|e| row.entries.contains(&e.id) && !e.is_clear())
                 .find_map(|e| e.told_by(shown))

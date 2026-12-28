@@ -272,6 +272,10 @@ impl MapView {
             // The watchers' too.
             now.hint(&map.shared.sources.read(cx).flown);
             let intel = map.shared.intel.read(cx);
+            // It has a line of its own.
+            if intel.wormhole(picked).is_some() {
+                now.rows.retain(|row| row.what != popup::WORMHOLE_ROW);
+            }
             let replaced = intel.earlier.get(&picked).map_or(&[][..], Vec::as_slice);
             // What's gone isn't told what it flies, as in Intel.
             let earlier = earlier(found, replaced, types, &who, stats);
@@ -349,8 +353,9 @@ impl MapView {
         let watched = self.state.read(cx).eyes.contains_key(&system);
         // And one where an Ansiblex is.
         let bridged = self.state.read(cx).bridge_of(system).is_some();
+        let hole = self.state.read(cx).shared.intel.read(cx).wormhole(system);
         let rest = f32::from(size::S4 * 3. + size::LINE * 2.)
-            + rows_high(2 + usize::from(watched) + usize::from(bridged))
+            + rows_high(2 + [watched, bridged, hole.is_some()].iter().filter(|l| **l).count())
             + rules * RULE
             // Off the line below.
             + if sites > 0.0 { f32::from(size::S4) } else { 0.0 }
@@ -662,7 +667,10 @@ impl MapView {
                     .flex_none()
                     .child(summary)
                     .children(watch)
-                    .children((head.bridge.clone()).map(|said| popup::bridge_line(said, t)));
+                    .children((head.bridge.clone()).map(|said| popup::bridge_line(said, t)))
+                    .children(
+                        (head.wormhole.as_ref()).map(|hole| popup::wormhole_line(hole, now(), t)),
+                    );
                 let rows =
                     (details.as_ref()).map(|d| intel_card::rows(&d.now, system, look, window, cx));
                 let (mut rows, mut row) = rows.unwrap_or_default();

@@ -9,6 +9,8 @@
 //! - `state` keeps what's known of each system.
 //! - `website` reads who's in Local where a website has somebody watching, and
 //!   `watched` keeps it.
+//! - `wormholes` keeps those reported, for hours.
+//! - `lookback` finds those reported before Dopamisk was started.
 //! - `popup`: what's said of a system, for whoever shows it.
 //! - `positions` tells where my characters are.
 //! - `range`: how near intel is to count.
@@ -17,6 +19,7 @@
 pub mod chat_log;
 pub mod follow;
 pub mod kills;
+pub mod lookback;
 pub mod popup;
 pub mod positions;
 pub mod range;
@@ -26,3 +29,4 @@ pub mod source;
 pub mod state;
 pub mod watched;
 pub mod website;
+pub mod wormholes;

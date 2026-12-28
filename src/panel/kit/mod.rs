@@ -273,6 +273,14 @@ pub mod icons {
         gpui_component::Icon::empty().path(super::assets::PROBE)
     }
 
+    pub fn wormhole() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::WORMHOLE)
+    }
+
+    pub fn wormhole_closed() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::WORMHOLE_CLOSED)
+    }
+
     /// Dopamisk itself, where it says something: the pill, in one colour.
     pub fn dopamisk() -> gpui_component::Icon {
         gpui_component::Icon::empty().path(super::assets::DOPAMISK)
@@ -401,6 +409,12 @@ pub mod assets {
     pub const PROBE: &str = "icons/dopamisk/probe.svg";
     const PROBE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.300"><circle cx="8" cy="5.750" r="4.600"/><circle cx="5.400" cy="10.250" r="4.600"/><circle cx="10.600" cy="10.250" r="4.600"/></svg>"#;
 
+    /// Like the one EVE's overview has for a wormhole, but our own drawing.
+    pub const WORMHOLE: &str = "icons/dopamisk/wormhole.svg";
+    pub const WORMHOLE_SVG: &[u8] = include_bytes!("../../../assets/wormhole.svg");
+    pub const WORMHOLE_CLOSED: &str = "icons/dopamisk/wormhole-closed.svg";
+    const WORMHOLE_CLOSED_SVG: &[u8] = include_bytes!("../../../assets/wormhole-closed.svg");
+
     pub const DOPAMISK: &str = "icons/dopamisk/dopamisk.svg";
     const DOPAMISK_SVG: &[u8] = include_bytes!("../../../assets/icon-tray.svg");
 
@@ -458,6 +472,12 @@ pub mod assets {
             }
             if path == PROBE {
                 return Ok(Some(Cow::Borrowed(PROBE_SVG)));
+            }
+            if path == WORMHOLE {
+                return Ok(Some(Cow::Borrowed(WORMHOLE_SVG)));
+            }
+            if path == WORMHOLE_CLOSED {
+                return Ok(Some(Cow::Borrowed(WORMHOLE_CLOSED_SVG)));
             }
             if path == DOPAMISK {
                 return Ok(Some(Cow::Borrowed(DOPAMISK_SVG)));

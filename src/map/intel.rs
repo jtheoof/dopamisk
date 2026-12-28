@@ -66,6 +66,12 @@ const NAMES: usize = 3;
 const LOST: usize = 3;
 
 impl Intel {
+    /// Whether a wormhole is all there is: nobody was seen.
+    pub fn is_only_a_wormhole(&self) -> bool {
+        let quiet = !self.clear && self.crowd.said().is_none();
+        quiet && matches!(&self.lines[..], [line] if line == "Wormhole")
+    }
+
     pub fn new(found: &[Dated], data: &Universe, types: &Types, who: &Standings) -> Intel {
         let there: Vec<&Found> = (found.iter().filter(|d| d.cleared.is_none()))
             .map(|d| &d.found)

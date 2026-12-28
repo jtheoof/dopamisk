@@ -105,6 +105,17 @@ EOF
     shot notification-kinds "$W"
     exit
 fi
+if [ "${THEME:-}" = wormholes ]; then
+    panel
+    open 78 Map
+    size "$W" 1200 760
+    click 125 66 "$W"
+    sleep 14
+    click 731 215 "$W"
+    sleep 2
+    shot map-wormholes "$W"
+    exit
+fi
 if [ -n "${THEME:-}" ]; then
     panel
     open 254 Mining

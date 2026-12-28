@@ -268,6 +268,8 @@ impl Drawing<'_> {
             Some(Kind::Count { .. }) => part(strong, text).into_any_element(),
             Some(Kind::Keyword(Keyword::Clear)) => intel_rows::clear(t),
             Some(Kind::Keyword(Keyword::NoVisual)) => part(aside, text).into_any_element(),
+            Some(Kind::Keyword(Keyword::Wormhole)) => intel_rows::wormhole(text, false, t),
+            Some(Kind::Keyword(Keyword::WormholeClosed)) => intel_rows::wormhole(text, true, t),
             Some(Kind::Keyword(_)) => alert(text, t),
             Some(Kind::Question(_)) => part(strong, text).into_any_element(),
             Some(Kind::Kill {
