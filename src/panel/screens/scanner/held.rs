@@ -2,17 +2,17 @@
 //! holds them, and the tackled alert's two texts to copy. It belongs to
 //! the scan. Nothing is sent or shared but by a click.
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use gpui::{
     div, linear_color_stop, linear_gradient, prelude::*, AnyElement, ClipboardItem, Context,
     FontWeight, SharedString, Window,
 };
-use gpui_component::Icon;
 
 use super::view::ScannerView;
-use super::{Content, Scan, Scanner, Status};
-use crate::panel::kit::{icons, picture, Button, ButtonRow, Link, Truncated};
+use super::{Content, Scan, Scanner};
+use crate::panel::kit::{icons, picture, Act, Button, ButtonRow, Link, Truncated};
 use crate::panel::pilots::{Drawn, Viewer};
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, size, text, tokens};
@@ -94,9 +94,18 @@ impl Scanner {
     fn copy_held(&mut self, to: To, cx: &mut Context<Self>) {
         let Some(scan) = self.scan() else { return };
         let Some(held) = &scan.held else { return };
-        let link = scan.link.as_ref().map(|l| l.url.clone());
+        let (id, link) = (scan.id, scan.link.as_ref().map(|l| l.url.clone()));
         let known = held.known(link, pilots::now());
         let text = self.shared.tackled.read(cx).message(&known, to, cx);
+        let told = scan.told.filter(|(which, _)| *which == to);
+        let act = told.map(|(_, act)| act).unwrap_or_default().begin();
+        self.copies_anew();
+        if let Some(scan) = self.scan_mut(id) {
+            scan.told = Some((to, act));
+        }
+        let texts = self.shared.tackled.read(cx).texts();
+        texts.fetch_add(1, Ordering::Relaxed);
+        cx.notify();
         let asking = self.clipboard.as_ref().map(Clipboard::asking);
         let words = text.clone();
         let put = cx.background_spawn(async move {
@@ -108,11 +117,10 @@ impl Scanner {
                 if !done {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
-                let said = match to {
-                    To::Fleet => "Copied. Paste it in fleet chat.",
-                    To::Discord => "Copied. Paste it in Discord.",
-                };
-                s.say(Status::Done(said), cx);
+                if let Some(scan) = s.scan_mut(id) {
+                    scan.told = Some((to, Act::done()));
+                }
+                cx.notify();
             });
         })
         .detach();
@@ -203,7 +211,7 @@ impl ScannerView {
             .child(div().flex_none().child(place.join(" ")));
 
         let in_text = state.shared.tackled.read(cx).has_link(cx);
-        let words = |words: SharedString| div().child(words);
+        let words = |words: SharedString| div().min_w_0().child(words);
         let below = div()
             .flex()
             .flex_wrap()
@@ -217,12 +225,12 @@ impl ScannerView {
                 let ago = shared_ago(scan, now).unwrap_or_default();
                 let short = link.url.trim_start_matches("https://").to_string();
                 let rest = match in_text {
-                    true => format!("is in the Discord text, shared {ago} ago."),
-                    false => format!("was shared {ago} ago."),
+                    true => format!("from {ago} ago is in the Discord text."),
+                    false => format!("was made {ago} ago."),
                 };
                 below
                     .child(
-                        Icon::new(icons::SHARE)
+                        icons::dscan_link()
                             .size(size::ICON)
                             .text_color(color(t.text)),
                     )
@@ -237,27 +245,41 @@ impl ScannerView {
                 "EVE's log doesn't say when it ends, so neither does this.".into(),
             )),
             _ => {
-                let state = self.state.clone();
-                let share = move |cx: &mut gpui::App| state.update(cx, |s, cx| s.share(cx));
+                let sharer = self.state.clone();
+                let share = move |cx: &mut gpui::App| sharer.update(cx, |s, cx| s.share(cx));
                 let rest = match in_text {
-                    true => "puts its link in the Discord text.",
-                    false => "copies a link to it.",
+                    true => "to put it in the Discord text.",
+                    false => "to paste in a chat.",
                 };
+                let is_busy = scan.sharing.says_busy();
+                // As the button of the window's that does the same.
+                let label = match is_busy {
+                    true => "Generating…",
+                    false => super::view::DSCAN_LINK,
+                };
+                let is_making = state.says_making();
+                let link = Link::to("held-share", label, share)
+                    .disabled(is_making)
+                    .when(is_busy, |l| l.ink(color(t.text)))
+                    .when(!is_making, |l| l.ink(color(t.text_strong)))
+                    .tip(
+                        "Puts the whole scan on dscan.info and copies the link. \
+                         Anyone with the link can see it.",
+                    );
                 below
                     .child(words(held.copied().into()))
-                    .child(
-                        Link::to("held-share", super::view::SHARE, share)
-                            .ink(color(t.text_strong))
-                            .tip("Anyone with the link can see the whole scan"),
-                    )
+                    .child(link)
                     .child(words(rest.into()))
             }
         };
 
         let copy = |id: &'static str, label: &'static str, to: To| {
+            let told = scan.told.filter(|(which, _)| *which == to);
+            let act = told.map(|(_, act)| act).unwrap_or_default();
             let state = self.state.clone();
             Button::new(id, label)
                 .icon(icons::COPY)
+                .act(act, "Copying…", "Copied")
                 .on_click(move |_, _, cx| state.update(cx, |s, cx| s.copy_held(to, cx)))
         };
         let buttons = div().flex_none().child(

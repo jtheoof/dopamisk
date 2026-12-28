@@ -13,6 +13,7 @@
 //! - [`Section`], [`FormRow`], [`GroupHeader`], [`HelpIcon`], [`Tip`],
 //!   [`Note`], [`ButtonRow`]:
 //!   layout and text.
+//! - [`Act`]: what a button that copies or makes something says of it.
 //! - [`Badge`]: what zKillboard tags a pilot with, in its colours.
 //! - [`Beta`]: marks a feature that doesn't work everywhere yet.
 //! - [`Link`]: a web address in text.
@@ -32,6 +33,7 @@
 // A kit: not every option of every widget is used by a screen.
 #![allow(dead_code, unused_imports)]
 
+mod act;
 mod badge;
 mod beta;
 mod button;
@@ -59,6 +61,7 @@ mod tabs;
 mod text_area;
 mod wide_choice;
 
+pub use act::{Act, ActLine};
 pub use badge::Badge;
 pub use beta::Beta;
 pub use button::{Button, ButtonRow};
@@ -137,7 +140,6 @@ pub mod icons {
     pub const PILOT: IconName = IconName::User;
     pub const SHIP: IconName = IconName::Rocket;
     pub const MINING: IconName = IconName::Pickaxe;
-    pub const SCANNER: IconName = IconName::Radar;
     pub const PASTE: IconName = IconName::ClipboardPaste;
     /// A website that tells of mining sites.
     pub const GLOBE: IconName = IconName::Globe;
@@ -148,8 +150,6 @@ pub mod icons {
     /// Opens a website's page.
     pub const PAGE: IconName = IconName::ExternalLink;
     pub const COPY_IMAGE: IconName = IconName::Image;
-    /// Put it on a website, for others to see.
-    pub const SHARE: IconName = IconName::Share2;
     pub const ALERTS: IconName = IconName::Bell;
     /// Count from zero.
     pub const NEW_SESSION: IconName = IconName::ListRestart;
@@ -189,6 +189,17 @@ pub mod icons {
     /// its notifications.
     pub fn history() -> gpui_component::Icon {
         gpui_component::Icon::empty().path(super::assets::HISTORY)
+    }
+
+    /// The Intel Scanner: waves that go up from a dot, as on EVE's button
+    /// for its Directional Scanner.
+    pub fn scanner() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::SCANNER)
+    }
+
+    /// A link to a scan on dscan.info: a radar, open at a corner.
+    pub fn dscan_link() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::DSCAN_LINK)
     }
 
     /// Where my character is: a dot in a ring with four ticks, as on the
@@ -294,11 +305,9 @@ pub mod assets {
             Settings,
             Orbit,
             Rocket,
-            Share2,
             Pickaxe,
             Power,
             Info,
-            Radar,
             ClipboardPaste,
             Copy,
             House,
@@ -342,6 +351,12 @@ pub mod assets {
 
     pub const HISTORY: &str = "icons/dopamisk/history.svg";
     const HISTORY_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="3.500" cy="12.500" r="1.900" fill="currentColor"/><path d="M2 7.300a6.700 6.700 0 0 1 6.700 6.700M2 2.500a11.500 11.500 0 0 1 11.500 11.500" fill="none" stroke="currentColor" stroke-width="2"/></svg>"#;
+
+    pub const SCANNER: &str = "icons/dopamisk/scanner.svg";
+    const SCANNER_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="13.400" r="1.700" fill="currentColor"/><path d="M4.300 9.700a5.600 5.600 0 0 1 7.400 0M1.200 5.900a10.400 10.400 0 0 1 13.600 0" fill="none" stroke="currentColor" stroke-width="2"/></svg>"#;
+
+    pub const DSCAN_LINK: &str = "icons/dopamisk/dscan-link.svg";
+    const DSCAN_LINK_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="1.700" fill="currentColor"/><path d="M8 14.600A6.600 6.600 0 1 1 14.600 8M8 11.300A3.300 3.300 0 1 1 11.300 8M8 8l4.800 4.800" fill="none" stroke="currentColor" stroke-width="1.500"/></svg>"#;
 
     pub const FOCUS: &str = "icons/dopamisk/focus.svg";
     const FOCUS_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.500" fill="currentColor"/><path d="M10 4.500a5.500 5.500 0 1 1 0 11a5.500 5.500 0 1 1 0-11zM10 0v5M10 15v5M0 10h5M15 10h5" fill="none" stroke="currentColor" stroke-width="1.500"/></svg>"#;
@@ -442,6 +457,12 @@ pub mod assets {
             }
             if path == DOPAMISK {
                 return Ok(Some(Cow::Borrowed(DOPAMISK_SVG)));
+            }
+            if path == SCANNER {
+                return Ok(Some(Cow::Borrowed(SCANNER_SVG)));
+            }
+            if path == DSCAN_LINK {
+                return Ok(Some(Cow::Borrowed(DSCAN_LINK_SVG)));
             }
             if path == HISTORY {
                 return Ok(Some(Cow::Borrowed(HISTORY_SVG)));

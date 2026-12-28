@@ -7,12 +7,13 @@ use gpui::{
     UniformListScrollHandle, Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::Icon;
 
-use super::{Content, Scan, Scanner, Status};
+use super::{Content, Scan, Scanner};
 use crate::panel::kit::{
-    column, fit_column, flag, frame, icons, middle, Badge, Button, ButtonRow, GroupHeader,
-    InputEvent, InputState, NameLink, Note, Radios, Spinner, Table, TableCell, TableColumn,
-    TableScroll, Tabs, Tip as _, Tone, Truncated,
+    column, fit_column, flag, frame, icons, middle, Act, ActLine, Badge, Button, ButtonRow,
+    GroupHeader, InputEvent, InputState, NameLink, Note, Radios, Spinner, Table, TableCell,
+    TableColumn, TableScroll, Tabs, Tip as _, Tone, Truncated,
 };
 use crate::panel::screens::intel_rows::{on_zkillboard, options_label};
 use crate::panel::screens::Shared;
@@ -31,7 +32,9 @@ use std::collections::{HashMap, HashSet};
 
 /// The lines shown of a part of a d-scan that lists things one by one.
 const LINES: usize = 100;
-pub(super) const SHARE: &str = "Share on dscan.info";
+pub(super) const DSCAN_LINK: &str = "Generate dscan.info Link";
+/// The same, for a scan that has one.
+const DSCAN_LINK_AGAIN: &str = "Copy dscan.info Link";
 /// The group of a line: what's faint isn't on the lit up one.
 const LINE: &str = "line";
 
@@ -159,7 +162,7 @@ impl ScannerView {
             state.active
         };
         let (select, close) = (self.state.clone(), self.state.clone());
-        let button = |id: &'static str, icon, label: &'static str| {
+        let button = |id: &'static str, icon: Icon, label: &'static str| {
             if icons_only {
                 Button::icon_only(id, icon, label)
             } else {
@@ -168,7 +171,10 @@ impl ScannerView {
         };
         let options = options_label(state.options);
         let share = self.state.clone();
-        let shares = match state.scan().map(|s| &s.copied) {
+        let scan = state.scan().filter(|_| !state.options);
+        let has_link = scan.is_some_and(|s| s.link.is_some());
+        let shares = match scan.map(|s| &s.copied) {
+            _ if has_link => "It's on dscan.info already: this copies the same link again.",
             Some(Copied::Fleet { .. }) => {
                 "Puts the whole fleet you copied on dscan.info, with its wings and squads and \
                  those you leave out here, and copies the link. Anyone with the link can see it."
@@ -182,13 +188,23 @@ impl ScannerView {
                  can see it."
             }
         };
+        let (sharing, copying) = scan.map(|s| (s.sharing, s.copying)).unwrap_or_default();
+        // A link has just been made: the button still says what it did, with
+        // what it does next after that.
+        let (share_icon, share_label) = match has_link {
+            true => (icons::COPY.into(), DSCAN_LINK_AGAIN),
+            false => (icons::dscan_link(), DSCAN_LINK),
+        };
         // An icon alone has to be named too.
         let shares = match icons_only {
-            true => format!("{SHARE}\n{shares}"),
+            true => format!("{share_label}\n{shares}"),
             false => shares.to_string(),
         };
-        let busy = matches!(state.status, Some(Status::Busy(_)));
-        let nothing = state.scans.is_empty() || state.options || busy;
+        // One at a time. The one at work says so itself.
+        let at_work = state.says_making();
+        let blocked = |act: Act| scan.is_none() || at_work && !act.is_busy();
+        // Nothing may be over what went wrong, and they're right above it.
+        let has_problem = state.problem.is_some();
         div()
             .flex()
             .flex_none()
@@ -208,25 +224,29 @@ impl ScannerView {
                 div().flex_none().child(
                     ButtonRow::new()
                         .button(
-                            button("paste", icons::PASTE, "Paste")
+                            button("paste", icons::PASTE.into(), "Paste")
                                 .focus(&state.paste_focus)
                                 .on_click(self.on(Scanner::paste)),
                         )
                         .button(
-                            button("copy-image", icons::COPY_IMAGE, "Copy as Image")
-                                .disabled(nothing)
+                            button("copy-image", icons::COPY_IMAGE.into(), "Copy as Image")
+                                .disabled(blocked(copying))
+                                .act(copying, "Copying…", "Image Copied")
                                 .on_click(move |_, window, cx| {
                                     share.update(cx, |s, cx| s.copy_image(window, cx))
                                 }),
                         )
                         .button(
-                            button("share", icons::SHARE, SHARE)
-                                .tip(shares)
-                                .disabled(nothing)
+                            button("share", share_icon, share_label)
+                                .room_for(DSCAN_LINK)
+                                .turns()
+                                .when(!has_problem, |b| b.tip(shares))
+                                .disabled(blocked(sharing))
+                                .act(sharing, "Generating…", "Link Copied")
                                 .on_click(self.on(Scanner::share)),
                         )
                         .button(
-                            button("options", icons::SETTINGS, options)
+                            button("options", icons::SETTINGS.into(), options)
                                 .room_for(options_label(!state.options))
                                 .selected(state.options)
                                 .on_click(self.on(Scanner::toggle_options)),
@@ -976,8 +996,16 @@ impl Render for ScannerView {
         let width = window.viewport_size().width;
         let narrow = width < size::NARROW;
         let state = self.state.read(cx);
-        let status = state.status.clone();
+        let problem = state.problem.clone();
         let options = state.options;
+        // What's made of a scan that isn't shown: its button can't say it.
+        let shown = state.scan().map(|s| s.id).filter(|_| !options);
+        let others = state.scans.iter().filter(|s| Some(s.id) != shown);
+        let mut elsewhere = others.flat_map(|s| {
+            let link = (s.sharing, "Generating the link…", "Link copied.");
+            [link, (s.copying, "Copying the image…", "Image copied.")]
+        });
+        let elsewhere = elsewhere.find(|(act, ..)| *act != Act::Ready);
         let scan = state.scan().map(|s| (s.id, &s.content));
         let pilots = matches!(scan, Some((_, Content::Pilots { .. })));
         let id = scan.map(|(id, _)| id);
@@ -1000,25 +1028,24 @@ impl Render for ScannerView {
         };
         let held = self.held(width < size::TAB_LABELS, window, cx);
         self.ask_ships(window, cx);
-        let status = status.map(|status| {
-            let (text, tone): (SharedString, _) = match &status {
-                Status::Busy(text) | Status::Done(text) => ((*text).into(), Tone::Secondary),
-                Status::Problem(text) => (text.clone().into(), Tone::Negative),
-            };
+        let says = match (problem, elsewhere) {
+            (Some(problem), _) => {
+                let problem = Note::new(problem, Tone::Negative);
+                Some(div().px(size::S8).child(problem).into_any_element())
+            }
+            (None, Some((act, busy, done))) => {
+                Some(ActLine::new("elsewhere", act, busy, done).into_any_element())
+            }
+            (None, None) => None,
+        };
+        let says = says.map(|says| {
             div()
                 .absolute()
                 .top_0()
                 .right_0()
                 .max_w_full()
-                .flex()
-                .items_center()
-                .gap(size::S8)
-                .px(size::S8)
                 .bg(color(t.surface_tooltip))
-                .when(matches!(status, Status::Busy(_)), |d| {
-                    d.child(Spinner::new())
-                })
-                .child(Note::new(text, tone))
+                .child(says)
         });
         div()
             .size_full()
@@ -1034,7 +1061,7 @@ impl Render for ScannerView {
                     .border_t_1()
                     .border_color(color(t.divider))
                     .child(body)
-                    .children(status),
+                    .children(says),
             )
     }
 }

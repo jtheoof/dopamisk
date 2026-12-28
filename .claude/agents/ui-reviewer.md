@@ -62,7 +62,8 @@ from the screenshot and which from the code.
    describes one.
 6. **States.** Missing hover, selected, disabled or focus states. Every
    focusable control must show focus with the accent outline, distinct
-   from hover.
+   from hover. Does a button that copies or makes something say so in its
+   own place, not covered by its tooltip ("A button says what it did")?
 7. **Wording and help.** A paragraph of help where the document asks for
    one dim line and a `?` tooltip. Buttons that say "OK" instead of
    what they do. Meaning carried by colour alone.

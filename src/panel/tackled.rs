@@ -3,12 +3,15 @@
 //! happens by the alerts, asks what my characters fly, and copies the texts.
 //! Nothing is sent, and no client is given a key or a click.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{prelude::*, App, ClipboardItem, Context, Entity, Subscription, Task};
 
 use super::crew::Crew;
 use super::intel::Intel;
+use super::kit::Act;
 use super::logins::Logins;
 use super::store::Store;
 use crate::alerts::game_log::{Event, Happened};
@@ -27,8 +30,6 @@ const TICK: Duration = Duration::from_secs(1);
 const SHARED: i64 = 600;
 /// How long a sample is there, if nobody closes it.
 const SAMPLE: i64 = 30;
-/// How long a button says that it copied.
-const COPIED: i64 = 4;
 
 pub struct Tackled {
     store: Entity<Store>,
@@ -40,8 +41,11 @@ pub struct Tackled {
     sample: Option<Tackle>,
     /// What the cards say now, the one that's nearest the edge first.
     cards: Vec<Warning>,
-    /// Whose text was copied last, which, and when.
-    copied: Option<(String, To, i64)>,
+    /// How many texts were copied for a tackle, here or in the Intel Scanner. What
+    /// takes longer to make mustn't take their place on the clipboard.
+    texts: Arc<AtomicUsize>,
+    /// Whose text was copied last, which, and how far its button is.
+    copied: Option<(String, To, Act)>,
     /// Whose other texts for Discord are listed.
     listed: Option<String>,
     /// What was said last of those the intel has, to tell when it changes.
@@ -94,6 +98,7 @@ impl Tackled {
             tackles: Tackles::default(),
             sample: None,
             cards: Vec::new(),
+            texts: Arc::default(),
             copied: None,
             listed: None,
             said: Vec::new(),
@@ -184,7 +189,6 @@ impl Tackled {
         let ships = self.crew.read(cx);
         self.tackles
             .fly(|t| ships.ships().of(&t.pilot, t.since), now);
-        self.copied.take_if(|(.., at)| now - *at >= COPIED);
         self.sample.take_if(|sample| now - sample.since >= SAMPLE);
         if let Some(sample) = &mut self.sample {
             sample.last = now;
@@ -231,7 +235,7 @@ impl Tackled {
 
     /// Look again each second, for as long as time changes what's said.
     fn keep_time(&mut self, cx: &mut Context<Self>) {
-        if self.cards.is_empty() && self.said.is_empty() && self.copied.is_none() {
+        if self.cards.is_empty() && self.said.is_empty() {
             self.tick = None;
         } else if self.tick.is_none() {
             self.tick = Some(cx.spawn(async move |this, cx| loop {
@@ -360,10 +364,16 @@ impl Tackled {
         cx.notify();
     }
 
-    /// Whether that of `pilot` was copied just now.
-    pub fn is_copied(&self, pilot: &str, to: To) -> bool {
-        let is_it = |(whose, which, _): &(String, To, i64)| whose == pilot && *which == to;
-        self.copied.as_ref().is_some_and(is_it)
+    /// See the field.
+    pub fn texts(&self) -> Arc<AtomicUsize> {
+        self.texts.clone()
+    }
+
+    /// How far the button is that copies that of `pilot`.
+    pub fn copied(&self, pilot: &str, to: To) -> Act {
+        let copied = self.copied.as_ref();
+        let copied = copied.filter(|(whose, which, _)| whose == pilot && *which == to);
+        copied.map(|(.., act)| *act).unwrap_or_default()
     }
 
     /// Put its message on the clipboard, for the player to paste.
@@ -382,15 +392,18 @@ impl Tackled {
         let put = cx.background_spawn(async move {
             asking.is_some_and(|a| a.put(Put::Text(words.as_str().into())).is_ok())
         });
+        self.texts.fetch_add(1, Ordering::Relaxed);
         let pilot = held.pilot().to_string();
+        let act = self.copied(&pilot, to).begin();
+        self.copied = Some((pilot.clone(), to, act));
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let done = put.await;
             let _ = this.update(cx, |t, cx| {
                 if !done {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
-                t.copied = Some((pilot, to, now));
-                t.keep_time(cx);
+                t.copied = Some((pilot, to, Act::done()));
                 cx.notify();
             });
         })

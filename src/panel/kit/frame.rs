@@ -111,6 +111,45 @@ pub fn backdrop(
     }
 }
 
+/// A band of `light` that passes over a frame from left to right, inside its
+/// border and its cut corners: `far` along, from 0 to 1. After the
+/// [`backdrop`], under what's written.
+pub fn sweep(cut: Cut, far: f32, light: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            // Fast at first, from before the left edge to past the right one.
+            let far = 1. - (1. - far).powi(3);
+            let one = size::LINE;
+            let (left, right) = (bounds.left() + one, bounds.right() - one);
+            let half = bounds.size.width * SWEEP_HALF;
+            let middle = left - half + (bounds.size.width + half * 2.) * far;
+            let mut x = left.max((middle - half).round());
+            while x < right.min(middle + half) {
+                let off = f32::from((x - middle).abs()) / f32::from(half);
+                // Where a corner is cut there's less of it.
+                let corner = |is_cut: bool, from: Pixels| match is_cut {
+                    true => (size::CUT - from).max(Pixels::ZERO),
+                    false => Pixels::ZERO,
+                };
+                let less = corner(cut.left(), x - bounds.left())
+                    .max(corner(cut.right(), bounds.right() - x - one));
+                let strip = Bounds::from_corners(
+                    point(x, bounds.top() + one),
+                    point(x + one, bounds.bottom() - one - less),
+                );
+                window.paint_quad(fill(strip, light.opacity((1. - off).max(0.))));
+                x += one;
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// Half of the band's width, of the frame's.
+const SWEEP_HALF: f32 = 0.2;
+
 /// See [`backdrop`].
 #[derive(IntoElement)]
 pub struct Backdrop {

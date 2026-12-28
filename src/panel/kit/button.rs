@@ -11,16 +11,23 @@
 //! comes from gpui-base's unstyled button.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     div, prelude::*, AnyElement, App, ClickEvent, ElementId, FocusHandle, IntoElement, RenderOnce,
     SharedString, Window,
 };
-use gpui_component::Icon;
+use gpui_component::{Icon, IconName};
 
+use super::act::{Act, Shows};
 use super::frame::{self, Cut, KeyPress};
-use super::Tip;
+use super::spinner::turned;
+use super::{icons, Tip};
+use crate::panel::motion;
 use crate::panel::theme::{color, size, text, tokens};
+
+/// How strong the light over what's done is, at its brightest.
+const LIGHT: f32 = 0.6;
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -28,6 +35,13 @@ type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 enum Kind {
     Secondary,
     Primary,
+}
+
+/// See [`Button::act`].
+struct Says {
+    act: Act,
+    busy: SharedString,
+    done: SharedString,
 }
 
 #[derive(IntoElement)]
@@ -43,7 +57,10 @@ pub struct Button {
     icon_only: bool,
     bare: bool,
     small: bool,
-    room_for: Option<SharedString>,
+    room_for: Vec<SharedString>,
+    says: Option<Says>,
+    turns: bool,
+    about: Option<SharedString>,
     cut: Cut,
     accessibility_label: Option<SharedString>,
     toggled: Option<bool>,
@@ -67,7 +84,10 @@ impl Button {
             icon_only: false,
             bare: false,
             small: false,
-            room_for: None,
+            room_for: Vec::new(),
+            says: None,
+            turns: false,
+            about: None,
             cut: Cut::BottomRight,
             accessibility_label: None,
             toggled: None,
@@ -147,7 +167,38 @@ impl Button {
     /// As wide as with this label, for one that changes: the buttons beside
     /// it stay where they are.
     pub fn room_for(mut self, label: impl Into<SharedString>) -> Self {
-        self.room_for = Some(label.into());
+        self.room_for.push(label.into());
+        self
+    }
+
+    /// It copies or makes something, and says so in its own place: `busy`
+    /// ("Generating…") while that takes time, then `done` ("Link Copied") for
+    /// a moment. It's as wide as the longest of its labels all along, and
+    /// can't be pressed while it's busy.
+    pub fn act(
+        mut self,
+        act: Act,
+        busy: impl Into<SharedString>,
+        done: impl Into<SharedString>,
+    ) -> Self {
+        self.says = Some(Says {
+            act,
+            busy: busy.into(),
+            done: done.into(),
+        });
+        self
+    }
+
+    /// Its icon is round: while it's busy, that turns, not the spinner.
+    pub fn turns(mut self) -> Self {
+        self.turns = true;
+        self
+    }
+
+    /// What it's about, for a screen reader to say after its label, whichever
+    /// it is: "Copy for Fleet: Mira Testpilot".
+    pub fn about(mut self, about: impl Into<SharedString>) -> Self {
+        self.about = Some(about.into());
         self
     }
 
@@ -191,7 +242,77 @@ impl RenderOnce for Button {
                 .read(cx)
                 .clone()
         });
-        let tip = self.tip.or(self.icon_only.then(|| self.label.clone()));
+        let shows = match &self.says {
+            Some(says) => says.act.follow(&self.id, window, cx),
+            None => Shows::Ready,
+        };
+        // As wide as the longest of what it may say.
+        let mut room_for = self.room_for;
+        let mut says = self.label.clone();
+        if let Some(Says { busy, done, .. }) = &self.says {
+            room_for.extend([says.clone(), busy.clone(), done.clone()]);
+            match shows {
+                Shows::Ready => {}
+                Shows::Busy(_) => says = busy.clone(),
+                Shows::Done(_) => says = done.clone(),
+            }
+        }
+        let still = motion::is_less(cx);
+        let is_busy = matches!(shows, Shows::Busy(_));
+        let is_done = matches!(shows, Shows::Done(_));
+        let light = match shows {
+            Shows::Done(light) => light.filter(|_| !still),
+            _ => None,
+        };
+        if light.is_some() || is_busy && !still {
+            // Draw it further on in the next frame.
+            window.request_animation_frame();
+        }
+        let icon = self.icon.map(|icon| match shows {
+            Shows::Ready => icon,
+            Shows::Busy(past) => {
+                let icon = match self.turns {
+                    true => icon,
+                    false => IconName::Loader.into(),
+                };
+                let icon = icon.text_color(color(t.primary));
+                match still {
+                    true => icon,
+                    false => turned(icon, past),
+                }
+            }
+            Shows::Done(_) => icons::CLEAR.into(),
+        });
+        // Pressed, one that says what it did has no tooltip until the pointer
+        // has left it: that would be over what it says.
+        let gets_quiet = !self.disabled && self.says.is_some();
+        let quiet = window.use_keyed_state(
+            ElementId::NamedChild(Arc::new(self.id.clone()), "quiet".into()),
+            cx,
+            |_, _| false,
+        );
+        let tip = match shows {
+            Shows::Ready => self.tip.or(self.icon_only.then(|| says.clone())),
+            // Its own label says it.
+            _ => self.icon_only.then(|| says.clone()),
+        };
+        let tip = tip.filter(|_| !*quiet.read(cx));
+        let set_quiet = move |to: bool| {
+            let quiet = quiet.clone();
+            move |cx: &mut App| {
+                quiet.update(cx, |quiet, cx| {
+                    if *quiet != to {
+                        *quiet = to;
+                        cx.notify();
+                    }
+                })
+            }
+        };
+        let (pressed, left) = (set_quiet(true), set_quiet(false));
+        let spoken = self.accessibility_label.unwrap_or(match self.about {
+            Some(about) => format!("{says}: {about}").into(),
+            None => says.clone(),
+        });
         let keys = KeyPress::new(&self.id, &focus, window, cx);
         let ring = !self.disabled && frame::shows_ring(&focus, window);
         let (inside, hover, border, label) = match (self.disabled, self.kind) {
@@ -202,6 +323,15 @@ impl RenderOnce for Button {
             }
             (false, _) if self.bare => (None, Some(t.hover), None, t.text_secondary),
             (true, _) => (None, None, Some(t.text_disabled), t.text_disabled),
+            (false, _) if is_done => (
+                Some(t.primary_hover),
+                None,
+                Some(t.border_primary),
+                t.text_strong,
+            ),
+            (false, Kind::Secondary) if is_busy => {
+                (Some(t.control_fill), None, Some(t.border_control), t.text)
+            }
             (false, Kind::Primary) => (
                 Some(t.primary_fill),
                 Some(t.primary_hover),
@@ -237,7 +367,7 @@ impl RenderOnce for Button {
         gpui_base::Button::new(self.id)
             .track_focus(&focus)
             .disabled(disabled)
-            .accessibility_label(self.accessibility_label.unwrap_or(self.label.clone()))
+            .accessibility_label(spoken)
             .when_some(self.toggled, |b, on| {
                 b.aria_toggled(if on {
                     gpui::Toggled::True
@@ -259,28 +389,45 @@ impl RenderOnce for Button {
                     true => s.text_color(color(t.text_strong)),
                     false => s,
                 };
-                keys.listen(b.cursor_pointer().hover(pointed))
+                let b = match is_busy {
+                    true => b.cursor_default(),
+                    false => b.cursor_pointer(),
+                };
+                keys.listen(b.hover(pointed))
+            })
+            .when(gets_quiet, |b| {
+                b.capture_any_mouse_down(move |_, _, cx| pressed(cx))
+            })
+            .on_hover(move |over, _, cx| {
+                if !over {
+                    left(cx)
+                }
             })
             .child(
                 frame::backdrop(
                     cut,
                     inside.map(color),
                     hover.map(color),
-                    (!disabled).then(|| color(t.pressed)),
+                    (!disabled && !is_busy).then(|| color(t.pressed)),
                     border.map_or(gpui::transparent_black(), color),
                 )
                 .held(keys.down),
             )
+            .children(light.map(|far| {
+                let light = color(t.primary).opacity(LIGHT);
+                frame::sweep(cut, far, light)
+            }))
             .when(ring, |b| {
                 b.child(frame::focus_ring(cut, color(t.border_primary)))
             })
-            .when_some(self.icon, |b, icon| b.child(icon.size(icon_size)))
+            .when_some(icon, |b, icon| b.child(icon.size(icon_size)))
             .when(!icon_only, |b| {
-                let other = self.room_for.map(|l| div().h_0().invisible().child(l));
-                b.child(div().relative().child(self.label.clone()).children(other))
+                let others = room_for.into_iter();
+                let others = others.map(|l| div().h_0().invisible().child(l));
+                b.child(div().relative().child(says).children(others))
             })
             .when_some(tip, |b, tip| b.tip(tip))
-            .when_some(self.on_click.filter(|_| !disabled), |b, f| {
+            .when_some(self.on_click.filter(|_| !disabled && !is_busy), |b, f| {
                 b.on_click(move |e, w, cx| f(e, w, cx))
             })
     }

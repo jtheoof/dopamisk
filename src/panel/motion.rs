@@ -1,6 +1,25 @@
 //! Whether the desktop asks for less motion. The panel does without any of
-//! GPUI Kit's whatever it says (see `app::run`), so this is only for the
-//! ships that turn on the map.
+//! GPUI Kit's whatever it says (see `app::run`), so this is only for what
+//! moves to say something: docs/design.md, "No decorative motion".
+
+use gpui::{App, Global};
+
+struct Less(bool);
+
+impl Global for Less {}
+
+/// Keep up with it for as long as the panel runs, for [`is_less`].
+pub fn follow(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        watch(|less| cx.update(|cx| cx.set_global(Less(less)))).await;
+    })
+    .detach();
+}
+
+/// Whether it does. Until that's known, nothing moves.
+pub fn is_less(cx: &App) -> bool {
+    cx.try_global::<Less>().is_none_or(|less| less.0)
+}
 
 /// Say whether it does, once it's known and whenever it changes. A desktop
 /// that can't tell doesn't ask for it.

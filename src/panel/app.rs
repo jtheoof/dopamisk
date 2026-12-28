@@ -30,7 +30,7 @@ use super::structures::Structures;
 use super::tackled::Tackled;
 use super::waypoints::Waypoints;
 use super::windows::{Feature, FeatureId, Own, Owned};
-use super::{kit, layer, theme};
+use super::{kit, layer, motion, theme};
 use crate::config::{self, Config, DockSide, LiveSettings};
 use crate::panel_bridge::{self, UiRequest};
 use crate::ui_font;
@@ -82,6 +82,7 @@ pub fn run(config: Config, live: Arc<Mutex<LiveSettings>>, mode: Mode) -> anyhow
             let store = cx.new(|_| Store::open(config));
             theme::init(family, &store, cx);
             layer::init(cx);
+            motion::follow(cx);
             let app = cx.new(|cx| Panel::new(store, live, mode, cx));
             cx.set_global(PanelGlobal(app.clone()));
             app.update(cx, |app, cx| app.start(cx));

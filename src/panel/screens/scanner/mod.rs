@@ -19,6 +19,7 @@ use std::time::Duration;
 use futures::channel::mpsc;
 use futures::StreamExt as _;
 use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Task, WeakEntity, Window};
+use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
 use super::{Screen, Shared};
@@ -27,7 +28,7 @@ use crate::config::{Config, ScannerSettings};
 use crate::mining::copied::Copied as Mined;
 use crate::mining::reminder::When;
 use crate::panel::history::{Arrival, Place};
-use crate::panel::kit::{icons, Groups, MenuItem};
+use crate::panel::kit::{icons, Act, Groups, MenuItem};
 use crate::panel_bridge::{self, UiRequest};
 use crate::pilots;
 use crate::scanner::clipboard::{Clipboard, Found, Pasted, Watched};
@@ -37,12 +38,11 @@ use crate::scanner::load::{self, Loading, Update};
 use crate::scanner::parse::{self, Copied};
 use crate::scanner::pilots::{Column, LeftOut, Roster};
 use crate::tackled::held::Held;
+use crate::tackled::message::To;
 pub use view::ScannerView;
 
 /// Scans kept; the oldest goes when another comes.
 const SCANS: usize = 8;
-/// How long good news shows.
-const SAID: Duration = Duration::from_secs(4);
 /// Answers that come within this time are shown together.
 const GATHER: Duration = Duration::from_millis(200);
 
@@ -66,29 +66,15 @@ pub struct Scanner {
     held: bool,
     /// Friends are to be left out once it isn't.
     waits: bool,
-    /// A picture is being made.
-    copying: bool,
-    /// A scan is on its way to dscan.info.
-    sharing: bool,
-    status: Option<Status>,
-    /// What takes the status away, or brings it.
-    status_task: Option<Task<()>>,
+    /// What went wrong, shown over the top right of the scan without moving
+    /// anything. It stays until something else is done.
+    problem: Option<String>,
     /// Sees what became of those held where a scan was made.
     held_task: Option<Task<()>>,
     /// The Paste button's.
     paste_focus: FocusHandle,
     /// The window's, while it's open.
     view: Option<WeakEntity<ScannerView>>,
-}
-
-/// Shown over the top right of the scan, without moving anything.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Status {
-    Busy(&'static str),
-    /// Goes by itself.
-    Done(&'static str),
-    /// Stays until something else is done.
-    Problem(String),
 }
 
 /// Where one is in the window: the options, or a scan by its ID, if there's
@@ -107,8 +93,14 @@ pub struct Scan {
     content: Content,
     /// Where it is on dscan.info, once it was shared.
     link: Option<SharedLink>,
+    /// How far the button is that puts it there and copies the link, and the
+    /// one that copies it as a picture.
+    sharing: Act,
+    copying: Act,
     /// Who of mine was held there.
     held: Option<Held>,
+    /// Which of the texts for them was copied last.
+    told: Option<(To, Act)>,
 }
 
 struct SharedLink {
@@ -147,7 +139,7 @@ impl Scan {
 
 impl Screen for Scanner {
     const TITLE: &'static str = "Intel Scanner";
-    const ICON: IconName = icons::SCANNER;
+    const ICON: IconName = IconName::Radar;
     const DEFAULT_SIZE: (u32, u32) = (1100, 640);
     type View = ScannerView;
 
@@ -181,14 +173,15 @@ impl Screen for Scanner {
             left_out: LeftOut::default(),
             held: false,
             waits: false,
-            copying: false,
-            sharing: false,
-            status: None,
-            status_task: None,
+            problem: None,
             held_task: None,
             paste_focus: cx.focus_handle(),
             view: None,
         }
+    }
+
+    fn icon() -> Icon {
+        icons::scanner()
     }
 
     fn view(
@@ -389,10 +382,8 @@ impl Scanner {
         };
         match copied {
             Some(copied) => self.add(copied, None, cx),
-            None => self.say(
-                Status::Problem(
-                    "The clipboard holds neither a list of pilots nor a d-scan.".into(),
-                ),
+            None => self.went_wrong(
+                "The clipboard holds neither a list of pilots nor a d-scan.".into(),
                 cx,
             ),
         }
@@ -448,7 +439,10 @@ impl Scanner {
             copied,
             content,
             link: None,
+            sharing: Act::Ready,
+            copying: Act::Ready,
             held,
+            told: None,
         });
         if self.scans.len() > SCANS {
             self.scans.remove(0);
@@ -607,23 +601,43 @@ impl Scanner {
     fn moved_on(&mut self) {
         self.held = false;
         self.keep_totals(false);
-        if matches!(self.status, Some(Status::Problem(_))) {
-            self.status = None;
+        self.problem = None;
+    }
+
+    fn went_wrong(&mut self, how: String, cx: &mut Context<Self>) {
+        self.problem = Some(how);
+        cx.notify();
+    }
+
+    fn scan_mut(&mut self, id: u64) -> Option<&mut Scan> {
+        self.scans.iter_mut().find(|s| s.id == id)
+    }
+
+    /// The clipboard is about to have something else: what was copied before
+    /// isn't there any more, so no button says so.
+    fn copies_anew(&mut self) {
+        self.problem = None;
+        for scan in &mut self.scans {
+            for act in [&mut scan.sharing, &mut scan.copying] {
+                if !act.is_busy() {
+                    *act = Act::Ready;
+                }
+            }
+            scan.told = None;
         }
     }
 
-    fn say(&mut self, status: Status, cx: &mut Context<Self>) {
-        self.status_task = matches!(status, Status::Done(_)).then(|| {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(SAID).await;
-                let _ = this.update(cx, |s, cx| {
-                    s.status = None;
-                    cx.notify();
-                });
-            })
-        });
-        self.status = Some(status);
-        cx.notify();
+    /// Whether a picture or a link of any scan is being made: one at a time,
+    /// as each goes to the clipboard when it's done.
+    fn is_making(&self) -> bool {
+        let busy = |s: &Scan| s.sharing.is_busy() || s.copying.is_busy();
+        self.scans.iter().any(busy)
+    }
+
+    /// The same, once that takes time.
+    fn says_making(&self) -> bool {
+        let says = |s: &Scan| s.sharing.says_busy() || s.copying.says_busy();
+        self.scans.iter().any(says)
     }
 
     /// The pilots' columns, left to right.
