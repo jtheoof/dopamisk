@@ -1,10 +1,11 @@
 //! What EVE told my characters, and which of it is news. In memory only: it
 //! goes when Dopamisk quits, and a character's when they log out.
 
-use std::collections::HashSet;
+use std::borrow::Borrow;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use super::load::{Answer, Before};
+use super::load::{Answer, Before, Learned};
 use super::message::Message;
 
 pub const DAY: i64 = 86_400;
@@ -31,6 +32,48 @@ pub struct News {
     pub alerts: bool,
 }
 
+/// Where which one is in a list, to find the same without comparing it with
+/// each: there may be 500 for every character.
+#[derive(Default)]
+pub struct Index {
+    ids: HashMap<u64, usize>,
+    /// By what the same ones have in common.
+    alike: HashMap<(String, i64, Option<u64>), Vec<usize>>,
+}
+
+impl Index {
+    fn of(all: &[impl Borrow<Message>]) -> Index {
+        let mut index = Index::default();
+        for (at, message) in all.iter().enumerate() {
+            index.add(at, message.borrow());
+        }
+        index
+    }
+
+    fn alike(message: &Message) -> (String, i64, Option<u64>) {
+        (message.kind.clone(), message.time, message.about)
+    }
+
+    /// It's there, or has more IDs now.
+    pub fn add(&mut self, at: usize, message: &Message) {
+        self.ids.extend(message.ids().map(|id| (id, at)));
+        let alike = self.alike.entry(Self::alike(message)).or_default();
+        if !alike.contains(&at) {
+            alike.push(at);
+        }
+    }
+
+    /// The place of the same one in `all`, which this is of.
+    pub fn find(&self, all: &[impl Borrow<Message>], message: &Message) -> Option<usize> {
+        if let Some(at) = message.ids().find_map(|id| self.ids.get(&id)) {
+            return Some(*at);
+        }
+        let alike = self.alike.get(&Self::alike(message))?;
+        let is = |at: &&usize| all[**at].borrow().is(message);
+        alike.iter().find(is).copied()
+    }
+}
+
 #[derive(Default)]
 pub struct Book {
     /// The newest first.
@@ -50,8 +93,22 @@ impl Book {
     /// first.
     pub fn take(&mut self, answer: Answer, now: i64) -> Vec<News> {
         let mut news = Vec::new();
+        let mut index = Index::of(&self.messages);
+        for mut message in answer.better {
+            let Some(at) = index.ids.get(&message.id) else {
+                continue;
+            };
+            let known = &mut self.messages[*at];
+            message.id = known.id;
+            message.to.clone_from(&known.to);
+            message.also.clone_from(&known.also);
+            if message != **known {
+                *known = Rc::new(message);
+                news.push((known.clone(), false));
+            }
+        }
         for (id, to) in answer.again {
-            let same = self.messages.iter_mut().find(|m| m.has_id(id));
+            let same = index.ids.get(&id).map(|at| &mut self.messages[*at]);
             if let Some(message) = same.filter(|m| !m.to.contains(&to)) {
                 Rc::make_mut(message).tell(to);
                 news.push((message.clone(), false));
@@ -59,13 +116,16 @@ impl Book {
         }
         for message in answer.new {
             self.before.known.extend(message.ids());
-            match self.messages.iter_mut().find(|m| m.is(&message)) {
-                Some(same) => {
+            match index.find(&self.messages, &message) {
+                Some(at) => {
+                    let same = &mut self.messages[at];
                     Rc::make_mut(same).take_in(message);
+                    index.add(at, same);
                     news.push((same.clone(), false));
                 }
                 None => {
                     let message = Rc::new(message);
+                    index.add(self.messages.len(), &message);
                     self.messages.push(message.clone());
                     news.push((message, true));
                 }
@@ -85,7 +145,7 @@ impl Book {
         let mut news: Vec<News> = news.collect();
         news.sort_by_key(|n| n.message.time);
         self.answered.extend(answer.answered);
-        (self.before.names, self.before.closed) = (answer.names, answer.closed);
+        self.before.learned = answer.learned;
         self.messages.sort_by_key(|m| std::cmp::Reverse(m.time));
         news
     }
@@ -141,7 +201,11 @@ impl Book {
                 .iter()
                 .flat_map(|m| m.ids().collect::<Vec<_>>())
                 .collect(),
-            ..Before::default()
+            learned: Learned {
+                nobody: std::mem::take(&mut self.before.learned.nobody),
+                lacking: std::mem::take(&mut self.before.learned.lacking),
+                ..Learned::default()
+            },
         };
     }
 }
@@ -243,6 +307,39 @@ mod tests {
         let left: Vec<String> = left.iter().map(|m| m.told_to()).collect();
         assert_eq!(left, ["Pilot 2"]);
         assert_eq!(book.before().known, HashSet::from([2]));
+    }
+
+    #[test]
+    fn thousands_are_put_together_in_no_time() {
+        let mut book = Book::default();
+        let one = message(0, Group::Attacked, NOW, &[1]);
+        let told = |who: u64| {
+            let of = |n: u64| {
+                let mut message = one.clone();
+                (message.id, message.time) = (who * 1000 + n, NOW - n as i64);
+                message.to = vec![(who, format!("Pilot {who}"))];
+                message
+            };
+            (0..500).map(of).collect::<Vec<Message>>()
+        };
+        let start = std::time::Instant::now();
+        for who in 1..=30 {
+            book.take(answer(&[who], told(who)), NOW);
+        }
+        let took = start.elapsed();
+        println!("15000 of 30 characters: {took:?}");
+        assert_eq!(book.all().len(), 500);
+        assert!(book.all().iter().all(|m| m.to.len() == 30));
+        // The same number, of which none are the same.
+        let mut book = Book::default();
+        let of = |n: u64| message(n, Group::Attacked, NOW - n as i64, &[1]);
+        let all = (0..15000).map(of).collect();
+        let start = std::time::Instant::now();
+        book.take(answer(&[1], all), NOW);
+        println!("15000 different ones: {:?}", start.elapsed());
+        assert_eq!(book.all().len(), 15000);
+        // Seconds for each with all; a slow computer has some room.
+        assert!(took.as_secs() < 5);
     }
 
     #[test]

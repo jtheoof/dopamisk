@@ -6,22 +6,23 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 
-use super::book::DAY;
+use super::book::{Index, DAY};
 use super::message::{Asks, Is, Message, Names, Raw};
-use crate::eve_api::{in_parallel, Api, Named};
+use crate::eve_api::{in_parallel, Api, Called};
 use crate::eve_login::{Logins, Problem, Use};
 use crate::notifications::tidy;
 
 /// The longest name of a structure or planet.
 const LONGEST: usize = 100;
 /// The most structures and planets asked about at once: each is a question
-/// of its own.
+/// of its own. The others' turn is the next time.
 const MOST: usize = 40;
-/// How often a list of IDs is halved to find the one ESI doesn't know.
-const HALVES: u32 = 3;
+/// After so many structures without a name the rest waits as well: ESI allows
+/// 100 errors in a minute, for everything that asks.
+const REFUSED: usize = 20;
 
 /// A character to ask about.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Who {
     pub id: u64,
     pub name: String,
@@ -29,14 +30,47 @@ pub struct Who {
     pub structures: bool,
 }
 
+impl std::fmt::Debug for Who {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a character of the player's")
+    }
+}
+
 /// What's known by now, to ask only for the rest.
 #[derive(Clone, Default)]
 pub struct Before {
     /// The notifications, by ID.
     pub known: HashSet<u64>,
+    pub learned: Learned,
+}
+
+/// The names that EVE gave, and those it didn't.
+#[derive(Clone, Default)]
+pub struct Learned {
     pub names: Names,
     /// Which character may not see which structure.
     pub closed: HashSet<(u64, u64)>,
+    /// IDs that ESI doesn't know.
+    pub nobody: HashSet<u64>,
+    /// How many names each notification lacks, by its ID, if it does. EVE
+    /// still tells of it the next time, so its text isn't kept.
+    pub lacking: HashMap<u64, usize>,
+}
+
+impl Learned {
+    fn knows(&self, id: &u64) -> bool {
+        self.names.all.contains_key(id) || self.nobody.contains(id)
+    }
+
+    /// How many of the names asked for aren't there, and may be yet.
+    fn lacks(&self, asks: &Asks) -> usize {
+        let ids = asks.names.iter().chain(&asks.planets);
+        let structures = asks.structures.iter();
+        ids.filter(|id| !self.knows(id)).count()
+            + structures
+                .filter(|id| !self.names.structures.contains_key(id))
+                .count()
+    }
 }
 
 /// What EVE said.
@@ -44,21 +78,22 @@ pub struct Before {
 pub struct Answer {
     /// What each was told: notifications that are new.
     pub new: Vec<Message>,
+    /// Those known before, now that more of their names are.
+    pub better: Vec<Message>,
     /// Those known before, by their ID, and who they were told to as well.
     pub again: Vec<(u64, (u64, String))>,
     /// Who it answered for.
     pub answered: HashSet<u64>,
     /// And who not, with why.
     pub problems: HashMap<u64, Problem>,
-    pub names: Names,
-    pub closed: HashSet<(u64, u64)>,
+    pub learned: Learned,
 }
 
 /// What's asked of EVE.
 pub trait Eve: Sync {
     fn notifications(&self, character: u64) -> Result<Vec<Raw>, Problem>;
     /// Of pilots, corporations, alliances and stations.
-    fn names(&self, ids: &[u64]) -> Vec<Named>;
+    fn names(&self, ids: &[u64]) -> Called;
     fn planet(&self, id: u64) -> Option<String>;
     fn structure(&self, character: u64, id: u64) -> Result<String, Problem>;
 }
@@ -81,19 +116,8 @@ impl Eve for Esi {
         Ok(read.collect())
     }
 
-    fn names(&self, ids: &[u64]) -> Vec<Named> {
-        fn ask(ids: &[u64], halves: u32) -> Vec<Named> {
-            let mut named = Api::shared().named(ids);
-            let quiet = Api::shared().quiet_for().is_some();
-            if named.is_empty() && ids.len() > 1 && halves > 0 && !quiet {
-                // ESI refuses them all for one it doesn't know.
-                let (some, others) = ids.split_at(ids.len() / 2);
-                named = ask(some, halves - 1);
-                named.extend(ask(others, halves - 1));
-            }
-            named
-        }
-        ask(ids, HALVES)
+    fn names(&self, ids: &[u64]) -> Called {
+        Api::shared().named(ids)
     }
 
     fn planet(&self, id: u64) -> Option<String> {
@@ -108,22 +132,26 @@ impl Eve for Esi {
     }
 }
 
+/// A notification to put into words, for the first time or again.
+struct Told<'a> {
+    who: &'a Who,
+    raw: Raw,
+    asks: Asks,
+    /// How many names it lacked, if it's known.
+    lacked: Option<usize>,
+}
+
 /// Ask for what all of `who` were told.
 pub fn ask(eve: &impl Eve, who: &[Who], before: Before, now: i64) -> Answer {
-    let Before {
-        known,
-        names,
-        closed,
-    } = before;
+    let Before { known, learned } = before;
     let mut answer = Answer {
-        names,
-        closed,
+        learned,
         ..Answer::default()
     };
     let told = in_parallel(who, |who| eve.notifications(who.id));
-    let mut new: Vec<(&Who, Raw)> = Vec::new();
+    let mut all: Vec<Told> = Vec::new();
     for (who, told) in who.iter().zip(told) {
-        let mut told = match told {
+        let told = match told {
             Ok(told) => dated(told, now),
             Err(problem) => {
                 answer.problems.insert(who.id, problem);
@@ -131,24 +159,52 @@ pub fn ask(eve: &impl Eve, who: &[Who], before: Before, now: i64) -> Answer {
             }
         };
         answer.answered.insert(who.id);
-        told.retain(|raw| {
-            let is_known = known.contains(&raw.id);
-            if is_known {
+        for raw in told {
+            let lacked = answer.learned.lacking.get(&raw.id).copied();
+            if known.contains(&raw.id) {
                 (answer.again).push((raw.id, (who.id, who.name.clone())));
+                if lacked.is_none() {
+                    continue;
+                }
             }
-            !is_known
-        });
-        new.extend(told.into_iter().map(|raw| (who, raw)));
+            let mut asks = Asks::default();
+            asks.add(&raw);
+            all.push(Told {
+                who,
+                raw,
+                asks,
+                lacked,
+            });
+        }
     }
-    learn_names(eve, &new, &mut answer);
-    for (who, raw) in &new {
-        let to = (who.id, who.name.clone());
-        let Some(message) = Message::new(raw, &answer.names, to.clone()) else {
+    learn_names(eve, &all, &mut answer.learned);
+    let mut same = Index::default();
+    for told in &all {
+        let (raw, lacks) = (&told.raw, answer.learned.lacks(&told.asks));
+        if told.lacked.is_some_and(|lacked| lacks >= lacked) {
+            continue;
+        }
+        let to = (told.who.id, told.who.name.clone());
+        let Some(message) = Message::new(raw, &answer.learned.names, to) else {
             continue;
         };
-        match answer.new.iter_mut().find(|m| m.is(&message)) {
-            Some(same) => same.take_in(message),
-            None => answer.new.push(message),
+        match lacks {
+            0 => answer.learned.lacking.remove(&raw.id),
+            _ => answer.learned.lacking.insert(raw.id, lacks),
+        };
+        if told.lacked.is_some() {
+            answer.better.push(message);
+            continue;
+        }
+        match same.find(&answer.new, &message) {
+            Some(at) => {
+                answer.new[at].take_in(message);
+                same.add(at, &answer.new[at]);
+            }
+            None => {
+                same.add(answer.new.len(), &message);
+                answer.new.push(message);
+            }
         }
     }
     answer
@@ -162,62 +218,68 @@ fn dated(mut told: Vec<Raw>, now: i64) -> Vec<Raw> {
     told
 }
 
-/// Ask for the names in `new` that aren't known.
-fn learn_names(eve: &impl Eve, new: &[(&Who, Raw)], answer: &mut Answer) {
-    let mut asks = Asks::default();
-    // In the order they're asked: there may be too many.
-    let mut planets: Vec<u64> = Vec::new();
-    let mut structures: Vec<(u64, &Who)> = Vec::new();
+/// Ask for the names in `all` that aren't known.
+fn learn_names(eve: &impl Eve, all: &[Told], learned: &mut Learned) {
     // What happened last matters the most, whoever was told.
-    let mut new: Vec<&(&Who, Raw)> = new.iter().collect();
-    new.sort_by_key(|(_, raw)| std::cmp::Reverse(raw.time()));
-    for (who, raw) in new {
-        let mut of = Asks::default();
-        of.add(raw);
-        asks.names.extend(of.names);
-        planets.extend(of.planets);
-        structures.extend(of.structures.into_iter().map(|id| (id, *who)));
-    }
-    let Answer { names, closed, .. } = answer;
-    let is_unknown = |id: &u64| !names.all.contains_key(id);
-    let ids: Vec<u64> = asks.names.into_iter().filter(is_unknown).collect();
-    let mut seen = HashSet::new();
-    planets.retain(|id| is_unknown(id) && seen.insert(*id));
-    planets.truncate(MOST);
+    let mut all: Vec<&Told> = all.iter().collect();
+    all.sort_by_key(|told| std::cmp::Reverse(told.raw.time()));
+    let ids = all.iter().flat_map(|told| &told.asks.names);
+    let ids: HashSet<u64> = ids.filter(|id| !learned.knows(id)).copied().collect();
     if !ids.is_empty() {
-        for named in eve.names(&ids) {
+        let ids: Vec<u64> = ids.into_iter().collect();
+        let called = eve.names(&ids);
+        for named in called.named {
             if let Some(is) = Is::of(&named.category) {
-                names.is.insert(named.id, is);
+                learned.names.is.insert(named.id, is);
             }
-            names.all.insert(named.id, named.name);
+            learned.names.all.insert(named.id, named.name);
         }
+        learned.nobody.extend(called.unknown);
     }
+    let mut seen = HashSet::new();
+    let planets = all.iter().flat_map(|told| &told.asks.planets);
+    let planets = planets.filter(|id| !learned.knows(id) && seen.insert(**id));
+    let planets: Vec<u64> = planets.take(MOST).copied().collect();
     let found = in_parallel(&planets, |id| eve.planet(*id));
     let found = planets.iter().zip(found);
-    (names.all).extend(found.filter_map(|(id, name)| Some((*id, tidy(&name?, LONGEST)))));
-    let mut asked = 0;
-    for (id, who) in structures {
-        let known = names.structures.contains_key(&id) || closed.contains(&(who.id, id));
-        if known || !who.structures || asked >= MOST {
+    let found = found.filter_map(|(id, name)| Some((*id, tidy(&name?, LONGEST))));
+    learned.names.all.extend(found);
+    let (mut asked, mut refused) = (HashSet::new(), 0);
+    let structures = |told: &&Told| {
+        let ids = told.asks.structures.iter().copied();
+        ids.map(|id| (told.who.id, id)).collect::<Vec<_>>()
+    };
+    let able = all.iter().filter(|told| told.who.structures);
+    for (who, id) in able.flat_map(structures) {
+        if asked.len() >= MOST || refused >= REFUSED {
+            break;
+        }
+        let known = learned.names.structures.contains_key(&id);
+        if known || learned.closed.contains(&(who, id)) || !asked.insert((who, id)) {
             continue;
         }
-        asked += 1;
-        match eve.structure(who.id, id) {
+        match eve.structure(who, id) {
             Ok(name) => {
-                names.structures.insert(id, tidy(&name, LONGEST));
+                (learned.names.structures).insert(id, tidy(&name, LONGEST));
+                continue;
             }
-            Err(Problem::Forbidden) => {
-                closed.insert((who.id, id));
+            // It may be gone, too.
+            Err(Problem::Forbidden | Problem::Nothing) => {
+                learned.closed.insert((who, id));
             }
             Err(_) => {}
         }
+        refused += 1;
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::book::Book;
     use super::super::tests::{raw, NOW};
     use super::*;
+    use crate::eve_api::Named;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     use std::sync::Mutex;
 
     const HAVEN: &str = "solarsystemID: 30001161\nstructureID: 1000000000001\n\
@@ -226,6 +288,8 @@ mod tests {
     #[derive(Default)]
     struct Fake {
         asked: Mutex<Vec<String>>,
+        /// It has no names now.
+        silent: AtomicBool,
     }
 
     impl Fake {
@@ -254,13 +318,20 @@ mod tests {
             });
             Ok(all)
         }
-        fn names(&self, ids: &[u64]) -> Vec<Named> {
+        fn names(&self, ids: &[u64]) -> Called {
             self.note(format!("names {ids:?}"));
-            vec![Named {
+            if self.silent.load(Relaxed) {
+                return Called::default();
+            }
+            let vask = Named {
                 id: 90_000_002,
                 name: "Jorin Vask".into(),
                 category: "character".into(),
-            }]
+            };
+            Called {
+                named: vec![vask],
+                unknown: Vec::new(),
+            }
         }
         fn planet(&self, id: u64) -> Option<String> {
             self.note(format!("planet {id}"));
@@ -306,13 +377,68 @@ mod tests {
         // Nothing is asked twice.
         let before = Before {
             known: ids.into_iter().collect(),
-            names: answer.names,
-            closed: answer.closed,
+            learned: answer.learned,
         };
         let next = ask(&eve, &[who(1)], before, NOW);
         assert_eq!(next.again.len(), 11);
         assert!(next.new.is_empty());
         assert!(eve.asked().is_empty());
+    }
+
+    #[test]
+    fn names_that_were_missing_come_later() {
+        let eve = Fake::default();
+        eve.silent.store(true, Relaxed);
+        let mut book = Book::default();
+        let mut next = |eve: &Fake| {
+            let answer = ask(eve, &[who(2)], book.before(), NOW);
+            let count = (answer.new.len(), answer.better.len());
+            let news = book.take(answer, NOW);
+            assert!(count.0 > 0 || news.iter().all(|n| !n.is_new && !n.alerts));
+            let by = book.all()[0].by.as_ref().map(|by| by.name.to_string());
+            (count, by, book.all().len())
+        };
+        assert_eq!(next(&eve), ((11, 0), None, 11));
+        assert_eq!(next(&eve), ((0, 0), None, 11));
+        eve.silent.store(false, Relaxed);
+        let named = Some("Jorin Vask".to_string());
+        assert_eq!(next(&eve), ((0, 11), named.clone(), 11));
+        eve.asked();
+        assert_eq!(next(&eve), ((0, 0), named, 11));
+        assert!(eve.asked().is_empty());
+    }
+
+    /// One with more structures than are asked about at once.
+    struct Many;
+
+    impl Eve for Many {
+        fn notifications(&self, _: u64) -> Result<Vec<Raw>, Problem> {
+            let of = |n: u64| {
+                let text = format!("solarsystemID: 30001161\nstructureID: {}\n", 1000 + n);
+                raw(n, "StructureOnline", NOW - n as i64, &text)
+            };
+            Ok((1..=100).map(of).collect())
+        }
+        fn names(&self, _: &[u64]) -> Called {
+            Called::default()
+        }
+        fn planet(&self, _: u64) -> Option<String> {
+            None
+        }
+        fn structure(&self, _: u64, id: u64) -> Result<String, Problem> {
+            Ok(format!("HED-GP - Home {id}"))
+        }
+    }
+
+    #[test]
+    fn those_that_are_too_many_at_once_come_the_next_time() {
+        let mut book = Book::default();
+        let mut named = || {
+            let answer = ask(&Many, &[who(1)], book.before(), NOW);
+            book.take(answer, NOW);
+            book.all().iter().filter(|m| m.name.is_some()).count()
+        };
+        assert_eq!([named(), named(), named(), named()], [40, 80, 100, 100]);
     }
 
     #[test]
