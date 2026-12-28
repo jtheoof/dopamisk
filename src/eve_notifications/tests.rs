@@ -401,6 +401,59 @@ fn anything_else() {
     assert_eq!(raised.words(&Standings::default()), "With Example Corp");
 }
 
+/// EVE has all of them in the same field.
+#[test]
+fn points_are_not_isk() {
+    for (kind, text, title, words) in [
+        (
+            "FacWarLPPayoutKill",
+            "amount: 1250\n",
+            "Militia LP paid",
+            "1,250 LP",
+        ),
+        (
+            "FacWarLPPayoutEvent",
+            "amount: 20000\nevent: 363\n",
+            "Militia LP paid",
+            "20,000 LP",
+        ),
+        (
+            "FacWarLPPayoutEvent",
+            "amount: 0\nevent: 359\n",
+            "No militia LP",
+            "",
+        ),
+        (
+            "FacWarLPPayoutEvent",
+            "amount: 5\nevent: 371\n",
+            "Militia LP paid",
+            "",
+        ),
+        (
+            "LPAutoRedeemed",
+            "amount: 300\nissuer_id: 1000002\n",
+            "LP redeemed",
+            "300 LP",
+        ),
+        (
+            "LPAutoRedeemed",
+            "amount: 300\nissuer_id: 1000419\n",
+            "LP redeemed",
+            "300 EverMarks",
+        ),
+        ("LPAutoRedeemed", "amount: 300\n", "LP redeemed", ""),
+        (
+            "SPAutoRedeemed",
+            "amount: 10000\n",
+            "Skill points redeemed",
+            "10,000 skill points",
+        ),
+        ("SomethingPaid", "amount: 300\n", "Something paid", ""),
+    ] {
+        assert_eq!(says(kind, text), (title.into(), words.into()), "{kind}");
+    }
+}
+
 #[test]
 fn what_eve_does_not_name_is_not_made_up() {
     let text = format!("{HAVEN}charID: 90000002\nshieldPercentage: 94.2\n");

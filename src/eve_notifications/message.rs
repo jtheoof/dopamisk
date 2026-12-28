@@ -28,6 +28,8 @@ const MOST: usize = 6;
 const EPOCH: i64 = 11_644_473_600;
 /// The game counts in so many parts of a second.
 const TICKS: i64 = 10_000_000;
+/// The corporation whose loyalty points are EverMarks.
+const EVERMARKS: i64 = 1_000_419;
 
 /// A notification, as ESI has it. `Debug` says nothing of what's in it.
 #[derive(Clone, Deserialize)]
@@ -638,7 +640,7 @@ impl Message {
             self.more.push(format!("From {before:.1}% to {now:.1}%"));
         }
         self.say("About", text.words(&["subject"]));
-        self.isk(text);
+        self.paid(text);
         let due = text.whole(&["dueDate"]).and_then(moment);
         self.timer = due.map(|at| Timer { what: "Due", at });
     }
@@ -652,14 +654,33 @@ impl Message {
         if !self.kind.starts_with("KillRight") {
             self.say("Pilot", fill.named(&["charID", "characterID"]));
         }
-        self.isk(text);
+        self.paid(text);
     }
 
-    fn isk(&mut self, text: &Value) {
-        let money = text.number(&["amount", "payout", "bounty"]);
-        let money = money.filter(|n| *n > 0.);
+    /// How much was paid: most of it is ISK, but not all.
+    fn paid(&mut self, text: &Value) {
+        let whole = |fields: &[&str]| text.whole(fields);
+        let unit = match self.kind.as_str() {
+            // What for isn't known.
+            "FacWarLPPayoutEvent" if whole(&["event"]) == Some(371) => return,
+            "FacWarLPPayoutEvent" | "FacWarLPPayoutKill" => "LP",
+            "LPAutoRedeemed" => match whole(&["issuer_id"]) {
+                Some(EVERMARKS) => "EverMarks",
+                Some(_) => "LP",
+                None => return,
+            },
+            "SPAutoRedeemed" => "skill points",
+            // One of a type that isn't known could be of anything.
+            kind if kinds::find(kind).is_none() => return,
+            _ => "ISK",
+        };
+        let paid = text.number(&["amount", "payout", "bounty"]);
+        if self.kind == "FacWarLPPayoutEvent" && paid == Some(0.) {
+            self.short = "No militia LP".into();
+        }
+        let paid = paid.filter(|n| *n > 0.);
         self.more
-            .extend(money.map(|n| format!("{} ISK", grouped(n))));
+            .extend(paid.map(|n| format!("{} {unit}", grouped(n))));
     }
 
     /// "From Tess Arkin", if it's known.
