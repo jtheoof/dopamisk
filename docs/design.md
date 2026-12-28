@@ -2161,6 +2161,10 @@ at, ours as well:
   with why in its tooltip, and a link to Alerts. The map alone (`dopamisk
   map` without Dopamisk) has no alerts: the option says that, and there's no
   New Alert.
+- **After a start** the map is as if Dopamisk had been running: the last hour
+  is taken in again as it happened, and a card is open for the time it would
+  have left. Nothing shows that it was started, and nothing old alerts or
+  makes a sound.
 - **New Alert**, with a bell, on the last line of the picked system's
   card, after Show Messages, starts an alert for that system in
   Alerts. Nothing is saved until the player does, and an alert being
