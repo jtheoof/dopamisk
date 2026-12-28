@@ -445,6 +445,7 @@ impl MiningSourcesView {
         let none = url.is_none();
         let copy = Button::new("copy-script", "Copy Script")
             .disabled(none)
+            .act(draft.copying, "Copying…", "Copied")
             .on_click(self.on(Mining::copy_script));
         let open = Button::new("open-page", "Open Page")
             .disabled(none)

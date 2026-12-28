@@ -22,6 +22,7 @@ use crate::mining::script::script;
 use crate::mining::settings::{SourceSettings, Way};
 use crate::mining::table::Table;
 use crate::panel::history::{Form, Forms};
+use crate::panel::kit::Act;
 use crate::panel::sources::{self, Keeper, KeepsKeys, Setup, Silent};
 use crate::panel::store::Store;
 use crate::source::address::{self, BadAddress};
@@ -135,6 +136,8 @@ pub struct Draft {
     heard: i64,
     /// The script was copied for this draft.
     pub copied: bool,
+    /// How far the button is that copies it.
+    pub copying: Act,
 }
 
 /// Where a source is. A JSON address may have a key.
@@ -578,6 +581,7 @@ impl Mining {
             found,
             heard,
             copied: false,
+            copying: Act::default(),
         });
         self.sync_sources(cx);
     }
@@ -677,6 +681,7 @@ impl Mining {
             d.source.address = address;
             d.source.script.clear();
             d.copied = false;
+            d.copying = Act::default();
             d.start_over();
         });
         self.sync_sources(cx);
@@ -739,6 +744,7 @@ impl Mining {
         self.with_draft(cx, |d| {
             d.source.script = hash;
             d.copied = true;
+            d.copying = Act::done();
             d.start_over();
         });
         cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -1004,6 +1010,7 @@ mod tests {
             found: Found::Nothing,
             heard: 0,
             copied: true,
+            copying: Act::default(),
         };
         assert!(draft.fits(&[source("old", false)]));
         assert!(!draft.fits(&[source("newer", false)]) && !draft.fits(&[]));
