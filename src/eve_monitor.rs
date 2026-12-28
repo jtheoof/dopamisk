@@ -54,7 +54,7 @@ fn ask_sway() -> Result<Option<String>> {
 
 /// Whether a window, as the compositor describes it, is an EVE client's,
 /// at the login screen included.
-fn is_client(window: &Value) -> bool {
+pub fn is_client(window: &Value) -> bool {
     let pid = window["pid"].as_u64().and_then(|p| u32::try_from(p).ok());
     pid.is_some_and(|p| p != 0 && pid_is_eve_client(p))
 }

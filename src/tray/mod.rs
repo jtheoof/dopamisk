@@ -114,6 +114,23 @@ pub fn set_docked(docked: bool) {
     }
 }
 
+/// Whether the desktop's tray is there. It goes when the bar that has it is
+/// restarted, and Dopamisk's icon with it.
+static SHOWN: AtomicBool = AtomicBool::new(true);
+
+/// Whether the icon can be seen, while there's a [`Tray`].
+pub fn is_shown() -> bool {
+    SHOWN.load(Ordering::Relaxed)
+}
+
+/// The desktop's tray went, or it's back.
+#[cfg(unix)]
+fn set_shown(shown: bool) {
+    if SHOWN.swap(shown, Ordering::Relaxed) != shown {
+        panel_bridge::request(UiRequest::TrayChanged);
+    }
+}
+
 /// Show the tray icon. Fails when the desktop has nowhere to show it (on
 /// Linux: no StatusNotifierItem host is running), with a reason for the
 /// panel to display.

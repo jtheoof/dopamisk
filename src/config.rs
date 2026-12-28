@@ -402,6 +402,10 @@ pub struct DockSettings {
     /// included. Otherwise it lies over them. Full screen ones stay as
     /// they are either way.
     pub reserve: bool,
+    /// Whether it's only there while the workspace shown on its monitor has
+    /// an EVE client. Where there's no telling, it's always there: see
+    /// `eve_workspaces`.
+    pub only_on_eve_workspaces: bool,
     /// Whether its icons can't be dragged.
     pub locked: bool,
     /// The features' icons from the top down, by their keys ("map"), here
@@ -417,6 +421,7 @@ impl Default for DockSettings {
             side: DockSide::Off,
             monitor: None,
             reserve: true,
+            only_on_eve_workspaces: false,
             locked: false,
             order: Vec::new(),
         }
@@ -2549,6 +2554,7 @@ mod tests {
             side: DockSide::Right,
             monitor: Some("DP-1".into()),
             reserve: false,
+            only_on_eve_workspaces: true,
             locked: true,
             order: vec!["assets".into(), "map".into()],
         };
@@ -2563,7 +2569,9 @@ mod tests {
         assert_eq!(old.dock, DockSettings::default());
         let dock: DockSettings = toml::from_str("side = \"left\"").unwrap();
         assert_eq!((dock.side, dock.monitor), (DockSide::Left, None));
-        assert!(dock.reserve && !dock.locked && dock.order.is_empty());
+        assert!(
+            dock.reserve && !dock.only_on_eve_workspaces && !dock.locked && dock.order.is_empty()
+        );
     }
 
     #[test]

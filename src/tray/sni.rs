@@ -1,6 +1,6 @@
 //! Linux tray icon: a StatusNotifierItem served over D-Bus by ksni.
 
-use super::{clients_running, dispatch, Action, DOCKED};
+use super::{clients_running, dispatch, set_shown, Action, DOCKED};
 use crate::config::LiveSettings;
 use ksni::blocking::TrayMethods;
 use ksni::menu::StandardItem;
@@ -131,7 +131,12 @@ impl ksni::Tray for SniTray {
         // waybar restarted), and the panel can still be reopened by
         // launching Dopamisk again.
         eprintln!("tray host went away: {reason:?}");
+        set_shown(false);
         true
+    }
+
+    fn watcher_online(&self) {
+        set_shown(true);
     }
 }
 
@@ -189,6 +194,7 @@ pub fn spawn(live: Arc<Mutex<LiveSettings>>, restack_supported: bool) -> Result<
     }
     .spawn()
     .map(|handle| {
+        set_shown(true);
         *ACTIVE.lock().unwrap() = Some(handle.clone());
         let stopped = Arc::new(AtomicBool::new(false));
         watch_clients(handle.clone(), Arc::clone(&stopped));

@@ -104,6 +104,11 @@ impl Display {
         self.shared.edit(cx, move |c| c.dock.reserve = on);
     }
 
+    fn set_dock_only_on_eve_workspaces(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.shared
+            .edit(cx, move |c| c.dock.only_on_eve_workspaces = on);
+    }
+
     fn set_locked(&mut self, on: bool, cx: &mut Context<Self>) {
         self.shared.live(|l| l.positions_locked = on);
         self.shared.edit(cx, move |c| c.positions_locked = on);
@@ -1010,6 +1015,30 @@ impl DisplayView {
                 "Tiled and maximized windows make room for the dock, EVE clients too. Full \
                  screen ones stay as they are, and so do the previews.",
             ));
+            // Elsewhere there's no telling which workspace is shown.
+            let can = crate::eve_workspaces::supported();
+            let on = config.dock.only_on_eve_workspaces && can;
+            sec = sec.child(Self::with_help(
+                self.checkbox(
+                    "dock-only-on-eve-workspaces",
+                    "Only on EVE Workspaces",
+                    on,
+                    Display::set_dock_only_on_eve_workspaces,
+                )
+                .disabled(!can),
+                "dock-only-on-eve-workspaces-help",
+                "The dock is there while the workspace on its monitor has an EVE client, \
+                 minimized ones too. With Keep Other Windows Clear of It, tiled windows \
+                 change size as it comes and goes. With no client running, it's hidden if \
+                 there's a tray icon to open Dopamisk with.",
+            ));
+            if !can {
+                sec = sec.child(
+                    div()
+                        .pl(size::S24)
+                        .child(Note::new("Needs Hyprland or Sway.", Tone::Secondary)),
+                );
+            }
         }
         sec
     }
@@ -1018,11 +1047,10 @@ impl DisplayView {
         // Under its checkbox: what it does.
         let under = |checkbox: AnyElement, says: &'static str| {
             // The row of the checkbox is as high as its `?`: no gap below it.
-            div().pb(size::S8).child(checkbox).child(
-                div()
-                    .pl(size::NESTED_INDENT)
-                    .child(Note::new(says, Tone::Secondary)),
-            )
+            div()
+                .pb(size::S8)
+                .child(checkbox)
+                .child(div().pl(size::S24).child(Note::new(says, Tone::Secondary)))
         };
         let hidden = config.close_to_tray && config.start_in_tray;
         let reopens = if hidden && config.reopen_windows {

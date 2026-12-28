@@ -701,6 +701,22 @@ included. It never takes the keyboard: the Main Window has
 every entry, for use from the keyboard. Never having the focus, it stays
 neutral when only the active window is tinted.
 
+With "Only on EVE Workspaces", off at first, it's only seen while the workspace
+shown on its monitor has an EVE client; Dopamisk's own windows don't count. It
+comes and goes with the workspace, in a few frames, and stays from one with EVE
+to another. A minimized client counts for the workspace it was on. When a client
+closes, its workspace still counts for 30 seconds, so that starting it again
+doesn't make the dock blink. Where minimized clients were isn't known any more
+once Dopamisk is restarted: if that's all there are, the dock is there. With no
+client on any workspace of its monitor, or none running, it's hidden if there's
+a tray icon, else it's there, as the way back to Dopamisk. It doesn't go to the
+monitor EVE is on by itself. A hidden dock still counts as one: closing the last
+window doesn't quit. Its menu closes as it goes, and an icon that's being
+dragged goes back.
+Only Hyprland and Sway say where the clients are: elsewhere the checkbox is
+disabled and looks off, with "Needs Hyprland or Sway." under it, and the dock is
+always there, as it is when the desktop doesn't answer.
+
 The features' icons are dragged along the bar to put them in another
 order, as the Neocom's; the Main Window follows, as there's one order
 everywhere. "Settings" stays last, as EVE's own menu stays first. A drag
