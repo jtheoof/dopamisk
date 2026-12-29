@@ -565,7 +565,7 @@ shown, or else "Could be there".
   An earlier reading of the sizes (12 / 13 / 13 / 18 / 22) left every
   capital 1 to 2 px short of the client's.
 - **Weight:** headers are regular weight, not bold. Bold is for names
-  inside a sentence ("commanded by **Odyssey2001**").
+  inside a sentence ("commanded by **Ana Prime**").
 - **Case:** Title Case, as in EVE, for window titles, tabs, section
   headers, form labels, buttons and menu items ("Reset Graphics
   Settings", "Copy Settings", "Stop EVE Clients"). Sentence case for
