@@ -594,7 +594,7 @@ impl Logins {
         body: &serde_json::Value,
     ) -> Result<T, Problem> {
         let token = |again| self.access(id, what, again);
-        let answer = self.api.post_as(path, Some(body), token)?;
+        let answer = self.api.post_as(id, path, Some(body), token)?;
         Ok(eve_api::read(&answer)?)
     }
 
@@ -602,7 +602,7 @@ impl Logins {
     /// it heard. Never do it but on a click: it's the user's game.
     pub fn act(&self, id: u64, what: Use, path: &str) -> Result<(), Problem> {
         let token = |again| self.access(id, what, again);
-        self.api.post_as(path, None, token).map(|_| ())
+        self.api.post_as(id, path, None, token).map(|_| ())
     }
 
     fn held(&self, id: u64) -> Arc<Mutex<Held>> {
