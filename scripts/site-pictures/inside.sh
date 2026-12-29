@@ -74,7 +74,7 @@ open() { # its entry in the main window, and what's in its title
 panel() {
     /dopamisk panel >/box/panel.log 2>&1 &
     sleep 4
-    size Dopamisk 300 472
+    size Dopamisk 300 516
     swaymsg '[title="^Dopamisk$"] move position 1600 640' >/dev/null
 }
 
@@ -116,6 +116,23 @@ if [ "${THEME:-}" = wormholes ]; then
     shot map-wormholes "$W"
     exit
 fi
+if [ "${THEME:-}" = opportunities ]; then
+    python3 -I /kit/opportunities.py "$HOME/.cache/dopamisk/pictures"
+    panel
+    open 298 Opportunities
+    size "$W" 763 900
+    sleep 6
+    shot opportunities "$W"
+    click 590 540 "$W"
+    # Off what the pointer lights up. The ring is full by then.
+    click 740 890 "$W"
+    sleep 1
+    shot opportunity "$W"
+    click 84 62 "$W"
+    size "$W" 720 640
+    shot opportunities-narrow "$W"
+    exit
+fi
 if [ -n "${THEME:-}" ]; then
     panel
     open 254 Mining
@@ -143,7 +160,7 @@ sleep 6
 grim /out/previews.png
 
 panel
-open 347 Settings
+open 391 Settings
 size "$W" 760 560
 click 100 170 "$W"
 shot characters "$W"

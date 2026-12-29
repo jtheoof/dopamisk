@@ -1,4 +1,4 @@
-# A made-up EVE inside the box: it only knows which ship the made-up characters fly, and in the box for the Notifications window what it told them. Its key is made here, at each start.
+# A made-up EVE inside the box: it only knows which ship the made-up characters fly, in the box for the Notifications window what it told them, and in the one for Opportunities their corporations' projects. Its key is made here, at each start.
 import json, os, sys, time, base64, http.server, pathlib
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 from cryptography.hazmat.primitives import hashes
@@ -37,14 +37,26 @@ def token(i):
     return h + "." + c + "." + b(r.to_bytes(32, "big") + s.to_bytes(32, "big"))
 
 
+sys.path.insert(0, "/kit")
+sys.dont_write_bytecode = True
 # Only for the picture of them: the attack would be in Intel and on the map too.
 notes = None
 if os.environ.get("THEME") == "notifications":
-    sys.path.insert(0, "/kit")
-    sys.dont_write_bytecode = True
     import notifications as notes
+projects = None
+if os.environ.get("THEME") == "opportunities":
+    import opportunities as projects
 
 SHIP = {"90000001": 22544, "90000002": 22548, "90000003": 22548, "90000004": 17478}
+
+
+def who(head):
+    """The character whose token this is, if there's one."""
+    if not head:
+        return None
+    claims = head.split(".")[1]
+    claims = base64.urlsafe_b64decode(claims + "=" * (-len(claims) % 4))
+    return int(json.loads(claims)["sub"].split(":")[-1])
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -75,6 +87,9 @@ class H(http.server.BaseHTTPRequestHandler):
                     ]
                 ),
             )
+        told = projects and projects.get(s.path, who(s.headers.get("authorization")))
+        if told:
+            return s.out(*told)
         if p[-1] == "notifications" and notes:
             return s.out(200, notes.told(p[-2]))
         if p[-1] == "ship":
@@ -85,6 +100,9 @@ class H(http.server.BaseHTTPRequestHandler):
         d = s.rfile.read(int(s.headers.get("content-length", 0))).decode()
         if notes and s.path.split("?")[0].rstrip("/").endswith("/names"):
             return s.out(200, notes.names(json.loads(d)))
+        told = projects and projects.post(s.path.split("?")[0].rstrip("/"), d)
+        if told:
+            return s.out(200, told)
         if s.path.endswith("/token"):
             i = d.split("made-up-")[1].split("&")[0]
             return s.out(
