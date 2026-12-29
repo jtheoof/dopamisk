@@ -1187,8 +1187,8 @@ has to lie over its element, has none.
 It's a few words, or none where the label already says it: an icon without a
 label has its name. No sentence, unless somebody would do something wrong
 without it. Numbers and lists are a line each. On a bar or a ring it lists the
-parts, each with the square of its colour, its share and its amount: it
-doesn't explain them. What's left out and still matters is on the feature's
+parts, each with the square of its colour, its share and its amount, and on
+what has several signs, each sign with what it's of: it doesn't explain them. What's left out and still matters is on the feature's
 page on the site, and a screen reader hears a name for everything.
 
 **List and table.** 22–24 px rows, column headers in `text-secondary`
@@ -2171,6 +2171,55 @@ regions come before the dots, as they are over many.
 to another side of its system, or level with it. When every side has a
 dot, it goes where it covers the fewest, and those are over its plate.
 
+**New Eden as its regions** is a tab of its own, Regions, between New Eden and
+Nearby: each region is a plate with its name, near where it is on the game's
+map, and a line goes to each region its gates lead to. They're all in view:
+the wheel and dragging do nothing, and Fit to Window is disabled. The regions
+without gates that nobody can go to are left out; Pochven is there, without
+lines.
+
+- **On a plate** below its name, only what's there, each with the sign it has
+  elsewhere on the map, and how many there are if it's more than one: the ring
+  of intel for systems with hostiles, in the colour of the last report's age,
+  wormholes, then what Show has checked, in its order: home stations,
+  portraits, jump clones and assets, which have no number. No number is
+  without a sign. The plate's edge is that of intel's ring, 2 px while it's
+  new.
+- **They take a second line** when one is too narrow, and a plate keeps room
+  for both. There are three portraits at most, then "+2", and fewer, down to
+  a pilot with a count, before anything else has no room.
+- **Colours** are a bar at the bottom of the plate, 2.5 px high: how much of the
+  region has each colour of the legend, in its order, the rest dim. A line
+  has the colour most systems have at each end.
+- **Pointing at one** lights it and its lines, in `primary`. The regions they
+  go to stay as they are, the others are at 38%. A tooltip lists what's there, a line each
+  with its sign: "2 systems with hostiles", "3 jump clones: Ana Prime, Ben
+  Sample, +1"; hostiles with how long ago the last were reported, characters
+  with how many. One with nothing there has none. A click opens the region.
+  On a lit plate the counts are in `text`, and those of old intel always are.
+- **The arrow keys** choose the next region that way, at first the one chosen
+  last or the main's, and Enter opens it. It's lit, with the focus ring outside
+  its plate in place of the map's, while the map has the keyboard, and again
+  on the way back. Escape lets go of it. For a screen reader each plate is a button that says
+  what's on it.
+- **Names and plates grow with the window**, from 0.75 to 1.8 times. They
+  never overlap, and keep off the buttons. If they don't all
+  fit they get a little smaller, then the legend goes, and in a very narrow
+  window they shrink to 0.63. Where they go is
+  worked out off the UI thread and kept by the window's size: while it's
+  resized they move along, and glide to their places 120 ms after, in 200 ms;
+  at once when the desktop asks for less motion. In a tiny window a region
+  that still has no room isn't drawn, nor are its lines.
+- **They stay where they are**: in a window of one size a region is always in
+  the same place, whatever Colours, the legend, intel and the characters
+  are. The legend has a strip of 200 px at the left for itself, also when
+  it's off; labels too long for it are cut off. Regions with a gate
+  between them are on the sides of each other that the game's map has
+  them.
+- **The way there says where one goes**: into a region 550 ms, and the same
+  way back. At once when the desktop asks for less motion, and to the other
+  tabs.
+
 **Focus Current Location** and **Fit to Window** are at the bottom
 right, as in the client: bare icons, 20 px in `text-secondary`, with
 `hover` behind them and `text-strong` when pointed at. They're ours: a
@@ -2624,11 +2673,12 @@ late feels sluggish even when nothing is slow.
   at once: no fade, slide or show delay, a toolkit's defaults included.
   Only a submenu waits a moment on hover, or each one the pointer passes
   would open (Context menu).
-  Five things move, and all say something: the spinner, or a button's icon, while a
+  Six things move, and all say something: the spinner, or a button's icon, while a
   job runs, the light that passes once over a button that's done (see "A button says
   what it did"), the ships around a system with fresh intel on the map, the
   map itself when it brings the character followed back into view (see
-  Map: a short glide says which way they went), and what blinks in EVE, on
+  Map: a short glide says which way they went), the map's regions on the way
+  into one or back (see Map), and what blinks in EVE, on
   the Overview page: there it shows a setting, has a button that pauses it,
   and stands still when the desktop asks for less motion. One
   thing fades, the map's cards that opened by themselves, to say that

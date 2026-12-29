@@ -109,7 +109,7 @@ if [ "${THEME:-}" = wormholes ]; then
     panel
     open 78 Map
     size "$W" 1200 760
-    click 125 66 "$W"
+    click 194 66 "$W"
     sleep 14
     click 731 215 "$W"
     sleep 2

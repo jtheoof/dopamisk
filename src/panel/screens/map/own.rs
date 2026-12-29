@@ -75,6 +75,15 @@ impl Own {
         }
     }
 
+    /// Whose it is.
+    pub fn whose(self, place: &Place) -> &[String] {
+        match self {
+            Own::Assets => &place.owners,
+            Own::Home => &place.home,
+            Own::Clone => &place.clones,
+        }
+    }
+
     /// Where it is in a system, and whose: a line for each place.
     pub fn says(self, places: &[Place]) -> String {
         let there: Vec<&Place> = places.iter().filter(|p| self.is_at(p)).collect();

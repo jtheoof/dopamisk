@@ -252,7 +252,9 @@ impl MapView {
     /// it's in sight.
     pub(super) fn open_menu_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let map = self.state.read(cx);
-        let Some(system) = map.picked else { return };
+        // Among the regions no system is in sight.
+        let picked = map.picked.filter(|_| !map.is_away());
+        let Some(system) = picked else { return };
         let lens = map.lens.borrow();
         let ((x, y), (w, h)) = (lens.origin, lens.size);
         let camera = lens.camera(&map.chart);

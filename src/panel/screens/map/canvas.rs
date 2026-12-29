@@ -21,7 +21,7 @@ use super::{eyes, ships, Lens};
 use crate::clock::ago;
 use crate::eve_data::universe::Universe;
 use crate::map::bridges::Lines;
-use crate::map::chart::{Camera, Chart, Crosses, Kind, Stub};
+use crate::map::chart::{Camera, Chart, Crosses, Gate, Kind, Stub};
 use crate::map::colors::{self, security_color, Note, Painted};
 use crate::map::intel::{Age, Intel, Layer};
 use crate::map::mining::{self, Icons};
@@ -38,7 +38,7 @@ use crate::panel::tokens::{Rgb, Tokens};
 /// dashes and air around systems.
 const NAMES: f32 = 40.0;
 const NOTES: f32 = 75.0;
-const CLOSE: f32 = 45.0;
+pub(super) const CLOSE: f32 = 45.0;
 /// Closer than this, systems can't be kept off.
 const APART: f32 = 8.0;
 /// On New Eden, plates this close are one.
@@ -49,7 +49,7 @@ const MARKED: f32 = 2.2;
 const RADIUS: f32 = 0.1;
 const RADII: (f32, f32) = (1.5, 6.0);
 /// Gates stop this short of a system, where there's room.
-const GATE_GAP: f32 = 4.0;
+pub(super) const GATE_GAP: f32 = 4.0;
 const GATE_WIDTH: f32 = 1.5;
 /// How much of its systems' colour a gate has: in a constellation, out of
 /// it, out of the region, and from a region to another on New Eden, which
@@ -62,9 +62,9 @@ const FAR_GATE: f32 = 0.35;
 /// its systems': nobody sees it blend, and it's half the sprites.
 const BLENDS: f32 = 20.0;
 /// The dashes of a gate out of a constellation, and out of the region.
-const DASH: (f32, f32) = (5.0, 3.0);
-const STUB_DASH: (f32, f32) = (9.0, 4.0);
-const STUB: f32 = 70.0;
+pub(super) const DASH: (f32, f32) = (5.0, 3.0);
+pub(super) const STUB_DASH: (f32, f32) = (9.0, 4.0);
+pub(super) const STUB: f32 = 70.0;
 /// A ring goes this far around a system, and is at least this big.
 const RING: f32 = 4.0;
 const SMALLEST_RING: f32 = 6.0;
@@ -103,7 +103,7 @@ const FADE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0
 
 /// The picture a line is made of.
 #[derive(Clone, Copy)]
-enum Stroke {
+pub(super) enum Stroke {
     Solid,
     /// From nothing at its start to all of its colour at its end.
     Fade,
@@ -112,6 +112,8 @@ enum Stroke {
 /// Where the names were drawn, in the window.
 #[derive(Default)]
 pub struct Names {
+    /// New Eden is shown as its regions: there's nothing else to press.
+    only_regions: bool,
     /// Those that open a region.
     regions: Vec<(u32, Area)>,
     /// And the ends of the gates to one.
@@ -125,8 +127,19 @@ pub struct Names {
     plates: Vec<(Area, Vec<usize>)>,
 }
 
+impl Names {
+    /// The plates of the regions, and nothing else.
+    pub(super) fn of_regions(regions: Vec<(u32, Area)>) -> Self {
+        Names {
+            only_regions: true,
+            regions,
+            ..Names::default()
+        }
+    }
+}
+
 /// A gate's colours, at its start and its end.
-type Inks = (Rgb, Rgb);
+pub(super) type Inks = (Rgb, Rgb);
 
 /// What a frame shows.
 pub struct Scene {
@@ -376,7 +389,7 @@ impl OnTop {
 }
 
 /// A system, `r` in radius.
-struct Dot {
+pub(super) struct Dot {
     at: XY,
     r: f32,
     ink: Hsla,
@@ -385,7 +398,15 @@ struct Dot {
 }
 
 impl Dot {
-    fn paint(&self, window: &mut Window) {
+    /// Have only so much of it to see.
+    pub(super) fn fade(&mut self, seen: f32) {
+        self.ink = self.ink.opacity(seen);
+        if let Some((inside, quiet)) = &mut self.hollow {
+            (*inside, *quiet) = (inside.opacity(seen), quiet.opacity(seen));
+        }
+    }
+
+    pub(super) fn paint(&self, window: &mut Window) {
         let &Dot { at, r, ink, hollow } = self;
         if let Some((background, quiet)) = hollow {
             self::hollow(at, r, ink, quiet, background, window);
@@ -1087,7 +1108,7 @@ fn ring(at: XY, r: f32, width: f32, ink: Hsla, window: &mut Window) {
 
 /// A straight line as one sprite: the picture of a line, stretched along
 /// and turned.
-fn line(stroke: Stroke, a: XY, b: XY, ink: Rgb, window: &mut Window, cx: &App) {
+pub(super) fn line(stroke: Stroke, a: XY, b: XY, ink: Rgb, window: &mut Window, cx: &App) {
     line_of(GATE_WIDTH, stroke, a, b, ink, window, cx);
 }
 
@@ -1136,12 +1157,19 @@ fn line_of(
     );
 }
 
-fn length(a: XY, b: XY) -> f32 {
+pub(super) fn length(a: XY, b: XY) -> f32 {
     (b.0 - a.0).hypot(b.1 - a.1)
 }
 
 /// Each dash has the colour of where it is.
-fn dashed(a: XY, b: XY, (on, off): (f32, f32), inks: Inks, window: &mut Window, cx: &App) {
+pub(super) fn dashed(
+    a: XY,
+    b: XY,
+    (on, off): (f32, f32),
+    inks: Inks,
+    window: &mut Window,
+    cx: &App,
+) {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let len = length(a, b);
     let at = |d: f32| (a.0 + dx * d / len, a.1 + dy * d / len);
@@ -1156,7 +1184,7 @@ fn dashed(a: XY, b: XY, (on, off): (f32, f32), inks: Inks, window: &mut Window, 
 
 /// How a gate `len` pixels long is drawn: a line of one colour, and what
 /// goes over it to blend it into another, if there's anything to see.
-fn blend((a, b): Inks, len: f32) -> (Rgb, Option<Rgb>) {
+pub(super) fn blend((a, b): Inks, len: f32) -> (Rgb, Option<Rgb>) {
     match (a == b, len < BLENDS) {
         (true, _) => (a, None),
         (_, true) => (a.mix(b, 0.5), None),
@@ -1165,7 +1193,7 @@ fn blend((a, b): Inks, len: f32) -> (Rgb, Option<Rgb>) {
 }
 
 /// The segment with `gap` cut off each end; whole if little would be left.
-fn shorten(a: XY, b: XY, gap: f32) -> (XY, XY) {
+pub(super) fn shorten(a: XY, b: XY, gap: f32) -> (XY, XY) {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let len = dx.hypot(dy);
     if len <= 4.0 * gap {
@@ -1177,7 +1205,7 @@ fn shorten(a: XY, b: XY, gap: f32) -> (XY, XY) {
 
 /// Whether the segment comes near the box, for leaving out what isn't
 /// seen: by its bounds, which is close enough.
-fn touches(a: XY, b: XY, w: &Bounds<Pixels>) -> bool {
+pub(super) fn touches(a: XY, b: XY, w: &Bounds<Pixels>) -> bool {
     let (left, top) = (f32::from(w.origin.x), f32::from(w.origin.y));
     let (right, bottom) = (f32::from(w.right()), f32::from(w.bottom()));
     a.0.max(b.0) >= left && a.0.min(b.0) <= right && a.1.max(b.1) >= top && a.1.min(b.1) <= bottom
@@ -1251,6 +1279,12 @@ impl Lens {
                 _ => None,
             };
         }
+        let over = |(_, area): &&(u32, Area)| contains(*area, at);
+        let name = self.names.regions.iter().find(over);
+        let name = name.map(|(region, _)| Hit::Region(*region));
+        if self.names.only_regions {
+            return name;
+        }
         let camera = self.camera(chart);
         let (w, h) = self.size;
         let on_map = (at.0 - self.origin.0, at.1 - self.origin.1);
@@ -1263,9 +1297,6 @@ impl Lens {
         let dot = (self.names.ends.iter().map(far))
             .chain(node)
             .min_by(|a, b| a.1.total_cmp(&b.1));
-        let over = |(_, area): &&(u32, Area)| contains(*area, at);
-        let name = self.names.regions.iter().find(over);
-        let name = name.map(|(region, _)| Hit::Region(*region));
         // The names on New Eden are over many systems, and all there is to
         // press from afar.
         if chart.kind == Kind::NewEden && name.is_some() {
@@ -1331,13 +1362,7 @@ impl Scene {
         cx: &mut App,
     ) {
         let origin = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
-        let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-        let camera = {
-            let mut lens = lens.borrow_mut();
-            (lens.origin, lens.size) = (origin, (w, h));
-            lens.go(&self.chart);
-            lens.camera(&self.chart)
-        };
+        let camera = self.measure(lens, bounds);
         let mut shaped = shaped.borrow_mut();
         if shaped.font != self.font {
             *shaped = Shaped {
@@ -1356,6 +1381,15 @@ impl Scene {
         *on_top.borrow_mut() = over;
     }
 
+    /// Keep where the map is drawn, and say where it looks.
+    pub(super) fn measure(&self, lens: &RefCell<Lens>, bounds: Bounds<Pixels>) -> Camera {
+        let mut lens = lens.borrow_mut();
+        lens.origin = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+        lens.size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        lens.go(&self.chart);
+        lens.camera(&self.chart)
+    }
+
     fn system_color(&self, system: usize) -> Hsla {
         match self.painted.systems.get(system).copied().flatten() {
             Some(c) => color(Rgb(c)),
@@ -1369,7 +1403,7 @@ impl Scene {
     }
 
     /// The dot of a system, `r` in radius.
-    fn dot(&self, system: usize, at: XY, r: f32) -> Dot {
+    pub(super) fn dot(&self, system: usize, at: XY, r: f32) -> Dot {
         let hollow = self.painted.hollow.systems.contains(&system);
         Dot {
             at,
@@ -1385,9 +1419,18 @@ impl Scene {
         self.notes_afar && self.painted.systems[system].is_some()
     }
 
+    /// How much of its systems' colours a gate has.
+    pub(super) fn gate_strength(&self, gate: &Gate, on: Kind) -> f32 {
+        match gate.crosses {
+            Crosses::Region if on == Kind::NewEden => FAR_GATE,
+            Crosses::Nothing => GATE,
+            _ => OUT_GATE,
+        }
+    }
+
     /// The colours of a gate between two systems, `strength` of them: the
     /// rest is the background, so that gates that cross don't add up.
-    fn gate_inks(&self, a: usize, b: usize, strength: f32) -> Inks {
+    pub(super) fn gate_inks(&self, a: usize, b: usize, strength: f32) -> Inks {
         let t = &self.tokens;
         let end = |system: usize| {
             let said = self.painted.systems.get(system).copied().flatten();
@@ -1451,11 +1494,7 @@ impl Scene {
                 let (a, b) = shorten(a, b, air);
                 let far = g.crosses == Crosses::Region && chart.kind == Kind::NewEden;
                 let out = g.crosses != Crosses::Nothing;
-                let strength = match (far, out) {
-                    (true, _) => FAR_GATE,
-                    (_, true) => OUT_GATE,
-                    _ => GATE,
-                };
+                let strength = self.gate_strength(g, chart.kind);
                 let system = |node: usize| chart.nodes[node].system;
                 let inks = self.gate_inks(system(g.a), system(g.b), strength);
                 // Dashes are many sprites: only where they can be told.
@@ -1524,6 +1563,7 @@ impl Scene {
             Some(l.areas().map(move |area| (system, area)))
         };
         let names = Names {
+            only_regions: false,
             regions: opens,
             ends,
             systems: (pointed.iter().chain(&labels))

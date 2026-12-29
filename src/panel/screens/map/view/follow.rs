@@ -215,7 +215,12 @@ impl MapView {
         let kind = map.chart.kind;
         let still = map.still;
         let now = Instant::now();
+        let regions = map.shows_regions();
         let mut lens = map.lens.borrow_mut();
+        if regions {
+            // They're all in view.
+            lens.keep.wanted = None;
+        }
         let other = lens.keep.drawn.replace(kind) != Some(kind);
         // Until they let go, and from then.
         let was = std::mem::replace(&mut lens.keep.held, held);

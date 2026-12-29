@@ -45,7 +45,7 @@ impl Ships {
         let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         let camera = map.lens.borrow().camera(&map.chart);
         let gap = camera.gap(&map.chart);
-        if !map.settings.ships_around || !chart::has_ships(gap) {
+        if !map.settings.ships_around || !chart::has_ships(gap) || map.is_away() {
             return;
         }
         let edge = chart::clearance(gap, true);

@@ -17,6 +17,7 @@ mod eyes;
 mod own;
 mod plates;
 mod popup;
+mod regions;
 mod ships;
 mod view;
 
@@ -55,6 +56,7 @@ use crate::map::intel::{self, Layer};
 use crate::map::jump_range::{self, Ship};
 use crate::map::mining::Sites;
 use crate::map::popup::{contains, left};
+use crate::map::regions::{Flight, Regions};
 use crate::map::status::{Status, Timer};
 use crate::map::watch::{eyes, sees_hostiles, Eye, Eyes};
 use crate::mining::price::Priced;
@@ -80,19 +82,23 @@ const PRICES_AGAIN: i64 = 300;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     NewEden,
+    /// New Eden as its regions.
+    Regions,
     Nearby,
     /// By its ID.
     Region(u32),
 }
 
-/// The first two in the config, where a region is its name.
+/// The first three in the config, where a region is its name.
 const NEW_EDEN: &str = "new-eden";
+const REGIONS: &str = "regions";
 const NEARBY: &str = "nearby";
 
 impl Tab {
     /// `region`: the one so called, if there is one.
     fn from_key(key: &str, region: Option<u32>) -> Tab {
         match (key, region) {
+            (REGIONS, _) => Tab::Regions,
             (NEARBY, _) => Tab::Nearby,
             (_, Some(region)) => Tab::Region(region),
             _ => Tab::NewEden,
@@ -167,12 +173,31 @@ pub struct Lens {
     names: canvas::Names,
     /// What following asks of it.
     keep: view::follow::Keep,
+    /// The way from the regions or to them, and when it began.
+    flight: Option<(Flight, Instant)>,
+    /// Where the region flown out of was: the chart is New Eden's by then.
+    left_at: Option<Camera>,
 }
 
 impl Lens {
     fn camera(&self, chart: &Chart) -> Camera {
         let fit = || Camera::fit(chart, self.size.0, self.size.1);
         self.cameras.get(&chart.kind).copied().unwrap_or_else(fit)
+    }
+
+    /// Move there from `chart`, the one shown until now; if it's back on the
+    /// way it's on, from where it is.
+    fn fly(&mut self, flight: Flight, chart: &Chart) {
+        let leaves = flight.back && chart.kind == Kind::Region(flight.into);
+        self.left_at = leaves.then(|| self.camera(chart));
+        let now = Instant::now();
+        let gone = match self.flight {
+            Some((last, start)) if last.into == flight.into && last.back != flight.back => {
+                last.turned(now - start)
+            }
+            _ => Duration::ZERO,
+        };
+        self.flight = now.checked_sub(gone).map(|start| (flight, start));
     }
 
     /// Bring the system asked for to the middle, once it's known how big
@@ -200,7 +225,10 @@ pub struct Map {
     mode: Mode,
     ship: Ship,
     tab: Tab,
-    /// The tabs after New Eden and Nearby.
+    /// The tab drawn last.
+    drawn: Tab,
+    all_regions: Arc<Regions>,
+    /// The tabs after the fixed ones.
     regions: Vec<u32>,
     /// The region's tab that following opened: it goes when they leave.
     followed: Option<u32>,
@@ -357,6 +385,8 @@ impl Screen for Map {
             mode: Mode::from_key(&settings.colors).unwrap_or(Mode::Security),
             ship: Ship::from_key(&settings.ship).unwrap_or(Ship::Capital),
             tab,
+            drawn: tab,
+            all_regions: Arc::new(Regions::new(data, &new_eden)),
             regions,
             followed,
             follow: settings.follow,
@@ -437,12 +467,15 @@ impl Screen for Map {
         let gone = at.tab == Tab::Nearby && self.place(cx).get::<At>() != Some(at);
         let camera = match gone {
             true => self.nearby,
+            // It has none: that's New Eden's.
+            false if at.tab == Tab::Regions => None,
             false => {
                 let lens = self.lens.borrow();
                 lens.cameras.get(&self.kind(at.tab)).copied()
             }
         };
-        Place::new(At { camera, ..*at }).led(self.led)
+        let at = At { camera, ..*at };
+        Place::new(at).led(self.led)
     }
 
     fn go(&mut self, to: &Place, cx: &mut Context<Self>) -> Arrival {
@@ -469,6 +502,7 @@ impl Screen for Map {
         let mut lens = self.lens.borrow_mut();
         (lens.look, lens.settle) = (None, Some(false));
         match at.camera {
+            _ if at.tab == Tab::Regions => None,
             Some(camera) => lens.cameras.insert(self.chart.kind, camera),
             // It fitted the window.
             None => lens.cameras.remove(&self.chart.kind),
@@ -524,7 +558,9 @@ impl Screen for Map {
             (self.shared.waypoints).update(cx, |w, cx| w.look(cx).detach());
         } else {
             // Shown again, it's where they are at once.
-            self.lens.borrow_mut().keep.hidden();
+            let mut lens = self.lens.borrow_mut();
+            lens.keep.hidden();
+            lens.flight = None;
         }
         self.look_ahead(cx);
         self.shared.pilots.update(cx, |known, cx| match visible {
@@ -610,7 +646,7 @@ impl Map {
 
     fn tabs(&self) -> Vec<Tab> {
         let regions = self.regions.iter().copied().map(Tab::Region);
-        [Tab::NewEden, Tab::Nearby]
+        [Tab::NewEden, Tab::Regions, Tab::Nearby]
             .into_iter()
             .chain(regions)
             .collect()
@@ -690,12 +726,45 @@ impl Map {
         let (w, h) = lens.size;
         let camera = lens.camera(&self.chart);
         self.ticking.is_some()
+            && !self.shows_regions()
             && w > 0.0
             && canvas::is_close(camera.gap(&self.chart))
             && self.chart.node(system).is_some_and(|node| {
                 let at = camera.to_screen(self.chart.nodes[node].at, w, h);
                 contains(((0.0, 0.0), (w, h)), at)
             })
+    }
+
+    /// Whether New Eden's regions are what's shown.
+    fn shows_regions(&self) -> bool {
+        self.tab == Tab::Regions
+    }
+
+    /// Whether the chart's systems aren't where its camera has them: its
+    /// regions are shown, or it's on the way.
+    fn is_away(&self) -> bool {
+        self.shows_regions() || self.lens.borrow().flight.is_some()
+    }
+
+    /// Fly from the regions into the one that's open now, or back.
+    fn take_off(&mut self) {
+        let before = std::mem::replace(&mut self.drawn, self.tab);
+        if before == self.tab {
+            return;
+        }
+        let (into, back) = match (before, self.tab) {
+            (Tab::Regions, Tab::Region(id)) => (Some(id), false),
+            (Tab::Region(id), Tab::Regions) => (Some(id), true),
+            _ => (None, false),
+        };
+        // Unless nobody sees it, or wants it to move.
+        let into = into.filter(|&id| self.shown && !self.still && self.all_regions.has(id));
+        let mut lens = self.lens.borrow_mut();
+        match into {
+            // Before the chart is another one.
+            Some(into) => lens.fly(Flight { into, back }, &self.chart),
+            None => lens.flight = None,
+        }
     }
 
     /// Pick a system, and bring it to the middle if it isn't in sight.
@@ -780,7 +849,8 @@ impl Map {
     }
 
     /// Have the map keep where the character followed is in view, on a
-    /// region's or New Eden. Nearby is about them already.
+    /// region's or New Eden. Nearby is about them already, and the regions
+    /// are all in view.
     fn keep_home(&mut self) {
         let home = self.home.filter(|&h| self.is_on_map(h));
         if let (Some(home), Tab::Region(_) | Tab::NewEden) = (home, self.tab) {
@@ -788,14 +858,14 @@ impl Map {
         }
     }
 
-    /// Show the main's region, unless it's Nearby or New Eden that's open;
+    /// Show the main's region, unless it's one of the fixed tabs that's open;
     /// with `region`, whatever is.
     fn go_home(&mut self, region: bool) {
         let Some(home) = self.home.filter(|&h| self.is_on_map(h)) else {
             return;
         };
         match self.tab {
-            Tab::Nearby | Tab::NewEden if !region => {}
+            Tab::NewEden | Tab::Regions | Tab::Nearby if !region => {}
             _ => {
                 let region = self.region_of(home);
                 if self.tab == Tab::Region(region) {
@@ -840,7 +910,7 @@ impl Map {
         let Some(home) = self.home.filter(|&h| self.is_on_map(h)) else {
             return;
         };
-        if self.chart.node(home).is_none() {
+        if self.shows_regions() || self.chart.node(home).is_none() {
             self.by_hand(cx, |map, _| map.go_home(true));
         }
         self.lens.borrow_mut().look = Some((home, aside));
@@ -955,6 +1025,7 @@ impl Map {
         LeftAs {
             tab: match self.tab {
                 Tab::NewEden => Some(NEW_EDEN.into()),
+                Tab::Regions => Some(REGIONS.into()),
                 Tab::Nearby => Some(NEARBY.into()),
                 Tab::Region(id) => self.data.region(id).map(|r| r.name.clone()),
             },
@@ -972,7 +1043,7 @@ impl Map {
         if !self.is_on_map(system) {
             return;
         }
-        if self.chart.node(system).is_none() {
+        if self.shows_regions() || self.chart.node(system).is_none() {
             let region = self.region_of(system);
             self.tab = if self.regions.contains(&region) {
                 Tab::Region(region)
@@ -1280,6 +1351,7 @@ impl Map {
     /// Make the chart and the colours for what's chosen. Both take well
     /// under a frame.
     fn work_out(&mut self) {
+        self.take_off();
         let kind = self.kind(self.tab);
         if kind != self.chart.kind {
             if let Kind::Nearby { .. } = self.chart.kind {
@@ -1382,6 +1454,29 @@ const MOST_JUMPS: u32 = 10;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flying_out_of_a_region_starts_where_it_was() {
+        let data = eve_data::universe();
+        let catch = data.regions.iter().find(|r| r.name == "Catch").unwrap().id;
+        let region = Chart::new(data, Kind::Region(catch));
+        let mut lens = Lens {
+            size: (1280.0, 760.0),
+            ..Lens::default()
+        };
+        let moved = Camera::fit(&region, 1280.0, 760.0).aside((90.0, 40.0));
+        lens.cameras.insert(region.kind, moved);
+        let into = Flight {
+            into: catch,
+            back: false,
+        };
+        lens.fly(into, &Chart::new(data, Kind::NewEden));
+        assert!(lens.left_at.is_none());
+        // Turned around on the way too.
+        lens.fly(Flight { back: true, ..into }, &region);
+        let place = |camera: Camera| camera.to_screen(region.nodes[0].at, 1280.0, 760.0);
+        assert_eq!(lens.left_at.map(place), Some(place(moved)));
+    }
 
     #[test]
     fn only_what_the_player_changed_is_kept() {

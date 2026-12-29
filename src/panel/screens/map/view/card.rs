@@ -380,6 +380,9 @@ impl MapView {
     /// The sites scroll in what room there is, once that's enough for the
     /// one that's open.
     pub(super) fn put_card(&mut self, cx: &gpui::App) -> Option<Card> {
+        if self.state.read(cx).is_away() {
+            return None;
+        }
         // Another system may have one of the same name.
         if self.state.read(cx).picked != self.sites_of {
             self.site_open = None;
