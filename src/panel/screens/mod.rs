@@ -23,6 +23,7 @@ mod map;
 mod mining;
 mod mining_window;
 mod notifications;
+mod opportunities;
 mod ore_prices;
 mod scanner;
 mod session_names;
@@ -56,6 +57,7 @@ use super::logins::Logins;
 use super::mining::Mining;
 use super::pilots::Known;
 use super::places::Places;
+use super::projects::Projects;
 use super::standings::Standings;
 use super::store::Store;
 use super::structures::Structures;
@@ -102,6 +104,10 @@ pub fn windows(shared: &Shared, cx: &mut App) -> Vec<(&'static str, Rc<dyn AnySc
             new::<notifications::Notifications>(shared, cx),
         ),
         ("mining", new::<mining_window::MiningWindow>(shared, cx)),
+        (
+            "opportunities",
+            new::<opportunities::Opportunities>(shared, cx),
+        ),
         ("assets", new::<assets::Assets>(shared, cx)),
     ]
 }
@@ -201,6 +207,14 @@ pub trait Screen: Sized + 'static {
         Groups::new()
     }
 
+    /// The tabs in its window's title bar, in the place of the title, and
+    /// the one picked. A change of it has to notify.
+    fn tabs(&self) -> Option<(Vec<&'static str>, usize)> {
+        None
+    }
+
+    fn pick_tab(&mut self, _tab: usize, _cx: &mut Context<Self>) {}
+
     /// Where one is in it, to go back to, if it has more than one place. A
     /// change of it has to notify.
     fn place(&self, _cx: &App) -> Place {
@@ -251,6 +265,8 @@ pub struct Shared {
     pub standings: Entity<Standings>,
     /// What EVE notifies my characters of.
     pub eve: Entity<EveNotifications>,
+    /// The projects of my characters' corporations.
+    pub projects: Entity<Projects>,
     /// The structures of the systems that were looked at.
     pub structures: Entity<Structures>,
     /// Setting destinations in the game.
@@ -346,6 +362,10 @@ pub trait AnyScreen {
         None
     }
     fn menu(&self, cx: &App) -> Groups;
+    fn tabs(&self, _cx: &App) -> Option<(Vec<&'static str>, usize)> {
+        None
+    }
+    fn pick_tab(&self, _tab: usize, _cx: &mut App) {}
     fn place(&self, cx: &App) -> Place;
     fn go(&self, to: &Place, cx: &mut App) -> Arrival;
     fn left(&self, last: &Place, cx: &App) -> Place;
@@ -428,6 +448,14 @@ impl<S: Screen> AnyScreen for Entity<S> {
 
     fn menu(&self, cx: &App) -> Groups {
         self.read(cx).menu(cx)
+    }
+
+    fn tabs(&self, cx: &App) -> Option<(Vec<&'static str>, usize)> {
+        self.read(cx).tabs()
+    }
+
+    fn pick_tab(&self, tab: usize, cx: &mut App) {
+        self.update(cx, |s, cx| s.pick_tab(tab, cx));
     }
 
     fn place(&self, cx: &App) -> Place {

@@ -112,6 +112,7 @@ mod motion;
 mod order;
 mod pilots;
 mod places;
+mod projects;
 mod reopen;
 mod routes;
 mod screens;

@@ -23,8 +23,8 @@ const HELP: &str = "Some things only a character can see, so EVE tells them to D
      doesn't count any more.";
 
 const SUMMARY: &str =
-    "Reads your location, ship, contacts, notifications, assets and fleet role, and sets \
-     destinations.";
+    "Reads your location, ship, contacts, notifications, assets, fleet role and corporation \
+     projects, and sets destinations.";
 
 const STAYS: &str = "Your login stays on this computer, in your system's keyring. What EVE sends \
      back is used only here: Dopamisk has no server, and sends none of it to us or anyone else. \
@@ -40,7 +40,7 @@ struct Permission {
     uses: &'static [Use],
 }
 
-const PERMISSIONS: [Permission; 8] = [
+const PERMISSIONS: [Permission; 9] = [
     Permission {
         what: "Where you are, and whether you're docked",
         used_by: "Alerts, Overview Threats, Map",
@@ -67,7 +67,8 @@ const PERMISSIONS: [Permission; 8] = [
     },
     Permission {
         what: "Names of structures, which ones a system has, and where Ansiblexes lead",
-        used_by: "Assets, Map and its Ansiblex Routes, Notifications, Alerts, Intel",
+        used_by: "Assets, Map and its Ansiblex Routes, Notifications, Alerts, Intel, \
+                  Opportunities",
         short: "structures, structure search",
         uses: &[Use::Structures, Use::Search],
     },
@@ -84,8 +85,14 @@ const PERMISSIONS: [Permission; 8] = [
         uses: &[Use::Ship],
     },
     Permission {
+        what: "Your corporation's projects, and what you contributed to them",
+        used_by: "Opportunities",
+        short: "projects",
+        uses: &[Use::Projects],
+    },
+    Permission {
         what: "Set destinations and waypoints",
-        used_by: "Set Destination in Assets and Map, only when you click it",
+        used_by: "Set Destination in Assets, Map and Opportunities, only when you click it",
         short: "waypoints",
         uses: &[Use::Waypoints],
     },
@@ -374,7 +381,7 @@ mod tests {
         assert_eq!(
             used,
             "Log in again for EVE's notifications, assets, home station and jump clones, names of structures, structures of \
-             a system, setting destinations, telling friends from hostiles, marking fleet commanders and the ship you fly (Tackled Alert, holds in Mining, Hold Reminder)."
+             a system, setting destinations, telling friends from hostiles, marking fleet commanders, the ship you fly (Tackled Alert, holds in Mining, Hold Reminder) and corporation projects."
         );
         assert!(tone == Tone::Normal);
         login.taken_back = true;

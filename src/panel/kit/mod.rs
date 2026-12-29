@@ -53,6 +53,7 @@ mod layout;
 mod link;
 mod menu;
 mod names;
+pub mod opportunity_art;
 mod picture;
 mod radio;
 mod share;
@@ -78,8 +79,9 @@ pub use frame::Cut;
 pub use input::{commit_typing, set_text, StepAction, TextInput};
 pub use key_recorder::{keystroke_code, modifier_items, KeyRecorder};
 pub use layout::{
-    column, columns, has_two_columns, middle, page_room, row, section_room, tooltip_beside,
-    unsaved_line, FormRow, GroupHeader, HelpIcon, Note, Section, Tip, Tone, Truncated,
+    column, columns, cut_after, has_two_columns, middle, page_room, row, scroll_by_key,
+    section_room, tooltip_beside, unsaved_line, FormRow, GroupHeader, HelpIcon, Note, Section, Tip,
+    Tone, Truncated,
 };
 pub use link::{Link, NameLink};
 pub use menu::{content_size, ContextMenu, Groups, MenuItem};
@@ -182,6 +184,10 @@ pub mod icons {
     pub const NOT_COMPACT: IconName = IconName::Expand;
     /// Of an item that opens a submenu.
     pub const SUBMENU: IconName = IconName::ChevronRight;
+
+    pub fn search() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::opportunity_art::SEARCH)
+    }
 
     /// The dropdown's arrow: a small filled `▾`, as in the client (not
     /// Lucide's outline chevron).
@@ -423,6 +429,9 @@ pub mod assets {
     impl AssetSource for Assets {
         fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
             if let Some(svg) = super::glyphs::at(path) {
+                return Ok(Some(Cow::Borrowed(svg)));
+            }
+            if let Some(svg) = super::opportunity_art::at(path) {
                 return Ok(Some(Cow::Borrowed(svg)));
             }
             if path == CARET_DOWN {

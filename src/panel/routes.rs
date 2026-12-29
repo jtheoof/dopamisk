@@ -259,16 +259,19 @@ impl Routes {
 
     fn item(&self, label: impl Into<SharedString>, way: Way) -> MenuItem {
         let routes = self.clone();
-        MenuItem::new(label, move |_, cx| {
-            let who = routes.crew(routes.clients.as_deref(), cx).who();
-            let positions = routes.shared.intel.read(cx).positions.to_vec();
-            let ask = Ask {
-                way,
-                who,
-                positions,
-            };
-            (routes.shared.waypoints).update(cx, |w, cx| w.send(ask, cx));
-        })
+        MenuItem::new(label, move |_, cx| routes.send(way, cx))
+    }
+
+    /// What an item does, for a button.
+    pub fn send(&self, way: Way, cx: &mut App) {
+        let who = self.crew(self.clients.as_deref(), cx).who();
+        let positions = self.shared.intel.read(cx).positions.to_vec();
+        let ask = Ask {
+            way,
+            who,
+            positions,
+        };
+        (self.shared.waypoints).update(cx, |w, cx| w.send(ask, cx));
     }
 
     /// `label` for where it leads: a list, or at once if there's one place.

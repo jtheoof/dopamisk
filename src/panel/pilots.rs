@@ -111,6 +111,9 @@ pub enum Viewer {
     Scanner,
     /// What EVE's notifications are about, and whom they were told.
     EveNotifications,
+    /// The player's own characters and corporations there: never what a
+    /// project is about, as pictures are kept on the disk.
+    Opportunities,
 }
 
 /// Pictures came while [`Viewer::Assets`] shows any. Those who observe

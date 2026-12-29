@@ -15,8 +15,8 @@ not be a copy of CCP's UI:
   binary. EVE Sans Neue is loaded at run time from the EVE shared
   cache, never bundled (the region map's font loader does this).
   Outlines drawn by us after the overview's are fine where players know
-  them by heart, such as those of ships on the map and of structures in
-  menus.
+  them by heart, such as those of ships on the map, of structures in
+  menus and of the Opportunities window.
 - Same visual language (dark, quiet, dense, colour only where it means
   something), with our own layouts and our own words.
 
@@ -560,12 +560,15 @@ shown, or else "Could be there".
 | header | 20 | 14 | `text-strong` | section headers ("Graphic Content Settings"), sidebar nav |
 | title | 24 | 17 | `text-strong` | window title ("Settings") |
 | figure | 30 | 21 | `text-strong` | the one number a window is about (Mining: what's left, in ISK) |
-| count | 12 | about 8 | `text`, `primary` for characters | how many of something, on the map's plates only |
+| count | 12 | about 8 | `text`, `primary` for characters | how many of something, on the map's plates; where a project is and who else contributed, on its card |
+| card title | 17.5 | 12 | `text-strong`, bold | a project's name on its card, a corporation's over its projects: Opportunities only |
+| part | 18 | 13 | `text` | the title over a part of a page, and how many there are: Opportunities only |
 
   An earlier reading of the sizes (12 / 13 / 13 / 18 / 22) left every
   capital 1 to 2 px short of the client's.
 - **Weight:** headers are regular weight, not bold. Bold is for names
-  inside a sentence ("commanded by **Ana Prime**").
+  inside a sentence ("commanded by **Ana Prime**"). Opportunities has bold
+  titles, as the game's window does.
 - **Case:** Title Case, as in EVE, for window titles, tabs, section
   headers, form labels, buttons and menu items ("Reset Graphics
   Settings", "Copy Settings", "Stop EVE Clients"). Sentence case for
@@ -649,8 +652,8 @@ or characters, never for going from page to page.
 
 **Main Window.** What `dopamisk start` opens when there's no dock: a
 small window with the app's name and a list, the features first (Map,
-Intel, Intel Scanner, Notifications, Mining, Assets, until the player changes
-it), a divider, "Settings" and "About", a divider, "Quit". An entry is an icon (24 px) and
+Intel, Intel Scanner, Notifications, Mining, Opportunities, Assets, until the
+player changes it), a divider, "Settings" and "About", a divider, "Quit". An entry is an icon (24 px) and
 a label at header size, 40 px high and 44 apart, inset 12 px, as in the
 sidebar of the client's settings (`145722`, where they're 44 and 48).
 Hover: `hover`. One whose window is open has the 1 px `selected-bar` on its
@@ -688,8 +691,8 @@ leads back to it is over both columns and doesn't scroll.
 along an edge of a monitor, clear of the desktop's own bars, with a 1 px
 `border-field` on its inner side. Items are 44 px high with 4 px between
 them, a 24 px icon each, the features first, in the Main Window's order
-(Map, Intel, Intel Scanner, Notifications, Mining, Assets, until the player
-changes it), then a `divider` and "Settings". An open window has a 1 px `selected-bar` at
+(Map, Intel, Intel Scanner, Notifications, Mining, Opportunities, Assets,
+until the player changes it), then a `divider` and "Settings". An open window has a 1 px `selected-bar` at
 the screen's edge; the one with the focus has the `selected` fill as
 well, and its icon in `text-strong`. Hover: `hover`. The name is in a
 tooltip beside the bar. Every icon is a window's: no icon opens anything
@@ -915,7 +918,7 @@ taken:
 | Reload | reads or asks again for what's shown, with the turning arrow | next to what it reloads |
 | Close … ("Close V-3YG7") | puts away a window, a tab or a panel; one a Show … button opened is put away by Hide … ("Hide Intel List") | its cross, at its top right (on a tab, at its right end); a box opened by a button: where that button was ("Close the Box"); several at once ("Close Other Scans", "Close All Scans"): the window's `⋮` |
 | Dismiss | puts away a message once read | its cross, or after the message |
-| Set Destination, Add Waypoint, Clear Route | change the route in the game of the characters ticked under Characters | the menu of a system (map, its list, its card) and of a place in Assets, in that order; the first with the `map-pin` icon |
+| Set Destination, Add Waypoint, Clear Route | change the route in the game of the characters ticked under Characters | the menu of a system (map, its list, its card) and of a place in Assets or Opportunities, in that order; the first with the `map-pin` icon. Set Destination alone is also a button on a project's page |
 | Copy Name | copies a system's name, or a mining session's, for a bookmark in EVE | a system's menu, or the session's tab's, with the `copy` icon |
 | Rename | lets the player type another name in the place of the one there is | the menu of a mining session's tab, first, with the `edit` icon |
 | It's Another Site, Same Site | answer whether a scan is of the session's site: the first puts what came since in a tab of its own | the line that asks, under the tabs |
@@ -1732,7 +1735,8 @@ started from, with a button to cancel it.
 Every window remembers where one has been in it, as EVE does for what
 one looks up in its information window. The mouse's side buttons go back
 and forward, anywhere in the window, and so do Alt+Left and Alt+Right.
-There are no arrows for it: they'd be clutter. A side button that switches
+There are no arrows for it: they'd be clutter. Only Opportunities has « and »,
+as the game's window does. A side button that switches
 EVE clients does only that, and so do the keys if they're a shortcut.
 
 - A **step** is going somewhere, whatever led there: another tab of
@@ -1772,6 +1776,7 @@ left, by Back as by anything else.
 | Intel Scanner | each scan, also one that opens by a copy; the options |
 | Intel | Messages, and the messages of one system |
 | Mining | Sites, each session, and the site opened from the map |
+| Opportunities | each shelf of the rail, on either tab, and each project |
 | Assets, Notifications | one: nothing to go back to |
 
 The dock and the popups of alerts aren't windows one goes around in.
@@ -2290,7 +2295,7 @@ picked, and the rings around the last two.
 
 They turn around their system, slowly and upright, while the intel is
 less than five minutes old, and then stand still where they are. This is
-the one exception to "No decorative motion", because it says something:
+an exception to "No decorative motion", because it says something:
 what moves may still be there. So that it stays worth it:
 
 - It's slow, a turn in half a minute, and never blinks, speeds up or
@@ -2452,6 +2457,77 @@ for what's near and now, and only has the attacks among these.
   Keyring", or that nobody is logged in, with "Log In with EVE". If EVE stops
   answering later, a line over the list says so.
 
+## Opportunities
+
+The projects of the player's corporations, in a window that looks and
+moves like the game's Opportunities: who knows that one knows this one.
+
+- **Its tabs are in the title bar**, in the place of the title:
+  "Opportunities", and "Active" for what the player's characters
+  contributed to and still can. The window's own title, which other
+  programs and a shared screen can see, is always "Opportunities": never
+  a project's or a corporation's name.
+- **Its icon**, a dot in a ring of four uneven pieces, is drawn by us after
+  the game's. It's one colour, as all are, and its gaps stay open at the
+  smallest size, 20 px in the title bar.
+- **The rail** at the left has the shelves as icons: all, corporation
+  projects and the four career paths. Pointed at, or with the keyboard on it, it opens
+  over the page, 58 to 240 px, with their names, how many each has, and the
+  other tags. The page under it doesn't move. The gear opens Characters.
+- **A line under the title bar** has « and », and says where one is. Back
+  returns to the card one came from, with the list scrolled as it was and as
+  much of it shown.
+- **A section for each corporation**, under its logo and name. With one
+  corporation, that's over the search and the filters instead.
+- **A card** is 176 px high and at least 300 px wide, with its bottom right corner cut. It
+  says what's to be done and for which path, the nearest place and how
+  far that is from the characters in that corporation, the project's
+  name on two lines at most, the ISK that are left, and who of the
+  player's contributed. The ring says how far it is. Its colours are the theme's
+  `primary`, and `positive` once it's completed.
+- **The list** has the same on lines of 36 px. A narrow window leaves out
+  the faces first, then the places and then the ISK, so that the names stay
+  whole. On a project's page, the characters' numbers go under their names.
+- **Nothing moves under the pointer**: while it's on the list, what comes in
+  changes the cards but not their order. That waits until the pointer has left.
+- **What isn't known yet** is said on one line over the list: which corporation
+  EVE won't show, how many projects it hasn't told all about, or that it didn't
+  answer. "Nothing Active" only shows once all the contributions are known.
+- **Kept over a restart**: the tab, the sort order, cards or the list, and the
+  filters for what pays, contributions, limits and distance. Never which shelf,
+  corporation or project was open, nor what was searched for.
+- **Many projects**: 100 at first, and "Show 100 More" under them, which puts
+  the keyboard on the first new one. Only those in sight are drawn.
+- **What isn't there isn't drawn**: a project that pays nothing has no ISK
+  on its card, one without a place no place, and one for a whole region no Set
+  Destination. What EVE has names for only in the game, such as the kinds of
+  signatures, is left out too, or counted beside what has one: "Sabre and
+  1 more".
+- **Right click** on a card or a place opens the system's menu, as everywhere,
+  and so does the Menu key. It only lists the structures that are known already:
+  looking there for more would write the project's system to the disk.
+
+What moves, measured in the game. Nothing does when the desktop asks for
+reduced motion, nor when the window opens:
+
+| What | How long |
+| --- | --- |
+| The rail opens and closes; the names fade in from a third of the way | 200 ms |
+| A card lights up, and goes back | 100 ms, 120 ms |
+| Another page: the old one goes at once, the new one fades in | 340 ms |
+| The line that says where one is, letter by letter | 140 ms |
+| The large ring and the characters' meters fill | 700 ms |
+
+All go slow, fast, slow, except the letters. None holds anything back: a click counts from
+the first frame.
+
+**No project leaves the window.** They're a corporation's secrets: they're
+kept in memory only, never in a log, an error, the config, a cache on disk or the
+window's title, and what only one character could see goes with that
+character's login. Ten minutes after the window closed, all of it is
+forgotten, also if the computer slept meanwhile. In an open window, so is what
+EVE last told of a corporation more than ten minutes ago.
+
 ## Responsiveness
 
 Whatever the player does shows in the next frame. A window that draws
@@ -2479,7 +2555,9 @@ late feels sluggish even when nothing is slow.
   the Overview page: there it shows a setting, has a button that pauses it,
   and stands still when the desktop asks for less motion. One
   thing fades, the map's cards that opened by themselves, to say that
-  they're about to go.
+  they're about to go. And one window moves as the game's does, because
+  it's a copy of it: Opportunities, whose movements are listed there. No
+  other window takes them over.
 - **Nothing slow on the UI thread.** Writing files, reading more than a
   small one, scanning folders or processes, waiting for a reply from
   another process and decoding large images run in the background, and

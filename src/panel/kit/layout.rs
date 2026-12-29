@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use gpui::{
     anchored, canvas, deferred, div, point, prelude::*, px, relative, Anchor, Anchored, AnyElement,
-    AnyView, App, Bounds, Context, Div, ElementId, Entity, IntoElement, ParentElement, PathBuilder,
-    Pixels, Point, Render, RenderOnce, SharedString, Window,
+    AnyView, App, Bounds, Context, Div, ElementId, Entity, IntoElement, KeyDownEvent,
+    ParentElement, PathBuilder, Pixels, Point, Render, RenderOnce, ScrollHandle, SharedString,
+    Window,
 };
 use gpui_component::{window_paddings, Icon};
 use gpui_kit_assets::IconName;
@@ -352,6 +353,41 @@ impl RenderOnce for Truncated {
     }
 }
 
+/// A child of text that's cut off after so many lines: keeps in `cut` whether
+/// `text`, all of it, was.
+pub fn cut_after(lines: usize, text: SharedString, cut: Entity<bool>) -> impl IntoElement {
+    canvas(
+        move |bounds, window, cx| {
+            let style = window.text_style();
+            let font_size = style.font_size.to_pixels(window.rem_size());
+            let run = style.to_run(text.len());
+            let wide = Some(bounds.size.width);
+            let all = window
+                .text_system()
+                .shape_text(text, font_size, &[run], wide, None);
+            let all = all.unwrap_or_default();
+            let count: usize = all.iter().map(|l| l.wrap_boundaries().len() + 1).sum();
+            keep_cut(count > lines, &cut, cx);
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+fn keep_cut(now: bool, cut: &Entity<bool>, cx: &mut App) {
+    if now != *cut.read(cx) {
+        let cut = cut.clone();
+        // After this frame: a change during it wouldn't draw another.
+        cx.defer(move |cx| {
+            cut.update(cx, |cut, cx| {
+                *cut = now;
+                cx.notify();
+            })
+        });
+    }
+}
+
 /// A child of a line that's cut off where there's no room: keeps in `cut`
 /// whether `text`, all of it, was.
 pub(super) fn cut_off(text: SharedString, cut: Entity<bool>) -> impl IntoElement {
@@ -366,20 +402,35 @@ pub(super) fn cut_off(text: SharedString, cut: Entity<bool>) -> impl IntoElement
                 .shape_line(text, font_size, &[run], None);
             // One as wide as its text may be rounded down.
             let now = line.width > bounds.size.width + size::LINE;
-            if now != *cut.read(cx) {
-                // After this frame: a change during it wouldn't draw another.
-                cx.defer(move |cx| {
-                    cut.update(cx, |cut, cx| {
-                        *cut = now;
-                        cx.notify();
-                    })
-                });
-            }
+            keep_cut(now, &cut, cx);
         },
         |_, _, _, _| {},
     )
     .absolute()
     .inset_0()
+}
+
+/// Scroll as a key says, if it does.
+pub fn scroll_by_key(handle: &ScrollHandle, ev: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    if ev.keystroke.modifiers.modified() {
+        return;
+    }
+    let most = handle.max_offset().y;
+    let page = (handle.bounds().size.height - size::TABLE_ROW).max(size::TABLE_ROW);
+    let mut offset = handle.offset();
+    offset.y = match ev.keystroke.key.as_str() {
+        "down" => offset.y - size::TABLE_ROW,
+        "up" => offset.y + size::TABLE_ROW,
+        "pagedown" => offset.y - page,
+        "pageup" => offset.y + page,
+        "home" => Pixels::ZERO,
+        "end" => -most,
+        _ => return,
+    };
+    offset.y = offset.y.max(-most).min(Pixels::ZERO);
+    handle.set_offset(offset);
+    cx.stop_propagation();
+    window.refresh();
 }
 
 /// `.tip(text)` on any element with an id: the panel's tooltip, shown

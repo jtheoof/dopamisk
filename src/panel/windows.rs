@@ -17,7 +17,7 @@ use super::about::About;
 use super::app::{Mode, Panel};
 use super::chrome::{self, Chrome, TitleIcon, WindowMenu};
 use super::history::{Of, Walk};
-use super::kit::{self, ContextMenu};
+use super::kit::{self, ContextMenu, Tabs};
 use super::main_window::{self, MainWindow};
 use super::order;
 use super::screens::AnyScreen;
@@ -493,7 +493,17 @@ impl Render for Frame {
             menu: self.menu.clone(),
             items: Box::new(move |cx| screen.menu(cx)),
         });
-        let bar = chrome::title_bar(title, icon, None, menu, close, window, cx);
+        let tabs = self.screen.tabs(cx).map(|(tabs, selected)| {
+            let screen = self.screen.clone();
+            Tabs::new("window", tabs)
+                .in_header()
+                .selected(selected)
+                .on_select(move |tab, _, cx| screen.pick_tab(tab, cx))
+                .into_any_element()
+        });
+        // The first of them says what the window is.
+        let title = if tabs.is_some() { "".into() } else { title };
+        let bar = chrome::title_bar(title, icon, tabs, menu, close, window, cx);
         chrome::window_frame(window, cx)
             .child(bar)
             .child(self.walk.clone())

@@ -152,6 +152,19 @@ pub(in crate::panel::screens) fn of_system(
     window: &mut Window,
     cx: &mut gpui::App,
 ) -> impl Fn(&gpui::App) -> Groups {
+    shared.structures.update(cx, |s, cx| s.look(system, cx));
+    of_system_unasked(shared, system, info, window, cx)
+}
+
+/// The same with the structures that are known already: EVE isn't asked for
+/// more, and the system isn't kept on disk with what it says.
+pub(in crate::panel::screens) fn of_system_unasked(
+    shared: &Shared,
+    system: usize,
+    info: Vec<MenuItem>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> impl Fn(&gpui::App) -> Groups {
     let s = &eve_data::universe().systems[system];
     let (id, name) = (s.id, s.name.as_str());
     let alone = shared.status.read(cx).one_window;
@@ -197,7 +210,6 @@ pub(in crate::panel::screens) fn of_system(
         MenuItem::new("Open on zKillboard", page(on_zkill)).icon(icons::zkillboard()),
     ];
 
-    shared.structures.update(cx, |s, cx| s.look(system, cx));
     let routes = Routes::open(shared, window, cx);
     let shared = shared.clone();
     move |cx: &gpui::App| {

@@ -22,6 +22,7 @@ use super::logins::Logins;
 use super::mining::Mining;
 use super::pilots::Known;
 use super::places::Places;
+use super::projects::Projects;
 use super::reopen::Reopen;
 use super::screens::{self, AnyScreen, Regions, Shared, Status};
 use super::standings::Standings;
@@ -183,6 +184,7 @@ impl Panel {
             mining,
             intel,
             logins: logins.clone(),
+            projects: Projects::new(&logins, cx),
             structures: Structures::new(&logins, cx),
             waypoints: Waypoints::new(cx),
             places: Places::new(&logins, cx),

@@ -321,13 +321,15 @@ pub fn title_bar(
             TitleIcon::Logo => logo(size::LOGO).into_any_element(),
             TitleIcon::Glyph(icon) => icon.size(size::LOGO).into_any_element(),
         })
-        .child(
-            div()
-                .flex_none()
-                .text_size(text::TITLE)
-                .text_color(color(t.text_strong))
-                .child(title),
-        )
+        .when(!title.is_empty(), |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .text_size(text::TITLE)
+                    .text_color(color(t.text_strong))
+                    .child(title),
+            )
+        })
         .child(div().flex_1().min_w_0().flex().children(tabs.map(|tabs| {
             // A press of a tab doesn't drag the window; beside them it does.
             div()

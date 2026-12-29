@@ -345,6 +345,32 @@ pub struct Tokens {
     pub others: Rgb,
 }
 
+/// The colours of an opportunity's card.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CardInk {
+    pub tint: Rgb,
+    pub fill: Rgb,
+    /// Under its last line.
+    pub last: Rgb,
+    /// Its quieter words.
+    pub dim: Rgb,
+    /// Under its round marks.
+    pub mark: Rgb,
+    pub ring: Rgb,
+}
+
+impl CardInk {
+    /// How strong the shape behind a card is.
+    pub const SHAPE: f32 = 0.09;
+
+    /// All that its words are on: its ground, its last line, and both with
+    /// the shape.
+    fn grounds(tint: Rgb, fill: Rgb, last: Rgb) -> [Rgb; 4] {
+        let shape = |under: Rgb| under.mix(tint, Self::SHAPE);
+        [fill, last, shape(fill), shape(last)]
+    }
+}
+
 impl Tokens {
     /// For what's written on `hover` or `selected`: dim and coloured text
     /// doesn't have enough contrast there.
@@ -356,6 +382,42 @@ impl Tokens {
             negative: self.text,
             friend: self.text,
             ..self
+        }
+    }
+
+    /// An opportunity's card, `light` (0 to 1) of the way to being lit, green
+    /// if it's `done`.
+    pub fn card(self, done: bool, light: f32, held: bool) -> CardInk {
+        let tint = if done { self.positive } else { self.primary };
+        let fill = match held {
+            true => self.surface.mix(tint, 0.25),
+            false => self.surface.mix(tint, 0.08 + 0.11 * light),
+        };
+        let under = |fill: Rgb| fill.mix(self.text_strong, 0.04);
+        // Bright tints are close to the words.
+        let least = |ink: Rgb, fill: Rgb| {
+            let grounds = CardInk::grounds(tint, fill, under(fill));
+            grounds
+                .map(|on| ink.contrast(on))
+                .into_iter()
+                .fold(f32::MAX, f32::min)
+        };
+        let is_read = |fill: &Rgb| least(self.text, *fill) >= 4.5;
+        let fill = (0..10).map(|step| fill.mix(self.surface, step as f32 / 10.));
+        let fill = fill.into_iter().find(is_read).unwrap_or(self.surface);
+        let last = under(fill);
+        let clear = |step: &i32| {
+            let ink = self.text_secondary.mix(self.text, *step as f32 / 10.);
+            least(ink, fill) >= 4.5
+        };
+        let step = (0..10).find(clear).unwrap_or(10);
+        CardInk {
+            tint,
+            fill,
+            last,
+            dim: self.text_secondary.mix(self.text, step as f32 / 10.),
+            mark: self.surface.mix(tint, 0.38),
+            ring: tint.mix(self.text_strong, 0.2),
         }
     }
 
@@ -651,6 +713,22 @@ mod tests {
         need(("text", t.text), &red);
         need(("text_strong", t.text_strong), &red);
         need(("attacked_ink", t.attacked_ink()), &red);
+        // An opportunity's card.
+        let cards = [false, true].map(|done| {
+            [(0., false), (1., false), (1., true)].map(|(light, held)| t.card(done, light, held))
+        });
+        for card in cards.as_flattened() {
+            let [fill, last, shape, both] = CardInk::grounds(card.tint, card.fill, card.last);
+            let on = [
+                ("card", fill),
+                ("card's last line", last),
+                ("card's shape", shape),
+                ("shape on the last line", both),
+            ];
+            need(("text", t.text), &on);
+            need(("text_strong", t.text_strong), &on);
+            need(("dim on a card", card.dim), &on);
+        }
         // The scanner's tag.
         let tag = [("alarm", t.alarm)];
         need(("map_background", t.map_background), &tag);

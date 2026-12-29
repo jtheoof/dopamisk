@@ -3,17 +3,17 @@
 
 use gpui::{
     div, prelude::*, uniform_list, AnyElement, App, Context, ElementId, Entity, FocusHandle,
-    IntoElement, KeyDownEvent, Pixels, Render, ScrollHandle, SharedString, Subscription,
-    UniformListScrollHandle, Window,
+    IntoElement, Pixels, Render, ScrollHandle, SharedString, Subscription, UniformListScrollHandle,
+    Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
 
 use super::{Content, Scan, Scanner};
 use crate::panel::kit::{
-    column, fit_column, flag, frame, icons, middle, Act, ActLine, Badge, Button, ButtonRow,
-    GroupHeader, InputEvent, InputState, NameLink, Note, Radios, Spinner, Table, TableCell,
-    TableColumn, TableScroll, Tabs, Tip as _, Tone, Truncated,
+    column, fit_column, flag, frame, icons, middle, scroll_by_key, Act, ActLine, Badge, Button,
+    ButtonRow, GroupHeader, InputEvent, InputState, NameLink, Note, Radios, Spinner, Table,
+    TableCell, TableColumn, TableScroll, Tabs, Tip as _, Tone, Truncated,
 };
 use crate::panel::screens::intel_rows::{on_zkillboard, options_label};
 use crate::panel::screens::Shared;
@@ -469,7 +469,7 @@ impl ScannerView {
                     })
                     .on_key_down({
                         let handle = self.looked.totals.0.borrow().base_handle.clone();
-                        move |ev, window, cx| scroll(&handle, ev, window, cx)
+                        move |ev, window, cx| scroll_by_key(&handle, ev, window, cx)
                     })
                     .child(list)
                     .vertical_scrollbar(&self.looked.totals),
@@ -577,7 +577,7 @@ impl ScannerView {
         } else {
             let handle = self.looked.parts.clone();
             self.area("parts-area", &self.parts_focus, window, cx)
-                .on_key_down(move |ev, window, cx| scroll(&handle, ev, window, cx))
+                .on_key_down(move |ev, window, cx| scroll_by_key(&handle, ev, window, cx))
                 .child(
                     div()
                         .id("parts")
@@ -933,29 +933,6 @@ fn total_row(roster: &Roster, mut i: usize, t: Tokens) -> AnyElement {
         i -= of.len() + 2;
     }
     row.into_any_element()
-}
-
-/// Scroll as a key says, if it does.
-fn scroll(handle: &ScrollHandle, ev: &KeyDownEvent, window: &mut Window, cx: &mut App) {
-    if ev.keystroke.modifiers.modified() {
-        return;
-    }
-    let most = handle.max_offset().y;
-    let page = (handle.bounds().size.height - size::TABLE_ROW).max(size::TABLE_ROW);
-    let mut offset = handle.offset();
-    offset.y = match ev.keystroke.key.as_str() {
-        "down" => offset.y - size::TABLE_ROW,
-        "up" => offset.y + size::TABLE_ROW,
-        "pagedown" => offset.y - page,
-        "pageup" => offset.y + page,
-        "home" => Pixels::ZERO,
-        "end" => -most,
-        _ => return,
-    };
-    offset.y = offset.y.max(-most).min(Pixels::ZERO);
-    handle.set_offset(offset);
-    cx.stop_propagation();
-    window.refresh();
 }
 
 /// A few of the names given to the ships of a type, for its tooltip.
