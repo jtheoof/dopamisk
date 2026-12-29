@@ -403,7 +403,11 @@ pub mod size {
     pub const MINING_EACH: Pixels = px(100.);
     pub const MINING_SHARE: Pixels = px(60.);
     pub const MINING_SHIP: Pixels = px(110.);
-    pub const MINING_HOLD: Pixels = px(136.);
+    pub const MINING_HOLD: Pixels = px(164.);
+    /// "Clear All" beside the title of the holds is its sign alone in a
+    /// narrower table, and they take less.
+    pub const MINING_CLEARS: Pixels = px(580.);
+    pub const MINING_HOLD_NARROW: Pixels = px(144.);
     /// The marks where a row's bar ends, over and under its numbers.
     pub const ROW_BAR_MARK: Pixels = px(6.);
     pub const MINING_ROOM: Pixels = px(116.);

@@ -2,7 +2,8 @@
 //! line that says what was just done to a hold.
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Div, IntoElement, SharedString, WeakEntity, Window,
+    div, prelude::*, AnyElement, App, Context, Div, IntoElement, Pixels, Point, Role, SharedString,
+    WeakEntity, Window,
 };
 
 use super::{clock, named, rock, MiningWindowView, Pictures};
@@ -10,8 +11,8 @@ use crate::mining::holds::{volume, Inside, Stacks};
 use crate::mining::rows::{Miner, AT_LEAST, UNKNOWN};
 use crate::mining::words::{name, short};
 use crate::panel::kit::{
-    icons, set_text, Button, Dropdown, InputEvent, InputState, Note, TextInput, Tip as _, Tone,
-    Truncated,
+    icons, set_text, Button, Dropdown, InputEvent, InputState, Link, MenuItem, Note, TextInput,
+    Tip as _, Tone, Truncated, ROW,
 };
 use crate::panel::theme::{color, size, tokens};
 use crate::panel::tokens::Tokens;
@@ -237,12 +238,6 @@ impl MiningWindowView {
             .on_click(move |_, _, cx| {
                 let _ = paste.update(cx, |v, cx| v.paste(Some(name.clone()), cx));
             });
-        let (crew, name) = (self.shared.crew.clone(), who.clone());
-        let clear = button("clear-hold", icons::REMOVE, "Clear Hold")
-            .tip("Clear Hold\nIt's empty: count from zero")
-            .on_click(move |_, _, cx| {
-                crew.update(cx, |c, cx| c.emptied(std::slice::from_ref(&name), cx));
-            });
         let is_known = self.shared.crew.read(cx).ship(&who).is_some();
         let field = self.sizes.get(&who).filter(|_| is_known).map(|(field, _)| {
             div()
@@ -269,9 +264,67 @@ impl MiningWindowView {
             .items_center()
             .gap(size::S8)
             .child(set)
-            .child(clear)
             .child(div().flex_1())
             .children(field)
+    }
+
+    /// It was emptied.
+    pub(super) fn clear_row(&self, row: usize, cx: &mut Context<Self>) {
+        if let Some(miner) = self.miner(row).filter(|_| self.shown.holds) {
+            let who = [miner.of.name.clone()];
+            (self.shared.crew).update(cx, |c, cx| c.emptied(&who, cx));
+        }
+    }
+
+    /// All that are listed, at the end of the header.
+    pub(super) fn clear_all(&self, narrow: bool) -> Option<AnyElement> {
+        if !self.shown.holds {
+            return None;
+        }
+        let miners = self.shown.miners.iter();
+        let all: Vec<String> = miners.map(|miner| miner.of.name.clone()).collect();
+        let crew = self.shared.crew.clone();
+        let clear = Link::to("clear-holds", "Clear All", move |cx| {
+            crew.update(cx, |c, cx| c.emptied(&all, cx));
+        });
+        let tip = "Clear All Holds\nMining holds were emptied";
+        let clear = clear.icon(icons::empty_hold(), narrow).tip(tip);
+        Some(clear.into_any_element())
+    }
+
+    pub(super) fn hold_menu(
+        &mut self,
+        row: usize,
+        at: Point<Pixels>,
+        by_key: Option<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Also on one of the rows under a miner.
+        let miner = self.lines.get(row).and_then(|line| self.of(*line));
+        let Some(who) = miner.filter(|_| self.shown.holds) else {
+            return;
+        };
+        let who = who.of.name.clone();
+        let (view, crew) = (cx.weak_entity(), self.shared.crew.clone());
+        let (name, cleared) = (who.clone(), who.clone());
+        let set = MenuItem::new("Set from Clipboard", move |_, cx| {
+            let _ = view.update(cx, |v, cx| v.paste(Some(name.clone()), cx));
+        });
+        let clear = MenuItem::new("Clear Hold", move |_, cx| {
+            crew.update(cx, |c, cx| c.emptied(std::slice::from_ref(&cleared), cx));
+        });
+        self.selected = Some(who);
+        cx.notify();
+        let items = vec![
+            clear
+                .icon(icons::empty_hold())
+                .more("Mining hold was emptied"),
+            set.icon(icons::PASTE),
+        ];
+        (self.menu).update(cx, |menu, cx| {
+            menu.open(vec![items], at, by_key, window, cx)
+        });
     }
 
     /// What was just done to a hold, or whose it is.
@@ -351,6 +404,38 @@ fn tenths(m3: f64) -> String {
         0 => thousands(tenths / 10),
         part => format!("{}.{part}", thousands(tenths / 10)),
     }
+}
+
+/// The sign that empties a hold, after it: only there on a row that's lit up.
+pub(super) fn clear_mark(
+    row: usize,
+    who: &str,
+    chosen: bool,
+    view: WeakEntity<MiningWindowView>,
+    t: Tokens,
+) -> impl IntoElement {
+    div()
+        .id(("clear-hold", row))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(size::TAB_CLOSE)
+        .text_color(color(t.text))
+        .when(!chosen, |d| d.invisible().group_hover(ROW, |s| s.visible()))
+        .hover(|s| s.bg(color(t.hover)).text_color(color(t.text_strong)))
+        .active(|s| s.bg(color(t.pressed)))
+        .role(Role::Button)
+        .aria_label(format!("Clear {who}'s Hold"))
+        .tip("Clear Hold (Delete)\nMining hold was emptied")
+        .on_click(move |ev, _, cx| {
+            cx.stop_propagation();
+            // The first click may have moved another miner's row here.
+            if ev.click_count() < 2 {
+                let _ = view.update(cx, |v, cx| v.clear_row(row, cx));
+            }
+        })
+        .child(icons::empty_hold().size(size::ICON))
 }
 
 /// Opens what's in a hold.

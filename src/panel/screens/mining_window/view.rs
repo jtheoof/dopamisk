@@ -22,7 +22,7 @@ use gpui_component::Icon;
 
 use self::again::Hint;
 use self::full::FullShown;
-use self::holds::{caret, Line};
+use self::holds::{caret, clear_mark, Line};
 use self::low::{high, least, Low};
 use self::sites::{Listing, SitesShown};
 use super::MiningWindow;
@@ -1229,6 +1229,7 @@ impl MiningWindowView {
         let view = cx.weak_entity();
         let (shared, still) = (self.shared.clone(), cx.weak_entity());
         let (inside, select, open) = (view.clone(), view.clone(), view.clone());
+        let (menu, clear) = (view.clone(), view.clone());
         let (rocks, narrow) = (pictures.clone(), room < size::MINING_NARROW);
         let pictures = pictures.clone();
         let picked = columns.clone();
@@ -1257,7 +1258,26 @@ impl MiningWindowView {
                         };
                         TableCell::Element(named(("miner", row), face, says))
                     }
-                    MinerColumn::Hold => TableCell::Element(hold(miner, says, chosen, t)),
+                    MinerColumn::Hold => {
+                        let who = &miner.of.name;
+                        let clear = clear_mark(row, who, chosen, view.clone(), t);
+                        let hold = div()
+                            .flex()
+                            .items_center()
+                            .gap(size::S4)
+                            .size_full()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .flex()
+                                    .items_center()
+                                    .child(hold(miner, says, chosen, t)),
+                            )
+                            .child(clear);
+                        TableCell::Element(hold.into_any_element())
+                    }
                     column => {
                         let why = miner.why(column, ended);
                         number((column.title(), row), says, why, chosen, t)
@@ -1296,6 +1316,13 @@ impl MiningWindowView {
                     v.toggle(&who, window, cx);
                 }
             });
+        })
+        .corner(self.clear_all(room < size::MINING_CLEARS))
+        .on_menu(move |row, at, by_key, window, cx| {
+            let _ = menu.update(cx, |v, cx| v.hold_menu(row, at, by_key, window, cx));
+        })
+        .on_remove(move |row, _, cx| {
+            let _ = clear.update(cx, |v, cx| v.clear_row(row, cx));
         })
         .on_hover(move |over, _, cx| {
             let _ = still.update(cx, |v, cx| v.hold_still(1, over, cx));
@@ -1407,6 +1434,10 @@ fn miner_columns(room: Pixels, holds: bool) -> Vec<(MinerColumn, Pixels)> {
         ];
         return that_fit(room, &[Pilot, Mined, Isk, Pace], &all);
     }
+    let hold = match room < size::MINING_CLEARS {
+        true => size::MINING_HOLD_NARROW,
+        false => size::MINING_HOLD,
+    };
     that_fit(
         room,
         &[Pilot, Hold, Pace, Room, Isk, Mined, Ship],
@@ -1417,7 +1448,7 @@ fn miner_columns(room: Pixels, holds: bool) -> Vec<(MinerColumn, Pixels)> {
             (Pace, size::MINING_PACE),
             (Mined, size::MINING_PACE),
             (Room, size::MINING_ROOM),
-            (Hold, size::MINING_HOLD),
+            (Hold, hold),
         ],
     )
 }

@@ -70,11 +70,13 @@ impl Screen for MiningWindow {
     }
 
     fn menu(&self, cx: &App) -> Groups {
-        let all = self.shared.crew.read(cx).holders();
+        let all = self.shared.crew.read(cx).listed(now(), cx);
         let (none, crew) = (all.is_empty(), self.shared.crew.clone());
         let clear = MenuItem::new("Clear All Holds", move |_, cx| {
             crew.update(cx, |c, cx| c.emptied(&all, cx));
-        });
+        })
+        .icon(icons::empty_hold())
+        .more("Mining holds were emptied");
         let mining = self.shared.mining.read(cx);
         let shown = mining.shown();
         let ids: Vec<u64> = (mining.tabs(now()).iter()).map(|tab| tab.id).collect();
