@@ -40,6 +40,17 @@ fn without_ids(url: &reqwest::Url) -> String {
     format!("{}{}", url.host_str().unwrap_or_default(), path.join("/"))
 }
 
+/// The same for all that ESI counts together, whoever and whatever is in the
+/// path: no ID of anything is left in it.
+fn route_of(url: &reqwest::Url) -> String {
+    let part = |part: &str| match part.bytes().any(|b| b.is_ascii_digit()) {
+        true => "…".to_string(),
+        false => part.to_string(),
+    };
+    let path: Vec<String> = url.path().split('/').map(part).collect();
+    path.join("/")
+}
+
 /// Names per request: ESI takes 500, but about 40 ms for each, and more
 /// than 10 s is too long.
 const NAMES: usize = 25;
@@ -224,6 +235,25 @@ pub struct Api {
     blank: OnceLock<String>,
     /// Nothing is asked before then: the servers said to slow down.
     quiet_until: Mutex<Option<Instant>>,
+    limits: Mutex<Limits>,
+}
+
+/// ESI counts what each character asks by groups of routes. Who asked for too
+/// much of one gets nothing of that one, and the rest as before.
+#[derive(Default)]
+struct Limits {
+    /// The groups, by route: ESI says them with its answers.
+    groups: HashMap<String, String>,
+    /// Who isn't to ask for which group before when. 0: without a login.
+    quiet: HashMap<(u64, String), Instant>,
+}
+
+impl Limits {
+    fn is_quiet(&self, who: u64, route: &str) -> bool {
+        let group = self.groups.get(route);
+        let until = group.and_then(|group| self.quiet.get(&(who, group.clone())));
+        until.is_some_and(|until| Instant::now() < *until)
+    }
 }
 
 impl Api {
@@ -270,6 +300,7 @@ impl Api {
             active: Mutex::default(),
             blank: OnceLock::new(),
             quiet_until: Mutex::default(),
+            limits: Mutex::default(),
         }
     }
 
@@ -673,7 +704,7 @@ impl Api {
             if let Some((_, why)) = told.failed.filter(|(at, _)| at.elapsed() < FAILED) {
                 return Err(why.into());
             }
-            self.ask_as(path, &mut told, &mut token)?;
+            self.ask_as(character, path, &mut told, &mut token)?;
         }
         let kept = told.kept.as_ref().ok_or(Silent::NoAnswer)?;
         Ok(take(kept))
@@ -681,6 +712,7 @@ impl Api {
 
     fn ask_as<E: From<Silent>>(
         &self,
+        character: u64,
         path: &str,
         told: &mut Told,
         token: &mut impl FnMut(bool) -> Result<Token, E>,
@@ -695,7 +727,7 @@ impl Api {
             if let Some(etag) = etag {
                 request = request.header("If-None-Match", etag);
             }
-            let answer = self.answer(request);
+            let answer = self.answer_to(character, request);
             // Until it turns out to be one.
             *failed = Some((Instant::now(), Silent::NoAnswer));
             let answer = answer.ok_or(Silent::NoAnswer)?;
@@ -746,12 +778,13 @@ impl Api {
     }
 
     /// Send something as a character, and give what's answered: nothing is
-    /// kept. `path` and `token` as for [`Api::get_as`]. It's sent again only
+    /// kept. The rest is as for [`Api::get_as`]. It's sent again only
     /// if ESI didn't take the token, and so did nothing with it.
     ///
     /// Call it through `eve_login::Logins::post`.
     pub fn post_as<E: From<Silent>>(
         &self,
+        character: u64,
         path: &str,
         body: Option<&serde_json::Value>,
         mut token: impl FnMut(bool) -> Result<Token, E>,
@@ -765,7 +798,7 @@ impl Api {
                 // The server wants to hear that there's none.
                 None => request.header("Content-Length", "0"),
             };
-            let answer = self.answer(request).ok_or(Silent::NoAnswer)?;
+            let answer = self.answer_to(character, request).ok_or(Silent::NoAnswer)?;
             match answer.status().as_u16() {
                 200..=299 => return Ok(body_of(answer)?),
                 401 if !again => continue,
@@ -831,11 +864,26 @@ impl Api {
         &self,
         request: reqwest::blocking::RequestBuilder,
     ) -> Option<reqwest::blocking::Response> {
+        self.answer_to(0, request)
+    }
+
+    /// The same, for what's asked as `who`.
+    fn answer_to(
+        &self,
+        who: u64,
+        request: reqwest::blocking::RequestBuilder,
+    ) -> Option<reqwest::blocking::Response> {
         let quiet = *self.quiet_until.lock().unwrap();
         if quiet.is_some_and(|until| Instant::now() < until) {
             return None;
         }
-        let answer = match request.send() {
+        let (client, request) = request.build_split();
+        let request = request.ok()?;
+        let route = route_of(request.url());
+        if self.limits.lock().unwrap().is_quiet(who, &route) {
+            return None;
+        }
+        let answer = match client.execute(request) {
             Ok(answer) => answer,
             Err(e) => {
                 let offline = e.is_connect();
@@ -850,11 +898,27 @@ impl Api {
                 return None;
             }
         };
-        if matches!(answer.status().as_u16(), 420 | 429) {
-            let header = |name: &str| answer.headers().get(name)?.to_str().ok()?.parse().ok();
-            let wait = header("retry-after").or_else(|| header("x-esi-error-limit-reset"));
-            let wait = Duration::from_secs(wait.unwrap_or(60).min(900));
-            *self.quiet_until.lock().unwrap() = Some(Instant::now() + wait);
+        let header = |name: &str| answer.headers().get(name)?.to_str().ok();
+        let group = header("x-ratelimit-group").map(String::from);
+        if let Some(group) = &group {
+            let mut limits = self.limits.lock().unwrap();
+            if limits.groups.get(&route) != Some(group) {
+                limits.groups.insert(route, group.clone());
+            }
+        }
+        let status = answer.status().as_u16();
+        if matches!(status, 420 | 429) {
+            let seconds = |name| header(name)?.parse().ok();
+            let wait = seconds("retry-after").or_else(|| seconds("x-esi-error-limit-reset"));
+            let until = Instant::now() + Duration::from_secs(wait.unwrap_or(60).min(900));
+            match group.filter(|_| status == 429) {
+                Some(group) => {
+                    let mut limits = self.limits.lock().unwrap();
+                    limits.quiet.insert((who, group), until);
+                }
+                // It may be about anything.
+                None => *self.quiet_until.lock().unwrap() = Some(until),
+            }
         }
         Some(answer)
     }
@@ -1193,6 +1257,84 @@ mod tests {
         assert_eq!(called.named.len(), 2499);
         let asked = asked.load(std::sync::atomic::Ordering::Relaxed);
         assert!(asked < 25, "{asked}");
+    }
+
+    /// An ESI that had enough questions about projects, but of nothing else.
+    /// `group`: whether it says what it counts them with.
+    fn full_server(group: bool) -> (String, Arc<Mutex<Vec<String>>>) {
+        use std::io::{BufRead, BufReader, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", server.local_addr().unwrap());
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let paths = asked.clone();
+        std::thread::spawn(move || {
+            for stream in server.incoming() {
+                let mut stream = BufReader::new(stream.unwrap());
+                let mut lines = stream.by_ref().lines().map_while(Result::ok);
+                let first = lines.next().unwrap();
+                let path = first.split(' ').nth(1).unwrap().to_string();
+                let _ = lines.find(|l| l.is_empty());
+                let (status, group) = match (path.contains("projects"), group) {
+                    (true, true) => ("429 No", "X-Ratelimit-Group: corp-project\r\n"),
+                    (true, false) => ("429 No", ""),
+                    (false, _) => ("200 OK", "X-Ratelimit-Group: char-notification\r\n"),
+                };
+                paths.lock().unwrap().push(path);
+                let answer = format!(
+                    "HTTP/1.1 {status}\r\n{group}Retry-After: 900\r\n\
+                     Content-Length: 2\r\nConnection: close\r\n\r\n[]"
+                );
+                stream.get_mut().write_all(answer.as_bytes()).unwrap();
+            }
+        });
+        (address, asked)
+    }
+
+    #[test]
+    fn too_many_questions_of_one_kind_silence_only_those() {
+        let ask = |api: &Api, who: u64, path: &str| {
+            let token = |_| Ok::<_, Silent>(Token::new("access".into()));
+            api.get_as::<Vec<u8>, _>(who, path, token)
+        };
+        let (esi, asked) = full_server(true);
+        let api = Api::of(&esi);
+        let count = || asked.lock().unwrap().len();
+        let no_answer = Err(Silent::NoAnswer);
+        assert_eq!(ask(&api, 7, "corporations/98000001/projects"), no_answer);
+        // Another path of the same kind, which isn't sent.
+        assert_eq!(ask(&api, 7, "corporations/98000002/projects"), no_answer);
+        assert_eq!(count(), 1);
+        assert_eq!(ask(&api, 7, "characters/7/notifications"), Ok(vec![]));
+        assert_eq!((count(), api.quiet_for()), (2, None));
+        // ESI counts the others by themselves.
+        assert_eq!(ask(&api, 8, "corporations/98000001/projects"), no_answer);
+        assert_eq!(count(), 3);
+        // What's sent counts for whoever sends it, too.
+        let send = |who: u64| {
+            let token = |_| Ok::<_, Silent>(Token::new("access".into()));
+            api.post_as(who, "corporations/98000001/projects", None, token)
+        };
+        assert_eq!((send(7), count()), (Err(Silent::NoAnswer), 3));
+        assert_eq!((send(9), count()), (Err(Silent::NoAnswer), 4));
+        assert_eq!((send(9), count()), (Err(Silent::NoAnswer), 4));
+        assert_eq!(api.quiet_for(), None);
+
+        let (esi, _) = full_server(false);
+        let api = Api::of(&esi);
+        assert_eq!(ask(&api, 7, "corporations/98000001/projects"), no_answer);
+        assert!(api.quiet_for().is_some());
+        assert_eq!(ask(&api, 7, "characters/7/notifications"), no_answer);
+    }
+
+    #[test]
+    fn a_route_has_nothing_in_it_that_tells_what_was_asked_for() {
+        let route =
+            |path: &str| route_of(&format!("https://esi.evetech.net{path}").parse().unwrap());
+        assert_eq!(route("/characters/7/location"), "/characters/…/location");
+        assert_eq!(
+            route("/corporations/98000001/projects/aaaaaaaa-0000-4000-8000-000000000001?a=b"),
+            "/corporations/…/projects/…"
+        );
     }
 
     /// Asks the real servers. `cargo test -- --ignored eve_api`
