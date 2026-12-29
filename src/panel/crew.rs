@@ -23,7 +23,7 @@ use crate::eve_login::{Logins as Kept, Problem};
 use crate::eve_settings::layout::Layout;
 use crate::intel::positions::now;
 use crate::mining::full::ungraded;
-use crate::mining::holds::{self, Holds, Inside, Not, Stacks};
+use crate::mining::holds::{self, Holds, Inside, Not, Stacks, Unloading};
 use crate::mining::log::Mined;
 use crate::mining::price::{self, Terms};
 use crate::mining::reminder::{Reminder, Timer, When};
@@ -374,6 +374,48 @@ impl Crew {
         self.holds_changed(cx);
     }
 
+    fn unloaded_says(&self) -> String {
+        match self.holds.emptied()[..] {
+            [who] => format!("{who} unloaded in a station, so the hold was cleared"),
+            [a, b] => format!("{a} and {b} unloaded in a station, so their holds were cleared"),
+            ref all => format!(
+                "{} characters unloaded in a station, so their holds were cleared",
+                all.len()
+            ),
+        }
+    }
+
+    /// Who unloaded, and it isn't known if that was all of the hold: what to
+    /// ask, and whether it's of more than one.
+    pub fn asks_unloaded(&self) -> Option<(String, bool)> {
+        Some(match self.holds.asked(now())[..] {
+            [] => return None,
+            [who] => (
+                format!("{who} unloaded in a station. Clear the hold?"),
+                false,
+            ),
+            [a, b] => {
+                let says = format!("{a} and {b} unloaded in a station. Clear their holds?");
+                (says, true)
+            }
+            ref all => {
+                let n = all.len();
+                let says = format!("{n} characters unloaded in a station. Clear their holds?");
+                (says, true)
+            }
+        })
+    }
+
+    /// It was all of it.
+    pub fn clear_unloaded(&mut self, cx: &mut Context<Self>) {
+        self.holds.answer(now());
+        if !self.holds.emptied().is_empty() {
+            let says = self.unloaded_says();
+            self.tell(&says, false, cx);
+        }
+        self.holds_changed(cx);
+    }
+
     pub fn undo_hold(&mut self, cx: &mut Context<Self>) {
         self.holds.undo();
         self.said = None;
@@ -425,7 +467,22 @@ impl Crew {
             return;
         }
         // Also while it's off: it's known once it's on.
-        self.holds.add(mined);
+        match self.holds.add(mined) {
+            Some(Unloading::Emptied) => {
+                let says = self.unloaded_says();
+                self.tell(&says, false, cx);
+                self.holds_changed(cx);
+            }
+            Some(Unloading::Asks { counted }) => {
+                if counted && !self.watched {
+                    let who = &mined.character;
+                    let says = format!("{who} unloaded. Clear the hold in the Mining window?");
+                    cx.emit(Whispers(vec![Whisper::Says(says)]));
+                }
+                cx.notify();
+            }
+            None => {}
+        }
         if self.reminder(cx).when == When::Every {
             self.timer.add(mined);
         }
@@ -437,7 +494,14 @@ impl Crew {
             return;
         }
         self.holds.restart();
-        lines.iter().for_each(|line| self.holds.add(line));
+        for line in lines {
+            self.holds.add(line);
+        }
+        if !self.holds.emptied().is_empty() {
+            let (says, is_problem) = (self.unloaded_says(), false);
+            self.said = Some((HoldSaid { says, is_problem }, now()));
+        }
+        self.save_holds();
         let reminder = self.reminder(cx);
         if reminder.when == When::Every {
             self.timer.earlier(lines, reminder, now());

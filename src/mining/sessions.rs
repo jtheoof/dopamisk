@@ -25,6 +25,9 @@ use std::path::Path;
 
 /// After such a break it's another one.
 pub const BREAK: i64 = 3600;
+/// It may be this long if somebody unloaded in a station meanwhile: they flew
+/// there and come back.
+const TRIP: i64 = 4 * BREAK;
 /// Kept, with the one that goes on; the oldest goes when another comes.
 const MOST: usize = 8;
 /// How long the Probe Scanner says where they are.
@@ -140,6 +143,8 @@ struct File {
     version: u32,
     next_id: u64,
     until: i64,
+    /// See [`Sessions::unloaded`].
+    unloaded: i64,
     past: Vec<Session>,
     now: Option<Session>,
 }
@@ -158,6 +163,11 @@ pub struct Sessions {
     past: Vec<Session>,
     /// What the logs say up to then is of one that ended or was closed.
     until: i64,
+    /// Up to then nothing in the logs begins another: it was looked at when it
+    /// happened.
+    settled: i64,
+    /// When somebody last unloaded in a station.
+    unloaded: i64,
     next_id: u64,
     /// Of one that begins, from the settings.
     pub usual: Terms,
@@ -176,6 +186,7 @@ pub struct Stamp {
     past: Vec<u64>,
     now: Option<Label>,
     until: i64,
+    unloaded: i64,
     stretches: usize,
     scan: Option<Scan>,
 }
@@ -228,6 +239,7 @@ impl Sessions {
             resting,
             past: file.past.into_iter().map(Session::find_kind).collect(),
             until: file.until,
+            unloaded: file.unloaded,
             next_id: file.next_id,
             ..Sessions::default()
         }))
@@ -244,6 +256,7 @@ impl Sessions {
             version: VERSION,
             next_id: self.next_id,
             until: self.until,
+            unloaded: self.unloaded,
             past: self.past.clone(),
             now,
         };
@@ -264,6 +277,7 @@ impl Sessions {
             past: self.past.iter().map(|s| s.label.id).collect(),
             now: self.now.clone(),
             until: self.until,
+            unloaded: self.unloaded,
             stretches: self.before.len(),
             scan: self.tally.scan().cloned(),
         }
@@ -611,7 +625,20 @@ impl Sessions {
 
     /// Whether nothing happens for long, or nothing ever did.
     pub fn is_over(&self, now: i64) -> bool {
-        now - self.active() > BREAK
+        !is_short(self.active(), now, &[self.unloaded])
+    }
+
+    /// The same once something happens at `time`: after a trip not if that's
+    /// known to be in another `place`.
+    fn is_over_at(&self, time: i64, place: Option<u32>) -> bool {
+        if time <= self.settled {
+            return false;
+        }
+        let was = self.now.as_ref().and_then(|label| label.place);
+        match was.zip(place) {
+            Some((was, place)) if was != place => time - self.active() > BREAK,
+            _ => self.is_over(time),
+        }
     }
 
     /// Nothing happened in the one that's open.
@@ -683,7 +710,7 @@ impl Sessions {
     /// that's open, or in another.
     fn happens(&mut self, time: i64, place: Option<u32>, ores: &[u32]) {
         let active = self.active();
-        if active > 0 && time - active > BREAK {
+        if active > 0 && self.is_over_at(time, place) {
             self.finish(true);
         }
         if self.now.is_none() {
@@ -717,6 +744,9 @@ impl Sessions {
     }
 
     pub fn add(&mut self, mined: &Mined) {
+        if let Line::Unloaded { .. } = mined.line {
+            self.unloaded = self.unloaded.max(mined.time);
+        }
         let Some(got) = self.tally.heard(mined) else {
             return;
         };
@@ -732,11 +762,19 @@ impl Sessions {
     pub fn earlier(&mut self, lines: &[Mined], now: i64) {
         let kept = self.kept();
         let last = kept.active();
+        self.settled = last;
+        // They're told again, each in its time.
+        self.unloaded = 0;
+        let unloaded = lines.iter().filter(|mined| {
+            let is_one = matches!(mined.line, Line::Unloaded { .. });
+            is_one && mined.time > last
+        });
+        let unloaded: Vec<i64> = unloaded.map(|mined| mined.time).collect();
         let follows = |mined: &Mined| {
             let is_ore = matches!(mined.line, Line::Yield { .. } | Line::Crit { .. });
-            is_ore && mined.time > last && mined.time - last <= BREAK
+            is_ore && mined.time > last && is_short(last, mined.time, &unloaded)
         };
-        if last == 0 || now - last <= BREAK || lines.iter().any(follows) {
+        if last == 0 || is_short(last, now, &unloaded) || lines.iter().any(follows) {
             self.resting = None;
             self.tally = Tally::of(kept.scans());
         } else {
@@ -764,7 +802,7 @@ impl Sessions {
             self.until = self.until.max(heard - BREAK);
         }
         let active = self.active();
-        if active > 0 && heard - active > BREAK {
+        if active > 0 && self.is_over_at(heard, place) {
             self.finish(true);
         }
         let ores: Vec<u32> = scan.survey.ores.keys().copied().collect();
@@ -899,6 +937,13 @@ pub(super) fn free(path: &Path, what: &str) -> std::path::PathBuf {
     let more = (2..).map(|n| path.with_extension(format!("{what}-{n}.json")));
     let mut all = std::iter::once(first).chain(more);
     all.find(|path| !path.exists()).unwrap_or_default()
+}
+
+/// Whether what goes on at `to` is still the same after a pause since `from`,
+/// with somebody unloading at these times.
+fn is_short(from: i64, to: i64, unloaded: &[i64]) -> bool {
+    let is_trip = unloaded.iter().any(|at| *at > from && *at <= to);
+    to - from <= if is_trip { TRIP } else { BREAK }
 }
 
 fn system_name(id: u32) -> Option<&'static str> {
@@ -1121,6 +1166,75 @@ mod tests {
         assert_eq!(left.unwrap().at_first, 500.);
         assert_eq!(s.ended(s.current().unwrap(), START + 401 + 3 * BREAK), None);
         assert!(s.ended(s.current().unwrap(), START + 9 * BREAK).is_some());
+    }
+
+    #[test]
+    fn a_trip_to_a_station_is_no_end() {
+        // The hauler flies away with the ore, and comes back.
+        let unloads = |at| line(at, "Dora", Line::Unloaded { stacks: 4 });
+        let first = [goes(0, "HED-GP"), mines(240, 1_000)];
+        let away = [
+            line(300, "Dora", Line::Jumped { to: "Jita".into() }),
+            unloads(BREAK + 200),
+        ];
+        let trip = [&first[..], &away].concat();
+        for back in [BREAK + 900, 240 + TRIP] {
+            let mut s = all(&trip);
+            assert!(s.is_over(START + 240 + TRIP + 1));
+            assert!(!s.is_over(START + back));
+            s.add(&mines(back, 20));
+            assert_eq!(titles(&s), ["HED-GP 08:04"]);
+            assert_eq!(mined(&s), [102.]);
+            // The same if Dopamisk is started again on the way.
+            let mut again = restart(&all(&trip));
+            again.earlier(&trip, START + back - 1);
+            again.add(&mines(back, 20));
+            assert_eq!(titles(&again), ["HED-GP 08:04"]);
+            assert_eq!(mined(&again), [102.]);
+        }
+        // Nor is it one once Dopamisk is started again after it. They came over
+        // a bridge: the logs say nothing of where they were, or it's wrong.
+        let bridge = [("Ana".to_string(), system("HED-GP"))];
+        for before in [vec![], vec![goes(0, "Jita")]] {
+            let more = [
+                mines(240, 1_000),
+                unloads(BREAK + 200),
+                mines(BREAK + 900, 20),
+            ];
+            let mut s = all(&before);
+            s.at(&bridge, START + 10);
+            more.iter().for_each(|line| s.add(line));
+            let lines = [&before[..], &more].concat();
+            let mut again = restart(&s);
+            again.earlier(&lines, START + BREAK + 950);
+            assert_eq!(titles(&again), ["HED-GP 08:04"], "{before:?}");
+            assert_eq!(mined(&again), [102.], "{before:?}");
+        }
+        // While somebody is away it goes on, also before the logs are read.
+        assert!(!restart(&all(&trip)).is_over(START + BREAK + 900));
+        // Too long, in another system, or nobody unloaded in it.
+        let two = |lines: &[Mined], more: &[Mined]| titles(&all(&[lines, more].concat())).len();
+        assert_eq!(two(&trip, &[mines(241 + TRIP, 20)]), 2);
+        assert_eq!(
+            two(
+                &trip,
+                &[goes(BREAK + 800, "SV5-8N"), mines(BREAK + 900, 20)]
+            ),
+            2
+        );
+        assert_eq!(two(&first, &[mines(BREAK + 900, 20)]), 2);
+        let before = [goes(0, "HED-GP"), unloads(100), mines(240, 1_000)];
+        assert_eq!(two(&before, &[mines(BREAK + 900, 20)]), 2);
+        // A scan on the way back is of the same.
+        let mut s = all(&trip);
+        s.scanned(scan(BREAK + 900, 5_000));
+        assert_eq!(titles(&s).len(), 1);
+        // Also if it isn't known where it was made.
+        let mut s = all(&trip);
+        let mut scan = scan(BREAK + 900, 5_000);
+        scan.system = None;
+        s.scanned(scan);
+        assert_eq!(titles(&s).len(), 1);
     }
 
     /// Of Veldspar rocks with so many units, in HED-GP.

@@ -92,6 +92,9 @@ struct Shown {
     /// What was just done to a hold, whether it's a problem, and whether
     /// it can be undone.
     said: Option<(String, bool, bool)>,
+    /// Who unloaded, and whether it's more than one: it's asked if that was
+    /// all.
+    unloaded: Option<(String, bool)>,
     /// What there is in a hold whose pilot isn't known.
     asks: Option<String>,
     /// How many sites there are in a scan whose system isn't known.
@@ -436,6 +439,7 @@ impl MiningWindowView {
             gone,
             miners,
             said: said_of_hold(crew),
+            unloaded: crew.asks_unloaded(),
             asks: asks_whose(crew),
             which: which_of(mining),
         };
@@ -481,6 +485,7 @@ impl MiningWindowView {
             tab: usize::MAX,
             sites: Some(sites),
             said: said_of_hold(crew),
+            unloaded: crew.asks_unloaded(),
             asks: asks_whose(crew),
             which: which_of(mining),
             ..Shown::default()
@@ -581,7 +586,8 @@ impl MiningWindowView {
                                 .tip(named(
                                     "New Session",
                                     "Ends this one and opens an empty tab. A session also begins \
-                                     by itself, with a survey scan or ore after an hour without.",
+                                     by itself, with a survey scan or ore after an hour without, \
+                                     or after four if somebody unloaded in a station.",
                                 ))
                                 .on_click(move |_, _, cx| {
                                     session.update(cx, |s, cx| s.new_session(cx))
@@ -1626,6 +1632,7 @@ impl Render for MiningWindowView {
             .relative()
             .flex_none()
             .children(self.holds_line(narrow, window, cx))
+            .children(self.unloaded_line(window, cx))
             .children(self.which_line(room.width < size::TAB_LABELS, window, cx))
             .children(self.site_line(room.width, window, cx))
             .children(problem.map(|says| {

@@ -7,6 +7,7 @@
 //! (mining) Critical mining success! You mined an additional 264 units of Mercoxit
 //! (notify) Your Miner II has completed operations. Ship's cargo hold is full.
 //! (notify) Successfully compressed Ueganite into 9,000 Compressed Ueganite.
+//! (notify) 3 items were moved to your hangar in Example Station
 //! (None) Jumping from HED-GP to SV5-8N
 //! (notify) Following Ana Prime in warp
 //! ```
@@ -39,6 +40,11 @@ pub enum Line {
         by: Option<String>,
         ore: String,
         units: u64,
+    },
+    /// Moved out of the ship, into the hangar of a station or a structure: so
+    /// many stacks. It doesn't say of what, nor out of which hold.
+    Unloaded {
+        stacks: u64,
     },
     /// Through a gate, to this system.
     Jumped {
@@ -92,6 +98,13 @@ fn mining(text: &str) -> Option<Line> {
 fn notify(text: &str) -> Option<Line> {
     if text.ends_with(" has completed operations. Ship's cargo hold is full.") {
         return Some(Line::HoldFull);
+    }
+    let to_hangar = [
+        " items were moved to your hangar in ",
+        " item was moved to your hangar in ",
+    ];
+    if let Some((n, _)) = to_hangar.iter().find_map(|says| text.split_once(says)) {
+        return units(n).map(|stacks| Line::Unloaded { stacks });
     }
     if text.starts_with("Following ") && text.ends_with(" in warp") {
         return Some(Line::Warped);
@@ -176,6 +189,16 @@ mod tests {
                 },
             ),
             ("notify", "Following Ana Prime in warp", Line::Warped),
+            (
+                "notify",
+                "1,023 items were moved to your hangar in Example Station",
+                Line::Unloaded { stacks: 1023 },
+            ),
+            (
+                "notify",
+                "1 item was moved to your hangar in HED-GP - Made Up Refinery",
+                Line::Unloaded { stacks: 1 },
+            ),
         ] {
             assert_eq!(read(kind, text), Some(line), "{text}");
         }
@@ -187,6 +210,7 @@ mod tests {
             ("mining", "You mined some units of Veldspar"),
             ("mining", ""),
             ("notify", "Ship stopping"),
+            ("notify", "3 items were moved to your cargo hold"),
             (
                 "notify",
                 "Your Mining Foreman Burst II has applied bonuses to 3 fleet members.",

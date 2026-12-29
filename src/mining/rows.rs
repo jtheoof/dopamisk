@@ -686,6 +686,7 @@ mod tests {
             is_full: false,
             is_exact: false,
             is_at_least: false,
+            is_unloaded: false,
             said: None,
             stacks: Vec::new(),
             other: 0.,

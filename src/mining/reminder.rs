@@ -135,7 +135,7 @@ impl Timer {
                     ..Timer::default()
                 };
             }
-            Line::HoldFull | Line::Jumped { .. } | Line::Warped => {}
+            Line::HoldFull | Line::Unloaded { .. } | Line::Jumped { .. } | Line::Warped => {}
         }
     }
 

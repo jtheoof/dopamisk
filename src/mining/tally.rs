@@ -387,6 +387,8 @@ impl Tally {
                 }
                 return None;
             }
+            // The holds and the sessions look at those.
+            Line::Unloaded { .. } => return None,
             Line::Warped => {
                 self.warps.push((*time, character.clone()));
                 return None;
