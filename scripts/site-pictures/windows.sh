@@ -31,13 +31,13 @@ swaymsg '[title="^EVE - Ana Prime$"] focus' >/dev/null; sleep .5
 copy "$HOME/dscan.txt"
 open 166 Scanner
 size "$W" 900 420; sleep 1; shot scanner "$W"; away "$W"
-open 298 Assets
+open 342 Assets
 size "$W" 560 560; click 18 238 "$W"; sleep 1; click 540 400 "$W"; shot assets-narrow "$W"; away "$W"
 
 # EVE's settings can only be saved with every client closed.
 kill "${clients[@]}"
 sleep 3
-open 347 Settings
+open 391 Settings
 size "$W" 1100 1000; click 542 23 "$W"; sleep 1; click 207 62 "$W"; sleep 3
 size "$W" 1100 860; shot overview "$W"; size "$W" 700 860; shot overview-narrow "$W"
 size "$W" 1100 620; click 40 62 "$W"; sleep 2; shot sync "$W"; away "$W"

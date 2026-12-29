@@ -6,8 +6,8 @@
 
 Dopamisk is a free companion for EVE Online on Linux, written in Rust. It shows
 a live picture of each of your clients, puts intel on a map, gives all your
-characters the same overview, sorts your d-scans, finds your assets, and keeps
-count while you mine.
+characters the same overview, sorts your d-scans, finds your assets, shows your
+corporations' projects, and keeps count while you mine.
 
 ![A game client that fills the screen, with live pictures of four clients in a row above the ship's controls](site/img/previews.webp)
 
