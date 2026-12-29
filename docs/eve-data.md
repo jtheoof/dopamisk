@@ -152,9 +152,11 @@ the word out. The White Glaze, Clear Icicle and Glacial Mass Belts are only
 known in high security: elsewhere they have more kinds of ice, and the wiki
 doesn't say how much.
 
-The player's own survey scans go before the table where they have more
-(`mining/learned.rs`). They're in `mining-learned.json`, beside the other files
-of the Mining window, and nothing of it is sent anywhere.
+The player's own survey scans go before the table where they have more, or
+once sites in two systems had the very same (`mining/learned.rs`): two of one
+system may be the same site, mined, under another day's ID. They're in
+`mining-learned.json`, beside the other files of the Mining window, and
+nothing of it is sent anywhere.
 
 What's from before 2025-11-18 is said as "about" and not as "up to"
 (`Full::is_old`): the Catalyst expansion changed the ores of many sites, and

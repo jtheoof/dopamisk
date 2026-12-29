@@ -126,7 +126,8 @@ pub fn source(full: &Full) -> Option<String> {
 pub fn from(full: &Full) -> String {
     match full.known {
         Known::AtLeast => "At least: it's the most of each ore in your own survey scans, and a \
-                           full one may have more. Once two sites had the same, it's sure."
+                           full one may have more. Once sites in two systems had the same, \
+                           it's sure."
             .into(),
         Known::Scanned => "Its amounts are from your own survey scans.".into(),
         Known::Table if full.is_old() => "From before the Catalyst expansion: EVE changed many \
