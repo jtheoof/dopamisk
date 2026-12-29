@@ -126,8 +126,7 @@ impl Eve for Esi {
     }
 
     fn structure(&self, character: u64, id: u64) -> Result<String, Problem> {
-        let path = format!("universe/structures/{id}");
-        let found: Place = Logins::shared().get(character, Use::Structures, &path)?;
+        let found: Place = Logins::shared().structure(character, id)?;
         Ok(found.name)
     }
 }
@@ -290,6 +289,8 @@ mod tests {
         asked: Mutex<Vec<String>>,
         /// It has no names now.
         silent: AtomicBool,
+        /// The structures aren't there any more.
+        gone: bool,
     }
 
     impl Fake {
@@ -340,6 +341,7 @@ mod tests {
         fn structure(&self, character: u64, id: u64) -> Result<String, Problem> {
             self.note(format!("structure {id} as {character}"));
             match character {
+                _ if self.gone => Err(Problem::Nothing),
                 1 => Err(Problem::Forbidden),
                 _ => Ok("HED-GP - Example\u{202e} Haven".into()),
             }
@@ -406,6 +408,21 @@ mod tests {
         eve.asked();
         assert_eq!(next(&eve), ((0, 0), named, 11));
         assert!(eve.asked().is_empty());
+    }
+
+    #[test]
+    fn a_structure_that_is_gone_is_not_asked_about_again() {
+        let eve = Fake {
+            gone: true,
+            ..Fake::default()
+        };
+        let mut book = Book::default();
+        let mut asked = || {
+            book.take(ask(&eve, &[who(1), who(2)], book.before(), NOW), NOW);
+            let asked = eve.asked();
+            asked.iter().filter(|a| a.starts_with("structure")).count()
+        };
+        assert_eq!([asked(), asked()], [2, 0], "once for each");
     }
 
     /// One with more structures than are asked about at once.

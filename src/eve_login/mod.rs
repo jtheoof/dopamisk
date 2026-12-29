@@ -560,6 +560,18 @@ impl Logins {
         }
     }
 
+    /// What EVE says of a structure: [`Problem::Nothing`] if it's gone. Don't
+    /// ask for that one again each time, nor if it's [`Problem::Forbidden`].
+    pub fn structure<T: serde::de::DeserializeOwned>(
+        &self,
+        id: u64,
+        structure: u64,
+    ) -> Result<T, Problem> {
+        let path = format!("universe/structures/{structure}");
+        self.find(id, Use::Structures, &path)?
+            .ok_or(Problem::Nothing)
+    }
+
     /// The same, of a list that comes in pages: all of it.
     pub fn list<T: serde::de::DeserializeOwned + Send>(
         &self,
