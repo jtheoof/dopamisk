@@ -75,10 +75,12 @@ pub enum Use {
     Fleet,
     /// What ship the character is in, for the tackled alert.
     Ship,
+    /// The projects of the character's corporation, and what it gave.
+    Projects,
 }
 
 impl Use {
-    pub const ALL: [Use; 10] = [
+    pub const ALL: [Use; 11] = [
         Use::Docked,
         Use::Notifications,
         Use::Assets,
@@ -89,6 +91,7 @@ impl Use {
         Use::Contacts,
         Use::Fleet,
         Use::Ship,
+        Use::Projects,
     ];
 
     /// What EVE calls what the user allows for it.
@@ -108,6 +111,7 @@ impl Use {
             Use::Clones => &["esi-clones.read_clones.v1"],
             Use::Fleet => &["esi-fleets.read_fleet.v1"],
             Use::Ship => &["esi-location.read_ship_type.v1"],
+            Use::Projects => &["esi-corporations.read_projects.v1"],
         }
     }
 
@@ -136,6 +140,7 @@ impl Use {
             Use::Clones => "home station and jump clones",
             Use::Fleet => "marking fleet commanders",
             Use::Ship => "the ship you fly (Tackled Alert, holds in Mining, Hold Reminder)",
+            Use::Projects => "corporation projects",
         }
     }
 }
@@ -386,6 +391,11 @@ impl Logins {
             held: Mutex::default(),
             known: Mutex::default(),
         })
+    }
+
+    /// ESI, for what needs no login.
+    pub fn api(&self) -> &'static Api {
+        self.api
     }
 
     /// Which logins there are, as last seen. Doesn't wait.

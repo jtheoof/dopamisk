@@ -826,6 +826,19 @@ impl Api {
             .retain(|(c, _), _| *c != character);
     }
 
+    /// Forget what anybody was told about the paths that `gone` picks.
+    pub fn forget_paths(&self, gone: impl Fn(&str) -> bool) {
+        let mut told = self.told.lock().unwrap();
+        told.retain(|(_, path), _| !gone(path));
+    }
+
+    /// The paths of which something is kept.
+    #[cfg(test)]
+    pub fn kept_paths(&self) -> Vec<String> {
+        let told = self.told.lock().unwrap();
+        told.keys().map(|(_, path)| path.clone()).collect()
+    }
+
     pub fn post<T: serde::de::DeserializeOwned>(
         &self,
         path: &str,

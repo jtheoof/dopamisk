@@ -29,7 +29,9 @@ use std::time::{Duration, Instant};
 use gpui::{prelude::*, App, Context, Entity, Task, Window};
 use gpui_kit_assets::IconName;
 
-pub(super) use self::view::menu::of_system as system_menu;
+pub(super) use self::view::menu::{
+    of_system as system_menu, of_system_unasked as system_menu_unasked,
+};
 
 use self::own::Own;
 use super::intel_window::IntelWindow;

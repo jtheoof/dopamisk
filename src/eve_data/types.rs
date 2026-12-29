@@ -184,6 +184,11 @@ impl Types {
         kinds
     }
 
+    /// What a group is called.
+    pub fn group_called(&self, id: u32) -> Option<&str> {
+        self.groups.get(&id).map(|g| g.name.as_str())
+    }
+
     pub fn category_name(&self, id: u32) -> Option<&str> {
         self.categories.get(&id).map(String::as_str)
     }

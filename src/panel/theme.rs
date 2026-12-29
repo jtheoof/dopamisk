@@ -39,6 +39,10 @@ pub mod text {
     pub const TITLE: Pixels = px(24.);
     /// The one number a window is about.
     pub const FIGURE: Pixels = px(30.);
+    /// An opportunity's name, on its card.
+    pub const CARD_TITLE: Pixels = px(17.5);
+    /// A title over a part of the Opportunities window, as in the game.
+    pub const PART: Pixels = px(18.);
     /// How many of something, on the map's plates.
     pub const COUNT: Pixels = px(12.);
     /// A grade in a picture's corner.
@@ -113,10 +117,10 @@ pub mod size {
     /// The Main Window: as wide and high as its list needs, the first time,
     /// and at the least.
     pub const MAIN_W: u32 = 300;
-    pub const MAIN_H: u32 = 472;
-    /// What it needed before Mining, then Notifications, was in the list. Many
-    /// configs have it, as nobody had to choose it.
-    pub const MAIN_H_BEFORE: [u32; 2] = [384, 428];
+    pub const MAIN_H: u32 = 516;
+    /// What it needed before Mining, then Notifications, then Opportunities,
+    /// was in the list. Many configs have it, as nobody had to choose it.
+    pub const MAIN_H_BEFORE: [u32; 3] = [384, 428, 472];
     pub const MAIN_MIN_W: Pixels = px(200.);
     /// The About window, and the app icon in it.
     pub const ABOUT_W: u32 = 440;
@@ -446,6 +450,63 @@ pub mod size {
     pub const SCREEN_EDGE_SHINE: Pixels = px(34.);
     /// The words before each of a notification's details.
     pub const NOTE_LABEL: Pixels = px(76.);
+    /// The Opportunities window, measured in the game: the rail with the
+    /// shelves, closed and open, and a row in it.
+    pub const RAIL: Pixels = px(58.);
+    pub const RAIL_OPEN: Pixels = px(240.);
+    pub const RAIL_ROW: Pixels = px(32.);
+    /// Where a row of the rail begins, its icon, and its name after that.
+    pub const RAIL_INSET: Pixels = px(8.);
+    pub const RAIL_NAME: Pixels = px(40.);
+    /// Between the rail's parts, their titles included.
+    pub const RAIL_PART: Pixels = px(48.);
+    /// The line over a page, with the way back.
+    pub const CRUMB: Pixels = px(32.);
+    /// A card: as high as in the game, how narrow it gets before there's a
+    /// column less, its cut corner, and its last line.
+    pub const CARD_H: Pixels = px(176.);
+    pub const CARD_MIN: Pixels = px(300.);
+    pub const CARD_CUT: Pixels = px(15.);
+    pub const CARD_LAST: Pixels = px(40.);
+    /// How far the light at a card's left edge shines.
+    pub const CARD_SHINE: Pixels = px(12.);
+    /// Its name's lines, and where they begin.
+    pub const CARD_NAME: Pixels = px(83.);
+    pub const CARD_NAME_LINE: Pixels = px(21.);
+    /// The shape behind it, and behind the head of a page.
+    pub const BEHIND_W: Pixels = px(328.);
+    pub const BEHIND_H: Pixels = px(176.);
+    /// The round marks on it, the place, the ring of its progress, and the
+    /// faces of who contributed.
+    pub const CARD_MARK: Pixels = px(20.);
+    pub const CARD_MARK_ICON: Pixels = px(12.);
+    pub const CARD_PLACE: Pixels = px(44.);
+    pub const CARD_CHIP: Pixels = px(20.);
+    pub const CARD_RING: Pixels = px(40.);
+    pub const CARD_RING_WIDE: Pixels = px(4.);
+    pub const CARD_FACE: Pixels = px(22.);
+    /// A corporation's logo over its cards, and on a project's page.
+    pub const CORPORATION_LOGO: Pixels = px(36.);
+    pub const CORPORATION_LOGO_SMALL: Pixels = px(28.);
+    /// A project in the list, where it is and what it pays.
+    pub const PROJECT_ROW: Pixels = px(36.);
+    pub const PROJECT_PLACE: Pixels = px(210.);
+    pub const PROJECT_PAYS: Pixels = px(130.);
+    pub const PROJECT_FACES: Pixels = px(60.);
+    /// The large ring of a project's page, and how much of a limit is given.
+    pub const PROJECT_RING: Pixels = px(72.);
+    pub const PROJECT_METER: Pixels = px(76.);
+    pub const PROJECT_EDGE: Pixels = px(1.);
+    /// Under this width the window has one column of everything.
+    pub const OPPORTUNITIES_NARROW: Pixels = px(560.);
+    /// From these on, a line of the list has room for its place, and for who
+    /// contributed.
+    pub const OPPORTUNITIES_PLACES: Pixels = px(700.);
+    pub const OPPORTUNITIES_FACES: Pixels = px(860.);
+    /// The least its search field gives way to.
+    pub const OPPORTUNITIES_SEARCH: Pixels = px(80.);
+    /// How wide the words of an empty page get.
+    pub const OPPORTUNITIES_WORDS: Pixels = px(340.);
     /// Rift's spacing steps.
     pub const S2: Pixels = px(2.);
     pub const S4: Pixels = px(4.);

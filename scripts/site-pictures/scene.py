@@ -502,6 +502,7 @@ sc = [
     "esi-clones.read_clones.v1",
     "esi-fleets.read_fleet.v1",
     "esi-location.read_ship_type.v1",
+    "esi-corporations.read_projects.v1",
 ]
 (home / "logins").mkdir()
 for who, i in WHO.items():

@@ -222,6 +222,45 @@ impl Keep for Arc<Drawer> {
     }
 }
 
+impl Logins {
+    /// These, in a keyring of their own and with access tokens, at a made-up
+    /// ESI.
+    pub fn made_up(esi: &str, logins: &[Login]) -> Logins {
+        let drawer = Arc::new(Drawer::default());
+        let mut held = HashMap::new();
+        for login in logins {
+            lock(&drawer.records).push(Record {
+                id: login.id,
+                name: login.name.clone(),
+                scopes: login.scopes.clone(),
+                client_id: CLIENT.into(),
+                refresh: Some(Token::new("refresh0".into())),
+                older: Vec::new(),
+            });
+            let access = Access {
+                token: Token::new(format!("access{}", login.id)),
+                until: Instant::now() + Duration::from_secs(600),
+                scopes: login.scopes.clone(),
+            };
+            let one = Held {
+                access: Some(access),
+                ..Held::default()
+            };
+            held.insert(login.id, Arc::new(Mutex::new(one)));
+        }
+        let logins = Logins {
+            api: Box::leak(Box::new(Api::of(esi))),
+            sso: Sso::of(esi),
+            keep: Box::new(drawer),
+            client_id: || Some(CLIENT.into()),
+            held: Mutex::new(held),
+            known: Mutex::default(),
+        };
+        logins.look();
+        logins
+    }
+}
+
 struct World {
     eve: Arc<Mutex<Eve>>,
     drawer: Arc<Drawer>,

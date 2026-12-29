@@ -12,12 +12,13 @@
 
 use std::any::Any;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, App, Context, Entity, FocusHandle, IntoElement, KeystrokeEvent,
-    NavigationDirection, Render, Subscription, Window,
+    div, prelude::*, App, Context, Entity, FocusHandle, Global, IntoElement, KeystrokeEvent,
+    NavigationDirection, Render, Subscription, WeakEntity, Window, WindowId,
 };
 
 use super::app::Panel;
@@ -277,6 +278,14 @@ impl Trail {
         self.behind.last_mut()
     }
 
+    /// Whether there's a place that way.
+    fn leads(&self, way: NavigationDirection) -> bool {
+        match way {
+            NavigationDirection::Back => !self.behind.is_empty(),
+            NavigationDirection::Forward => !self.ahead.is_empty(),
+        }
+    }
+
     /// Go back or forward, to the first place that `visit` gets to. Whether
     /// there was one.
     fn go(&mut self, way: NavigationDirection, mut visit: impl FnMut(&Stop) -> Arrival) -> bool {
@@ -338,6 +347,30 @@ struct Arrived {
     stayed: bool,
 }
 
+/// The walk of each window, for buttons of a window's own.
+#[derive(Default)]
+struct Walks(HashMap<WindowId, WeakEntity<Walk>>);
+
+impl Global for Walks {}
+
+fn walk_of(window: &Window, cx: &App) -> Option<Entity<Walk>> {
+    let walks = cx.try_global::<Walks>()?;
+    walks.0.get(&window.window_handle().window_id())?.upgrade()
+}
+
+/// Whether there's a place to go to that way.
+pub fn can_go(way: NavigationDirection, window: &Window, cx: &App) -> bool {
+    let walk = walk_of(window, cx);
+    walk.is_some_and(|walk| walk.read(cx).trail.as_ref().is_some_and(|t| t.leads(way)))
+}
+
+/// What the mouse's side buttons do, for a button.
+pub fn go(way: NavigationDirection, window: &mut Window, cx: &mut App) {
+    if let Some(walk) = walk_of(window, cx) {
+        walk.update(cx, |walk, cx| walk.go(way, window, cx));
+    }
+}
+
 impl Walk {
     /// To be made before the window's views: it has to look first, to know
     /// what had the keyboard.
@@ -377,6 +410,13 @@ impl Walk {
                 }),
             ];
             subs.extend(screens);
+            let id = here.window_id();
+            let this = cx.weak_entity();
+            cx.default_global::<Walks>().0.insert(id, this);
+            cx.on_release(move |_, cx| {
+                cx.default_global::<Walks>().0.remove(&id);
+            })
+            .detach();
             Walk {
                 panel: p,
                 of,
@@ -416,13 +456,9 @@ impl Walk {
     }
 
     fn go(&mut self, way: NavigationDirection, window: &mut Window, cx: &mut Context<Self>) {
-        let nowhere = |t: &Trail| match way {
-            NavigationDirection::Back => t.behind.is_empty(),
-            NavigationDirection::Forward => t.ahead.is_empty(),
-        };
         // What changed until now is seen first.
         self.look(window, cx);
-        if self.trail.as_ref().is_none_or(nowhere) {
+        if !self.trail.as_ref().is_some_and(|t| t.leads(way)) {
             return;
         }
         // As when another screen is picked: what's typed in a setting counts.

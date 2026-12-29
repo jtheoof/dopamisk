@@ -45,6 +45,7 @@ mod places;
 mod preview_common;
 mod preview_layout;
 mod preview_positions;
+mod projects;
 mod scanner;
 mod source;
 mod standings;

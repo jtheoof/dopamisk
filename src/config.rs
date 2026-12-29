@@ -384,6 +384,9 @@ pub struct Config {
     /// The Notifications window.
     #[serde(default)]
     pub notifications: NotificationSettings,
+    /// The Opportunities window.
+    #[serde(default)]
+    pub opportunities: OpportunitySettings,
     /// The filters in Assets.
     #[serde(default)]
     pub assets: AssetSettings,
@@ -566,6 +569,40 @@ pub enum IntelKind {
     Dopamisk,
     /// Wormholes that the player's characters found.
     OwnFinds,
+}
+
+/// How the Opportunities window lists the projects. Nothing of the projects
+/// themselves is kept: see `crate::projects`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OpportunitySettings {
+    /// A line for each, not a card.
+    pub list: bool,
+    pub sort: OpportunitySort,
+    /// The tab with those that a character contributed to.
+    pub active: bool,
+    /// The filters that are on: only those that pay ISK, that one contributed
+    /// to, that still take something, and that are so many jumps away.
+    pub pays: bool,
+    pub given: bool,
+    pub open: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub within: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OpportunitySort {
+    #[default]
+    Name,
+    /// The nearest to its end first.
+    Progress,
+    /// The most ISK first.
+    Reward,
+    Distance,
+    /// The first to expire first.
+    Expires,
+    Newest,
 }
 
 /// What the Notifications window lists, and how.
@@ -1720,6 +1757,7 @@ impl Config {
             scanner: ScannerSettings::default(),
             mining: MiningSettings::default(),
             notifications: NotificationSettings::default(),
+            opportunities: OpportunitySettings::default(),
             assets: AssetSettings::default(),
             windows: BTreeMap::new(),
         }
@@ -2262,6 +2300,7 @@ mod tests {
             scanner: ScannerSettings::default(),
             mining: MiningSettings::default(),
             notifications: NotificationSettings::default(),
+            opportunities: OpportunitySettings::default(),
             assets: AssetSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 1000,
@@ -2338,6 +2377,7 @@ mod tests {
             scanner: ScannerSettings::default(),
             mining: MiningSettings::default(),
             notifications: NotificationSettings::default(),
+            opportunities: OpportunitySettings::default(),
             assets: AssetSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 1000,
@@ -2413,6 +2453,7 @@ mod tests {
             scanner: ScannerSettings::default(),
             mining: MiningSettings::default(),
             notifications: NotificationSettings::default(),
+            opportunities: OpportunitySettings::default(),
             assets: AssetSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 4147,
