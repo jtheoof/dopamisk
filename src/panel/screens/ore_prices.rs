@@ -18,10 +18,13 @@ use crate::panel::kit::{
 use crate::panel::theme::{color, size, text, tokens};
 
 /// After where they're from.
-pub const NOT_PAID: &str = "They aren't what a buyer pays.";
+const NOT_PAID: &str = "They aren't what a buyer pays.";
 const PRICES_HELP: &str = "Compressed: what the ore brings once it's compressed, one unit for \
      one, as raw ore is hardly traded. Raw: for a buyer who takes it as it's mined.";
 const PAYS_HELP: &str = "How much of the average price the buyer pays, from 1 to 200%.";
+/// The same in the Mining window, where there's less room.
+const IN_LINE_PRICES: &str = "Compressed: sold compressed\nRaw: sold as mined";
+const IN_LINE_PAYS: &str = "Share of EVE's average";
 
 type Get = Rc<dyn Fn(&App) -> Terms>;
 type Set = Rc<dyn Fn(Terms, &mut App)>;
@@ -149,11 +152,10 @@ impl Render for OrePrices {
                 .text_color(color(t.text_secondary))
                 .child(says)
         };
-        let from = self.crew.read(cx).prices_from();
-        let help = format!("{from} {NOT_PAID} {PRICES_HELP}");
-        let prices_help = HelpIcon::new("ore-prices-help", help);
-        let pays_help = HelpIcon::new("buyer-pays-help", PAYS_HELP);
         if self.in_line {
+            // The link that opens it has where they're from.
+            let prices_help = HelpIcon::new("ore-prices-help", IN_LINE_PRICES);
+            let pays_help = HelpIcon::new("buyer-pays-help", IN_LINE_PAYS);
             let pair = || div().flex().flex_none().items_center().gap(size::S8);
             return row()
                 .gap_x(size::S24)
@@ -171,6 +173,10 @@ impl Render for OrePrices {
                         .child(pays_help),
                 );
         }
+        let from = self.crew.read(cx).prices_from();
+        let help = format!("{from} {NOT_PAID} {PRICES_HELP}");
+        let prices_help = HelpIcon::new("ore-prices-help", help);
+        let pays_help = HelpIcon::new("buyer-pays-help", PAYS_HELP);
         div()
             .flex()
             .flex_col()

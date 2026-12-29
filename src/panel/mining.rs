@@ -327,8 +327,8 @@ impl Mining {
                     None => {
                         self.asking = Some(scan);
                         tell(
-                            "Which system is this scan of?",
-                            "Say it in the Mining window.",
+                            "Which system is this scan from?",
+                            "Answer in the Mining window.",
                         );
                         cx.notify();
                     }
@@ -353,7 +353,7 @@ impl Mining {
             Copied::Hold(_) => {}
             Copied::Unclear => tell(
                 "Not all of this table could be read",
-                "So none of it is on the map. Set its page up in Dopamisk's settings, under \
+                "Nothing was added to the map. Set up the page in Dopamisk's settings, under \
                  Mining: New Website.",
             ),
             Copied::Table(reports) => {
@@ -714,7 +714,7 @@ impl Mining {
             return;
         };
         let before = learned.confirm(&there, &fresh.scan.survey);
-        let says = format!("Kept for {}.", all_of(there.site));
+        let says = format!("Amounts kept for {}.", all_of(there.site));
         let named = fresh
             .site
             .is_none()
@@ -819,7 +819,7 @@ impl Mining {
     fn took(&mut self, what: String, undo: Undo, cx: &mut Context<Self>) {
         tell(
             &what,
-            "On the map, as copied. Undo it in the Mining window, under Sites.",
+            "It's on the map now. You can undo this in the Mining window, under Sites.",
         );
         self.taken = Some(Taken {
             says: format!("{what} copied."),

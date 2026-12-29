@@ -9,7 +9,7 @@ use super::{named, number, rock, MiningWindowView, Pictures};
 use crate::clock::ago;
 use crate::eve_data::contents::Known;
 use crate::map::mining::state;
-use crate::mining::full::{amount, each_m3, from, source, up_to};
+use crate::mining::full::{amount, brief, each_m3, source, up_to};
 use crate::mining::price::Prices;
 use crate::mining::tally::Amount;
 use crate::mining::words::{name, short};
@@ -20,7 +20,7 @@ use crate::panel::theme::{color, size, text, tokens};
 use crate::panel_bridge::{self, UiRequest};
 
 const TITLE: &str = "Full Site";
-const THERE: &str = "Copy a survey scan: it takes the place of this, and the session begins.";
+const THERE: &str = "Copy a survey scan to start a session here.";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FullShown {
@@ -31,7 +31,7 @@ pub struct FullShown {
     says: String,
     /// Whose word its amounts are, if that matters, and what that means.
     source: Option<String>,
-    from: String,
+    brief: Option<String>,
     /// The player's scans say them.
     is_scanned: bool,
     pub ores: Vec<FullOre>,
@@ -69,9 +69,9 @@ impl FullShown {
         FullShown {
             large,
             small,
-            says: format!("{}, {}, said {said} ago", site.name, state(site, now)),
+            says: format!("{}, {}, reported {said} ago", site.name, state(site, now)),
             source: source(&full.holds),
-            from: from(&full.holds),
+            brief: brief(&full.holds),
             is_scanned: full.holds.known != Known::Table,
             ores,
             place: full.place,
@@ -118,7 +118,7 @@ impl MiningWindowView {
                     .child(
                         div()
                             .id("full-worth")
-                            .tip(full.from.clone())
+                            .when_some(full.brief.clone(), |d, brief| d.tip(brief))
                             .truncate()
                             .text_size(text::FIGURE)
                             .line_height(size::FIGURE_LINE)
@@ -131,7 +131,10 @@ impl MiningWindowView {
                     }))
                     .children(full.source.clone().map(|source| {
                         let source = Truncated::new("full-source", source);
-                        quiet().child(source.note(full.from.clone()))
+                        quiet().child(match full.brief.clone() {
+                            Some(brief) => source.note(brief),
+                            None => source,
+                        })
                     }))
                     .child(quiet().child(Truncated::new("full-says", full.says.clone()))),
             );
@@ -144,7 +147,6 @@ impl MiningWindowView {
         let mining = self.shared.mining.clone();
         let forget = full.is_scanned.then(|| {
             Button::new("forget-scanned", "Forget Scanned Amounts")
-                .tip("What's known without your scans counts again")
                 .on_click(move |_, _, cx| mining.update(cx, |m, cx| m.forget_scanned(cx)))
         });
         let there = div()
@@ -211,9 +213,7 @@ impl MiningWindowView {
     ) -> Table {
         let mut columns = vec![
             TableColumn::new("Ore", size::MINING_NAME).grow(),
-            TableColumn::new("ISK", size::MINING_AMOUNT)
-                .tip("All of it, at the prices in Settings, under Mining")
-                .right(),
+            TableColumn::new("ISK", size::MINING_AMOUNT).right(),
         ];
         // In the order of a session's.
         if !narrow {
@@ -237,7 +237,7 @@ impl MiningWindowView {
                     true => short(n),
                     false => "–".into(),
                 };
-                let why = |n: f64| (n <= 0.).then_some("EVE has no price for it");
+                let why = |n: f64| (n <= 0.).then_some("No price in EVE");
                 match if narrow && i == 2 { 3 } else { i } {
                     0 => {
                         let called = name(ore.id);

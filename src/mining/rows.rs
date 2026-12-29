@@ -80,7 +80,7 @@ impl<C: Default + Column> Default for Sort<C> {
 pub trait Column: Copy + PartialEq {
     fn title(self) -> &'static str;
     /// What it says, in a tooltip.
-    fn help(self) -> &'static str;
+    fn help(self) -> Option<&'static str>;
     fn is_number(self) -> bool;
 }
 
@@ -127,25 +127,11 @@ impl Column for OreColumn {
         }
     }
 
-    fn help(self) -> &'static str {
+    fn help(self) -> Option<&'static str> {
         match self {
-            OreColumn::Ore => "The bar is how much of it is left",
-            OreColumn::Left => {
-                "What's left of the scan, in m³, less what your characters mined since"
-            }
-            OreColumn::Share => "How much of it is left",
-            OreColumn::Isk => {
-                "What's left, at the prices chosen above. * EVE has none for it: it's at the \
-                 other one, raw or compressed."
-            }
-            OreColumn::Each => {
-                "What a m³ of it is worth, at the prices chosen above. * EVE has none for it: \
-                 it's at the other one, raw or compressed."
-            }
-            OreColumn::Mined => "What your characters mined of it this session, in m³",
-            OreColumn::Others => {
-                "What's gone and your characters didn't mine, in m³, up to the last scan"
-            }
+            OreColumn::Left | OreColumn::Mined => Some("In m³"),
+            OreColumn::Others => Some("In m³, as of the last scan"),
+            OreColumn::Ore | OreColumn::Share | OreColumn::Isk | OreColumn::Each => None,
         }
     }
 
@@ -167,23 +153,12 @@ impl Column for MinerColumn {
         }
     }
 
-    fn help(self) -> &'static str {
+    fn help(self) -> Option<&'static str> {
         match self {
-            MinerColumn::Pilot => "Green: mining. Orange: a hold to empty. Grey: stopped.",
-            MinerColumn::Ship => "Known once a login allows Dopamisk to see the ship",
-            MinerColumn::Pace => {
-                "At the pace of the last 10 minutes. ~ They just began: it's of their first rounds."
-            }
-            MinerColumn::Isk => {
-                "At the pace of the last 10 minutes, at the prices chosen above. ~ They just \
-                 began: it's of their first rounds."
-            }
-            MinerColumn::Mined => "This session, in m³",
-            MinerColumn::Hold => {
-                "How full the mining hold is. Known after the first compression or full hold, \
-                 or once you copy the hold in EVE or clear it here."
-            }
-            MinerColumn::Room => "How much is in the mining hold and how much it takes, in m³",
+            MinerColumn::Pace | MinerColumn::Isk => Some("Last 10 minutes"),
+            MinerColumn::Mined | MinerColumn::Room => Some("In m³"),
+            // The colours of the first are in a legend.
+            MinerColumn::Pilot | MinerColumn::Ship | MinerColumn::Hold => None,
         }
     }
 
@@ -194,10 +169,8 @@ impl Column for MinerColumn {
 
 const NONE: &str = "–";
 /// Of a hold.
-pub const AT_LEAST: &str = "At least: what was in it before isn't known. Copy the hold in EVE \
-                            (Ctrl+A, Ctrl+C) for the exact amount.";
-pub const UNKNOWN: &str = "Not known. Copy the hold in EVE (Ctrl+A, Ctrl+C), or clear it here if \
-                           it's empty.";
+pub const AT_LEAST: &str = "At least\nCopy the hold in EVE for the exact amount";
+pub const UNKNOWN: &str = "Copy the hold in EVE, or clear it if it's empty";
 
 fn amount(n: Option<f64>) -> String {
     n.filter(|n| *n > 0.).map_or(NONE.into(), short)
@@ -335,14 +308,13 @@ impl Ore {
         }
     }
 
-    /// Why there's a dash in a column.
-    pub fn why(&self, column: OreColumn) -> &'static str {
+    /// Why there's a dash in a column, where the row's tooltip doesn't tell.
+    pub fn why(&self, column: OreColumn) -> Option<&'static str> {
         match column {
-            OreColumn::Mined => "Your characters mined none of it this session",
-            OreColumn::Others => "By the scans, others mined none of it",
-            OreColumn::Isk if self.is_gone() => "None of it is left",
-            OreColumn::Isk | OreColumn::Each if self.each.is_none() => "EVE has no price for it",
-            _ => "It isn't in a survey scan: how much there is isn't known",
+            OreColumn::Mined | OreColumn::Others => None,
+            OreColumn::Isk if self.is_gone() => None,
+            OreColumn::Isk | OreColumn::Each if self.each.is_none() => Some("No price in EVE"),
+            _ => Some("Not in a survey scan"),
         }
     }
 
@@ -427,23 +399,19 @@ impl Miner {
         let is_dash = says == NONE;
         Some(match column {
             MinerColumn::Pace | MinerColumn::Isk => match of.rate {
-                None if of.rate_in.is_some() => {
-                    "They just began: a pace is known after 5 minutes of mining, or sooner"
-                }
-                Some(rate) if rate.is_early => {
-                    "They just began: it's of their first rounds, and gets better"
-                }
+                None if of.rate_in.is_some() => "Within 5 minutes",
+                Some(rate) if rate.is_early => "Rough, just started",
                 _ if !is_dash => return None,
-                Some(rate) if rate.m3 > 0. => "EVE has no price for what they mine",
-                None if ended => "They mined too shortly for a pace",
-                _ => "They aren't mining: nothing came in for 10 minutes",
+                Some(rate) if rate.m3 > 0. => "No price in EVE",
+                None if ended => "Mined too briefly",
+                _ => "Not mining",
             },
             MinerColumn::Room | MinerColumn::Hold if self.is_at_least() && !of.full => AT_LEAST,
             _ if !is_dash => return None,
-            MinerColumn::Ship => "Known once a login allows Dopamisk to see the ship",
-            MinerColumn::Mined => "They mined nothing this session",
+            MinerColumn::Ship => "Needs a login",
+            MinerColumn::Mined => return None,
             MinerColumn::Hold if self.hold.as_ref().is_some_and(|h| h.m3.is_some()) => {
-                "How much the hold takes isn't known: set its size in the row's details"
+                "Hold size unknown"
             }
             _ => UNKNOWN,
         })
@@ -634,7 +602,8 @@ mod tests {
         ];
         for column in all {
             assert_eq!(miner.says(column), "–");
-            assert!(miner.why(column, false).is_some());
+            let tells = column != MinerColumn::Mined;
+            assert_eq!(miner.why(column, false).is_some(), tells);
         }
         // The first minutes are counted down.
         miner.of.rate_in = Some(170);
@@ -652,15 +621,14 @@ mod tests {
         miner.of.rate = Some(rate);
         assert_eq!(miner.says(MinerColumn::Pace), "71k");
         assert_eq!(miner.why(MinerColumn::Pace, false), None);
-        let price = Some("EVE has no price for what they mine");
+        let price = Some("No price in EVE");
         assert_eq!(miner.why(MinerColumn::Isk, false), price);
         let known = ore("Arkonor", None, Some(5e6));
         assert_eq!(known.says(OreColumn::Each), "157");
         let unknown = ore("Arkonor", Some((500., 1_000.)), None);
-        assert_eq!(unknown.why(OreColumn::Isk), "EVE has no price for it");
-        assert!(known
-            .why(OreColumn::Left)
-            .starts_with("It isn't in a survey scan"));
+        assert_eq!(unknown.why(OreColumn::Isk), Some("No price in EVE"));
+        assert_eq!(unknown.why(OreColumn::Others), None);
+        assert_eq!(known.why(OreColumn::Left), Some("Not in a survey scan"));
     }
 
     #[test]

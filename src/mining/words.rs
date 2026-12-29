@@ -171,7 +171,7 @@ fn of_mined(summary: &Summary, now: i64) -> Head {
         small: small.join(", "),
         each: None,
         time: (since >= 60).then(|| ago(since - since % 60)),
-        note: "For what is left, copy a survey scan".into(),
+        note: "Copy a survey scan to see what's left".into(),
     }
 }
 

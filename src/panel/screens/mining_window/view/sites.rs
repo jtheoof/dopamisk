@@ -16,7 +16,7 @@ use super::{on_row, that_fit, MiningWindowView, Pictures};
 use crate::eve_data::universe;
 use crate::map::mining::{capital, state};
 use crate::mining::book::{Back, Now, Site, Source};
-use crate::mining::full::{amount, each_there, from, source, up_to};
+use crate::mining::full::{amount, brief, each_there, source, up_to};
 use crate::mining::price::Prices;
 use crate::mining::settings::{Filter, WITHINS};
 use crate::mining::words::short;
@@ -190,7 +190,7 @@ impl SitesShown {
                     key: (at, site.name.clone(), *nth),
                     // How much of it is left isn't known: no more than all.
                     full: full.filter(|_| site.now.is_available()),
-                    why: holds.filter(|full| source(full).is_some()).map(from),
+                    why: holds.filter(|full| source(full).is_some()).and_then(brief),
                     each: each_there(site, prices),
                     now: now_says(site, now),
                     copied: site.words.iter().any(|w| w.source.is_copied()),
@@ -314,20 +314,13 @@ impl Column {
         }
     }
 
-    fn help(self) -> &'static str {
+    fn help(self) -> Option<&'static str> {
         match self {
-            Column::Site => "The nearest system first, and in it what pays the most a m³",
-            Column::Id => "What the Probe Scanner calls it",
-            Column::Full => {
-                "What it holds when nobody mined there yet: how much is left isn't known"
-            }
-            Column::Each => "What a m³ of its ore is worth on average",
-            Column::Now => "Whether it's there, or when it's back",
-            Column::Source => {
-                "Who knows of it: circles are your scan, the globe is a website or a copied \
-                 table. If they disagree, the bright one counts."
-            }
-            Column::Remove => "",
+            Column::Full => Some("Before anybody mines"),
+            Column::Source => Some(
+                "Circle: your scan\nGlobe: website or copied table\nBright: the one that counts",
+            ),
+            _ => None,
         }
     }
 }
@@ -611,11 +604,11 @@ impl MiningWindowView {
                  sovereignty hub's upgrades work too.",
             ))
             .child(line(
-                "Or let a website tell of them, with the time each is back.",
+                "Or add a website that lists them and when each is back.",
             ))
             .child(new)
             .child(Note::new(
-                "A click on a site then shows what's in it, before anybody is there.",
+                "Then click a site to see what's in it before you fly there.",
                 Tone::Secondary,
             ))
             .into_any_element()
@@ -666,8 +659,8 @@ impl MiningWindowView {
         let titles = columns.iter().map(|&(column, wide)| {
             let title = TableColumn::new(column.title(), wide).unsortable();
             let title = match column.help() {
-                "" => title,
-                help => title.tip(help),
+                Some(help) => title.tip(help),
+                None => title,
             };
             match column {
                 Column::Site => title.grow(),
@@ -825,7 +818,7 @@ impl MiningWindowView {
                     .active(|s| s.bg(color(t.pressed)))
                     .role(Role::Button)
                     .aria_label(format!("Remove {}", site.name))
-                    .tip("Remove Copied Data (Delete)")
+                    .tip("Remove (Delete)")
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         let _ = view.update(cx, |v, cx| v.remove_row(row, cx));

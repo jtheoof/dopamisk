@@ -208,7 +208,7 @@ impl RenderOnce for Tabs {
                     d.flex_shrink(1.)
                         .w(whole)
                         .min_w(least)
-                        .tip(name.tip.clone())
+                        .when(!name.tip.is_empty(), |d| d.tip(name.tip.clone()))
                 })
                 .when_some(menu, |d, menu| {
                     d.on_mouse_down(

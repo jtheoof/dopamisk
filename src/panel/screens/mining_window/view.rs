@@ -39,19 +39,22 @@ use crate::panel::kit::{
     Choice, Choices, ContextMenu, InputState, Legend, Link, Note, Page, Part, Table, TableCell,
     TableColumn, TableScroll, Tabs, Tip as _, Tone, Truncated, ROW,
 };
-use crate::panel::mining::{Mining, COPIES, FULL, SITES};
+use crate::panel::mining::{Mining, FULL, SITES};
 use crate::panel::pilots::{Drawn, Viewer};
-use crate::panel::screens::ore_prices::{OrePrices, NOT_PAID};
+use crate::panel::screens::ore_prices::OrePrices;
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, size, text, tokens, GONE};
 use crate::panel::tokens::Tokens;
 use crate::pilots::pictures::Picture;
 
+/// What there is to paste, a line each.
+const PASTES: &str = "Survey scan\nMining hold\nProbe Scanner results\n\
+                      Sovereignty hub upgrades\nTable of mining sites";
 /// Of what others mined.
-const OTHERS: &str = "What's gone and your characters didn't mine, up to the last scan";
+const OTHERS: &str = "As of the last scan";
 /// What was mined and what's left change by themselves.
 const TICK: Duration = Duration::from_secs(1);
-const HOW: &str = "For what's left, scan in EVE, expand all ores in the results, click one, \
+const HOW: &str = "To see what's left, run a survey scan in EVE, expand all the ores, click one, \
                    then press Ctrl+A and Ctrl+C.";
 
 /// All that's shown but the pictures: it's drawn again when this changes.
@@ -354,13 +357,13 @@ impl MiningWindowView {
         let left = summary.left.as_ref();
         let first = left.filter(|left| left.first < left.scanned);
         let first = first.map_or(String::new(), |left| {
-            format!(" · First at {}", at(left.first, now))
+            format!(" · First scan at {}", at(left.first, now))
         });
         let closed = left.map_or(&[][..], |left| &left.closed);
         let closed = match closed {
             [] => String::new(),
-            [ore] => format!(" · {} was closed", name(*ore)),
-            _ => format!(" · {} ores were closed", closed.len()),
+            [ore] => format!(" · {} wasn't expanded", name(*ore)),
+            _ => format!(" · {} ores weren't expanded", closed.len()),
         };
         let others = left.and_then(|left| left.others.as_ref());
         let parts = left.zip(others).map(|(left, others)| {
@@ -522,9 +525,9 @@ impl MiningWindowView {
         };
         let who = self.selected.clone();
         let (paste, session) = (self.state.clone(), self.state.clone());
-        let named = |label: &str, tip: &str| match icons_only {
-            true => format!("{label}\n{tip}"),
-            false => tip.to_string(),
+        let pastes = match icons_only {
+            true => format!("Paste\n{PASTES}"),
+            false => PASTES.to_string(),
         };
         let tabs = &self.shown.tabs;
         let ids: Rc<[u64]> = tabs.iter().map(|tab| tab.id).collect();
@@ -573,35 +576,21 @@ impl MiningWindowView {
             .child(
                 div().flex_none().child(
                     ButtonRow::new()
+                        .button(button("paste", icons::PASTE, "Paste").tip(pastes).on_click(
+                            move |_, _, cx| {
+                                let who = who.clone();
+                                paste.update(cx, |s, cx| s.paste(who, cx))
+                            },
+                        ))
                         .button(
-                            button("paste", icons::PASTE, "Paste")
-                                .tip(named("Paste", COPIES))
-                                .on_click(move |_, _, cx| {
-                                    let who = who.clone();
-                                    paste.update(cx, |s, cx| s.paste(who, cx))
-                                }),
+                            button("new-session", icons::NEW_SESSION, "New Session").on_click(
+                                move |_, _, cx| session.update(cx, |s, cx| s.new_session(cx)),
+                            ),
                         )
                         .button(
-                            button("new-session", icons::NEW_SESSION, "New Session")
-                                .tip(named(
-                                    "New Session",
-                                    "Ends this one and opens an empty tab. A session also begins \
-                                     by itself, with a survey scan or ore after an hour without, \
-                                     or after four if somebody unloaded in a station.",
-                                ))
-                                .on_click(move |_, _, cx| {
-                                    session.update(cx, |s, cx| s.new_session(cx))
-                                }),
-                        )
-                        .button(
-                            button("hold-reminder", icons::ALERTS, "Hold Reminder")
-                                .tip(named(
-                                    "Hold Reminder",
-                                    "A sound before a hold is full: in Settings, under Mining",
-                                ))
-                                .on_click(|_, _, cx| {
-                                    crate::panel::app::show_screen("Hold Reminder", cx)
-                                }),
+                            button("hold-reminder", icons::ALERTS, "Hold Reminder").on_click(
+                                |_, _, cx| crate::panel::app::show_screen("Hold Reminder", cx),
+                            ),
                         ),
                 ),
             )
@@ -615,12 +604,11 @@ impl MiningWindowView {
             .collect();
         let mark = if others.is_empty() { "" } else { "*" };
         let others = (!others.is_empty()).then(|| {
-            let (none, other) = match self.shown.terms.prices {
-                Priced::Compressed => ("compressed", "raw"),
-                Priced::Raw => ("raw", "compressed"),
+            let other = match self.shown.terms.prices {
+                Priced::Compressed => "Raw",
+                Priced::Raw => "Compressed",
             };
-            let names = others.join(", ");
-            format!("\n* EVE has no {none} price for {names}: it's counted at the {other} one.")
+            format!("\n* {other} price: {}", others.join(", "))
         });
         let says = format!("{}{mark}", self.shown.terms.says());
         let is_plain = says == self.shown.terms.prices.label();
@@ -629,8 +617,7 @@ impl MiningWindowView {
             Room::Tight | Room::Least => says,
             Room::Enough => format!("Prices: {says}"),
         };
-        let from = self.shared.crew.read(cx).prices_from();
-        let tip = format!("{from} {NOT_PAID}{}", others.unwrap_or_default());
+        let tip = format!("EVE's average, not Jita{}", others.unwrap_or_default());
         let view = cx.weak_entity();
         let toggle = move |cx: &mut App| {
             let _ = view.update(cx, |v, cx| {
@@ -744,8 +731,8 @@ impl MiningWindowView {
     fn no_pace(&self) -> (String, &'static str) {
         let shown = &self.shown;
         match &shown.soon {
-            Some(soon) => (soon.clone(), "Known after 5 minutes of mining, or sooner"),
-            None if shown.ended => ("–".into(), "Nobody mined for long enough"),
+            Some(soon) => (soon.clone(), "Within 5 minutes"),
+            None if shown.ended => ("–".into(), "Mined too briefly"),
             None => ("–".into(), "Nobody is mining"),
         }
     }
@@ -1111,7 +1098,11 @@ impl MiningWindowView {
         let parted = self.is_parted();
         let sorted = columns.iter().position(|(c, _)| *c == sort.by);
         let drawn = columns.iter().map(|&(column, wide)| {
-            let title = TableColumn::new(column.title(), wide).tip(column.help());
+            let title = TableColumn::new(column.title(), wide);
+            let title = match column.help() {
+                Some(help) => title.tip(help),
+                None => title,
+            };
             match column.is_number() {
                 true => title.right(),
                 false => title.grow(),
@@ -1168,7 +1159,7 @@ impl MiningWindowView {
                     }
                     _ if gone && says != "–" => TableCell::Secondary(says.into()),
                     column => {
-                        let why = (says == "–").then(|| ore.why(column));
+                        let why = (says == "–").then(|| ore.why(column)).flatten();
                         number((column.title(), row), says, why, lit, t)
                     }
                 }
@@ -1212,20 +1203,25 @@ impl MiningWindowView {
         room: Pixels,
         page: Option<Page>,
         pictures: &Arc<Pictures>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Table {
+        let t = tokens(window, cx);
         let (ended, holds) = (self.shown.ended, self.shown.holds);
         let columns = miner_columns(room, holds);
         let sort = self.shared.config(cx).mining.miners;
         let sorted = columns.iter().position(|(c, _)| *c == sort.by);
         let drawn = columns.iter().map(|&(column, wide)| {
             let help = match column {
-                MinerColumn::Pace | MinerColumn::Isk if ended => {
-                    "On average, from their first ore of the session to the last"
-                }
+                MinerColumn::Pace | MinerColumn::Isk if ended => Some("Session average"),
                 _ => column.help(),
             };
-            let title = TableColumn::new(column.title(), wide).tip(help);
+            let title = TableColumn::new(column.title(), wide);
+            let title = match (column, help) {
+                (MinerColumn::Pilot, _) => title.legend(how_they_do(t)),
+                (_, Some(help)) => title.tip(help),
+                (_, None) => title,
+            };
             match column {
                 MinerColumn::Pilot => title.grow(),
                 MinerColumn::Ship | MinerColumn::Hold => title,
@@ -1348,7 +1344,7 @@ fn which_of(mining: &Mining) -> Option<usize> {
 
 fn asks_whose(crew: &Crew) -> Option<String> {
     let m3 = short(volume(crew.asking.as_ref()?));
-    Some(format!("Whose {m3} m³ of ore is this?"))
+    Some(format!("Whose hold is this? {m3} m³ of ore"))
 }
 
 /// Those there were stay where they were, and new ones come after them.
@@ -1494,15 +1490,15 @@ fn number(
     chosen: bool,
     t: Tokens,
 ) -> TableCell {
-    let Some(why) = why else {
-        return TableCell::Text(says.into());
-    };
     let is_none = says == "–" || says.starts_with("in ");
+    if why.is_none() && !is_none {
+        return TableCell::Text(says.into());
+    }
     let says = div()
         .id(id)
         .when(is_none, |d| on_row(d, color(t.text_secondary), chosen, t))
         .child(says)
-        .tip(why);
+        .when_some(why, |d, why| d.tip(why));
     TableCell::Element(says.into_any_element())
 }
 
@@ -1563,6 +1559,17 @@ fn ink(miner: &Miner, t: Tokens) -> Hsla {
     }
 }
 
+/// The same, for a tooltip.
+fn how_they_do(t: Tokens) -> Legend {
+    let of = |ink, says: &str| (Some(color(ink)), says.to_string());
+    let all = [
+        of(t.positive, "Mining"),
+        of(t.act_on, "Hold full or nearly full"),
+        of(t.border_field, "Stopped"),
+    ];
+    Legend::new(MinerColumn::Pilot.title(), all.to_vec())
+}
+
 /// A round portrait in a ring that says how they do.
 fn face(picture: Option<&Arc<RenderImage>>, miner: &Miner, t: Tokens) -> Div {
     ringed_face(picture.cloned(), ink(miner, t), t)
@@ -1585,7 +1592,8 @@ fn hold(miner: &Miner, says: String, chosen: bool, t: Tokens) -> AnyElement {
             .child(says);
         let dash = on_row(dash, color(t.text_secondary), chosen, t);
         let why = miner.why(MinerColumn::Hold, false);
-        return dash.tip(why.unwrap_or_default()).into_any_element();
+        let dash = dash.when_some(why, |d, why| d.tip(why));
+        return dash.into_any_element();
     };
     let ink = match near {
         true => color(t.act_on),
@@ -1655,8 +1663,8 @@ impl Render for MiningWindowView {
             let page = div().flex().flex_col().h_full();
             page.child(lines).child(line()).child(full)
         } else if nothing {
-            let waits = "It begins by itself, when one of your characters mines or you copy a \
-                         survey scan.";
+            let waits = "A session starts by itself when one of your characters mines or you \
+                         copy a survey scan.";
             let empty = div().flex_1().min_h_0();
             let empty = empty.child(middle("Nobody Is Mining", [waits, HOW], window, cx));
             let page = div().flex().flex_col().h_full();
@@ -1693,7 +1701,7 @@ impl Render for MiningWindowView {
                     .child(Note::new("Nobody is mining yet.", Tone::Secondary))
                     .into_any_element(),
                 false => self
-                    .miners(each, page(above), &pictures, cx)
+                    .miners(each, page(above), &pictures, window, cx)
                     .into_any_element(),
             };
             // As high as its rows where all scrolls, and otherwise between
