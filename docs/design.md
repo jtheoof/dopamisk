@@ -319,7 +319,7 @@ the shadow optional anyway.
 | `positive` | `#8dc169` | gains, "clear", success |
 | `negative` | `#ff5056` | hostiles, losses, errors, blocking conditions (measured `#ff454b`, 4.4 on Nord's surface: a step lighter) |
 | `friend` | `#6ea8ff` | who's with the player, and how many: ours, as EVE's blues are too dark to read. Near `primary` in some themes, so a name in it always has its flag |
-| `mine`, `others` | half `primary` on the surface, `#c9b28f` | what the player's characters and others mined of a site, beside what's left of it in `primary`; always with a word |
+| `mine`, `others` | `#b48cf0`, `#a3a8aa` | what the player's characters and others mined of a site, beside what's left of it in `primary`; always with a word. The violet is the same in every theme, or `#5fd39a` where `primary` is much like it |
 | `warning` | theme `warning` seed | caution, destructive menu items (the orange `!` on Close) |
 | `act-on`, `act-on-ink` | `#f39058`, `#0b0e14` | what to act on, such as a full hold, and words on a ground of it; the same in every theme, as a theme's `warning` can be too dark to read. With a sign or words, never the colour alone |
 | `alarm` | `#ff5056` | one of the player's characters is held; the same in every theme |
@@ -1208,7 +1208,8 @@ long instead, "in 3m".
 and the miners are side by side, under it the miners come below. Beside the line between
 them each has the padding of the window's edges, so that a row's bar ends before it and
 nothing looks cut. Columns that don't fit go, those that matter least first: of the ores
-the share, what was mined, then what's left in m³, and not ISK per m³; of the miners the ship, what they mined, ISK/h, then what's in the hold in m³. The name and
+the share, what was mined, then what's left in m³, and not ISK per m³ (where a full site is
+known, what others mined, what the player's characters did, and then the share); of the miners the ship, what they mined, ISK/h, then what's in the hold in m³. The name and
 how full the hold is always stay. Under 900 px the buttons are icons alone,
 as the Intel Scanner's: the tabs need the room.
 
@@ -1234,10 +1235,40 @@ that ended is frozen. It says when it was, not how long ago, has no warnings and
 colours to act on, and its pace is the average. What the ships are now, such as their
 holds, is in the newest one only.
 
-**A site scanned again** (Mining) goes on in its session. The ring then has three parts,
-clockwise: what's left in `primary`, what the player's characters mined in `mine`, a darker one,
-and what others did in `others`, sand. The titles of the last two have a square of their
-colour. Others' numbers have a "~" and say "Up to the last scan": nobody can know
+**What's left of a full site** (Mining). Where it's known what the site holds when it's full,
+that's what all is compared with, and not the first scan: the ring, the ores' shares and
+bars, and what others mined, which then has what was gone before anybody scanned. The number
+says so by itself, "~1.11B of 3.02B ISK", the second part in `header` and `text-secondary`,
+or "of at least 499M ISK" where only the player's own scans tell. The title is "Ore Left"
+in every case, and a site that nobody knows has no "of". The tooltip of the number and of
+the ring is a summary of the whole site, as an ore's row has of its ore: the site's name,
+then Left, Mined and By Others with their squares, only those there are. Where the full site
+isn't known a last line says "Since the first scan". Amounts from before Catalyst only
+count if three ores of the scan are exactly as in them, and none count if the scan has more
+of an ore. What was in a closed group in every scan is left out of both sides.
+The ores that are gone are in one row after the others, on `surface-sunken`: a caret, "4 ores
+are gone", their names in `text-secondary`, and what others mined of them. A click anywhere
+on it, or Enter or Space on the caret, opens it: then each has its own row, in
+`text-secondary`, its picture grey and dimmed.
+
+**Names, not explanations** (Mining). A title over a number says what it is, "Mined", "By
+Others", in as few words at every width. How what's left and By Others are counted, and up to
+when, is in their tooltips.
+
+**A site scanned again** (Mining) goes on in its session. The ring then has three parts, as
+it has with a full site known, clockwise, 2 px apart: what's left in `primary`, what the
+player's characters mined in `mine`, and what others did in half `others`, a thin line, as
+it's gone. The titles of all three numbers have a square of their colour, and the ores' rows
+have the same: the bar of what's left, then one in `mine`, and the numbers of Mined and
+Others in `mine` and `others`, or in `text` where the bar is under them or the row is lit
+up, as they can't be read there. Of the bar itself only the end is seen then. It reads without the colours too: by the order, the gaps and
+the thin line. A tooltip on an ore's row has its name and the same squares, "Left 42%,
+2.05M m³", "Mined 1%, 33k m³", "By Others 57%, 2.79M m³", only those there are, and together
+100%. Where the bar has no `mine` yet, Mined has no square, and no share if some of it was
+mined before the first scan. A cell with a tooltip of its
+own keeps that one. From the keyboard the arrow keys go from row to row for it, and a
+screen reader says it as the row's name.
+Others' numbers have a "~", and their tooltip says "up to the last scan": nobody can know
 between two. Without room beside what's left, the three numbers are in a line under it.
 A line under the tabs says once how it knows the site, with a `×`; if it can't know, its
 left edge is orange and it asks, with "It's Another Site" and "Same Site", and nothing
@@ -1276,17 +1307,17 @@ and "Don't Use".
 
 **A full site** (Mining), opened from the map or the Sites tab, has a tab with the `map` icon before its
 name, always last, and there's only one. It's no session: the ring is empty and says "Full",
-the title is "A Full Site, Not Scanned Yet", the number is "up to 3.02B ISK", and beside it
-"When You're There" says what to do. It can't be renamed, and its menu closes a tab, not a
-session. The first scan or ore in that system takes its place.
+the title is "Full Site", the number is "up to 3.02B ISK", and beside it "When You're There"
+says what to do. It can't be renamed, and its menu closes a tab, not a session. The first
+scan or ore in that system takes its place.
 
 **What the numbers are at** (Mining). One quiet choice for all of a session's ISK is in
 `text-secondary` in line with the title of the first number, at its right: "Prices:
 Compressed", with what's not usual after it, "Compressed, 90%". It has a caret, and opens
 a line under the numbers with what to change. Its tooltip says where the prices are from. A
 number that couldn't be had as asked, and is at the other price, has a `*`, and so has the
-choice, whose tooltip says which and why. Under 900 px the title is "Ore Left", and
-beside other numbers "Prices:" goes where there's more to say.
+choice, whose tooltip says which and why. Under 900 px, beside other numbers, "Prices:" goes
+where there's more to say.
 
 **Said and undone.** What Dopamisk took by itself, such as a copied hold, is said in a
 line under the header with **Undo** at the right, for ten minutes; with the window

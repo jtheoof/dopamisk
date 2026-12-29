@@ -19,7 +19,7 @@ use crate::panel::mining::FullSite;
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel_bridge::{self, UiRequest};
 
-const TITLE: &str = "A Full Site, Not Scanned Yet";
+const TITLE: &str = "Full Site";
 const THERE: &str = "Copy a survey scan: it takes the place of this, and the session begins.";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -241,7 +241,7 @@ impl MiningWindowView {
                 match if narrow && i == 2 { 3 } else { i } {
                     0 => {
                         let called = name(ore.id);
-                        let rock = rock(pictures.ores.get(&ore.id), called, t);
+                        let rock = rock(pictures.ores.get(&ore.id), called, false, t);
                         TableCell::Element(named(("full-ore", row), rock, called.into()))
                     }
                     1 => number(("full-isk", row), some(ore.isk), why(ore.isk), false, t),

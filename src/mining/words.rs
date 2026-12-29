@@ -23,6 +23,8 @@ pub struct Head {
     pub title: &'static str,
     /// The one large number, and what else there is to it.
     pub large: String,
+    /// "of 2.9B ISK": what a full site holds, if it's counted from that.
+    pub of: Option<String>,
     pub small: String,
     /// What a m³ of what's left is worth.
     pub each: Option<String>,
@@ -115,7 +117,20 @@ pub fn scanned(left: &Left, now: i64) -> String {
 }
 
 fn of_scan(left: &Left, now: i64) -> Head {
-    let (large, small) = amounts(&left.left, "~");
+    let (mut large, mut small) = amounts(&left.left, "~");
+    let of = left.full.as_ref().map(|full| {
+        let of = if full.at_least { "of at least" } else { "of" };
+        // In the same unit, also with nothing left of it.
+        let (all, _) = amounts(&full.amount, "");
+        large = match full.amount.isk > 0. {
+            true => format!("~{}", short(left.left.isk)),
+            false => format!("~{}", short(left.left.m3)),
+        };
+        if full.amount.isk > 0. {
+            small = format!("~{} m³", short(left.left.m3));
+        }
+        format!("{of} {all}")
+    });
     let without = match left.closed[..] {
         _ if left.moved => String::new(),
         [] => String::new(),
@@ -126,8 +141,9 @@ fn of_scan(left: &Left, now: i64) -> Head {
     Head {
         left: Some(percent(left.left.m3, left.at_first)),
         is_old: left.is_old,
-        title: "Ore Left, Estimate",
+        title: "Ore Left",
         large,
+        of,
         small,
         each: each_m3(&left.left),
         time: left.time.map(|secs| format!("~{}", about(secs))),
@@ -151,6 +167,7 @@ fn of_mined(summary: &Summary, now: i64) -> Head {
         is_old: false,
         title: "Mined",
         large,
+        of: None,
         small: small.join(", "),
         each: None,
         time: (since >= 60).then(|| ago(since - since % 60)),
@@ -226,6 +243,7 @@ mod tests {
         Left {
             first: 0,
             others: None,
+            full: None,
             scanned: NOW - 41 * 60,
             is_old: false,
             moved: false,
@@ -277,6 +295,32 @@ mod tests {
         let rate = says.rate.as_ref().unwrap();
         assert_eq!(rate.m3, "630k m³/h");
         assert_eq!(rate.isk.as_deref(), Some("99M ISK/h"));
+    }
+
+    #[test]
+    fn what_is_left_of_a_full_site() {
+        let head = |change: &dyn Fn(&mut Left)| {
+            let mut left = left();
+            left.full = Some(crate::mining::tally::Worth {
+                amount: amount(13_000_000., 2.9e9),
+                at_least: false,
+            });
+            change(&mut left);
+            let head = says(Some(left)).head;
+            (head.large, head.of.unwrap(), head.small)
+        };
+        let (large, of, small) = head(&|_| {});
+        let says = (&*large, &*of, &*small);
+        assert_eq!(says, ("~218M", "of 2.9B ISK", "~1.36M m³"));
+        let (large, of, ..) = head(&|l| l.left = amount(0., 0.));
+        assert_eq!((&*large, &*of), ("~0", "of 2.9B ISK"));
+        let (large, of, small) = head(&|l| {
+            l.left.isk = 0.;
+            let full = l.full.as_mut().unwrap();
+            (full.amount.isk, full.at_least) = (0., true);
+        });
+        let says = (&*large, &*of, &*small);
+        assert_eq!(says, ("~1.36M", "of at least 13M m³", ""));
     }
 
     #[test]

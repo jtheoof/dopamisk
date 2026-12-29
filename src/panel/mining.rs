@@ -451,6 +451,7 @@ impl Mining {
                 usual: title.text.clone(),
                 title,
                 is_named: false,
+                site: None,
                 place: Some(full.place),
                 began: None,
             }
@@ -669,6 +670,17 @@ impl Mining {
             });
         }
         self.refresh(cx);
+    }
+
+    /// What the site of a session holds when it's full, if that's known.
+    pub fn full_of(&self, id: u64) -> Option<Arc<Full>> {
+        let (site, system) = self.sessions.site_of(id)?;
+        let there = there(site, "", system);
+        let table = contents().at(there.site, there.security).cloned();
+        match &self.learned {
+            Some(learned) => learned.full(there.site, there.security, table),
+            None => table,
+        }
     }
 
     /// The scan of a session that can be kept as what a full site holds, and

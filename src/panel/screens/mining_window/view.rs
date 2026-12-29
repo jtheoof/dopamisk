@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use gpui::{
     div, img, prelude::*, AnyElement, App, Context, Div, Entity, FontWeight, Hsla, IntoElement,
-    KeyDownEvent, Pixels, Render, RenderImage, SharedString, Subscription, Task, Window,
+    KeyDownEvent, Pixels, Render, RenderImage, SharedString, Subscription, Task, WeakEntity,
+    Window,
 };
 use gpui_component::Icon;
 
@@ -34,18 +35,20 @@ use crate::mining::words::{grade, name, scanned, short, soon, Head, Rate, Says};
 use crate::panel::crew::Crew;
 use crate::panel::kit::ringed_face;
 use crate::panel::kit::{
-    always_there, content_size, icons, meter, middle, ring, set_text, Button, ButtonRow, Choice,
-    Choices, ContextMenu, InputState, Link, Note, Page, Table, TableCell, TableColumn, TableScroll,
-    Tabs, Tip as _, Tone, Truncated, ROW,
+    always_there, content_size, icons, meter, middle, ring, set_text, swatch, Button, ButtonRow,
+    Choice, Choices, ContextMenu, InputState, Legend, Link, Note, Page, Part, Table, TableCell,
+    TableColumn, TableScroll, Tabs, Tip as _, Tone, Truncated, ROW,
 };
 use crate::panel::mining::{Mining, COPIES, FULL, SITES};
 use crate::panel::pilots::{Drawn, Viewer};
 use crate::panel::screens::ore_prices::{OrePrices, NOT_PAID};
 use crate::panel::screens::Shared;
-use crate::panel::theme::{color, size, text, tokens};
+use crate::panel::theme::{color, size, text, tokens, GONE};
 use crate::panel::tokens::Tokens;
 use crate::pilots::pictures::Picture;
 
+/// Of what others mined.
+const OTHERS: &str = "What's gone and your characters didn't mine, up to the last scan";
 /// What was mined and what's left change by themselves.
 const TICK: Duration = Duration::from_secs(1);
 const HOW: &str = "For what's left, scan in EVE, expand all ores in the results, click one, \
@@ -82,7 +85,9 @@ struct Shown {
     /// Or one from the map.
     full: Option<FullShown>,
     mining: usize,
+    /// Those that are gone come last, if it's known what a full site has.
     ores: Vec<Ore>,
+    gone: usize,
     miners: Vec<Miner>,
     /// What was just done to a hold, whether it's a problem, and whether
     /// it can be undone.
@@ -111,6 +116,8 @@ pub struct MiningWindowView {
     /// Of a tab.
     menu: Entity<ContextMenu>,
     open: HashSet<String>,
+    /// The ores that are gone are listed.
+    gone_open: bool,
     lines: Vec<Line>,
     /// How much theirs take, to type.
     sizes: HashMap<String, (Entity<InputState>, Subscription)>,
@@ -185,6 +192,7 @@ impl MiningWindowView {
             renaming: None,
             menu: cx.new(|cx| ContextMenu::new(window, cx)),
             open: HashSet::new(),
+            gone_open: false,
             lines: Vec::new(),
             sizes: HashMap::new(),
             system,
@@ -281,10 +289,13 @@ impl MiningWindowView {
         let kept = id.and_then(|id| mining.sessions.ended(id, now));
         let ended = kept.is_some();
         // Without a session there's nothing in the tally either.
-        let summary = match &kept {
+        let mut summary = match &kept {
             Some(kept) => kept.summary(prices),
             None => crew.summary(now, cx),
         };
+        if let Some((id, full)) = id.and_then(|id| Some((id, mining.full_of(id)?))) {
+            (mining.sessions).count_from(id, &full, &mut summary, prices);
+        }
         let session = crate::mining::tally::Summary {
             left: None,
             ..summary.clone()
@@ -322,6 +333,14 @@ impl MiningWindowView {
                 before.iter().position(|name| *name == m.of.name)
             });
         }
+        let is_known = summary.left.as_ref().is_some_and(|l| l.full.is_some());
+        let gone = match is_known {
+            true => {
+                ores.sort_by_key(Ore::is_gone);
+                ores.iter().filter(|ore| ore.is_gone()).count()
+            }
+            false => 0,
+        };
         let says = Says::new(&summary, now);
         let scan = match &kept {
             Some(kept) => kept.scan(),
@@ -414,6 +433,7 @@ impl MiningWindowView {
             sites: None,
             mining: summary.miners.iter().filter(|m| m.is_mining).count(),
             ores,
+            gone,
             miners,
             said: said_of_hold(crew),
             asks: asks_whose(crew),
@@ -422,6 +442,7 @@ impl MiningWindowView {
         let names: Vec<String> = shown.miners.iter().map(|m| m.of.name.clone()).collect();
         if shown != self.shown {
             if !is_same {
+                self.gone_open = false;
                 self.low.page.set_offset(Default::default());
                 self.selected = None;
                 self.open.clear();
@@ -645,19 +666,52 @@ impl MiningWindowView {
         )
     }
 
-    /// What's left, mine and others', each in its colour.
-    fn ring_parts(&self, share: u32, warns: bool, t: Tokens) -> Vec<(f32, Hsla)> {
-        let ink = match warns {
+    /// What's left, in the ring and by its title.
+    fn left_ink(&self, warns: bool, t: Tokens) -> Hsla {
+        match warns {
             true => color(t.act_on),
             false => color(t.primary),
-        };
+        }
+    }
+
+    /// What's left, mine and others', each in its colour.
+    fn ring_parts(&self, share: u32, warns: bool, t: Tokens) -> Vec<Part> {
         let parts = self.shown.parts;
         let [left, mine, others] = parts.unwrap_or([share as f32 / 100., 0., 0.]);
+        let part = |share, ink, thin| Part { share, ink, thin };
         vec![
-            (left, ink),
-            (mine, color(t.mine)),
-            (others, color(t.others)),
+            part(left, self.left_ink(warns, t), false),
+            part(mine, color(t.mine), false),
+            part(others, others_ink(t), true),
         ]
+    }
+
+    /// Whether the ring has what others mined, and its parts a colour each.
+    fn is_parted(&self) -> bool {
+        self.shown.others.is_some() && self.shown.head.is_some()
+    }
+
+    /// The parts of the whole site as the ring has them, by the square of
+    /// each, then what else there is to say.
+    fn whole<const N: usize>(&self, warns: bool, t: Tokens, more: [String; N]) -> Legend {
+        let shown = &self.shown;
+        let site = shown
+            .tabs
+            .get(shown.tab)
+            .and_then(|tab| tab.site.as_deref());
+        // Without others' part the ring has none of the player's either.
+        let mine = self.is_parted().then(|| color(t.mine));
+        let inks = [Some(self.left_ink(warns, t)), mine, Some(others_ink(t))];
+        let parts = inks.into_iter().zip(Ore::parts_of_all(&shown.ores));
+        let parts = parts.filter_map(|(ink, says)| Some((ink, says?)));
+        let is_known = shown.head.as_ref().is_some_and(|head| head.of.is_some());
+        let first = (!is_known).then(|| "Since the first scan".to_string());
+        let more = first
+            .into_iter()
+            .chain(more)
+            .filter(|line| !line.is_empty());
+        let lines = parts.chain(more.map(|line| (None, line)));
+        Legend::new(site.unwrap_or("This Site"), lines.collect())
     }
 
     fn not_scanned(&self) -> &'static str {
@@ -692,7 +746,7 @@ impl MiningWindowView {
 
     /// Three don't fit beside what's left.
     fn is_under(&self, room: Pixels) -> bool {
-        let parted = self.shown.others.is_some() && self.shown.head.is_some();
+        let parted = self.is_parted();
         room < size::MINING_NARROW || (parted && room < size::TAB_LABELS)
     }
 
@@ -709,15 +763,22 @@ impl MiningWindowView {
         let strong = color(t.text_strong);
         // The left one has the prices of all of them.
         let short = room < size::TAB_LABELS;
+        let warns = self.shown.scan.as_ref().is_some_and(|(_, warns)| *warns);
+        let parted = self.is_parted();
         let title = div()
             .flex()
             .items_center()
             .justify_between()
             .gap(size::S8)
-            .child(label(match short {
-                true => "Ore Left",
-                false => "Ore Left, Estimate",
-            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .gap(size::S4)
+                    .children(parted.then(|| swatch(self.left_ink(warns, t))))
+                    .child(label("Ore Left")),
+            )
             .child(self.prices_link(
                 if short && !narrow {
                     Room::Tight
@@ -731,7 +792,6 @@ impl MiningWindowView {
         let left = match &shown.head {
             Some(head) => {
                 let share = head.left.unwrap_or(0);
-                let warns = shown.scan.as_ref().is_some_and(|(_, warns)| *warns);
                 let parts = self.ring_parts(share, warns, t);
                 // Beside the session's, there's room for one more at most.
                 let each = head.each.clone().filter(|_| !short || head.time.is_none());
@@ -745,6 +805,8 @@ impl MiningWindowView {
                     .gap(size::S12)
                     .child(
                         ring(parts, t)
+                            .id("ring")
+                            .legend(self.whole(warns, t, []))
                             .text_color(strong)
                             .text_size(text::BODY)
                             .child(format!("{share}%")),
@@ -756,11 +818,26 @@ impl MiningWindowView {
                             .child(title)
                             .child(
                                 div()
-                                    .truncate()
+                                    .id("ore-left")
+                                    .legend(self.whole(warns, t, []))
+                                    .flex()
+                                    .items_baseline()
+                                    .gap(size::S8)
                                     .text_size(text::FIGURE)
                                     .line_height(size::FIGURE_LINE)
                                     .text_color(strong)
-                                    .child(head.large.clone()),
+                                    .child(div().flex_none().child(head.large.clone()))
+                                    .children(head.of.clone().map(|of| {
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(match room < size::MINING_TIGHT {
+                                                true => text::BODY,
+                                                false => text::HEADER,
+                                            })
+                                            .text_color(color(t.text_secondary))
+                                            .child(of)
+                                    })),
                             )
                             .child(line().child(small.join(" · ")))
                             .children(self.scan_says(t)),
@@ -784,7 +861,7 @@ impl MiningWindowView {
                         .gap(size::S4)
                         .children(
                             // Its colour in the ring.
-                            key.map(|ink| div().flex_none().size(size::SWATCH).bg(ink)),
+                            key.map(swatch),
                         )
                         .child(label(title)),
                 )
@@ -799,21 +876,14 @@ impl MiningWindowView {
         };
         let none = || "–".to_string();
         let mined = shown.mined.as_ref();
-        let parted = shown.others.is_some() && shown.head.is_some();
-        let when = shown.when.clone().unwrap_or_else(|| match shown.ended {
-            true => "Nobody mined".to_string(),
-            false => "Nobody has mined yet".to_string(),
-        });
+        let when = shown.when.clone().unwrap_or_default();
         let when = match narrow && parted {
             true => when.trim_end_matches(" of mining").to_string(),
             false => when,
         };
         let under = self.is_under(room);
         let session = block(
-            match narrow && parted {
-                true => "Mined",
-                false => "Mined This Session",
-            },
+            "Mined",
             parted.then(|| color(t.mine)),
             mined.map_or_else(none, |m| m.large.clone()),
             [mined.map_or(String::new(), |m| m.small.clone()), when],
@@ -837,20 +907,10 @@ impl MiningWindowView {
         };
         let others = shown.others.as_ref().filter(|_| parted);
         let others = others.map(|(large, small)| {
-            let title = match narrow {
-                true => "By Others",
-                false => "Mined by Others",
-            };
-            let until = match narrow {
-                true => "To last scan".to_string(),
-                false => "Up to the last scan".to_string(),
-            };
-            // One line less, not an empty one.
-            let lines = match small.is_empty() {
-                true => [until, String::new()],
-                false => [small.clone(), until],
-            };
-            block(title, Some(color(t.others)), large.clone(), lines)
+            let lines = [small.clone(), String::new()];
+            block("By Others", Some(others_ink(t)), large.clone(), lines)
+                .id("by-others")
+                .tip(OTHERS)
         });
         let edge = color(t.divider);
         let around = || div().flex().gap(size::S12).px(size::S12).py(size::S8);
@@ -887,6 +947,103 @@ impl MiningWindowView {
     }
 
     // ---- the tables -------------------------------------------------------
+
+    /// The rows of the ores' table: those that are gone are in one, and under
+    /// it if that's open.
+    fn ore_rows(&self) -> usize {
+        let shown = &self.shown;
+        match shown.gone {
+            0 => shown.ores.len(),
+            _ if self.gone_open => shown.ores.len() + 1,
+            gone => shown.ores.len() - gone + 1,
+        }
+    }
+
+    /// None for the row that opens those that are gone.
+    fn ore(&self, row: usize) -> Option<&Ore> {
+        let ores = &self.shown.ores;
+        let there = ores.len() - self.shown.gone;
+        match row {
+            row if row < there => ores.get(row),
+            row if row == there => None,
+            row => ores.get(row - 1),
+        }
+    }
+
+    /// The row that opens those that are gone, `others`: with what others
+    /// mined of them.
+    fn gone_row(
+        &self,
+        row: usize,
+        others: bool,
+        view: &WeakEntity<Self>,
+        t: Tokens,
+    ) -> Option<Div> {
+        let there = self.shown.ores.len() - self.shown.gone;
+        let gone = self
+            .shown
+            .ores
+            .get(there..)
+            .filter(|gone| !gone.is_empty())?;
+        if row != there {
+            return None;
+        }
+        let says = match gone.len() {
+            1 => "1 ore is gone".to_string(),
+            n => format!("{n} ores are gone"),
+        };
+        let names: Vec<&str> = gone.iter().map(|ore| ore.name).collect();
+        let took: f64 = gone.iter().map(|ore| ore.others).sum();
+        let view = view.clone();
+        let toggle = move |cx: &mut App| {
+            let _ = view.update(cx, |v, cx| {
+                v.gone_open = !v.gone_open;
+                cx.notify();
+            });
+        };
+        let line = toggle.clone();
+        let caret = Link::to("gone", says.clone(), toggle)
+            .ink(color(t.text_secondary))
+            .open(self.gone_open)
+            .in_row();
+        let names = (!self.gone_open).then(|| Truncated::new("gone-names", names.join(", ")));
+        Some(
+            div().size_full().child(
+                div()
+                    .id("gone-row")
+                    .flex()
+                    .items_center()
+                    .gap(size::S8)
+                    .size_full()
+                    .px(size::S8)
+                    .group(ROW)
+                    .bg(color(t.surface_sunken))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(color(t.hover)))
+                    .active(|s| s.bg(color(t.pressed)))
+                    .on_click(move |_, _, cx| line(cx))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .justify_center()
+                            .w(size::ROW_PICTURE)
+                            .child(caret),
+                    )
+                    .child(div().flex_none().child(says))
+                    .child(
+                        on_row(div().id("gone-names-in"), color(t.text_secondary), false, t)
+                            .flex_1()
+                            .min_w_0()
+                            .children(names),
+                    )
+                    .children((others && took > 0.).then(|| {
+                        let says = on_row(div().id("gone-took"), color(t.others), false, t);
+                        says.flex_none().child(short(took))
+                    })),
+            ),
+        )
+    }
 
     /// What's looked at, asked for where it isn't there yet.
     fn pictures(&self, window: &Window, cx: &mut Context<Self>) -> Pictures {
@@ -937,8 +1094,15 @@ impl MiningWindowView {
         pictures: &Arc<Pictures>,
         cx: &mut Context<Self>,
     ) -> Table {
-        let columns = ore_columns(room, self.shown.others.is_some());
+        let is_full = self
+            .shown
+            .head
+            .as_ref()
+            .is_some_and(|head| head.of.is_some());
+        let columns = ore_columns(room, self.shown.others.is_some(), is_full);
+        let others = columns.iter().any(|(c, _)| *c == OreColumn::Others);
         let sort = self.shared.config(cx).mining.ores;
+        let parted = self.is_parted();
         let sorted = columns.iter().position(|(c, _)| *c == sort.by);
         let drawn = columns.iter().map(|&(column, wide)| {
             let title = TableColumn::new(column.title(), wide).tip(column.help());
@@ -947,35 +1111,59 @@ impl MiningWindowView {
                 false => title.grow(),
             }
         });
-        let (view, bars) = (cx.weak_entity(), cx.weak_entity());
+        let (view, bars, inside) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
         let (shared, still) = (self.shared.clone(), cx.weak_entity());
+        let about = cx.weak_entity();
         let pictures = pictures.clone();
         let picked = columns.clone();
+        let (starts, scroll) = (starts(&columns, room), self.ore_scroll.clone());
         Table::new(
             "ores",
             drawn.collect(),
-            self.shown.ores.len(),
+            self.ore_rows(),
             &self.ore_scroll,
             move |row, i, window, cx| {
                 let t = tokens(window, cx);
                 let there = view.upgrade();
                 let there = there.as_ref().map(|v| v.read(cx));
-                let Some(ore) = there.and_then(|v| v.shown.ores.get(row)) else {
+                let Some(ore) = there.and_then(|v| v.ore(row)) else {
                     return TableCell::Empty;
                 };
                 let says = ore.says(columns[i].0);
+                // Only in a full site is it said what's gone.
+                let gone = is_full && ore.is_gone();
+                // Only `text` is read there.
+                let [left, mine] = ore.bar(parted);
+                let lit = scroll.is_lit(row) || left + mine > starts[i];
                 match columns[i].0 {
                     OreColumn::Ore => {
-                        let rock = rock(pictures.ores.get(&ore.id), ore.name, t);
-                        TableCell::Element(named(("ore", row), rock, says))
+                        let rock = rock(pictures.ores.get(&ore.id), ore.name, gone, t);
+                        let named = named(("ore", row), rock, says);
+                        TableCell::Element(match gone {
+                            true => on_row(
+                                div().id(("gone-ore", row)).w_full(),
+                                color(t.text_secondary),
+                                scroll.is_lit(row),
+                                t,
+                            )
+                            .child(named)
+                            .into_any_element(),
+                            false => named,
+                        })
                     }
-                    OreColumn::Others if says != "–" => {
-                        let says = on_row(div(), color(t.others), false, t).child(says);
+                    column @ (OreColumn::Others | OreColumn::Mined) if parted && says != "–" => {
+                        let ink = match column {
+                            OreColumn::Mined => t.mine,
+                            _ => t.others,
+                        };
+                        let place = div().id((column.title(), row));
+                        let says = on_row(place, color(ink), lit, t).child(says);
                         TableCell::Element(says.into_any_element())
                     }
+                    _ if gone && says != "–" => TableCell::Secondary(says.into()),
                     column => {
                         let why = (says == "–").then(|| ore.why(column));
-                        number((column.title(), row), says, why, false, t)
+                        number((column.title(), row), says, why, lit, t)
                     }
                 }
             },
@@ -984,8 +1172,24 @@ impl MiningWindowView {
         .within(page)
         .bar(move |row, cx| {
             let view = bars.upgrade();
-            let ore = view.as_ref().and_then(|v| v.read(cx).shown.ores.get(row));
-            ore.map_or(0., Ore::share)
+            let ore = view.as_ref().and_then(|v| v.read(cx).ore(row));
+            ore.map_or([0.; 2], |ore| ore.bar(parted))
+        })
+        .about(move |row, t, cx| {
+            let view = about.upgrade()?;
+            let ore = view.read(cx).ore(row)?;
+            // Without others' part the bar has none of the player's either.
+            let mine = parted.then(|| color(t.mine));
+            let inks = [Some(color(t.primary)), mine, Some(others_ink(t))];
+            let parts = inks.into_iter().zip(ore.parts());
+            let parts: Vec<_> = parts.filter_map(|(ink, says)| Some((ink, says?))).collect();
+            (!parts.is_empty()).then(|| Legend::new(ore.name, parts))
+        })
+        .whole(move |row, window, cx| {
+            let t = tokens(window, cx);
+            let line = inside.upgrade()?;
+            let line = line.read(cx).gone_row(row, others, &inside, t)?;
+            Some(line.into_any_element())
         })
         .sorted(sorted.map(|i| (i, sort.largest_first)))
         .on_sort(move |i, _, cx| {
@@ -1153,10 +1357,26 @@ fn that_fit<C: Copy + PartialEq>(
         .collect()
 }
 
-/// `others`: whether it's known what they mined.
-fn ore_columns(room: Pixels, others: bool) -> Vec<(OreColumn, Pixels)> {
+/// Where each column begins in a row, as a share of it.
+fn starts<C>(columns: &[(C, Pixels)], room: Pixels) -> Vec<f32> {
+    let all = columns.iter().fold(size::SCROLLBAR, |sum, (_, w)| sum + *w);
+    let room = room.max(all);
+    let mut end = room - size::SCROLLBAR;
+    let from_right = columns.iter().rev().map(|(_, wide)| {
+        end -= *wide;
+        end / room
+    });
+    let mut starts: Vec<f32> = from_right.collect();
+    starts.reverse();
+    starts
+}
+
+/// `others`: whether it's known what they mined, `full`: and what a full site
+/// has. Then an ore's share says the most.
+fn ore_columns(room: Pixels, others: bool, full: bool) -> Vec<(OreColumn, Pixels)> {
     use OreColumn::*;
     let order: &[OreColumn] = match others {
+        true if full => &[Ore, Isk, Each, Left, Share, Mined, Others],
         true => &[Ore, Isk, Each, Left, Others, Mined, Share],
         false => &[Ore, Isk, Each, Left, Mined, Share],
     };
@@ -1211,7 +1431,8 @@ struct Pictures {
 
 /// `ink` is too faint to read on a row that's lit up, as chosen or under the
 /// pointer: it's as the rest of the row there.
-fn on_row<E: InteractiveElement + Styled>(d: E, ink: Hsla, chosen: bool, t: Tokens) -> E {
+/// Only what has an ID is told of the pointer before its text is laid out.
+fn on_row<E: StatefulInteractiveElement + Styled>(d: E, ink: Hsla, chosen: bool, t: Tokens) -> E {
     match chosen {
         true => d.text_color(color(t.text)),
         false => (d.text_color(ink)).group_hover(ROW, |s| s.text_color(color(t.text))),
@@ -1248,6 +1469,11 @@ fn number(
     TableCell::Element(says.into_any_element())
 }
 
+/// What others mined is gone: quieter in the ring than its number.
+fn others_ink(t: Tokens) -> Hsla {
+    color(t.others).opacity(0.5)
+}
+
 /// A name after its picture.
 fn named(id: (&'static str, usize), picture: Div, says: String) -> AnyElement {
     div()
@@ -1261,8 +1487,8 @@ fn named(id: (&'static str, usize), picture: Div, says: String) -> AnyElement {
         .into_any_element()
 }
 
-/// An ore's picture, with its grade in the corner.
-fn rock(picture: Option<&Arc<RenderImage>>, name: &str, t: Tokens) -> Div {
+/// An ore's picture, with its grade in the corner. Dimmed if it's `gone`.
+fn rock(picture: Option<&Arc<RenderImage>>, name: &str, gone: bool, t: Tokens) -> Div {
     let side = size::ROW_PICTURE;
     let badge = grade(name).map(|grade| {
         div()
@@ -1283,7 +1509,10 @@ fn rock(picture: Option<&Arc<RenderImage>>, name: &str, t: Tokens) -> Div {
         .relative()
         .flex_none()
         .size(side)
-        .children(picture.map(|p| img(p.clone()).size(side)))
+        .children(picture.map(|p| {
+            let picture = img(p.clone()).size(side).grayscale(gone);
+            picture.when(gone, |d| d.opacity(GONE))
+        }))
         .children(badge)
 }
 
@@ -1334,6 +1563,7 @@ fn hold(miner: &Miner, says: String, chosen: bool, t: Tokens) -> AnyElement {
         .child(meter(share as f32, ink, t))
         .child(
             div()
+                .id(SharedString::from(format!("hold-says-{}", miner.of.name)))
                 .flex_none()
                 .w(size::MINING_HOLD_SAYS)
                 .when(near, |d| on_row(d, ink, chosen, t))
@@ -1401,7 +1631,7 @@ impl Render for MiningWindowView {
                 true => room.width / 2. - size::S12,
                 false => room.width,
             };
-            let (ores, miners) = (self.shown.ores.len(), self.lines.len().max(1));
+            let (ores, miners) = (self.ore_rows(), self.lines.len().max(1));
             let rows = match ores {
                 0 => vec![miners],
                 _ => vec![ores, miners],

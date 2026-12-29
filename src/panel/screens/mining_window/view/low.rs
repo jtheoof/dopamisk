@@ -11,9 +11,9 @@ use gpui::{
     ScrollHandle, SharedString, Window,
 };
 
-use super::{MiningWindowView, Room};
+use super::{others_ink, swatch, MiningWindowView, Room, OTHERS};
 use crate::mining::words::Rate;
-use crate::panel::kit::{small_ring, Tip as _};
+use crate::panel::kit::{content_size, small_ring, Legend, Tip as _};
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::Tokens;
 
@@ -148,12 +148,16 @@ struct Number {
     /// Its colour in the ring.
     key: Option<Hsla>,
     large: String,
+    /// How much a full site has. Smaller in a very narrow window.
+    of: Option<String>,
     /// What there's no room for.
     tip: Vec<String>,
+    /// Or that, under the parts of the whole site.
+    about: Option<Legend>,
 }
 
 impl Number {
-    fn draw(self, t: Tokens) -> impl IntoElement {
+    fn draw(self, tight: bool, t: Tokens) -> impl IntoElement {
         let tip = self.tip.into_iter().filter(|line| !line.is_empty());
         let tip: Vec<String> = tip.collect();
         div()
@@ -167,20 +171,30 @@ impl Number {
                     .gap(size::S4)
                     .text_size(text::DETAIL)
                     .text_color(color(t.text_secondary))
-                    .children(
-                        self.key
-                            .map(|ink| div().flex_none().size(size::SWATCH).bg(ink)),
-                    )
+                    .children(self.key.map(swatch))
                     .child(div().min_w_0().truncate().child(self.title)),
             )
             .child(
                 div()
-                    .truncate()
+                    .flex()
+                    .items_baseline()
+                    .gap(size::S4)
                     .text_size(text::BODY)
                     .text_color(color(t.text_strong))
-                    .child(self.large),
+                    .child(match self.of {
+                        Some(_) => div().flex_none().child(self.large),
+                        None => div().min_w_0().truncate().child(self.large),
+                    })
+                    .children(self.of.map(|of| {
+                        let of = div().min_w_0().truncate().child(of);
+                        of.when(tight, |d| d.text_size(text::DETAIL))
+                    })),
             )
-            .when(!tip.is_empty(), |d| d.tip(tip.join("\n")))
+            .map(|d| match self.about {
+                Some(about) => d.legend(about),
+                None if tip.is_empty() => d,
+                None => d.tip(tip.join("\n")),
+            })
     }
 }
 
@@ -194,50 +208,60 @@ impl MiningWindowView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = tokens(window, cx);
+        let tight = content_size(window).width < size::MINING_TIGHT;
         let shown = &self.shown;
         let none = || "–".to_string();
+        let parted = self.is_parted();
         let warns = shown.scan.as_ref().is_some_and(|(_, warns)| *warns);
         let says = shown.scan.as_ref().map(|(says, _)| says.clone());
         let left = Number {
             id: "low-left",
             title: "Ore Left".into(),
-            key: None,
+            key: parted.then(|| self.left_ink(warns, t)),
             large: match (&shown.head, shown.ended) {
                 (Some(head), _) => head.large.clone(),
                 (None, true) => none(),
                 (None, false) => "Not scanned".into(),
             },
+            of: shown.head.as_ref().and_then(|head| head.of.clone()),
             tip: match &shown.head {
-                Some(head) => {
-                    let time = head.time.clone().unwrap_or_default();
-                    let each = head.each.clone().unwrap_or_default();
-                    vec![head.small.clone(), each, time, says.unwrap_or_default()]
-                }
+                Some(_) => Vec::new(),
                 None => vec![self.not_scanned().into()],
             },
+            about: shown.head.as_ref().map(|head| {
+                let time = head.time.as_ref();
+                let time = time.map_or(String::new(), |time| format!("Gone in {time}"));
+                let each = head.each.clone().unwrap_or_default();
+                self.whole(warns, t, [each, time, says.unwrap_or_default()])
+            }),
         };
         let ring = shown.head.as_ref().map(|head| {
             let share = head.left.unwrap_or(0);
             small_ring(self.ring_parts(share, warns, t), t)
                 .text_size(text::BADGE)
                 .text_color(color(t.text_strong))
+                .id("low-ring")
+                .legend(self.whole(warns, t, []))
                 .child(format!("{share}%"))
         });
         let left = div()
             .flex()
             .flex_1()
+            // It has the most to say.
+            .when(tight, |d| d.flex_grow(2.))
             .min_w_0()
             .items_center()
             .gap(size::S8)
             .children(ring)
-            .child(left.draw(t));
-        let parted = shown.others.is_some() && shown.head.is_some();
+            .child(left.draw(tight, t));
         let mined = shown.mined.as_ref();
         let mined = Number {
             id: "low-mined",
             title: "Mined".into(),
             key: parted.then(|| color(t.mine)),
             large: mined.map_or_else(none, |m| m.large.clone()),
+            of: None,
+            about: None,
             tip: vec![
                 mined.map_or(String::new(), |m| m.small.clone()),
                 shown.when.clone().unwrap_or_default(),
@@ -247,9 +271,11 @@ impl MiningWindowView {
         let others = others.map(|(large, small)| Number {
             id: "low-others",
             title: "By Others".into(),
-            key: Some(color(t.others)),
+            key: Some(others_ink(t)),
             large: large.clone(),
-            tip: vec![small.clone(), "Up to the last scan".into()],
+            of: None,
+            about: None,
+            tip: vec![small.clone(), OTHERS.into()],
         });
         let (large, small) = match &shown.rate {
             Some(Rate { m3, isk: Some(isk) }) => (isk.clone(), m3.clone()),
@@ -264,6 +290,8 @@ impl MiningWindowView {
             },
             key: None,
             large,
+            of: None,
+            about: None,
             tip: vec![small, self.how_many()],
         };
         let line = || {
@@ -274,8 +302,8 @@ impl MiningWindowView {
                 .h(size::MINING_NUMBERS_LOW)
                 .px(size::S12)
         };
-        let (mined, pace) = (mined.draw(t), pace.draw(t));
-        let others = others.map(|others| others.draw(t));
+        let (mined, pace) = (mined.draw(tight, t), pace.draw(tight, t));
+        let others = others.map(|others| others.draw(tight, t));
         let numbers: Div = match narrow {
             true => div().child(line().child(left).child(pace)).child(
                 line()

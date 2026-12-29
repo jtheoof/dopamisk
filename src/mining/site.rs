@@ -8,7 +8,8 @@
 
 use super::price::Prices;
 use super::survey::Survey;
-use super::tally::{m3, volume, Amount, Kept, Left, Rest, Scan, Summary, Units};
+use super::tally::{m3, volume, Amount, Kept, Left, Rest, Scan, Summary, Units, Worth};
+use super::whole::Whole;
 use std::collections::BTreeMap;
 
 /// So many untouched rocks are no accident, and if it isn't known where a
@@ -42,6 +43,10 @@ pub struct Ledger<'a> {
     /// By the last scan, less what's mined since.
     left: Units,
     mine: Units,
+    /// Mined by my characters before the first scan.
+    early: Units,
+    /// To count from, in place of the first scan.
+    whole: Option<&'a Whole>,
     /// Mined by my characters since the last scan.
     since: Units,
     /// Mined by others between the last two.
@@ -70,12 +75,29 @@ impl<'a> Ledger<'a> {
         ledger
     }
 
+    /// The same, counted from what the site held when it was full: what was
+    /// gone before the first scan others mined, but for what's in my logs.
+    pub fn of_whole(stretches: &'a [Kept], whole: &'a Whole) -> Self {
+        Ledger {
+            whole: Some(whole),
+            ..Self::of(stretches)
+        }
+    }
+
     fn mined(&mut self, units: &Units) {
+        if self.scans == 0 {
+            for (ore, n) in units {
+                let early = self.early.entry(*ore).or_default();
+                *early = early.saturating_add(*n);
+            }
+        }
         for (ore, n) in units {
             if let Some(left) = self.left.get_mut(ore) {
                 *left = left.saturating_sub(*n);
-                *self.mine.entry(*ore).or_default() += n;
-                *self.since.entry(*ore).or_default() += n;
+                for units in [&mut self.mine, &mut self.since] {
+                    let sum = units.entry(*ore).or_default();
+                    *sum = sum.saturating_add(*n);
+                }
             }
         }
     }
@@ -167,22 +189,32 @@ impl<'a> Ledger<'a> {
         let scan = self.last?;
         let of = |units: &Units, ore: &u32| units.get(ore).copied().unwrap_or(0);
         // A scan from elsewhere in the site may show more rocks.
-        let at_first: Units = (self.at_first.iter())
+        let mut at_first: Units = (self.at_first.iter())
             .map(|(ore, n)| {
-                let known = of(&self.left, ore) + of(&self.mine, ore);
+                let known = of(&self.left, ore).saturating_add(of(&self.mine, ore));
                 (*ore, if self.scans > 1 { known.max(*n) } else { *n })
             })
             .collect();
+        for (ore, n) in self.whole.iter().flat_map(|whole| &whole.units) {
+            let first = at_first.entry(*ore).or_default();
+            *first = (*first).max(*n);
+        }
+        let parted = self.scans > 1 || self.whole.is_some();
         let others: Units = (at_first.iter())
             .map(|(ore, n)| {
-                let known = of(&self.left, ore) + of(&self.mine, ore);
+                let mut known = of(&self.left, ore).saturating_add(of(&self.mine, ore));
+                if self.whole.is_some() {
+                    known = known.saturating_add(of(&self.early, ore));
+                }
                 (*ore, n.saturating_sub(known))
             })
-            .filter(|(_, n)| self.scans > 1 && *n > 0)
+            .filter(|(_, n)| parted && *n > 0)
             .collect();
-        let mut ores: Vec<Rest> = (self.left.iter())
-            .map(|(&ore, &units)| {
-                let left = m3(ore, units);
+        // Those that were gone before the first scan have nothing left.
+        let gone = at_first.keys().filter(|ore| !self.left.contains_key(ore));
+        let mut ores: Vec<Rest> = (self.left.keys().chain(gone))
+            .map(|&ore| {
+                let left = m3(ore, of(&self.left, &ore));
                 Rest {
                     ore,
                     at_first: m3(ore, of(&at_first, &ore)),
@@ -205,7 +237,11 @@ impl<'a> Ledger<'a> {
             moved: false,
             at_first: volume(&at_first),
             left: Amount::of(&self.left, prices),
-            others: (self.scans > 1).then(|| Amount::of(&others, prices)),
+            others: parted.then(|| Amount::of(&others, prices)),
+            full: self.whole.map(|whole| Worth {
+                amount: Amount::of(&at_first, prices),
+                at_least: whole.at_least,
+            }),
             ores,
             again: None,
             time: None,
@@ -400,6 +436,68 @@ mod tests {
         // One scan doesn't know of others.
         let one = Ledger::of(&stretches[..1]).left(prices).unwrap();
         assert_eq!((one.others, one.at_first), (None, 480.));
+    }
+
+    fn whole(units: Units) -> Whole {
+        Whole {
+            units,
+            at_least: false,
+        }
+    }
+
+    /// In m³: what a full one had, what's left and what others mined, of all
+    /// and of `name`.
+    fn counted(stretches: &[Kept], whole: &Whole, name: &str) -> [(f64, f64, f64); 2] {
+        let each = HashMap::new();
+        let prices = Prices {
+            each: &each,
+            terms: Default::default(),
+        };
+        let left = Ledger::of_whole(stretches, whole).left(prices).unwrap();
+        let one = *left.ores.iter().find(|r| r.ore == ore(name)).unwrap();
+        let others = left.others.unwrap().m3;
+        assert_eq!(left.full.unwrap().amount.m3, left.at_first);
+        [
+            (left.at_first, left.left.m3, others),
+            (one.at_first, one.left, one.others),
+        ]
+    }
+
+    #[test]
+    fn counted_from_a_full_site() {
+        // Veldspar is 0.1 m³, Scordite 0.15 and Pyroxeres 0.3.
+        let whole = whole(units(&[
+            ("Veldspar", 10_000),
+            ("Scordite", 1_200),
+            ("Pyroxeres", 1_000),
+        ]));
+        let first = stretch(survey(100, &FIRST), &[("Veldspar", 1_000)]);
+        let once = std::slice::from_ref(&first);
+        // 7,000 were gone, 1,000 are mine.
+        let [all, veldspar] = counted(once, &whole, "Veldspar");
+        assert_eq!(veldspar, (1_000., 200., 700.));
+        assert_eq!(all, (1_480., 380., 1_000.));
+        // It isn't in the scan.
+        assert_eq!(counted(once, &whole, "Pyroxeres")[1], (300., 0., 300.));
+        // They went on until the next scan, and so did my characters.
+        let mut again = stretch(survey(9_000, &[("Veldspar", 1_200)]), &[("Veldspar", 200)]);
+        again.early = units(&[("Veldspar", 300)]);
+        let [all, veldspar] = counted(&[first, again], &whole, "Veldspar");
+        assert_eq!(veldspar, (1_000., 100., 750.));
+        assert_eq!(all, (1_480., 100., 1_230.));
+    }
+
+    #[test]
+    fn mined_before_the_first_scan_is_not_of_others() {
+        let whole = whole(units(&[("Veldspar", 10_000), ("Scordite", 1_200)]));
+        let mut first = stretch(survey(100, &FIRST), &[]);
+        first.early = units(&[("Veldspar", 4_000), ("Mercoxit", 5)]);
+        let count = |kept: &Kept| counted(std::slice::from_ref(kept), &whole, "Veldspar");
+        let [_, veldspar] = count(&first);
+        assert_eq!(veldspar, (1_000., 300., 300.));
+        // More than was there came from another site: nobody else's.
+        first.early = units(&[("Veldspar", 50_000)]);
+        assert_eq!(count(&first)[1], (1_000., 300., 0.));
     }
 
     #[test]

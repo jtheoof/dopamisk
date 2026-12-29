@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use gpui::{
     anchored, canvas, deferred, div, point, prelude::*, px, relative, Anchor, Anchored, AnyElement,
-    AnyView, App, Bounds, Context, Div, ElementId, Entity, IntoElement, KeyDownEvent,
+    AnyView, App, Bounds, Context, Div, ElementId, Entity, Hsla, IntoElement, KeyDownEvent,
     ParentElement, PathBuilder, Pixels, Point, Render, RenderOnce, ScrollHandle, SharedString,
     Window,
 };
@@ -301,7 +301,7 @@ impl RenderOnce for HelpIcon {
                 // hover's would be (and instead of it).
                 d.child(frame::focus_ring(Cut::None, color(t.border_primary)))
                     .when_some(at.get(), |d, of| {
-                        d.child(deferred(tip_by(of, text.clone(), window, cx)))
+                        d.child(deferred(tip_by(of, &text.clone().into(), window, cx)))
                     })
             })
             .when(!ring, |d| d.tip(text))
@@ -438,21 +438,55 @@ pub fn scroll_by_key(handle: &ScrollHandle, ev: &KeyDownEvent, window: &mut Wind
 /// and puts it at the pointer, where it may cover what it's about.
 pub trait Tip: StatefulInteractiveElement + ParentElement {
     fn tip(self, text: impl Into<SharedString>) -> Self {
+        self.legend(text.into().into())
+    }
+
+    fn legend(self, says: Legend) -> Self {
         let of = Rc::new(Cell::new(None));
         self.child(where_drawn(of.clone()))
-            .tooltip(tooltip(text.into(), of))
+            .tooltip(tooltip(says, of))
             .tooltip_show_delay(Duration::ZERO)
     }
 }
 
 impl<E: StatefulInteractiveElement + ParentElement> Tip for E {}
 
+/// What a tooltip says, with what the colours mean of what it's about.
+#[derive(Clone, Default)]
+pub struct Legend {
+    text: SharedString,
+    /// The squares before the lines after the first, where there's such a
+    /// colour in it.
+    inks: Vec<Option<Hsla>>,
+}
+
+impl Legend {
+    pub fn new(title: &str, parts: Vec<(Option<Hsla>, String)>) -> Self {
+        let (inks, mut lines): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+        lines.insert(0, title.to_string());
+        let text = lines.join("\n").into();
+        Legend { text, inks }
+    }
+
+    /// In one line, for a screen reader.
+    pub fn spoken(&self) -> SharedString {
+        self.text.replace('\n', ", ").into()
+    }
+}
+
+impl From<SharedString> for Legend {
+    fn from(text: SharedString) -> Self {
+        let inks = Vec::new();
+        Legend { text, inks }
+    }
+}
+
 /// Where an element was drawn last, for its tooltip to go by it.
-type DrawnAt = Rc<Cell<Option<Bounds<Pixels>>>>;
+pub(super) type DrawnAt = Rc<Cell<Option<Bounds<Pixels>>>>;
 
 /// A child of the element that keeps where it's drawn in `at`: the
 /// part in sight, if it's scrolled half out.
-fn where_drawn(at: DrawnAt) -> impl IntoElement {
+pub(super) fn where_drawn(at: DrawnAt) -> impl IntoElement {
     canvas(
         move |bounds, window, _| at.set(Some(bounds.intersect(&window.content_mask().bounds))),
         |_, _, _, _| {},
@@ -461,25 +495,43 @@ fn where_drawn(at: DrawnAt) -> impl IntoElement {
     .inset_0()
 }
 
+/// What's chosen with the keyboard has its tooltip as if the pointer was over
+/// it: a child of it. `at` is where it was in the last frame, so there's
+/// another when it's elsewhere now.
+pub(super) fn tip_of_chosen(says: &Legend, at: DrawnAt, window: &Window, cx: &App) -> Div {
+    let tip = at.get().map(|of| deferred(tip_by(of, says, window, cx)));
+    let was = at.get();
+    let look = canvas(
+        move |_, window, cx| {
+            if at.get() != was {
+                window.defer(cx, |window, _| window.refresh());
+            }
+        },
+        |_, _, _, _| {},
+    );
+    let place = div().absolute().inset_0();
+    place.children(tip).child(look)
+}
+
 /// A tooltip: `surface-tooltip`, the text in `text`, no border.
-fn tooltip(text: SharedString, of: DrawnAt) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+fn tooltip(says: Legend, of: DrawnAt) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |_, cx| {
-        let (text, of) = (text.clone(), of.clone());
-        cx.new(|_| Tooltip { text, of }).into()
+        let (says, of) = (says.clone(), of.clone());
+        cx.new(|_| Tooltip { says, of }).into()
     }
 }
 
 struct Tooltip {
-    text: SharedString,
+    says: Legend,
     of: DrawnAt,
 }
 
 impl Render for Tooltip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match self.of.get() {
-            Some(of) => tip_by(of, self.text.clone(), window, cx).into_any_element(),
+            Some(of) => tip_by(of, &self.says, window, cx).into_any_element(),
             // Not drawn yet: where gpui puts it.
-            None => tooltip_box(self.text.clone(), window, cx).into_any_element(),
+            None => tooltip_box(&self.says, window, cx).into_any_element(),
         }
     }
 }
@@ -488,8 +540,8 @@ impl Render for Tooltip {
 /// it, or below it when there's no room above. Centred on it, or where
 /// it starts when it's wider than the tooltip (a line of text, a cell).
 /// Its triangle, in the gap, points at it.
-fn tip_by(of: Bounds<Pixels>, text: SharedString, window: &Window, cx: &App) -> Anchored {
-    let wide = tip_width(&text, window, cx);
+fn tip_by(of: Bounds<Pixels>, says: &Legend, window: &Window, cx: &App) -> Anchored {
+    let wide = tip_width(says, window, cx);
     let (on, by, aim, left) = match of.size.width > wide {
         // Where the text starts, in the tooltip and often in the element.
         true => {
@@ -513,7 +565,7 @@ fn tip_by(of: Bounds<Pixels>, text: SharedString, window: &Window, cx: &App) -> 
         .anchor(by)
         .offset(point(pushed(left, wide, sides), -size::S8))
         .snap_to_window_with_margin(size::S8)
-        .child(tooltip_box(text, window, cx).child(arrow(
+        .child(tooltip_box(says, window, cx).child(arrow(
             move |tip| arrow_by(tip, of, aim),
             window,
             cx,
@@ -593,13 +645,13 @@ fn arrow(
     .inset_0()
 }
 
-/// How wide `tooltip_box` draws `text`.
-fn tip_width(text: &str, window: &Window, cx: &App) -> Pixels {
+/// How wide `tooltip_box` draws it, at most.
+fn tip_width(says: &Legend, window: &Window, cx: &App) -> Pixels {
     let mut style = window.text_style();
     style.font_family = crate::panel::theme::font(cx);
     style.font_size = text::BODY.into();
     let font_size = style.font_size.to_pixels(window.rem_size());
-    let widest = text
+    let widest = (says.text)
         .lines()
         .filter(|line| !line.is_empty())
         .map(|line| {
@@ -611,7 +663,11 @@ fn tip_width(text: &str, window: &Window, cx: &App) -> Pixels {
                 .width
         })
         .fold(Pixels::ZERO, Pixels::max);
-    (widest + size::S12 * 2.).min(size::TOOLTIP_MAX)
+    let square = match says.inks.is_empty() {
+        true => Pixels::ZERO,
+        false => size::SWATCH + size::S8,
+    };
+    (widest + square + size::S12 * 2.).min(size::TOOLTIP_MAX)
 }
 
 /// A tooltip beside what it's about, for one that isn't `.tip`'s: centred
@@ -625,15 +681,27 @@ pub fn tooltip_beside(text: SharedString, on_left: bool, window: &Window, cx: &A
             false => Arrow::Left(y),
         })
     };
-    tooltip_box(text, window, cx)
+    tooltip_box(&text.into(), window, cx)
         .whitespace_nowrap()
         .child(arrow(on, window, cx))
 }
 
 /// What a tooltip is drawn as, but for its triangle.
-fn tooltip_box(text: SharedString, window: &Window, cx: &App) -> Div {
+fn tooltip_box(says: &Legend, window: &Window, cx: &App) -> Div {
     let t = tokens(window, cx);
-    div()
+    let line = |(i, line): (usize, &str)| {
+        let square = i.checked_sub(1).and_then(|i| says.inks.get(i));
+        div()
+            .flex()
+            .items_center()
+            .gap(size::S8)
+            .children(square.map(|ink| match ink {
+                Some(ink) => swatch(*ink),
+                None => div().flex_none().size(size::SWATCH),
+            }))
+            .child(line.to_string())
+    };
+    let tip = div()
         .font_family(crate::panel::theme::font(cx))
         .relative()
         .max_w(size::TOOLTIP_MAX)
@@ -641,8 +709,16 @@ fn tooltip_box(text: SharedString, window: &Window, cx: &App) -> Div {
         .py(size::S8)
         .bg(color(t.surface_tooltip))
         .text_size(text::BODY)
-        .text_color(color(t.text))
-        .child(text)
+        .text_color(color(t.text));
+    match says.inks.is_empty() {
+        true => tip.child(says.text.clone()),
+        false => tip.children(says.text.lines().enumerate().map(line)),
+    }
+}
+
+/// The square of a part of something, by what's said of it.
+pub fn swatch(ink: Hsla) -> Div {
+    div().flex_none().size(size::SWATCH).bg(ink)
 }
 
 /// Above a list, when a form with changes was left for it: `what` isn't

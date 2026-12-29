@@ -12,7 +12,7 @@ import urllib.request
 seed = pathlib.Path(sys.argv[1])
 types = json.load(open(seed / "types.json"))["types"]
 # All that have one of these in their name, and just these ships and structures.
-ORES = ("Kylixium", "Mercoxit", "Jaspet", "Veldspar", "White Glaze")
+ORES = ("Kylixium", "Mercoxit", "Jaspet", "Veldspar", "White Glaze", "Plagioclase", "Gneiss")
 ITEMS = ("Hobgoblin II", "Hammerhead II", "Tritanium", "Pyerite", "Mexallon", "Isogen")
 SHIPS = (
     "Apocalypse Charon Drake Guardian Heron Hulk Ishtar Loki Mackinaw Orca "
