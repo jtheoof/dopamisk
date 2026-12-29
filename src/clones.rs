@@ -110,8 +110,7 @@ impl Eve for Esi {
     }
 
     fn structure(&self, character: u64, id: u64) -> Result<Structure, Problem> {
-        let path = format!("universe/structures/{id}");
-        Logins::shared().get(character, Use::Structures, &path)
+        Logins::shared().structure(character, id)
     }
 }
 
@@ -210,6 +209,8 @@ fn learn_names(eve: &impl Eve, clones: &mut Clones) {
         let structure = match eve.structure(clones.id, id) {
             Ok(s) => Some((tidy(&s.name, LONGEST_NAME), s.solar_system_id)),
             Err(Problem::Forbidden) => None,
+            // It's gone, and so is its name: the last one stays.
+            Err(Problem::Nothing) => known.and_then(|n| n.structure.clone()),
             // The last name is better than none.
             Err(_) => continue,
         };
@@ -234,6 +235,8 @@ mod tests {
         /// This one logs out while it's being asked.
         leaves: Option<u64>,
         down: bool,
+        /// The structures aren't there any more.
+        gone: bool,
     }
 
     impl Eve for Fake {
@@ -258,6 +261,7 @@ mod tests {
         fn structure(&self, _: u64, id: u64) -> Result<Structure, Problem> {
             self.asked.borrow_mut().push(format!("structure {id}"));
             match id {
+                _ if self.gone => Err(Problem::Nothing),
                 FORT => Ok(Structure {
                     name: "HED-GP - Example\nFort".into(),
                     solar_system_id: 30001161,
@@ -338,6 +342,35 @@ mod tests {
         };
         refresh(&leaving, &disk, &ana());
         assert_eq!(disk.kept().len(), 1, "while it was asked");
+    }
+
+    #[test]
+    fn a_structure_that_is_gone_is_not_asked_about_again() {
+        let dir = Dir::new();
+        let disk = Disk(Some(dir.0.clone()));
+        refresh(&Fake::default(), &disk, &ana());
+        let gone = Fake {
+            gone: true,
+            ..Fake::default()
+        };
+        // Asked again after the names' time, and then not for as long.
+        let mut old = disk.kept().remove(0);
+        old.asked = 0;
+        old.structures.get_mut(&FORT).unwrap().asked = 0;
+        old.structures.remove(&SHUT);
+        write(&dir.0, "1", &old).unwrap();
+        for _ in 0..2 {
+            refresh(&gone, &disk, &ana());
+            let mut kept = disk.kept().remove(0);
+            let name = &kept.structures[&FORT].structure.as_ref().unwrap().0;
+            assert!(name.starts_with("HED-GP - Example"), "the last name");
+            assert_eq!(kept.structures[&SHUT].structure, None);
+            kept.asked = 0;
+            write(&dir.0, "1", &kept).unwrap();
+        }
+        let asked = gone.asked.borrow();
+        let structures = asked.iter().filter(|a| a.starts_with("structure"));
+        assert_eq!(structures.count(), 2, "once for each");
     }
 
     #[test]

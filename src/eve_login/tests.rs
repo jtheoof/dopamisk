@@ -575,6 +575,14 @@ fn what_a_character_may_not_see_is_told_from_no_answer() {
 }
 
 #[test]
+fn a_structure_that_is_gone_is_told_from_no_answer() {
+    let world = world_of_all();
+    let ask = |id| world.logins.structure::<serde_json::Value>(ANA, id);
+    assert_eq!(ask(2), Err(Problem::Nothing));
+    assert_eq!(ask(1), Err(Problem::Forbidden));
+}
+
+#[test]
 fn things_are_sent_as_the_character_and_not_kept() {
     let world = world_of_all();
     let way = "ui/autopilot/waypoint?destination_id=60003760";

@@ -94,9 +94,7 @@ impl Eve for Esi {
     }
 
     fn structure(&self, character: u64, id: u64) -> Result<Told, Problem> {
-        let path = format!("universe/structures/{id}");
-        let told = Logins::shared().find(character, Use::Structures, &path)?;
-        told.ok_or(Problem::Nothing)
+        Logins::shared().structure(character, id)
     }
 }
 

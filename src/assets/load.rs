@@ -250,8 +250,7 @@ impl Eve for Esi {
     }
 
     fn structure(&self, character: u64, id: u64) -> Result<Structure, Problem> {
-        let path = format!("universe/structures/{id}");
-        Logins::shared().get(character, Use::Structures, &path)
+        Logins::shared().structure(character, id)
     }
 
     fn names(&self, ids: &[u64]) -> HashMap<u64, String> {
@@ -599,7 +598,8 @@ fn learn_names(eve: &impl Eve, disk: &Disk, kept: &mut Kept) {
                     names.structures.insert(id, found);
                     break;
                 }
-                Err(Problem::Forbidden) => {
+                // Or it's gone.
+                Err(Problem::Forbidden | Problem::Nothing) => {
                     closed.insert(id, now);
                 }
                 Err(_) => {}
@@ -667,6 +667,7 @@ pub mod tests {
         /// Logs out while their assets are being asked for.
         leaves: Option<u64>,
         closed: bool,
+        gone: bool,
         good_for: u64,
     }
 
@@ -716,6 +717,9 @@ pub mod tests {
         }
         fn structure(&self, character: u64, id: u64) -> Result<Structure, Problem> {
             self.ask(format!("structure {character} {id}"));
+            if self.gone {
+                return Err(Problem::Nothing);
+            }
             // Only the second may see it.
             if self.closed || character != 2 {
                 return Err(Problem::Forbidden);
@@ -887,16 +891,19 @@ pub mod tests {
     }
 
     #[test]
-    fn a_structure_that_is_closed_is_not_asked_about_again() {
-        let (disk, dir) = folder("closed");
-        let eve = Fake {
-            closed: true,
-            ..Fake::default()
-        };
-        let kept = refresh(&eve, &disk, Kept::default(), &two(), |_| {});
-        assert!(kept.names.structures.is_empty());
-        refresh(&eve, &disk, disk.kept(), &two(), |_| {});
-        assert_eq!(eve.asked("structure"), 2, "once for each");
-        std::fs::remove_dir_all(&dir).unwrap();
+    fn a_structure_that_is_closed_or_gone_is_not_asked_about_again() {
+        for gone in [false, true] {
+            let (disk, dir) = folder("closed");
+            let eve = Fake {
+                closed: !gone,
+                gone,
+                ..Fake::default()
+            };
+            let kept = refresh(&eve, &disk, Kept::default(), &two(), |_| {});
+            assert!(kept.names.structures.is_empty());
+            refresh(&eve, &disk, disk.kept(), &two(), |_| {});
+            assert_eq!(eve.asked("structure"), 2, "once for each");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 }
