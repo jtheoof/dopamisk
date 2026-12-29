@@ -3,11 +3,11 @@
 //! on this computer, and sent nowhere.
 //!
 //! A scan is of what's left, so one alone only says that there's at least so
-//! much. It's taken for all there is once two sites had the very same units,
-//! or if it's what the table has. Then it goes before the table, which may be
-//! from before a patch.
+//! much. It's taken for all there is once sites in two systems had the very same
+//! units, or if it's what the table has. Then it goes before the table, which
+//! may be from before a patch.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -35,7 +35,9 @@ struct Seen {
     most: Units,
     /// When that was last scanned, in Unix time.
     at: i64,
-    /// Those that had just that: their system, and their ID there.
+    /// Those that had just that: their system, and their ID there. One of a
+    /// system is enough: a site has another ID after each downtime, so two
+    /// may be the same one, mined as it was.
     had: Vec<(u32, String)>,
     /// The player said that nothing was mined there yet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -61,7 +63,8 @@ pub enum News {
 
 impl Seen {
     fn is_sure(&self) -> bool {
-        self.confirmed || self.had.len() >= SURE
+        let systems: BTreeSet<u32> = self.had.iter().map(|(system, _)| *system).collect();
+        self.confirmed || systems.len() >= SURE
     }
 
     /// Whether a full one isn't as in the table, with these `units`.
@@ -78,7 +81,7 @@ impl Seen {
     }
 }
 
-/// So many sites have to agree.
+/// Sites in so many systems have to agree.
 const SURE: usize = 2;
 
 /// Where a scan was made.
@@ -128,9 +131,9 @@ impl Learned {
         }
         // A closed group may have more.
         let is_most = seen.most == scan.ores && scan.closed.is_empty();
-        let here = (there.system, there.id.to_string());
-        if is_most && !seen.is_sure() && !seen.had.contains(&here) {
-            seen.had.push(here);
+        let is_new = seen.had.iter().all(|(system, _)| *system != there.system);
+        if is_most && !seen.is_sure() && is_new {
+            seen.had.push((there.system, there.id.to_string()));
         }
         if seen.most != before.most || seen.had != before.had {
             seen.at = scan.heard;
@@ -249,11 +252,12 @@ mod tests {
         }
     }
 
+    /// Each in a system of its own.
     fn at(id: &str) -> There<'_> {
         There {
             site: SITE,
             id,
-            system: 1,
+            system: id.bytes().next().unwrap().into(),
             security: NULL,
         }
     }
@@ -414,6 +418,75 @@ mod tests {
         assert_eq!(known(&learned), Known::Table);
         learned.learn(&there("DEF-456"), &some);
         assert_eq!(known(&learned), Known::Scanned);
+    }
+
+    #[test]
+    fn a_site_of_the_next_day_is_not_another() {
+        let mut learned = Learned::default();
+        let rest = scan(&[("Arkonor", 3_000), ("Bistot", 4_000)]);
+        let days = ["ABC-123", "DEF-456", "GHI-789"];
+        for id in days {
+            let there = There {
+                system: 1,
+                ..at(id)
+            };
+            learned.learn(&there, &rest);
+        }
+        assert_eq!(full(&learned, false), Some((Known::AtLeast, 7_000)));
+        // The table's is from before the patch, and too large.
+        assert_eq!(full(&learned, true), Some((Known::Table, 14_000)));
+        let seen = learned.sites.values_mut().next().unwrap();
+        assert_eq!(seen.had.len(), 1);
+        // As it was kept before.
+        seen.had = days.map(|id| (1, id.to_string())).into();
+        assert_eq!(full(&learned, false), Some((Known::AtLeast, 7_000)));
+        let elsewhere = There {
+            system: 2,
+            ..at("JKL-012")
+        };
+        learned.learn(&elsewhere, &rest);
+        assert_eq!(full(&learned, false), Some((Known::Scanned, 7_000)));
+    }
+
+    #[test]
+    fn a_mined_site_is_never_a_full_one() {
+        const LARGE: &str = "Large Kylixium Deposit";
+        let table = contents().at(LARGE, NULL).unwrap();
+        // Some of its ores are as they were, others less or gone.
+        let left = |parts: u64| {
+            let left = table.ores.iter().enumerate();
+            let left = left.map(|(i, (ore, n))| match i % 3 {
+                0 => (*ore, *n),
+                1 => (*ore, n / parts),
+                _ => (*ore, 0),
+            });
+            Survey {
+                ores: left.filter(|(_, n)| *n > 0).collect(),
+                ..scan(&[])
+            }
+        };
+        let there = |id| There {
+            site: LARGE,
+            system: 1,
+            ..at(id)
+        };
+        let full = |learned: &Learned| learned.full(LARGE, NULL, Some(table.clone())).unwrap();
+        let mut learned = Learned::default();
+        // The same again under another ID, and then with less in it.
+        for (id, parts) in [("ABC-123", 4), ("DEF-456", 4), ("GHI-789", 9)] {
+            learned.learn(&there(id), &left(parts));
+            assert_eq!(full(&learned), *table);
+        }
+        // Nor does it take from what was scanned.
+        let whole = Survey {
+            ores: table.ores.iter().copied().collect(),
+            ..scan(&[])
+        };
+        learned.learn(&there("JKL-012"), &whole);
+        let known = full(&learned);
+        assert_eq!((known.known, &known.ores), (Known::Scanned, &table.ores));
+        learned.learn(&there("MNO-345"), &left(4));
+        assert_eq!(full(&learned), known);
     }
 
     #[test]
