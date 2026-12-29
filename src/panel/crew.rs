@@ -231,6 +231,11 @@ impl Crew {
         let sessions = &self.mining.read(cx).sessions;
         let prices = self.prices(sessions.terms(sessions.current()));
         let mut summary = sessions.summary(now, prices);
+        for miner in summary.miners.iter_mut().filter(|m| m.full) {
+            // It was emptied since EVE said so.
+            let hold = self.holds.inside(&miner.name);
+            miner.full = !hold.is_some_and(|h| h.said.is_some() && !h.is_full);
+        }
         let reminder = self.reminder(cx);
         if reminder.when == When::NearlyFull {
             for miner in &mut summary.miners {
@@ -248,6 +253,17 @@ impl Crew {
     /// Whose holds something is known of.
     pub fn holders(&self) -> Vec<String> {
         self.holds.known().cloned().collect()
+    }
+
+    /// Whose holds the Mining window lists: who mined in the session, and all
+    /// whose hold something is known of.
+    pub fn listed(&self, now: i64, cx: &App) -> Vec<String> {
+        let mut all = self.holders();
+        let miners = self.summary(now, cx).miners.into_iter();
+        all.extend(miners.map(|miner| miner.name));
+        all.sort_unstable();
+        all.dedup();
+        all
     }
 
     /// What `who` flies, as far as it was asked.
@@ -351,8 +367,8 @@ impl Crew {
     pub fn emptied(&mut self, who: &[String], cx: &mut Context<Self>) {
         self.holds.clear(who, now());
         let says = match who {
-            [who] => format!("{who}'s hold counts from empty"),
-            _ => format!("{} holds count from empty", who.len()),
+            [who] => format!("{who}'s hold cleared"),
+            _ => format!("{} holds cleared", who.len()),
         };
         self.tell(&says, false, cx);
         self.holds_changed(cx);

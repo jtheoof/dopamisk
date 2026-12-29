@@ -239,6 +239,7 @@ pub struct Table {
     bar: Option<Bar>,
     about: Option<About>,
     whole: Option<Whole>,
+    corner: Option<AnyElement>,
     page: Option<Page>,
 }
 
@@ -272,6 +273,7 @@ impl Table {
             bar: None,
             about: None,
             whole: None,
+            corner: None,
             page: None,
         }
     }
@@ -283,6 +285,13 @@ impl Table {
         row: impl Fn(usize, &mut Window, &mut App) -> Option<AnyElement> + 'static,
     ) -> Self {
         self.whole = Some(Rc::new(row));
+        self
+    }
+
+    /// Something to do with all rows, at the right end of the header. The last
+    /// column's title has to leave the room.
+    pub fn corner(mut self, corner: Option<AnyElement>) -> Self {
+        self.corner = corner;
         self
     }
 
@@ -819,7 +828,20 @@ impl RenderOnce for Table {
         let wider = self.scroll.columns.max_offset().x > Pixels::ZERO;
         let bar = |axis: Scrollbar| axis.mode(ScrollbarMode::Always).viewport_from_layout();
 
+        let corner = self.corner.map(|corner| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right(size::SCROLLBAR + size::S8)
+                .flex()
+                .items_center()
+                // Not on the title that's under it.
+                .block_mouse_except_scroll()
+                .child(corner)
+        });
         let header = div()
+            .relative()
             .flex()
             .flex_none()
             .h(size::TABLE_ROW)
@@ -827,7 +849,8 @@ impl RenderOnce for Table {
             .border_b_1()
             .border_color(color(t.divider))
             .text_color(color(t.text_secondary))
-            .children(headers);
+            .children(headers)
+            .children(corner);
         // In a page it lies over the rows that went past it.
         let past = self.page.as_ref().map(|page| page.past(all));
         let headless = self.headless;

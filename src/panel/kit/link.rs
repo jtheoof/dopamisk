@@ -9,6 +9,8 @@ use gpui::{
     Pixels, Point, RenderOnce, Role, SharedString, Window,
 };
 
+use gpui_component::Icon;
+
 use super::{frame, icons, Tip};
 use crate::panel::theme::{color, size, tokens};
 
@@ -27,6 +29,8 @@ pub struct Link {
     open: Option<bool>,
     only_caret: bool,
     in_row: bool,
+    icon: Option<Icon>,
+    only_icon: bool,
     disabled: bool,
 }
 
@@ -43,6 +47,8 @@ impl Link {
             open: None,
             only_caret: false,
             in_row: false,
+            icon: None,
+            only_icon: false,
             disabled: false,
         }
     }
@@ -96,6 +102,13 @@ impl Link {
         self.only_caret()
     }
 
+    /// An icon before the label, or, with `only`, in its place: then a screen
+    /// reader says the label.
+    pub fn icon(mut self, icon: impl Into<Icon>, only: bool) -> Self {
+        (self.icon, self.only_icon) = (Some(icon.into()), only);
+        self
+    }
+
     /// With a focus of the screen's own, to put the keyboard on it.
     pub fn focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
@@ -123,6 +136,8 @@ impl RenderOnce for Link {
         let click = (self.follow).unwrap_or_else(|| Rc::new(move |cx| cx.open_url(&url)));
         let key = click.clone();
         let label = self.label.unwrap_or(self.url);
+        let icon = self.icon.map(|icon| icon.size(size::ICON).flex_none());
+        let is_quiet = self.only_caret || self.only_icon;
         if self.disabled {
             return div()
                 .id(self.id)
@@ -145,8 +160,8 @@ impl RenderOnce for Link {
             .min_w_0()
             .cursor_pointer()
             .text_color(self.ink.unwrap_or(color(t.primary)))
-            .hover(|s| match self.only_caret {
-                // A line under a caret says nothing.
+            .hover(|s| match is_quiet {
+                // A line under a sign says nothing.
                 true => s.text_color(color(t.text_strong)),
                 false => s.underline(),
             })
@@ -166,7 +181,16 @@ impl RenderOnce for Link {
                     }
                 }
             })
-            .when(!self.only_caret, |d| d.child(label))
+            .when_some(icon, |d, icon| {
+                d.flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(size::S4)
+                    // Easier to hit than what's drawn of it.
+                    .when(self.only_icon, |d| d.size(size::TAB_CLOSE))
+                    .child(icon)
+            })
+            .when(!is_quiet, |d| d.child(label))
             .when_some(self.open, |d, open| {
                 let caret = match (open, self.in_row) {
                     (true, true) | (false, false) => icons::caret_down(),

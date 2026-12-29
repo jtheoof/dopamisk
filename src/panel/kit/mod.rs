@@ -195,6 +195,11 @@ pub mod icons {
         gpui_component::Icon::empty().path(super::assets::CARET_DOWN)
     }
 
+    /// Empty a hold: its level goes down.
+    pub fn empty_hold() -> gpui_component::Icon {
+        gpui_component::Icon::empty().path(super::assets::EMPTY_HOLD)
+    }
+
     /// What happened lately: waves from a dot, as on EVE's button for
     /// its notifications.
     pub fn history() -> gpui_component::Icon {
@@ -367,6 +372,9 @@ pub mod assets {
     pub const CARET_RIGHT: &str = "icons/dopamisk/caret-right.svg";
     const CARET_RIGHT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M3 1v8L7.5 5z" fill="currentColor"/></svg>"#;
 
+    pub const EMPTY_HOLD: &str = "icons/dopamisk/empty-hold.svg";
+    const EMPTY_HOLD_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round"><path d="M1.700 1.700v12.600h12.600V1.700"/><path d="M4 12.300h8" stroke-width="2.200"/><path d="M8 1.500v6.800M5.300 5.700 8 8.400l2.700-2.700"/></svg>"#;
+
     pub const HISTORY: &str = "icons/dopamisk/history.svg";
     const HISTORY_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="3.500" cy="12.500" r="1.900" fill="currentColor"/><path d="M2 7.300a6.700 6.700 0 0 1 6.700 6.700M2 2.500a11.500 11.500 0 0 1 11.500 11.500" fill="none" stroke="currentColor" stroke-width="2"/></svg>"#;
 
@@ -496,6 +504,9 @@ pub mod assets {
             }
             if path == DSCAN_LINK {
                 return Ok(Some(Cow::Borrowed(DSCAN_LINK_SVG)));
+            }
+            if path == EMPTY_HOLD {
+                return Ok(Some(Cow::Borrowed(EMPTY_HOLD_SVG)));
             }
             if path == HISTORY {
                 return Ok(Some(Cow::Borrowed(HISTORY_SVG)));

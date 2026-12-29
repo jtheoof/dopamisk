@@ -924,6 +924,7 @@ taken:
 | It's Another Site, Same Site | answer whether a scan is of the session's site: the first puts what came since in a tab of its own | the line that asks, under the tabs |
 | Use Site's Name | gives a renamed session the name Dopamisk makes again | under Rename, only when it was renamed |
 | Clear | empties a field, or an optional key binding | its `×`, at its right end, with the tooltip "Clear" |
+| Clear Hold, Clear All Holds | says that a mining hold was emptied, or that all of them were | the icon of a level that goes down: after the hold, in the row's menu, at the end of the miners' header and in the window's `⋮` |
 | Intel watcher ("Intel Watchers") | a thing, not an action: a website that says who is in Local where it watches; never "source" or "website" to the player, but in its form for the website at its address. Mining's websites are another thing | Settings' Intel tab, Intel's Sources list, Alerts |
 
 **Key binding.** A button showing the bound key ("F1", "Tab"), or
@@ -1323,6 +1324,14 @@ where there's more to say.
 line under the header with **Undo** at the right, for ten minutes; with the window
 closed, on a quiet card. If it can't know whom it's about, that line asks, with a
 dropdown and a way to say no: it never guesses.
+
+**Emptying a hold** (Mining) takes one click and no question, as it can be undone. At the
+right end of the miners' header is "Clear All", a link with an icon, 14 px, or the icon
+alone where the table is under 580 px: it's for every hold in the list. One row has the icon
+after its hold, there under the pointer and on the selected row; Delete does the same, and
+it's in the row's menu, with the icon. It's a frame whose level goes down, never a `×`: that
+closes or removes something, and the miner stays in the list. Nothing is ever added to another hold by it: where the ore went is for the player
+to say, by copying that hold.
 
 **An empty window** has a title and a line or two in its middle: what comes here by
 itself, and what to do for it.
