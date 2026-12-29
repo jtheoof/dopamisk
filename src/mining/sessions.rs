@@ -15,7 +15,9 @@ use super::names::{self, Title};
 use super::price::{Prices, Terms};
 use super::site::{Ledger, Stretches, Verdict};
 use super::tally::{Kept, Left, Scan, Summary, Tally, Units};
+use super::whole::Whole;
 use crate::clock::LocalTime;
+use crate::eve_data::contents::Full;
 use crate::eve_data::{contents, sites, types, universe};
 use serde::{Deserialize, Serialize};
 use std::io::ErrorKind;
@@ -186,6 +188,8 @@ pub struct Tab {
     pub usual: String,
     /// The player's own name.
     pub is_named: bool,
+    /// What kind of site it's of, if that's known.
+    pub site: Option<String>,
     /// By its EVE ID.
     pub place: Option<u32>,
     /// "18:04", once something happened in it.
@@ -275,6 +279,7 @@ impl Sessions {
                 usual: usual.text.clone(),
                 title: label.name.as_ref().map_or(usual, Title::plain),
                 is_named: label.name.is_some(),
+                site: label.site_name().map(str::to_string),
                 place: label.place,
                 began: label.began.map(|began| at(began, now)),
             }
@@ -451,6 +456,35 @@ impl Sessions {
             residue: whole.residue,
             ..summary
         }
+    }
+
+    /// The site of `id` as far as it's known, and its system.
+    pub fn site_of(&self, id: u64) -> Option<(&str, u32)> {
+        let label = self.label(id)?;
+        Some((label.site_name()?, label.place?))
+    }
+
+    /// Count what's left in `summary`, which is `id`'s, from what its site
+    /// holds when it's `full`. It stays as it is if that isn't sure.
+    pub fn count_from(&self, id: u64, full: &Full, summary: &mut Summary, prices: Prices) {
+        let all = match self.current() == Some(id) {
+            true => self.all(),
+            false => match self.past.iter().find(|s| s.label.id == id) {
+                Some(session) => session.all(),
+                None => return,
+            },
+        };
+        let (Some(was), Some(whole)) = (&summary.left, Whole::of(full, &all)) else {
+            return;
+        };
+        let left = Ledger::of_whole(&all, &whole).left(prices);
+        summary.left = left.map(|left| Left {
+            is_old: was.is_old,
+            moved: was.moved,
+            again: was.again,
+            time: was.time,
+            ..left
+        });
     }
 
     /// The last scan of the one that goes on.
@@ -1009,6 +1043,40 @@ mod tests {
         let mut sessions = Sessions::default();
         lines.iter().for_each(|line| sessions.add(line));
         sessions
+    }
+
+    #[test]
+    fn what_is_left_is_counted_from_a_full_site() {
+        let mut sessions = Sessions::default();
+        sessions.scanned(scan(0, 5_000));
+        sessions.add(&mines(400, 1_000));
+        let id = sessions.current().unwrap();
+        let mut full = Full {
+            name: "Veldspar Deposit".into(),
+            array: None,
+            looked: "2026-12-01".into(),
+            ores: vec![(ore("Veldspar"), 20_000), (ore("Scordite"), 1_000)],
+            known: crate::eve_data::contents::Known::Scanned,
+        };
+        let now = START + 500;
+        let before = sessions.summary(now, prices());
+        let mut summary = before.clone();
+        sessions.count_from(id, &full, &mut summary, prices());
+        let (was, left) = (before.left.clone().unwrap(), summary.left.clone().unwrap());
+        // Only what it's compared with is another.
+        assert_eq!((was.at_first, left.at_first), (500., 2_150.));
+        assert_eq!((left.left.clone(), left.time), (was.left, was.time));
+        assert_eq!(left.others.unwrap().m3, 1_650.);
+        // The same once it's one of the past.
+        sessions.begin(now);
+        let mut ended = sessions.ended(id, now).unwrap().summary(prices());
+        sessions.count_from(id, &full, &mut ended, prices());
+        assert_eq!(ended.left.unwrap().at_first, 2_150.);
+        // There's more than a full one has: it stays as it was.
+        full.ores[0].1 = 4_000;
+        let mut summary = before.clone();
+        sessions.count_from(id, &full, &mut summary, prices());
+        assert_eq!(summary, before);
     }
 
     fn titles(sessions: &Sessions) -> Vec<String> {

@@ -17,7 +17,7 @@ use super::moves::{Glide, DIMS, LIGHTS};
 use crate::eve_data;
 use crate::map::colors::{rounded_security, security_color};
 use crate::panel::kit::{
-    cut_after, frame, icons, opportunity_art as art, paint_ring, square, Tip as _, Truncated,
+    cut_after, frame, icons, opportunity_art as art, paint_ring, square, Part, Tip as _, Truncated,
 };
 use crate::panel::motion;
 use crate::panel::theme::{color, size, text, tokens};
@@ -299,10 +299,15 @@ pub fn progress(side: Pixels, share: f32, ink: Hsla, t: &Tokens) -> Div {
         |_, _, _| {},
         move |b, _, window, _| {
             let wide = size::CARD_RING_WIDE;
+            let done = |ink| Part {
+                share,
+                ink,
+                thin: false,
+            };
             paint_ring(&[], track, wide, b, window);
             for (more, strong) in GLOW {
                 let more = size::LINE * more;
-                let part = [(share, ink.opacity(strong))];
+                let part = [done(ink.opacity(strong))];
                 let around = b.dilate(more / 2.);
                 paint_ring(
                     &part,
@@ -312,7 +317,7 @@ pub fn progress(side: Pixels, share: f32, ink: Hsla, t: &Tokens) -> Div {
                     window,
                 );
             }
-            paint_ring(&[(share, ink)], gpui::transparent_black(), wide, b, window);
+            paint_ring(&[done(ink)], gpui::transparent_black(), wide, b, window);
         },
     );
     square(side).relative().child(drawn.absolute().inset_0())

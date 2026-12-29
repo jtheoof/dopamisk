@@ -26,6 +26,7 @@ pub struct Link {
     ink: Option<Hsla>,
     open: Option<bool>,
     only_caret: bool,
+    in_row: bool,
     disabled: bool,
 }
 
@@ -41,6 +42,7 @@ impl Link {
             ink: None,
             open: None,
             only_caret: false,
+            in_row: false,
             disabled: false,
         }
     }
@@ -85,6 +87,13 @@ impl Link {
     pub fn only_caret(mut self) -> Self {
         self.only_caret = true;
         self
+    }
+
+    /// The same at the left of a table's row that opens the ones under it:
+    /// there a caret points to the right until it's open.
+    pub fn in_row(mut self) -> Self {
+        self.in_row = true;
+        self.only_caret()
     }
 
     /// With a focus of the screen's own, to put the keyboard on it.
@@ -159,9 +168,10 @@ impl RenderOnce for Link {
             })
             .when(!self.only_caret, |d| d.child(label))
             .when_some(self.open, |d, open| {
-                let caret = match open {
-                    true => icons::caret_up(),
-                    false => icons::caret_down(),
+                let caret = match (open, self.in_row) {
+                    (true, true) | (false, false) => icons::caret_down(),
+                    (true, false) => icons::caret_up(),
+                    (false, true) => icons::caret_right(),
                 };
                 d.flex()
                     .items_center()

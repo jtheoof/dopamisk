@@ -196,36 +196,43 @@ pal = [
 ]
 for (n, i), p in zip([*WHO.items(), *FOES.items(), *SCOUTS.items()], pal):
     png(c / f"pictures/pilot-{i}", p)
-(home / "survey.txt").write_text(
-    "\r\n".join(
-        f"{o}\t{u:,}\t{int(u * v):,} m3\t-\t{d} km"
-        for o, u, v, d in [
-            ("Kylixium II-Grade", 310000, 1.2, 12),
-            ("Kylixium II-Grade", 324000, 1.2, 14),
-            ("Kylixium", 280000, 1.2, 9),
-            ("Kylixium", 415000, 1.2, 16),
-            ("Kylixium III-Grade", 120000, 1.2, 8),
-            ("Kylixium III-Grade", 98000, 1.2, 11),
-            ("Jaspet III-Grade", 26000, 2, 17),
-            ("Jaspet II-Grade", 15200, 2, 19),
-            ("Jaspet", 9900, 2, 21),
-        ]
-    )
-)
-rocks = [
-    ("Kylixium II-Grade", 310000, 1.2, 12),
-    ("Kylixium II-Grade", 150000, 1.2, 14),
-    ("Kylixium", 280000, 1.2, 9),
-    ("Kylixium", 95000, 1.2, 16),
-    ("Kylixium III-Grade", 120000, 1.2, 8),
-    ("Kylixium III-Grade", 31000, 1.2, 11),
-    ("Jaspet III-Grade", 26000, 2, 17),
-    ("Jaspet II-Grade", 15200, 2, 19),
-    ("Jaspet", 9900, 2, 21),
+# A Large Kylixium Deposit: how much there is of each ore when it's full, in
+# units, how much of that others left, and how much of it at the second scan.
+site = [
+    ("Kylixium", 4062500, 0.44, 0.42),
+    ("Kylixium II-Grade", 2708333, 0.31, 0.3),
+    ("Kylixium III-Grade", 1354166, 0.27, 0.27),
+    ("Kylixium IV-Grade", 541667, 0, 0),
+    ("Plagioclase", 1300000, 1, 1),
+    ("Plagioclase II-Grade", 928571, 0.61, 0.58),
+    ("Plagioclase III-Grade", 928571, 1, 1),
+    ("Plagioclase IV-Grade", 928500, 0.37, 0.37),
+    ("Gneiss", 65000, 0.72, 0.72),
+    ("Gneiss II-Grade", 26000, 0.48, 0.48),
+    ("Gneiss III-Grade", 26000, 0, 0),
+    ("Gneiss IV-Grade", 25900, 0, 0),
+    ("Jaspet", 65000, 0.83, 0.83),
+    ("Jaspet II-Grade", 65000, 1, 1),
+    ("Jaspet III-Grade", 64800, 0.55, 0.55),
+    ("Jaspet IV-Grade", 32500, 0, 0),
 ]
-(home / "survey2.txt").write_text(
-    "\r\n".join(f"{o}\t{u:,}\t{int(u * v):,} m3\t-\t{d} km" for o, u, v, d in rocks)
-)
+volumes = {"Kylixium": 1.2, "Plagioclase": 0.35, "Gneiss": 5, "Jaspet": 2}
+
+
+def survey(left):
+    """Two rocks of each ore. The first one is as it was at every scan."""
+    rows = []
+    for k, (ore, full, *shares) in enumerate(site):
+        first = int(full * shares[1] * 0.6)
+        for units in (first, int(full * shares[left]) - first):
+            m3 = int(units * volumes[ore.split()[0]])
+            if units:
+                rows.append(f"{ore}\t{units:,}\t{m3:,} m3\t-\t{8 + k} km")
+    return "\r\n".join(rows)
+
+
+(home / "survey.txt").write_text(survey(0))
+(home / "survey2.txt").write_text(survey(1))
 scan = [
     (29990, "Loki", "Loki", "14 km"),
     (22456, "Sabre", "Sabre", "21 km"),

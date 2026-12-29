@@ -16,6 +16,7 @@
 //! come the links in the selected row, one of each column: the arrows go on
 //! to the next row's.
 
+use std::cell::Cell as Shared;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -27,9 +28,11 @@ use gpui::{
 use gpui_base::{Scrollbar, ScrollbarMode};
 
 use super::frame::{self, Cut, KeyPress};
+use super::layout::{tip_of_chosen, where_drawn, DrawnAt, Legend};
 use super::share::row_bar;
 use super::{icons, NameLink, Tip as _, Truncated};
 use crate::panel::theme::{color, size, text, tokens};
+use crate::panel::tokens::Tokens;
 
 /// A column of a [`Table`].
 #[derive(Clone)]
@@ -86,6 +89,8 @@ impl TableColumn {
 pub struct TableScroll {
     rows: UniformListScrollHandle,
     columns: ScrollHandle,
+    /// The row that's lit up from the keyboard, or as selected.
+    lit: Rc<Shared<Option<usize>>>,
 }
 
 impl TableScroll {
@@ -96,6 +101,12 @@ impl TableScroll {
 
     pub fn to_row(&self, row: usize) {
         self.rows.scroll_to_item(row, ScrollStrategy::Center);
+    }
+
+    /// Whether a cell is drawn in a row that's lit up, where dim and coloured
+    /// text is too faint.
+    pub fn is_lit(&self, row: usize) -> bool {
+        self.lit.get() == Some(row)
     }
 }
 
@@ -196,9 +207,10 @@ pub enum TableCell {
 pub const ROW: &str = "table-row";
 
 type Cell = Rc<dyn Fn(usize, usize, &mut Window, &mut App) -> TableCell>;
-/// How long a row's bar is.
-type Bar = Rc<dyn Fn(usize, &App) -> f32>;
+/// How long the two parts of a row's bar are.
+type Bar = Rc<dyn Fn(usize, &App) -> [f32; 2]>;
 type Whole = Rc<dyn Fn(usize, &mut Window, &mut App) -> Option<AnyElement>>;
+type About = Rc<dyn Fn(usize, Tokens, &App) -> Option<Legend>>;
 type Labels = Rc<dyn Fn(usize, &App) -> Option<SharedString>>;
 type OnSort = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type OnRow = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -225,6 +237,7 @@ pub struct Table {
     headless: bool,
     row: Pixels,
     bar: Option<Bar>,
+    about: Option<About>,
     whole: Option<Whole>,
     page: Option<Page>,
 }
@@ -257,6 +270,7 @@ impl Table {
             headless: false,
             row: size::TABLE_ROW,
             bar: None,
+            about: None,
             whole: None,
             page: None,
         }
@@ -284,9 +298,18 @@ impl Table {
         self
     }
 
-    /// Each row is a bar too, this much of it (0 to 1).
-    pub fn bar(mut self, share: impl Fn(usize, &App) -> f32 + 'static) -> Self {
+    /// Each row is a bar too: this much of it (0 to 1) in `primary`, and
+    /// after it this much in `mine`.
+    pub fn bar(mut self, share: impl Fn(usize, &App) -> [f32; 2] + 'static) -> Self {
         self.bar = Some(Rc::new(share));
+        self
+    }
+
+    /// What a row's colours mean, in a tooltip on it, where a cell has none of
+    /// its own. The arrow keys go from row to row for it, also where rows
+    /// can't be selected.
+    pub fn about(mut self, f: impl Fn(usize, Tokens, &App) -> Option<Legend> + 'static) -> Self {
+        self.about = Some(Rc::new(f));
         self
     }
 
@@ -492,16 +515,27 @@ impl RenderOnce for Table {
             // The bar down the side lies over the end of the rows.
             .fold(size::SCROLLBAR, |sum, c| sum + c.width);
 
-        let (columns, cell, selected) = (self.columns.clone(), self.cell.clone(), self.selected);
+        let (columns, cell) = (self.columns.clone(), self.cell.clone());
         let (select, open) = (self.on_select.clone(), self.on_open.clone());
         let (menu, at_once) = (self.on_menu.clone(), self.at_once);
-        let labels = self.labels.clone();
+        let (labels, about) = (self.labels.clone(), self.about.clone());
         let table = self.id.clone();
         let (high, bar, whole) = (self.row, self.bar.clone(), self.whole.clone());
         let focus = window
             .use_keyed_state(id("focus"), cx, |_, cx| cx.focus_handle().tab_stop(true))
             .read(cx)
             .clone();
+        let ring = frame::shows_ring(&focus, window);
+        // Where the keys are, if it's only for the tooltips.
+        let reads = self.about.is_some() && self.on_select.is_none();
+        let own =
+            window.use_keyed_state(id("read"), cx, |_, _| (None::<usize>, DrawnAt::default()));
+        let (read, at) = own.read(cx).clone();
+        let selected = match reads {
+            true => read.filter(|_| ring),
+            false => self.selected,
+        };
+        self.scroll.lit.set(selected);
         // One for each column's links, of which only the selected row's has
         // it.
         let links: Vec<FocusHandle> = (0..columns.len())
@@ -558,7 +592,9 @@ impl RenderOnce for Table {
                             .child(inside);
                     }
                     let chosen = selected == Some(row);
+                    let legend = about.as_ref().and_then(|f| f(row, t, cx));
                     let mut label = labels.as_ref().and_then(|f| f(row, cx));
+                    label = label.or_else(|| legend.as_ref().map(Legend::spoken));
                     let cells: Vec<_> = columns
                         .iter()
                         .enumerate()
@@ -643,7 +679,16 @@ impl RenderOnce for Table {
                             d.on_mouse_down(MouseButton::Right, on_menu(menu))
                         })
                         .when_some(bar.as_ref(), |d, bar| {
-                            d.relative().child(row_bar(bar(row, cx), t))
+                            d.relative().child(row_bar(bar(row, cx), chosen, t))
+                        })
+                        .map(|d| match legend {
+                            Some(legend) if chosen && ring => d
+                                .relative()
+                                .child(where_drawn(at.clone()))
+                                .child(tip_of_chosen(&legend, at.clone(), window, cx)),
+                            // One is enough.
+                            Some(legend) if !ring => d.relative().legend(legend),
+                            _ => d,
                         })
                         .children(cells)
                 })
@@ -652,10 +697,16 @@ impl RenderOnce for Table {
         .track_scroll(&self.scroll.rows)
         .size_full();
 
-        let ring = frame::shows_ring(&focus, window);
         let (rows, scroll) = (self.rows, self.scroll.clone());
         let (page_of, all) = (self.page.clone(), high * self.rows as f32);
-        let (select, open) = (self.on_select.clone(), self.on_open.clone());
+        let read: OnRow = Rc::new(move |row, _, cx| {
+            own.update(cx, |own, cx| {
+                own.0 = Some(row);
+                cx.notify();
+            })
+        });
+        let select = self.on_select.clone().or(reads.then_some(read));
+        let (open, whole) = (self.on_open.clone(), self.whole.clone());
         let (menu, remove) = (self.on_menu.clone(), self.on_remove.clone());
         let here = focus.clone();
         let keys = move |ev: &KeyDownEvent, window: &mut Window, cx: &mut App| {
@@ -748,6 +799,14 @@ impl RenderOnce for Table {
                 if page_of.is_none() && !(top..top + page).contains(&to) {
                     scroll.rows.scroll_to_item_strict(to, strategy);
                 }
+                // One that isn't of cells has nothing to read.
+                let is_whole = reads && whole.as_ref().is_some_and(|w| w(to, window, cx).is_some());
+                let to = match is_whole {
+                    true if from.is_some_and(|from| from > to) => to.saturating_sub(1),
+                    true if to + 1 < rows => to + 1,
+                    true => to.saturating_sub(1),
+                    false => to,
+                };
                 select(to, window, cx);
             } else if page_of.is_none() {
                 scroll.rows.scroll_to_item_strict(to, ScrollStrategy::Top);

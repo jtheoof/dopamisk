@@ -129,11 +129,11 @@ impl Column for OreColumn {
 
     fn help(self) -> &'static str {
         match self {
-            OreColumn::Ore => "The bar is how much of it is left of what was scanned",
+            OreColumn::Ore => "The bar is how much of it is left",
             OreColumn::Left => {
                 "What's left of the scan, in m³, less what your characters mined since"
             }
-            OreColumn::Share => "How much of what was scanned is left",
+            OreColumn::Share => "How much of it is left",
             OreColumn::Isk => {
                 "What's left, at the prices chosen above. * EVE has none for it: it's at the \
                  other one, raw or compressed."
@@ -203,6 +203,35 @@ fn amount(n: Option<f64>) -> String {
     n.filter(|n| *n > 0.).map_or(NONE.into(), short)
 }
 
+/// What's left, what the player's characters mined and what others did, each
+/// with its share of `all`.
+fn parts(amounts: [f64; 3], all: f64) -> [Option<String>; 3] {
+    let mut shares = amounts.map(|m3| percent(m3, all) as i32);
+    // Each was rounded. What's left is in a column too, so it's the last
+    // to change.
+    let more = 100 - shares.iter().sum::<i32>();
+    let add_up = more.abs() <= 2;
+    if add_up {
+        let largest = if shares[1] > shares[2] { 1 } else { 2 };
+        let of = if shares[largest] + more > 0 {
+            largest
+        } else {
+            0
+        };
+        if amounts[of] > 0. {
+            shares[of] += more;
+        }
+    }
+    let names = ["Left", "Mined", "By Others"];
+    std::array::from_fn(|i| {
+        let (name, m3) = (names[i], short(amounts[i]));
+        (amounts[i] > 0.).then(|| match add_up || i == 0 {
+            true => format!("{name} {}%, {m3} m³", shares[i]),
+            false => format!("{name} {m3} m³"),
+        })
+    })
+}
+
 impl Ore {
     /// Those of the scan, and those mined that aren't in it.
     pub fn all(summary: &Summary, prices: Prices) -> Vec<Ore> {
@@ -240,10 +269,47 @@ impl Ore {
         all
     }
 
+    /// There's nothing left of it.
+    pub fn is_gone(&self) -> bool {
+        self.left.is_some_and(|(left, _)| left <= 0.)
+    }
+
     /// From 0 to 1.
     pub fn share(&self) -> f32 {
         let share = self.left.map_or(0., |(left, all)| left / all.max(1.));
         share as f32
+    }
+
+    /// What the player's characters mined of it, as a share of the same.
+    pub fn own_share(&self) -> f32 {
+        let share = self.left.map_or(0., |(_, all)| self.mined / all.max(1.));
+        share as f32
+    }
+
+    /// Both as its row's bar has them, the second only if the parts are told
+    /// apart.
+    pub fn bar(&self, parted: bool) -> [f32; 2] {
+        [self.share(), if parted { self.own_share() } else { 0. }]
+    }
+
+    /// What became of it, as far as it's known: what's left, what the player's
+    /// characters mined and what others did. Their shares add up to 100%: where
+    /// they can't, as something was mined before the first scan, only what's left
+    /// has one.
+    pub fn parts(&self) -> [Option<String>; 3] {
+        self.left.map_or(Default::default(), |(left, all)| {
+            parts([left, self.mined, self.others], all)
+        })
+    }
+
+    /// The same of all that are in the scan together.
+    pub fn parts_of_all(ores: &[Ore]) -> [Option<String>; 3] {
+        let known = ores.iter().filter_map(|ore| Some((ore, ore.left?)));
+        let (amounts, all) = known.fold(([0.; 3], 0.), |(sum, all), (ore, (left, first))| {
+            let [l, m, o] = sum;
+            ([l + left, m + ore.mined, o + ore.others], all + first)
+        });
+        parts(amounts, all)
     }
 
     pub fn says(&self, column: OreColumn) -> String {
@@ -274,7 +340,7 @@ impl Ore {
         match column {
             OreColumn::Mined => "Your characters mined none of it this session",
             OreColumn::Others => "By the scans, others mined none of it",
-            OreColumn::Isk if self.left.is_some_and(|(left, _)| left <= 0.) => "None of it is left",
+            OreColumn::Isk if self.is_gone() => "None of it is left",
             OreColumn::Isk | OreColumn::Each if self.each.is_none() => "EVE has no price for it",
             _ => "It isn't in a survey scan: how much there is isn't known",
         }
@@ -453,6 +519,69 @@ mod tests {
             mined: 1_000.,
             others: 0.,
         }
+    }
+
+    #[test]
+    fn its_parts_add_up() {
+        let parts = |left, mined, others, all| {
+            let ore = Ore {
+                mined,
+                others,
+                ..ore("Veldspar", Some((left, all)), None)
+            };
+            ore.parts().into_iter().flatten().collect::<Vec<_>>()
+        };
+        assert_eq!(
+            parts(190_000., 110_000., 700_000., 1e6),
+            [
+                "Left 19%, 190k m³",
+                "Mined 11%, 110k m³",
+                "By Others 70%, 700k m³"
+            ]
+        );
+        // Rounded they'd be 101.
+        assert_eq!(
+            parts(425., 325., 250., 1_000.),
+            [
+                "Left 43%, 425 m³",
+                "Mined 32%, 325 m³",
+                "By Others 25%, 250 m³"
+            ]
+        );
+        assert_eq!(
+            parts(992., 4., 4., 1_000.),
+            ["Left 98%, 992 m³", "Mined 1%, 4 m³", "By Others 1%, 4 m³"]
+        );
+        // Nobody knows what others did, or there's none left, or all of it.
+        assert_eq!(
+            parts(505., 495., 0., 1_000.),
+            ["Left 51%, 505 m³", "Mined 49%, 495 m³"]
+        );
+        assert_eq!(parts(0., 0., 800., 800.), ["By Others 100%, 800 m³"]);
+        assert_eq!(parts(800., 0., 0., 800.), ["Left 100%, 800 m³"]);
+        // Mined before anybody scanned it.
+        assert_eq!(
+            parts(1_000., 40., 0., 1_000.),
+            ["Left 100%, 1.0k m³", "Mined 40 m³"]
+        );
+        // It's in no scan.
+        let unknown = ore("Veldspar", None, None);
+        assert_eq!(unknown.parts(), [None, None, None]);
+        // All of a site: what isn't in a scan doesn't count.
+        let one = |left, mined, others, all| Ore {
+            mined,
+            others,
+            ..ore("Scordite", Some((left, all)), None)
+        };
+        let site = [one(400., 100., 0., 500.), one(0., 0., 500., 500.), unknown];
+        assert_eq!(
+            Ore::parts_of_all(&site).map(Option::unwrap),
+            [
+                "Left 40%, 400 m³",
+                "Mined 10%, 100 m³",
+                "By Others 50%, 500 m³"
+            ]
+        );
     }
 
     #[test]

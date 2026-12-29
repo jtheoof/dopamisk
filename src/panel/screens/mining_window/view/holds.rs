@@ -179,7 +179,7 @@ impl MiningWindowView {
                 });
                 // The picture says that it's compressed, where there's no room.
                 let short = name(id).strip_prefix("Compressed ").filter(|_| narrow);
-                let rock = rock(pictures.ores.get(&id), short.unwrap_or(name(id)), t);
+                let rock = rock(pictures.ores.get(&id), short.unwrap_or(name(id)), false, t);
                 place
                     .child(div().flex_1().min_w_0().child(named(
                         ("stack", row),

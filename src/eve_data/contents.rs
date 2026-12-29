@@ -26,7 +26,7 @@ const BELTS: [&str; 4] = [
 ];
 
 /// So many ores with exactly what a full site has of them are no accident.
-const FULL: usize = 3;
+pub const FULL: usize = 3;
 
 /// Where it's from what a full site holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

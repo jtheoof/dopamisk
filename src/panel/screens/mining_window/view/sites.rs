@@ -789,7 +789,8 @@ impl MiningWindowView {
                 } else {
                     t.text_strong
                 };
-                let name = on_row(div().flex_1().min_w_0(), color(ink), chosen, t).child(name);
+                let place = div().id(("site-name", row)).flex_1().min_w_0();
+                let name = on_row(place, color(ink), chosen, t).child(name);
                 let cell = div().flex().items_center().gap(size::S8).w_full().min_w_0();
                 TableCell::Element(cell.child(picture).child(name).into_any_element())
             }

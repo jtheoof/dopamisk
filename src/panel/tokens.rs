@@ -53,6 +53,13 @@ impl Rgb {
         Rgb::from_channels([ch(0), ch(1), ch(2)])
     }
 
+    /// Whether they're hard to tell apart, side by side.
+    fn is_like(self, other: Rgb) -> bool {
+        let (a, b) = (self.channels(), other.channels());
+        let apart = a.iter().zip(b).map(|(x, y)| (*x as f32 - y as f32).powi(2));
+        apart.sum::<f32>().sqrt() < 60.
+    }
+
     /// WCAG relative luminance.
     pub fn luminance(self) -> f32 {
         let lin = |c: u8| {
@@ -339,8 +346,8 @@ pub struct Tokens {
     /// Who's with me: names, counts and ships, never without a sign or a
     /// word that says so too.
     pub friend: Rgb,
-    /// What my characters mined, and what others did: beside what's left,
-    /// which is `primary`.
+    /// What my characters mined, clearly another colour than `primary`, in
+    /// which what's left is, and what others did, which is gone: a grey.
     pub mine: Rgb,
     pub others: Rgb,
 }
@@ -372,6 +379,10 @@ impl CardInk {
 }
 
 impl Tokens {
+    /// How strong the end of a row's bar is. Only `text` and `text_strong` are
+    /// read on it.
+    pub const ROW_BAR: f32 = 0.22;
+
     /// For what's written on `hover` or `selected`: dim and coloured text
     /// doesn't have enough contrast there.
     pub fn on_fill(self) -> Tokens {
@@ -478,6 +489,7 @@ impl Tokens {
         (self.plain().into_iter()).all(|on| inks.iter().all(|ink| read(*ink, on)))
             && read(dim, self.surface_menu)
             && read(dim, self.surface_raised)
+            && read(self.text, self.surface.mix(self.primary, Self::ROW_BAR))
     }
 
     fn reads_primary(&self) -> bool {
@@ -571,9 +583,18 @@ impl Tokens {
             warning: seeds.warning,
             // EVE's own blues are too dark to read.
             friend: Rgb(0x6ea8ff),
-            mine: surface.mix(primary, 0.50),
-            others: Rgb(0xc9b28f),
+            mine: mine_beside(primary),
+            others: Rgb(0xa3a8aa),
         }
+    }
+}
+
+/// Violet, which no preset has, unless a theme of the player's own does.
+fn mine_beside(primary: Rgb) -> Rgb {
+    const VIOLET: Rgb = Rgb(0xb48cf0);
+    match VIOLET.is_like(primary) {
+        true => Rgb(0x5fd39a),
+        false => VIOLET,
     }
 }
 
@@ -695,6 +716,16 @@ mod tests {
         need(("negative", t.negative), &plain);
         need(("friend", t.friend), &plain);
         need(("others", t.others), &plain);
+        need(("mine", t.mine), &plain);
+        assert!(
+            !t.mine.is_like(t.primary),
+            "{name}: mine beside what's left"
+        );
+        assert!(!t.mine.is_like(t.others), "{name}: mine beside others'");
+        // Numbers on a row's bar.
+        let bars =
+            [t.primary, t.mine].map(|ink| ("a row's bar", t.surface.mix(ink, Tokens::ROW_BAR)));
+        need(("text", t.text), &bars);
         // Nearly full, an old scan.
         need(("act_on", t.act_on), &plain);
         // The label of a full hold.

@@ -424,6 +424,8 @@ pub mod size {
     pub const MINING_WIDE: Pixels = px(1040.);
     /// The numbers over them are on two lines in a narrower one.
     pub const MINING_NARROW: Pixels = px(600.);
+    /// Narrower than this, a full site's amount is written smaller.
+    pub const MINING_TIGHT: Pixels = px(450.);
     /// A question over its answers in a narrower one.
     pub const MINING_ASKS: Pixels = px(1000.);
     /// The red edge of the ship that holds one of mine, in the scanner.

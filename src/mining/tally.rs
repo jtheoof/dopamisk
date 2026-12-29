@@ -271,6 +271,14 @@ pub enum Again {
     New(u32),
 }
 
+/// What a full site holds, of the ores whose amounts are known.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Worth {
+    pub amount: Amount,
+    /// It may have more.
+    pub at_least: bool,
+}
+
 /// An estimate, always.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Left {
@@ -283,8 +291,11 @@ pub struct Left {
     pub moved: bool,
     pub at_first: f64,
     pub left: Amount,
-    /// What others mined up to the last scan. None with only one.
+    /// What others mined up to the last scan. None with only one, unless
+    /// it's counted from a full site.
     pub others: Option<Amount>,
+    /// What the site held when it was full, if `at_first` is of that.
+    pub full: Option<Worth>,
     /// What's worth most first, and those without a price last.
     pub ores: Vec<Rest>,
     /// The numbers stay as they are.
