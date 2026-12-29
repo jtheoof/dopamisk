@@ -1333,6 +1333,12 @@ it's in the row's menu, with the icon. It's a frame whose level goes down, never
 closes or removes something, and the miner stays in the list. Nothing is ever added to another hold by it: where the ore went is for the player
 to say, by copying that hold.
 
+An unloading in a station is in the game's log, in how many stacks but not of what. If
+that's as many as there are ores in the hold, or up to three more, the hold is empty and
+the line says so, with **Undo**. Otherwise a line with the orange edge of a question asks,
+"Ana Prime unloaded in a station. Clear the hold?", with one button. It goes after ten
+minutes, and nothing is lost if nobody answers.
+
 **An empty window** has a title and a line or two in its middle: what comes here by
 itself, and what to do for it.
 

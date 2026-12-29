@@ -2,7 +2,11 @@
 //! what came in, what was compressed, and that one is full. How much one
 //! takes is known from the ship.
 //!
-//! What's moved by hand isn't in the logs. So until a compression or a full
+//! They say too that something was unloaded in a station, in how many stacks
+//! but not what: if that fits what's in the hold, it's empty after it, and
+//! otherwise the player is asked.
+//!
+//! What's moved by hand in space isn't in the logs. So until a compression or a full
 //! one tells how much is in it, or the player does (what they copied from it,
 //! or that it's empty), only what came in is known, as the least there is.
 //! And nothing at all once the logs can't be right any more.
@@ -21,6 +25,15 @@ use crate::eve_data::{sites, types};
 const BREAK: i64 = 3600;
 /// What the player said of it lasts longer, until something is mined.
 const SAID: i64 = 4 * 3600;
+/// So many stacks more than there are ores in a hold still fit it: some are in
+/// two, or something else went with them.
+const MORE: u64 = 3;
+/// How long it's asked whether a hold is empty, and how long those who unload
+/// one after the other are undone together.
+const LATELY: i64 = 600;
+/// Then nothing takes back any more what was said of a hold: Undo is there for
+/// ten minutes, and the answer to a question may have come ten after it.
+const UNDOABLE: i64 = 2 * LATELY;
 /// And it isn't shown at all after this.
 const DAY: i64 = 24 * 3600;
 /// More than fits by this much: some of it was moved.
@@ -66,8 +79,12 @@ impl Hold {
         };
     }
 
-    fn is_another(&self, time: i64) -> bool {
-        let pause = if self.is_exact { SAID } else { BREAK };
+    /// `waited`: for somebody who unloaded in a station.
+    fn is_another(&self, time: i64, waited: bool) -> bool {
+        let pause = match self.is_exact || waited {
+            true => SAID,
+            false => BREAK,
+        };
         self.is_full || time - self.last > pause
     }
 }
@@ -77,6 +94,9 @@ impl Hold {
 struct Said {
     at: i64,
     stacks: Stacks,
+    /// It's by the logs: it was unloaded in a station.
+    #[serde(default)]
+    unloaded: bool,
 }
 
 /// How many m³ holds take, by the character's name and the ship.
@@ -92,14 +112,40 @@ struct Kept {
     /// As the player set it.
     sizes: Sizes,
     said: BTreeMap<String, Said>,
+    /// When something was unloaded that the player took back: the logs tell of
+    /// it again.
+    undone: BTreeMap<String, i64>,
 }
 
 /// How some holds were, before the player said what's in them.
 #[derive(Debug)]
 struct Before {
+    /// As of when it was said.
+    at: i64,
     holds: Vec<(String, Option<Hold>, Option<Said>)>,
     /// What was mined in them since.
     since: Vec<Mined>,
+    /// When the last of them was unloaded in a station, if that's why.
+    unloaded: Option<i64>,
+}
+
+/// Who unloaded something, and it may have been all of the hold.
+#[derive(Debug)]
+struct Asked {
+    who: String,
+    at: i64,
+    /// What was mined since.
+    since: Vec<Mined>,
+}
+
+/// What it means for a hold that its ship was unloaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unloading {
+    Emptied,
+    /// Only the player knows. `counted`: there was something in it.
+    Asks {
+        counted: bool,
+    },
 }
 
 /// Why what was copied isn't in that hold.
@@ -122,6 +168,8 @@ pub struct Inside {
     pub is_at_least: bool,
     /// When the player said what's in it, and whether that was nothing.
     pub said: Option<(i64, bool)>,
+    /// It's the logs that said so: it was unloaded.
+    pub is_unloaded: bool,
     /// The most room first.
     pub stacks: Vec<(u32, u64)>,
     /// What else is in it, in m³.
@@ -145,6 +193,9 @@ pub struct Holds {
     each: BTreeMap<String, Hold>,
     kept: Kept,
     before: Option<Before>,
+    asked: Vec<Asked>,
+    /// When each last unloaded in a station.
+    unloaded: BTreeMap<String, i64>,
     /// Something changed that isn't saved.
     is_new: bool,
     /// Their file is there, but can't be read or set aside: nothing is
@@ -166,6 +217,7 @@ impl Holds {
         // Nobody knows any more what happened to one of yesterday.
         let now = crate::intel::positions::now();
         holds.kept.said.retain(|_, said| now - said.at < DAY);
+        holds.kept.undone.retain(|_, at| now - *at < 2 * DAY);
         holds.restart();
         holds
     }
@@ -246,6 +298,7 @@ impl Holds {
             // It was of the other one.
             self.is_new |= self.kept.said.remove(who).is_some();
             self.before = None;
+            self.asked.retain(|asked| asked.who != who);
         }
         let is_new = hold.ship.replace(ship).is_none();
         // EVE said that it's full before it was known of what ship.
@@ -273,6 +326,8 @@ impl Holds {
             };
         }
         self.before = None;
+        self.unloaded.clear();
+        self.asked.clear();
         for (who, said) in self.kept.said.clone() {
             self.fill(&who, &said);
         }
@@ -300,24 +355,37 @@ impl Holds {
         if let Some(not) = self.why_not(who, &stacks) {
             return Err(not);
         }
-        self.say(&[who.to_string()], &Said { at, stacks });
+        let unloaded = false;
+        let said = Said {
+            at,
+            stacks,
+            unloaded,
+        };
+        self.say(&[who.to_string()], &said);
         Ok(())
     }
 
     /// They're empty: the player moved what was in them.
     pub fn clear(&mut self, who: &[String], at: i64) {
-        let stacks = Stacks::new();
-        self.say(who, &Said { at, stacks });
+        let said = Said {
+            at,
+            stacks: Stacks::new(),
+            unloaded: false,
+        };
+        self.say(who, &said);
     }
 
     fn say(&mut self, who: &[String], said: &Said) {
+        self.asked.retain(|asked| !who.contains(&asked.who));
         let holds = who.iter().map(|who| {
             let before = self.kept.said.get(who).cloned();
             (who.clone(), self.each.get(who).cloned(), before)
         });
         self.before = Some(Before {
+            at: said.at,
             holds: holds.collect(),
             since: Vec::new(),
+            unloaded: said.unloaded.then_some(said.at),
         });
         for who in who {
             self.fill(who, said);
@@ -344,6 +412,9 @@ impl Holds {
             return;
         };
         for (who, hold, said) in before.holds {
+            if let Some(now) = self.kept.said.get(&who).filter(|said| said.unloaded) {
+                self.kept.undone.insert(who.clone(), now.at);
+            }
             match said {
                 Some(said) => self.kept.said.insert(who.clone(), said),
                 None => self.kept.said.remove(&who),
@@ -353,9 +424,12 @@ impl Holds {
                 None => self.each.remove(&who),
             };
         }
+        // Those that are asked about have it already.
+        let asked = std::mem::take(&mut self.asked);
         for mined in &before.since {
             self.add(mined);
         }
+        self.asked = asked;
         self.is_new = true;
     }
 
@@ -365,10 +439,111 @@ impl Holds {
 
     // ---- what the logs say ---------------------------------------------------
 
-    pub fn add(&mut self, mined: &Mined) {
+    /// Its ship was unloaded: the hold is empty, or it's asked.
+    fn unload(&mut self, who: &str, stacks: u64, at: i64) -> Option<Unloading> {
+        if self
+            .kept
+            .undone
+            .get(who)
+            .is_some_and(|undone| at <= *undone)
+        {
+            return None;
+        }
+        let hold = self.each.get(who)?;
+        let ores = hold.stacks.len() as u64;
+        let counted = ores > 0 || hold.is_full;
+        let has_hold = || types().mining_hold(hold.ship?);
+        // It was empty before, or it's a ship that has none.
+        if !counted && (hold.is_known || has_hold().is_none()) {
+            return None;
+        }
+        if ores > 0 && (ores..=ores + MORE).contains(&stacks) {
+            self.unloaded(who, at);
+            return Some(Unloading::Emptied);
+        }
+        self.asked.retain(|asked| asked.who != who);
+        self.asked.push(Asked {
+            who: who.to_string(),
+            at,
+            since: Vec::new(),
+        });
+        Some(Unloading::Asks { counted })
+    }
+
+    /// Nothing was left in it then.
+    fn unloaded(&mut self, who: &str, at: i64) {
+        let with = self.before.take().filter(|before| {
+            let is_new = before.holds.iter().all(|(name, ..)| name != who);
+            is_new && before.unloaded.is_some_and(|last| at - last < LATELY)
+        });
+        let said = Said {
+            at,
+            stacks: Stacks::new(),
+            unloaded: true,
+        };
+        self.say(&[who.to_string()], &said);
+        if let (Some(before), Some(mut with)) = (&mut self.before, with) {
+            with.holds.append(&mut before.holds);
+            (before.holds, before.since) = (with.holds, with.since);
+        }
+    }
+
+    /// Whose holds are empty by what they unloaded, as long as that can be
+    /// undone.
+    pub fn emptied(&self) -> Vec<&str> {
+        let before = self.before.iter().filter(|b| b.unloaded.is_some());
+        let holds = before.flat_map(|before| &before.holds);
+        holds.map(|(who, ..)| who.as_str()).collect()
+    }
+
+    /// Who unloaded lately, and it isn't known if that was all.
+    pub fn asked(&self, now: i64) -> Vec<&str> {
+        let lately = self.asked.iter().filter(|asked| now - asked.at < LATELY);
+        lately.map(|asked| asked.who.as_str()).collect()
+    }
+
+    /// It was all, says the player, for those that are asked about at `now`.
+    pub fn answer(&mut self, now: i64) {
+        for asked in std::mem::take(&mut self.asked) {
+            if now - asked.at < LATELY {
+                self.unloaded(&asked.who, asked.at);
+                let known = self.before.as_ref().map_or(0, |b| b.since.len());
+                for mined in &asked.since {
+                    self.add(mined);
+                }
+                // It's in the hold already that an undo brings back.
+                if let Some(before) = &mut self.before {
+                    before.since.truncate(known);
+                }
+            }
+        }
+    }
+
+    /// Whether `who` waited for somebody who unloaded since `last`. If it was
+    /// themselves, only the player can say that their hold still has it all.
+    fn has_waited(&self, who: &str, last: i64) -> bool {
+        match self.unloaded.get(who).filter(|at| **at > last) {
+            Some(at) => self.kept.undone.get(who).is_some_and(|undone| undone >= at),
+            None => self.unloaded.values().any(|at| *at > last),
+        }
+    }
+
+    pub fn add(&mut self, mined: &Mined) -> Option<Unloading> {
         let (time, who) = (mined.time, &mined.character);
+        self.asked.retain(|asked| time - asked.at < LATELY);
+        self.before.take_if(|before| time - before.at > UNDOABLE);
+        if let Line::Unloaded { .. } = mined.line {
+            let last = self.unloaded.entry(who.clone()).or_default();
+            *last = time.max(*last);
+        }
         if self.kept.said.get(who).is_some_and(|said| time <= said.at) {
-            return;
+            return None;
+        }
+        if let Line::Unloaded { stacks } = mined.line {
+            return self.unload(who, stacks, time);
+        }
+        if let Some(asked) = self.asked.iter_mut().find(|asked| asked.who == *who) {
+            asked.since.push(mined.clone());
         }
         if let Some(before) = &mut self.before {
             if before.holds.iter().any(|(name, ..)| name == who) {
@@ -377,18 +552,25 @@ impl Holds {
         }
         match &mined.line {
             Line::Yield { ore, units } | Line::Crit { ore, units } => {
+                let last = self.each.get(who).map_or(0, |hold| hold.last);
+                let waited = self.has_waited(who, last);
                 let hold = self.each.entry(who.clone()).or_default();
                 // There was room after all: some of it was moved.
-                if hold.is_another(time) {
+                if hold.is_another(time, waited) {
                     hold.lose();
                 }
                 (hold.last, hold.is_exact) = (time, false);
                 match sites().ore(ore) {
-                    Some(id) => *hold.stacks.entry(id).or_default() += units,
+                    Some(id) => {
+                        let sum = hold.stacks.entry(id).or_default();
+                        *sum = sum.saturating_add(*units);
+                    }
                     // Something new that takes who knows how much.
                     None => hold.lose(),
                 }
             }
+            // It's looked at before.
+            Line::Unloaded { .. } => {}
             // It stays with the one who did it, who has a line of their own.
             Line::Compressed { by: Some(_), .. } => {}
             Line::Compressed {
@@ -396,24 +578,26 @@ impl Holds {
                 ore,
                 units,
             } => {
-                let Some(ore) = sites().ore(ore) else {
-                    return;
-                };
+                let ore = sites().ore(ore)?;
                 let hold = self.each.entry(who.clone()).or_default();
                 let left = hold.stacks.remove(&ore).unwrap_or(0);
+                // Some of it was brought by others.
+                hold.is_exact &= left >= *units;
                 let left = left.saturating_sub(*units);
                 // All of a stack is compressed.
                 if left as f64 > *units as f64 * 0.02 {
                     hold.stacks.insert(ore, left);
                 }
                 if let Some(small) = sites().compressed(ore) {
-                    *hold.stacks.entry(small).or_default() += units;
+                    let sum = hold.stacks.entry(small).or_default();
+                    *sum = sum.saturating_add(*units);
                 }
                 (hold.is_known, hold.is_full, hold.last) = (true, false, time);
             }
             Line::HoldFull => self.full(who),
             Line::Residue { .. } | Line::Jumped { .. } | Line::Warped => {}
         }
+        None
     }
 
     /// Now it's sure how much is in it.
@@ -472,6 +656,7 @@ impl Holds {
             is_at_least,
             // Not of one that was lost since.
             said: (said.filter(|_| hold.is_known)).map(|s| (s.at, s.stacks.is_empty())),
+            is_unloaded: said.is_some_and(|said| said.unloaded),
             stacks,
             other: if hold.is_known { hold.other } else { 0. },
             is_size_set: hold
@@ -821,6 +1006,148 @@ mod tests {
         // What came since isn't lost.
         let m3 = holds.inside("Ana").unwrap().m3.unwrap();
         assert!((m3 - 9_110.).abs() < 1e-6, "{m3}");
+    }
+
+    fn unloads(holds: &mut Holds, who: &str, time: i64, stacks: u64) -> Option<Unloading> {
+        holds.add(&Mined {
+            time: 1_800_000_000 + time,
+            character: who.into(),
+            line: Line::Unloaded { stacks },
+        })
+    }
+
+    fn m3(holds: &Holds, who: &str) -> Option<f64> {
+        holds.inside(who)?.m3
+    }
+
+    #[test]
+    fn unloaded_in_a_station() {
+        // Two: the ore, and what was compressed.
+        for (stacks, is) in [
+            (1, Unloading::Asks { counted: true }),
+            (2, Unloading::Emptied),
+            (5, Unloading::Emptied),
+            // The cargo, more likely, or units.
+            (6, Unloading::Asks { counted: true }),
+            (10_000, Unloading::Asks { counted: true }),
+        ] {
+            let mut holds = empty("Hulk");
+            add(&mut holds, 10, ore(4_000));
+            assert_eq!(unloads(&mut holds, "Ana", 20, stacks), Some(is), "{stacks}");
+            let asks = is != Unloading::Emptied;
+            assert_eq!(m3(&holds, "Ana"), Some(if asks { 4_010. } else { 0. }));
+            let now = 1_800_000_030;
+            assert_eq!(holds.asked(now).len(), usize::from(asks));
+            assert_eq!(holds.asked(now + LATELY).len(), 0);
+            // What's mined before the answer isn't lost.
+            add(&mut holds, 25, ore(300));
+            holds.answer(now);
+            assert_eq!(m3(&holds, "Ana"), Some(300.));
+            assert!(holds.asked(now).is_empty() && holds.inside("Ana").unwrap().is_unloaded);
+            holds.undo();
+            assert_eq!(m3(&holds, "Ana"), Some(4_310.));
+        }
+    }
+
+    #[test]
+    fn unloaded_with_nothing_known_of_the_hold() {
+        let mut holds = Holds::default();
+        assert_eq!(unloads(&mut holds, "Ana", 0, 3), None);
+        holds.flies("Ana", ship("Rifter"));
+        assert_eq!(unloads(&mut holds, "Ana", 1, 3), None);
+        holds.flies("Ana", ship("Porpoise"));
+        let asks = Some(Unloading::Asks { counted: false });
+        assert_eq!(unloads(&mut holds, "Ana", 2, 3), asks);
+        holds.answer(1_800_000_003);
+        assert_eq!(m3(&holds, "Ana"), Some(0.));
+        // Nothing is in it any more.
+        assert_eq!(unloads(&mut holds, "Ana", 5, 3), None);
+    }
+
+    #[test]
+    fn a_hauler_comes_back_with_an_empty_hold() {
+        let mut holds = empty("Hulk");
+        add(&mut holds, 10, ore(4_000));
+        let porpoise = |holds: &mut Holds, time: i64, m3: u64| {
+            let stacks = Stacks::from([(veldspar(), m3 * 10)]);
+            holds.set("Dora", stacks, 1_800_000_000 + time)
+        };
+        holds.flies("Dora", ship("Porpoise"));
+        assert_eq!(porpoise(&mut holds, 20, 30_000), Ok(()));
+        // More than an hour away, and two more to come back.
+        let there = BREAK + 600;
+        assert_eq!(
+            unloads(&mut holds, "Dora", there, 1),
+            Some(Unloading::Emptied)
+        );
+        assert_eq!(m3(&holds, "Dora"), Some(0.));
+        assert_eq!(m3(&holds, "Ana"), Some(4_010.));
+        // Undone, it stays so when the logs are read again.
+        holds.undo();
+        assert_eq!(m3(&holds, "Dora"), Some(30_000.));
+        // The miners go on with what was in theirs.
+        add(&mut holds, 3 * BREAK, ore(100));
+        assert_eq!(m3(&holds, "Ana"), Some(4_110.));
+        holds.restart();
+        assert_eq!(unloads(&mut holds, "Dora", there, 1), None);
+        assert_eq!(m3(&holds, "Dora"), Some(30_000.));
+        assert!(unloads(&mut holds, "Dora", there + 60, 1).is_some());
+    }
+
+    #[test]
+    fn a_miner_who_unloaded_has_another_hold() {
+        // Nobody answers whether it was all, for longer than an hour.
+        let mut holds = empty("Hulk");
+        add(&mut holds, 10, ore(4_000));
+        let asks = Some(Unloading::Asks { counted: true });
+        assert_eq!(unloads(&mut holds, "Ana", 100, 50), asks);
+        add(&mut holds, 20 + BREAK, ore(100));
+        assert_eq!(m3(&holds, "Ana"), Some(100.));
+        // It wasn't, says the player.
+        let mut holds = empty("Hulk");
+        add(&mut holds, 10, ore(4_000));
+        assert!(unloads(&mut holds, "Ana", 100, 2) == Some(Unloading::Emptied));
+        holds.undo();
+        add(&mut holds, 20 + BREAK, ore(100));
+        assert_eq!(m3(&holds, "Ana"), Some(4_110.));
+    }
+
+    #[test]
+    fn nothing_counts_twice_while_it_is_asked() {
+        let mut holds = empty("Hulk");
+        add(&mut holds, 10, ore(4_000));
+        assert_eq!(unloads(&mut holds, "Ana", 20, 2), Some(Unloading::Emptied));
+        add(&mut holds, 25, ore(100));
+        let asks = Some(Unloading::Asks { counted: true });
+        assert_eq!(unloads(&mut holds, "Ana", 40, 50), asks);
+        add(&mut holds, 45, ore(200));
+        holds.undo();
+        assert_eq!(m3(&holds, "Ana"), Some(4_310.));
+        let now = 1_800_000_050;
+        assert_eq!(holds.asked(now), ["Ana"]);
+        holds.answer(now);
+        assert_eq!(m3(&holds, "Ana"), Some(200.));
+        // Nothing is kept for an undo that isn't offered any more.
+        add(&mut holds, 41 + UNDOABLE, ore(100));
+        assert!(!holds.can_undo());
+    }
+
+    #[test]
+    fn those_who_unload_together_are_undone_together() {
+        let mut holds = empty("Hulk");
+        let copied = Stacks::from([(veldspar(), 1_000)]);
+        holds.set("Ben", copied, 1_800_000_005).unwrap();
+        assert!(unloads(&mut holds, "Ana", 10, 1).is_some());
+        assert!(unloads(&mut holds, "Ben", 20, 1).is_some());
+        assert_eq!(holds.emptied(), ["Ana", "Ben"]);
+        holds.undo();
+        assert_eq!(
+            (m3(&holds, "Ana"), m3(&holds, "Ben")),
+            (Some(10.), Some(100.))
+        );
+        // Not with one the player cleared.
+        holds.clear(&["Ana".into()], 1_800_000_030);
+        assert!(holds.emptied().is_empty());
     }
 
     #[test]

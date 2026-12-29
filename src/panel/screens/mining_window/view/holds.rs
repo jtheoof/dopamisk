@@ -380,6 +380,43 @@ impl MiningWindowView {
     }
 }
 
+impl MiningWindowView {
+    /// Who unloaded in a station, and it isn't known if that was all.
+    pub(super) fn unloaded_line(&self, window: &Window, cx: &App) -> Option<Div> {
+        let t = tokens(window, cx);
+        let (asks, are_more) = self.shown.unloaded.clone()?;
+        let crew = self.shared.crew.clone();
+        let label = if are_more {
+            "Clear Holds"
+        } else {
+            "Clear Hold"
+        };
+        let edge = div().absolute().left_0().top_0().bottom_0().w(size::S2);
+        let line = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(size::S8)
+            .min_h(size::FORM_ROW)
+            .px(size::S12)
+            .border_t_1()
+            .border_color(color(t.divider))
+            .child(edge.bg(color(t.act_on)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Note::new(asks, Tone::Normal).dense()),
+            )
+            .child(
+                Button::new("clear-unloaded", label)
+                    .on_click(move |_, _, cx| crew.update(cx, |c, cx| c.clear_unloaded(cx))),
+            );
+        Some(line)
+    }
+}
+
 /// Where the count of a hold is from.
 fn about(hold: Option<&Inside>) -> String {
     let Some(hold) = hold.filter(|h| h.m3.is_some()) else {
@@ -389,6 +426,15 @@ fn about(hold: Option<&Inside>) -> String {
         return AT_LEAST.into();
     }
     match (hold.said, hold.is_exact) {
+        (Some((at, true)), true) if hold.is_unloaded => {
+            format!("Unloaded in a station at {}", clock(at))
+        }
+        (Some((at, true)), false) if hold.is_unloaded => {
+            format!(
+                "Unloaded in a station at {}, plus what was mined since",
+                clock(at)
+            )
+        }
         (Some((at, true)), true) => format!("Empty since {}", clock(at)),
         (Some((at, false)), true) => format!("As copied at {}", clock(at)),
         (Some((at, true)), false) => format!("Emptied at {}, counted since", clock(at)),
