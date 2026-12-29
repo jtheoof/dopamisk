@@ -209,7 +209,15 @@ impl OpportunitiesView {
             _subs: subs,
         };
         view.update(cx);
+        if let At::Project(..) = view.at.1 {
+            view.look_who_plays(cx);
+        }
         view
+    }
+
+    /// A project's page may show whose route its button sets.
+    fn look_who_plays(&self, cx: &mut Context<Self>) {
+        (self.shared.waypoints).update(cx, |w, cx| w.look(cx).detach());
     }
 
     fn back_to_top(&mut self) {
@@ -255,7 +263,10 @@ impl OpportunitiesView {
                     self.turn_to(shelf);
                 }
             }
-            At::Project(..) => self.page_scroll.set_offset(Default::default()),
+            At::Project(..) => {
+                self.page_scroll.set_offset(Default::default());
+                self.look_who_plays(cx);
+            }
         }
         self.at = at;
         self.arrived = (!motion::is_less(cx)).then(Instant::now);
@@ -339,7 +350,8 @@ impl OpportunitiesView {
             self.pixels(size::ROW_PICTURE),
             self.pixels(size::CORPORATION_LOGO),
         );
-        let faces = all.iter().flat_map(|c| &c.members);
+        // Also those in no corporation here: a route may be theirs.
+        let faces = self.names.keys();
         let logos = all.iter().map(|c| (Picture::Corporation(c.id), logo));
         let mut wanted: Vec<(Picture, u32)> = logos.collect();
         for id in faces {

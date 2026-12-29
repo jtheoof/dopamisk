@@ -919,7 +919,7 @@ taken:
 | Reload | reads or asks again for what's shown, with the turning arrow | next to what it reloads |
 | Close … ("Close V-3YG7") | puts away a window, a tab or a panel; one a Show … button opened is put away by Hide … ("Hide Intel List") | its cross, at its top right (on a tab, at its right end); a box opened by a button: where that button was ("Close the Box"); several at once ("Close Other Scans", "Close All Scans"): the window's `⋮` |
 | Dismiss | puts away a message once read | its cross, or after the message |
-| Set Destination, Add Waypoint, Clear Route | change the route in the game of the characters ticked under Characters | the menu of a system (map, its list, its card) and of a place in Assets or Opportunities, in that order; the first with the `map-pin` icon. Set Destination alone is also a button on a project's page |
+| Set Destination, Add Waypoint, Clear Route | change the route in the game of the characters ticked in their submenu | the menu of a system (map, its list, its card) and of a place in Assets or Opportunities, in that order; the first with the `map-pin` icon. Set Destination alone is also a button on a project's page: with one place and one character in the game it does it at once, or else it opens this menu |
 | Copy Name | copies a system's name, or a mining session's, for a bookmark in EVE | a system's menu, or the session's tab's, with the `copy` icon |
 | Rename | lets the player type another name in the place of the one there is | the menu of a mining session's tab, first, with the `edit` icon |
 | It's Another Site, Same Site | answer whether a scan is of the session's site: the first puts what came since in a tab of its own | the line that asks, under the tabs |
@@ -998,34 +998,55 @@ character is dragged too. With no room below it opens upwards, and to the
 left with none on the right. The row it's for stays lit while it's open; a system on the map
 keeps its ring, and its short card stays away. Items are in groups: what
 shows more of it in Dopamisk (Show Info, Show on Map, Show Assets), what's done in the
-game (Set Destination, Add Waypoint, Clear Route, and Characters, for
-whom), the thing itself (Expand, Collapse, Copy Name, New Alert), what's
+game (Set Destination, Add Waypoint, Clear Route), the thing itself
+(Expand, Collapse, Copy Name, New Alert), what's
 kept (Pin, Hide), and last the websites it opens. An item that can't be
 used now is grey, with the reason at its right in a few words ("No client
 open").
 
-At its right an item can say what it stands at ("2 in the Game") or its
+At its right an item can show whom it's for, as small portraits, or say its
 type ("Fortizar"), in `text-secondary`, mixed 15 % to `text` to
 read on `surface-menu`. A menu is 400 px wide at most: what's at the
 right is cut with "…" first, then the name, and a tooltip has all of it. A submenu too high for the window scrolls; with no room at either
 side it goes under its item, or over it.
 
 **Whose route.** Set Destination, Add Waypoint and Clear Route are for the
-characters ticked under Characters: one choice for all of Dopamisk, kept,
-and "Everyone in the Game" at first. Each has its portrait, name and system.
-Unticking one of everyone leaves the others; unticking everyone leaves the
-main. "Only This", at the right of the item that's lit, leaves that one.
-Ticks leave the menu open. With one character logged in there's nothing to
-choose, and no Characters. Where a system has stations or structures,
-Set Destination and Add Waypoint list them: the system first, then the
-structures by kind and name, each with its type at the right, and the NPC
-stations by planet and moon. Before each name is an outline of its type, 14
-px in the icons' column: one for each size of citadel, engineering complex
-and refinery, one for each FLEX structure, a greyed square for an NPC
-station, an empty one for what Dopamisk doesn't know. They're inspired by
-EVE's overview and drawn by us of lines of 1 px, in the text's colour,
-without the overview's tags for standings. One's own places are among the
-others, and never left out. Right after their name are the map's icons for
+characters that are ticked: one choice for all of Dopamisk, kept, and everyone
+in the game at first. They're a row of portraits at the top of the submenus of
+Set Destination and Add Waypoint, over the places and the field, and stay there
+when those scroll: 26 px round on places of 30, 8 on a line. One that's ticked
+is in colour, in a 1.5 px `primary` ring. One that isn't is grey, at 50% and 20
+px, without the ring. One that needs a login is grey too, with an orange "!" at
+its bottom right, and can't be ticked: the route goes to the others, and Log In
+on Characters is under Clear Route. A click ticks or unticks, and leaves the
+menu open. The icon before them, in the icons' column, is everyone in the game,
+`primary` when that's chosen; pressed again it leaves the first who doesn't
+need a login, the main if they can. The tooltip has the name, and on a second
+line the system, after what's wrong if something is. Only who has a client open
+is there; the others' ticks are kept, and count again once they're in the game.
+With nobody ticked the places are grey, and the first says why at its right
+("Nobody ticked"): the submenu still opens. Clear Route has the ticked ones at
+its right, 16 px each over the end of the one before: five, then "+7". Nothing
+changes its width as they're ticked. The arrows go along the portraits, and up
+and down between their lines; Space or Enter ticks. The keys begin at the first
+place, so that Enter is all it takes, and Up goes to the portraits. A screen
+reader hears the name, the system and whether it's ticked. Whoever is in colour
+gets the route: who comes into the game while a portrait or a place is lit
+joins the row once nothing is, and is left out until then. With one character
+in the game there's nothing to choose: no portraits, and a system without
+stations or structures has no submenu. The route is theirs, ticked or not; if
+they aren't ticked, their portrait is at the right of all three items, and of a
+project's button.
+Where a system has stations or structures, Set Destination and Add Waypoint
+list them:
+the system first, then the structures by kind and name, each with its type at
+the right, and the NPC stations by planet and moon. Before each name is an
+outline of its type, 14 px in the icons' column: one for each size of citadel,
+engineering complex and refinery, one for each FLEX structure, a greyed square
+for an NPC station, an empty one for what Dopamisk doesn't know. They're
+inspired by EVE's overview and drawn by us of lines of 1 px, in the text's
+colour, without the overview's tags for standings. One's own places are among
+the others, and never left out. Right after their name are the map's icons for
 assets, a home station and a jump clone, 14 px and 6 apart, in the text's
 colour: a long name is cut before them. The tooltip has the type and the
 counts, "Azbel · Home station · 2 clones · 70 items", as screen readers do.
@@ -1057,8 +1078,9 @@ or what the keys have lit: then it waits until they leave the submenu.
 "Places in Menus", in the map's options, is a field with a checkbox for each
 kind and its types, all on at first. ESI doesn't tell a structure's services,
 so there's nothing to filter by them. What's left out is told at the
-submenu's end, "2 left out by Places in Menus", also with something typed. A
-system with nothing else has no submenu, and so doesn't say it. A login that
+submenu's end, "2 left out by Places in Menus", also with something typed. With
+one character in the game, a system with nothing else has no submenu, and so
+doesn't say it. A login that
 doesn't allow the search is told at the end of the option's line.
 
 An item with `›` is never an action: it opens its submenu, and that's all

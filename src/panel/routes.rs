@@ -4,18 +4,22 @@
 //! everyone who has a client open. Only a click sends anything (see
 //! `crate::waypoint`).
 
-use gpui::{App, Context, Entity, SharedString, Subscription, Window};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{App, Context, Entity, RenderImage, SharedString, Subscription, Window};
 use gpui_component::Icon;
 
 use super::app::show_screen;
-use super::kit::{icons, ContextMenu, Groups, MenuItem};
+use super::kit::{glyphs, icons, ContextMenu, Face, MenuItem, Switch};
 use super::pilots::{Drawn, Known as Pilots, Viewer};
 use super::screens::Shared;
 use super::theme::size;
 use crate::eve_data;
 use crate::eve_login::{Known, Login, Problem, Use};
 use crate::pilots::pictures::Picture;
-use crate::waypoint::{Ask, Way, Who};
+use crate::structures::kinds;
+use crate::waypoint::{Ask, Way};
 
 const NO_CLIENT: &str = "No client open";
 
@@ -32,11 +36,14 @@ struct Line {
     system: Option<usize>,
 }
 
-/// Whose routes, of those there are.
+/// Whose routes, of those in the game.
 #[derive(Debug, Clone, PartialEq)]
 struct Crew {
     everyone: bool,
+    /// Who has a client open, or everyone there is while that isn't known.
     lines: Vec<Line>,
+    /// Everyone who's ticked, by name, in the game or not.
+    ticked: Vec<String>,
 }
 
 impl Crew {
@@ -55,7 +62,6 @@ impl Crew {
             let cant = match login {
                 None => Some("Not logged in"),
                 Some(login) if !login.allows(Use::Waypoints) => Some("Log in again"),
-                _ if clients.is_some_and(|all| !has(all, name)) => Some(NO_CLIENT),
                 _ => None,
             };
             let there = |p: &&(String, usize)| p.0.eq_ignore_ascii_case(name);
@@ -74,72 +80,84 @@ impl Crew {
             .chain(others.map(|name| line(name, None)))
             .collect();
         lines.sort_by_key(|l| Some(l.name.as_str()) != main);
+        let ticked = match chosen {
+            Some(chosen) => chosen.to_vec(),
+            None => lines.iter().map(|l| l.name.clone()).collect(),
+        };
+        // Their ticks count again once they're back.
+        lines.retain(|l| clients.is_none_or(|all| has(all, &l.name)));
         Crew {
             everyone: chosen.is_none(),
             lines,
+            ticked,
         }
     }
 
-    /// Those it's sent for now.
+    /// Those it's sent for now: whoever is shown in colour.
     fn going(&self) -> impl Iterator<Item = &Line> {
         self.lines.iter().filter(|l| l.on && l.cant.is_none())
     }
 
-    fn who(&self) -> Who {
+    /// By name. If it can't be done for anybody, those it's said of then.
+    fn who(&self) -> Vec<String> {
         if let [only] = &self.lines[..] {
-            return Who::These(vec![only.name.clone()]);
+            return vec![only.name.clone()];
         }
-        if self.everyone {
-            return Who::All;
+        let going: Vec<String> = self.going().map(|l| l.name.clone()).collect();
+        match going.is_empty() {
+            true => self.ticked.clone(),
+            false => going,
         }
-        let on = self.lines.iter().filter(|l| l.on);
-        Who::These(on.map(|l| l.name.clone()).collect())
     }
 
-    fn says(&self) -> SharedString {
-        let mut going = self.going();
-        match (self.everyone, going.next(), going.count()) {
-            (true, ..) => "Everyone".into(),
-            (_, None, _) => "Nobody".into(),
-            (_, Some(one), 0) => one.name.clone().into(),
-            (_, Some(_), more) => format!("{} in the Game", more + 1).into(),
+    /// The only one in the game, who's meant without a tick: to be shown.
+    fn unticked(&self) -> Option<&Line> {
+        match &self.lines[..] {
+            [only] if !only.on => Some(only),
+            _ => None,
         }
+    }
+
+    /// Whether there's somebody to choose.
+    fn is_choice(&self) -> bool {
+        self.lines.len() > 1
     }
 
     /// Why nothing can be sent, if nothing can.
     fn cant(&self) -> Option<&'static str> {
-        // The only one there is has no tick.
-        let on = |l: &&Line| l.on || self.lines.len() == 1;
-        let mut why = self.lines.iter().filter(on).map(|l| l.cant);
-        let first = why.next();
-        match first {
-            None => Some("Nobody ticked"),
-            Some(None) => None,
-            Some(first) if why.clone().all(|w| w == first) => first,
-            _ if why.any(|w| w.is_none()) => None,
-            _ => Some("Nobody can now"),
+        if self.lines.is_empty() {
+            return Some(NO_CLIENT);
         }
-    }
-
-    fn names(&self) -> impl Iterator<Item = &String> {
-        self.lines.iter().map(|l| &l.name)
+        if self.lines.iter().any(|l| l.cant.is_none()) {
+            // The only one there is has no tick.
+            let goes = !self.is_choice() || self.going().next().is_some();
+            return (!goes).then_some(NOBODY);
+        }
+        let first = self.lines[0].cant;
+        match self.lines.iter().all(|l| l.cant == first) {
+            true => first,
+            false => Some("Nobody can now"),
+        }
     }
 
     /// What's chosen once one of them is ticked, or isn't any more. Without
     /// one, everyone is no more: the others are left. Ticking the last isn't
     /// everyone either, or who logs in later would be with them.
     fn switched(&self, name: &str, on: bool) -> Vec<String> {
-        let ticked = self.lines.iter().filter(|l| l.on && l.name != name);
-        let mut chosen: Vec<String> = ticked.map(|l| l.name.clone()).collect();
+        let others = |n: &&String| !n.eq_ignore_ascii_case(name);
+        let mut chosen: Vec<String> = self.ticked.iter().filter(others).cloned().collect();
         if on {
             chosen.push(name.to_string());
         }
         chosen
     }
 
-    /// The same of everyone: the main alone is left.
+    /// The same of everyone: the first it can be done for is left, the main if
+    /// they're in the game.
     fn everyone(&self, on: bool) -> Option<Vec<String>> {
-        (!on).then(|| self.names().take(1).cloned().collect())
+        let first = self.lines.iter().find(|l| l.cant.is_none());
+        let first = first.or(self.lines.first());
+        (!on).then(|| first.map(|l| l.name.clone()).into_iter().collect())
     }
 }
 
@@ -159,17 +177,47 @@ pub struct Goal {
     pub finds: SharedString,
 }
 
+impl Goal {
+    /// `kind`: [`kinds::SYSTEM`], [`kinds::STATIONS`] or a structure's type.
+    pub fn new(id: u64, name: impl Into<SharedString>, kind: &str) -> Goal {
+        let (icon, kind) = match kind {
+            kinds::SYSTEM => (icons::SYSTEM.into(), kind),
+            // Its name says it.
+            kinds::STATIONS => (glyphs::of(kind), ""),
+            _ => (glyphs::of(kind), kind),
+        };
+        Goal {
+            id,
+            name: name.into(),
+            icon: Some(icon),
+            marks: Vec::new(),
+            kind: kind.to_string().into(),
+            why: SharedString::default(),
+            finds: SharedString::default(),
+        }
+    }
+}
+
 /// Where a menu's routes lead.
 #[derive(Clone)]
 pub enum To {
     /// EVE couldn't know the place.
     Nowhere,
-    One(u64),
-    Several {
+    Places {
         groups: Vec<Goals>,
         /// How many more places the map's options leave out.
         left_out: usize,
     },
+}
+
+impl To {
+    pub fn one(goal: Goal) -> To {
+        let goals = vec![goal];
+        To::Places {
+            groups: vec![Goals { title: "", goals }],
+            left_out: 0,
+        }
+    }
 }
 
 /// Some of the places in a list.
@@ -184,19 +232,19 @@ pub struct Goals {
 /// to filter it.
 const LONG: usize = 8;
 
+/// What's at the right of a place while there's nobody to send it for.
+const NOBODY: &str = "Nobody ticked";
+
 /// The items for one menu, from when it opens.
 #[derive(Clone)]
 pub struct Routes {
     shared: Shared,
-    /// Who had a client open then: what can be pressed goes by that, or it
-    /// would change under the pointer.
-    clients: Option<Vec<String>>,
     /// How many pixels a side the portraits have.
     side: u32,
 }
 
 /// Whom it's for changes as the menu is open: portraits come, and it's found
-/// out who is in the game.
+/// out who is in the game. That waits while something is lit in a submenu.
 pub fn keep_up<V: 'static>(
     menu: &Entity<ContextMenu>,
     shared: &Shared,
@@ -208,9 +256,21 @@ pub fn keep_up<V: 'static>(
         }
     };
     let (one, two, three, four) = (menu.clone(), menu.clone(), menu.clone(), menu.clone());
+    let waypoints = shared.waypoints.clone();
+    let look = move |cx: &mut App, menu: &Entity<ContextMenu>| {
+        let (there, now) = (menu.read(cx), waypoints.read(cx));
+        if there.is_open() && !there.is_in_submenu() && now.in_menu != now.clients {
+            waypoints.update(cx, |w, _| w.in_menu.clone_from(&w.clients));
+            menu.update(cx, |menu, cx| menu.renew(cx));
+        }
+    };
+    let left = look.clone();
     Subscription::join(
         Subscription::join(
-            cx.observe(&shared.waypoints, move |_, _, cx| on(cx, &one)),
+            Subscription::join(
+                cx.observe(&shared.waypoints, move |_, _, cx| look(cx, &one)),
+                cx.observe(menu, move |_, menu, cx| left(cx, &menu)),
+            ),
             cx.observe(&shared.structures, move |_, _, cx| on(cx, &four)),
         ),
         Subscription::join(
@@ -221,13 +281,39 @@ pub fn keep_up<V: 'static>(
 }
 
 impl Routes {
+    /// For a menu that opens now. Who is in the game joins it once that's
+    /// looked up.
     pub fn open(shared: &Shared, window: &Window, cx: &mut App) -> Routes {
-        let clients = shared.waypoints.read(cx).clients.clone();
-        shared.waypoints.update(cx, |w, cx| w.look(cx));
-        let side = f32::from(size::MENU_PORTRAIT) * window.scale_factor();
+        shared.waypoints.update(cx, |w, cx| w.look(cx)).detach();
+        Routes::known(shared, window, cx)
+    }
+
+    /// `then` once it's looked up who is in the game: it depends on that what
+    /// a button does.
+    pub fn looked_up(
+        shared: &Shared,
+        window: &Window,
+        cx: &mut App,
+        then: impl FnOnce(Routes, &mut Window, &mut App) + 'static,
+    ) {
+        let looked = shared.waypoints.update(cx, |w, cx| w.look(cx));
+        let shared = shared.clone();
+        window
+            .spawn(cx, async move |cx| {
+                looked.await;
+                let _ = cx.update(|window, cx| {
+                    let routes = Routes::known(&shared, window, cx);
+                    then(routes, window, cx);
+                });
+            })
+            .detach();
+    }
+
+    fn known(shared: &Shared, window: &Window, cx: &mut App) -> Routes {
+        (shared.waypoints).update(cx, |w, _| w.in_menu.clone_from(&w.clients));
+        let side = f32::from(size::MENU_FACE) * window.scale_factor();
         let routes = Routes {
             shared: shared.clone(),
-            clients,
             side: side.round() as u32,
         };
         let logins = shared.logins.read(cx).known.logins();
@@ -242,15 +328,8 @@ impl Routes {
         routes
     }
 
-    fn crew(&self, clients: Option<&[String]>, cx: &App) -> Crew {
-        let config = self.shared.config(cx);
-        Crew::new(
-            self.shared.logins.read(cx).known.logins(),
-            clients,
-            config.route_characters.as_deref(),
-            config.main_character.as_deref(),
-            &self.shared.intel.read(cx).positions,
-        )
+    fn crew(&self, cx: &App) -> Crew {
+        crew(&self.shared, &self.shared.waypoints.read(cx).in_menu, cx)
     }
 
     fn choose(&self, chosen: Option<Vec<String>>, cx: &mut App) {
@@ -262,9 +341,15 @@ impl Routes {
         MenuItem::new(label, move |_, cx| routes.send(way, cx))
     }
 
+    /// Whether there's somebody to choose: if not, a button for one place can
+    /// do it at once.
+    pub fn is_choice(&self, cx: &App) -> bool {
+        self.crew(cx).is_choice()
+    }
+
     /// What an item does, for a button.
     pub fn send(&self, way: Way, cx: &mut App) {
-        let who = self.crew(self.clients.as_deref(), cx).who();
+        let who = self.crew(cx).who();
         let positions = self.shared.intel.read(cx).positions.to_vec();
         let ask = Ask {
             way,
@@ -274,45 +359,61 @@ impl Routes {
         (self.shared.waypoints).update(cx, |w, cx| w.send(ask, cx));
     }
 
-    /// `label` for where it leads: a list, or at once if there's one place.
-    fn to(&self, label: &'static str, to: &To, way: fn(u64) -> Way) -> MenuItem {
-        match to {
-            To::Nowhere => MenuItem::new(label, |_, _| {}).disabled(true),
-            To::One(id) => self.item(label, way(*id)),
-            To::Several { groups, left_out } => {
-                let goal = |goal: &Goal| {
-                    let item = self.item(goal.name.clone(), way(goal.id));
-                    let item = item.right(goal.kind.clone()).finds(goal.finds.clone());
-                    let item = item.marks(goal.marks.clone()).more(goal.why.clone());
-                    match &goal.icon {
-                        Some(icon) => item.icon(icon.clone()),
-                        None => item,
-                    }
-                };
-                let all: usize = groups.iter().map(|g| g.goals.len()).sum();
-                let long = all > LONG + 1;
-                let left_out = (*left_out > 0)
-                    .then(|| MenuItem::note(format!("{left_out} left out by Places in Menus")));
-                let groups = groups.iter().filter(|g| !g.goals.is_empty()).map(|g| {
-                    let title = long && !g.title.is_empty();
-                    let title = title.then(|| MenuItem::heading(g.title));
-                    title.into_iter().chain(g.goals.iter().map(goal)).collect()
-                });
-                let groups = groups.chain([left_out.into_iter().collect()]);
-                MenuItem::submenu_of(label, groups.collect()).filtered(long)
-            }
+    /// `label` for where it leads: at once with one place and nobody to choose,
+    /// or else a list, under the characters if there are several.
+    fn to(
+        &self,
+        label: &'static str,
+        to: &To,
+        way: fn(u64) -> Way,
+        crew: &Crew,
+        cx: &App,
+    ) -> MenuItem {
+        let To::Places { groups, left_out } = to else {
+            return MenuItem::new(label, |_, _| {}).disabled(true);
+        };
+        let mut goals = groups.iter().flat_map(|g| &g.goals);
+        let first = goals.next().map(|goal| goal.id);
+        let all = goals.count() + 1;
+        let choice = crew.is_choice();
+        if let (Some(id), 1, false) = (first, all, choice) {
+            return self.item(label, way(id));
         }
+        let cant = crew.cant().filter(|_| choice);
+        let goal = |goal: &Goal| {
+            let item = self.item(goal.name.clone(), way(goal.id)).id(goal.id);
+            let item = item.right(goal.kind.clone()).finds(goal.finds.clone());
+            let item = item.marks(goal.marks.clone()).more(goal.why.clone());
+            let item = match &goal.icon {
+                Some(icon) => item.icon(icon.clone()),
+                None => item,
+            };
+            // The first says it for them all.
+            match Some(goal.id) == first && choice {
+                true => item.room_for(NOBODY).blocked(cant),
+                false => item.disabled(cant.is_some()),
+            }
+        };
+        let long = all > LONG + 1;
+        let left_out = (*left_out > 0)
+            .then(|| MenuItem::note(format!("{left_out} left out by Places in Menus")));
+        let characters = choice.then(|| self.characters(crew, cx));
+        let groups = groups.iter().filter(|g| !g.goals.is_empty()).map(|g| {
+            let title = long && !g.title.is_empty();
+            let title = title.then(|| MenuItem::heading(g.title));
+            title.into_iter().chain(g.goals.iter().map(goal)).collect()
+        });
+        let groups = [characters.into_iter().collect()].into_iter().chain(groups);
+        let groups = groups.chain([left_out.into_iter().collect()]);
+        MenuItem::submenu_of(label, groups.collect()).filtered(long)
     }
 
     /// What can be done with routes that lead there, and for whom.
     pub fn items(&self, to: &To, cx: &App) -> Vec<MenuItem> {
         let known = &self.shared.logins.read(cx).known;
         let nobody = known.logins().is_empty();
-        let crew = self.crew(self.clients.as_deref(), cx);
-        // What it said when it opened stays, unless there's a client since.
-        let now = self.shared.waypoints.read(cx).clients.as_deref();
-        let now = self.crew(now, cx).cant();
-        let cant = crew.cant().and(now).filter(|_| !nobody);
+        let crew = self.crew(cx);
+        let cant = crew.cant().filter(|_| !nobody);
         // Alone in its process, a window has no settings to log in on.
         let alone = self.shared.status.read(cx).one_window;
         let cant = cant.or((nobody && alone).then_some(match known {
@@ -320,69 +421,100 @@ impl Routes {
             _ => "No logins read",
         }));
         let ready = |item: MenuItem| item.disabled(nobody && !alone).blocked(cant);
-        let set = self.to("Set Destination", to, Way::Set);
-        let mut items = vec![
-            ready(set).icon(icons::DESTINATION),
-            ready(self.to("Add Waypoint", to, Way::Add)),
-            ready(self.item("Clear Route", Way::Clear)),
-        ];
-        if nobody {
-            if !alone {
-                items.push(log_in(known));
+        let lead = |label, way| {
+            let item = self.to(label, to, way, &crew, cx);
+            // It opens all the same, for somebody to be ticked there.
+            match crew.is_choice() {
+                true => item,
+                false => ready(item),
             }
-        } else if crew.lines.len() > 1 {
-            let who = MenuItem::submenu_of("Characters", self.characters(known, cx));
-            let who = who.icon(icons::CHARACTERS).right(crew.says());
-            items.push(who.room_for("12 in the Game"));
+        };
+        let people = |item: MenuItem, who: &[&Line]| {
+            let faces = who.iter().map(|l| self.portrait(l.id?, cx)).collect();
+            let names: Vec<&str> = who.iter().map(|l| l.name.as_str()).collect();
+            item.people(names.join(", "), faces, crew.lines.len())
+        };
+        let whose = |item: MenuItem| match crew.unticked() {
+            Some(only) => people(item, &[only]),
+            None => item,
+        };
+        let clear = self.item("Clear Route", Way::Clear);
+        let clear = match crew.is_choice() {
+            true => people(clear, &crew.going().collect::<Vec<_>>()).room_for(NOBODY),
+            false => whose(clear),
+        };
+        let set = lead("Set Destination", Way::Set as fn(u64) -> Way);
+        let mut items = vec![
+            whose(set).icon(icons::DESTINATION),
+            whose(lead("Add Waypoint", Way::Add)),
+            ready(clear),
+        ];
+        let lacks = crew.lines.iter().any(|l| l.cant.is_some());
+        if (nobody || lacks) && !alone {
+            items.push(log_in(known));
         }
         items
     }
 
-    fn characters(&self, known: &Known, cx: &App) -> Groups {
-        // The same lines as when it opened: only whether they can is newer.
-        let then = self.crew(self.clients.as_deref(), cx);
-        let now = self.shared.waypoints.read(cx).clients.as_deref();
-        let now = self.crew(now, cx);
+    /// Has `chosen` say who's ticked then, of those ticked at the click.
+    fn switch(&self, chosen: impl Fn(&Crew, bool) -> Option<Vec<String>> + 'static) -> Switch {
         let routes = self.clone();
-        let of_all = then.clone();
-        let everyone = MenuItem::check("Everyone in the Game", then.everyone, move |on, _, cx| {
-            routes.choose(of_all.everyone(on), cx);
-        });
-        let lines = then.lines.iter().map(|line| {
-            let cant = match now.lines.iter().find(|l| l.name == line.name) {
-                Some(now) => now.cant,
-                None => line.cant,
-            };
-            let system = line.system;
-            let system = system.map(|s| eve_data::universe().systems[s].name.clone());
-            let (switch, only) = (self.clone(), self.clone());
-            let (crew, name) = (then.clone(), line.name.clone());
-            let alone = line.name.clone();
-            let item = MenuItem::check(line.name.clone(), line.on, move |on, _, cx| {
-                switch.choose(Some(crew.switched(&name, on)), cx);
-            });
-            item.portrait(line.id.and_then(|id| self.portrait(id, cx)))
-                .right(system.unwrap_or_default())
-                .only(move |_, cx| only.choose(Some(vec![alone.clone()]), cx))
-                .room_for(NO_CLIENT)
-                .blocked(cant)
-        });
-        let alone = self.shared.status.read(cx).one_window;
-        let log_in = (!alone).then(|| log_in(known));
-        vec![
-            vec![everyone],
-            lines.collect(),
-            log_in.into_iter().collect(),
-        ]
+        Rc::new(move |on, _, cx| routes.choose(chosen(&routes.crew(cx), on), cx))
     }
 
-    fn portrait(&self, id: u64, cx: &App) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    /// Those in the game, to tick.
+    fn characters(&self, crew: &Crew, cx: &App) -> MenuItem {
+        let everyone = Face {
+            name: "Everyone in the Game".into(),
+            more: SharedString::default(),
+            on: crew.everyone,
+            blocked: false,
+            picture: None,
+            switch: self.switch(Crew::everyone),
+        };
+        let faces = crew.lines.iter().map(|line| {
+            let system = line.system;
+            let system = system.map(|s| eve_data::universe().systems[s].name.as_str());
+            let more = [line.cant, system].into_iter().flatten();
+            let name = line.name.clone();
+            Face {
+                name: name.clone().into(),
+                more: more.collect::<Vec<_>>().join(" · ").into(),
+                on: line.on,
+                blocked: line.cant.is_some(),
+                picture: line.id.and_then(|id| self.portrait(id, cx)),
+                switch: self.switch(move |crew, on| Some(crew.switched(&name, on))),
+            }
+        });
+        MenuItem::faces("Characters", everyone, faces.collect())
+    }
+
+    fn portrait(&self, id: u64, cx: &App) -> Option<Arc<RenderImage>> {
         let pilots = self.shared.pilots.read(cx);
         match pilots.drawn(Picture::Pilot(id), self.side) {
             Drawn::There(picture) => Some(picture),
             _ => None,
         }
     }
+}
+
+fn crew(shared: &Shared, clients: &Option<Vec<String>>, cx: &App) -> Crew {
+    let config = shared.config(cx);
+    Crew::new(
+        shared.logins.read(cx).known.logins(),
+        clients.as_deref(),
+        config.route_characters.as_deref(),
+        config.main_character.as_deref(),
+        &shared.intel.read(cx).positions,
+    )
+}
+
+/// The only one in the game, if they aren't ticked: a button that sends at
+/// once shows whose route it is. Their ID and name.
+pub fn unticked(shared: &Shared, cx: &App) -> Option<(u64, String)> {
+    let crew = crew(shared, &shared.waypoints.read(cx).clients, cx);
+    let only = crew.unticked()?;
+    Some((only.id?, only.name.clone()))
 }
 
 /// Leads to where characters log in.
@@ -420,40 +552,43 @@ mod tests {
 
     #[test]
     fn says_who_can_and_why_not() {
-        let crew = crew(Some(&["ana prime", "Dan Extra"]), None);
+        let crew = crew(Some(&["ana prime", "Cid Solace", "Dan Extra"]), None);
         let lines = crew.lines.iter().map(|l| (l.name.as_str(), l.cant, l.on));
         let want = [
-            ("Ben Sample", Some("No client open"), true),
             ("Ana Prime", None, true),
             ("Cid Solace", Some("Log in again"), true),
             ("Dan Extra", Some("Not logged in"), true),
         ];
-        assert_eq!(lines.collect::<Vec<_>>(), want, "the main first");
-        assert_eq!(crew.lines[1].system, Some(7));
-        assert_eq!((crew.who(), crew.says()), (Who::All, "Everyone".into()));
+        assert_eq!(lines.collect::<Vec<_>>(), want, "without Ben");
+        assert_eq!(crew.lines[0].system, Some(7));
+        assert_eq!(crew.who(), names(&["Ana Prime"]), "not who can't");
         assert_eq!(crew.cant(), None);
         // Before it's known who has one open, everyone may.
-        assert_eq!(self::crew(None, None).lines[0].cant, None);
+        let all = self::crew(None, None);
+        assert_eq!((all.lines.len(), all.lines[0].cant), (3, None));
+        assert_eq!(all.lines[0].name, "Ben Sample", "the main first");
     }
 
     #[test]
     fn says_whom_it_would_go_to_now() {
-        let open: &[&str] = &["Ana Prime", "Ben Sample"];
-        let says = |chosen: &[&str]| {
+        let open: &[&str] = &["Ana Prime", "Ben Sample", "Cid Solace"];
+        let says = |chosen: &[&str]| -> (Vec<String>, _) {
             let crew = crew(Some(open), Some(chosen));
-            (crew.says().to_string(), crew.cant())
+            (crew.going().map(|l| l.name.clone()).collect(), crew.cant())
         };
-        assert_eq!(says(&["Ana Prime"]), ("Ana Prime".into(), None));
+        assert_eq!(says(&["Ana Prime"]), (names(&["Ana Prime"]), None));
         let two = says(&["Ana Prime", "Ben Sample", "Cid Solace"]);
-        assert_eq!(two, ("2 in the Game".into(), None));
-        assert_eq!(says(&[]), ("Nobody".into(), Some("Nobody ticked")));
+        assert_eq!(two, (names(&["Ben Sample", "Ana Prime"]), None));
+        assert_eq!(says(&[]), (names(&[]), Some("Nobody ticked")));
         let cid = says(&["Cid Solace"]);
-        assert_eq!(cid, ("Nobody".into(), Some("Log in again")));
+        assert_eq!(cid, (names(&[]), Some("Nobody ticked")), "others could go");
         let nobody = crew(Some(&[]), None);
-        assert_eq!(nobody.cant(), Some("Nobody can now"), "for two reasons");
+        assert_eq!(nobody.cant(), Some("No client open"));
+        let two = crew(Some(&["Cid Solace", "Dan Extra"]), None);
+        assert_eq!(two.cant(), Some("Nobody can now"), "for two reasons");
         // One who logged out long ago isn't sent for.
         let gone = crew(Some(open), Some(&["Ana Prime", "Zed Gone"]));
-        assert_eq!(gone.who(), Who::These(names(&["Ana Prime"])));
+        assert_eq!(gone.who(), names(&["Ana Prime"]));
     }
 
     #[test]
@@ -472,12 +607,60 @@ mod tests {
     }
 
     #[test]
+    fn each_click_goes_by_those_ticked_then() {
+        let open: &[&str] = &["Ana Prime", "Ben Sample", "Dan Extra"];
+        let mut chosen: Option<Vec<String>> = None;
+        // The menu's row was made once, for both.
+        for name in ["Ana Prime", "Ben Sample"] {
+            let ticked: Option<Vec<&str>> =
+                (chosen.as_ref()).map(|c| c.iter().map(String::as_str).collect());
+            let now = crew(Some(open), ticked.as_deref());
+            chosen = Some(now.switched(name, false));
+        }
+        assert_eq!(chosen, Some(names(&["Cid Solace", "Dan Extra"])));
+    }
+
+    #[test]
+    fn who_cannot_go_is_left_out() {
+        let main = Some("Cid Solace");
+        let chosen = names(&["Cid Solace", "Ana Prime"]);
+        let of = |chosen| Crew::new(&logins(), None, chosen, main, &[]);
+        assert_eq!(of(Some(&chosen[..])).who(), names(&["Ana Prime"]));
+        let all = of(None);
+        assert_eq!(all.who(), names(&["Ana Prime", "Ben Sample"]));
+        let left = all.everyone(false);
+        assert_eq!(left, Some(names(&["Ana Prime"])), "not the main");
+    }
+
+    #[test]
+    fn who_is_not_in_the_game_keeps_their_tick() {
+        let open: &[&str] = &["Ana Prime", "Cid Solace"];
+        let two = crew(Some(open), Some(&["Ana Prime", "Ben Sample"]));
+        assert_eq!(two.who(), names(&["Ana Prime"]));
+        let cid = two.switched("Cid Solace", true);
+        assert_eq!(cid, names(&["Ana Prime", "Ben Sample", "Cid Solace"]));
+        // Of everyone, too.
+        let all = crew(Some(open), None).switched("Ana Prime", false);
+        assert_eq!(all, names(&["Ben Sample", "Cid Solace"]));
+        // Only Ben is ticked, who isn't there.
+        let away = crew(Some(open), Some(&["Ben Sample"]));
+        assert_eq!(away.cant(), Some("Nobody ticked"));
+        assert_eq!(away.everyone(false), Some(names(&["Ana Prime"])));
+        // Alone in the game, she's meant.
+        let ana = crew(Some(&["Ana Prime"]), Some(&["Ben Sample"]));
+        assert_eq!(ana.who(), names(&["Ana Prime"]));
+        assert_eq!(ana.unticked().unwrap().name, "Ana Prime");
+        assert!(crew(Some(&["Ana Prime"]), None).unticked().is_none());
+        assert_eq!(ana.cant(), None);
+    }
+
+    #[test]
     fn a_character_alone_is_always_meant() {
         let one = &logins()[..1];
         let not_them = names(&["Ben Sample"]);
         let open = names(&["Ana Prime", "Dan Extra"]);
         let crew = Crew::new(one, Some(&open), Some(&not_them), None, &[]);
-        assert_eq!(crew.who(), Who::These(names(&["Ana Prime"])));
+        assert_eq!(crew.who(), names(&["Ana Prime"]));
         assert_eq!(crew.cant(), None);
     }
 }

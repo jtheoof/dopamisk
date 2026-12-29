@@ -293,6 +293,7 @@ mod tests {
             systems: vec![system],
             goal: None,
             is_system: true,
+            kind: "System",
         }
     }
 

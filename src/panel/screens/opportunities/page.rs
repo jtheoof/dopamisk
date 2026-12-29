@@ -18,9 +18,9 @@ use super::{At, Shelf};
 use crate::intel::positions::now;
 use crate::panel::kit::{
     content_size, frame, opportunity_art as art, scroll_by_key, square, thin_meter, Button, Cut,
-    Truncated,
+    Tip as _, Truncated,
 };
-use crate::panel::routes::{Goal, Goals, Routes, To};
+use crate::panel::routes::{self, Goal, Goals, Routes, To};
 use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::Tokens;
 use crate::projects::words::{Corporation, Fact, Mark, One, Spot};
@@ -192,22 +192,15 @@ impl OpportunitiesView {
                     .children(career)
                     .children(kinds),
             )
-            .children(self.destination(one))
+            .children(self.destination(one, t, cx))
     }
 
     /// Set Destination, if EVE can lead there: not to a whole region.
-    fn destination(&self, one: &One) -> Option<Div> {
-        let goals = one.spots.iter().filter_map(|spot| {
-            Some(Goal {
-                id: spot.goal?,
-                name: spot.name.clone()?.into(),
-                icon: None,
-                marks: Vec::new(),
-                kind: SharedString::default(),
-                why: SharedString::default(),
-                finds: SharedString::default(),
-            })
-        });
+    fn destination(&self, one: &One, t: &Tokens, cx: &App) -> Option<Div> {
+        let goals = one
+            .spots
+            .iter()
+            .filter_map(|spot| Some(Goal::new(spot.goal?, spot.name.clone()?, spot.kind)));
         let goals: Vec<Goal> = goals.collect();
         let (first, several) = (goals.first()?.id, goals.len() > 1);
         let (shared, menu) = (self.shared.clone(), self.menu.clone());
@@ -216,24 +209,30 @@ impl OpportunitiesView {
         let button = Button::new("destination", "Set Destination")
             .cut(Cut::Both)
             .on_click(move |ev, window, cx| {
-                let routes = Routes::open(&shared, window, cx);
-                if !several {
-                    return routes.send(Way::Set(first), cx);
-                }
                 let groups = vec![Goals {
                     title: "",
                     goals: goals.clone(),
                 }];
-                let to = To::Several {
+                let to = To::Places {
                     groups,
                     left_out: 0,
                 };
                 let by_key = matches!(ev, ClickEvent::Keyboard(_));
-                let make = move |cx: &App| vec![routes.items(&to, cx)];
-                menu.update(cx, |menu, cx| {
-                    menu.open_under(make, place.get(), by_key, window, cx)
+                let (menu, place) = (menu.clone(), place.clone());
+                Routes::looked_up(&shared, window, cx, move |routes, window, cx| {
+                    if !several && !routes.is_choice(cx) {
+                        return routes.send(Way::Set(first), cx);
+                    }
+                    let make = move |cx: &App| vec![routes.items(&to, cx)];
+                    menu.update(cx, |menu, cx| {
+                        menu.open_under(make, place.get(), by_key, window, cx)
+                    });
                 });
             });
+        let whose = routes::unticked(&self.shared, cx).map(|(id, name)| {
+            let face = face(self.face_of(id, cx), size::ROW_PICTURE, t);
+            face.id("whose-route").flex_none().tip(name)
+        });
         let measure = canvas(move |bounds, _, _| drawn.set(bounds), |_, _, _, _| {});
         Some(
             div()
@@ -243,6 +242,12 @@ impl OpportunitiesView {
                 .child(measure.absolute().inset_0())
                 .child(button),
         )
+        .map(|button| match whose {
+            Some(whose) => (div().flex().items_center().gap(size::S8))
+                .child(button.flex_1().min_w_0())
+                .child(whose),
+            None => button,
+        })
     }
 
     fn numbers(&self, one: &One, filled: f32, t: &Tokens) -> Div {

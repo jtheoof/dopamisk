@@ -1,11 +1,12 @@
 //! The projects as they're shown: EVE's keys and IDs in the game's words, and
 //! what's worked out of its numbers.
 
-use super::load::{Projects, Structure};
+use super::load::Projects;
 use super::{Details, Place, Progress, Project, Reward, State, Task, Terms, Thing};
 use crate::eve_data;
 use crate::intel::chat_log::parse_time;
 use crate::notifications::tidy;
+use crate::structures::{self, kinds};
 use std::collections::BTreeMap;
 
 /// A corporation of the player's characters.
@@ -56,6 +57,9 @@ pub struct Spot {
     /// Where a route can lead to, by ID.
     pub goal: Option<u64>,
     pub is_system: bool,
+    /// What a route leads to: `kinds::SYSTEM`, `kinds::STATIONS` or the
+    /// structure's type.
+    pub kind: &'static str,
 }
 
 #[derive(Clone, PartialEq)]
@@ -325,6 +329,7 @@ impl Spot {
             systems: Vec::new(),
             goal,
             is_system: false,
+            kind: structures::UNKNOWN,
         }
     }
 
@@ -343,6 +348,7 @@ impl Spot {
                 systems: universe.with_id(id).into_iter().collect(),
                 goal: Some(id.into()),
                 is_system: true,
+                kind: kinds::SYSTEM,
                 ..named
             },
             Place::Constellation(id) => Spot {
@@ -356,20 +362,20 @@ impl Spot {
             Place::Station(id) => Spot {
                 systems: universe.of_station(id).into_iter().collect(),
                 goal: Some(id),
+                kind: kinds::STATIONS,
                 ..named
             },
             Place::Structure(id) => match known.structure(id) {
-                Some((
-                    by,
-                    Structure {
-                        solar_system_id, ..
-                    },
-                )) => Spot {
-                    seen_by: Some(by),
-                    systems: universe.with_id(*solar_system_id).into_iter().collect(),
-                    goal: Some(id),
-                    ..named
-                },
+                Some((by, there)) => {
+                    let kind = there.type_id.and_then(|id| eve_data::types().get(id));
+                    Spot {
+                        seen_by: Some(by),
+                        systems: (universe.with_id(there.solar_system_id).into_iter()).collect(),
+                        goal: Some(id),
+                        kind: kind.map_or(structures::UNKNOWN, |kind| kind.name.as_str()),
+                        ..named
+                    }
+                }
                 None => Spot::unknown(Some(id)),
             },
             Place::Other(_) => named,
