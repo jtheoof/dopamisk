@@ -7,12 +7,14 @@
 //! shows all of it, Enter where the character followed is (`follow`), F
 //! turns following on and off, Escape puts back the button being dragged,
 //! else closes the popups, then lets go of the system picked, Ctrl+F
-//! searches.
+//! searches. On Regions (`regions`) the arrows go from one to the
+//! next, and Enter opens it.
 
 mod card;
 mod feed;
 pub(super) mod follow;
 pub(super) mod menu;
+mod regions;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -23,12 +25,13 @@ use std::time::Duration;
 use gpui::{
     deferred, div, prelude::*, px, AnyElement, Context, CursorStyle, Div, Entity, FocusHandle,
     Focusable as _, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, RenderImage, ScrollEvent, ScrollHandle, SharedString, Stateful, StyleRefinement,
-    Task, WeakEntity, Window,
+    Pixels, Point, RenderImage, Role, ScrollEvent, ScrollHandle, SharedString, Stateful,
+    StyleRefinement, Task, WeakEntity, Window,
 };
 
 use super::canvas::{self, Hit, Linked, OnTop, Scene, Shaped, Shown, REACH};
 use super::own::{self, Face, Own};
+use super::regions::Overview;
 use super::ships::Ships;
 use super::{eyes, popup};
 use super::{Map, Shared, Tab, MOST_JUMPS};
@@ -47,6 +50,7 @@ use crate::map::mining::{self, Icons};
 use crate::map::popup::{
     contains, left, on_the_way, overlaps, place, steps_in, Area, Room, Spot, STAYS, XY,
 };
+use crate::map::regions::Way;
 use crate::map::search::{self, Found};
 use crate::map::ships::{self, Class};
 use crate::map::watch::Eye;
@@ -55,9 +59,9 @@ use crate::mining::settings::Filter;
 use crate::panel::app::show_screen;
 use crate::panel::kit::frame;
 use crate::panel::kit::{
-    column, icons, row, set_text, Button, CheckItem, CheckLine, CheckList, Checkbox, Checked,
+    column, glow, icons, row, set_text, Button, CheckItem, CheckLine, CheckList, Checkbox, Checked,
     Choice, Choices, ContextMenu, Dropdown, Foot, HelpIcon, InputEvent, InputState, Link, Note,
-    Tabs, TextInput, Tip as _, Tone,
+    Tabs, TextInput, Tip as _, Tone, Truncated,
 };
 use crate::panel::pilots::{Drawn, Viewer};
 use crate::panel::routes;
@@ -92,7 +96,8 @@ const WHEEL: f32 = 250.0;
 const KEYS: &str = "Drag or the arrow keys move the map, the wheel or + and - zoom, \
     Space or 0 shows all of it. Enter shows where the character you follow is (your main unless you chose another), F turns following on and off, Ctrl+F searches, Esc closes the cards \
     that opened by themselves, then the one of the system you picked, then the Intel list. \
-    Click a system for its card, or a region's name to open it. Right click a system, or press \
+    Click a system for its card, or a region's name to open it. On Regions, the arrow keys choose one \
+    and Enter opens it. Right click a system, or press \
     Shift+F10, for what else you can do with it. Drag the Intel List button to move it.";
 const TAGS: &str = "What zKillboard says of the pilots.\n\
     Tags: what they're known for, such as Cyno, FC or Ganker.\n\
@@ -127,16 +132,6 @@ struct Open {
 /// A colour of the legend.
 fn swatch(ink: gpui::Hsla) -> Div {
     div().flex_none().size(size::SWATCH).rounded_full().bg(ink)
-}
-
-/// Intel in the legend: a glow in a ring, wide while it's fresh, as on the
-/// map. A disc is what systems are coloured by.
-fn glow(ink: gpui::Hsla, fresh: bool) -> Div {
-    let glow = swatch(ink.opacity(0.35)).border_color(ink);
-    match fresh {
-        true => glow.border_2(),
-        false => glow.border_1(),
-    }
 }
 
 fn choices<V>(
@@ -256,6 +251,10 @@ pub struct MapView {
     hovered: Option<usize>,
     /// The region whose name the pointer is over.
     over_region: Option<u32>,
+    /// The one the arrow keys chose last, and whether they did since the
+    /// pointer moved.
+    chosen_region: Option<u32>,
+    by_key: bool,
     /// The popups of the last frame, and the systems whose popup would
     /// have opened as well with fewer of them, or more room.
     popups: Vec<Open>,
@@ -284,6 +283,9 @@ pub struct MapView {
     /// The keyboard goes to the choice of which intel with the next
     /// frame.
     to_choice: bool,
+    /// New Eden's regions: where they go, and as they were drawn last.
+    regions: regions::Layout,
+    overview: Option<Rc<Overview>>,
     /// The sites to mine in the card, and the system they're of.
     sites_scroll: ScrollHandle,
     sites_of: Option<usize>,
@@ -406,6 +408,8 @@ impl MapView {
             around,
             hovered: None,
             over_region: None,
+            chosen_region: None,
+            by_key: false,
             popups: Vec::new(),
             left_out: Vec::new(),
             soon: None,
@@ -420,6 +424,8 @@ impl MapView {
             card_in: None,
             list: None,
             to_choice: false,
+            regions: regions::Layout::default(),
+            overview: None,
             sites_scroll: ScrollHandle::new(),
             sites_of: None,
             site_open: None,
@@ -584,6 +590,10 @@ impl MapView {
         cx: &mut Context<Self>,
     ) {
         let map = self.state.read(cx);
+        // They're all in sight.
+        if map.shows_regions() {
+            return;
+        }
         let mut lens = map.lens.borrow_mut();
         lens.keep.touch();
         let camera = f(lens.camera(&map.chart), &map.chart, lens.size);
@@ -618,18 +628,23 @@ impl MapView {
         cx.stop_propagation();
     }
 
-    /// Put the button back while it's dragged; else close the popups that
+    /// Put the button back while it's dragged; else let go of the region the
+    /// keys chose; else close the popups that
     /// opened by themselves; without any, the card; without that, the list.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.feed.read(cx).is_held() {
             self.feed.update(cx, |feed, cx| feed.cancel(cx));
             return;
         }
+        if self.by_key && self.lit_region(window, cx).is_some() {
+            self.by_key = false;
+            return cx.notify();
+        }
         let map = self.state.read(cx);
         let by_itself = |system: &usize| map.opens_popup(*system, now(), cx);
         let (picked, listing) = (map.picked.is_some(), map.listing);
         // One out of sight goes last.
-        let picked = picked && (self.card.is_some() || !listing);
+        let picked = picked && !map.shows_regions() && (self.card.is_some() || !listing);
         if self.popups.iter().any(|p| by_itself(&p.system)) {
             // Those out of sight too, or under the list.
             let new = map.news.keys().copied().filter(by_itself).collect();
@@ -654,6 +669,27 @@ impl MapView {
         // Typed into the list's search.
         if self.list_has_focus(window, cx) {
             return;
+        }
+        if self.state.read(cx).shows_regions() && self.focus.is_focused(window) {
+            let way = match key {
+                "left" => Some(Way::Left),
+                "right" => Some(Way::Right),
+                "up" => Some(Way::Up),
+                "down" => Some(Way::Down),
+                _ => None,
+            };
+            let lit = self.lit_region(window, cx).filter(|_| key == "enter");
+            if let Some(way) = way {
+                self.step_region(way, window, cx);
+            } else if let Some(region) = lit {
+                // Lit again on the way back.
+                (self.chosen_region, self.by_key) = (Some(region), true);
+                self.over_region = None;
+                (self.state).update(cx, |map, cx| map.open(Tab::Region(region), cx));
+            }
+            if way.is_some() || lit.is_some() {
+                return cx.stop_propagation();
+            }
         }
         let mut pan = |dx, dy| self.look(|c, chart, _| Some(c.pan(dx, dy, chart)), cx);
         match key {
@@ -797,8 +833,10 @@ impl MapView {
             self.look(|c, chart, _| Some(c.pan(dx, dy, chart)), cx);
             return;
         }
-        self.pointer = Some(self.on_map(ev.position, cx));
-        if self.is_on_its_way() {
+        let at = Some(self.on_map(ev.position, cx));
+        let rests = std::mem::replace(&mut self.pointer, at) == at;
+        // It's told again as the map is drawn: the keys chose since.
+        if self.is_on_its_way() || (rests && self.state.read(cx).shows_regions()) {
             return;
         }
         let hit = self.hit(ev.position, cx);
@@ -812,7 +850,11 @@ impl MapView {
             _ => None,
         };
         let own = map.lens.borrow().own(ev.position);
-        if (hovered, over_region, own) != (self.hovered, self.over_region, self.own) {
+        let by_key = self.by_key && map.shows_regions();
+        if by_key {
+            self.by_key = false;
+        }
+        if by_key || (hovered, over_region, own) != (self.hovered, self.over_region, self.own) {
             (self.hovered, self.over_region, self.own) = (hovered, over_region, own);
             cx.notify();
         }
@@ -911,6 +953,7 @@ impl MapView {
         let label = |tab: &Tab| -> SharedString {
             match tab {
                 Tab::NewEden => "New Eden".into(),
+                Tab::Regions => "Regions".into(),
                 Tab::Nearby => "Nearby".into(),
                 Tab::Region(id) => {
                     let region = map.data.region(*id);
@@ -924,7 +967,7 @@ impl MapView {
         let at = tabs.clone();
         Tabs::new("map", labels)
             .selected(selected)
-            .closable_from(2)
+            .closable_from(3)
             .on_select(move |i, _, cx| select.update(cx, |map, cx| map.open(at[i], cx)))
             .on_close(move |i, _, cx| {
                 if let Tab::Region(region) = tabs[i] {
@@ -1374,7 +1417,11 @@ impl MapView {
                 .items_center()
                 .gap(size::S8)
                 .child(swatch)
-                .child(label)
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(Truncated::new(format!("legend-{label}"), label)),
+                )
         };
         let said = map.painted.legend.iter();
         let mut entries: Vec<(gpui::Hsla, String)> = said
@@ -1395,9 +1442,11 @@ impl MapView {
             intel.push((glow(age(Age::New), true), "Intel, last minute"));
             intel.push((glow(age(Age::Recent), true), "Intel, last 5 minutes"));
             intel.push((glow(age(Age::Old), false), "Older intel"));
-            intel.push((glow(color(t.positive), false), "Reported clear"));
+            if !map.shows_regions() {
+                intel.push((glow(color(t.positive), false), "Reported clear"));
+            }
         }
-        let drawn = wanted && map.settings.ships_around && {
+        let drawn = wanted && map.settings.ships_around && !map.shows_regions() && {
             let lens = map.lens.borrow();
             canvas::has_ships(lens.camera(&map.chart).gap(&map.chart))
         };
@@ -1445,6 +1494,7 @@ impl MapView {
         let eyes: Vec<Div> = eyes.collect();
         let eyed = map.eyes.keys().any(on_chart);
         let eyed = eyed
+            && !map.shows_regions()
             && (map.chart.kind != Kind::NewEden || {
                 let lens = map.lens.borrow();
                 canvas::is_close(lens.camera(&map.chart).gap(&map.chart))
@@ -1459,7 +1509,9 @@ impl MapView {
                 .filter(|(_, icons)| icons.iter().any(|(icon, _)| icon == own));
             there.any(|(system, _)| map.chart.node(*system).is_some())
         };
-        let own = Own::ALL.into_iter().filter(|own| wanted && on_chart(own));
+        let regions = map.shows_regions();
+        let own = Own::ALL.into_iter();
+        let own = own.filter(|own| wanted && on_chart(own));
         let own = own.map(|own| {
             let drawn = div().flex_none().size(size::ICON);
             let drawn = drawn.child(own.drawn(t).size_full());
@@ -1467,13 +1519,13 @@ impl MapView {
         });
         let mut own: Vec<(Own, Div)> = own.collect();
         // Their portraits speak for themselves, unless there's a sign instead.
-        let who = wanted
+        let who = !regions
             && !close
             && canvas::shares_plates(map.chart.kind, gap)
             && map.settings.portraits
             && (map.shared.intel.read(cx).positions.iter())
                 .any(|(_, system)| map.chart.node(*system).is_some());
-        if who {
+        if wanted && (who || (regions && self.shows_pilot())) {
             let sign = gpui::svg().data(own::PILOT.1).text_color(color(t.primary));
             let sign = div().flex_none().size(size::ICON).child(sign.size_full());
             // After the home stations, as in the options.
@@ -1496,6 +1548,7 @@ impl MapView {
         // Holders may share a colour: it's there once, with all of them.
         let mut last = None;
         let systems = column(size::S2)
+            .max_w_full()
             .children(entries.drain(..).map(|(ink, label)| {
                 let again = last.replace(ink) == Some(ink);
                 entry(swatch(ink).when(again, |d| d.invisible()), label)
@@ -1567,6 +1620,7 @@ impl MapView {
             .bottom(size::S8)
             // One column above the other where there's no room for both.
             .max_w(px(room.max(0.0)))
+            .when(map.shows_regions(), |d| d.max_w(px(regions::LEGEND)))
             .flex()
             .flex_wrap()
             .items_end()
@@ -1609,9 +1663,15 @@ impl MapView {
             .disabled(lost.is_some())
             .tip(said)
             .on_click(press(Self::focus_main));
+        let regions = self.state.read(cx).shows_regions();
+        let fit_says = match regions {
+            true => "Fit to Window: all regions are in view",
+            false => "Fit to Window (Space or 0)",
+        };
         let fit = Button::icon_only("fit", icons::fit(), "Fit to Window")
             .bare()
-            .tip("Fit to Window (Space or 0)")
+            .disabled(regions)
+            .tip(fit_says)
             .on_click(press(Self::fit));
         let (_, h) = self.state.read(cx).lens.borrow().size;
         let high = f32::from(size::MAP_BUTTONS + size::S8 * 2.);
@@ -1706,6 +1766,9 @@ impl MapView {
     /// with new intel, as long as there's room.
     fn open_popups(&mut self, cx: &gpui::App) -> (Vec<Open>, Vec<usize>) {
         let map = self.state.read(cx);
+        if map.is_away() {
+            return Default::default();
+        }
         // What they read of the lens, before it's taken to move: the list,
         // and the button that lists the intel.
         let list = self.covered(map.lens.borrow().size, cx);
@@ -2162,7 +2225,7 @@ impl MapView {
         Some(tip.tip(says))
     }
 
-    fn scene(&self, t: &Tokens, cx: &gpui::App) -> Scene {
+    fn scene(&self, t: &Tokens, window: &Window, cx: &gpui::App) -> Scene {
         let map = self.state.read(cx);
         let (data, mode) = (map.data, map.mode);
         let (status, intel, reach) = (map.status.clone(), map.intel.clone(), map.reach.clone());
@@ -2225,7 +2288,7 @@ impl MapView {
             hovered: (self.menu_of.map(|(system, _)| system).or(self.hovered))
                 .and_then(|s| map.chart.node(s)),
             picked: map.picked.and_then(|s| map.chart.node(s)),
-            hovered_region: self.over_region,
+            hovered_region: self.lit_region(window, cx),
             pressed: self
                 .drag
                 .as_ref()
@@ -2264,9 +2327,25 @@ impl MapView {
         let lens = self.state.read(cx).lens.clone();
         let measured = lens.clone();
         let view = cx.entity_id();
-        let scene = self.scene(&t, cx);
+        let scene = Rc::new(self.scene(&t, window, cx));
+        let over = self.overview(&scene, window, cx);
+        // The chart comes back over where they flew to.
+        let none = if self.state.read(cx).shows_regions() {
+            0.0
+        } else {
+            1.0
+        };
+        let seen = over.as_ref().map_or(none, |(_, landed)| *landed);
+        self.overview = over.map(|(over, _)| Rc::new(over));
+        let regions = self.overview.clone().map(|over| {
+            let (scene, lens, on_top) = (scene.clone(), lens.clone(), self.on_top.clone());
+            let paint = move |bounds, _, window: &mut Window, cx: &mut gpui::App| {
+                scene.paint_overview(&over, &lens, &on_top, bounds, window, cx)
+            };
+            gpui::canvas(|_, _, _| {}, paint).absolute().size_full()
+        });
         let (shaped, on_top) = (self.shaped.clone(), self.on_top.clone());
-        gpui::canvas(
+        let chart = gpui::canvas(
             move |bounds, _, cx| {
                 // The popups go by the map's size: again, now that it's
                 // another one.
@@ -2276,10 +2355,18 @@ impl MapView {
                     cx.defer(move |cx| cx.notify(view));
                 }
             },
-            move |bounds, _, window, cx| scene.paint(&lens, &shaped, &on_top, bounds, window, cx),
-        )
-        .size_full()
-        .into_any_element()
+            move |bounds, _, window, cx| {
+                if seen > 0.0 {
+                    scene.paint(&lens, &shaped, &on_top, bounds, window, cx);
+                }
+            },
+        );
+        div()
+            .relative()
+            .size_full()
+            .children(regions)
+            .child(chart.absolute().size_full().opacity(seen))
+            .into_any_element()
     }
 
     /// Where the legend is, unless it's hidden: under the card picked, it
@@ -2297,6 +2384,9 @@ impl MapView {
         let legend = self.legend(&t, cx);
         let legend =
             legend.filter(|_| self.legend_at.get().is_none() || self.legend_shown().is_some());
+        // It's measured all the same: another one may have room.
+        let no_legend = self.no_legend(cx);
+        let legend = legend.map(|d| d.when(no_legend, |d| d.opacity(0.0)));
         let buttons = self.buttons(&t, cx);
         let popups = self.popups(&t, window, cx);
         let card = self.card(&t, window, cx);
@@ -2315,6 +2405,8 @@ impl MapView {
                 .child(list)
         });
         let own_tip = self.own_tip(&t, cx);
+        let regions = self.spoken_regions(&t, window, cx);
+        let region_tip = self.region_tip(&t, window, cx);
         let map = self.state.read(cx);
         let lost = map.tab == Tab::Nearby && map.centre().is_none();
         let on_top = self.on_top.clone();
@@ -2326,9 +2418,13 @@ impl MapView {
             .relative()
             .size_full()
             .child(names.absolute().size_full())
-            .when(frame::shows_ring(&self.focus, window), |d| {
-                d.child(frame::edge_ring(color(t.border_primary)))
-            })
+            // Unless it's around a region.
+            .when(
+                frame::shows_ring(&self.focus, window) && !self.has_ring(window, cx),
+                |d| d.child(frame::edge_ring(color(t.border_primary))),
+            )
+            .children(regions)
+            .children(region_tip)
             .children(own_tip)
             .children(legend)
             .child(buttons)
@@ -2366,11 +2462,13 @@ impl Render for MapView {
                 });
             }
         }
+        let regions = self.state.read(cx).shows_regions();
         let cursor = match (
             &self.drag,
             self.hovered.is_some() || self.over_region.is_some(),
         ) {
-            (Some(drag), _) if !drag.is_click() => CursorStyle::ClosedHand,
+            // The regions stay where they are.
+            (Some(drag), _) if !drag.is_click() && !regions => CursorStyle::ClosedHand,
             (_, true) => CursorStyle::PointingHand,
             _ => CursorStyle::Arrow,
         };
@@ -2383,6 +2481,8 @@ impl Render for MapView {
             .min_h_0()
             .overflow_hidden()
             .cursor(cursor)
+            .role(Role::Group)
+            .aria_label("Map")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))

@@ -6,10 +6,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    anchored, canvas, deferred, div, point, prelude::*, px, relative, Anchor, Anchored, AnyElement,
-    AnyView, App, Bounds, Context, Div, ElementId, Entity, Hsla, IntoElement, KeyDownEvent,
-    ParentElement, PathBuilder, Pixels, Point, Render, RenderOnce, ScrollHandle, SharedString,
-    Window,
+    anchored, canvas, deferred, div, point, prelude::*, px, relative, svg, Anchor, Anchored,
+    AnyElement, AnyView, App, Bounds, Context, Deferred, Div, ElementId, Entity, Hsla, IntoElement,
+    KeyDownEvent, ParentElement, PathBuilder, Pixels, Point, Render, RenderOnce, ScrollHandle,
+    SharedString, Window,
 };
 use gpui_component::{window_paddings, Icon};
 use gpui_kit_assets::IconName;
@@ -451,21 +451,66 @@ pub trait Tip: StatefulInteractiveElement + ParentElement {
 
 impl<E: StatefulInteractiveElement + ParentElement> Tip for E {}
 
-/// What a tooltip says, with what the colours mean of what it's about.
+/// What a tooltip says, with what the colours or the signs mean of what it's
+/// about.
 #[derive(Clone, Default)]
 pub struct Legend {
     text: SharedString,
-    /// The squares before the lines after the first, where there's such a
-    /// colour in it.
-    inks: Vec<Option<Hsla>>,
+    /// Before the lines after the first, where there's such a sign in it.
+    signs: Vec<Option<Sign>>,
+}
+
+/// What a line of a tooltip is about, as it's drawn there.
+#[derive(Clone, Copy)]
+pub enum Sign {
+    /// The square of a colour.
+    Square(Hsla),
+    /// Intel on the map, wide while it's fresh.
+    Ring(Hsla, bool),
+    /// An SVG.
+    Picture(&'static [u8], Hsla),
+}
+
+impl Sign {
+    fn drawn(self) -> AnyElement {
+        match self {
+            Sign::Square(ink) => swatch(ink).into_any_element(),
+            Sign::Ring(ink, fresh) => glow(ink, fresh).into_any_element(),
+            Sign::Picture(picture, ink) => svg()
+                .data(picture)
+                .flex_none()
+                .size(size::ICON)
+                .text_color(ink)
+                .into_any_element(),
+        }
+    }
 }
 
 impl Legend {
     pub fn new(title: &str, parts: Vec<(Option<Hsla>, String)>) -> Self {
-        let (inks, mut lines): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+        let (inks, lines): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+        let signs = inks.into_iter().map(|ink| ink.map(Sign::Square));
+        Self::of(title, signs.collect(), lines)
+    }
+
+    pub fn with_signs(title: &str, parts: Vec<(Sign, String)>) -> Self {
+        let (signs, lines): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+        Self::of(title, signs.into_iter().map(Some).collect(), lines)
+    }
+
+    fn of(title: &str, signs: Vec<Option<Sign>>, mut lines: Vec<String>) -> Self {
         lines.insert(0, title.to_string());
         let text = lines.join("\n").into();
-        Legend { text, inks }
+        Legend { text, signs }
+    }
+
+    /// How wide the signs' column is.
+    fn sign(&self) -> Option<Pixels> {
+        let pictures = |sign: &Option<Sign>| matches!(sign, Some(Sign::Picture(..)));
+        match self.signs.iter().any(pictures) {
+            true => Some(size::ICON),
+            false => (!self.signs.is_empty()).then_some(size::SWATCH),
+        }
     }
 
     /// In one line, for a screen reader.
@@ -476,8 +521,8 @@ impl Legend {
 
 impl From<SharedString> for Legend {
     fn from(text: SharedString) -> Self {
-        let inks = Vec::new();
-        Legend { text, inks }
+        let signs = Vec::new();
+        Legend { text, signs }
     }
 }
 
@@ -519,6 +564,11 @@ fn tooltip(says: Legend, of: DrawnAt) -> impl Fn(&mut Window, &mut App) -> AnyVi
         let (says, of) = (says.clone(), of.clone());
         cx.new(|_| Tooltip { says, of }).into()
     }
+}
+
+/// The tooltip of what a screen draws by itself at `of` in the window.
+pub fn tip_at(says: &Legend, of: Bounds<Pixels>, window: &Window, cx: &App) -> Deferred {
+    deferred(tip_by(of, says, window, cx))
 }
 
 struct Tooltip {
@@ -663,10 +713,7 @@ fn tip_width(says: &Legend, window: &Window, cx: &App) -> Pixels {
                 .width
         })
         .fold(Pixels::ZERO, Pixels::max);
-    let square = match says.inks.is_empty() {
-        true => Pixels::ZERO,
-        false => size::SWATCH + size::S8,
-    };
+    let square = says.sign().map_or(Pixels::ZERO, |sign| sign + size::S8);
     (widest + square + size::S12 * 2.).min(size::TOOLTIP_MAX)
 }
 
@@ -690,16 +737,17 @@ pub fn tooltip_beside(text: SharedString, on_left: bool, window: &Window, cx: &A
 fn tooltip_box(says: &Legend, window: &Window, cx: &App) -> Div {
     let t = tokens(window, cx);
     let line = |(i, line): (usize, &str)| {
-        let square = i.checked_sub(1).and_then(|i| says.inks.get(i));
+        let sign = i.checked_sub(1).and_then(|i| says.signs.get(i));
         div()
             .flex()
             .items_center()
             .gap(size::S8)
-            .children(square.map(|ink| match ink {
-                Some(ink) => swatch(*ink),
-                None => div().flex_none().size(size::SWATCH),
+            .children(sign.zip(says.sign()).map(|(sign, side)| {
+                let place = div().flex_none().size(side).flex();
+                let place = place.items_center().justify_center();
+                place.children(sign.map(Sign::drawn))
             }))
-            .child(line.to_string())
+            .child(div().min_w_0().child(line.to_string()))
     };
     let tip = div()
         .font_family(crate::panel::theme::font(cx))
@@ -710,7 +758,7 @@ fn tooltip_box(says: &Legend, window: &Window, cx: &App) -> Div {
         .bg(color(t.surface_tooltip))
         .text_size(text::BODY)
         .text_color(color(t.text));
-    match says.inks.is_empty() {
+    match says.signs.is_empty() {
         true => tip.child(says.text.clone()),
         false => tip.children(says.text.lines().enumerate().map(line)),
     }
@@ -719,6 +767,16 @@ fn tooltip_box(says: &Legend, window: &Window, cx: &App) -> Div {
 /// The square of a part of something, by what's said of it.
 pub fn swatch(ink: Hsla) -> Div {
     div().flex_none().size(size::SWATCH).bg(ink)
+}
+
+/// Intel in a legend: a glow in a ring, wide while it's fresh, as on the
+/// map. A disc is what systems are coloured by.
+pub fn glow(ink: Hsla, fresh: bool) -> Div {
+    let glow = swatch(ink.opacity(0.35)).rounded_full().border_color(ink);
+    match fresh {
+        true => glow.border_2(),
+        false => glow.border_1(),
+    }
 }
 
 /// Above a list, when a form with changes was left for it: `what` isn't

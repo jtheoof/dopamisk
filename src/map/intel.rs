@@ -46,6 +46,17 @@ pub enum Age {
     Old,
 }
 
+impl Age {
+    /// Of what was said so many seconds ago.
+    pub fn of(secs: i64) -> Age {
+        match secs {
+            ..NEW => Age::New,
+            NEW..RECENT => Age::Recent,
+            _ => Age::Old,
+        }
+    }
+}
+
 /// Intel is new for this long, in seconds. How long its popup stays is
 /// a setting.
 pub const NEW: i64 = 60;
@@ -111,11 +122,7 @@ impl Intel {
     }
 
     pub fn age(&self, now: i64) -> Age {
-        match now - self.time {
-            ..NEW => Age::New,
-            NEW..RECENT => Age::Recent,
-            _ => Age::Old,
-        }
+        Age::of(now - self.time)
     }
 
     /// Somebody who isn't a friend may still be there.

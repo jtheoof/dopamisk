@@ -850,7 +850,8 @@ pub struct MapSettings {
     /// to: `NPC Stations`, or types such as `Ansiblex`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub left_out_places: Vec<String>,
-    /// The tab opened last: `new-eden`, `nearby`, or a region by its name.
+    /// The tab opened last: `new-eden`, `regions`, `nearby`, or a region by its
+    /// name.
     /// Unset, it's the main character's region.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tab: Option<String>,

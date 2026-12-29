@@ -13,8 +13,9 @@ for log in pathlib.Path("/box/home").rglob("example.intel_*.txt"):
 EOF
 open 78 Map
 sleep 1; size "$W" 1200 760; sleep 2
-click 125 66 "$W"; sleep 14; shot map-near "$W"
-click 182 66 "$W"; sleep 3; shot map-ansiblex "$W"
+click 194 66 "$W"; sleep 14; shot map-near "$W"
+click 125 66 "$W"; sleep 3; shot map-regions "$W"
+click 251 66 "$W"; sleep 3; shot map-ansiblex "$W"
 click 55 66 "$W"; sleep 3; shot map-new-eden "$W"; away "$W"
 
 copy "$HOME/probes.txt"

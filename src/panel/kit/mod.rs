@@ -79,9 +79,9 @@ pub use frame::Cut;
 pub use input::{commit_typing, set_text, StepAction, TextInput};
 pub use key_recorder::{keystroke_code, modifier_items, KeyRecorder};
 pub use layout::{
-    column, columns, cut_after, has_two_columns, middle, page_room, row, scroll_by_key,
-    section_room, swatch, tooltip_beside, unsaved_line, FormRow, GroupHeader, HelpIcon, Legend,
-    Note, Section, Tip, Tone, Truncated,
+    column, columns, cut_after, glow, has_two_columns, middle, page_room, row, scroll_by_key,
+    section_room, swatch, tip_at, tooltip_beside, unsaved_line, FormRow, GroupHeader, HelpIcon,
+    Legend, Note, Section, Sign, Tip, Tone, Truncated,
 };
 pub use link::{Link, NameLink};
 pub use menu::{content_size, ContextMenu, Face, Groups, MenuItem, Switch};

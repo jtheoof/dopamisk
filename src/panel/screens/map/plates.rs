@@ -286,7 +286,7 @@ enum Part<'a> {
 }
 
 /// A plate's edge: quieter than its line, louder than a popup's on black.
-fn edge(t: &Tokens) -> crate::panel::tokens::Rgb {
+pub(super) fn edge(t: &Tokens) -> crate::panel::tokens::Rgb {
     t.map_background.mix(t.map_system, 0.6)
 }
 
