@@ -527,6 +527,7 @@ pub struct IntelWindow {
     pub jumps: u32,
     /// The kinds of source that aren't shown, and the intel channels and
     /// websites, by name. Those that are new are shown.
+    #[serde(deserialize_with = "those_known")]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<IntelKind>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -573,6 +574,7 @@ pub struct NotificationSettings {
     pub pictures: bool,
     /// What isn't listed: groups, and single types of the others, as EVE
     /// calls them. Those that are new are listed.
+    #[serde(deserialize_with = "those_known")]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<crate::eve_notifications::kinds::Group>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1161,6 +1163,27 @@ fn is_default<T: Default + PartialEq>(it: &T) -> bool {
     *it == T::default()
 }
 
+/// A list without what this version doesn't know: a newer one may have
+/// written it. Not for what isn't synced: that would be copied then.
+fn those_known<'de, D, T>(from: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Read<T> {
+        Known(T),
+        Unknown(serde::de::IgnoredAny),
+    }
+    let all = Vec::<Read<T>>::deserialize(from)?.into_iter();
+    let known = all.filter_map(|one| match one {
+        Read::Known(one) => Some(one),
+        Read::Unknown(_) => None,
+    });
+    Ok(known.collect())
+}
+
 /// `[sync]` table: what the Sync tab copies from the main.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "StoredSync", into = "StoredSync")]
@@ -1203,7 +1226,8 @@ struct StoredSync {
     /// All of what's now chosen by `own`.
     #[serde(default, skip_serializing)]
     full: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, deserialize_with = "those_known")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     own: Vec<Own>,
     #[serde(default = "default_true")]
     fix_tags: bool,
@@ -2047,6 +2071,38 @@ mod tests {
         // Once it's there, the old ones count no more.
         let again = format!("{text}\n[feed]\nintel = \"all\"\n");
         assert_eq!(Config::parse(&again).unwrap().intel.windows, [main]);
+    }
+
+    #[test]
+    fn what_a_newer_version_left_out_is_skipped() {
+        let text = toml::to_string_pretty(&Config::build_default(1920, 1080)).unwrap();
+        let mut file: toml::Table = toml::from_str(&text).unwrap();
+        for table in ["intel", "notifications", "sync"] {
+            file.remove(table);
+        }
+        let with = |tables: &str| Config::parse(&format!("{file}\n{tables}"));
+        let c = with(
+            r#"
+            [[intel.windows]]
+            jumps = 5
+            left_out = ["zkillboard", "from-the-future", "threats"]
+            [notifications]
+            left_out = ["from-the-future", "wars"]
+            [sync]
+            own = ["from-the-future"]
+            "#,
+        )
+        .unwrap();
+        let main = c.intel.main();
+        assert_eq!(main.jumps, 5);
+        assert_eq!(main.left_out, [IntelKind::ZKillboard, IntelKind::Threats]);
+        let wars = crate::eve_notifications::kinds::Group::Wars;
+        assert_eq!(c.notifications.left_out, [wars]);
+        assert!(c.sync.own.is_empty());
+        // Skipped, it would be copied after all.
+        let synced = |what| with(&format!("[sync]\nleave_out = [\"{what}\"]"));
+        assert!(synced("overview").is_ok());
+        assert!(synced("from-the-future").is_err());
     }
 
     #[test]
