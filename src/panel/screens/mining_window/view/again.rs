@@ -35,7 +35,7 @@ impl Hint {
             let asks = fresh.is_still && !fresh.is_declined && news == News::More;
             let site = fresh.site.filter(|_| asks)?;
             Some(Hint::Full(format!(
-                "Nothing mined here yet? Its amounts can be kept for {}.",
+                "Nothing mined here yet? You can keep these amounts for {}.",
                 all_of(&site)
             )))
         })
@@ -45,7 +45,7 @@ impl Hint {
         match told {
             Told::Asks => Hint::Asks,
             Told::Split { since } => Hint::Split(format!(
-                "Split. What was mined since {} is in this new tab.",
+                "Split. Everything mined since {} is in this new tab.",
                 at(*since, now)
             )),
             Told::Again {
@@ -55,8 +55,8 @@ impl Hint {
             } => {
                 let by = match rocks {
                     0 => String::new(),
-                    1 => ", by its untouched rock".to_string(),
-                    n => format!(", by its {n} untouched rocks"),
+                    1 => ": 1 rock is untouched".to_string(),
+                    n => format!(": {n} rocks are untouched"),
                 };
                 let others = Amount::of(others, prices);
                 let took = match others {
@@ -94,8 +94,8 @@ impl MiningWindowView {
         let narrow = room < size::MINING_ASKS && *hint == Hint::Asks;
         let (says, edge) = match hint {
             Hint::Asks => (
-                "Is it the same site? It could be: the same ores, and none has more than \
-                 before. But hardly a rock is as it was.",
+                "Is this the same site as before? It has the same ores, but almost every rock \
+                 has changed.",
                 t.act_on,
             ),
             Hint::Again(says) | Hint::Split(says) | Hint::Full(says) | Hint::Taught(says) => {

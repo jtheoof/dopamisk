@@ -29,7 +29,7 @@ pub fn of_sites() -> TabName {
         icon: None,
         text: "Sites".into(),
         cut: None,
-        tip: "Sites\nAll that's known, the nearest first".into(),
+        tip: "".into(),
     }
 }
 
@@ -37,13 +37,13 @@ pub fn on_tab(tab: &Tab) -> TabName {
     let title = tab.title.text.clone();
     let mut tip = title.clone();
     if tab.id == FULL {
-        tip += "\nFrom the map: no session yet";
+        tip += "\nFrom the map";
     }
     if tab.is_named {
         tip += &format!("\n{}", tab.usual);
     }
     if let Some(began) = tab.began.as_ref().filter(|b| !tip.ends_with(*b)) {
-        tip += &format!("\nBegan {began}, EVE time");
+        tip += &format!("\nSince {began}, EVE time");
     }
     TabName {
         icon: (tab.id == FULL).then_some(icons::MAP),

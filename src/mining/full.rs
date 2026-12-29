@@ -141,6 +141,16 @@ pub fn from(full: &Full) -> String {
     }
 }
 
+/// What there's to know of that, in a few words.
+pub fn brief(full: &Full) -> Option<String> {
+    match full.known {
+        Known::AtLeast => Some("Most seen in your scans".into()),
+        Known::Scanned => None,
+        Known::Table if full.is_old() => Some("Scan a full site to correct it".into()),
+        Known::Table => looked(full).map(|(_, month)| format!("As of {month}")),
+    }
+}
+
 /// "232 ISK per m³".
 pub fn each_m3(amount: &Amount) -> Option<String> {
     let each = amount.isk / amount.m3.max(1.);

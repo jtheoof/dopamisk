@@ -49,20 +49,18 @@ impl MiningWindowView {
         let known = universe().find(&typed).is_some();
         let wrong = !known && typed.trim().len() > 2;
         let mining = self.shared.mining.clone();
-        let ask = format!(
-            "Which system is this scan of? {sites}, and it isn't known where it was copied."
-        );
+        let ask = format!("Which system is this scan from? It has {sites}.");
         let words = div()
             .flex_1()
             .min_w_0()
             .when(narrow, |d| d.flex_none().w_full())
             .child(Note::new(ask, Tone::Normal).dense())
             .when(wrong, |d| {
-                d.child(Note::new("No system has this name.", Tone::Negative).dense())
+                d.child(Note::new("There's no system with this name.", Tone::Negative).dense())
             });
         let field = TextInput::new(&self.system)
             .accessibility_label("System")
-            .placeholder("Whole name");
+            .placeholder("Full system name");
         let field = div().w(size::MAP_SEARCH).child(field);
         let edge = div().absolute().left_0().top_0().bottom_0().w(size::S2);
         Some(

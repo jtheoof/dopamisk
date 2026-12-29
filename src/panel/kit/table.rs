@@ -38,7 +38,7 @@ use crate::panel::tokens::Tokens;
 #[derive(Clone)]
 pub struct TableColumn {
     title: SharedString,
-    tip: Option<SharedString>,
+    tip: Option<Legend>,
     width: Pixels,
     right: bool,
     grow: bool,
@@ -60,7 +60,13 @@ impl TableColumn {
 
     /// What the column says, in a tooltip on its header.
     pub fn tip(mut self, tip: impl Into<SharedString>) -> Self {
-        self.tip = Some(tip.into());
+        self.tip = Some(tip.into().into());
+        self
+    }
+
+    /// The same, with what the colours in it mean.
+    pub fn legend(mut self, tip: Legend) -> Self {
+        self.tip = Some(tip);
         self
     }
 
@@ -458,7 +464,7 @@ impl Table {
         let Some(on_sort) = self.on_sort.clone().filter(|_| column.sortable) else {
             return cell_box(column)
                 .id(id)
-                .when_some(column.tip.clone(), |d, tip| d.tip(tip))
+                .when_some(column.tip.clone(), |d, tip| d.legend(tip))
                 .child(inside)
                 .into_any_element();
         };
@@ -488,7 +494,7 @@ impl Table {
             .active(|s| s.bg(color(t.pressed)))
             .map(|b| keys.listen(b))
             .when(keys.down, |b| b.bg(color(t.pressed)))
-            .when_some(column.tip.clone(), |b, tip| b.tip(tip))
+            .when_some(column.tip.clone(), |b, tip| b.legend(tip))
             .on_click(move |_, window, cx| on_sort(index, window, cx))
             .child(inside);
         cell_box(column)

@@ -322,7 +322,7 @@ impl Crew {
         let Some(who) = who else {
             cx.emit(Took);
             self.asking = Some(stacks);
-            self.tell("Whose hold is this? Say it in the Mining window", false, cx);
+            self.tell("Whose hold is this? Answer in the Mining window", false, cx);
             // It asks for itself there.
             self.said = None;
             self.show_holds(cx);
@@ -332,7 +332,7 @@ impl Crew {
         match self.holds.set(&who, stacks, now()) {
             Ok(()) => {
                 cx.emit(Took);
-                let says = format!("{who}'s hold set from what you copied");
+                let says = format!("{who}'s hold copied");
                 self.tell(&says, false, cx);
                 self.show_holds(cx);
             }
@@ -341,8 +341,8 @@ impl Crew {
             Err(not) => {
                 let ship = self.ship(&who).unwrap_or("ship");
                 let says = match not {
-                    Not::NoHold => format!("Not taken: {who}'s {ship} has no mining hold"),
-                    Not::TooMuch => format!("Not taken: it's more than {who}'s {ship} holds"),
+                    Not::NoHold => format!("Not copied: {who}'s {ship} has no mining hold"),
+                    Not::TooMuch => format!("Not copied: that's more than fits in {who}'s {ship}"),
                 };
                 self.said = Some((
                     HoldSaid {

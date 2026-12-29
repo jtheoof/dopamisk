@@ -39,7 +39,8 @@ from screenshots of the live client and cross-checked with Rift
    a faint tint. A filled accent block is rare and reserved for the
    primary action of a dialog.
 4. **One line of help, not a paragraph.** A section gets a short dim
-   subtitle. Longer explanations go in a tooltip or a `?` icon.
+   subtitle. Longer explanations go behind a `?` icon or on the site, not in a
+   tooltip.
 5. **Theme-driven.** Every colour derives from four theme colours, as
    in EVE's colour themes, so a theme change recolours everything.
    The exceptions are pilots' tags, in zKillboard's colours, their
@@ -1161,6 +1162,13 @@ below, on its side for the dock's, and never past the tooltip's ends when
 a window's side pushed it. A tooltip with no room above or below, which
 has to lie over its element, has none.
 
+It's a few words, or none where the label already says it: an icon without a
+label has its name. No sentence, unless somebody would do something wrong
+without it. Numbers and lists are a line each. On a bar or a ring it lists the
+parts, each with the square of its colour, its share and its amount: it
+doesn't explain them. What's left out and still matters is on the feature's
+page on the site, and a screen reader hears a name for everything.
+
 **List and table.** 22–24 px rows, column headers in `text-secondary`
 with a small sort caret, hover `hover`, selection `selected`. Rows may be
 tinted to mean something (standings). Numbers right aligned. A click
@@ -1202,7 +1210,8 @@ what came in since, where nobody knows what was there before. Details have them 
 EVE shows them.
 
 **A dash says why.** Where a number isn't known there's a "–" in `text-secondary`, and its
-tooltip has the reason and what to do about it. Where it only takes time, it says how
+tooltip has the reason in a few words, or what to do about it. It has none of its own where
+the row's tooltip tells. Where it only takes time, it says how
 long instead, "in 3m".
 
 **Mining** is read beside the game, so it's useful from 360 px on. From 1040 px the ores
@@ -1253,8 +1262,8 @@ on it, or Enter or Space on the caret, opens it: then each has its own row, in
 `text-secondary`, its picture grey and dimmed.
 
 **Names, not explanations** (Mining). A title over a number says what it is, "Mined", "By
-Others", in as few words at every width. How what's left and By Others are counted, and up to
-when, is in their tooltips.
+Others", in as few words at every width. The words are those a person would say: "Mining
+hold was emptied", and not "It's empty: count from zero".
 
 **A site scanned again** (Mining) goes on in its session. The ring then has three parts, as
 it has with a full site known, clockwise, 2 px apart: what's left in `primary`, what the
@@ -1269,7 +1278,7 @@ the thin line. A tooltip on an ore's row has its name and the same squares, "Lef
 mined before the first scan. A cell with a tooltip of its
 own keeps that one. From the keyboard the arrow keys go from row to row for it, and a
 screen reader says it as the row's name.
-Others' numbers have a "~", and their tooltip says "up to the last scan": nobody can know
+Others' numbers have a "~", and their tooltip says "as of the last scan": nobody can know
 between two. Without room beside what's left, the three numbers are in a line under it.
 A line under the tabs says once how it knows the site, with a `×`; if it can't know, its
 left edge is orange and it asks, with "It's Another Site" and "Same Site", and nothing
@@ -1315,9 +1324,9 @@ scan or ore in that system takes its place.
 **What the numbers are at** (Mining). One quiet choice for all of a session's ISK is in
 `text-secondary` in line with the title of the first number, at its right: "Prices:
 Compressed", with what's not usual after it, "Compressed, 90%". It has a caret, and opens
-a line under the numbers with what to change. Its tooltip says where the prices are from. A
+a line under the numbers with what to change. Its tooltip says "EVE's average, not Jita". A
 number that couldn't be had as asked, and is at the other price, has a `*`, and so has the
-choice, whose tooltip says which and why. Under 900 px, beside other numbers, "Prices:" goes
+choice, whose tooltip lists them: "* Raw price: Arkonor". Under 900 px, beside other numbers, "Prices:" goes
 where there's more to say.
 
 **Said and undone.** What Dopamisk took by itself, such as a copied hold, is said in a

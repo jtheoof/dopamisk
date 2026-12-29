@@ -18,6 +18,7 @@
 <p class="lead">Dopamisk shows you what's left in the site, what it's worth, and whose hold is nearly full.</p>
 <figure><picture><source media="(max-width: 600px)" srcset="img/mining-narrow.png" width="560" height="640"><img src="img/mining.png" width="1200" height="440" alt="The Mining window: how much ore is left of a full site, and four miners with how full their holds are"></picture></figure>
 <p>Open <b>Mining</b> from the main window and start your lasers. Dopamisk reads EVE's game logs to see who mines what, and how fast. It takes about five minutes to work out the pace. You need to turn on <b>Log game info to file</b> in EVE's settings, and play the game in English.</p>
+<p>A new session starts by itself when you scan or mine again after an hour's break, or after four hours if somebody unloaded in a station. You can also press <b>New Session</b>.</p>
 
 <h2>See what's left</h2>
 <ol>
@@ -31,11 +32,13 @@
 <h2>See how full your holds are</h2>
 <p>Dopamisk has to know which ship you're in to tell how full its hold is, so <a href="data.html#login">log that character in</a> first. You see how full it is after you compress for the first time, or once you press <b>Clear All</b> while the holds are empty. You can also click in the hold in EVE and press Ctrl+A, then Ctrl+C, and the number is exact. Copying the hold also works for a Porpoise or an Orca that takes everybody's ore and mines nothing itself.</p>
 <p>EVE's logs don't say when you move ore to another ship, so press <b>Clear All</b> after you empty the holds. For just one, point at its row and click the icon at the end. If you unload in a station, Dopamisk usually notices and clears that hold itself. If it isn't sure, it asks. You can undo any of this for ten minutes.</p>
+<p>If the size of a hold isn't right, click the arrow before the miner's name and type the size you see in EVE. For some ships it depends on your skills.</p>
+<p>The ring around a miner's portrait is green while they mine, orange when their hold is full or nearly full, and grey when they've stopped.</p>
 <p>If you turn on <b>Hold Reminder</b>, you hear a soft sound when it's time to compress.</p>
 
 <h2>Pick the next site</h2>
 <figure><img src="img/mining-sites.png" width="1000" height="340" alt="The Sites tab: four sites in HED-GP, three of them with what they are worth when full"></figure>
-<p>Copy the results in the Probe Scanner, and the <b>Sites</b> tab lists them with the nearest system first. It also shows what each site is worth when it's full. If your corporation has a website that lists its sites, <a href="https://github.com/jtheoof/dopamisk/blob/master/docs/mining-sources.md">Dopamisk can read that too</a>.</p>
+<p>Copy the results in the Probe Scanner, and the <b>Sites</b> tab lists them with the nearest system first. It also shows what each site is worth when it's full. You can copy the upgrades in a sovereignty hub's window too. If your corporation has a website that lists its sites, <a href="https://github.com/jtheoof/dopamisk/blob/master/docs/mining-sources.md">Dopamisk can read that too</a>.</p>
 <p>Dopamisk learns what a full site holds from your own scans. Copy the results in the Probe Scanner there too, within two minutes of your survey scan, so that Dopamisk knows which site it is. It works best if you scan before anybody starts mining.</p>
 </main>
 <footer>

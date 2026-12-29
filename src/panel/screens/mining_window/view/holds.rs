@@ -230,12 +230,8 @@ impl MiningWindowView {
             false => Button::new(id(what), label).icon(icon),
         };
         let (paste, name) = (view.clone(), who.clone());
-        let set = button("set-hold", icons::PASTE, "Set from Clipboard")
-            .tip(
-                "Set from Clipboard\nWhat you copied in the mining hold: click in it, then \
-                  press Ctrl+A and Ctrl+C",
-            )
-            .on_click(move |_, _, cx| {
+        let set =
+            button("set-hold", icons::PASTE, "Set from Clipboard").on_click(move |_, _, cx| {
                 let _ = paste.update(cx, |v, cx| v.paste(Some(name.clone()), cx));
             });
         let is_known = self.shared.crew.read(cx).ship(&who).is_some();
@@ -252,10 +248,7 @@ impl MiningWindowView {
                         .child(TextInput::new(field).accessibility_label("Hold size in m³")),
                 )
                 .child("m³")
-                .tip(
-                    "What the hold takes, as EVE shows it. Skills change it for some ships. \
-                     Empty it to go by the ship and what the logs teach.",
-                )
+                .tip("Leave empty for automatic")
         });
         div()
             .flex()
@@ -437,9 +430,9 @@ fn about(hold: Option<&Inside>) -> String {
         }
         (Some((at, true)), true) => format!("Empty since {}", clock(at)),
         (Some((at, false)), true) => format!("As copied at {}", clock(at)),
-        (Some((at, true)), false) => format!("Emptied at {}, counted since", clock(at)),
-        (Some((at, false)), false) => format!("Copied at {}, counted since", clock(at)),
-        (None, _) => "Counted since the last compression or full hold".into(),
+        (Some((at, true)), false) => format!("Emptied at {}, plus what was mined since", clock(at)),
+        (Some((at, false)), false) => format!("Copied at {}, plus what was mined since", clock(at)),
+        (None, _) => "Mined since the last compression or full hold".into(),
     }
 }
 
@@ -508,11 +501,7 @@ pub(super) fn caret(
         .cursor_pointer()
         .text_color(color(t.text_secondary))
         .hover(|s| s.text_color(color(t.text_strong)))
-        .tip(if open {
-            "Fold the Hold"
-        } else {
-            "What's in the Hold"
-        })
+        .tip(if open { "Hide Hold" } else { "Show Hold" })
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             let _ = view.update(cx, |v, cx| v.toggle(&who, window, cx));

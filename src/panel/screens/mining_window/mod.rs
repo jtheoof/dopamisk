@@ -22,8 +22,8 @@ use crate::panel::mining::{FULL, SITES};
 use crate::panel_bridge::UiRequest;
 pub use view::MiningWindowView;
 
-const NEITHER: &str = "There's no mining data on the clipboard. Point at Paste for what to \
-                       copy.";
+const NEITHER: &str = "There's no mining data on the clipboard. Point at Paste to see what \
+                       to copy.";
 
 pub struct MiningWindow {
     shared: Shared,
