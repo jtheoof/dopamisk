@@ -647,7 +647,7 @@ fn things_are_sent_as_the_character_and_not_kept() {
 
 #[test]
 fn a_destination_is_set_for_those_in_the_game() {
-    use crate::waypoint::{send, Ask, Trouble, Way, Who};
+    use crate::waypoint::{send, Ask, Trouble, Way};
     let world = world_of_all();
     let ben = Record {
         id: 8,
@@ -662,7 +662,8 @@ fn a_destination_is_set_for_those_in_the_game() {
     };
     let clients = ["ana prime".to_string(), "Cid".to_string()];
     let name = |n: &str| n.to_string();
-    let all = ask(Way::Set(60003760), Who::All, Vec::new());
+    let three = vec![name("Ana Prime"), name("Ben"), name("Cid")];
+    let all = ask(Way::Set(60003760), three, Vec::new());
     let went = send(&world.logins, &all, Some(&clients)).unwrap();
     assert_eq!(
         went,
@@ -679,8 +680,11 @@ fn a_destination_is_set_for_those_in_the_game() {
     };
     assert_eq!(sent().len(), 1);
     assert!(sent()[0].contains("destination_id=60003760&clear_other_waypoints=true"));
+    // Somebody has to be in the game.
+    let went = send(&world.logins, &all, Some(&[])).unwrap();
+    assert!(went.iter().all(|w| w.1 == Err(Trouble::NoClient)) && went.len() == 3);
     // Cleared by going where she is, once that's known.
-    let one = |positions| ask(Way::Clear, Who::These(vec![name("Ana Prime")]), positions);
+    let one = |positions| ask(Way::Clear, vec![name("Ana Prime")], positions);
     let went = send(&world.logins, &one(Vec::new()), None).unwrap();
     assert_eq!(went[0].1, Err(Trouble::NobodyKnowsWhere));
     let jita = crate::eve_data::universe().find("Jita").unwrap();

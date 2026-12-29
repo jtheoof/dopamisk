@@ -84,7 +84,7 @@ pub use layout::{
     Note, Section, Tip, Tone, Truncated,
 };
 pub use link::{Link, NameLink};
-pub use menu::{content_size, ContextMenu, Groups, MenuItem};
+pub use menu::{content_size, ContextMenu, Face, Groups, MenuItem, Switch};
 pub use names::{MenuOn, NameStop, NamedLine};
 pub use picture::{picture, ringed_face, square};
 pub use radio::Radios;

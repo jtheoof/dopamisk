@@ -62,6 +62,7 @@ pub struct Cursor {
 pub struct Structure {
     pub name: String,
     pub solar_system_id: u32,
+    pub type_id: Option<u32>,
 }
 
 #[derive(Clone, Copy)]

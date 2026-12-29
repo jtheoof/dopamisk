@@ -521,7 +521,7 @@ impl Screen for Map {
             self.ask_prices(cx);
             self.look_for_bridges(cx);
             self.shared.logins.update(cx, |l, cx| l.look(cx));
-            self.shared.waypoints.update(cx, |w, cx| w.look(cx));
+            (self.shared.waypoints).update(cx, |w, cx| w.look(cx).detach());
         } else {
             // Shown again, it's where they are at once.
             self.lens.borrow_mut().keep.hidden();

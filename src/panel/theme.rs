@@ -286,6 +286,19 @@ pub mod size {
     /// What's left of it when the item's name needs the room.
     pub const MENU_RIGHT_MIN: Pixels = px(60.);
     pub const MENU_PORTRAIT: Pixels = px(18.);
+    /// A row of characters to tick: a portrait with its ring, one that isn't
+    /// ticked, how much of that is seen, from one to the next, and how many
+    /// there are on a line.
+    pub const MENU_FACE: Pixels = px(26.);
+    pub const MENU_FACE_OFF: Pixels = px(20.);
+    pub const MENU_FACE_DIM: f32 = 0.5;
+    pub const MENU_FACE_STEP: Pixels = px(30.);
+    pub const MENU_FACES: usize = 8;
+    /// Whom an item is for, at its right: a portrait, from one to the next, and
+    /// how many are drawn.
+    pub const MENU_SMALL_FACE: Pixels = px(16.);
+    pub const MENU_SMALL_STEP: Pixels = px(12.);
+    pub const MENU_PEOPLE: usize = 5;
     /// Before each of the icons after an item's name.
     pub const MENU_MARK: Pixels = px(6.);
     /// Where a window's menu begins: from the middle of its `⋮`.

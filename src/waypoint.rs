@@ -26,17 +26,10 @@ pub enum Way {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Who {
-    /// By name.
-    These(Vec<String>),
-    /// Everyone who has a client open.
-    All,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ask {
     pub way: Way,
-    pub who: Who,
+    /// Whose routes, by name.
+    pub who: Vec<String>,
     /// Where the characters are: their name, and the index of the system.
     pub positions: Vec<(String, usize)>,
 }
@@ -102,17 +95,10 @@ pub fn send(logins: &Logins, ask: &Ask, clients: Option<&[String]>) -> Result<We
     if let Known::Trouble(problem) = known {
         return Err(problem);
     }
-    let names: Vec<String> = match &ask.who {
-        Who::These(names) => names.clone(),
-        Who::All => {
-            let mut names: Vec<String> = known.logins().iter().map(|l| l.name.clone()).collect();
-            let others = clients.unwrap_or_default().iter();
-            names.extend(others.filter(|c| known.of(c).is_none()).cloned());
-            names
-        }
-    };
+    let in_game =
+        |name: &String| clients.is_none_or(|all| all.iter().any(|c| c.eq_ignore_ascii_case(name)));
     let one = |name: &String| {
-        if clients.is_some_and(|all| !all.iter().any(|c| c.eq_ignore_ascii_case(name))) {
+        if !in_game(name) {
             return Err(Trouble::NoClient);
         }
         let login = known.of(name).ok_or(Trouble::Login(Problem::NotLoggedIn))?;
@@ -126,8 +112,8 @@ pub fn send(logins: &Logins, ask: &Ask, clients: Option<&[String]>) -> Result<We
             .act(login.id, Use::Waypoints, &path)
             .map_err(Trouble::Login)
     };
-    let went = in_parallel(&names, one);
-    Ok(names.into_iter().zip(went).collect())
+    let went = in_parallel(&ask.who, one);
+    Ok(ask.who.iter().cloned().zip(went).collect())
 }
 
 /// What to ask EVE. `here`: the system the character is in.
@@ -264,7 +250,7 @@ mod tests {
             who,
             positions: Vec::new(),
         };
-        let all = ask(Who::All);
+        let all = ask(Vec::new());
         let said = says(&all, &went);
         let said: Vec<(&str, News)> = said.iter().map(|(s, n)| (s.as_str(), *n)).collect();
         assert_eq!(
@@ -279,7 +265,7 @@ mod tests {
         let alone = says(&all, &went[..1].to_vec());
         let words = "Destination not sent for Dan: no EVE client open.";
         assert_eq!(alone, [(words.into(), News::Bad)]);
-        let one = ask(Who::These(vec!["Dan".into()]));
+        let one = ask(vec!["Dan".into()]);
         assert_eq!(says(&one, &went[..1].to_vec())[0].1, News::Bad);
         assert_eq!(says(&all, &Vec::new())[0].1, News::Bad);
         let many = ["Ana", "Ben", "Cid", "Dan", "Eve", "Fay"];

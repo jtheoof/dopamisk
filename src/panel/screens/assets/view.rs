@@ -21,8 +21,8 @@ use super::rows::{count, distance, isk, volume, Key, Opened, Row, Rows};
 use super::strip::Strip;
 use super::Assets;
 use crate::assets::filter::{Filter, Sieve, JOINED};
-use crate::assets::load::Sort;
-use crate::assets::tree::{troubles, Blueprint, Found, Tree};
+use crate::assets::load::{Sort, Spot};
+use crate::assets::tree::{troubles, Blueprint, Found, Place, Tree};
 use crate::clock::ago;
 use crate::eve_data;
 use crate::eve_login::{Known, Problem};
@@ -33,14 +33,27 @@ use crate::panel::kit::{
     InputState, MenuItem, Note, Spinner, TextInput, Tip as _, Tone, Truncated,
 };
 use crate::panel::pilots::{Drawn, OfAssets, Viewer};
-use crate::panel::routes::{self, Routes, To};
+use crate::panel::routes::{self, Goal, Routes, To};
 use crate::panel::screens::{intel_rows, logins, Shared};
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::{Rgb, Tokens};
 use crate::panel::waypoints;
 use crate::pilots::pictures::Picture;
 use crate::scanner::thousands;
+use crate::structures::{self, kinds};
 use crate::waypoint::listed;
+
+/// A place as a menu lists it, for a route to it.
+fn goal(id: u64, place: &Place) -> Goal {
+    let kind = place.kind.and_then(|kind| eve_data::types().get(kind));
+    let kind = kind.map_or(structures::UNKNOWN, |kind| kind.name.as_str());
+    let kind = match place.spot {
+        Spot::System(_) => kinds::SYSTEM,
+        Spot::Station(_) => kinds::STATIONS,
+        _ => kind,
+    };
+    Goal::new(id, place.name.clone(), kind)
+}
 
 /// The group of a row: what's faint isn't on one that's lit up.
 const ROW: &str = "asset-row";
@@ -851,7 +864,7 @@ impl AssetsView {
         };
         let place = &self.shown.tree.places[self.shown.found.places[i].0];
         let id = place.id();
-        let to = place.destination();
+        let to = place.destination().map(|id| goal(id, place));
         let choices = &self.state.read(cx).choices;
         let (pinned, hidden) = (choices.pinned.contains(&id), choices.hidden.contains(&id));
         let is_open = self.is_open(row, cx) == Some(true);
@@ -874,7 +887,7 @@ impl AssetsView {
         let hide_says = if hidden { "Unhide" } else { "Hide" };
         let pin = MenuItem::new(pin_says, change(true, !pinned)).icon(icons::PIN);
         let hide = MenuItem::new(hide_says, change(false, !hidden)).icon(icons::HIDE);
-        let to = to.map_or(To::Nowhere, To::One);
+        let to = to.map_or(To::Nowhere, To::one);
         let make = move |cx: &App| {
             vec![
                 routes.items(&to, cx),

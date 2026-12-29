@@ -6,7 +6,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use gpui::{div, prelude::*, App, Context, Div, Entity, SharedString};
+use gpui::{div, prelude::*, App, Context, Div, Entity, SharedString, Task};
 
 use super::kit::{column, icons, Button, Note, Spinner, Tone};
 use super::theme::{color, size};
@@ -27,6 +27,9 @@ pub struct Waypoints {
     pub busy_shown: bool,
     /// Who has a client open, as last looked: None if nobody knows.
     pub clients: Option<Vec<String>>,
+    /// The same, as the menu that's open shows it: whoever comes waits while
+    /// something is lit in its submenu, and a route goes to those shown.
+    pub in_menu: Option<Vec<String>>,
     /// How the last one went.
     pub said: Vec<(SharedString, Tone)>,
     /// Counts what was begun and said, to tell whether it's still the same.
@@ -50,8 +53,9 @@ impl Waypoints {
         }
     }
 
-    /// See again who has a client open, for a menu that's being opened.
-    pub fn look(&mut self, cx: &mut Context<Self>) {
+    /// See again who has a client open, for a menu that's being opened. It's
+    /// known once the task is over.
+    pub fn look(&mut self, cx: &mut Context<Self>) -> Task<()> {
         let clients = cx.background_spawn(async { waypoint::open_clients() });
         cx.spawn(async move |this, cx| {
             let clients = clients.await;
@@ -62,7 +66,6 @@ impl Waypoints {
                 }
             });
         })
-        .detach();
     }
 
     /// The user read it.

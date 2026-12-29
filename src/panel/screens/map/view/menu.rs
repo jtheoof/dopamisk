@@ -121,23 +121,12 @@ fn goals(system: usize, shared: &Shared, cx: &gpui::App) -> To {
     let structures = shared.structures.read(cx);
     let (found, asked) = (structures.of(system), structures.is_asked(system));
     let (kinds, left_out) = places(system, &mine, &found, left_out, asked);
-    if kinds.iter().all(|k| k.goals.is_empty()) {
-        return To::One(s.id.into());
-    }
-    let itself = Goal {
-        id: s.id.into(),
-        name: s.name.clone().into(),
-        icon: Some(icons::SYSTEM.into()),
-        marks: Vec::new(),
-        kind: "System".into(),
-        why: Default::default(),
-        finds: Default::default(),
-    };
+    let itself = Goal::new(s.id.into(), s.name.clone(), kinds::SYSTEM);
     let first = Goals {
         title: "",
         goals: vec![itself],
     };
-    To::Several {
+    To::Places {
         groups: [first].into_iter().chain(kinds).collect(),
         left_out,
     }

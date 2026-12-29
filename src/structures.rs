@@ -276,6 +276,7 @@ pub mod kinds {
     }
 
     pub const STATIONS: &str = "NPC Stations";
+    pub const SYSTEM: &str = "System";
     pub const OTHERS: usize = 4;
     pub const STATION_GROUP: usize = 5;
     /// In the order they're listed.
