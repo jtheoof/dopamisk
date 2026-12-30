@@ -1,15 +1,15 @@
 //! The player's things where there's no room by a name for them, as when
-//! the map is zoomed out (docs/design.md, Map): small plates, each with a line to its system.
+//! the map is zoomed out (docs/design.md, Map): icons beside the ring of
+//! their system, a plate each, though nothing is drawn under them.
 //! Those of systems close together are one, with a count. Where they go is
 //! worked out here; the canvas gives them what's in their way.
 
-use gpui::{Corners, ShapedLine, Window};
+use gpui::{Bounds, Corners, Pixels, ShapedLine, Window};
 
-use super::canvas::{icon, pt, square_at, Area, Taken, XY};
+use super::canvas::{icon, square_at, Area, Taken, XY};
 use super::own::{self, Face, Own};
 use crate::map::popup::overlaps;
-use crate::panel::theme::{color, size};
-use crate::panel::tokens::Tokens;
+use crate::panel::tokens::{Rgb, Tokens};
 
 /// The side of an icon, and of a portrait.
 const ICON: f32 = 12.0;
@@ -17,12 +17,22 @@ const FACE: f32 = 18.0;
 /// How high a plate is, and one with portraits.
 const HIGH: f32 = 16.0;
 const HIGH_FACES: f32 = 20.0;
-/// Inside its edge; between a sign and its count; between two signs.
-const PAD: f32 = 4.0;
+/// Around them; between a sign and its count; between two signs.
+const PAD: f32 = 1.0;
 const BEFORE_COUNT: f32 = 2.0;
-const BETWEEN: f32 = 5.0;
+const BETWEEN: f32 = 4.0;
+/// How far the background goes around them: they're told from what's behind.
+const OUTLINE: f32 = 1.25;
 /// How far from its system a plate may be, the nearest first.
-const ASIDE: [f32; 9] = [9.0, 14.0, 20.0, 28.0, 38.0, 50.0, 64.0, 80.0, 100.0];
+const ASIDE: [f32; 11] = [
+    2.0, 5.0, 9.0, 14.0, 20.0, 28.0, 38.0, 50.0, 64.0, 80.0, 100.0,
+];
+/// Nearer than this it's plain whose they are; else a line says it.
+const NEAR: f32 = 7.0;
+/// So many pixels further away are as bad as being on a system, or on a
+/// piece of a gate.
+const DOT_COST: usize = 40;
+const GATE_COST: usize = 8;
 /// To its right, under it, left and over it, then between those: in
 /// steps of 15 degrees.
 const TURNS: [u8; 24] = [
@@ -37,6 +47,20 @@ pub enum Sign {
 }
 
 impl Sign {
+    fn picture(self) -> (&'static str, &'static [u8]) {
+        match self {
+            Sign::Characters => own::PILOT,
+            Sign::Own(own) => own.picture(),
+        }
+    }
+
+    pub fn ink(self, t: &Tokens) -> Rgb {
+        match self {
+            Sign::Characters => t.primary,
+            Sign::Own(_) => t.text_strong,
+        }
+    }
+
     /// In the order of the options.
     fn rank(self) -> u8 {
         match self {
@@ -54,8 +78,8 @@ pub type Signs = Vec<(Sign, usize)>;
 /// Systems that share a plate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Group {
-    /// Nodes of the chart. The first is the one in the middle, which the
-    /// line goes to.
+    /// Nodes of the chart. The first is the one the icons are beside: the one
+    /// in the middle, of those with more than characters if there are any.
     pub nodes: Vec<usize>,
     pub at: XY,
     pub signs: Signs,
@@ -71,6 +95,11 @@ impl Group {
 fn has_assets_alone(signs: &Signs) -> bool {
     let mut signs = signs.iter();
     signs.all(|(sign, _)| *sign == Sign::Own(Own::Assets))
+}
+
+/// Whether there's more than characters: a home, a clone or assets.
+pub fn has_places(signs: &Signs) -> bool {
+    signs.iter().any(|(sign, _)| *sign != Sign::Characters)
 }
 
 /// A system with something: its node, where that is, and what.
@@ -103,7 +132,12 @@ fn merged(mut group: Vec<&There>) -> Group {
     let sum = |(x, y): XY, there: &&There| (x + there.1 .0, y + there.1 .1);
     let (x, y) = group.iter().fold((0.0, 0.0), sum);
     let middle = (x / n, y / n);
-    group.sort_by(|a, b| far(a.1, middle).total_cmp(&far(b.1, middle)));
+    // One with a ring, if there's any: the icons are beside that.
+    let bare = |one: &There| !has_places(&one.2);
+    group.sort_by(|a, b| {
+        let nearer = far(a.1, middle).total_cmp(&far(b.1, middle));
+        bare(a).cmp(&bare(b)).then(nearer)
+    });
     let mut signs: Signs = Vec::new();
     for (sign, count) in group.iter().flat_map(|(_, _, signs)| signs) {
         match signs.iter_mut().find(|(s, _)| s == sign) {
@@ -128,6 +162,8 @@ pub struct InTheWay<'a> {
     pub rings: &'a [Ring],
     /// Systems, if they're far enough apart to keep off them.
     pub dots: Option<&'a Taken>,
+    /// Pieces of the lines between them, all along.
+    pub gates: &'a Taken,
 }
 
 fn meets(ring: &Ring, area: Area) -> bool {
@@ -156,10 +192,14 @@ fn line_to((x, y): XY, r: f32, ((left, top), (right, bottom)): Area) -> (XY, XY)
 }
 
 /// Where a plate of this size goes, by a system `r` in radius with its
-/// rings: the nearest place with nothing there, or else what covers least.
+/// rings: near it, and where it covers least.
 pub fn place(at: XY, r: f32, (w, h): XY, way: &InTheWay) -> Area {
     let mut best: Option<(usize, Area)> = None;
     for aside in ASIDE {
+        // What's further away can't be better.
+        if best.is_some_and(|(least, _)| least <= aside as usize) {
+            break;
+        }
         for turn in TURNS {
             let (sin, cos) = (f32::from(turn) * 15.0).to_radians().sin_cos();
             let x = at.0 + cos * (r + aside + w / 2.0) - w / 2.0;
@@ -170,10 +210,8 @@ pub fn place(at: XY, r: f32, (w, h): XY, way: &InTheWay) -> Area {
             let over = way.rings.iter().filter(|ring| meets(ring, area)).count()
                 + others.filter(|ring| crosses(ring, from, to)).count();
             let dots = way.dots.map_or(0, |dots| dots.count(area));
-            let cost = over * 10_000 + way.taken.count(area) * 100 + dots;
-            if cost == 0 {
-                return area;
-            }
+            let soft = dots * DOT_COST + way.gates.count(area) * GATE_COST;
+            let cost = over * 1_000_000 + way.taken.count(area) * 10_000 + soft + aside as usize;
             if best.is_none_or(|(least, _)| cost < least) {
                 best = Some((cost, area));
             }
@@ -187,8 +225,9 @@ pub struct Plate {
     pub group: Group,
     /// In place of the characters' sign, on the map of a region.
     pub faces: Vec<Face>,
-    /// The number after each sign, if there's more than one.
-    pub counts: Vec<Option<ShapedLine>>,
+    /// The number after each sign, if there's more than one, and the same in
+    /// the background's colour.
+    pub counts: Vec<Option<[ShapedLine; 2]>>,
     pub area: Area,
     /// How far its system goes, with its rings.
     pub r: f32,
@@ -213,7 +252,7 @@ impl Plate {
             if let Some(count) = count {
                 x += BEFORE_COUNT;
                 parts.push((Part::Count(count), x));
-                x += f32::from(count.width);
+                x += f32::from(count[0].width);
             }
             x += BETWEEN;
         }
@@ -228,65 +267,77 @@ impl Plate {
         (self.parts().1.ceil(), high)
     }
 
-    pub fn line(&self) -> (XY, XY) {
-        line_to(self.group.at, self.r, self.area)
+    /// To its system, if it isn't right by it.
+    pub fn line(&self) -> Option<(XY, XY)> {
+        let (from, to) = line_to(self.group.at, self.r, self.area);
+        (far(from, to) > NEAR).then_some((from, to))
     }
 
-    pub fn paint_ground(&self, t: &Tokens, window: &mut Window) {
-        let ((x, y), (right, bottom)) = self.area;
-        let (x, y) = (x.round(), y.round());
-        let bounds = gpui::Bounds::from_corners(pt((x, y)), pt((right.round(), bottom.round())));
-        window.paint_quad(gpui::quad(
-            bounds,
-            Corners::all(size::S2),
-            color(t.surface_popup),
-            size::LINE,
-            color(edge(t)),
-            gpui::BorderStyle::Solid,
-        ));
+    /// Its parts, and where each goes: a square, but for a count the place of
+    /// its text.
+    fn placed(&self, (dx, dy): XY) -> Vec<(Part<'_>, Bounds<Pixels>)> {
+        let ((x, y), (_, bottom)) = self.area;
+        let (x, y, high) = (x.round() + dx, y.round() + dy, bottom - y);
+        let side = |part: &Part| match part {
+            Part::Face(_) => FACE,
+            Part::Sign(_) => ICON,
+            Part::Count(_) => high,
+        };
+        let parts = self.parts().0.into_iter().map(|(part, right)| {
+            let side = side(&part);
+            let at = square_at((x + right, y + (high - side) / 2.0), side);
+            (part, at)
+        });
+        parts.collect()
+    }
+
+    /// The background around the signs, a little larger than they are.
+    pub fn paint_outline(&self, t: &Tokens, window: &mut Window, cx: &mut gpui::App) {
+        const D: f32 = OUTLINE * std::f32::consts::FRAC_1_SQRT_2;
+        let (far, ground) = (OUTLINE, t.map_background);
+        let sides = [(far, 0.0), (-far, 0.0), (0.0, far), (0.0, -far)];
+        for off in sides
+            .into_iter()
+            .chain([(D, D), (D, -D), (-D, D), (-D, -D)])
+        {
+            for (part, at) in self.placed(off) {
+                match part {
+                    Part::Sign(sign) => icon(sign.picture(), at, ground, window, cx),
+                    Part::Count([_, count]) => paint_count(count, at, window, cx),
+                    Part::Face(_) => {}
+                }
+            }
+        }
     }
 
     pub fn paint_signs(&self, t: &Tokens, window: &mut Window, cx: &mut gpui::App) {
-        let ((x, y), (_, bottom)) = self.area;
-        let (x, y, high) = (x.round(), y.round(), bottom - y);
-        let square = |right: f32, side: f32| square_at((x + right, y + (high - side) / 2.0), side);
-        for (part, right) in self.parts().0 {
+        for (part, at) in self.placed((0.0, 0.0)) {
             match part {
-                Part::Sign(Sign::Characters) => {
-                    icon(own::PILOT, square(right, ICON), t.primary, window, cx)
-                }
-                Part::Sign(Sign::Own(own)) => {
-                    icon(own.picture(), square(right, ICON), t.text, window, cx)
-                }
+                Part::Sign(sign) => icon(sign.picture(), at, sign.ink(t), window, cx),
                 Part::Face(Some(face)) => {
-                    let (at, round) = (square(right, FACE), Corners::all(gpui::px(FACE / 2.0)));
+                    let round = Corners::all(gpui::px(FACE / 2.0));
                     let _ = window.paint_image(at, at, round, face.clone(), 0, false);
                 }
-                Part::Face(None) => icon(
-                    own::PILOT,
-                    square(right, FACE),
-                    t.text_secondary,
-                    window,
-                    cx,
-                ),
-                Part::Count(count) => {
-                    let left = gpui::TextAlign::Left;
-                    let at = pt((x + right, y));
-                    let _ = count.paint(at, gpui::px(high), left, None, window, cx);
-                }
+                Part::Face(None) => icon(own::PILOT, at, t.text_secondary, window, cx),
+                Part::Count([count, _]) => paint_count(count, at, window, cx),
             }
         }
     }
 }
 
+fn paint_count(count: &ShapedLine, at: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) {
+    let left = gpui::TextAlign::Left;
+    let _ = count.paint(at.origin, at.size.height, left, None, window, cx);
+}
+
 enum Part<'a> {
     Face(&'a Face),
     Sign(Sign),
-    Count(&'a ShapedLine),
+    Count(&'a [ShapedLine; 2]),
 }
 
-/// A plate's edge: quieter than its line, louder than a popup's on black.
-pub(super) fn edge(t: &Tokens) -> crate::panel::tokens::Rgb {
+/// The edge of a region's plate: louder than a popup's on black.
+pub(super) fn edge(t: &Tokens) -> Rgb {
     t.map_background.mix(t.map_system, 0.6)
 }
 
@@ -349,6 +400,7 @@ mod tests {
                 taken: &none,
                 rings,
                 dots: None,
+                gates: &none,
             };
             let area = place(at, 2.0, (50.0, 16.0), &way);
             let (from, to) = line_to(at, 2.0, area);
@@ -375,10 +427,22 @@ mod tests {
                 taken,
                 rings: &[],
                 dots: None,
+                gates: &Taken::default(),
             };
             place((100.0, 100.0), 2.0, (50.0, 16.0), &way)
         };
         assert!(taken.is_free(put(&taken)));
+        // Off a gate as well, if there's room near.
+        let mut gates = Taken::default();
+        gates.add(((100.0, 60.0), (103.0, 140.0)));
+        let (none, at) = (Taken::default(), (100.0, 100.0));
+        let way = InTheWay {
+            taken: &none,
+            rings: &[],
+            dots: None,
+            gates: &gates,
+        };
+        assert!(gates.is_free(place(at, 2.0, (14.0, 16.0), &way)));
         // There all the same.
         taken.add(((-900.0, -900.0), (900.0, 900.0)));
         let area = put(&taken);
