@@ -1,6 +1,7 @@
 //! Intel Alerts, after Rift (see `docs/rift-features.md`): rules the user
 //! writes, "when this happens, do that".
 //!
+//! - `kind`: the kinds of alerts, each under a header of its own.
 //! - `rules`: a rule, as it's kept in config.toml, and as a sentence.
 //! - `engine`: which rules something new sets off, and what to show.
 //! - `docked`: whether characters are, for the rules about undocked ones.
@@ -15,6 +16,7 @@ pub mod docked;
 pub mod engine;
 pub mod game_log;
 pub mod installed;
+pub mod kind;
 pub mod overviews;
 pub mod rules;
 pub mod sound;
