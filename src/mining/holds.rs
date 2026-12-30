@@ -31,8 +31,8 @@ const MORE: u64 = 3;
 /// How long it's asked whether a hold is empty, and how long those who unload
 /// one after the other are undone together.
 const LATELY: i64 = 600;
-/// Then nothing takes back any more what was said of a hold: Undo is there for
-/// ten minutes, and the answer to a question may have come ten after it.
+/// Then nothing takes back any more what was said of a hold: the answer to a
+/// question may come ten minutes after it, and Undo is there for a moment more.
 const UNDOABLE: i64 = 2 * LATELY;
 /// And it isn't shown at all after this.
 const DAY: i64 = 24 * 3600;

@@ -1352,7 +1352,7 @@ choice, whose tooltip lists them: "* Raw price: Arkonor". Under 900 px, beside o
 where there's more to say.
 
 **Said and undone.** What Dopamisk took by itself, such as a copied hold, is said in a
-line under the header with **Undo** at the right, for ten minutes; with the window
+line under the header with **Undo** at the right, for ten seconds; with the window
 closed, on a quiet card. If it can't know whom it's about, that line asks, with a
 dropdown and a way to say no: it never guesses.
 
