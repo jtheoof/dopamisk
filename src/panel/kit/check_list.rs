@@ -7,6 +7,8 @@
 //! Enter and Space open it, the arrows move in it, Enter and Space pick once
 //! they come up, and Escape closes it. Right goes to a line's "Only This"
 //! and its bell, or first lists what's under it, and Left goes back.
+//!
+//! With more than one to pick from, a first line picks them all, or none.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -83,6 +85,8 @@ impl Foot {
 /// The player picked something: a line by its place among the lines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Checked {
+    /// All of them, or none.
+    All(bool),
     Switch(usize, bool),
     Only(usize),
     /// List the lines under it, or don't any more.
@@ -98,6 +102,8 @@ impl EventEmitter<Checked> for CheckList {}
 /// What's lit, by the pointer or with the keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum At {
+    /// The line that's for all.
+    All,
     Line(usize),
     Only(usize),
     Bell(usize),
@@ -109,7 +115,31 @@ impl At {
     fn line(self) -> Option<usize> {
         match self {
             At::Line(i) | At::Only(i) | At::Bell(i) => Some(i),
-            At::Link => None,
+            At::All | At::Link => None,
+        }
+    }
+}
+
+/// How many of the lines are on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ticked {
+    None,
+    Some,
+    All,
+}
+
+impl Ticked {
+    /// Each on, or only some of what's under it.
+    fn of(lines: impl Iterator<Item = (bool, bool)>) -> Ticked {
+        let (mut any, mut all) = (false, true);
+        for (on, partly) in lines {
+            any |= on || partly;
+            all &= on;
+        }
+        match (any, all) {
+            (true, true) => Ticked::All,
+            (true, false) => Ticked::Some,
+            (false, _) => Ticked::None,
         }
     }
 }
@@ -117,6 +147,8 @@ impl At {
 pub struct CheckList {
     /// What a screen reader calls it.
     name: SharedString,
+    /// What the line for all says, as the field does when all are on.
+    all: SharedString,
     /// What the field says.
     says: SharedString,
     items: Vec<Item>,
@@ -141,8 +173,10 @@ pub struct CheckList {
 impl CheckList {
     pub fn new(name: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle().tab_stop(true);
+        let name = name.into();
         CheckList {
-            name: name.into(),
+            all: format!("All {name}").into(),
+            name,
             says: SharedString::default(),
             items: Vec::new(),
             foot: Foot::default(),
@@ -175,8 +209,18 @@ impl CheckList {
     ) {
         (self.says, self.items, self.foot) = (says.into(), items, foot);
         let count = self.lines().count();
-        self.lit.take_if(|at| at.line().is_some_and(|i| i >= count));
+        let has_all = self.has_all();
+        self.lit.take_if(|at| match at {
+            At::All => !has_all,
+            at => at.line().is_some_and(|i| i >= count),
+        });
         cx.notify();
+    }
+
+    /// What all of them are called, where it isn't "All" and its name.
+    pub fn all_called(mut self, all: impl Into<SharedString>) -> Self {
+        self.all = all.into();
+        self
     }
 
     /// With room for longer labels that have a bell as well.
@@ -203,6 +247,15 @@ impl CheckList {
             Item::Line(line) => Some(line),
             Item::Title(..) | Item::Heads(..) => None,
         })
+    }
+
+    /// Whether there's a line for all: with one there's nothing to choose.
+    fn has_all(&self) -> bool {
+        self.lines().nth(1).is_some()
+    }
+
+    fn ticked(&self) -> Ticked {
+        Ticked::of(self.lines().map(|line| (line.on, line.partly)))
     }
 
     /// Whether what's under this line is listed, if there's anything.
@@ -238,6 +291,7 @@ impl CheckList {
 
     fn pick(&mut self, at: At, cx: &mut Context<Self>) {
         match at {
+            At::All => cx.emit(Checked::All(self.ticked() != Ticked::All)),
             At::Line(i) => {
                 if let Some(on) = self.lines().nth(i).map(|line| line.on) {
                     cx.emit(Checked::Switch(i, !on));
@@ -256,15 +310,21 @@ impl CheckList {
     }
 
     fn step(&self, at: Option<At>, down: bool) -> At {
-        step(at, down, self.lines().count(), !self.foot.link.is_empty())
+        let ends = (self.has_all(), !self.foot.link.is_empty());
+        step(at, down, self.lines().count(), ends)
     }
 
     /// Scroll to what the keys are on, with the title over the first line and
     /// the notes under the link.
     fn reveal(&self) {
         let is_line = |item: &(usize, &Item)| matches!(item.1, Item::Line(_));
+        // The line for all and what divides it from the others.
+        let before = if self.has_all() { 2 } else { 0 };
+        if self.lit == Some(At::All) {
+            return self.scroll.scroll_to_item(0);
+        }
         match self.lit.map(|at| at.line()) {
-            Some(Some(0)) => self.scroll.scroll_to_item(0),
+            Some(Some(0)) => self.scroll.scroll_to_item(before),
             // Then the notes come right after it.
             Some(Some(i)) if self.foot.link.is_empty() && i + 1 == self.lines().count() => {
                 self.scroll.scroll_to_bottom()
@@ -272,7 +332,7 @@ impl CheckList {
             Some(Some(i)) => {
                 let mut lines = self.items.iter().enumerate().filter(is_line);
                 if let Some((row, _)) = lines.nth(i) {
-                    self.scroll.scroll_to_item(row);
+                    self.scroll.scroll_to_item(before + row);
                 }
             }
             Some(None) => self.scroll.scroll_to_bottom(),
@@ -338,7 +398,15 @@ impl CheckList {
     }
 
     fn list(&self, window: &Window, t: &Tokens, cx: &mut Context<Self>) -> Div {
+        let divider = || {
+            let line = div().flex_none().my(size::S8).h(size::LINE);
+            line.bg(color(t.divider))
+        };
         let mut rows: Vec<AnyElement> = Vec::new();
+        if self.has_all() {
+            rows.push(self.all_line(t, cx));
+            rows.push(divider().into_any_element());
+        }
         let mut place = 0;
         for item in &self.items {
             match item {
@@ -411,19 +479,55 @@ impl CheckList {
                     .track_scroll(&self.scroll)
                     .py(size::S8)
                     .children(rows)
-                    .when(!self.foot.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .my(size::S8)
-                                .h(size::LINE)
-                                .bg(color(t.divider)),
-                        )
-                    })
+                    .when(!self.foot.is_empty(), |d| d.child(divider()))
                     .when(!self.foot.link.is_empty(), |d| d.child(link))
                     .children(notes),
             )
             .vertical_scrollbar(&self.scroll)
+    }
+
+    /// The line that ticks all, or none if all are.
+    fn all_line(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let ticked = self.ticked();
+        let lit = self.lit == Some(At::All);
+        let label = self.all.clone();
+        div()
+            .id("all")
+            .role(Role::MenuItemCheckBox)
+            .aria_label(label.clone())
+            .aria_toggled(match ticked {
+                Ticked::All => Toggled::True,
+                Ticked::Some => Toggled::Mixed,
+                Ticked::None => Toggled::False,
+            })
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(size::S8)
+            .h(size::CHECK_ROW)
+            .pl(size::S12)
+            .pr(size::S16)
+            .cursor_pointer()
+            .text_size(text::BODY)
+            .text_color(color(t.text))
+            .when(lit, |d| {
+                d.aria_active_descendant()
+                    .bg(color(if self.held { t.pressed } else { t.hover }))
+                    .text_color(color(t.text_strong))
+            })
+            .active(|s| s.bg(color(t.pressed)))
+            .on_mouse_move(cx.listener(|list, _: &MouseMoveEvent, _, cx| list.light(At::All, cx)))
+            .on_click(cx.listener(|list, _, _, cx| list.pick(At::All, cx)))
+            // In line with the boxes that have a caret before them.
+            .when(self.lines().any(|line| line.open.is_some()), |d| {
+                d.child(div().flex_none().w(size::ICON))
+            })
+            .child(match ticked {
+                Ticked::Some => checkbox::mark_some(t),
+                ticked => checkbox::mark(ticked == Ticked::All, false, t),
+            })
+            .child(div().flex_1().min_w_0().truncate().child(label))
+            .into_any_element()
     }
 
     fn line(&self, i: usize, line: &CheckLine, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
@@ -624,23 +728,26 @@ fn title_row(title: &SharedString, icon: &Icon, t: &Tokens) -> AnyElement {
         .into_any_element()
 }
 
-/// Where the keys go from `at`: around the ends, with the link last, if
-/// there's one.
-fn step(at: Option<At>, down: bool, lines: usize, link: bool) -> At {
-    let last = match link {
-        true => lines,
-        false => lines.saturating_sub(1),
-    };
-    let now = at.map(|at| at.line().unwrap_or(last));
+/// Where the keys go from `at`: around the ends, with the line for `all`
+/// first and the `link` last, if they're there.
+fn step(at: Option<At>, down: bool, lines: usize, (all, link): (bool, bool)) -> At {
+    let first = usize::from(all);
+    let count = (first + lines + usize::from(link)).max(1);
+    let now = at.map(|at| match at {
+        At::All => 0,
+        At::Link => count - 1,
+        At::Line(i) | At::Only(i) | At::Bell(i) => first + i,
+    });
     let to = match (now, down) {
         (None, true) => 0,
-        (None, false) => last,
-        (Some(i), true) => (i + 1) % (last + 1),
-        (Some(i), false) => i.checked_sub(1).unwrap_or(last),
+        (None, false) => count - 1,
+        (Some(i), true) => (i + 1) % count,
+        (Some(i), false) => i.checked_sub(1).unwrap_or(count - 1),
     };
-    match link && to == last {
-        true => At::Link,
-        false => At::Line(to),
+    match to {
+        0 if all => At::All,
+        to if link && to == count - 1 => At::Link,
+        to => At::Line(to - first),
     }
 }
 
@@ -757,16 +864,39 @@ mod tests {
 
     #[test]
     fn the_keys_go_around_with_the_link_last() {
-        assert_eq!(step(None, true, 2, true), At::Line(0));
-        assert_eq!(step(Some(At::Line(0)), true, 2, true), At::Line(1));
-        assert_eq!(step(Some(At::Only(1)), true, 2, true), At::Link);
-        assert_eq!(step(Some(At::Link), true, 2, true), At::Line(0));
-        assert_eq!(step(Some(At::Line(0)), false, 2, true), At::Link);
-        assert_eq!(step(None, false, 2, true), At::Link);
-        assert_eq!(step(None, true, 0, true), At::Link);
-        assert_eq!(step(Some(At::Bell(0)), true, 2, true), At::Line(1));
+        assert_eq!(step(None, true, 2, (false, true)), At::Line(0));
+        assert_eq!(step(Some(At::Line(0)), true, 2, (false, true)), At::Line(1));
+        assert_eq!(step(Some(At::Only(1)), true, 2, (false, true)), At::Link);
+        assert_eq!(step(Some(At::Link), true, 2, (false, true)), At::Line(0));
+        assert_eq!(step(Some(At::Line(0)), false, 2, (false, true)), At::Link);
+        assert_eq!(step(None, false, 2, (false, true)), At::Link);
+        assert_eq!(step(None, true, 0, (false, true)), At::Link);
+        assert_eq!(step(Some(At::Bell(0)), true, 2, (false, true)), At::Line(1));
         // Without one.
-        assert_eq!(step(Some(At::Line(1)), true, 2, false), At::Line(0));
-        assert_eq!(step(Some(At::Line(0)), false, 2, false), At::Line(1));
+        assert_eq!(
+            step(Some(At::Line(1)), true, 2, (false, false)),
+            At::Line(0)
+        );
+        assert_eq!(
+            step(Some(At::Line(0)), false, 2, (false, false)),
+            At::Line(1)
+        );
+        // With one for all.
+        let both = (true, true);
+        assert_eq!(step(None, true, 2, both), At::All);
+        assert_eq!(step(Some(At::All), true, 2, both), At::Line(0));
+        assert_eq!(step(Some(At::Only(0)), false, 2, both), At::All);
+        assert_eq!(step(Some(At::Line(1)), true, 2, both), At::Link);
+        assert_eq!(step(Some(At::All), false, 2, both), At::Link);
+        assert_eq!(step(Some(At::Line(1)), true, 2, (true, false)), At::All);
+    }
+
+    #[test]
+    fn the_first_line_says_whether_all_are_on() {
+        let of = |lines: &[(bool, bool)]| Ticked::of(lines.iter().copied());
+        assert_eq!(of(&[(true, false), (true, false)]), Ticked::All);
+        assert_eq!(of(&[(true, false), (false, false)]), Ticked::Some);
+        assert_eq!(of(&[(false, true), (false, false)]), Ticked::Some);
+        assert_eq!(of(&[(false, false), (false, false)]), Ticked::None);
     }
 }

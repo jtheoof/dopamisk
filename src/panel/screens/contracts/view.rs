@@ -545,6 +545,8 @@ impl ContractsView {
         let searched = !self.term(cx).is_empty();
         let own = &self.own;
         let left_out = !own.left_out_types.is_empty() || !own.left_out_characters.is_empty();
+        let picked = |id: &u64| !own.left_out_characters.contains(id);
+        let nobody = !self.who.is_empty() && !self.who.iter().any(|who| picked(&who.id));
         if self.counts.all > 0 {
             let shared = self.shared.clone();
             let all = left_out.then(|| {
@@ -555,6 +557,12 @@ impl ContractsView {
                     })
                 })
             });
+            if nobody {
+                return instead("No character is picked.", all);
+            }
+            if !Kind::ALL.into_iter().any(|kind| own.lists(kind)) {
+                return instead("No type is picked.", all);
+            }
             return match (searched, left_out) {
                 (true, true) => instead("None of the types and characters picked matches.", all),
                 (true, false) => instead("No contract matches.", None),
@@ -682,6 +690,8 @@ impl ContractsView {
 /// What a list's checkboxes leave out, of all it has.
 fn tick<T: Clone + PartialEq>(left_out: &mut Vec<T>, all: &[T], ev: Checked) {
     match ev {
+        Checked::All(true) => left_out.clear(),
+        Checked::All(false) => *left_out = all.to_vec(),
         Checked::Switch(i, on) => {
             let Some(one) = all.get(i) else {
                 return;

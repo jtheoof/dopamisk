@@ -111,7 +111,7 @@ EOF
     click 700 271 "$W"
     # The kinds, and what's in the second group.
     click 450 78 "$W"
-    click 272 173 "$W"
+    click 272 218 "$W"
     shot notification-kinds "$W"
     exit
 fi

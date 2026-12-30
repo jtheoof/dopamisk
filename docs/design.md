@@ -1416,7 +1416,12 @@ Systems", with no tooltip.
 **A list of checkboxes** (Sources in Intel). A dropdown's field, which says
 "All Sources" or "5 of 7 Sources", opens a list of checkboxes, each with its
 icon, and at the right how many rows it has, or "3 filtered" in `positive`
-when it's off. Some are under a heading that's
+when it's off. The first line, above a `divider`, is for **all** of them, in the
+field's own words ("All Sources"): ticked when all are, with a dash in
+`primary` when some are, and a press ticks all, or none if all were. A list of
+one has no such line. With nothing ticked, the window says so, with a button
+that brings all back ("No source is picked.", "Show All Sources"). Some are
+under a heading that's
 no checkbox ("Chat Channels"). It stays open while one ticks. The line
 pointed at, or with the keyboard on it, has **Only This**, which leaves out
 the others. What's new is ticked. A line may have others under it, indented
@@ -1429,7 +1434,7 @@ Alert"), or to a new one for it ("New Alert"). Two words over the lines say
 then what the boxes and the bells are for. Below a `divider`, a link, if there's one, leads to where
 the things are set up, with notes in `text-secondary`: where else the choice
 counts, and what can't be had, with why, a line each. It ends at the
-window's edge and scrolls, with a scrollbar. The arrows go through the lines
+window's edge and scrolls, with a scrollbar. The arrows go through the line for all, the lines
 and the link, and Right to Only This and then the bell. A screen reader hears each.
 
 **Filters.** The player's own, as EVE's "My filters", in a strip under
