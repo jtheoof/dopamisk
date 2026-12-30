@@ -35,6 +35,21 @@ pub enum Picture {
     BlueprintCopy(u32),
     /// What Triglavians and Sleepers left, which is taken apart.
     Relic(u32),
+    /// One of what's private, by its ID: it's read from the disk if it's
+    /// there for something else, but never kept there.
+    Private(Look, u64),
+}
+
+/// What a private picture is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Look {
+    Pilot,
+    Corporation,
+    Alliance,
+    Icon,
+    Blueprint,
+    BlueprintCopy,
+    Relic,
 }
 
 /// A square of pixels, four bytes each: blue, green, red, opacity.
@@ -45,8 +60,40 @@ pub struct Pixels {
 }
 
 impl Picture {
+    /// The one that others see, of a private one.
+    fn open(self) -> Picture {
+        let Picture::Private(look, id) = self else {
+            return self;
+        };
+        let item = id as u32;
+        match look {
+            Look::Pilot => Picture::Pilot(id),
+            Look::Corporation => Picture::Corporation(id),
+            Look::Alliance => Picture::Alliance(id),
+            Look::Icon => Picture::Item(item),
+            Look::Blueprint => Picture::Blueprint(item),
+            Look::BlueprintCopy => Picture::BlueprintCopy(item),
+            Look::Relic => Picture::Relic(item),
+        }
+    }
+
+    /// The same of somebody, without keeping it.
+    pub fn private(self) -> Picture {
+        match self {
+            Picture::Pilot(id) => Picture::Private(Look::Pilot, id),
+            Picture::Corporation(id) => Picture::Private(Look::Corporation, id),
+            Picture::Alliance(id) => Picture::Private(Look::Alliance, id),
+            other => other,
+        }
+    }
+
+    pub fn is_pilot(self) -> bool {
+        matches!(self.open(), Picture::Pilot(_))
+    }
+
     fn path(self) -> String {
         let path = match self {
+            Picture::Private(..) => return self.open().path(),
             Picture::Pilot(id) => format!("characters/{id}/portrait"),
             Picture::Corporation(id) => format!("corporations/{id}/logo"),
             Picture::Alliance(id) => format!("alliances/{id}/logo"),
@@ -66,6 +113,7 @@ impl Picture {
 
     fn file(self, dir: &Path) -> PathBuf {
         dir.join(match self {
+            Picture::Private(..) => return self.open().file(dir),
             Picture::Pilot(id) => format!("pilot-{id}"),
             Picture::Corporation(id) => format!("corporation-{id}"),
             Picture::Alliance(id) => format!("alliance-{id}"),
@@ -83,8 +131,7 @@ impl Picture {
     }
 
     fn is_fresh(self, file: &Path) -> bool {
-        let portrait = matches!(self, Picture::Pilot(_));
-        let good_for = if portrait { PORTRAIT_AGE } else { AGE };
+        let good_for = if self.is_pilot() { PORTRAIT_AGE } else { AGE };
         age(file).is_some_and(|age| age < good_for)
     }
 
@@ -118,7 +165,8 @@ impl Picture {
             return pixels(&kept()?, side);
         };
         let pixels = pixels(&bytes, side);
-        if pixels.is_some() || bytes.is_empty() {
+        let is_private = matches!(self, Picture::Private(..));
+        if !is_private && (pixels.is_some() || bytes.is_empty()) {
             if let Err(e) = keep(&file, &bytes) {
                 eprintln!("Couldn't keep a picture: {e}");
             }
@@ -135,7 +183,7 @@ impl Picture {
     /// logo, which says nothing. It's told by asking for nobody's, once.
     fn stands_for_none(self, bytes: &[u8], ask: &Asker) -> bool {
         // Those of players all have one.
-        let Picture::Corporation(500_000..600_000 | 1_000_000..2_000_000) = self else {
+        let Picture::Corporation(500_000..600_000 | 1_000_000..2_000_000) = self.open() else {
             return false;
         };
         let file = NOBODY.file(&folder());
@@ -248,6 +296,16 @@ mod tests {
         let none = trimmed(image::RgbaImage::new(64, 64).into());
         assert_eq!(none.width(), 64);
         // It's the item's own, asked for and kept once.
+        let private = Picture::Private(Look::BlueprintCopy, 1230);
+        assert_eq!(private.path(), "types/1230/bpc?size=64");
+        let dir = Path::new("there");
+        assert_eq!(private.file(dir), Picture::BlueprintCopy(1230).file(dir));
+        let (them, theirs) = (Picture::Pilot(7), Picture::Pilot(7).private());
+        assert!(theirs != them && theirs.is_pilot());
+        assert_eq!(
+            (theirs.path(), theirs.file(dir)),
+            (them.path(), them.file(dir))
+        );
         let (ore, item) = (Picture::Ore(1230), Picture::Item(1230));
         assert_eq!(ore.path(), item.path());
         assert_eq!(ore.file(Path::new("/")), item.file(Path::new("/")));

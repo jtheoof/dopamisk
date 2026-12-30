@@ -9,10 +9,11 @@
 pub mod load;
 #[cfg(test)]
 pub mod tests;
+pub mod window;
 
 use crate::eve_login::{Logins, Problem, Use};
 use crate::eve_notifications::message::unix_time;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// What a contract to bring something somewhere is called.
 pub const COURIER: &str = "Courier";
@@ -36,7 +37,7 @@ pub enum Status {
     Unknown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     ItemExchange,
@@ -47,6 +48,22 @@ pub enum Kind {
     Unknown,
 }
 
+impl Kind {
+    /// Those the game lets one create, in its order.
+    pub const ALL: [Kind; 3] = [Kind::Auction, Kind::Courier, Kind::ItemExchange];
+
+    /// As the game calls it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::ItemExchange => "Item Exchange",
+            Kind::Auction => "Auction",
+            Kind::Courier => COURIER,
+            Kind::Loan => "Loan",
+            Kind::Unknown => "Contract",
+        }
+    }
+}
+
 #[derive(Clone, Deserialize)]
 pub struct Contract {
     #[serde(rename = "contract_id")]
@@ -54,8 +71,16 @@ pub struct Contract {
     #[serde(rename = "type")]
     pub kind: Kind,
     pub status: Status,
+    /// What its issuer wrote on it.
+    #[serde(default)]
+    pub title: Option<String>,
     #[serde(rename = "issuer_id")]
     pub issuer: u64,
+    /// The corporation of the issuer, and whether it's that one's contract.
+    #[serde(rename = "issuer_corporation_id", default)]
+    pub issuer_corporation: u64,
+    #[serde(default)]
+    pub for_corporation: bool,
     /// A character, corporation or alliance. 0: anybody may accept it.
     #[serde(rename = "assignee_id")]
     pub assignee: u64,
@@ -66,6 +91,10 @@ pub struct Contract {
     pub price: Option<f64>,
     pub reward: Option<f64>,
     pub collateral: Option<f64>,
+    /// What ends an auction at once.
+    pub buyout: Option<f64>,
+    /// In m³.
+    pub volume: Option<f64>,
     #[serde(rename = "start_location_id")]
     pub start: Option<u64>,
     #[serde(rename = "end_location_id")]
@@ -114,6 +143,24 @@ pub struct Item {
     pub quantity: u64,
     /// It's what the issuer gives, not what they want for it.
     pub is_included: bool,
+    /// For a blueprint that isn't one of a stack, which of the two it is.
+    #[serde(default)]
+    pub raw_quantity: Option<i64>,
+}
+
+/// What somebody offers in an auction.
+#[derive(Clone, Deserialize)]
+pub struct Bid {
+    #[serde(rename = "bidder_id")]
+    pub bidder: u64,
+    pub amount: f64,
+    date_bid: String,
+}
+
+impl Bid {
+    pub fn at(&self) -> Option<i64> {
+        unix_time(&self.date_bid)
+    }
 }
 
 /// What's in one. None: EVE doesn't tell any more.
@@ -122,11 +169,22 @@ pub fn items(logins: &Logins, character: u64, contract: u64) -> Result<Option<Ve
     logins.find(character, Use::Contracts, &path)
 }
 
+/// The bids in an auction. None: EVE doesn't tell any more.
+pub fn bids(logins: &Logins, character: u64, contract: u64) -> Result<Option<Vec<Bid>>, Problem> {
+    let path = format!("characters/{character}/contracts/{contract}/bids");
+    logins.find(character, Use::Contracts, &path)
+}
+
 /// Forget what EVE answered, which the client keeps beside what's shown.
 pub fn forget_answers(logins: &Logins) {
     logins.api().forget_paths(|path| {
         let way = path.split('?').next().unwrap_or_default();
         let mut parts = way.split('/');
-        parts.next() == Some("characters") && parts.nth(1) == Some("contracts")
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some("characters"), _, Some("contracts")) => true,
+            // Where they are.
+            (Some("universe"), Some("structures"), _) => true,
+            _ => false,
+        }
     });
 }

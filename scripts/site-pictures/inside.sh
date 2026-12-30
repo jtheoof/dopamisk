@@ -74,8 +74,8 @@ open() { # its entry in the main window, and what's in its title
 panel() {
     /dopamisk panel >/box/panel.log 2>&1 &
     sleep 4
-    size Dopamisk 300 516
-    swaymsg '[title="^Dopamisk$"] move position 1600 640' >/dev/null
+    size Dopamisk 300 560
+    swaymsg '[title="^Dopamisk$"] move position 1600 500' >/dev/null
 }
 
 if [ "${THEME:-}" = notifications ]; then
@@ -113,6 +113,27 @@ EOF
     click 450 78 "$W"
     click 272 173 "$W"
     shot notification-kinds "$W"
+    exit
+fi
+if [ "${THEME:-}" = contracts ]; then
+    panel
+    open 342 Contracts
+    size "$W" 560 640
+    # Off the rows: the one under the pointer is lit.
+    click 280 630 "$W"
+    sleep 6
+    size "$W" 480 680
+    click 240 670 "$W"
+    shot contracts-narrow "$W"
+    size "$W" 760 640
+    click 380 630 "$W"
+    shot contracts "$W"
+    # The one with a ship and more in it.
+    click 300 269 "$W"
+    size "$W" 760 860
+    click 740 100 "$W"
+    sleep 3
+    shot contract "$W"
     exit
 fi
 if [ "${THEME:-}" = wormholes ]; then
@@ -170,7 +191,7 @@ sleep 6
 grim /out/previews.png
 
 panel
-open 391 Settings
+open 435 Settings
 size "$W" 760 560
 click 100 170 "$W"
 shot characters "$W"

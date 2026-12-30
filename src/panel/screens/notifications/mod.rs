@@ -22,6 +22,7 @@ use crate::panel::eve_notifications::Shown;
 use crate::panel::kit::{icons, Groups, MenuItem};
 use crate::panel_bridge::UiRequest;
 pub use view::NotificationsView;
+pub(super) use view::{about, middle, on_map};
 
 pub struct Notifications {
     shared: Shared,

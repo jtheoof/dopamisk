@@ -387,6 +387,9 @@ pub struct Config {
     /// The Opportunities window.
     #[serde(default)]
     pub opportunities: OpportunitySettings,
+    /// The Contracts window.
+    #[serde(default)]
+    pub contracts: ContractSettings,
     /// The filters in Assets.
     #[serde(default)]
     pub assets: AssetSettings,
@@ -569,6 +572,33 @@ pub enum IntelKind {
     Dopamisk,
     /// Wormholes that the player's characters found.
     OwnFinds,
+}
+
+/// How the Contracts window lists them. Nothing of the contracts themselves is
+/// kept: see `crate::contracts`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ContractSettings {
+    pub compact: bool,
+    /// The types that aren't listed, of [`crate::contracts::Kind::ALL`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_out_types: Vec<crate::contracts::Kind>,
+    /// Whose aren't listed, by their IDs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_out_characters: Vec<u64>,
+}
+
+impl ContractSettings {
+    /// Whether contracts of this type are listed. One that can't be picked is
+    /// there as long as all others are.
+    pub fn lists(&self, kind: crate::contracts::Kind) -> bool {
+        let all = crate::contracts::Kind::ALL;
+        let is_in = |kind| !self.left_out_types.contains(&kind);
+        match all.contains(&kind) {
+            true => is_in(kind),
+            false => all.into_iter().all(is_in),
+        }
+    }
 }
 
 /// How the Opportunities window lists the projects. Nothing of the projects
@@ -1759,6 +1789,7 @@ impl Config {
             mining: MiningSettings::default(),
             notifications: NotificationSettings::default(),
             opportunities: OpportunitySettings::default(),
+            contracts: ContractSettings::default(),
             assets: AssetSettings::default(),
             windows: BTreeMap::new(),
         }
@@ -2302,6 +2333,7 @@ mod tests {
             mining: MiningSettings::default(),
             notifications: NotificationSettings::default(),
             opportunities: OpportunitySettings::default(),
+            contracts: ContractSettings::default(),
             assets: AssetSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 1000,
@@ -2379,6 +2411,7 @@ mod tests {
             mining: MiningSettings::default(),
             notifications: NotificationSettings::default(),
             opportunities: OpportunitySettings::default(),
+            contracts: ContractSettings::default(),
             assets: AssetSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 1000,
@@ -2455,6 +2488,7 @@ mod tests {
             mining: MiningSettings::default(),
             notifications: NotificationSettings::default(),
             opportunities: OpportunitySettings::default(),
+            contracts: ContractSettings::default(),
             assets: AssetSettings::default(),
             windows: BTreeMap::new(),
             eve_width: 4147,

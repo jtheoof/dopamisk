@@ -11,6 +11,7 @@ use futures::StreamExt as _;
 use gpui::{prelude::*, App, Context, Entity, Global, QuitMode, Window, WindowId};
 use gpui_base::{set_reduce_motion_preference, ReduceMotionPreference};
 
+use super::contracts::Contracts;
 use super::crew::Crew;
 use super::dock::Dock;
 use super::eve_notifications::EveNotifications;
@@ -185,6 +186,7 @@ impl Panel {
             intel,
             logins: logins.clone(),
             projects: Projects::new(&logins, cx),
+            contracts: Contracts::new(&logins, cx),
             structures: Structures::new(&logins, cx),
             waypoints: Waypoints::new(cx),
             places: Places::new(&logins, cx),

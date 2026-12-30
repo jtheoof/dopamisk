@@ -5,6 +5,7 @@
 mod alerts;
 mod assets;
 mod characters;
+mod contracts;
 mod display;
 mod eve_settings;
 mod find_characters;
@@ -46,6 +47,7 @@ use gpui::{
 use gpui_component::Icon;
 use gpui_kit_assets::IconName;
 
+use super::contracts::Contracts;
 use super::crew::Crew;
 use super::eve_notifications::EveNotifications;
 use super::happened::Happened;
@@ -108,6 +110,7 @@ pub fn windows(shared: &Shared, cx: &mut App) -> Vec<(&'static str, Rc<dyn AnySc
             "opportunities",
             new::<opportunities::Opportunities>(shared, cx),
         ),
+        ("contracts", new::<contracts::Contracts>(shared, cx)),
         ("assets", new::<assets::Assets>(shared, cx)),
     ]
 }
@@ -267,6 +270,8 @@ pub struct Shared {
     pub eve: Entity<EveNotifications>,
     /// The projects of my characters' corporations.
     pub projects: Entity<Projects>,
+    /// My characters' contracts.
+    pub contracts: Entity<Contracts>,
     /// The structures of the systems that were looked at.
     pub structures: Entity<Structures>,
     /// Setting destinations in the game.

@@ -14,8 +14,10 @@ types = json.load(open(seed / "types.json"))["types"]
 # All that have one of these in their name, and just these ships and structures.
 ORES = ("Kylixium", "Mercoxit", "Jaspet", "Veldspar", "White Glaze", "Plagioclase", "Gneiss")
 ITEMS = ("Hobgoblin II", "Hammerhead II", "Tritanium", "Pyerite", "Mexallon", "Isogen")
+ITEMS += ("Megacyte", "Nocxium", "Zydrine")
+ITEMS += ("Medium Shield Extender II", "Damage Control II", "Scourge Heavy Missile", "Nanite Repair Paste")
 SHIPS = (
-    "Apocalypse Charon Drake Guardian Heron Hulk Ishtar Loki Mackinaw Orca "
+    "Apocalypse Charon Drake Gila Guardian Heron Hulk Ishtar Loki Mackinaw Orca "
     "Procurer Retriever Rorqual Sabre Skiff Stiletto Tengu"
 ).split()
 STRUCTURES = ("Astrahus", "Fortizar", "Athanor")

@@ -52,6 +52,7 @@ EVE login
 
 - [x] not from Rift: a window with the projects of your characters'
   corporations, as the game's Opportunities
+- [x] not from Rift: a window with the contracts of all your characters
 - [x] keep: log in with EVE, per character, for what needs it: undocked
   pilots, EVE notifications and standings
 - [ ] keep: contact labels

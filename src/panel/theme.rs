@@ -117,10 +117,10 @@ pub mod size {
     /// The Main Window: as wide and high as its list needs, the first time,
     /// and at the least.
     pub const MAIN_W: u32 = 300;
-    pub const MAIN_H: u32 = 516;
+    pub const MAIN_H: u32 = 560;
     /// What it needed before Mining, then Notifications, then Opportunities,
-    /// was in the list. Many configs have it, as nobody had to choose it.
-    pub const MAIN_H_BEFORE: [u32; 3] = [384, 428, 472];
+    /// then Contracts, was in the list. Many configs have it, as nobody had to choose it.
+    pub const MAIN_H_BEFORE: [u32; 4] = [384, 428, 472, 516];
     pub const MAIN_MIN_W: Pixels = px(200.);
     /// The About window, and the app icon in it.
     pub const ABOUT_W: u32 = 440;
@@ -526,6 +526,30 @@ pub mod size {
     pub const OPPORTUNITIES_SEARCH: Pixels = px(80.);
     /// How wide the words of an empty page get.
     pub const OPPORTUNITIES_WORDS: Pixels = px(340.);
+    /// Under this width the Contracts window has the time of a contract under
+    /// its ISK.
+    pub const CONTRACTS_NARROW: Pixels = px(560.);
+    /// From here on, when each was issued is there too.
+    pub const CONTRACTS_DATED: Pixels = px(680.);
+    pub const CONTRACT_DATE: Pixels = px(86.);
+    /// From here on, a contract's page has what's known in two columns.
+    pub const CONTRACT_COLUMNS: Pixels = px(880.);
+    /// How much time is left of one, and the same with its words beside it.
+    pub const CONTRACT_TIME: Pixels = px(86.);
+    pub const CONTRACT_TIME_COMPACT: Pixels = px(136.);
+    /// The time alone, in a compact row of a narrow window.
+    pub const CONTRACT_TIME_NARROW: Pixels = px(56.);
+    /// The labels on its page.
+    pub const CONTRACT_LABEL: Pixels = px(120.);
+    /// The columns of what's in it: how many, what they are, and which of the
+    /// two a blueprint is. The name takes the rest, and at least this.
+    pub const CONTRACT_NAME: Pixels = px(130.);
+    pub const CONTRACT_COUNT: Pixels = px(96.);
+    pub const CONTRACT_GROUP: Pixels = px(150.);
+    pub const CONTRACT_GROUP_NARROW: Pixels = px(110.);
+    pub const CONTRACT_PRINT: Pixels = px(80.);
+    /// Each of two portraits that share a compact row.
+    pub const CONTRACT_FACE: Pixels = px(14.);
     /// Rift's spacing steps.
     pub const S2: Pixels = px(2.);
     pub const S4: Pixels = px(4.);

@@ -351,6 +351,7 @@ pub mod assets {
             Shrink,
             Expand,
             Boxes,
+            ScrollText,
             Box,
             MapPin,
             Pin,

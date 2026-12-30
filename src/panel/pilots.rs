@@ -114,6 +114,9 @@ pub enum Viewer {
     /// The player's own characters and corporations there: never what a
     /// project is about, as pictures are kept on the disk.
     Opportunities,
+    /// The player's own characters there, never whoever a contract is with, and
+    /// what's in one as [`Picture::Private`]: pictures are kept on the disk.
+    Contracts,
 }
 
 /// Pictures came while [`Viewer::Assets`] shows any. Those who observe

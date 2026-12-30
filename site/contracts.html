@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contracts - Dopamisk</title>
+<meta name="description" content="See the contracts of all your characters in one window, with their ISK and how long they have left.">
+<link rel="icon" href="img/icon.svg">
+<link rel="stylesheet" href="style.css">
+<header>
+  <a class="home" href="index.html"><img src="img/icon.svg" alt="" width="32" height="32">Dopamisk</a>
+  <a href="install.html">Install</a>
+  <a href="guide.html" aria-current="page">Guide</a>
+  <a href="data.html">Your Data</a>
+  <a href="https://github.com/jtheoof/dopamisk">GitHub</a>
+</header>
+<main>
+<h1>Contracts</h1>
+<p class="lead">See the contracts of all your characters in one window, with the ones that run out first at the top. You don't have to start a client for every alt.</p>
+<figure><img src="img/contracts.png" width="760" height="640" alt="The Contracts window: two contracts that need attention, five that are outstanding and two in progress, with their ISK and the time they have left"></figure>
+<p>Open <b>Contracts</b> from the main window. You need <a href="data.html#login">a login with EVE</a> for each character, but they don't have to be in the game. If you logged a character in before Dopamisk could read contracts, log it in once more.</p>
+
+<h2>What you see in the list</h2>
+<p><b>Requires Attention</b> has your contracts that expired or were rejected, and couriers that are late. Below it are the ones that are outstanding and in progress, with the ISK you'll get and the ISK you'd have to pay. Click <b>Finished</b> to see the ones that are over. EVE only has those of the last 30 days.</p>
+<p>A contract between two of your own characters shows both of them. It doesn't count in the sums, because you'd only be paying yourself. Auctions don't count either.</p>
+<p>If whoever issued a contract gave it a description, the row starts with it. You can search for that, or for a pilot or a system. You can also choose whose contracts you see, and of which types: only the couriers, for example. For a smaller list, turn on <b>Compact Mode</b> in the window's menu.</p>
+<p>Not sure which alt sold something, or in which contract it is? Search for the item. Dopamisk looks through everything in your auctions and item exchanges, also in the ones that are over, and the row says how many it found. It can't look into courier contracts, because EVE doesn't tell what's in them. After you open the window, Dopamisk needs a while to read all of your contracts. If it isn't done when you search, it says below the list how many are left.</p>
+
+<h2>Open a contract</h2>
+<figure><img src="img/contract.png" width="760" height="860" alt="A contract's page: what its issuer wrote, who it's for, where it is, when it expires, and what the buyer pays, and a table of the items they get"></figure>
+<p>Click a contract to see everything EVE tells about it: who issued it and what they wrote, where it is, its dates, and what the buyer pays and gets. For a blueprint you see if it's an original or a copy, when EVE says so. An auction also shows the bids. For a courier you see the reward and the collateral.</p>
+<p>You can't accept or create contracts here. For that, go to the game.</p>
+
+<h2 id="private">They stay on your computer</h2>
+<p>Dopamisk keeps your contracts in your computer's memory and never writes them to a file or a log. Only EVE is asked about them, and we never see them. The window forgets them ten minutes after you close it. The Notifications window keeps what it told you about them until Dopamisk stops. When you log a character out, both forget that character's contracts at once.</p>
+</main>
+<footer>
+  <p><a href="data.html">Your data</a><a href="https://github.com/jtheoof/dopamisk/blob/master/LICENSE.md">MIT licence</a><a href="https://github.com/jtheoof/dopamisk/issues">Report a bug</a></p>
+  <p>Dopamisk is made by players. EVE Online, its ships, items, names and logos belong to Fenris Creations, not to us.</p>
+  <p>This material is used with limited permission of CCP Games. No official affiliation or endorsement by CCP Games is stated or implied. CCP Games is now called Fenris Creations.</p>
+</footer>
+</html>

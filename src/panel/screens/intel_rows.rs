@@ -22,7 +22,9 @@ use crate::eve_data;
 use crate::intel::source::Source;
 use crate::map::colors::WORMHOLE;
 use crate::panel::intel::Reading;
-use crate::panel::kit::{flag, frame, icons, square, Button, Link, NameLink, Note, Tip as _, Tone};
+use crate::panel::kit::{
+    content_size, flag, frame, icons, square, Button, Link, NameLink, Note, Tip as _, Tone,
+};
 use crate::panel::theme::{color, size, tokens};
 use crate::panel::tokens::{Rgb, Tokens};
 use crate::panel_bridge::{self, UiRequest};
@@ -571,6 +573,30 @@ pub fn toolbar() -> Div {
 /// A field of the toolbar.
 pub fn field(field: impl IntoElement) -> Div {
     div().flex_1().min_w(size::FIELD_MIN).child(field)
+}
+
+/// A toolbar with a search and two lists to pick from. Without room for three
+/// beside each other, the search is over the lists.
+pub fn three_fields(
+    search: impl IntoElement,
+    kinds: impl IntoElement,
+    characters: impl IntoElement,
+    window: &Window,
+) -> Div {
+    let search = field(search);
+    let three = size::FIELD_MIN * 3. + size::S8 * 2. + size::S12 * 2.;
+    if content_size(window).width >= three {
+        return toolbar()
+            .child(search)
+            .child(field(kinds))
+            .child(field(characters));
+    }
+    let half = || div().flex_1().min_w_0();
+    let both = div().flex().w_full().gap(size::S8);
+    let both = both.child(half().child(kinds));
+    toolbar()
+        .child(search.w_full())
+        .child(both.child(half().child(characters)))
 }
 
 /// Whether the rows wait for the pointer to rest.
