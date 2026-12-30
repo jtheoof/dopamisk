@@ -13,6 +13,7 @@ pub mod sighted;
 use crate::clock::{ago, LocalTime};
 use crate::config::IntelKind;
 use crate::eve_data;
+use crate::eve_notifications::kinds::Group;
 use crate::eve_notifications::message::Message;
 use crate::eve_notifications::words::Words;
 use crate::intel::source::Source;
@@ -205,6 +206,18 @@ impl Notification {
         place.into_iter().chain(said).collect()
     }
 
+    /// The title and the lines as the desktop gets them. It may keep them, and
+    /// another program sends them: nothing of a mail or a contract is in them.
+    pub fn on_desktop(&self, now: i64) -> (String, String) {
+        let title = match &self.eve[..] {
+            [one] if one.group == Group::Mail => "New mail".into(),
+            // "Contract accepted".
+            [one] if one.group == Group::Contracts => one.short.clone(),
+            _ => return (self.title.clone(), self.lines(now).join("\n")),
+        };
+        (title, "It's in Notifications.".into())
+    }
+
     /// What was said or happened, for the details: without what
     /// [`Notification::details`] has in rows of their own.
     pub fn said(&self) -> String {
@@ -340,6 +353,24 @@ mod tests {
         assert_eq!(all.author.as_deref(), Some("Ana"));
         assert_eq!(all.because.len(), REASONS);
         assert_eq!(all.because[0].chars().count(), LONGEST + 1);
+    }
+
+    #[test]
+    fn the_desktop_hears_nothing_of_a_mail_or_a_contract() {
+        let of = |group| {
+            let message = crate::eve_notifications::examples::of(group, TEN).unwrap();
+            let note = Notification {
+                title: message.title(),
+                place: Some("In Ana Prime's system".into()),
+                eve: vec![Rc::new(message)],
+                ..Notification::new(TEN, Origin::Eve, "62,000,000 ISK")
+            };
+            note.on_desktop(TEN)
+        };
+        let says = |title: &str| (title.to_string(), "It's in Notifications.".to_string());
+        assert_eq!(of(Group::Mail), says("New mail"));
+        assert_eq!(of(Group::Contracts), says("Contract accepted"));
+        assert!(of(Group::Attacked).1.contains("62,000,000 ISK"));
     }
 
     #[test]

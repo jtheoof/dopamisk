@@ -196,6 +196,10 @@ pal = [
 ]
 for (n, i), p in zip([*WHO.items(), *FOES.items(), *SCOUTS.items()], pal):
     png(c / f"pictures/pilot-{i}", p)
+# Whom they have contracts with, and who writes to them.
+for i, p in ((90000301, pal[8]), (90000302, pal[7])):
+    png(c / f"pictures/pilot-{i}", p)
+png(c / "pictures/corporation-98000004", pal[6])
 # A Large Kylixium Deposit: how much there is of each ore when it's full, in
 # units, how much of that others left, and how much of it at the second scan.
 site = [
@@ -506,6 +510,8 @@ sc = [
     "esi-corporations.read_contacts.v1",
     "esi-alliances.read_contacts.v1",
     "esi-characters.read_notifications.v1",
+    "esi-contracts.read_character_contracts.v1",
+    "esi-mail.read_mail.v1",
     "esi-clones.read_clones.v1",
     "esi-fleets.read_fleet.v1",
     "esi-location.read_ship_type.v1",

@@ -20,6 +20,7 @@ NAMES = {
         98000001: "Example Corp",
         98000002: "Example Raiders",
         98000003: "Sample Holdings",
+        98000004: "Mockup Freight",
     },
     "character": {
         90000001: "Ana Prime",
@@ -29,6 +30,8 @@ NAMES = {
         90000101: "Rook Mockup",
         90000103: "Odo Example",
         90000201: "Scout Example",
+        90000301: "Tess Mockup",
+        90000302: "Jorin Sample",
     },
 }
 

@@ -43,6 +43,7 @@ sys.dont_write_bytecode = True
 notes = None
 if os.environ.get("THEME") == "notifications":
     import notifications as notes
+    import personal
 projects = None
 if os.environ.get("THEME") == "opportunities":
     import opportunities as projects
@@ -92,6 +93,8 @@ class H(http.server.BaseHTTPRequestHandler):
             return s.out(*told)
         if p[-1] == "notifications" and notes:
             return s.out(200, notes.told(p[-2]))
+        if notes and (said := personal.get(p)) is not None:
+            return s.out(200, said)
         if p[-1] == "ship":
             return s.out(200, dict(ship_item_id=1, ship_name="Example", ship_type_id=SHIP[p[-2]]))
         s.out(404, dict(error="not here"))

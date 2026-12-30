@@ -83,6 +83,9 @@ if [ "${THEME:-}" = notifications ]; then
     seen=$(($(date +%s) - 5000))
     jq -n --argjson t $seen '[range(90000001; 90000005) | {(tostring): $t}] | add' \
         >"$HOME/.local/state/dopamisk/notifications-seen.json"
+    for of in contracts mail; do
+        cp "$HOME/.local/state/dopamisk/"{notifications,$of}-seen.json
+    done
     cat >>"$DOPAMISK_CONFIG_DIR/config.toml" <<'EOF'
 [[alerts.rules]]
 popup = true
@@ -96,9 +99,16 @@ EOF
     click 300 550 "$W"
     shot notifications-narrow "$W"
     size "$W" 900 640
-    click 500 270 "$W"
     click 450 630 "$W"
     shot notifications "$W"
+    # The mail at the top of the day. Pictures that can't be had in the box
+    # keep Dopamisk from asking EVE for a while.
+    sleep 12
+    click 700 271 "$W"
+    sleep 2
+    click 450 630 "$W"
+    shot notification-mail "$W"
+    click 700 271 "$W"
     # The kinds, and what's in the second group.
     click 450 78 "$W"
     click 272 173 "$W"

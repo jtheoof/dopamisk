@@ -15,13 +15,22 @@
 </header>
 <main>
 <h1>Notifications</h1>
-<p class="lead">EVE keeps the notifications of each character apart. Dopamisk puts them in one list, so you can read them without starting a client for every alt.</p>
-<figure><img src="img/notifications.png" width="900" height="640" alt="The Notifications window: two structures under attack at the top, then five structures handed to Example Corp and standings that decreased 17 times"></figure>
+<p class="lead">EVE keeps the notifications of each character apart. Dopamisk puts them in one list, with their contracts and mail, so you can read them without starting a client for every alt.</p>
+<figure><img src="img/notifications.png" width="900" height="640" alt="The Notifications window: two structures under attack at the top, then a mail about a roam, a contract that was accepted and five structures handed to Example Corp"></figure>
 <p>Open <b>Notifications</b> from the main window. You need <a href="data.html#login">a login with EVE</a> for each character you want in the list, but they don't have to be in the game.</p>
 
 <h2>What you see first</h2>
 <p>The newest is at the top, and the days are in EVE time. A structure under attack stays above everything else. If EVE gave a timer, you see how much time is left, and the structure stays there until it runs out. If not, it stays for an hour after the last attack EVE told you about.</p>
 <p>When several characters are told the same thing, you usually get one row with all their portraits. When the same thing happens three times or more, that's one row too, for example when your standings with a corporation went down four times today. Three or more structures that go to the same corporation, each within an hour of the last, are one row as well. Click the row to see each of them. If you want them all apart, untick <b>Group Similar Notifications</b> in the window's menu.</p>
+
+<h2 id="contracts">Contracts</h2>
+<p>You see when somebody accepts, finishes, fails or rejects one of your contracts, when one expires, and when somebody assigns you one. Point at what's in it to see the rest. For a courier you see how long they still have to deliver.</p>
+
+<h2 id="mail">Mail</h2>
+<figure><img src="img/notification-mail.png" width="900" height="640" alt="A mail about a roam, open under its row in the list, with links to a system, a website and a pilot"></figure>
+<p>Click a mail to read it, and click again to close it. If you've read it in the game, it isn't marked as new here. Dopamisk only reads your mail: to answer, or to delete one, go to the game.</p>
+<p>Links to websites open in your browser when you click them. Point at one to see its whole address first.</p>
+<p>If you logged in before Dopamisk could read contracts and mail, log in again to see them.</p>
 
 <h2>Find something</h2>
 <p>You can search for a pilot, a structure, a system or a region. The two lists beside the search let you choose which kinds and which characters you see.</p>
@@ -32,7 +41,7 @@
 <p>Open the list of kinds and click the bell beside one. That takes you to its <a href="alerts.html#notifications">alert</a>, or to a new one with the kind filled in. If you leave a kind out of the list, you still get its alert.</p>
 
 <h2>How far back it goes</h2>
-<p>That's up to EVE. Dopamisk shows what EVE still has, and new ones can take up to ten minutes to arrive. Dopamisk doesn't save the notifications on your computer. It only remembers how far you've read, so that it can mark what's new.</p>
+<p>That's up to EVE. Dopamisk shows what EVE still has, and new ones can take up to ten minutes to arrive. EVE keeps contracts for 30 days, and Dopamisk asks for the last 50 mails of each character. Dopamisk doesn't save any of it on your computer. It only remembers how far you've read, so that it can mark what's new.</p>
 </main>
 <footer>
   <p><a href="data.html">Your data</a><a href="https://github.com/jtheoof/dopamisk/blob/master/LICENSE.md">MIT licence</a><a href="https://github.com/jtheoof/dopamisk/issues">Report a bug</a></p>

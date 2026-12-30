@@ -2,11 +2,13 @@
 //! told and when are at the right; in a narrow one there's less of each.
 
 use std::collections::HashSet;
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    div, linear_color_stop, linear_gradient, prelude::*, AnyElement, Div, ElementId, Entity,
-    FontWeight, MouseButton, Pixels, SharedString, Stateful,
+    canvas, div, linear_color_stop, linear_gradient, point, prelude::*, size as area, AnyElement,
+    App, Bounds, Context, Div, ElementId, Entity, FontWeight, HighlightStyle, Hsla, MouseButton,
+    MouseDownEvent, Pixels, SharedString, Stateful, StyledText, TextLayout, UnderlineStyle, Window,
 };
 use gpui_component::Icon;
 
@@ -14,8 +16,11 @@ use super::model::{day_words, left, since_words, Attack, Line, Similar};
 use super::view::NotificationsView;
 use crate::config::NotificationSettings;
 use crate::eve_data;
+use crate::eve_notifications::kinds::Group;
 use crate::eve_notifications::message::Message;
 use crate::eve_notifications::words::Words;
+use crate::mail::load::Reading;
+use crate::mail::text::{Goal, Part, Text};
 use crate::panel::kit::{
     self, frame, icons, Link, MenuOn, NameLink, NameStop, NamedLine, Tip as _,
 };
@@ -77,7 +82,7 @@ impl Drawing<'_> {
         let (row, opens) = match &**line {
             Line::Attack(attack) => (attack.first.id, !attack.others.is_empty()),
             Line::Similar(similar) => (similar.first.id, true),
-            Line::One(message) => (message.id, false),
+            Line::One(message) => (message.id, message.group == Group::Mail),
             Line::Of { message, .. } => (!message.id, false),
             _ => (0, false),
         };
@@ -91,7 +96,8 @@ impl Drawing<'_> {
             Line::UnderAttack => self.band("Under Attack", Some("until it's over")),
             Line::Day(day) => self.band(day_words(*day, self.now), None),
             Line::Attack(attack) => self.attack(attack, over),
-            Line::One(message) => self.one(message),
+            Line::One(message) => self.one(message, over),
+            Line::Text(message, reading) => self.text(message, reading),
             Line::Similar(similar) => self.similar(similar, over),
             Line::Of {
                 message,
@@ -153,15 +159,94 @@ impl Drawing<'_> {
             .children(dot)
     }
 
-    fn one(&self, message: &Rc<Message>) -> AnyElement {
+    fn one(&self, message: &Rc<Message>, over: Entity<bool>) -> AnyElement {
         let details = Words::join(message.details(self.who), " · ");
-        self.row(message.id, self.unseen.contains(&message.id))
-            .children(self.about(message.picture))
-            .child(self.words(message, message.danger, false, None, details))
+        let is_mail = message.group == Group::Mail;
+        let caret = is_mail.then(|| self.mail_caret(message.id));
+        let row = self
+            .row(message.id, self.unseen.contains(&message.id))
+            .children(self.about(message.picture, message.group))
+            .child(self.words(message, message.is_bad(), false, caret, details))
             .children(self.timer(message, false))
             .child(self.faces(message.id, &message.to))
-            .child(self.time(message.time))
+            .child(self.time(message.time));
+        let id = message.id;
+        match is_mail {
+            true => self.pressed(row, id, over, move |view, cx| view.read_mail(id, cx)),
+            false => row.into_any_element(),
+        }
+    }
+
+    /// The caret of a mail, which opens under its row.
+    fn mail_caret(&self, id: u64) -> AnyElement {
+        let view = self.view.clone();
+        let open = self.this.reads(id);
+        let says = if open { "Close" } else { "Read" };
+        let link = Link::to(("caret", id as usize), says, move |cx| {
+            view.update(cx, |view, cx| view.read_mail(id, cx))
+        });
+        let link = link.open(open).tip(says).only_caret();
+        link.ink(color(self.t.text_secondary)).into_any_element()
+    }
+
+    /// What a mail says, under its row: as long as it is, for the list to
+    /// scroll as ever.
+    fn text(&self, message: &Rc<Message>, reading: &Reading) -> AnyElement {
+        let t = self.t;
+        let about = match self.own.pictures {
+            true => picture(self.own.compact) + size::S12,
+            false => Pixels::ZERO,
+        };
+        let says = |says: &'static str| {
+            let says = div().text_color(color(t.text_secondary)).child(says);
+            says.into_any_element()
+        };
+        let inside = match reading {
+            Reading::There(text) if text.lines.is_empty() => says("No text."),
+            Reading::There(text) => self.said(message.id, text),
+            Reading::Asking => says("Asking EVE…"),
+            Reading::Gone => says("It isn't in EVE any more."),
+            Reading::NoAnswer => says("EVE didn't answer. Close it and try again."),
+        };
+        div()
+            .w_full()
+            .pl(size::S16 + about)
+            .pr(size::S16)
+            .py(size::S12)
+            .bg(color(t.surface_sunken))
+            .border_b_1()
+            .border_color(color(t.divider))
+            .text_size(text::BODY)
+            .text_color(color(t.text))
+            .child(inside)
             .into_any_element()
+    }
+
+    fn said(&self, id: u64, text: &Rc<Text>) -> AnyElement {
+        let view = self.view.clone();
+        let whole = text.clone();
+        let ink = color(self.t.primary);
+        let strong = color(self.t.text_strong);
+        let lines = text.lines.iter().enumerate().map(|(i, line)| {
+            if line.is_empty() {
+                return div().h(size::S8).into_any_element();
+            }
+            mail_line((id, i), line, (ink, strong), &view, text)
+        });
+        let lines: Vec<AnyElement> = lines.collect();
+        // The links are for the mouse: the keyboard has them in the menu.
+        NameStop::new(
+            ("mail", id as usize),
+            text.plain(),
+            div().flex().flex_col().flex_1().min_w_0().children(lines),
+            move |at, by_key, window, cx| {
+                let text = whole.clone();
+                view.update(cx, |v, cx| {
+                    v.open_mail_menu(id, &text, None, at, by_key, window, cx)
+                });
+            },
+        )
+        .into_any_element()
     }
 
     /// On top while it goes on, with what else was told of it.
@@ -188,13 +273,13 @@ impl Drawing<'_> {
             .child(edge.w(size::HELD_EDGE).bg(color(self.marks.negative)));
         let caret = others.then(|| self.caret(key, attack.open, None));
         let row = row
-            .children(self.about(first.picture))
+            .children(self.about(first.picture, first.group))
             .child(self.words(first, true, true, caret, details))
             .children(self.timer(first, true))
             .child(self.faces(first.id, &first.to))
             .child(self.time(first.time));
         match others {
-            true => self.pressed(row, key, over),
+            true => self.pressed(row, key, over, move |view, cx| view.press(key, false, cx)),
             false => row.into_any_element(),
         }
     }
@@ -219,7 +304,13 @@ impl Drawing<'_> {
     }
 
     /// A press anywhere on the row opens it, or closes it.
-    fn pressed(&self, row: Div, key: u64, over: Entity<bool>) -> AnyElement {
+    fn pressed(
+        &self,
+        row: Div,
+        key: u64,
+        over: Entity<bool>,
+        press: impl Fn(&mut NotificationsView, &mut Context<NotificationsView>) + 'static,
+    ) -> AnyElement {
         let view = self.view.clone();
         row.id(("row", key as usize))
             .cursor_pointer()
@@ -234,7 +325,7 @@ impl Drawing<'_> {
                     cx.notify();
                 })
             })
-            .on_click(move |_, _, cx| view.update(cx, |view, cx| view.press(key, false, cx)))
+            .on_click(move |_, _, cx| view.update(cx, |view, cx| press(view, cx)))
             .into_any_element()
     }
 
@@ -258,16 +349,17 @@ impl Drawing<'_> {
                 let name = first.name.clone().map(Words::from);
                 let details = [what, name, Some(since.into()), says];
                 let details = Words::join(details.into_iter().flatten(), " · ");
-                self.words(first, first.danger, false, Some(caret), details)
+                self.words(first, first.is_bad(), false, Some(caret), details)
             }
         };
         let row = self
             .row(first.id, new)
-            .children(self.about(similar.picture))
+            .children(self.about(similar.picture, first.group))
             .child(words)
             .child(self.faces(similar.key, &similar.to))
             .child(self.time(first.time));
-        self.pressed(row, similar.key, over)
+        let key = similar.key;
+        self.pressed(row, key, over, move |view, cx| view.press(key, false, cx))
     }
 
     /// Under the row it's in.
@@ -336,13 +428,17 @@ impl Drawing<'_> {
         self.below(None).child(link).into_any_element()
     }
 
-    /// The picture of what it's about, or the envelope.
-    fn about(&self, there: Option<Picture>) -> Option<Div> {
+    /// The picture of what it's about, or an icon.
+    fn about(&self, there: Option<Picture>, group: Group) -> Option<Div> {
         let side = picture(self.own.compact);
         let ink = color(self.t.text_secondary);
         let instead = match there {
             Some(Picture::Pilot(_)) => icons::portrait(),
-            _ => Icon::new(icons::EVE),
+            _ => Icon::new(match group {
+                Group::Contracts => icons::CONTRACT,
+                Group::Mail => icons::MAIL,
+                _ => icons::EVE,
+            }),
         };
         let there = there.and_then(|p| self.this.picture(p, side, self.known));
         (self.own.pictures).then(|| kit::picture(there, side, instead, ink).flex_none())
@@ -392,7 +488,7 @@ impl Drawing<'_> {
             };
             (div().flex().flex_none().gap(size::S4))
                 .when(message.what.is_some(), |d| {
-                    d.child(div().text_color(color(aside)).child("in"))
+                    d.child(div().text_color(color(aside)).child(message.toward()))
                 })
                 .child(name)
         });
@@ -402,8 +498,11 @@ impl Drawing<'_> {
         let what = message.what.clone().filter(|_| !is_below);
         let what = what.map(|what| {
             // It's cut before what happened is.
-            (div().min_w_0().flex_shrink(CUT_FIRST))
+            (div().id("contents").min_w_0().flex_shrink(CUT_FIRST))
                 .text_color(color(t.text))
+                .when(!message.contents.is_empty(), |d| {
+                    d.tip(message.contents.join("\n"))
+                })
                 .child(
                     self.named(("what", id), &what, message.id)
                         .ink(color(t.primary)),
@@ -610,4 +709,141 @@ impl Drawing<'_> {
             .text_color(color(self.t.text_secondary))
             .child(clock(time))
     }
+}
+
+/// What the pointer says of a link in a mail: a website's whole address, for
+/// what the mail calls it may be a lie.
+fn tip_of(goal: &Goal, called: &str) -> String {
+    match goal {
+        Goal::Website(url) => url.clone(),
+        Goal::Page(Page::System(_)) => "Show on Map".into(),
+        Goal::Page(page) => match page.about() {
+            Some((site, _)) => format!("{} on {site}", called.trim()),
+            None => page.url(),
+        },
+    }
+}
+
+/// Where these letters of a text were drawn: a box in each line they're in.
+fn boxes(layout: &TextLayout, said: &str, range: Range<usize>) -> Vec<Bounds<Pixels>> {
+    let (left, height) = (layout.bounds().left(), layout.line_height());
+    let mut all: Vec<Bounds<Pixels>> = Vec::new();
+    let Some(mut from) = layout.position_for_index(range.start) else {
+        return all;
+    };
+    let ends = said[range.clone()].char_indices();
+    let ends = ends.map(|(at, one)| range.start + at + one.len_utf8());
+    let mut to = from;
+    for end in ends {
+        let Some(at) = layout.position_for_index(end) else {
+            break;
+        };
+        if at.y != to.y {
+            all.push(Bounds::new(from, area(to.x - from.x, height)));
+            from = point(left, at.y);
+        }
+        to = at;
+    }
+    all.push(Bounds::new(from, area(to.x - from.x, height)));
+    all.retain(|part| part.size.width > Pixels::ZERO);
+    all
+}
+
+fn follow(goal: &Goal, cx: &mut App) {
+    match goal {
+        Goal::Website(url) => cx.open_url(url),
+        Goal::Page(Page::System(id)) => {
+            panel_bridge::request(UiRequest::ShowOnMap(Some(*id)));
+        }
+        Goal::Page(page) => {
+            cx.open_url(&page.about().map_or_else(|| page.url(), |(_, url)| url));
+        }
+    }
+}
+
+/// A line of a mail, in as many as it needs, with its links.
+fn mail_line(
+    (id, i): (u64, usize),
+    line: &[Part],
+    (ink, strong): (Hsla, Hsla),
+    view: &Entity<NotificationsView>,
+    whole: &Rc<Text>,
+) -> AnyElement {
+    let (mut said, mut looks, mut links) = (String::new(), Vec::new(), Vec::new());
+    for part in line {
+        let at = said.len()..said.len() + part.text.len();
+        said.push_str(&part.text);
+        let mut look = HighlightStyle::default();
+        if part.bold {
+            look.font_weight = Some(FontWeight::BOLD);
+            look.color = Some(strong);
+        }
+        if let Some(goal) = &part.goal {
+            look.color = Some(ink);
+            look.underline = Some(UnderlineStyle {
+                thickness: size::LINE,
+                color: Some(ink),
+                wavy: false,
+            });
+            links.push((at.clone(), goal.clone(), part.text.trim().to_string()));
+        }
+        if part.bold || part.goal.is_some() {
+            looks.push((at, look));
+        }
+    }
+    let said = SharedString::from(said);
+    let text = StyledText::new(said.clone()).with_highlights(looks);
+    let layout = text.layout().clone();
+    let menu = {
+        let (view, whole) = (view.clone(), whole.clone());
+        move |on: Option<(String, Goal)>, at, window: &mut Window, cx: &mut App| {
+            cx.stop_propagation();
+            view.update(cx, |v, cx| {
+                v.open_mail_menu(id, &whole, on, at, None, window, cx)
+            });
+        }
+    };
+    let of_link = menu.clone();
+    // A text has one tooltip for all of it, which stays from one link to the
+    // next: each link has an element of its own over it.
+    let over = move |window: &mut Window, cx: &mut App| {
+        let mut all = Vec::new();
+        for (n, (range, goal, called)) in links.iter().enumerate() {
+            for (part, at) in boxes(&layout, &said, range.clone()).into_iter().enumerate() {
+                let (to, menu) = (goal.clone(), of_link.clone());
+                let on = (called.clone(), goal.clone());
+                let mut link = div()
+                    .id(SharedString::from(format!("link-{i}-{n}-{part}")))
+                    .w(at.size.width)
+                    .h(at.size.height)
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| follow(&to, cx))
+                    .on_mouse_down(MouseButton::Right, move |ev, window, cx| {
+                        menu(Some(on.clone()), ev.position, window, cx)
+                    })
+                    .tip(tip_of(goal, called))
+                    .into_any_element();
+                link.prepaint_as_root(at.origin, at.size.into(), window, cx);
+                all.push(link);
+            }
+        }
+        all
+    };
+    let over = canvas(
+        move |_, window, cx| over(window, cx),
+        |_, links, window, cx| {
+            for mut link in links {
+                link.paint(window, cx);
+            }
+        },
+    );
+    div()
+        .relative()
+        .on_mouse_down(
+            MouseButton::Right,
+            move |ev: &MouseDownEvent, window, cx| menu(None, ev.position, window, cx),
+        )
+        .child(text)
+        .child(over.absolute().inset_0())
+        .into_any_element()
 }

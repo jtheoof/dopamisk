@@ -76,7 +76,7 @@ pub fn actions(
         let open = Button::new("notifications", "Open Notifications").on_click(|_, _, _| {
             panel_bridge::request(UiRequest::ShowNotifications);
         });
-        buttons.push(open.icon(icons::EVE));
+        buttons.push(open.icon(icons::NOTIFICATIONS));
     }
     if let Some(kill) = note.kill {
         let open = Button::new("kill", "Open on zKillboard").on_click(move |_, _, cx| {

@@ -30,7 +30,21 @@ pub fn names() -> Names {
 
 /// One of `group`, as if it had just happened.
 pub fn of(group: Group, now: i64) -> Option<Message> {
+    let own = || (0, String::new());
     let (kind, text) = match group {
+        Group::Contracts => {
+            let mut message = Message::bare(0, now, "ContractAccepted", own());
+            message.what = Some("Drake".into());
+            message.system = crate::eve_data::universe().find("HED-GP");
+            message.more = vec!["By Tess Mockup".into(), "62,000,000 ISK".into()];
+            return Some(message);
+        }
+        Group::Mail => {
+            let mut message = Message::bare(0, now, "MailCorporation", own());
+            message.short = "Roam on Friday".into();
+            message.more = vec!["Mail from Tess Mockup".into(), "To Example Corp".into()];
+            return Some(message);
+        }
         Group::Attacked => (
             "StructureUnderAttack",
             "charID: 90000002\ncorpName: Example Raiders\nshieldPercentage: 94.2\n\

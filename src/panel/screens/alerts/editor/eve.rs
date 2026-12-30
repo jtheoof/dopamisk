@@ -13,7 +13,7 @@ use crate::eve_notifications::kinds::{Group, Pick};
 use crate::eve_notifications::message::Message;
 use crate::intel::positions::now;
 use crate::panel::app::show_screen;
-use crate::panel::eve_notifications::{Lacks, SILENT};
+use crate::panel::eve_notifications::{lacks_personal, Lacks, SILENT};
 use crate::panel::kit::{
     column, icons, row, Button, ButtonRow, Checkbox, Link, Note, Section, Spinner, Tone, Truncated,
 };
@@ -33,6 +33,8 @@ const HELP: &str =
      Moon Mining: an extraction starts, finishes or breaks up.\n\
      Wars: declared, ended, allies and surrenders.\n\
      Corporation: applications, members, votes, taxes and bills.\n\
+     Contracts: accepted, finished, failed, rejected, expired or assigned to you.\n\
+     Mail: new mail, with who it's from and its subject.\n\
      Anything Else: insurance, kill rights, bounties, projects and what's new in EVE.";
 
 impl Editor {
@@ -47,12 +49,18 @@ impl Editor {
         let all = lacks.as_ref().is_some_and(Lacks::is_all);
         let some = lacks.filter(|l| !l.is_all()).map(|l| lacks_some(&l));
         let latest = (!all).then(|| self.latest(d, window, cx).into_any_element());
+        let personal = d
+            .eve
+            .groups()
+            .any(|g| matches!(g, Group::Contracts | Group::Mail));
+        let personal = lacks_personal(&self.shared.logins.read(cx).known).filter(|_| personal);
+        let personal = personal.map(|says| linked(says, "Log In on Characters", Tone::Secondary));
         // Below the boxes: they don't move when it goes.
         let parts = [
             Some(what.into_any_element()),
             self.logged_in(cx),
             latest,
-            some,
+            some.or(personal),
         ];
         parts.into_iter().flatten().collect()
     }
@@ -254,11 +262,15 @@ fn lacks_some(lacks: &Lacks) -> AnyElement {
 }
 
 fn with_link(lacks: &Lacks, tone: Tone) -> AnyElement {
-    let link = Link::to("eve-notifications-login", lacks.link(), |cx| {
+    linked(lacks.says(), lacks.link(), tone)
+}
+
+fn linked(says: String, link: &'static str, tone: Tone) -> AnyElement {
+    let link = Link::to("eve-notifications-login", link, |cx| {
         show_screen("EVE Logins", cx)
     });
     column(size::S4)
-        .child(Note::new(lacks.says(), tone))
+        .child(Note::new(says, tone))
         .child(div().flex().text_size(text::BODY).child(link))
         .into_any_element()
 }
