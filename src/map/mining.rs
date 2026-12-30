@@ -173,7 +173,7 @@ pub fn icons(sites: &[Site], filter: Filter, pictured: &[u32]) -> Icons {
 }
 
 /// For by a system's name: what's available, but for those with an icon, or
-/// else the next one back and what may be there.
+/// else what may be there. What's mined out is told once it's pointed at.
 pub fn short(sites: &[Site], filter: Filter, pictured: &[u32], now: i64) -> Vec<Note> {
     let sites: Vec<&Site> = sites.iter().filter(|s| filter.takes(s.kind)).collect();
     let available = sites.iter().filter(|s| s.now.is_available());
@@ -181,11 +181,8 @@ pub fn short(sites: &[Site], filter: Filter, pictured: &[u32], now: i64) -> Vec<
     if !said.is_empty() {
         said.retain(|site| icon(site, pictured).is_none());
     } else {
-        // They come in the order they're back: the first is enough.
-        let next = sites.iter().position(|s| matches!(s.now, Now::Mined(_)));
-        let says = |(i, s): &(usize, &&Site)| Some(*i) == next || s.now == Now::There;
-        let sites = sites.iter().enumerate().filter(says);
-        said = sites.map(|(_, site)| *site).collect();
+        let maybe = sites.iter().filter(|s| s.now == Now::There);
+        said = maybe.copied().collect();
     }
     lines(&said, LINES, |site| {
         line(site, cut(&site.name, LONGEST), now)
@@ -353,8 +350,8 @@ mod tests {
         let both = ["*Veldspar Deposit", "Blue Ice Belt, back in 4h 21m"];
         assert_eq!(of(1, Filter::All), both[..1]);
         assert_eq!(all(1, Filter::All), both);
-        // Of what's asked for, nothing is available.
-        assert_eq!(of(1, Filter::Ice), both[1..]);
+        // Of what's asked for, all is mined out.
+        assert_eq!(of(1, Filter::Ice), [""; 0]);
         assert_eq!(all(1, Filter::Ice), both[1..]);
         assert_eq!(of(3, Filter::All), ["Veldspar Array, upgrade installed"]);
         let back = "*Veldspar Deposit, back by now";
@@ -364,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn the_next_one_back_is_enough() {
+    fn what_is_mined_out_is_only_said_when_pointed_at() {
         let ore = |name, now| site(name, Kind::Ore, now, Source::Copied);
         let mined = [
             ore("Omber Deposit", Now::Mined(Back::By(7_200))),
@@ -372,13 +369,24 @@ mod tests {
             ore("Scordite Deposit", Now::Mined(Back::Unknown)),
         ];
         let of = |sites: &[Site]| starred(short(sites, Filter::All, &[], 0));
-        let next = "Omber Deposit, back in 2h 00m at most";
-        assert_eq!(of(&mined), [next]);
-        assert_eq!(of(&mined[2..]), ["Scordite Deposit, mined out"]);
+        assert_eq!(of(&mined), [""; 0]);
+        let all = |sites: &[Site]| starred(all(sites, Filter::All, &[], 0));
+        let each = [
+            "Omber Deposit, back in 2h 00m at most",
+            "Veldspar Deposit, back in 3h 00m",
+            "Scordite Deposit, mined out",
+        ];
+        assert_eq!(all(&mined), each);
+        // Nor beside what may be there, and it isn't counted.
         let mut sites = mined.to_vec();
         sites.push(ore("Kernite Deposit", Now::There));
-        assert_eq!(of(&sites), [next, "Kernite Deposit, could be there"]);
-        assert_eq!(all(&sites, Filter::All, &[], 0).len(), 4);
+        assert_eq!(of(&sites), ["Kernite Deposit, could be there"]);
+        assert_eq!(all(&sites).len(), 4);
+        sites.extend(vec![sites[3].clone(); 4]);
+        assert_eq!(of(&sites)[3..], ["+2 more"]);
+        // Back by now, it's there again.
+        sites.push(ore("Omber Deposit", Now::Expected(0)));
+        assert_eq!(of(&sites), ["*Omber Deposit, back by now"]);
     }
 
     /// What's counted is only what would be shown.
@@ -399,12 +407,12 @@ mod tests {
         );
 
         let long = format!("Veldspar {}", "é".repeat(60));
-        let long = [site(&long, Kind::Ore, mined, Source::Copied)];
+        let long = [site(&long, Kind::Ore, Now::There, Source::Copied)];
         let said = &of_one(&long);
-        assert!(said.ends_with("é…, back in 1m"), "{said}");
+        assert!(said.ends_with("é…, could be there"), "{said}");
         assert_eq!(said.split(',').next().unwrap().chars().count(), LONGEST);
         let all = starred(all(&long, Filter::All, &[], 0));
-        assert_eq!(all, [format!("{}, back in 1m", long[0].name)]);
+        assert_eq!(all, [format!("{}, could be there", long[0].name)]);
         let game = "Average Hedbergite, Hemorphite and Jaspet Deposit";
         let game = [site(game, Kind::Ore, Now::Available, Source::Copied)];
         assert_eq!(of_one(&game), format!("*{}", game[0].name));
@@ -440,7 +448,7 @@ mod tests {
         assert_eq!(said(&[sites[0].clone(), sites[4].clone()]), [""; 0]);
         // What's gone has no icon alone.
         assert_eq!(icons(&sites[4..], Filter::All), Icons::default());
-        assert_eq!(said(&sites[4..]), ["Omber Deposit, back in 1m"]);
+        assert_eq!(said(&sites[4..]), [""; 0]);
         assert_eq!(icons(&sites, Filter::Ice), Icons::default());
         // Pointed at, all have words, after what's mined there.
         let all = all(&sites, Filter::All, &pictured, 0);
@@ -531,9 +539,9 @@ mod tests {
         let mut book = Book::default();
         book.replace(&Source::Copied, reading.reports);
         let sites = book.sites(0);
-        let of = |system: u32| starred(short(&sites[&system], Filter::All, &[], 0));
-        assert_eq!(of(30000142), ["*Blue Ice Belt"]);
-        let [next] = &of(30002187)[..] else { panic!() };
+        let of = |system: u32| starred(all(&sites[&system], Filter::All, &[], 0));
+        assert_eq!(of(30000142)[0], "*Blue Ice Belt");
+        let next = &of(30002187)[0];
         assert!(next.ends_with(", back in 12m"), "{next}");
         let words = ["bof", "ouf", "Retour"];
         assert!(!words.iter().any(|w| next.contains(w)), "{next}");

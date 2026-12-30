@@ -459,8 +459,8 @@ with Pictures off, or until the pictures come:
 | | Says | Colour |
 |---|---|---|
 | Some are available | only those, by an icon or their name alone; "…, back by now" if nobody saw it | `text` |
-| None is | the next one back, "…, back in 2h 38m", with "at most" if only the longest it takes is known, or "…, mined out" if not even that | `text-secondary` |
-| Some may be there, and none is available | the next one back, then those: "…, upgrade installed" or "…, could be there" | `text-secondary` |
+| Some may be there, and none is available | only those: "…, upgrade installed" or "…, could be there" | `text-secondary` |
+| All are mined out | nothing: the dim dot says it | |
 
 Not in the dots' blues: one is nearly Nord's `primary`, which is the
 characters' line. Three sites, then "+2 more", which counts only what would be
@@ -483,11 +483,13 @@ than none. With Pictures off there are no icons, and the checkbox is disabled.
 
 Pointing at a system, from afar too, says all its sites with whole names, each
 after its icon, grey if it's mined out, 12 and then "+5 more", in the same two
-colours, unless intel has a card there, which takes the place of the icons as
-well as the name's. That's over the other names, which stay where they are,
-starts where the short one was, stays in the window and drops nothing. A
-system that's picked keeps the short one, if it has one: its card has the
-rest.
+colours. Only there and on the card is one that's mined out told of, with when
+it's back: "…, back in 2h 38m", with "at most" if only the longest it takes is
+known, or "…, mined out" if not even that. Where intel has a card, that takes
+the place of all this, of the icons and of the name. The list is over the other
+names, which stay where they are, starts where the short one is or would be,
+stays in the window and drops nothing. A system that's picked keeps the short
+one, if it has one: its card has the rest.
 
 On the card a site is a 24 px row: a caret, its icon at 20 px (grey and dimmed
 if it's mined out, its place empty if the name doesn't say what's there), its
