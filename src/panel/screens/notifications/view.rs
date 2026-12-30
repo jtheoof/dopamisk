@@ -337,6 +337,13 @@ impl NotificationsView {
         self.pointer = Pointer::default();
         let pick = |i: usize| self.picks.get(i).copied();
         match ev {
+            Checked::All(on) => {
+                let none = if on { Vec::new() } else { Group::ALL.to_vec() };
+                edit(&self.shared, cx, move |n| {
+                    n.left_out.clone_from(&none);
+                    n.left_out_types.clear();
+                });
+            }
             Checked::Switch(i, on) => {
                 let Some(pick) = pick(i) else {
                     return;
@@ -404,6 +411,12 @@ impl NotificationsView {
         self.pointer = Pointer::default();
         let all = self.listed.clone();
         match ev {
+            Checked::All(on) => {
+                let none = if on { Vec::new() } else { all };
+                edit(&self.shared, cx, move |n| {
+                    n.left_out_characters.clone_from(&none)
+                });
+            }
             Checked::Switch(i, on) => {
                 let Some(id) = all.get(i).copied() else {
                     return;
@@ -784,6 +797,17 @@ impl NotificationsView {
                 Button::new("all", "Show All")
                     .on_click(move |_, _, cx| view.update(cx, |v, cx| v.show_all(cx)))
             });
+            let picked = |id: &u64| !own.left_out_characters.contains(id);
+            if !self.listed.is_empty() && !self.listed.iter().any(picked) {
+                return instead("No character is picked.", all);
+            }
+            let is_out = |group: &Group| {
+                let pick = Pick::Group(*group);
+                kinds::how_much(&own.left_out, &own.left_out_types, pick) == Some(true)
+            };
+            if Group::ALL.iter().all(is_out) {
+                return instead("No kind is picked.", all);
+            }
             return match (searched, left_out) {
                 (true, true) => instead("None of the kinds and characters picked matches.", all),
                 (true, false) => instead("No notification matches.", None),

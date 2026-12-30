@@ -948,6 +948,12 @@ impl IntelWindowView {
         match ev {
             Checked::Open(_) | Checked::Bell(_) => {}
             Checked::Link => cx.defer(|cx| show_screen(SOURCES, cx)),
+            Checked::All(true) => self.show_all_sources(cx),
+            Checked::All(false) => edit(&self.shared, self.number, cx, move |w| {
+                for source in &all {
+                    source.show(w, false);
+                }
+            }),
             Checked::Switch(i, on) => {
                 let Some(source) = all.get(i).cloned() else {
                     return;
@@ -1444,6 +1450,9 @@ impl IntelWindowView {
                 view.update(cx, |v, cx| v.set_near((Near::Everywhere, 0), cx))
             })
         };
+        if left_out && !self.listed.iter().any(|s| s.is_shown(&self.own)) {
+            return instead("No source is picked.", Some(all_sources()));
+        }
         if searched && self.flying.waits {
             return instead(STILL_ASKING, None);
         }

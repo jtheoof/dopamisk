@@ -384,7 +384,8 @@ impl MapView {
             cx.new(|cx| FeedButton::new(state, view, off, window, cx))
         };
         let menu = cx.new(|cx| ContextMenu::new(window, cx));
-        let kinds = cx.new(|cx| CheckList::new("Places in Menus", window, cx));
+        let kinds =
+            cx.new(|cx| CheckList::new("Places in Menus", window, cx).all_called("All Types"));
         let mut view = MapView {
             under: part(Self::under, cx),
             ships: cx.new(|_| Ships::new(ships)),
@@ -1331,6 +1332,7 @@ impl MapView {
     fn kind_checked(&self, checked: Checked, cx: &mut Context<Self>) {
         let of = |line: usize| kind_lines()[line].1.to_vec();
         self.state.update(cx, |map, cx| match checked {
+            Checked::All(on) => map.list_places(kinds::all().collect(), on, cx),
             Checked::Switch(line, on) => map.list_places(of(line), on, cx),
             Checked::Only(line) => {
                 map.list_places(kinds::all().collect(), false, cx);
