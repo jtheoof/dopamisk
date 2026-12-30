@@ -11,10 +11,11 @@ use crate::clock::ago;
 use crate::intel::popup::{Popup, Row, What};
 use crate::intel::wormholes::Wormhole;
 use crate::map::colors::WORMHOLE;
+use crate::map::status::Holder;
 use crate::map::watch::Eye;
-use crate::panel::kit::{icons, HelpIcon, Tip as _, Truncated};
+use crate::panel::kit::{icons, HelpIcon, NameLink, Tip as _, Truncated};
 use crate::panel::screens::intel_card::{
-    bell, count, friendly, inked, line, link_to, named, rows, which_alerts, worst, Look, ROW,
+    bell, count, friendly, line, link_to, named, rows, which_alerts, worst, Look, ROW,
 };
 use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::{Rgb, Tokens};
@@ -25,7 +26,8 @@ use crate::standings::sides::Crowd;
 pub struct Head {
     /// Its index in the universe.
     pub system: usize,
-    pub holder: Option<SharedString>,
+    /// With their name.
+    pub holder: Option<(Holder, SharedString)>,
     pub jumps: Option<u32>,
     /// My characters there: "Ana is", "Ana, Bors are".
     pub mine: Option<SharedString>,
@@ -229,37 +231,45 @@ pub fn rule(t: &Tokens) -> Div {
     line.mb(size::S4)
 }
 
-/// The system, its security and who holds it. A click opens its page.
+/// The system with its security, and who holds it: each leads to its page.
 pub fn title(head: &Head, look: &Look, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let t = look.t;
     let system = &look.data.systems[head.system];
-    // Who holds it may be cut off.
-    let mut tip = "The kills here, on zKillboard".to_string();
-    if let Some(holder) = &head.holder {
-        tip = format!("Held by {holder}\n{tip}");
-    }
+    let tip = "The kills here, on zKillboard";
     // One of its rows may lead to the same page.
-    let (title, _) = window.with_id("title", |window| {
+    let (place, _) = window.with_id("title", |window| {
         let page = Page::System(system.id);
-        let said = format!("{}, {}", system.name, tip.replace('\n', ". "));
+        let said = format!("{}, {tip}", system.name);
         link_to(page, said, line().group(ROW), look, window, cx)
     });
-    let title = title
+    let place = place
         .cursor_pointer()
         .hover(|s| s.bg(color(t.hover)))
         .active(|s| s.bg(color(t.pressed)))
         .tip(tip)
-        .child(named(head.system, look))
-        .children(head.holder.clone().map(|holder| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_right()
-                .map(|d| inked(d, t.text_secondary, t))
-                .child(holder)
-        }));
-    div().id("title").flex().flex_col().child(title)
+        .child(named(head.system, look));
+    let holder = head.holder.as_ref().map(|(holder, name)| {
+        let shown = div().min_w_0().truncate().child(name.clone());
+        let Some(url) = holder.on_dotlan(name) else {
+            return shown.into_any_element();
+        };
+        let said = format!("Held by {name}, on Dotlan");
+        // It may be cut off.
+        let link = NameLink::new("holder", url, said, shown).tip(format!("{name} on Dotlan"));
+        let link = if look.keys { link.tab_stop() } else { link };
+        link.into_any_element()
+    });
+    let holder = div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .justify_end()
+        .px(size::S8)
+        .text_color(color(t.text_secondary))
+        .children(holder);
+    (div().id("title").flex().items_center())
+        .child(place)
+        .child(holder)
 }
 
 /// Closes the popup. Not a button of the kit: those are bigger than a row.

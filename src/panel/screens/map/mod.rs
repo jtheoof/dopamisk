@@ -1155,7 +1155,11 @@ impl Map {
     fn head(&self, system: usize, cx: &gpui::App) -> popup::Head {
         let intel = self.shared.intel.read(cx);
         let holders = self.status.holders.as_ref();
-        let holder = holders.and_then(|h| self.status.names.get(h.get(&system)?));
+        let holder = holders.and_then(|holders| {
+            let holder = *holders.get(&system)?;
+            let name = self.status.names.get(&holder)?;
+            Some((holder, name.clone().into()))
+        });
         let mine = intel.positions.iter().filter(|(_, at)| *at == system);
         let mine: Vec<&str> = mine.map(|(name, _)| name.as_str()).collect();
         let heard = self.intel.get(&system);
@@ -1172,7 +1176,7 @@ impl Map {
             watch: self.watch(system, cx),
             bridge: self.bridge_of(system),
             wormhole: hole.cloned(),
-            holder: holder.map(|h| h.clone().into()),
+            holder,
             jumps: intel.jumps.get(&system).copied(),
             mine: (!mine.is_empty()).then(|| {
                 let are = if mine.len() == 1 { "is" } else { "are" };

@@ -3,6 +3,7 @@
 
 use crate::eve_api::Api;
 use crate::eve_data::universe::Universe;
+use crate::pilots::Page;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -32,6 +33,28 @@ impl Holder {
     pub fn id(self) -> u64 {
         match self {
             Holder::Faction(id) | Holder::Alliance(id) => id,
+        }
+    }
+
+    /// Its page on Dotlan. A faction has none, but its corporations are listed
+    /// under its `name`, as EVE says it.
+    pub fn on_dotlan(self, name: &str) -> Option<String> {
+        match self {
+            Holder::Alliance(id) => Page::Alliance(id).on_dotlan(),
+            Holder::Faction(_) if name.is_empty() => None,
+            Holder::Faction(_) => {
+                let mut at = String::new();
+                for byte in name.bytes() {
+                    match byte {
+                        b' ' => at.push('_'),
+                        b if b.is_ascii_alphanumeric() || b"-._~'".contains(&b) => {
+                            at.push(b.into())
+                        }
+                        b => at.push_str(&format!("%{b:02X}")),
+                    }
+                }
+                Some(format!("https://evemaps.dotlan.net/npc#{at}"))
+            }
         }
     }
 }
@@ -201,6 +224,23 @@ impl Timer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_holds_a_system_is_on_dotlan() {
+        let alliance = Holder::Alliance(99_000_001).on_dotlan("Example Alliance");
+        let wanted = "https://evemaps.dotlan.net/alliance/99000001";
+        assert_eq!(alliance.unwrap(), wanted);
+        let faction = |name| Holder::Faction(500_018).on_dotlan(name);
+        let wanted = "https://evemaps.dotlan.net/npc#Mordu's_Legion_Command";
+        assert_eq!(faction("Mordu's Legion Command").unwrap(), wanted);
+        // Nothing in a name leads elsewhere.
+        let odd = faction("A/b?c#d \"é").unwrap();
+        assert_eq!(
+            odd,
+            "https://evemaps.dotlan.net/npc#A%2Fb%3Fc%23d_%22%C3%A9"
+        );
+        assert_eq!(faction(""), None);
+    }
 
     #[test]
     fn reads_the_answers() {
