@@ -25,7 +25,9 @@ Nobody tells when a mined out site is back: once its time is over, Dopamisk
 shows it as available again and says "back by now", as nobody has seen it yet.
 "Back in 4h 21m at most" means that nobody said when it was mined out: it can
 be sooner. And "could be there" means that the system has the site, but not
-whether it's mined out: these systems have a hollow dot.
+whether it's mined out: these systems have a hollow dot. If everything in a
+system is mined out, its dot is dim. Point at the system to see when its sites
+are back.
 
 ## What you copy
 
