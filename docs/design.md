@@ -1017,8 +1017,10 @@ open").
 At its right an item can show whom it's for, as small portraits, or say its
 type ("Fortizar"), in `text-secondary`, mixed 15 % to `text` to
 read on `surface-menu`. A menu is 400 px wide at most: what's at the
-right is cut with "…" first, then the name, and a tooltip has all of it. A submenu too high for the window scrolls; with no room at either
-side it goes under its item, or over it.
+right is cut with "…" first, then the name, and a tooltip has all of it. Only
+why an item can't be used is never cut: the name gives way. A submenu too high
+for the window scrolls; with no room at either side it goes under its item, or
+over it.
 
 **Whose route.** Set Destination, Add Waypoint and Clear Route are for the
 characters that are ticked: one choice for all of Dopamisk, kept, and everyone
