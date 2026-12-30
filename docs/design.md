@@ -563,13 +563,13 @@ shown, or else "Could be there".
 | figure | 30 | 21 | `text-strong` | the one number a window is about (Mining: what's left, in ISK) |
 | count | 12 | about 8 | `text`, `primary` for characters | how many of something, on the map's plates; where a project is and who else contributed, on its card |
 | card title | 17.5 | 12 | `text-strong`, bold | a project's name on its card, a corporation's over its projects: Opportunities only |
-| part | 18 | 13 | `text` | the title over a part of a page, and how many there are: Opportunities only |
+| part | 18 | 13 | `text` | the title over a part of a page, and how many there are: Opportunities, and a contract's page |
 
   An earlier reading of the sizes (12 / 13 / 13 / 18 / 22) left every
   capital 1 to 2 px short of the client's.
 - **Weight:** headers are regular weight, not bold. Bold is for names
   inside a sentence ("commanded by **Ana Prime**"). Opportunities has bold
-  titles, as the game's window does.
+  titles, as the game's window does, and so does a contract's page.
 - **Case:** Title Case, as in EVE, for window titles, tabs, section
   headers, form labels, buttons and menu items ("Reset Graphics
   Settings", "Copy Settings", "Stop EVE Clients"). Sentence case for
@@ -653,8 +653,8 @@ or characters, never for going from page to page.
 
 **Main Window.** What `dopamisk start` opens when there's no dock: a
 small window with the app's name and a list, the features first (Map,
-Intel, Intel Scanner, Notifications, Mining, Opportunities, Assets, until the
-player changes it), a divider, "Settings" and "About", a divider, "Quit". An entry is an icon (24 px) and
+Intel, Intel Scanner, Notifications, Mining, Opportunities, Contracts,
+Assets, until the player changes it), a divider, "Settings" and "About", a divider, "Quit". An entry is an icon (24 px) and
 a label at header size, 40 px high and 44 apart, inset 12 px, as in the
 sidebar of the client's settings (`145722`, where they're 44 and 48).
 Hover: `hover`. One whose window is open has the 1 px `selected-bar` on its
@@ -692,8 +692,8 @@ leads back to it is over both columns and doesn't scroll.
 along an edge of a monitor, clear of the desktop's own bars, with a 1 px
 `border-field` on its inner side. Items are 44 px high with 4 px between
 them, a 24 px icon each, the features first, in the Main Window's order
-(Map, Intel, Intel Scanner, Notifications, Mining, Opportunities, Assets,
-until the player changes it), then a `divider` and "Settings". An open window has a 1 px `selected-bar` at
+(Map, Intel, Intel Scanner, Notifications, Mining, Opportunities, Contracts,
+Assets, until the player changes it), then a `divider` and "Settings". An open window has a 1 px `selected-bar` at
 the screen's edge; the one with the focus has the `selected` fill as
 well, and its icon in `text-strong`. Hover: `hover`. The name is in a
 tooltip beside the bar. Every icon is a window's: no icon opens anything
@@ -920,6 +920,7 @@ taken:
 | Close … ("Close V-3YG7") | puts away a window, a tab or a panel; one a Show … button opened is put away by Hide … ("Hide Intel List") | its cross, at its top right (on a tab, at its right end); a box opened by a button: where that button was ("Close the Box"); several at once ("Close Other Scans", "Close All Scans"): the window's `⋮` |
 | Dismiss | puts away a message once read | its cross, or after the message |
 | Set Destination, Add Waypoint, Clear Route | change the route in the game of the characters ticked in their submenu | the menu of a system (map, its list, its card) and of a place in Assets or Opportunities, in that order; the first with the `map-pin` icon. Set Destination alone is also a button on a project's page: with one place and one character in the game it does it at once, or else it opens this menu |
+| Open Contract | opens its page in Contracts | first in the menu that the keyboard opens on a row about one in Notifications, where the mouse has the row itself |
 | Copy Text | copies a mail without its links | the menu of an opened mail, first, with the `copy` icon |
 | Open in Browser, Copy Address | follow a link in a mail, or copy where it leads | the menu of that link, in that order |
 | Copy Name | copies a system's name, or a mining session's, for a bookmark in EVE | a system's menu, or the session's tab's, with the `copy` icon |
@@ -1815,7 +1816,7 @@ Every window remembers where one has been in it, as EVE does for what
 one looks up in its information window. The mouse's side buttons go back
 and forward, anywhere in the window, and so do Alt+Left and Alt+Right.
 There are no arrows for it: they'd be clutter. Only Opportunities has « and »,
-as the game's window does. A side button that switches
+as the game's window does, and a contract's page. A side button that switches
 EVE clients does only that, and so do the keys if they're a shortcut.
 
 - A **step** is going somewhere, whatever led there: another tab of
@@ -1856,6 +1857,7 @@ left, by Back as by anything else.
 | Intel | Messages, and the messages of one system |
 | Mining | Sites, each session, and the site opened from the map |
 | Opportunities | each shelf of the rail, on either tab, and each project |
+| Contracts | the list, and each contract |
 | Assets, Notifications | one: nothing to go back to |
 
 The dock and the popups of alerts aren't windows one goes around in.
@@ -2556,7 +2558,8 @@ for what's near and now, and only has the attacks among these.
   One that holds several things is called by the first, a ship if there's one,
   with the rest in its tooltip: "Sabre and 11 more". Below are the other one's
   name and the ISK. A courier says where it goes, and "**2d 22h** to complete".
-  A failed one has what happened in `negative`. A row leads nowhere yet.
+  A failed one has what happened in `negative`. A press opens its page
+  in Contracts.
 - **Mail** has its subject for what happened, and below it who it's from and, if
   it isn't only to the character, to whom. A press opens it under its row, one
   at a time, as long as it is, so that there's one thing to scroll. No mail
@@ -2681,6 +2684,57 @@ window's title, and what only one character could see goes with that
 character's login. Ten minutes after the window closed, all of it is
 forgotten, also if the computer slept meanwhile. In an open window, so is what
 EVE last told of a corporation more than ten minutes ago.
+
+## Contracts
+
+The contracts of the characters who are logged in, all together, in a window
+of its own. Its icon is a scroll. The window's title is always "Contracts":
+never what's in one.
+
+- **Bands** of 24 px part them: Requires Attention, Outstanding, In Progress
+  and Finished, each with how many. At the right are the ISK "to get" and "to
+  pay", and how many couriers are "to deliver". One without contracts isn't
+  there. Finished is folded until it's pressed, but not in a search.
+- **Requires Attention** isn't the game's: it has those of the player's that
+  expired or were rejected, and the couriers that are late.
+- **What ends soonest is first**; in Requires Attention and Finished, what
+  happened last.
+- **A row** is 48 px: the portrait of the player's character (32 px), what the
+  issuer wrote, as people know a contract by it, then what's in it, quieter,
+  and the system in `primary`, which leads to the map; below it the
+  kind and with whom, in `text-secondary`. At the right the ISK, "to get" or
+  "to pay" for that character, the date it was issued, and how long is left.
+  Without anything written, what's in it is in `text-strong`. An auction has its
+  "starting bid", which is in no sum.
+- **Between two of the player's characters** it's one row with both portraits,
+  and in no sum.
+- **Under 680 px** the date it was issued goes. **Under 560 px** the time is
+  under the ISK, and what's in it is on the second line. Both are always there.
+- **Compact Mode**, in the window menu, has one line for each.
+- **Types and Characters** are check lists beside the search, or under it where
+  three fields don't fit, as in Notifications. The types are the game's, in its
+  order: Auction, Courier, Item Exchange. One that EVE sends beyond them is
+  listed while all three are ticked. The bands and their sums only have what's
+  picked.
+- **A press opens its page**, in the game's words:
+  Availability, Buyer Will Pay, Buyer Will Get. What the issuer wrote is its
+  heading, with what's in it and where below. From 880 px on, what's known is
+  in two columns: what and where, then when. What isn't known has no line.
+  What each side gives is a table: the item with its picture (24 px), Qty,
+  Type and, only if there's a blueprint, whether it's an Original or a Copy.
+  Ships are first, then those of a group together. An auction has its bids, the
+  highest first, with who and when. A courier has its Reward and Collateral,
+  beside each other from 880 px on, and Contents, which says that EVE doesn't
+  list what's in it.
+- **Whatever an issuer wrote** is a stranger's: plain text, on one line, cut
+  where it doesn't fit, with all of it in the tooltip.
+- **A search** finds any item in a contract, also what the issuer wants for it.
+  Such a row has the items found in place of what's in it: "3 Scourge Light
+  Missile and 2 more". On its page they're first in the table.
+- **What's in them** is asked for the rows in sight first, then for all others,
+  and slowly, so that Notifications never waits for it. Until then a row has
+  its kind for a name. A search says below the list how many it can't look
+  into yet: "Still reading 4 contracts".
 
 ## Responsiveness
 

@@ -2,11 +2,11 @@
 //! accepted, or expired. EVE has no list of what happened to them, but says
 //! when it did. Everything here waits for the network.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 
-use super::{Contract, Item, Kind, Status, COURIER};
+use super::{Bid, Contract, Item, Kind, Status};
 use crate::eve_api::{in_parallel, Api, Called};
 use crate::eve_data;
 use crate::eve_login::{Logins, Problem};
@@ -14,6 +14,7 @@ use crate::eve_notifications::load::{Answer, Who};
 use crate::eve_notifications::message::{grouped, picture_of, type_name, Message, Timer};
 use crate::eve_notifications::personal::{self, Learned, CONTRACT};
 use crate::eve_notifications::words::Words;
+use crate::pilots::pictures::{Look, Picture};
 
 /// Of how many contracts it's asked at once what's in them, for all
 /// characters: each is a question of its own. The others' turn is the next
@@ -31,9 +32,17 @@ const DAY: i64 = 86_400;
 pub trait Eve: Sync {
     fn contracts(&self, character: u64) -> Result<Vec<Contract>, Problem>;
     fn items(&self, character: u64, contract: u64) -> Result<Option<Vec<Item>>, Problem>;
+    fn bids(&self, character: u64, contract: u64) -> Result<Option<Vec<Bid>>, Problem>;
     fn names(&self, ids: &[u64]) -> Called;
-    /// The ID of the system it's in.
-    fn structure(&self, character: u64, id: u64) -> Result<u32, Problem>;
+    fn structure(&self, character: u64, id: u64) -> Result<Place, Problem>;
+}
+
+/// A structure: what it's called, and the ID of the system it's in.
+#[derive(Deserialize)]
+pub struct Place {
+    pub name: String,
+    #[serde(rename = "solar_system_id")]
+    pub system: u32,
 }
 
 /// The real one.
@@ -48,17 +57,16 @@ impl Eve for Esi {
         super::items(Logins::shared(), character, contract)
     }
 
+    fn bids(&self, character: u64, contract: u64) -> Result<Option<Vec<Bid>>, Problem> {
+        super::bids(Logins::shared(), character, contract)
+    }
+
     fn names(&self, ids: &[u64]) -> Called {
         Api::shared().named(ids)
     }
 
-    fn structure(&self, character: u64, id: u64) -> Result<u32, Problem> {
-        #[derive(Deserialize)]
-        struct Place {
-            solar_system_id: u32,
-        }
-        let found: Place = Logins::shared().structure(character, id)?;
-        Ok(found.solar_system_id)
+    fn structure(&self, character: u64, id: u64) -> Result<Place, Problem> {
+        Logins::shared().structure(character, id)
     }
 }
 
@@ -132,7 +140,7 @@ fn happened(c: &Contract, me: u64, learned: &mut Learned, now: i64) -> Vec<(Happ
 }
 
 /// Until when a courier that was accepted has to be there.
-fn due(c: &Contract) -> Option<i64> {
+pub fn due(c: &Contract) -> Option<i64> {
     let days = c.days_to_complete.filter(|days| (1..=365).contains(days))?;
     Some(c.accepted()? + days * DAY)
 }
@@ -149,7 +157,7 @@ fn other(c: &Contract, what: Happened, me: u64) -> (&'static str, u64) {
 }
 
 /// Where it's to be found, or brought.
-fn place(c: &Contract) -> Option<u64> {
+pub fn place(c: &Contract) -> Option<u64> {
     match c.kind {
         Kind::Courier => c.end.or(c.start),
         _ => c.start.or(c.end),
@@ -207,28 +215,35 @@ pub fn ask(
     events.sort_by_key(|e| std::cmp::Reverse(e.at));
     let others = events.iter().map(|e| other(e.contract, e.what, e.who.id).1);
     learned.learn_names(others, |ids| eve.names(ids));
-    learn_places(eve, &events, learned);
+    let may_ask = events.iter().filter(|e| e.who.structures);
+    let places = may_ask.filter_map(|e| Some((e.who.id, place(e.contract)?)));
+    learn_places(eve, places, learned);
     learn_contents(eve, &events, learned);
+    learn_types(eve, learned);
     let told = events.iter().map(|e| message(e, learned)).collect();
     personal::sort(told, known, &mut answer);
     answer
 }
 
-fn learn_places(eve: &impl Eve, events: &[Event], learned: &mut Learned) {
+/// Ask where these are, each a structure with who may ask for it, unless it's
+/// known.
+pub fn learn_places(
+    eve: &impl Eve,
+    places: impl Iterator<Item = (u64, u64)>,
+    learned: &mut Learned,
+) {
     let (mut asked, mut refused) = (HashSet::new(), 0);
-    for event in events.iter().filter(|e| e.who.structures) {
-        let Some(id) = place(event.contract).filter(|id| *id >= STRUCTURES) else {
-            continue;
-        };
+    for (who, id) in places.filter(|(_, id)| *id >= STRUCTURES) {
         if asked.len() >= MOST || refused >= REFUSED {
             break;
         }
         if learned.places.contains_key(&id) || !asked.insert(id) {
             continue;
         }
-        match eve.structure(event.who.id, id) {
-            Ok(system) => {
-                learned.places.insert(id, Some(system));
+        match eve.structure(who, id) {
+            Ok(place) => {
+                learned.places.insert(id, Some(place.system));
+                learned.names.structures.insert(id, place.name);
                 continue;
             }
             Err(Problem::Forbidden | Problem::Nothing) => {
@@ -238,6 +253,24 @@ fn learn_places(eve: &impl Eve, events: &[Event], learned: &mut Learned) {
         }
         refused += 1;
     }
+}
+
+/// The system of a station or a structure.
+pub fn system_of(id: u64, learned: &Learned) -> Option<usize> {
+    let universe = eve_data::universe();
+    match learned.places.get(&id) {
+        Some(system) => universe.with_id((*system)?),
+        None => universe.of_station(id),
+    }
+}
+
+/// Ask for the names of the items in contracts that aren't among ours: those
+/// are as old as the last look at EVE's data.
+pub fn learn_types(eve: &impl Eve, learned: &mut Learned) {
+    let items = learned.contents.values().flatten().flatten();
+    let new = items.map(|item| item.kind);
+    let new: HashSet<u64> = new.filter(|id| type_name(*id).is_none()).collect();
+    learned.learn_names(new, |ids| eve.names(ids));
 }
 
 fn learn_contents(eve: &impl Eve, events: &[Event], learned: &mut Learned) {
@@ -266,14 +299,8 @@ fn learn_contents(eve: &impl Eve, events: &[Event], learned: &mut Learned) {
     }
 }
 
-/// What it's called by what's in it, and all of that if it's more: "Sabre and
-/// 11 more".
-fn contents(items: &[Item]) -> Option<(String, Vec<String>)> {
-    let given = |i: &&Item| i.is_included;
-    let mut all: Vec<&Item> = items.iter().filter(given).collect();
-    if all.is_empty() {
-        all = items.iter().collect();
-    }
+/// These by their types, with how many there are of each: a ship first.
+fn by_type<'a>(all: impl Iterator<Item = &'a Item>) -> Vec<(u64, u64)> {
     let mut each: Vec<(u64, u64)> = Vec::new();
     for item in all {
         match each.iter_mut().find(|(kind, _)| *kind == item.kind) {
@@ -285,28 +312,141 @@ fn contents(items: &[Item]) -> Option<(String, Vec<String>)> {
     let types = eve_data::types();
     let is_ship = |id: u64| u32::try_from(id).is_ok_and(|id| types.is_ship(id));
     each.sort_by_key(|(kind, _)| !is_ship(*kind));
-    let name = |kind: u64| type_name(kind).unwrap_or_else(|| "Something new".into());
-    let lines = |of: &[(u64, u64)]| -> Vec<String> {
-        let line =
-            |(kind, count): &(u64, u64)| format!("{} {}", grouped(*count as f64), name(*kind));
-        of.iter().map(line).collect()
+    each
+}
+
+fn name(kind: u64, learned: &Learned) -> String {
+    let name = type_name(kind).or_else(|| learned.names.all.get(&kind).cloned());
+    name.unwrap_or_else(|| "Unknown item".into())
+}
+
+/// "4,000 Scourge Light Missile", for each.
+fn lines(of: &[(u64, u64)], learned: &Learned) -> Vec<String> {
+    let line =
+        |(kind, count): &(u64, u64)| format!("{} {}", grouped(*count as f64), name(*kind, learned));
+    of.iter().map(line).collect()
+}
+
+/// So many of an item in a contract.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Thing {
+    pub name: String,
+    pub count: u64,
+    /// "Interdictor". Empty: it isn't known.
+    pub group: &'static str,
+    /// For a blueprint, if EVE says which of the two it is.
+    pub print: Option<Print>,
+    pub picture: Option<Picture>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Print {
+    Original,
+    Copy,
+}
+
+impl Print {
+    pub fn name(self) -> &'static str {
+        match self {
+            Print::Original => "Original",
+            Print::Copy => "Copy",
+        }
+    }
+}
+
+/// All that its issuer gives, or else all that they want: ships first, then
+/// those of a group together.
+pub fn things(items: &[Item], given: bool, learned: &Learned) -> Vec<Thing> {
+    let types = eve_data::types();
+    let mut each: HashMap<(u64, Option<Print>), Thing> = HashMap::new();
+    for item in items.iter().filter(|item| item.is_included == given) {
+        let kind = u32::try_from(item.kind).ok();
+        let group = kind.and_then(|kind| types.group_of(kind));
+        let category = group.and_then(|group| types.category_name(group.category));
+        let name = name(item.kind, learned);
+        let is_blueprint = match category {
+            Some(category) => category == "Blueprint",
+            None => name.ends_with(" Blueprint"),
+        };
+        let print = match item.raw_quantity {
+            Some(-1) if is_blueprint => Some(Print::Original),
+            Some(-2) if is_blueprint => Some(Print::Copy),
+            _ => None,
+        };
+        let look = match print {
+            Some(Print::Copy) => Look::BlueprintCopy,
+            _ if is_blueprint => Look::Blueprint,
+            _ if category == Some("Ancient Relics") => Look::Relic,
+            _ => Look::Icon,
+        };
+        let thing = each.entry((item.kind, print)).or_insert_with(|| Thing {
+            name,
+            count: 0,
+            group: group.map_or("", |group| &group.name),
+            print,
+            picture: kind.map(|kind| Picture::Private(look, kind.into())),
+        });
+        thing.count = thing.count.saturating_add(item.quantity);
+    }
+    let is_ship = |kind: u64| u32::try_from(kind).is_ok_and(|kind| types.is_ship(kind));
+    let mut each: Vec<_> = each.into_iter().collect();
+    each.sort_by(|((a, _), one), ((b, _), other)| {
+        let key = |kind, of: &Thing| (!is_ship(kind), of.group, of.print.map(Print::name));
+        let by_name = one.name.cmp(&other.name);
+        let (one, other) = (key(*a, one), key(*b, other));
+        (one.0, one.1)
+            .cmp(&(other.0, other.1))
+            .then(by_name)
+            .then(one.2.cmp(&other.2))
+    });
+    each.into_iter().map(|(_, thing)| thing).collect()
+}
+
+/// The items called like `term`, which is in small letters, whoever gives
+/// them: "3 Scourge Light Missile and 2 more", and all of those if it's more.
+pub fn found(items: &[Item], term: &str, learned: &Learned) -> Option<(String, Vec<String>)> {
+    let mut each = by_type(items.iter());
+    each.retain(|(kind, _)| name(*kind, learned).to_lowercase().contains(term));
+    let (first, count) = *each.first()?;
+    let mut title = match count {
+        1 => name(first, learned),
+        _ => lines(&each[..1], learned).remove(0),
     };
+    if each.len() == 1 {
+        return Some((title, Vec::new()));
+    }
+    title += &format!(" and {} more", each.len() - 1);
+    Some((title, some_lines(&each, learned)))
+}
+
+/// The first ones of these, and how many more there are.
+fn some_lines(each: &[(u64, u64)], learned: &Learned) -> Vec<String> {
+    // One more takes no more room than to say so.
+    let shown = match each.len() > LISTED + 1 {
+        true => LISTED,
+        false => each.len(),
+    };
+    let mut all = lines(&each[..shown], learned);
+    if shown < each.len() {
+        all.push(format!("{} more", each.len() - shown));
+    }
+    all
+}
+
+/// What it's called by what's in it, and all of that if it's more: "Sabre and
+/// 11 more".
+pub fn contents(items: &[Item], learned: &Learned) -> Option<(String, Vec<String>)> {
+    let mut each = by_type(items.iter().filter(|i| i.is_included));
+    if each.is_empty() {
+        each = by_type(items.iter());
+    }
     match &each[..] {
         [] => None,
-        [(kind, 1)] => Some((name(*kind), Vec::new())),
-        [_] => Some((lines(&each).remove(0), Vec::new())),
+        [(kind, 1)] => Some((name(*kind, learned), Vec::new())),
+        [_] => Some((lines(&each, learned).remove(0), Vec::new())),
         [(kind, _), rest @ ..] => {
-            let title = format!("{} and {} more", name(*kind), rest.len());
-            // One more takes no more room than to say so.
-            let shown = match each.len() > LISTED + 1 {
-                true => LISTED,
-                false => each.len(),
-            };
-            let mut all = lines(&each[..shown]);
-            if shown < each.len() {
-                all.push(format!("{} more", each.len() - shown));
-            }
-            Some((title, all))
+            let title = format!("{} and {} more", name(*kind, learned), rest.len());
+            Some((title, some_lines(&each, learned)))
         }
     }
 }
@@ -322,24 +462,13 @@ fn message(event: &Event, learned: &Learned) -> Message {
     let mut message = Message::bare(id, *at, what.kind(), personal::told(who));
     message.about = Some(c.id);
     let inside = learned.contents.get(&c.id).and_then(Option::as_deref);
-    let (title, all) = inside.and_then(contents).unwrap_or_else(|| {
-        let kind = match c.kind {
-            Kind::Courier => COURIER,
-            Kind::Auction => "Auction",
-            Kind::Loan => "Loan",
-            Kind::ItemExchange => "Item Exchange",
-            Kind::Unknown => "Contract",
-        };
-        (kind.into(), Vec::new())
-    });
+    let (title, all) = inside
+        .and_then(|items| contents(items, learned))
+        .unwrap_or_else(|| (c.kind.name().into(), Vec::new()));
     (message.what, message.contents) = (Some(title.into()), all);
-    let universe = eve_data::universe();
-    message.system = place(c).and_then(|id| match learned.places.get(&id) {
-        Some(system) => universe.with_id((*system)?),
-        None => universe.of_station(id),
-    });
+    message.system = place(c).and_then(|id| system_of(id, learned));
     let (label, other) = other(c, *what, who.id);
-    message.picture = picture_of(other);
+    message.picture = picture_of(other).map(Picture::private);
     let name = learned.names.of(other).map(|name| name.after(label));
     let isk = |label: &str, isk: Option<f64>| {
         let isk = isk.filter(|isk| *isk > 0.)?;
@@ -378,6 +507,7 @@ mod tests {
     const NOW: i64 = 1_796_896_800;
     const JITA: u64 = 60_003_760;
     const HOME: u64 = 1_000_000_000_001;
+    const SABRE_BLUEPRINT: u64 = 22_457;
 
     #[derive(Default)]
     struct Fake {
@@ -412,6 +542,9 @@ mod tests {
             let drake = json!([{"type_id": 24698, "quantity": 1, "is_included": true}]);
             Ok(Some(serde_json::from_value(drake).unwrap()))
         }
+        fn bids(&self, _: u64, _: u64) -> Result<Option<Vec<Bid>>, Problem> {
+            Ok(None)
+        }
         fn names(&self, ids: &[u64]) -> Called {
             self.note(format!("names of {}", ids.len()));
             let ben = Named {
@@ -424,9 +557,12 @@ mod tests {
                 unknown: Vec::new(),
             }
         }
-        fn structure(&self, _: u64, id: u64) -> Result<u32, Problem> {
+        fn structure(&self, _: u64, id: u64) -> Result<Place, Problem> {
             self.note(format!("structure {id}"));
-            Ok(30_001_161)
+            Ok(Place {
+                name: "HED-GP - Teapot Works".into(),
+                system: 30_001_161,
+            })
         }
     }
 
@@ -613,9 +749,11 @@ mod tests {
             kind,
             quantity,
             is_included,
+            raw_quantity: None,
         };
-        assert!(contents(&[]).is_none());
-        let of = |items: &[Item]| contents(items).unwrap();
+        let learned = Learned::default();
+        assert!(contents(&[], &learned).is_none());
+        let of = |items: &[Item]| contents(items, &learned).unwrap();
         assert_eq!(of(&[item(34, 400_000, true)]).0, "400,000 Tritanium");
         // The ship first, and only what's given.
         let (title, all) = of(&[
@@ -628,9 +766,105 @@ mod tests {
         assert_eq!(all, ["1 Sabre", "15 Tritanium"]);
         // Somebody wants to buy.
         assert_eq!(of(&[item(35, 2, false)]).0, "2 Pyerite");
+        // Which of the two a blueprint is.
+        let print = |raw_quantity| Item {
+            raw_quantity,
+            ..item(SABRE_BLUEPRINT, 1, true)
+        };
+        let all = [
+            print(Some(-2)),
+            print(Some(-1)),
+            print(Some(-2)),
+            print(None),
+        ];
+        let there = things(&all, true, &learned);
+        let said: Vec<_> = there.iter().map(|t| (t.count, t.print)).collect();
+        assert_eq!(
+            said,
+            [
+                (1, None),
+                (2, Some(Print::Copy)),
+                (1, Some(Print::Original))
+            ]
+        );
+        assert!(there.iter().all(|t| t.name == "Sabre Blueprint"));
+        let copy = Picture::Private(Look::BlueprintCopy, SABRE_BLUEPRINT);
+        assert_eq!(there[1].picture, Some(copy));
+        assert!(things(&all, false, &learned).is_empty());
+        let ship = Item {
+            raw_quantity: Some(-1),
+            ..item(22456, 1, false)
+        };
+        let both = [
+            item(34, 7, false),
+            item(35, 1, true),
+            ship,
+            item(34, 5, false),
+        ];
+        let wanted = things(&both, false, &learned);
+        let said: Vec<_> = wanted
+            .iter()
+            .map(|t| (&t.name[..], t.count, t.group))
+            .collect();
+        assert_eq!(
+            said,
+            [("Sabre", 1, "Interdictor"), ("Tritanium", 12, "Mineral")]
+        );
+        assert_eq!(wanted[0].print, None, "it's no blueprint");
         let many: Vec<Item> = (34..=41).map(|kind| item(kind, 1, true)).collect();
         let (title, all) = of(&many);
         assert!(title.ends_with(" and 7 more") && all.len() == LISTED + 1);
         assert_eq!(all[LISTED], "4 more");
+    }
+
+    #[test]
+    fn a_name_that_is_not_ours_is_asked_for_once() {
+        const NEW: u64 = 4_000_000_000;
+        struct Newer(Mutex<usize>);
+        impl Eve for Newer {
+            fn contracts(&self, _: u64) -> Result<Vec<Contract>, Problem> {
+                Ok(Vec::new())
+            }
+            fn items(&self, _: u64, _: u64) -> Result<Option<Vec<Item>>, Problem> {
+                Ok(None)
+            }
+            fn bids(&self, _: u64, _: u64) -> Result<Option<Vec<Bid>>, Problem> {
+                Ok(None)
+            }
+            fn names(&self, ids: &[u64]) -> Called {
+                *self.0.lock().unwrap() += 1;
+                assert_eq!(ids.len(), 2, "the Sabre's is known");
+                let new = Named {
+                    id: NEW,
+                    name: "Example Blueprint".into(),
+                    category: "inventory_type".into(),
+                };
+                Called {
+                    named: vec![new],
+                    unknown: vec![NEW + 1],
+                }
+            }
+            fn structure(&self, _: u64, _: u64) -> Result<Place, Problem> {
+                Err(Problem::Nothing)
+            }
+        }
+        let item = |kind, raw_quantity| Item {
+            kind,
+            quantity: 2,
+            is_included: true,
+            raw_quantity,
+        };
+        let items = vec![item(NEW, Some(-2)), item(NEW + 1, None), item(22456, None)];
+        let mut learned = Learned::default();
+        learned.contents.insert(1, Some(items.clone()));
+        let eve = Newer(Mutex::default());
+        learn_types(&eve, &mut learned);
+        learn_types(&eve, &mut learned);
+        assert_eq!(*eve.0.lock().unwrap(), 1);
+        let there = things(&items, true, &learned);
+        let named = |name: &str| there.iter().find(|t| t.name == name).unwrap();
+        assert_eq!(named("Example Blueprint").print, Some(Print::Copy));
+        assert_eq!(named("Unknown item").group, "");
+        assert_eq!(contents(&items, &learned).unwrap().0, "Sabre and 2 more");
     }
 }

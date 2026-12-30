@@ -15,7 +15,7 @@ pub const CONTRACT: u64 = 1 << 62;
 pub const MAIL: u64 = 1 << 61;
 
 /// What's known by now, to ask only for the rest. In memory only.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Learned {
     pub names: Names,
     /// IDs that ESI doesn't know.

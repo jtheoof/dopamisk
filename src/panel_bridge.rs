@@ -34,6 +34,9 @@ pub enum UiRequest {
     ShowMining,
     /// Show the Notifications window, opened or raised.
     ShowNotifications,
+    /// Show the Contracts window, opened or raised, with a contract's page, by
+    /// its ID.
+    ShowContract(u64),
     /// Show Settings > EVE > Sync, opened or raised.
     ShowSync,
     /// Edit the alert that a notification is from, by its card's ID.

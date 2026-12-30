@@ -54,6 +54,15 @@ pub fn height(compact: bool) -> Pixels {
     }
 }
 
+/// The ID of the contract it's of, which has a page in the Contracts window.
+pub fn contract_of(message: &Message) -> Option<u64> {
+    message.about.filter(|_| message.group == Group::Contracts)
+}
+
+pub fn show_contract(id: u64) {
+    panel_bridge::request(UiRequest::ShowContract(id));
+}
+
 /// What the rows are drawn from.
 pub struct Drawing<'a> {
     pub view: &'a Entity<NotificationsView>,
@@ -82,8 +91,11 @@ impl Drawing<'_> {
         let (row, opens) = match &**line {
             Line::Attack(attack) => (attack.first.id, !attack.others.is_empty()),
             Line::Similar(similar) => (similar.first.id, true),
-            Line::One(message) => (message.id, message.group == Group::Mail),
-            Line::Of { message, .. } => (!message.id, false),
+            Line::One(message) => (
+                message.id,
+                matches!(message.group, Group::Contracts | Group::Mail),
+            ),
+            Line::Of { message, .. } => (!message.id, contract_of(message).is_some()),
             _ => (0, false),
         };
         let lit = self.this.has_menu(row) || (opens && pointed);
@@ -103,7 +115,7 @@ impl Drawing<'_> {
                 message,
                 titled,
                 says,
-            } => self.of(message, *titled, says.clone()),
+            } => self.of(message, *titled, says.clone(), over),
             Line::More { group, count } => self.more(*group, *count),
         }
     }
@@ -171,9 +183,10 @@ impl Drawing<'_> {
             .child(self.faces(message.id, &message.to))
             .child(self.time(message.time));
         let id = message.id;
-        match is_mail {
-            true => self.pressed(row, id, over, move |view, cx| view.read_mail(id, cx)),
-            false => row.into_any_element(),
+        match contract_of(message) {
+            _ if is_mail => self.pressed(row, id, over, move |view, cx| view.read_mail(id, cx)),
+            Some(contract) => self.pressed(row, id, over, move |_, _| show_contract(contract)),
+            None => row.into_any_element(),
         }
     }
 
@@ -388,7 +401,13 @@ impl Drawing<'_> {
             .text_color(color(self.t.text))
     }
 
-    fn of(&self, message: &Rc<Message>, titled: bool, says: Option<Words>) -> AnyElement {
+    fn of(
+        &self,
+        message: &Rc<Message>,
+        titled: bool,
+        says: Option<Words>,
+        over: Entity<bool>,
+    ) -> AnyElement {
         let day = day_words(message.time.div_euclid(86_400), self.now);
         let at = format!("{day}, {}", clock(message.time));
         let timer = message.timer.as_ref().filter(|timer| timer.at > self.now);
@@ -402,7 +421,8 @@ impl Drawing<'_> {
         // The newest is in the row above as well.
         let of = !message.id;
         let line = self.named(("details", of as usize), &details, of);
-        self.below(Some(of))
+        let row = self
+            .below(Some(of))
             .when_some(self.this.landing(message.id), |d, focus| {
                 let ring = self
                     .landed
@@ -413,10 +433,13 @@ impl Drawing<'_> {
             .child(
                 (div().flex_1().min_w_0())
                     .text_color(color(self.t.text_secondary))
-                    .child(self.stop(of, &[&details], line)),
+                    .child(self.stop(of, contract_of(message), &[&details], line)),
             )
-            .child(self.faces(message.id, &message.to))
-            .into_any_element()
+            .child(self.faces(message.id, &message.to));
+        match contract_of(message) {
+            Some(contract) => self.pressed(row, of, over, move |_, _| show_contract(contract)),
+            None => row.into_any_element(),
+        }
     }
 
     fn more(&self, group: u64, count: usize) -> AnyElement {
@@ -433,7 +456,7 @@ impl Drawing<'_> {
         let side = picture(self.own.compact);
         let ink = color(self.t.text_secondary);
         let instead = match there {
-            Some(Picture::Pilot(_)) => icons::portrait(),
+            Some(picture) if picture.is_pilot() => icons::portrait(),
             _ => Icon::new(match group {
                 Group::Contracts => icons::CONTRACT,
                 Group::Mail => icons::MAIL,
@@ -466,6 +489,8 @@ impl Drawing<'_> {
             (false, false) => t.text_strong,
         };
         let id = message.id as usize;
+        // A press on one that has others in it does something else.
+        let contract = contract_of(message).filter(|_| caret.is_none());
         let aside = if attack { t.text } else { t.text_secondary };
         let system = message.system.map(|system| {
             let system = &eve_data::universe().systems[system];
@@ -529,7 +554,7 @@ impl Drawing<'_> {
             .children(caret.map(|caret| div().flex_none().child(caret)));
         let names: Vec<&Words> = message.what.iter().chain([&details]).collect();
         let over = self.over(message.id, first, &details, aside);
-        self.stop(message.id, &names, over)
+        self.stop(message.id, contract, &names, over)
     }
 
     /// Structures that a corporation was handed, whichever they are.
@@ -554,7 +579,7 @@ impl Drawing<'_> {
             }))
             .child(div().flex_none().child(caret));
         let over = self.over(given.id, first, &below, t.text_secondary);
-        self.stop(given.id, &[to, &below], over)
+        self.stop(given.id, None, &[to, &below], over)
     }
 
     /// The first line over the details, or beside them in a compact list.
@@ -614,8 +639,9 @@ impl Drawing<'_> {
         )
     }
 
-    /// Around the names of a row: they're one stop for the keyboard.
-    fn stop(&self, of: u64, all: &[&Words], child: impl IntoElement) -> Div {
+    /// Around the names of a row: they're one stop for the keyboard, which
+    /// also leads to the `contract` it's about.
+    fn stop(&self, of: u64, contract: Option<u64>, all: &[&Words], child: impl IntoElement) -> Div {
         let mut named: Vec<(String, Page)> = Vec::new();
         for (name, page) in all.iter().flat_map(|words| words.names()) {
             if !named.iter().any(|(_, there)| *there == page) {
@@ -623,11 +649,14 @@ impl Drawing<'_> {
             }
         }
         let place = div().flex().flex_1().min_w_0();
-        if named.is_empty() {
+        if named.is_empty() && contract.is_none() {
             return place.child(child);
         }
         let names: Vec<&str> = named.iter().map(|(name, _)| name.as_str()).collect();
-        let said = format!("More on {}", names.join(", "));
+        let said = match names.is_empty() {
+            true => "Open Contract".to_string(),
+            false => format!("More on {}", names.join(", ")),
+        };
         let view = self.view.clone();
         let id = ("names", of as usize);
         place.child(NameStop::new(

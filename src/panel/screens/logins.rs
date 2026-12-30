@@ -61,7 +61,7 @@ const PERMISSIONS: [Permission; 11] = [
     },
     Permission {
         what: "Your contracts",
-        used_by: "Notifications, Alerts",
+        used_by: "Contracts, Notifications, Alerts",
         short: "contracts",
         uses: &[Use::Contracts],
     },
@@ -80,7 +80,7 @@ const PERMISSIONS: [Permission; 11] = [
     Permission {
         what: "Names of structures, which ones a system has, and where Ansiblexes lead",
         used_by: "Assets, Map and its Ansiblex Routes, Notifications, Alerts, Intel, \
-                  Opportunities",
+                  Opportunities, Contracts",
         short: "structures, structure search",
         uses: &[Use::Structures, Use::Search],
     },
@@ -104,7 +104,7 @@ const PERMISSIONS: [Permission; 11] = [
     },
     Permission {
         what: "Set destinations and waypoints",
-        used_by: "Set Destination in Assets, Map and Opportunities, only when you click it",
+        used_by: "Set Destination in the menu of a system or a place, only when you click it",
         short: "waypoints",
         uses: &[Use::Waypoints],
     },

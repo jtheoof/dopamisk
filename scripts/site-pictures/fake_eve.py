@@ -1,4 +1,4 @@
-# A made-up EVE inside the box: it only knows which ship the made-up characters fly, in the box for the Notifications window what it told them, and in the one for Opportunities their corporations' projects. Its key is made here, at each start.
+# A made-up EVE inside the box: it only knows which ship the made-up characters fly, in the box for the Notifications window what it told them, in the one for Contracts those, and in the one for Opportunities their corporations' projects. Its key is made here, at each start.
 import json, os, sys, time, base64, http.server, pathlib
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 from cryptography.hazmat.primitives import hashes
@@ -41,6 +41,9 @@ sys.path.insert(0, "/kit")
 sys.dont_write_bytecode = True
 # Only for the picture of them: the attack would be in Intel and on the map too.
 notes = None
+if os.environ.get("THEME") == "contracts":
+    import notifications as notes
+    import contracts as personal
 if os.environ.get("THEME") == "notifications":
     import notifications as notes
     import personal
@@ -91,7 +94,7 @@ class H(http.server.BaseHTTPRequestHandler):
         told = projects and projects.get(s.path, who(s.headers.get("authorization")))
         if told:
             return s.out(*told)
-        if p[-1] == "notifications" and notes:
+        if p[-1] == "notifications" and os.environ["THEME"] == "notifications":
             return s.out(200, notes.told(p[-2]))
         if notes and (said := personal.get(p)) is not None:
             return s.out(200, said)

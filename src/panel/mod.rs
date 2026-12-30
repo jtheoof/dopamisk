@@ -91,6 +91,7 @@
 mod about;
 mod app;
 mod chrome;
+mod contracts;
 mod crew;
 mod dock;
 mod eve_flags;

@@ -184,7 +184,8 @@ fn message(who: &Who, mail: &Header, at: i64, learned: &Learned) -> Message {
     message.more = [from].into_iter().chain(to(mail, learned)).collect();
     let pilot = learned.names.is.get(&mail.from) == Some(&Is::Pilot);
     let pilot = pilot.then_some(Picture::Pilot(mail.from));
-    message.picture = pilot.or_else(|| picture_of(mail.from));
+    let from = pilot.or_else(|| picture_of(mail.from));
+    message.picture = from.map(Picture::private);
     message.is_read = mail.is_read;
     message
 }

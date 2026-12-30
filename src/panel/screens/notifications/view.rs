@@ -14,6 +14,7 @@ use gpui::{
     Task, Window,
 };
 use gpui_component::Icon;
+use gpui_kit_assets::IconName;
 
 use super::model::{self, Asked, Line, Listed};
 use super::rows::{self, Drawing};
@@ -602,11 +603,18 @@ impl NotificationsView {
     ) {
         self.menu_of = Some(of);
         let menu = self.menu.clone();
+        // The mouse has the row for it.
+        let contract = self.contract(of).filter(|_| by_key.is_some());
+        let contract = contract.map(|id| {
+            let open = move |_: &mut Window, _: &mut App| rows::show_contract(id);
+            MenuItem::new("Open Contract", open).icon(icons::CONTRACT)
+        });
         if let [(_, Page::System(id))] = named[..] {
             let Some(system) = eve_data::universe().with_id(id) else {
                 return;
             };
-            let info = vec![on_map("Show on Map".into(), id)];
+            let info = on_map("Show on Map".into(), id);
+            let info = contract.into_iter().chain([info]).collect();
             let make = system_menu(&self.shared, system, info, window, cx);
             menu.update(cx, |m, cx| m.open_live(make, at, by_key, window, cx));
             return;
@@ -621,7 +629,18 @@ impl NotificationsView {
                 vec![several.iter().map(item).collect()]
             }
         };
+        let groups = contract.map(|open| vec![open]).into_iter().chain(groups);
+        let groups: Groups = groups.filter(|group| !group.is_empty()).collect();
         menu.update(cx, |m, cx| m.open(groups, at, by_key, window, cx));
+    }
+
+    /// The contract that the row `of` is about.
+    fn contract(&self, of: u64) -> Option<u64> {
+        self.rows.all().find_map(|line| match &**line {
+            Line::One(message) if message.id == of => rows::contract_of(message),
+            Line::Of { message, .. } if !message.id == of => rows::contract_of(message),
+            _ => None,
+        })
     }
 
     /// The player looks at the list: they see what's in sight.
@@ -659,22 +678,8 @@ impl NotificationsView {
 
     fn toolbar(&self, window: &Window) -> Div {
         let search = TextInput::new(&self.search).placeholder("Search").search();
-        let search = intel_rows::field(search);
         let (kinds, characters) = (self.kinds.clone(), self.characters.clone());
-        // Without room for three beside each other.
-        let three = size::FIELD_MIN * 3. + size::S8 * 2. + size::S12 * 2.;
-        if content_size(window).width >= three {
-            return intel_rows::toolbar()
-                .child(search)
-                .child(intel_rows::field(kinds))
-                .child(intel_rows::field(characters));
-        }
-        let half = || div().flex_1().min_w_0();
-        let both = div().flex().w_full().gap(size::S8);
-        let both = both.child(half().child(kinds));
-        intel_rows::toolbar()
-            .child(search.w_full())
-            .child(both.child(half().child(characters)))
+        intel_rows::three_fields(search, kinds, characters, window)
     }
 
     /// Whose notifications can't be read, while others' are.
@@ -802,7 +807,7 @@ impl NotificationsView {
                         .into_any_element(),
                 };
                 let why = "Without it, EVE's notifications can't be read.";
-                middle(problem.to_string(), why, open, &t)
+                middle(icons::NOTIFICATIONS, problem.to_string(), why, open, &t)
             }
             Some(lacks) => {
                 let (title, why) = match lacks {
@@ -821,7 +826,7 @@ impl NotificationsView {
                         .on_click(move |_, _, cx| logins.update(cx, |l, cx| l.log_in(cx)))
                         .into_any_element()
                 });
-                middle(title, why, button, &t)
+                middle(icons::NOTIFICATIONS, title, why, button, &t)
             }
             None => {
                 let eve = self.shared.eve.read(cx);
@@ -830,7 +835,13 @@ impl NotificationsView {
                     (false, true) => ("EVE Didn't Answer", "Dopamisk asks again in a few minutes."),
                     (false, false) => ("Asking EVE…", ""),
                 };
-                middle(title, why, div().into_any_element(), &t)
+                middle(
+                    icons::NOTIFICATIONS,
+                    title,
+                    why,
+                    div().into_any_element(),
+                    &t,
+                )
             }
         }
     }
@@ -853,7 +864,7 @@ impl NotificationsView {
     }
 }
 
-fn on_map(label: String, system: u32) -> MenuItem {
+pub fn on_map(label: String, system: u32) -> MenuItem {
     let show = move |_: &mut Window, _: &mut App| {
         panel_bridge::request(UiRequest::ShowOnMap(Some(system)));
     };
@@ -861,7 +872,7 @@ fn on_map(label: String, system: u32) -> MenuItem {
 }
 
 /// What a right click on somebody's name opens.
-fn about(name: &str, page: Page) -> Groups {
+pub fn about(name: &str, page: Page) -> Groups {
     let copied = name.to_string();
     let copy = MenuItem::new("Copy Name", move |_, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
@@ -877,7 +888,8 @@ fn about(name: &str, page: Page) -> Groups {
 }
 
 /// Said in the middle of the window, where the list would be.
-fn middle(
+pub fn middle(
+    icon: IconName,
     title: impl Into<SharedString>,
     why: &'static str,
     below: AnyElement,
@@ -893,7 +905,7 @@ fn middle(
         .p(size::S12)
         .text_center()
         .child(
-            Icon::new(icons::NOTIFICATIONS)
+            Icon::new(icon)
                 .size(size::NAV_ICON)
                 .text_color(color(t.text_secondary)),
         )
