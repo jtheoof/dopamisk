@@ -18,7 +18,7 @@ use std::collections::HashSet;
 use super::draft::{split, typed, Draft, Kind, Step};
 use super::popup::Popups;
 use super::{is_narrow, room, Alerts, Page};
-use crate::alerts::rules::{duration, Happening, MiningEvent, Near, Reported, Sees, Sound};
+use crate::alerts::rules::{duration, Cause, Happening, MiningEvent, Near, Reported, Sees};
 use crate::alerts::sound;
 use crate::eve_data;
 use crate::eve_login::{Known, Reach, Use};
@@ -28,12 +28,12 @@ use crate::notify::Urgency;
 use crate::panel::app::show_screen;
 use crate::panel::kit::{
     column, icons, row, set_text, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, FormRow,
-    HelpIcon, InputEvent, InputState, Link, Note, Radios, Section, StepAction, Tabs, TextInput,
-    Tone, WideChoice,
+    GroupHeader, HelpIcon, InputEvent, InputState, Link, Note, Radios, Section, StepAction, Tabs,
+    TextInput, Tone, WideChoice,
 };
 use crate::panel::screens::display::parse_number;
 use crate::panel::screens::logins::{lacks, without};
-use crate::panel::screens::sound_picker::{Picked, SoundPicker};
+use crate::panel::screens::sound_picker::{Kept, Picked, SoundPicker};
 use crate::panel::screens::threats::{model, Focuses};
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, size, text, tokens};
@@ -108,7 +108,8 @@ pub struct Editor {
     channel: Choices<Choice<Option<String>>>,
     over: Choices<Choice<u32>>,
     pause: Choices<Choice<u32>>,
-    sound: Entity<SoundPicker>,
+    /// For each that sets it off, once it was ticked.
+    sounds: Vec<(Cause, Entity<SoundPicker>)>,
     pilots: Entity<InputState>,
     system: Entity<InputState>,
     opponent: Entity<InputState>,
@@ -215,22 +216,6 @@ impl Editor {
         let channel = choices!(|d: &mut Draft, channel| d.chat.channel = channel);
         let over = choices!(|d: &mut Draft, secs| d.game.over_secs = secs);
         let pause = choices!(|d: &mut Draft, secs| d.set_pause(secs));
-        let kept = match &state.read(cx).page {
-            Page::Form(draft) if draft.id == id => draft.does().sound.clone(),
-            _ => None,
-        };
-        let sound = cx.new(|cx| SoundPicker::new(kept, true, window, cx));
-        subs.push(cx.observe(&sound, |_, _, cx| cx.notify()));
-        subs.push(
-            cx.subscribe(&sound, |this: &mut Self, _, ev: &Picked, cx| match ev {
-                Picked::Chosen(sound) => this.choose(sound.clone(), cx),
-                Picked::Typed(sound) => {
-                    this.change(cx, |d| d.set_sound(Some(sound.clone())));
-                    sound::hush();
-                }
-                Picked::Left => this.state.update(cx, |s, cx| s.find_gone(cx)),
-            }),
-        );
         // A field whose text goes to the draft as it's typed.
         macro_rules! input {
             ($set:expr) => {{
@@ -293,7 +278,7 @@ impl Editor {
             channel,
             over,
             pause,
-            sound,
+            sounds: Vec::new(),
             pilots,
             system,
             opponent,
@@ -319,16 +304,71 @@ impl Editor {
         editor
     }
 
-    /// Set the sound, and play it to hear what was picked.
-    fn choose(&self, sound: Option<Sound>, cx: &mut Context<Self>) {
-        self.change(cx, |d| d.set_sound(sound.clone()));
+    /// Have `cause`'s sound as it was picked, and play it to hear what that is.
+    fn pick_sound(&self, cause: Cause, picked: &Picked, cx: &mut Context<Self>) {
+        match picked {
+            Picked::Chosen(sound) => self.change(cx, |d| d.set_sound(cause, sound.clone())),
+            Picked::Typed(sound) => self.change(cx, |d| d.set_sound(cause, Some(sound.clone()))),
+            Picked::Volume(volume) => return self.change(cx, |d| d.set_volume(cause, *volume)),
+            Picked::Left | Picked::Try => {}
+        }
+        let cue = self.draft(cx).and_then(|d| d.rule().cue(&[cause]));
         self.state.update(cx, |s, cx| {
-            match &sound {
-                Some(sound) => s.try_sound(sound, cx),
-                None => sound::hush(),
+            match (picked, &cue) {
+                (Picked::Chosen(_) | Picked::Try, Some(cue)) => s.try_sound(cue, cx),
+                (Picked::Left, _) => {}
+                _ => sound::hush(),
             }
-            s.find_gone(cx);
+            // A path isn't whole while it's typed.
+            if !matches!(picked, Picked::Typed(_)) {
+                s.find_gone(cx);
+            }
         });
+    }
+
+    /// A picker for each that sets it off, with what's kept.
+    fn sync_sounds(&mut self, d: &Draft, window: &mut Window, cx: &mut Context<Self>) {
+        let shared = self.shared.config(cx).alerts.volume;
+        let rule = d.rule();
+        for cause in rule.when.causes() {
+            let kept = Kept {
+                sound: rule.sound_of(cause).cloned(),
+                volume: rule.volume_of(cause),
+                shared,
+            };
+            if let Some((_, picker)) = self.sounds.iter().find(|(c, _)| *c == cause) {
+                picker.update(cx, |p, cx| p.show(kept, window, cx));
+                continue;
+            }
+            let picker = cx.new(|cx| SoundPicker::new(kept, window, cx));
+            self._subs.extend([
+                cx.observe(&picker, |_, _, cx| cx.notify()),
+                cx.subscribe(&picker, move |this: &mut Self, _, picked: &Picked, cx| {
+                    this.pick_sound(cause, picked, cx)
+                }),
+            ]);
+            self.sounds.push((cause, picker));
+        }
+    }
+
+    /// Their rows: under a header, if there's more than one.
+    fn sound_rows(&self, d: &Draft, narrow: bool, window: &Window, cx: &App) -> Vec<AnyElement> {
+        let rule = d.rule();
+        let causes = rule.when.causes();
+        let has_many = causes.len() > 1;
+        let head = has_many.then(|| GroupHeader::new("Sounds").into_any_element());
+        let rows = causes.into_iter().flat_map(|cause| {
+            let gone = self.state.read(cx).gone(rule.sound_of(cause));
+            let picker = self.sounds.iter().find(|(c, _)| *c == cause);
+            let label = match has_many {
+                true => cause.label(),
+                false => Cause::Any.label(),
+            };
+            picker.map_or_else(Vec::new, |(_, picker)| {
+                SoundPicker::rows(picker, label, narrow, gone, window, cx)
+            })
+        });
+        head.into_iter().chain(rows).collect()
     }
 
     fn draft<'a>(&self, cx: &'a App) -> Option<&'a Draft> {
@@ -438,8 +478,7 @@ impl Editor {
         self.pause
             .set(durations(&PAUSES, secs), Some(&secs), window, cx);
 
-        let kept = d.does().sound.clone();
-        self.sound.update(cx, |p, cx| p.show(kept, window, cx));
+        self.sync_sounds(&d, window, cx);
         cx.notify();
     }
 
@@ -1006,10 +1045,8 @@ impl Editor {
         Some(says.into_any_element())
     }
 
-    fn does(&self, d: &Draft, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
-        let gone = self.state.read(cx).gone(d.does().sound.as_ref());
-        let picker = self.sound.read(cx);
-        let (field, trouble) = (picker.field(), picker.trouble());
+    fn does(&self, d: &Draft, narrow: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let sounds = self.sound_rows(d, narrow, window, cx);
         let groups = self.shared.config(cx).alerts.groups();
         let groups: Vec<String> = groups.into_iter().map(str::to_string).collect();
         let chosen = d.does().group.clone();
@@ -1036,7 +1073,7 @@ impl Editor {
             .on_select(move |i, _, cx| {
                 state_of.update(cx, |s, cx| s.change(|d| d.set_urgency(Urgency::ALL[i]), cx))
             });
-        let nothing = !(trying.popup || trying.desktop || trying.sound.is_some());
+        let nothing = !trying.does_something();
         let try_it = Button::new("try", "Try It")
             .disabled(nothing)
             .on_click(move |_, _, cx| state.update(cx, |s, cx| s.try_rule(&trying, cx)));
@@ -1061,14 +1098,7 @@ impl Editor {
                         .child(HelpIcon::new("urgency-help", URGENCY_HELP)),
                 )
             })
-            .child(
-                line("Sound", narrow)
-                    .child(filling(self.sound.read(cx).dropdown()))
-                    .child(SoundPicker::button(&self.sound)),
-            )
-            .children(field.map(|field| line("Sound File", narrow).child(filling(field))))
-            .children(gone.map(|gone| Note::new(gone, Tone::Negative)))
-            .children(trouble)
+            .children(sounds)
             .child(line("Don't Repeat For", narrow).child(filling(Dropdown::new(&self.pause))))
             .when(
                 d.kind() == Some(Kind::Eve) && d.does().repeat_secs > 0,
@@ -1293,7 +1323,7 @@ impl Render for Editor {
         let parts = match step {
             _ if !new => {
                 let mut parts = self.details(&d, narrow, window, cx);
-                parts.push(self.does(&d, narrow, cx));
+                parts.push(self.does(&d, narrow, window, cx));
                 parts
             }
             Step::Kind => {
@@ -1304,7 +1334,7 @@ impl Render for Editor {
                     .collect()
             }
             Step::Details => self.details(&d, narrow, window, cx),
-            Step::Does => vec![self.does(&d, narrow, cx)],
+            Step::Does => vec![self.does(&d, narrow, window, cx)],
         };
         let parts = parts.into_iter().map(|part| div().flex_none().child(part));
         let form = div()

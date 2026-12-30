@@ -16,14 +16,15 @@
 <main>
 <h1>Alerts</h1>
 <p class="lead">You choose what's worth a sound or a notification. Dopamisk tells you over the game, even with its windows closed if you <a href="clients.html#windows">keep it running</a>.</p>
-<figure><img src="img/alerts.png" width="1100" height="620" alt="The Alerts tab with two alerts: Tackled, and hostiles within five jumps"></figure>
+<figure><img src="img/alerts.png" width="1100" height="620" alt="The Alerts tab with three alerts: Tackled, hostiles within five jumps, and what happens while you mine"></figure>
 
 <h2>Make an alert</h2>
 <p>In the settings, open <b>Alerts</b> and press <b>New Alert</b>. Choose what sets it off, then what it does. <b>Try It</b> shows you how it looks and sounds.</p>
 <dl>
   <div><dt>Intel Is Reported</dt><dd>Somebody reports a pilot, a ship class, a gate camp or a wormhole within a few jumps of you, or of a system you choose. <a href="intel.html#channels">Add your intel channels</a> first.</dd></div>
   <div><dt>In-Game Threat</dt><dd>One of your characters is attacked, tackled or decloaked, a hostile is in Local, or something new is on the overview.</dd></div>
-  <div><dt>While You Play</dt><dd>Combat is over, a character is out of charges or done with an asteroid, or somebody invites you to a conversation.</dd></div>
+  <div><dt>While You Play</dt><dd>Combat is over, a character is out of charges, or somebody invites you to a conversation.</dd></div>
+  <div><dt>While You Mine</dt><dd>A hold is nearly full, your characters have mined for as long as you set, a mining crystal is destroyed, or an asteroid is depleted. For the hold, <a href="data.html#login">log that character in</a> first.</dd></div>
   <div><dt>EVE Notifies You</dt><dd>A structure is attacked or runs low on fuel, a war starts, or a moon chunk is ready. You can also choose contracts and mail. This one also works while you're not in the game.</dd></div>
   <div><dt>Somebody Writes</dt><dd>A message in a chat channel has a word or a sender you choose.</dd></div>
   <div><dt>Intel Watchers See</dt><dd>A <a href="intel.html#watchers">website that watches systems</a> sees hostiles come or go.</dd></div>
@@ -50,7 +51,8 @@
 <p>You can choose whole groups or single kinds, such as low fuel, accepted contracts or mail to your corporation. For a mail the alert shows who sent it and its subject. If your desktop shows it, it only says that there's a new mail. The <a href="notifications.html">Notifications</a> window lists everything EVE told your characters, even if you have no alert for it.</p>
 
 <h2>Sounds and notifications</h2>
-<p>Each alert has its own sound. You can also use one of your own files. When a system is clear again or your character got away, you hear a softer sound. That's <b>Good News</b>, and you can turn it off.</p>
+<figure><img src="img/alerts-sounds.png" width="700" height="840" alt="An alert for mining: a full hold and a destroyed crystal each have their own sound and volume, and a depleted asteroid has none"></figure>
+<p>Each alert has its own sound and volume. In <b>In-Game Threat</b>, <b>While You Play</b> and <b>While You Mine</b>, everything you tick has its own. Choose <b>No Sound</b> for what you only want to see. If you don't touch a volume, it follows the one for all alerts, and the arrow next to it takes it back to that. You can also use your own sound files. When a system is clear again or your character got away, you hear a softer sound. That's <b>Good News</b>, and you can turn it off.</p>
 <p>On KDE Plasma, Hyprland and Sway the notifications lie over the game, on the monitor and in the corner you choose. On GNOME and X11 your desktop shows them, and you need <code>notify-send</code> from the libnotify package. Sounds need PipeWire or PulseAudio.</p>
 </main>
 <footer>

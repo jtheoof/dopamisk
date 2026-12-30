@@ -25,6 +25,10 @@ sleep .3
 WAYLAND_DISPLAY=$(basename "$(find /box/xdg -name 'wayland-?')")
 export WAYLAND_DISPLAY
 
+# A player that plays nothing: there's no PipeWire here, and a window says so.
+mkdir -p /box/bin && ln -s /usr/bin/true /box/bin/pw-play
+export PATH=/box/bin:$PATH
+
 # The logins, and an EVE that answers what ship they're in.
 printf box | gnome-keyring-daemon --unlock --components=secrets >/dev/null 2>&1
 sleep .5

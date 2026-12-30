@@ -1866,7 +1866,12 @@ impl Config {
     /// Up to 1.x the reminder to compress was a setting of Mining. As with
     /// the watchers, the same rule comes out of the file until it's written.
     fn migrate_hold_reminder(&mut self) {
-        let rule = self.mining.old_reminder.take().and_then(|old| old.alert());
+        let volume = self.alerts.volume;
+        let rule = self
+            .mining
+            .old_reminder
+            .take()
+            .and_then(|old| old.alert(volume));
         let Some(rule) = rule else { return };
         let rules = &mut self.alerts.rules;
         if !rules.iter().any(|r| r.same(&rule)) {

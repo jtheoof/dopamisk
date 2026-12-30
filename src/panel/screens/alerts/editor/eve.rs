@@ -188,8 +188,7 @@ impl Editor {
             None
         };
         let any = !latest.is_empty();
-        let does = d.does();
-        let nothing = !(does.popup || does.desktop || does.sound.is_some());
+        let nothing = !d.rule().does_something();
         let rows = latest.iter().enumerate();
         let rows = rows.map(|(i, message)| self.one_of_latest(i, message, nothing, &t, cx));
         Section::new("Latest from EVE")

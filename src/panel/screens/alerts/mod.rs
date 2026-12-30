@@ -33,7 +33,7 @@ use super::{Screen, Shared};
 use crate::alerts::docked::docked;
 use crate::alerts::engine::{self, Alert, Cleared, Engine};
 use crate::alerts::game_log::{Event, Happened};
-use crate::alerts::rules::{AlertSettings, Rule, Sound, When};
+use crate::alerts::rules::{AlertSettings, Cue, MiningEvent, OrOff, Rule, Sound, When};
 use crate::alerts::sound;
 use crate::alerts::watch::{self, Wanted};
 use crate::eve_login::Logins;
@@ -59,6 +59,7 @@ use crate::panel::intel::{AskedFor, Intel, News, Told};
 use crate::panel::intel_sources::{logged_out, LoggedIn, Saw};
 use crate::panel::kit::icons;
 use crate::panel::layer;
+use crate::panel::screens::sound_picker::Picked;
 use crate::panel::theme::size;
 use crate::panel_bridge::UiRequest;
 use crate::standings::Standings;
@@ -410,10 +411,14 @@ impl Alerts {
         told.map(|alert| alert.note.because).collect()
     }
 
-    fn play_good(&self, sound: Option<&Sound>, cx: &mut Context<Self>) {
-        if let Some(sound) = sound {
-            let volume = self.shared.config(cx).alerts.volume;
-            self.say_trouble(sound::play_good(sound, volume), cx);
+    /// How loud `cue` is.
+    fn loud(&self, cue: &Cue, cx: &App) -> u8 {
+        cue.loud(self.shared.config(cx).alerts.volume)
+    }
+
+    fn play_good(&self, cue: Option<&Cue>, cx: &mut Context<Self>) {
+        if let Some(cue) = cue {
+            self.say_trouble(sound::play_good(&cue.sound, self.loud(cue, cx)), cx);
         }
     }
 
@@ -438,7 +443,7 @@ impl Alerts {
                 sound: None,
             });
         }
-        let sound = good.sound.filter(|_| tackled.sound.is_some());
+        let sound = good.cue().filter(|_| tackled.sound.is_some());
         self.play_good(sound.as_ref(), cx);
     }
 
@@ -849,8 +854,9 @@ impl Alerts {
             });
         }
         if !does.sounds.is_empty() {
-            let volume = self.shared.config(cx).alerts.volume;
-            self.say_trouble(sound::warn(does.sounds.clone(), volume), cx);
+            let sounds = does.sounds.iter();
+            let sounds = sounds.map(|cue| (cue.sound.clone(), self.loud(cue, cx)));
+            self.say_trouble(sound::warn(sounds.collect()), cx);
         }
     }
 
@@ -884,6 +890,10 @@ impl Alerts {
     /// A hold is nearly full, or it's time to compress. Not kept with what
     /// happened: it's over once the hold is empty.
     fn due(&mut self, due: &Due, cx: &mut Context<Self>) {
+        let event = match &due.says {
+            Whisper::Hold(_) => MiningEvent::NearlyFull,
+            _ => MiningEvent::Every,
+        };
         let (who, text) = match &due.says {
             Whisper::Hold(hold) => {
                 let full = hold.full.as_ref();
@@ -893,7 +903,7 @@ impl Alerts {
             _ => (None, String::new()),
         };
         let says = (due.says.says(), text);
-        if let Some(alert) = self.engine.reminded(&due.rules, who, says, now()) {
+        if let Some(alert) = self.engine.reminded(&due.rules, event, who, says, now()) {
             self.alert_quietly(&alert, due.says.clone(), cx);
         }
     }
@@ -925,18 +935,35 @@ impl Alerts {
         if alert.desktop || (alert.popup && !popup) {
             popup::send_to_desktop(alert);
         }
-        if let Some(sound) = &alert.sound {
-            let volume = self.shared.config(cx).alerts.volume;
-            self.say_trouble(sound::play(sound, volume), cx);
+        if let Some(cue) = &alert.sound {
+            self.say_trouble(sound::play(&cue.sound, self.loud(cue, cx)), cx);
         }
     }
 
     /// Play a sound for the user to hear it, or to know why they can't.
-    fn try_sound(&mut self, sound: &Sound, cx: &mut Context<Self>) {
+    fn try_sound(&mut self, cue: &Cue, cx: &mut Context<Self>) {
         self.trouble = None;
-        let volume = self.shared.config(cx).alerts.volume;
-        self.say_trouble(sound::try_out(sound, volume), cx);
+        self.say_trouble(sound::try_out(&cue.sound, self.loud(cue, cx)), cx);
         cx.notify();
+    }
+
+    /// Play a sound that was just picked, `of` the settings, or that's tried.
+    fn hear(
+        &mut self,
+        picked: &Picked,
+        of: fn(&AlertSettings) -> Option<Cue>,
+        cx: &mut Context<Self>,
+    ) {
+        let cue = of(&self.shared.config(cx).alerts);
+        match (picked, cue) {
+            (Picked::Chosen(_) | Picked::Try, Some(cue)) => self.try_sound(&cue, cx),
+            (Picked::Chosen(None), None) => sound::hush(),
+            _ => {}
+        }
+        // A path isn't whole while it's typed.
+        if !matches!(picked, Picked::Typed(_)) {
+            self.find_gone(cx);
+        }
     }
 
     /// Show on the screen why a sound can't be played, if so.
@@ -957,17 +984,17 @@ impl Alerts {
     /// the user's own moved.
     fn find_gone(&self, cx: &mut Context<Self>) {
         let drafted = match &self.page {
-            Page::Form(draft) => draft.does().sound.clone(),
+            Page::Form(draft) => Some(draft.rule()),
             Page::Rules | Page::Tackled => None,
         };
         let alerts = &self.shared.config(cx).alerts;
-        let sounds = alerts.rules.iter().map(|r| r.sound.clone());
+        let rules = alerts.rules.iter().chain(&drafted);
+        let sounds = rules.flat_map(|r| {
+            let own = r.sounds.values().map(|OrOff(sound)| sound.clone());
+            own.chain([r.sound.clone()])
+        });
         let sounds = sounds
-            .chain([
-                alerts.tackled.sound.clone(),
-                alerts.good_news.sound.clone(),
-                drafted,
-            ])
+            .chain([alerts.tackled.sound.clone(), alerts.good_news.sound.clone()])
             .flatten();
         let files = sounds.filter_map(|s| match s {
             Sound::File(path) if path.is_absolute() => Some(path),
@@ -1067,8 +1094,16 @@ impl Alerts {
             None => self.alert_by(&alert, Popups::show_tried, cx),
         }
         self.trouble = None;
-        if let Some(sound) = &rule.sound {
-            self.try_sound(sound, cx);
+        // The first of what sets it off, as the card is; without one, the
+        // first that has a sound.
+        let causes = rule.when.causes().into_iter();
+        let mut cues = causes.map(|cause| rule.cue(&[cause]));
+        let cue = match rule.popup || rule.desktop {
+            true => cues.next().flatten(),
+            false => cues.flatten().next(),
+        };
+        if let Some(cue) = cue {
+            self.try_sound(&cue, cx);
         }
     }
 

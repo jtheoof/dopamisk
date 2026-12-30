@@ -54,19 +54,19 @@ impl Turn {
 /// returned says why it couldn't be played, if so.
 pub fn play(sound: &Sound, volume: u8) -> oneshot::Receiver<String> {
     sounds();
-    start(vec![sound.clone()], volume, None)
+    start(vec![(sound.clone(), volume)], None)
 }
 
 /// [`play`] for the user to hear what it's like, until the next one.
 pub fn try_out(sound: &Sound, volume: u8) -> oneshot::Receiver<String> {
-    start(vec![sound.clone()], volume, Some(Turn::next(&TRIED)))
+    start(vec![(sound.clone(), volume)], Some(Turn::next(&TRIED)))
 }
 
 /// [`play`] for a tackle, until [`hush_warning`]: the first of `from` that can
 /// be played.
-pub fn warn(from: Vec<Sound>, volume: u8) -> oneshot::Receiver<String> {
+pub fn warn(from: Vec<(Sound, u8)>) -> oneshot::Receiver<String> {
     sounds();
-    start(from, volume, Some(Turn::next(&WARNED)))
+    start(from, Some(Turn::next(&WARNED)))
 }
 
 /// An alert's begins.
@@ -83,7 +83,7 @@ pub fn play_good(sound: &Sound, volume: u8) -> oneshot::Receiver<String> {
     if is_silent(last, Instant::now()) {
         return oneshot::channel().1;
     }
-    start(vec![sound.clone()], volume, Some(Turn::next(&GOOD)))
+    start(vec![(sound.clone(), volume)], Some(Turn::next(&GOOD)))
 }
 
 fn is_silent(last: Option<Instant>, now: Instant) -> bool {
@@ -101,10 +101,10 @@ pub fn hush() {
 
 /// `play` one of `sounds` after the other, until one could be. Why each of
 /// those before it couldn't.
-fn first_of(
-    sounds: Vec<Sound>,
-    mut play: impl FnMut(&Sound) -> std::io::Result<()>,
-) -> Vec<(Sound, std::io::Error)> {
+fn first_of<S>(
+    sounds: Vec<S>,
+    mut play: impl FnMut(&S) -> std::io::Result<()>,
+) -> Vec<(S, std::io::Error)> {
     let mut failed = Vec::new();
     for sound in sounds {
         match play(&sound) {
@@ -115,11 +115,18 @@ fn first_of(
     failed
 }
 
+/// Those that aren't at volume 0: they don't stand in for one that's heard.
+fn heard(mut sounds: Vec<(Sound, u8)>) -> Vec<(Sound, u8)> {
+    sounds.retain(|(_, volume)| *volume > 0);
+    sounds
+}
+
 /// The first of `sounds` that can be played. `turn`: it stops once that's over.
-fn start(sounds: Vec<Sound>, volume: u8, turn: Option<Turn>) -> oneshot::Receiver<String> {
+fn start(sounds: Vec<(Sound, u8)>, turn: Option<Turn>) -> oneshot::Receiver<String> {
     let (problem, receiver) = oneshot::channel();
     // Not from a unit test: the developer would hear it.
-    if cfg!(test) || volume == 0 {
+    let sounds = heard(sounds);
+    if cfg!(test) || sounds.is_empty() {
         return receiver;
     }
     // One that has its turn replaces another, and has to be heard.
@@ -129,9 +136,9 @@ fn start(sounds: Vec<Sound>, volume: u8, turn: Option<Turn>) -> oneshot::Receive
     }
     let play = move || {
         let mut problem = Some(problem);
-        for (sound, e) in first_of(sounds, |sound| match sound {
-            Sound::BuiltIn(b) => file_of(*b).and_then(|path| play_file(&path, volume, turn)),
-            Sound::File(path) => play_file(path, volume, turn),
+        for ((sound, _), e) in first_of(sounds, |(sound, volume)| match sound {
+            Sound::BuiltIn(b) => file_of(*b).and_then(|path| play_file(&path, *volume, turn)),
+            Sound::File(path) => play_file(path, *volume, turn),
         }) {
             // One without a player would say so at each alert.
             static SAID: AtomicBool = AtomicBool::new(false);
@@ -469,6 +476,17 @@ fn wav(samples: &[f32]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_at_volume_0_leaves_it_to_the_next() {
+        let (bell, alarm) = (
+            Sound::BuiltIn(BuiltIn::Bell),
+            Sound::BuiltIn(BuiltIn::Alarm),
+        );
+        let both = vec![(bell.clone(), 0), (alarm.clone(), 80)];
+        assert_eq!(heard(both), [(alarm, 80)]);
+        assert!(heard(vec![(bell, 0)]).is_empty());
+    }
 
     #[test]
     fn one_that_can_not_be_played_leaves_it_to_the_next() {

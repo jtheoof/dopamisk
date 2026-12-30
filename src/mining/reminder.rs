@@ -31,6 +31,7 @@ pub struct OldReminder {
     percent: u32,
     every: u32,
     sound: Sound,
+    volume: u8,
     card: bool,
 }
 
@@ -41,15 +42,16 @@ impl Default for OldReminder {
             percent: 75,
             every: 10,
             sound: Sound::BuiltIn(BuiltIn::Rise),
+            volume: 70,
             card: true,
         }
     }
 }
 
 impl OldReminder {
-    /// The alert that does the same, if it was on. It's as loud as all alerts,
-    /// and for all of my characters.
-    pub fn alert(self) -> Option<Rule> {
+    /// The alert that does the same, if it was on, for all of my characters.
+    /// `volume`: how loud all alerts are.
+    pub fn alert(self, volume: u8) -> Option<Rule> {
         let of = match self.when {
             When::Off => return None,
             When::NearlyFull => MiningEvent::NearlyFull,
@@ -63,6 +65,7 @@ impl OldReminder {
         Some(Rule {
             popup: self.card,
             sound: Some(self.sound),
+            volume: Some(self.volume.min(100)).filter(|own| *own != volume),
             ..Rule::new(when, BuiltIn::Rise)
         })
     }
@@ -240,15 +243,19 @@ mod tests {
 
     #[test]
     fn becomes_an_alert() {
-        let of = |text: &str| toml::from_str::<OldReminder>(text).unwrap().alert();
+        let of = |text: &str| toml::from_str::<OldReminder>(text).unwrap().alert(70);
         assert_eq!(of("percent = 60\ncard = false"), None, "it was off");
         let text = "when = \"nearly-full\"\npercent = 80\nsound = \"bell\"\nvolume = 30\n\
                     left_out = [\"Ana Prime\"]";
         let rule = of(text).unwrap();
         assert_eq!(rule.when.sentence(), "When a hold is 80% full");
         assert_eq!(rule.then(), "Show a notification and play Bell, each time");
+        assert_eq!(rule.volume, Some(30));
         let rule = of("when = \"every\"\nevery = 5\ncard = false").unwrap();
         assert_eq!(rule.when.sentence(), "When 5 minutes of mining are over");
-        assert_eq!(rule.then(), "Play Rise, each time");
+        assert_eq!(
+            (rule.then().as_str(), rule.volume),
+            ("Play Rise, each time", None)
+        );
     }
 }

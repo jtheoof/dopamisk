@@ -1,19 +1,21 @@
-//! What picks a sound: one of Dopamisk's, one that's installed, or the
-//! user's own file. Who has one says what's kept, and is told of what's
-//! picked.
+//! What picks a sound, one of Dopamisk's, one that's installed, or the
+//! user's own file, and how loud it is. Who has one says what's kept, and is
+//! told of what's picked.
 
 use std::path::PathBuf;
 
 use gpui::{
-    prelude::*, App, Context, Entity, EventEmitter, PathPromptOptions, Subscription, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, EventEmitter, FocusHandle,
+    PathPromptOptions, Subscription, Window,
 };
 
 use crate::alerts::installed::{self, Theme};
 use crate::alerts::rules::{BuiltIn, Sound};
 use crate::panel::kit::{
-    set_text, Button, Choice, Choices, Dropdown, Group, InputEvent, InputState, Note, TextInput,
-    Tone,
+    icons, section_room, set_text, Button, Choice, Choices, Dropdown, FormRow, Group, InputEvent,
+    InputState, Note, Slider, SliderEvent, SliderState, TextInput, Tip as _, Tone,
 };
+use crate::panel::theme::{color, size, text, tokens};
 
 #[derive(Debug, Clone, PartialEq)]
 enum Played {
@@ -25,6 +27,7 @@ enum Played {
     File,
 }
 
+#[derive(Debug, Clone)]
 pub enum Picked {
     /// To keep, and to play for them to hear what it is.
     Chosen(Option<Sound>),
@@ -32,14 +35,34 @@ pub enum Picked {
     Typed(Sound),
     /// They're done typing.
     Left,
+    /// How loud it is; None for as loud as all alerts.
+    Volume(Option<u8>),
+    /// Play it.
+    Try,
+}
+
+/// What's kept of one.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Kept {
+    pub sound: Option<Sound>,
+    /// None: as loud as all alerts, which is `shared`.
+    pub volume: Option<u8>,
+    pub shared: u8,
+}
+
+impl Kept {
+    fn loud(&self) -> f32 {
+        self.volume.unwrap_or(self.shared).into()
+    }
 }
 
 pub struct SoundPicker {
     choices: Choices<Choice<Played>>,
     file: Entity<InputState>,
-    /// Whether no sound is one of them.
-    or_none: bool,
-    sound: Option<Sound>,
+    kept: Kept,
+    volume: Entity<SliderState>,
+    /// Of the button that plays it.
+    play: FocusHandle,
     /// The sounds installed, once they're found.
     installed: Vec<Theme>,
     /// The sound is the user's own file, with a field for its path.
@@ -52,12 +75,18 @@ pub struct SoundPicker {
 impl EventEmitter<Picked> for SoundPicker {}
 
 impl SoundPicker {
-    pub fn new(
-        sound: Option<Sound>,
-        or_none: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(kept: Kept, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let volume = cx.new(|_| {
+            let volume = SliderState::new().min(0.).max(100.).step(1.);
+            volume.default_value(kept.loud())
+        });
+        let loud = cx.subscribe(&volume, |this: &mut Self, _, ev: &SliderEvent, cx| {
+            if let SliderEvent::Change(v) = ev {
+                this.kept.volume = Some(v.end().round().clamp(0., 100.) as u8);
+                cx.emit(Picked::Volume(this.kept.volume));
+                cx.notify();
+            }
+        });
         let (choices, pick) = Choices::new(window, cx, |this: &mut Self, played, window, cx| {
             this.own_file = played == Played::File;
             let sound = match played {
@@ -66,12 +95,12 @@ impl SoundPicker {
                 Played::Installed(path) => Some(Sound::File(path)),
                 Played::File => {
                     let typed = this.typed(cx);
-                    this.sound = Some(typed.clone());
+                    this.kept.sound = Some(typed.clone());
                     cx.emit(Picked::Typed(typed));
                     return this.sync(window, cx);
                 }
             };
-            this.sound.clone_from(&sound);
+            this.kept.sound.clone_from(&sound);
             cx.emit(Picked::Chosen(sound));
             cx.notify();
         });
@@ -79,27 +108,29 @@ impl SoundPicker {
         let typing = cx.subscribe(&file, |this: &mut Self, _, ev: &InputEvent, cx| match ev {
             InputEvent::Change if this.own_file => {
                 let typed = this.typed(cx);
-                if this.sound.as_ref() != Some(&typed) {
-                    this.sound = Some(typed.clone());
+                if this.kept.sound.as_ref() != Some(&typed) {
+                    this.kept.sound = Some(typed.clone());
                     cx.emit(Picked::Typed(typed));
                 }
             }
             InputEvent::Blur | InputEvent::PressEnter { .. } => cx.emit(Picked::Left),
             _ => {}
         });
-        let own_file = matches!(&sound, Some(Sound::File(p)) if installed::locate(p).is_none());
-        if let Some(Sound::File(path)) = sound.as_ref().filter(|_| own_file) {
+        let own_file =
+            matches!(&kept.sound, Some(Sound::File(p)) if installed::locate(p).is_none());
+        if let Some(Sound::File(path)) = kept.sound.as_ref().filter(|_| own_file) {
             set_text(&file, &path.to_string_lossy(), window, cx);
         }
         let mut picker = SoundPicker {
             choices,
             file,
-            or_none,
-            sound,
+            kept,
+            volume,
+            play: cx.focus_handle(),
             installed: Vec::new(),
             own_file,
             no_dialog: false,
-            _subs: vec![pick, typing],
+            _subs: vec![pick, typing, loud],
         };
         picker.sync(window, cx);
         // Each time it's there: a theme may be new.
@@ -116,10 +147,21 @@ impl SoundPicker {
     }
 
     /// The one that's kept.
-    pub fn show(&mut self, sound: Option<Sound>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sound != sound {
-            self.sound = sound;
-            self.sync(window, cx);
+    pub fn show(&mut self, kept: Kept, window: &mut Window, cx: &mut Context<Self>) {
+        if self.kept == kept {
+            return;
+        }
+        let is_new = self.kept.sound != kept.sound;
+        self.kept = kept;
+        let loud = self.kept.loud();
+        self.volume.update(cx, |s, cx| {
+            if s.value().end().round() != loud {
+                s.set_value(loud, window, cx);
+            }
+        });
+        match is_new {
+            true => self.sync(window, cx),
+            false => cx.notify(),
         }
     }
 
@@ -128,13 +170,13 @@ impl SoundPicker {
     }
 
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let played = match &self.sound {
+        let played = match &self.kept.sound {
             None => Played::Nothing,
             Some(Sound::BuiltIn(b)) => Played::BuiltIn(*b),
             Some(Sound::File(_)) if self.own_file => Played::File,
             Some(Sound::File(path)) => Played::Installed(path.clone()),
         };
-        let groups = sounds(&self.installed, &played, self.or_none);
+        let groups = sounds(&self.installed, &played);
         self.choices.set_groups(groups, Some(&played), window, cx);
         cx.notify();
     }
@@ -153,9 +195,9 @@ impl SoundPicker {
                 Ok(Ok(Some(paths))) => {
                     if let Some(path) = paths.first() {
                         this.own_file = true;
-                        this.sound = Some(Sound::File(path.clone()));
+                        this.kept.sound = Some(Sound::File(path.clone()));
                         set_text(&this.file, &path.to_string_lossy(), window, cx);
-                        cx.emit(Picked::Chosen(this.sound.clone()));
+                        cx.emit(Picked::Chosen(this.kept.sound.clone()));
                         this.sync(window, cx);
                     }
                 }
@@ -167,7 +209,7 @@ impl SoundPicker {
                     if !this.own_file {
                         this.own_file = true;
                         let typed = this.typed(cx);
-                        this.sound = Some(typed.clone());
+                        this.kept.sound = Some(typed.clone());
                         cx.emit(Picked::Typed(typed));
                     }
                     this.sync(window, cx);
@@ -177,37 +219,128 @@ impl SoundPicker {
         .detach();
     }
 
-    pub fn dropdown(&self) -> impl IntoElement {
-        Dropdown::new(&self.choices).accessibility_label("Sound")
+    /// Whether its row doesn't fit beside its label, in one of two columns.
+    pub fn is_narrow(window: &Window) -> bool {
+        let volume = size::NUMBER_FIELD + size::PERCENT + size::S24;
+        let row = size::FIELD_MIN + volume + size::CONTROL + size::S8 * 3.;
+        section_room(window) < size::LABEL_COLUMN + row
     }
 
-    /// What asks for a file. `picker`: this one.
-    pub fn button(picker: &Entity<Self>) -> Button {
-        let picker = picker.clone();
-        Button::new("pick", "Choose Another File")
-            .on_click(move |_, window, cx| picker.update(cx, |p, cx| p.pick_file(window, cx)))
-    }
-
-    /// The field for the path of their own file, if it's one.
-    pub fn field(&self) -> Option<TextInput> {
-        let field = || TextInput::new(&self.file).placeholder("The file's whole path");
-        self.own_file.then(field)
-    }
-
-    pub fn trouble(&self) -> Option<Note> {
+    /// Its row, called `label`: the sound, its volume, and a button to hear it.
+    /// Then the path of their own file, if it's one, and what's wrong with it
+    /// (`gone`).
+    pub fn rows(
+        picker: &Entity<Self>,
+        label: &'static str,
+        narrow: bool,
+        gone: Option<String>,
+        window: &Window,
+        cx: &App,
+    ) -> Vec<AnyElement> {
+        let t = tokens(window, cx);
+        let (this, id) = (picker.read(cx), picker.entity_id());
+        let row = |label| match narrow {
+            true => FormRow::new(label).stacked(),
+            false => FormRow::new(label),
+        };
+        let filling = || div().flex_1().min_w(size::FIELD_MIN);
+        let named = |says: &str| match label {
+            "Sound" => says.to_string(),
+            _ => format!("{says}: {label}"),
+        };
+        let is_silent = this.kept.sound.is_none();
+        let is_own = this.kept.volume.is_some() && !is_silent;
+        let slider = Slider::new(&this.volume, named("Volume")).disabled(is_silent);
+        let ink = match (is_silent, is_own) {
+            (true, _) => t.text_disabled,
+            (_, true) => t.text,
+            _ => t.text_secondary,
+        };
+        let follows = !is_own && !is_silent;
+        let volume = div()
+            .id(("volume", id))
+            .flex()
+            .flex_none()
+            .items_center()
+            .when(follows, |d| d.tip("As loud as all alerts"))
+            .child(div().flex().w(size::NUMBER_FIELD).child(slider))
+            .child(
+                div()
+                    .w(size::PERCENT)
+                    .flex_none()
+                    .text_right()
+                    .whitespace_nowrap()
+                    .text_size(text::BODY)
+                    .text_color(color(ink))
+                    .child(format!("{}%", this.kept.loud())),
+            );
+        let to = picker.clone();
+        let reset = Button::icon_only(
+            ("shared-volume", id),
+            icons::RESET,
+            named("Use the Shared Volume"),
+        )
+        .tip("Use the Shared Volume")
+        .bare()
+        .on_click(move |_, window, cx| {
+            to.update(cx, |p, cx| {
+                // The arrow goes: the focus is on what comes after it.
+                p.play.focus(window, cx);
+                let shared = Kept {
+                    volume: None,
+                    ..p.kept.clone()
+                };
+                p.show(shared, window, cx);
+                cx.emit(Picked::Volume(None));
+            })
+        });
+        // Its place is there also without it: nothing moves as it comes.
+        let reset = div()
+            .flex()
+            .flex_none()
+            .justify_center()
+            .w(size::S24)
+            .children(is_own.then_some(reset));
+        let to = picker.clone();
+        let play = Button::icon_only(("play", id), icons::TRY, named("Try It"))
+            .tip("Try It")
+            .disabled(is_silent)
+            .focus(&this.play)
+            .on_click(move |_, _, cx| to.update(cx, |_, cx| cx.emit(Picked::Try)));
+        let sound = Dropdown::new(&this.choices).accessibility_label(named("Sound"));
+        let first = row(label)
+            .child(filling().child(sound))
+            .child(volume)
+            .child(reset)
+            .child(play);
+        let to = picker.clone();
+        let file = this.own_file.then(|| {
+            let field = TextInput::new(&this.file)
+                .placeholder("The file's whole path")
+                .accessibility_label(named("Sound File"));
+            let pick = Button::new(("pick", id), "Choose Another File")
+                .accessibility_label(named("Choose Another File"))
+                .on_click(move |_, window, cx| to.update(cx, |p, cx| p.pick_file(window, cx)));
+            row("Sound File").child(filling().child(field)).child(pick)
+        });
         let says = "The desktop's file dialog couldn't be opened: type the file's path.";
-        (self.own_file && self.no_dialog).then(|| Note::new(says, Tone::Negative))
+        let trouble = (this.own_file && this.no_dialog).then(|| says.to_string());
+        let notes = gone.into_iter().chain(trouble);
+        std::iter::once(first.into_any_element())
+            .chain(file.map(IntoElement::into_any_element))
+            .chain(notes.map(|says| Note::new(says, Tone::Negative).into_any_element()))
+            .collect()
     }
 }
 
 /// The sounds there are to choose from, with the one that's `chosen` even
 /// if it's gone.
-fn sounds(installed: &[Theme], chosen: &Played, or_none: bool) -> Vec<Group<Choice<Played>>> {
+fn sounds(installed: &[Theme], chosen: &Played) -> Vec<Group<Choice<Played>>> {
     let ours = BuiltIn::ALL.map(|b| Choice::new(Played::BuiltIn(b), b.label()));
-    let none = or_none.then(|| Choice::new(Played::Nothing, "No Sound"));
+    let none = Choice::new(Played::Nothing, "No Sound");
     let own = Choice::new(Played::File, "Chosen File");
     let mut groups = vec![
-        Group::new("General", none.into_iter().chain([own]).collect()),
+        Group::new("General", vec![none, own]),
         Group::new("Dopamisk", ours.into()),
     ];
     groups.extend(installed.iter().map(|theme| {
@@ -242,14 +375,13 @@ mod tests {
         };
         let installed = [theme("Ocean", "/sounds/ocean/bell.oga", "Bell")];
         let chosen = Played::Installed("/sounds/ocean/bell.oga".into());
-        let groups = sounds(&installed, &chosen, true);
+        let groups = sounds(&installed, &chosen);
         let titles: Vec<_> = groups.iter().map(Group::title).collect();
         assert_eq!(titles, ["General", "Dopamisk", "Ocean"]);
         assert_eq!(groups[2].items.len(), 1);
         // Gone, or not found yet.
-        let groups = sounds(&[], &chosen, true);
+        let groups = sounds(&[], &chosen);
         assert_eq!(groups[2].items[0].value, chosen);
-        assert_eq!(sounds(&[], &Played::File, true).len(), 2);
-        assert_eq!(sounds(&[], &Played::File, false)[0].items.len(), 1);
+        assert_eq!(sounds(&[], &Played::File).len(), 2);
     }
 }

@@ -2,8 +2,8 @@
 //! Without widgets.
 
 use crate::alerts::rules::{
-    AlertSettings, BuiltIn, Chat, Eve, Game, Happening, Intel, Mining, MiningEvent, Near, Reported,
-    Rule, Sees, Sound, Threat, Watchers, When,
+    AlertSettings, BuiltIn, Cause, Chat, Eve, Game, Happening, Intel, Mining, MiningEvent, Near,
+    Reported, Rule, Sees, Sound, Threat, Watchers, When,
 };
 use crate::eve_data;
 use crate::eve_notifications::kinds::{self, Group, Pick};
@@ -121,21 +121,49 @@ pub struct Draft {
     rule: Rule,
     /// The sound was picked, so it no longer follows what sets it off. The
     /// same for the urgency, and the pause.
-    own_sound: bool,
+    /// The sounds and volumes that were picked, by what sets it off. Kept
+    /// for what isn't ticked any more, too.
+    picked: Vec<(Cause, Picked)>,
     own_urgency: bool,
     own_pause: bool,
     /// What was chosen when it was opened.
     start: Option<Chosen>,
 }
 
-type Chosen = (Intel, Game, Chat, Threat, Eve, Rule, Watchers, Mining);
+type Chosen = (
+    Intel,
+    Game,
+    Chat,
+    Threat,
+    Eve,
+    (Rule, Vec<(Cause, Picked)>),
+    Watchers,
+    Mining,
+);
+
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Picked {
+    /// None: what suits it.
+    sound: Option<Option<Sound>>,
+    /// None: as loud as all alerts.
+    volume: Option<u8>,
+}
 
 impl Draft {
     /// To change `rule`.
     pub fn change(id: usize, rule: Rule) -> Self {
         let mut draft = Draft::filled(id, rule.clone(), Step::Details);
+        let causes = rule.when.causes().into_iter();
+        draft.picked = causes
+            .map(|cause| {
+                let picked = Picked {
+                    sound: Some(rule.sound_of(cause).cloned()),
+                    volume: rule.volume_of(cause),
+                };
+                (cause, picked)
+            })
+            .collect();
         draft.original = Some(rule);
-        draft.own_sound = true;
         draft.own_urgency = true;
         draft.own_pause = true;
         draft.start = Some(draft.chosen());
@@ -166,7 +194,7 @@ impl Draft {
             eve: Eve::of(Pick::Group(Group::Attacked)),
             boxed: false,
             start: None,
-            own_sound: false,
+            picked: Vec::new(),
             own_urgency: false,
             own_pause: false,
             rule: rule.clone(),
@@ -234,9 +262,6 @@ impl Draft {
 
     fn chosen(&self) -> Chosen {
         let mut does = self.rule.clone();
-        if !self.own_sound {
-            does.sound = None;
-        }
         if !self.own_urgency {
             does.urgency = Urgency::Normal;
         }
@@ -249,7 +274,7 @@ impl Draft {
             self.chat.clone(),
             self.threat.clone(),
             self.eve.clone(),
-            does,
+            (does, self.picked.clone()),
             self.watchers.clone(),
             self.mining.clone(),
         )
@@ -366,9 +391,6 @@ impl Draft {
     /// What suits what sets it off, but for what was picked.
     pub fn suit(&mut self) {
         let when = self.rule().when;
-        if !self.own_sound {
-            self.rule.sound = Some(Sound::BuiltIn(suits(&when)));
-        }
         if !self.own_urgency {
             self.rule.urgency = when.usual_urgency();
         }
@@ -387,12 +409,35 @@ impl Draft {
         self.rule.repeat_secs = secs;
     }
 
-    pub fn set_sound(&mut self, sound: Option<Sound>) {
-        self.own_sound = true;
-        self.rule.sound = sound;
+    pub fn set_sound(&mut self, cause: Cause, sound: Option<Sound>) {
+        self.picked(cause).sound = Some(sound);
     }
 
-    /// What it does.
+    pub fn set_volume(&mut self, cause: Cause, volume: Option<u8>) {
+        self.picked(cause).volume = volume;
+    }
+
+    fn picked(&mut self, cause: Cause) -> &mut Picked {
+        let at = self.picked.iter().position(|(c, _)| *c == cause);
+        let at = at.unwrap_or_else(|| {
+            self.picked.push((cause, Picked::default()));
+            self.picked.len() - 1
+        });
+        &mut self.picked[at].1
+    }
+
+    /// The sound and the volume for each that sets off `when`.
+    fn cues(&self, when: &When) -> Vec<(Cause, Option<Sound>, Option<u8>)> {
+        let cue = |cause: Cause| {
+            let picked = self.picked.iter().find(|(c, _)| *c == cause);
+            let Picked { sound, volume } = picked.map(|(_, p)| p.clone()).unwrap_or_default();
+            let sound = sound.unwrap_or_else(|| Some(Sound::BuiltIn(suits(cause, when))));
+            (cause, sound, volume)
+        };
+        when.causes().into_iter().map(cue).collect()
+    }
+
+    /// What it does, but for its sounds: [`Draft::rule`] has those.
     pub fn does(&self) -> &Rule {
         &self.rule
     }
@@ -457,10 +502,9 @@ impl Draft {
                 When::Eve(Eve { of, types })
             }
         };
-        Rule {
-            when,
-            ..self.rule.clone()
-        }
+        let mut rule = self.rule.clone();
+        rule.set_cues(&self.cues(&when));
+        Rule { when, ..rule }
     }
 
     /// What keeps it from being saved, if anything.
@@ -478,13 +522,14 @@ impl Draft {
             Step::Details if self.is_tackled() => None,
             Step::Details => rule.when.problem(),
             Step::Does => {
-                if let Some(Sound::File(path)) = &rule.sound {
-                    if !path.is_absolute() {
-                        return Some("Choose a file or type its whole path.");
-                    }
+                let whole = |cause: &Cause| match rule.sound_of(*cause) {
+                    Some(Sound::File(path)) => path.is_absolute(),
+                    _ => true,
+                };
+                if !rule.when.causes().iter().all(whole) {
+                    return Some("Choose a file or type its whole path.");
                 }
-                let does = rule.popup || rule.desktop || rule.sound.is_some();
-                (!does).then_some("Choose a notification or a sound.")
+                (!rule.does_something()).then_some("Choose a notification or a sound.")
             }
         }
     }
@@ -503,28 +548,32 @@ fn tidied(game: &Game) -> Game {
 }
 
 /// The sound for what sets an alert off: the more it matters, the louder.
-fn suits(when: &When) -> BuiltIn {
+fn suits(cause: Cause, when: &When) -> BuiltIn {
+    match cause {
+        Cause::Any => suits_all(when),
+        Cause::Game(what) => match what {
+            Happening::Attacked | Happening::Scrambled => BuiltIn::Alarm,
+            Happening::Decloaked | Happening::InCombat => BuiltIn::Warning,
+            Happening::OutOfCharges | Happening::AsteroidDepleted => BuiltIn::Bell,
+            Happening::CombatOver | Happening::Invited => BuiltIn::Chime,
+        },
+        Cause::Threat(_) => BuiltIn::Warning,
+        Cause::Mining(what) => match what {
+            MiningEvent::NearlyFull | MiningEvent::Every => BuiltIn::Rise,
+            MiningEvent::CrystalDestroyed => BuiltIn::Crystal,
+            MiningEvent::AsteroidDepleted => BuiltIn::Bell,
+        },
+    }
+}
+
+/// The same for those with one sound.
+fn suits_all(when: &When) -> BuiltIn {
     match when {
         When::Intel(Intel { near, .. }) | When::Watchers(Watchers { near, .. }) => match near {
             Near::AnyCharacter | Near::Character(_) => BuiltIn::Warning,
             Near::System(_) => BuiltIn::Pulse,
         },
-        When::Game(game) => {
-            let sounds = game.of.iter().map(|happening| match happening {
-                Happening::Attacked | Happening::Scrambled => BuiltIn::Alarm,
-                Happening::Decloaked | Happening::InCombat => BuiltIn::Warning,
-                Happening::OutOfCharges | Happening::AsteroidDepleted => BuiltIn::Bell,
-                Happening::CombatOver | Happening::Invited => BuiltIn::Chime,
-            });
-            loudest(sounds)
-        }
-        When::Mining(m) => match m.of[..] {
-            [MiningEvent::CrystalDestroyed] => BuiltIn::Crystal,
-            [MiningEvent::AsteroidDepleted] => BuiltIn::Bell,
-            _ => BuiltIn::Rise,
-        },
         When::Chat(_) => BuiltIn::Ping,
-        When::Threat(_) => BuiltIn::Warning,
         When::Eve(eve) => {
             let sounds = eve.groups().map(|group| match group {
                 Group::Attacked | Group::Sovereignty => BuiltIn::Warning,
@@ -533,6 +582,8 @@ fn suits(when: &When) -> BuiltIn {
             });
             loudest(sounds)
         }
+        // Those have nothing ticked yet.
+        When::Game(_) | When::Mining(_) | When::Threat(_) => BuiltIn::Chime,
     }
 }
 
@@ -551,7 +602,7 @@ fn hostiles(near: Near, to: u32) -> Intel {
 }
 
 fn suited(when: When) -> Rule {
-    let sound = suits(&when);
+    let sound = suits(when.causes()[0], &when);
     Rule::new(when, sound)
 }
 
@@ -845,9 +896,7 @@ mod tests {
         assert_eq!((again.kind(), again.rule()), (Some(Kind::Watchers), made));
         assert_eq!(again.intel.to, 2);
         // Near a system, it sounds as intel does.
-        assert_eq!(draft.does().sound, Some(Sound::BuiltIn(BuiltIn::Warning)));
-        draft.suit();
-        assert_eq!(draft.does().sound, Some(Sound::BuiltIn(BuiltIn::Pulse)));
+        assert_eq!(draft.rule().sound, Some(Sound::BuiltIn(BuiltIn::Pulse)));
         draft.watchers.of.clear();
         assert!(!draft.reaches(Step::Does));
     }
@@ -889,7 +938,7 @@ mod tests {
         draft.go_to(Step::Does);
         assert_eq!((draft.step(), draft.problem()), (Step::Does, None));
         // What the last step lacks is no matter of the one before.
-        draft.set_sound(Some(Sound::File("horn.ogg".into())));
+        draft.set_sound(Cause::Any, Some(Sound::File("horn.ogg".into())));
         assert!(draft.lacks(Step::Does).is_some());
         draft.back();
         assert_eq!(draft.step(), Step::Details);
@@ -961,46 +1010,54 @@ mod tests {
         assert_eq!(intel.near, Near::System("HED-GP".into()));
         draft.does_mut().popup = false;
         assert_eq!(draft.problem(), None);
-        draft.set_sound(None);
+        draft.set_sound(Cause::Any, None);
         assert!(draft.problem().is_some());
     }
 
     #[test]
-    fn the_sound_follows_until_one_is_picked() {
-        let built_in = |d: &Draft| match d.does().sound {
-            Some(Sound::BuiltIn(sound)) => sound,
-            _ => panic!("not one of ours"),
+    fn the_sounds_follow_until_one_is_picked() {
+        let sounds = |d: &Draft| {
+            let rule = d.rule();
+            let of = |cause: Cause| match rule.sound_of(cause) {
+                Some(Sound::BuiltIn(sound)) => Some(*sound),
+                Some(Sound::File(_)) => panic!("not one of ours"),
+                None => None,
+            };
+            rule.when.causes().into_iter().map(of).collect::<Vec<_>>()
         };
         let mut draft = Draft::blank(0);
         draft.pick(Kind::Intel);
-        assert_eq!(built_in(&draft), BuiltIn::Warning);
+        assert_eq!(sounds(&draft), [Some(BuiltIn::Warning)]);
         draft.intel.near = Near::System("HED-GP".into());
-        draft.suit();
-        assert_eq!(built_in(&draft), BuiltIn::Pulse);
+        assert_eq!(sounds(&draft), [Some(BuiltIn::Pulse)]);
         draft.pick(Kind::Chat);
-        assert_eq!(built_in(&draft), BuiltIn::Ping);
-        draft.pick(Kind::Game);
-        // The loudest of them.
-        draft.game.of = vec![Happening::Scrambled, Happening::Invited];
-        draft.suit();
-        assert_eq!(built_in(&draft), BuiltIn::Alarm);
+        assert_eq!(sounds(&draft), [Some(BuiltIn::Ping)]);
+        draft.set_sound(Cause::Any, Some(Sound::BuiltIn(BuiltIn::Bell)));
+        draft.pick(Kind::Intel);
+        assert_eq!(sounds(&draft), [Some(BuiltIn::Bell)]);
+        // Each its own.
         draft.pick(Kind::Mining);
-        draft.mining.of = vec![MiningEvent::CrystalDestroyed];
-        draft.suit();
-        assert_eq!(built_in(&draft), BuiltIn::Crystal);
-        draft.mining.of.push(MiningEvent::NearlyFull);
-        draft.suit();
-        assert_eq!(built_in(&draft), BuiltIn::Rise);
-        draft.set_sound(Some(Sound::BuiltIn(BuiltIn::Bell)));
-        draft.pick(Kind::Chat);
-        assert_eq!(built_in(&draft), BuiltIn::Bell);
-        // A saved one keeps its own.
-        let mut saved = most_useful();
-        saved.sound = Some(Sound::BuiltIn(BuiltIn::Ping));
+        draft.mining.of = vec![MiningEvent::CrystalDestroyed, MiningEvent::NearlyFull];
+        let [hold, crystal] = [Some(BuiltIn::Rise), Some(BuiltIn::Crystal)];
+        assert_eq!(sounds(&draft), [hold, crystal]);
+        let cause = Cause::Mining(MiningEvent::CrystalDestroyed);
+        draft.set_sound(cause, None);
+        draft.set_volume(Cause::Mining(MiningEvent::NearlyFull), Some(30));
+        assert_eq!(sounds(&draft), [hold, None]);
+        assert_eq!(draft.rule().volume, Some(30));
+        // Unticked and ticked again, it's as it was.
+        draft.mining.of.remove(0);
+        assert_eq!(sounds(&draft), [hold]);
+        draft.mining.of.push(MiningEvent::CrystalDestroyed);
+        assert_eq!(sounds(&draft), [hold, None]);
+        // Saved ones keep theirs.
+        let saved = draft.rule();
         let mut draft = Draft::change(0, saved.clone());
         draft.suit();
         assert_eq!(draft.rule(), saved);
         assert!(!draft.is_changed());
+        draft.set_volume(cause, Some(5));
+        assert!(draft.is_changed());
     }
 
     #[test]

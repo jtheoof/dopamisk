@@ -978,8 +978,9 @@ impl Scanner {
         if does.desktop || (does.popup && !popup) {
             notify::send(title, body, does.urgency);
         }
-        if let Some(sound) = &does.sound {
-            let problem = sound::play(sound, settings.volume);
+        if let Some(cue) = &does.sound {
+            let volume = cue.volume.unwrap_or(settings.volume);
+            let problem = sound::play(&cue.sound, volume);
             if !does.popup && !does.desktop {
                 // All there is: what it's about is said if it isn't heard.
                 let (title, body) = (title.to_string(), body.to_string());
