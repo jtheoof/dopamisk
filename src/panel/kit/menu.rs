@@ -1463,11 +1463,10 @@ impl ContextMenu {
             false => {
                 let says = div().min_w_0().truncate().child(item.right.clone());
                 let mut right = div().flex().min_w(size::MENU_RIGHT_MIN);
-                // The name is what it's about: this gives way first.
-                right.style().flex_shrink = Some(match item.beside.is_empty() {
-                    true => 1000.,
-                    false => 0.,
-                });
+                // The name is what it's about: this gives way first. But why
+                // it can't be done is always there whole.
+                let gives_way = item.beside.is_empty() && !item.blocked;
+                right.style().flex_shrink = Some(if gives_way { 1000. } else { 0. });
                 Some(right.text_color(color(ink)).child(says))
             }
         };
@@ -1475,7 +1474,7 @@ impl ContextMenu {
             d.items_center()
                 .justify_end()
                 .ml(size::S16)
-                .max_w(size::MENU_RIGHT)
+                .when(!item.blocked, |d| d.max_w(size::MENU_RIGHT))
         });
         let beside = (!item.beside.is_empty()).then(|| {
             let says = div().min_w_0().truncate().ml(size::S8);
@@ -1789,9 +1788,10 @@ fn width(item: &MenuItem, most: Pixels, window: &Window, cx: &App) -> Pixels {
     if !item.beside.is_empty() {
         width += size::S8 + wide(item.beside.clone()).min(most);
     }
-    let mut right = wide(item.right.clone())
-        .max(wide(item.widest.into()))
-        .min(most);
+    let says = wide(item.right.clone());
+    // Why it can't be done isn't cut.
+    let says = if item.blocked { says } else { says.min(most) };
+    let mut right = says.max(wide(item.widest.into()).min(most));
     if let Some(people) = &item.people {
         let drawn = people.there.min(size::MENU_PEOPLE).saturating_sub(1) as f32;
         let more = People::more(people.there);

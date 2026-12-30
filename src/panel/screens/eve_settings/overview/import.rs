@@ -556,16 +556,11 @@ fn restore(files: &[(PathBuf, PathBuf)]) -> Result<Staged, String> {
 const NEWEST: usize = 8;
 
 /// Those in the menu.
-fn backup_items(
-    page: &WeakEntity<Overview>,
-    account: u64,
-    name: &str,
-    backups: &[Kept],
-) -> Vec<MenuItem> {
+fn backup_items(page: &WeakEntity<Overview>, account: u64, backups: &[Kept]) -> Vec<MenuItem> {
     let item = |kept: &Kept| {
         let why = match kept.of(account) {
             Then::Damaged => Some("Damaged".to_string()),
-            Then::NotInIt => Some(format!("{name} Isn't in It")),
+            Then::NotInIt => Some("Isn't in It".into()),
             Then::HadNone => Some("No Overview".into()),
             _ if !kept.to_restore().is_empty() => None,
             // Of those that can be read.
@@ -611,7 +606,7 @@ fn open(
     let is_there = sources.read(cx).found.is_some();
     let (files, shared) = (read.files.clone(), read.shared.clone());
     let changes = read.draft(account).map_or(0, Draft::changes);
-    let (side, name) = (face_side(window), read.name_of(account, cx));
+    let side = face_side(window);
     // The list of accounts, which has them too, may not be shown.
     want_faces(&files, side, &shared, cx);
     let page = page.downgrade();
@@ -661,7 +656,7 @@ fn open(
             1 => Some("Your change here is dropped then.".to_string()),
             n => Some(format!("Your {n} changes here are dropped then.")),
         };
-        let backups = backup_items(&page, account, &name, &found.backups);
+        let backups = backup_items(&page, account, &found.backups);
         let lost = lost.map(MenuItem::note).into_iter().collect();
         vec![accounts, backups, lost]
     };
