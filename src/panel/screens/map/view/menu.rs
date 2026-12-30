@@ -80,6 +80,7 @@ fn places(
         let kind = kind.or((!asked).then_some(structures::UNKNOWN));
         kinds[group].goals.push(Goal {
             id,
+            system: Some(system),
             name: name.clone().into(),
             icon: kind.map(glyphs::of),
             marks: marks(own),
@@ -98,6 +99,7 @@ fn places(
         }
         kinds[kinds::STATION_GROUP].goals.push(Goal {
             id,
+            system: Some(system),
             name: name.into(),
             icon: Some(glyphs::of(kinds::STATIONS)),
             marks: marks(own),
@@ -121,7 +123,7 @@ fn goals(system: usize, shared: &Shared, cx: &gpui::App) -> To {
     let structures = shared.structures.read(cx);
     let (found, asked) = (structures.of(system), structures.is_asked(system));
     let (kinds, left_out) = places(system, &mine, &found, left_out, asked);
-    let itself = Goal::new(s.id.into(), s.name.clone(), kinds::SYSTEM);
+    let itself = Goal::new(s.id.into(), Some(system), s.name.clone(), kinds::SYSTEM);
     let first = Goals {
         title: "",
         goals: vec![itself],

@@ -1014,13 +1014,13 @@ kept (Pin, Hide), and last the websites it opens. An item that can't be
 used now is grey, with the reason at its right in a few words ("No client
 open").
 
-At its right an item can show whom it's for, as small portraits, or say its
-type ("Fortizar"), in `text-secondary`, mixed 15 % to `text` to
-read on `surface-menu`. A menu is 400 px wide at most: what's at the
-right is cut with "…" first, then the name, and a tooltip has all of it. Only
-why an item can't be used is never cut: the name gives way. A submenu too high
-for the window scrolls; with no room at either side it goes under its item, or
-over it.
+At its right an item can show whom it's for, as small portraits (on Clear
+Route, who has a route), or say its type ("Fortizar"), in `text-secondary`,
+mixed 15 % to `text` to read on `surface-menu`. A menu is 400 px wide at most:
+what's at the right is cut with "…" first, then the name, and a tooltip has all
+of it. Only why an item can't be used is never cut: the name gives way. A
+submenu too high for the window scrolls; with no room at either side it goes
+under its item, or over it.
 
 **Whose route.** Set Destination, Add Waypoint and Clear Route are for the
 characters that are ticked: one choice for all of Dopamisk, kept, and everyone
@@ -1044,12 +1044,16 @@ line the system, after what's wrong if something is, and last "Alt+Click: only
 this one", if they can be ticked. Only who has a client open is there; the
 others' ticks are kept, and count again once they're in the game.
 With nobody ticked the places are grey, and the first says why at its right
-("Nobody ticked"): the submenu still opens. Clear Route has the ticked ones at
-its right, 16 px each over the end of the one before: five, then "+7". Nothing
-changes its width as they're ticked. The arrows go along the portraits, and up
-and down between their lines; Space or Enter ticks. The keys begin at the first
-place, so that Enter is all it takes, and Up goes to the portraits. A screen
-reader hears the name, the system and whether it's ticked. Whoever is in colour
+("Nobody ticked"): the submenu still opens. Clear Route has at its right those
+of the ticked ones whom Dopamisk sent a route, 16 px each over the end of the
+one before: five, then "+7". They're gone once EVE took the clearing, or once
+they're in the system the route ends in. It's only as far as Dopamisk can tell,
+for EVE doesn't say what's changed in the game: Clear Route is for all who are
+ticked, portraits or not. Nothing changes its width for any of it. The arrows
+go along the portraits, and up and down between their lines; Space or Enter
+ticks. The keys begin at the first place, so that Enter is all it takes, and Up
+goes to the portraits. A screen reader hears the name, the system and whether
+it's ticked, and of Clear Route "Route sent to Ana Prime". Whoever is in colour
 gets the route: who comes into the game while a portrait or a place is lit
 joins the row once nothing is, and is left out until then. With one character
 in the game there's nothing to choose: no portraits, and a system without

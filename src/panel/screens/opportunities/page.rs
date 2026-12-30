@@ -197,12 +197,13 @@ impl OpportunitiesView {
 
     /// Set Destination, if EVE can lead there: not to a whole region.
     fn destination(&self, one: &One, t: &Tokens, cx: &App) -> Option<Div> {
-        let goals = one
-            .spots
-            .iter()
-            .filter_map(|spot| Some(Goal::new(spot.goal?, spot.name.clone()?, spot.kind)));
+        let goals = one.spots.iter().filter_map(|spot| {
+            let system = spot.systems.first().copied();
+            Some(Goal::new(spot.goal?, system, spot.name.clone()?, spot.kind))
+        });
         let goals: Vec<Goal> = goals.collect();
-        let (first, several) = (goals.first()?.id, goals.len() > 1);
+        let (first, several) = (goals.first()?, goals.len() > 1);
+        let (first, end) = (first.id, first.system);
         let (shared, menu) = (self.shared.clone(), self.menu.clone());
         let place = Rc::new(Cell::new(Bounds::default()));
         let drawn = place.clone();
@@ -221,7 +222,7 @@ impl OpportunitiesView {
                 let (menu, place) = (menu.clone(), place.clone());
                 Routes::looked_up(&shared, window, cx, move |routes, window, cx| {
                     if !several && !routes.is_choice(cx) {
-                        return routes.send(Way::Set(first), cx);
+                        return routes.send(Way::Set(first), end, cx);
                     }
                     let make = move |cx: &App| vec![routes.items(&to, cx)];
                     menu.update(cx, |menu, cx| {
