@@ -1,7 +1,8 @@
 //! What EVE notifies my characters of, for the Notifications window, the
 //! alerts and the Intel window:
 //! `crate::eve_notifications`, kept on the UI thread for as long as the app
-//! runs. The asking is done on other threads. Those who show them observe
+//! runs. Their contracts and mail are asked for as well, each at its own
+//! pace, and listed with the rest. The asking is done on other threads. Those who show them observe
 //! the entity, and what's new is an [`Event`].
 //!
 //! EVE is asked all the time, for the count of new ones on the window's icon.
@@ -19,13 +20,16 @@ use super::logins::Logins;
 use super::store::Store;
 use crate::alerts::rules::{Rule, When};
 use crate::config::{Config, IntelKind, IntelWindow, Near};
-use crate::eve_login::{Known, Login, Problem, Use};
-use crate::eve_notifications::book::{Book, News};
+use crate::eve_login::{Known, Login, Logins as Kept, Problem, Use};
+use crate::eve_notifications::book::{self, Book, News};
+use crate::eve_notifications::kinds::Group;
 use crate::eve_notifications::load::{self, Who};
 use crate::eve_notifications::message::Message;
+use crate::eve_notifications::personal::Learned;
 use crate::eve_notifications::seen::Seen;
 use crate::intel::positions::now;
 use crate::waypoint::listed;
+use crate::{contracts, mail};
 
 /// How often it's looked whether there's something to ask. A timer that ends
 /// then would be late after the computer slept.
@@ -43,6 +47,83 @@ pub const SILENT: &str = "EVE didn't answer. Dopamisk asks again in a few minute
 /// A question that's answered before that doesn't show: it would only
 /// flicker.
 const BUSY_AFTER: Duration = Duration::from_millis(150);
+
+/// Contracts, or mail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Of {
+    Contracts,
+    Mail,
+}
+
+impl Of {
+    const ALL: [Of; 2] = [Of::Contracts, Of::Mail];
+
+    fn needs(self) -> Use {
+        match self {
+            Of::Contracts => Use::Contracts,
+            Of::Mail => Use::Mail,
+        }
+    }
+
+    /// How often to ask, in seconds.
+    fn every(self) -> i64 {
+        match self {
+            // ESI keeps an answer for 5 minutes.
+            Of::Contracts => 305,
+            Of::Mail => mail::EVERY.as_secs() as i64,
+        }
+    }
+
+    /// Ask EVE. What the client keeps of its answers goes at once: all that
+    /// matters of them is here.
+    fn ask(self, who: &[Who], known: &HashSet<u64>, learned: &mut Learned) -> load::Answer {
+        match self {
+            Of::Contracts => {
+                let answer =
+                    contracts::load::ask(&contracts::load::Esi, who, known, learned, now());
+                contracts::forget_answers(Kept::shared());
+                answer
+            }
+            Of::Mail => {
+                let answer = mail::load::ask(&mail::load::Esi, who, known, learned, now());
+                mail::forget_answers(Kept::shared());
+                answer
+            }
+        }
+    }
+}
+
+/// What EVE told of one of them.
+struct Personal {
+    book: Book,
+    seen: Seen,
+    /// It's on another thread while EVE is asked, and this one empty.
+    learned: Learned,
+    asking: bool,
+    asked: Vec<Who>,
+    /// Somebody logged out before EVE answered.
+    forget: bool,
+    /// When to ask again, in Unix time.
+    next: i64,
+}
+
+impl Personal {
+    fn new(of: Of) -> Personal {
+        let file = match of {
+            Of::Contracts => "contracts-seen.json",
+            Of::Mail => "mail-seen.json",
+        };
+        Personal {
+            book: Book::default(),
+            seen: Seen::read(crate::paths::log_dir().join(file)),
+            learned: Learned::default(),
+            asking: false,
+            asked: Vec::new(),
+            forget: false,
+            next: 0,
+        }
+    }
+}
 
 pub enum Event {
     /// These are of the last day, and some of them for the alerts. The oldest
@@ -66,6 +147,10 @@ pub struct EveNotifications {
     logins: Entity<Logins>,
     book: Book,
     seen: Seen,
+    contracts: Personal,
+    mail: Personal,
+    /// All of them, the newest first.
+    all: Vec<Rc<Message>>,
     /// It counts the new ones. The process of one feature leaves that to the
     /// panel's.
     counts: bool,
@@ -113,6 +198,9 @@ impl EveNotifications {
                 logins: logins.clone(),
                 book: Book::default(),
                 seen: Seen::read(crate::paths::log_dir().join("notifications-seen.json")),
+                contracts: Personal::new(Of::Contracts),
+                mail: Personal::new(Of::Mail),
+                all: Vec::new(),
                 counts,
                 shown: HashSet::new(),
                 wanted: false,
@@ -134,12 +222,13 @@ impl EveNotifications {
     /// The last ones that are asked for, or else the last of any, and whether
     /// they were asked for.
     pub fn latest(&self, asks: impl Fn(&Message) -> bool) -> (Vec<Rc<Message>>, bool) {
-        self.book.latest(asks)
+        book::latest(&self.all, asks)
     }
 
     /// Whether EVE has told anything yet, also that there's nothing.
     pub fn has_answers(&self) -> bool {
-        self.book.has_answers()
+        let mut each = [&self.contracts, &self.mail].into_iter();
+        self.book.has_answers() || each.any(|p| p.book.has_answers())
     }
 
     /// EVE didn't answer, the last time.
@@ -149,12 +238,34 @@ impl EveNotifications {
 
     /// All that EVE has told, the newest first.
     pub fn all(&self) -> &[Rc<Message>] {
-        self.book.all()
+        &self.all
     }
 
-    /// Whether the player hasn't seen it.
+    fn sort(&mut self) {
+        let books = [&self.book, &self.contracts.book, &self.mail.book];
+        self.all = (books.iter().flat_map(|book| book.all()).cloned()).collect();
+        self.all.sort_by_key(|m| std::cmp::Reverse(m.time));
+    }
+
+    fn personal(&mut self, of: Of) -> &mut Personal {
+        match of {
+            Of::Contracts => &mut self.contracts,
+            Of::Mail => &mut self.mail,
+        }
+    }
+
+    /// What was seen of those it's one of: each has its own.
+    fn seen_of(&self, group: Group) -> &Seen {
+        match group {
+            Group::Contracts => &self.contracts.seen,
+            Group::Mail => &self.mail.seen,
+            _ => &self.seen,
+        }
+    }
+
+    /// Whether the player hasn't seen it, here or in the game.
     pub fn is_new(&self, message: &Message) -> bool {
-        self.seen.is_new(message)
+        !message.is_read && self.seen_of(message.group).is_new(message)
     }
 
     /// The player saw these.
@@ -163,7 +274,16 @@ impl EveNotifications {
         messages: impl IntoIterator<Item = &'a Message>,
         cx: &mut Context<Self>,
     ) {
-        if self.seen.see(messages) {
+        let mut news = false;
+        for message in messages {
+            let seen = match message.group {
+                Group::Contracts => &mut self.contracts.seen,
+                Group::Mail => &mut self.mail.seen,
+                _ => &mut self.seen,
+            };
+            news |= seen.see([message]);
+        }
+        if news {
             cx.notify();
         }
     }
@@ -181,6 +301,9 @@ impl EveNotifications {
 
     /// Ask EVE, if somebody wants to know and it's time.
     fn ask(&mut self, cx: &mut Context<Self>) {
+        for of in Of::ALL {
+            self.ask_personal(of, cx);
+        }
         let config = self.store.read(cx).config();
         if !self.counts && self.shown.is_empty() && !is_in_intel(config) {
             if std::mem::take(&mut self.wanted) {
@@ -219,6 +342,88 @@ impl EveNotifications {
         .detach();
     }
 
+    /// The same for contracts, or mail. Only the window and the form show
+    /// them.
+    fn ask_personal(&mut self, of: Of, cx: &mut Context<Self>) {
+        if !self.counts && self.shown.is_empty() {
+            let personal = self.personal(of);
+            if personal.next != 0 && !personal.asking {
+                personal.book.pause();
+                personal.next = 0;
+            }
+            return;
+        }
+        let now = now();
+        self.look(now, cx);
+        let who = able_to(&self.logins.read(cx).known, of.needs());
+        let personal = self.personal(of);
+        let new = who.iter().any(|w| !personal.asked.contains(w));
+        if personal.asking || who.is_empty() || (now < personal.next && !new) {
+            return;
+        }
+        personal.asking = true;
+        personal.asked.clone_from(&who);
+        let known = personal.book.before().known;
+        let mut learned = std::mem::take(&mut personal.learned);
+        let asked = cx.background_spawn(async move {
+            let answer = of.ask(&who, &known, &mut learned);
+            (answer, learned)
+        });
+        cx.spawn(async move |this, cx| {
+            let (answer, learned) = asked.await;
+            let _ = this.update(cx, |s, cx| s.take_personal(of, answer, learned, cx));
+        })
+        .detach();
+    }
+
+    fn take_personal(
+        &mut self,
+        of: Of,
+        answer: load::Answer,
+        learned: Learned,
+        cx: &mut Context<Self>,
+    ) {
+        let now = now();
+        let problems = || answer.problems.values();
+        let silent = problems().any(|p| *p == Problem::NoAnswer);
+        let refused = problems().any(|p| *p != Problem::NoAnswer);
+        let answered = answer.answered.clone();
+        let personal = self.personal(of);
+        personal.asking = false;
+        personal.next = now
+            + if silent {
+                RETRY.max(of.every())
+            } else {
+                of.every()
+            };
+        if !std::mem::take(&mut personal.forget) {
+            personal.learned = learned;
+        }
+        let news = personal.book.take(answer, now);
+        for id in answered {
+            personal.seen.begin(id, personal.book.all(), now);
+        }
+        // Somebody may have logged out meanwhile: before it's told.
+        let gone = self.drop_logged_out(cx);
+        self.sort();
+        let here = |n: &News| n.message.to.iter().any(|(id, _)| !gone.contains(id));
+        let is_new = |n: &News| !n.message.is_read;
+        let news: Vec<News> = news.into_iter().filter(here).filter(is_new).collect();
+        if !news.is_empty() {
+            cx.emit(Event::Came(Rc::new(news)));
+        }
+        if !gone.is_empty() {
+            cx.emit(Event::LoggedOut(Rc::new(gone)));
+        }
+        if refused {
+            // EVE may not accept a login any more.
+            self.logins.update(cx, |l, cx| l.sync(cx));
+        }
+        cx.notify();
+        // Somebody may have logged in meanwhile.
+        self.ask(cx);
+    }
+
     fn take(&mut self, answer: load::Answer, cx: &mut Context<Self>) {
         let now = now();
         (self.asking, self.busy_shown) = (false, false);
@@ -239,6 +444,7 @@ impl EveNotifications {
         }
         // Somebody may have logged out meanwhile: before it's told.
         let gone = self.drop_logged_out(cx);
+        self.sort();
         let here = |n: &News| n.message.to.iter().any(|(id, _)| !gone.contains(id));
         let news: Vec<News> = news.into_iter().filter(here).collect();
         if !news.is_empty() {
@@ -276,6 +482,7 @@ impl EveNotifications {
     fn logins_changed(&mut self, cx: &mut Context<Self>) {
         let gone = self.drop_logged_out(cx);
         if !gone.is_empty() {
+            self.sort();
             cx.emit(Event::LoggedOut(Rc::new(gone)));
             cx.notify();
         }
@@ -297,7 +504,35 @@ impl EveNotifications {
             self.book.forget_names();
             self.forget |= self.asking;
         }
-        self.book.keep_only(&left)
+        let mut gone = self.book.keep_only(&left);
+        let logged_in: HashSet<u64> = logins.iter().map(|l| l.id).collect();
+        let able = Of::ALL.map(|of| (of, able_to(known, of.needs())));
+        for (of, left) in able {
+            let left: HashSet<u64> = left.into_iter().map(|w| w.id).collect();
+            let personal = self.personal(of);
+            personal.seen.keep_only(&logged_in);
+            let mut theirs = personal.book.keep_only(&left);
+            theirs.extend(
+                personal
+                    .asked
+                    .iter()
+                    .map(|w| w.id)
+                    .filter(|id| !left.contains(id)),
+            );
+            personal.asked.retain(|w| left.contains(&w.id));
+            if theirs.is_empty() {
+                continue;
+            }
+            // Whose the rest is isn't known. Asking again costs little.
+            personal.learned = Learned::default();
+            personal.forget |= personal.asking;
+            // They needn't have logged out here, which forgets it as well.
+            for id in &theirs {
+                Kept::shared().api().forget(*id);
+            }
+            gone.extend(theirs);
+        }
+        gone
     }
 }
 
@@ -316,17 +551,41 @@ fn is_in_intel(config: &Config) -> bool {
 
 /// Those whose login allows it.
 pub fn able(known: &Known) -> Vec<Who> {
+    able_to(known, Use::Notifications)
+}
+
+fn able_to(known: &Known, what: Use) -> Vec<Who> {
     let logins = match known {
         Known::Read(logins) => &logins[..],
         _ => &[],
     };
-    let able = logins.iter().filter(|l| l.allows(Use::Notifications));
+    let able = logins.iter().filter(|l| l.allows(what));
     let who = able.map(|l| Who {
         id: l.id,
         name: l.name.clone(),
         structures: l.allows(Use::Structures),
     });
     who.collect()
+}
+
+/// Who has to log in again for their contracts and mail, if somebody does:
+/// they logged in before there was this to allow.
+pub fn lacks_personal(known: &Known) -> Option<String> {
+    let logins = known.logins().iter();
+    let without =
+        |l: &&Login| l.allows(Use::Notifications) && !Of::ALL.iter().all(|of| l.allows(of.needs()));
+    let names: Vec<&str> = logins.filter(without).map(|l| l.name.as_str()).collect();
+    let all = names.len() == known.logins().len();
+    match names.len() {
+        0 => None,
+        _ if all => Some("Contracts and mail can't be read: log in again.".into()),
+        _ => {
+            let names = listed(&names);
+            Some(format!(
+                "Contracts and mail can't be read for {names}: log in again."
+            ))
+        }
+    }
 }
 
 /// What keeps EVE's notifications from being read.

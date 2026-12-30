@@ -15,11 +15,15 @@ pub enum Group {
     Moons,
     Wars,
     Corporation,
+    /// Not among EVE's notifications: see `crate::contracts`.
+    Contracts,
+    /// See `crate::mail`.
+    Mail,
     Other,
 }
 
 impl Group {
-    pub const ALL: [Group; 8] = [
+    pub const ALL: [Group; 10] = [
         Group::Attacked,
         Group::RunningLow,
         Group::Structures,
@@ -27,6 +31,8 @@ impl Group {
         Group::Moons,
         Group::Wars,
         Group::Corporation,
+        Group::Contracts,
+        Group::Mail,
         Group::Other,
     ];
 
@@ -40,6 +46,8 @@ impl Group {
             Group::Moons => "Moon Mining",
             Group::Wars => "Wars",
             Group::Corporation => "Corporation",
+            Group::Contracts => "Contracts",
+            Group::Mail => "Mail",
             Group::Other => "Anything Else",
         }
     }
@@ -54,6 +62,8 @@ impl Group {
             Group::Moons => "moon mining",
             Group::Wars => "wars",
             Group::Corporation => "your corporation",
+            Group::Contracts => "contracts",
+            Group::Mail => "mail",
             Group::Other => "anything else",
         }
     }
@@ -68,6 +78,8 @@ impl Group {
             Group::Moons => "about moon mining",
             Group::Wars => "about wars",
             Group::Corporation => "about your corporation",
+            Group::Contracts => "about contracts",
+            Group::Mail => "by mail",
             Group::Other => "about other things",
         }
     }
@@ -87,7 +99,9 @@ const fn kind(name: &'static str, group: Group, short: &'static str) -> Kind {
     Kind { name, group, short }
 }
 
-use Group::{Attacked, Corporation, Moons, Other, RunningLow, Sovereignty, Structures, Wars};
+use Group::{
+    Attacked, Contracts, Corporation, Mail, Moons, Other, RunningLow, Sovereignty, Structures, Wars,
+};
 
 pub const KINDS: &[Kind] = &[
     kind("StructureUnderAttack", Attacked, "Under attack"),
@@ -569,6 +583,17 @@ pub const KINDS: &[Kind] = &[
     ),
     kind("TransactionReversalMsg", Other, "Transaction reversed"),
     kind("TutorialMsg", Other, "Tutorial"),
+    // Ours: EVE notifies of these in the game only.
+    kind("ContractAccepted", Contracts, "Contract accepted"),
+    kind("ContractFinished", Contracts, "Contract finished"),
+    kind("ContractFailed", Contracts, "Contract failed"),
+    kind("ContractRejected", Contracts, "Contract rejected"),
+    kind("ContractExpired", Contracts, "Contract expired"),
+    kind("ContractAssigned", Contracts, "Contract assigned to you"),
+    kind("MailPersonal", Mail, "Personal"),
+    kind("MailCorporation", Mail, "Corporation"),
+    kind("MailAlliance", Mail, "Alliance"),
+    kind("MailList", Mail, "Mailing Lists"),
 ];
 
 /// Something the player can pick: a group, or what's called the same in it,
@@ -714,11 +739,14 @@ mod tests {
     const ESI: usize = 254;
     /// Those only Rift knows of.
     const RIFTS: usize = 1;
+    /// Of contracts and mail.
+    const OURS: usize = 10;
 
     #[test]
     fn every_type_is_there_once() {
         let names: HashSet<&str> = KINDS.iter().map(|k| k.name).collect();
-        assert_eq!((names.len(), KINDS.len()), (ESI + RIFTS, ESI + RIFTS));
+        let all = ESI + RIFTS + OURS;
+        assert_eq!((names.len(), KINDS.len()), (all, all));
         assert_eq!(find("WarAdopted ").map(|k| k.group), Some(Wars));
         for group in Group::ALL {
             assert!(KINDS.iter().any(|k| k.group == group), "{group:?}");

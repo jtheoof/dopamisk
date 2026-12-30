@@ -77,12 +77,19 @@ pub enum Use {
     Ship,
     /// The projects of the character's corporation, and what it gave.
     Projects,
+    /// The contracts the character issued, accepted or was assigned.
+    Contracts,
+    /// The character's mail, which is only read: nothing is sent, deleted or
+    /// marked.
+    Mail,
 }
 
 impl Use {
-    pub const ALL: [Use; 11] = [
+    pub const ALL: [Use; 13] = [
         Use::Docked,
         Use::Notifications,
+        Use::Contracts,
+        Use::Mail,
         Use::Assets,
         Use::Clones,
         Use::Structures,
@@ -112,6 +119,8 @@ impl Use {
             Use::Fleet => &["esi-fleets.read_fleet.v1"],
             Use::Ship => &["esi-location.read_ship_type.v1"],
             Use::Projects => &["esi-corporations.read_projects.v1"],
+            Use::Contracts => &["esi-contracts.read_character_contracts.v1"],
+            Use::Mail => &["esi-mail.read_mail.v1"],
         }
     }
 
@@ -141,6 +150,8 @@ impl Use {
             Use::Fleet => "marking fleet commanders",
             Use::Ship => "the ship you fly (Tackled Alert, holds in Mining, Hold Reminder)",
             Use::Projects => "corporation projects",
+            Use::Contracts => "contracts",
+            Use::Mail => "mail",
         }
     }
 }

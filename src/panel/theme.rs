@@ -67,7 +67,7 @@ pub mod size {
     pub const INTEL_NARROW: Pixels = px(480.);
     /// From this width on, the time that's left of a timer has words in the
     /// Notifications window: they'd leave too little for what happened.
-    pub const TIMER_WORDS: Pixels = px(640.);
+    pub const TIMER_WORDS: Pixels = px(680.);
     /// A line of a list of messages: a compact one's whole row.
     pub const MESSAGE_LINE: Pixels = px(24.);
     /// A line of a text area.

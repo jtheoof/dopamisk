@@ -22,9 +22,13 @@ use crate::config::NotificationSettings;
 use crate::eve_data;
 use crate::eve_login::Problem;
 use crate::eve_notifications::kinds::{self, Group, Pick};
+use crate::eve_notifications::message::Message;
 use crate::intel::positions::now;
+use crate::mail;
+use crate::mail::load::Reading;
+use crate::mail::text::{address, Goal, Text};
 use crate::panel::app::show_screen;
-use crate::panel::eve_notifications::{able, Lacks, SILENT};
+use crate::panel::eve_notifications::{able, lacks_personal, Lacks, SILENT};
 use crate::panel::kit::{
     content_size, frame, icons, Bell, Button, CheckItem, CheckLine, CheckList, Checked,
     ContextMenu, Foot, Groups, InputEvent, InputState, Link, MenuItem, Note, TextInput, Tone,
@@ -42,6 +46,9 @@ use crate::pilots::pictures::Picture;
 use crate::pilots::Page;
 
 const TICK: Duration = Duration::from_secs(1);
+/// A text that's there before that doesn't say it's asked for: it would only
+/// flicker.
+const BUSY_AFTER: Duration = Duration::from_millis(150);
 /// Rows beyond those in sight, on either side, that get their pictures.
 const AHEAD: usize = 10;
 
@@ -76,6 +83,13 @@ pub struct NotificationsView {
     counts: Listed,
     /// The rows of similar ones that are open, and whether with all of them.
     open: HashMap<u64, bool>,
+    /// The mail that's open, until it's another or the window closes.
+    reading: Option<(u64, Reading)>,
+    /// EVE has been asked for its text long enough to say so.
+    slow: bool,
+    /// The texts that were read in this window. They go with it.
+    texts: HashMap<u64, Rc<Text>>,
+    _asking: Option<Task<()>>,
     /// The first of those that "Show N More" just showed, for the keyboard.
     landing: Option<Landing>,
     /// What wasn't seen since the window opened, whether it was meanwhile.
@@ -161,6 +175,10 @@ impl NotificationsView {
             lines: HashMap::new(),
             counts: Listed::default(),
             open: HashMap::new(),
+            reading: None,
+            slow: false,
+            texts: HashMap::new(),
+            _asking: None,
             landing: None,
             unseen: HashSet::new(),
             pointer: Pointer::default(),
@@ -219,11 +237,24 @@ impl NotificationsView {
         let eve = self.shared.eve.read(cx);
         let new = eve.all().iter().filter(|m| eve.is_new(m));
         self.unseen.extend(new.map(|m| m.id));
+        // Those read in the game meanwhile aren't new here either.
+        let read = eve.all().iter().filter(|m| m.is_read);
+        read.for_each(|m| {
+            self.unseen.remove(&m.id);
+        });
+        if self.reading.is_some() || !self.texts.is_empty() {
+            // Who got it may have logged out.
+            let there: HashSet<u64> = eve.all().iter().map(|m| m.id).collect();
+            self.texts.retain(|id, _| there.contains(id));
+            self.reading.take_if(|(id, _)| !there.contains(id));
+        }
+        let shown = |(_, reading): &&(u64, Reading)| self.slow || *reading != Reading::Asking;
         let asked = Asked {
             own: &self.own,
             term: &term,
             now,
             open: &self.open,
+            reading: self.reading.as_ref().filter(shown).cloned(),
         };
         let mut listed = model::list(eve.all(), &asked);
         let lines = std::mem::take(&mut listed.lines).into_iter();
@@ -429,6 +460,124 @@ impl NotificationsView {
         self.see_in_sight(cx);
     }
 
+    pub(super) fn reads(&self, id: u64) -> bool {
+        self.reading.as_ref().is_some_and(|(of, _)| *of == id)
+    }
+
+    /// Open a mail under its row, or close it. One at a time.
+    pub(super) fn read_mail(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.landing = None;
+        self.pointer.moved = None;
+        let was_open = self.reads(id);
+        (self.reading, self.slow, self._asking) = (None, false, None);
+        let eve = self.shared.eve.read(cx);
+        let mail = eve.all().iter().find(|m| m.id == id).cloned();
+        if let Some(mail) = mail.filter(|_| !was_open) {
+            if let Some(text) = self.texts.get(&id) {
+                self.reading = Some((id, Reading::There(text.clone())));
+            } else {
+                self.reading = Some((id, Reading::Asking));
+                self._asking = Some(self.ask_text(&mail, cx));
+            }
+        }
+        self.update(cx);
+        self.see_in_sight(cx);
+    }
+
+    fn ask_text(&self, mail: &Message, cx: &mut Context<Self>) -> Task<()> {
+        let id = mail.id;
+        let to: Vec<u64> = mail.to.iter().map(|(id, _)| *id).collect();
+        let ids: Vec<u64> = mail.ids().collect();
+        let asked = cx.background_spawn(async move {
+            let said = mail::load::read(&mail::load::Esi, &to, &ids);
+            mail::forget_answers(crate::eve_login::Logins::shared());
+            said
+        });
+        cx.spawn(async move |this, cx| {
+            let slow = cx.background_executor().timer(BUSY_AFTER);
+            let slow = cx.spawn({
+                let this = this.clone();
+                async move |cx| {
+                    slow.await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.slow = true;
+                        this.update(cx);
+                    });
+                }
+            });
+            let said = asked.await;
+            drop(slow);
+            let _ = this.update(cx, |this, cx| {
+                let reading = match said {
+                    Ok(Some(text)) => {
+                        let text = Rc::new(text);
+                        this.texts.insert(id, text.clone());
+                        Reading::There(text)
+                    }
+                    Ok(None) => Reading::Gone,
+                    Err(_) => Reading::NoAnswer,
+                };
+                this.reading = Some((id, reading));
+                this.update(cx);
+            });
+        })
+    }
+
+    /// What a right click in a mail opens: `on` a link, that link's menu. By
+    /// the keyboard, all of its links are in it.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn open_mail_menu(
+        &mut self,
+        id: u64,
+        text: &Rc<Text>,
+        on: Option<(String, Goal)>,
+        at: Point<Pixels>,
+        by_key: Option<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let website = |url: &str| {
+            let (open, copied) = (url.to_string(), url.to_string());
+            vec![vec![
+                MenuItem::new("Open in Browser", move |_, cx| cx.open_url(&open)).icon(icons::PAGE),
+                MenuItem::new("Copy Address", move |_, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                })
+                .icon(icons::COPY),
+            ]]
+        };
+        let groups = match on {
+            Some((name, Goal::Page(page))) => {
+                return self.open_menu(!id, vec![(name, page)], at, by_key, window, cx);
+            }
+            Some((_, Goal::Website(url))) => website(&url),
+            None => {
+                let copied = text.clone();
+                let copy = MenuItem::new("Copy Text", move |_, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copied.plain()));
+                });
+                let link = |(name, goal): (&str, &Goal)| match goal {
+                    Goal::Page(Page::System(id)) => on_map(format!("Show {name} on Map"), *id),
+                    Goal::Page(page) => MenuItem::submenu_of(name.to_string(), about(name, *page)),
+                    // Not what the mail calls it, which may be a lie.
+                    Goal::Website(url) => MenuItem::submenu_of(address(url), website(url)),
+                };
+                let links: Vec<MenuItem> = match by_key {
+                    Some(_) => text.goals().into_iter().map(link).collect(),
+                    None => Vec::new(),
+                };
+                let mut groups = vec![vec![copy.icon(icons::COPY)]];
+                if !links.is_empty() {
+                    groups.push(links);
+                }
+                groups
+            }
+        };
+        self.menu_of = Some(!id);
+        self.menu
+            .update(cx, |m, cx| m.open(groups, at, by_key, window, cx));
+    }
+
     /// Where the keyboard goes, if this is where.
     pub(super) fn landing(&self, message: u64) -> Option<&FocusHandle> {
         let landing = self.landing.as_ref().filter(|l| l.message == message)?;
@@ -531,7 +680,22 @@ impl NotificationsView {
     /// Whose notifications can't be read, while others' are.
     fn lacks(&self, cx: &App) -> Option<Div> {
         let logins = self.shared.logins.clone();
+        let line = |says: String, link: Link| {
+            (div().flex().flex_none().flex_wrap().items_center())
+                .gap(size::S8)
+                .px(size::S12)
+                .pb(size::S8)
+                .text_size(text::BODY)
+                .child(Note::new(says, Tone::Normal))
+                .child(link)
+        };
         let Some(lacks) = Lacks::of(&logins.read(cx).known) else {
+            if let Some(says) = lacks_personal(&logins.read(cx).known) {
+                let link = Link::to("lacks", "Log In on Characters", |cx| {
+                    show_screen("EVE Logins", cx)
+                });
+                return Some(line(says, link));
+            }
             let silent = self.counts.all > 0 && self.shared.eve.read(cx).is_silent();
             let silent = silent.then(|| Note::new(SILENT, Tone::Normal));
             return silent.map(|note| div().flex_none().px(size::S12).pb(size::S8).child(note));
@@ -546,15 +710,7 @@ impl NotificationsView {
             }),
             _ => Link::to("lacks", lacks.link(), |cx| show_screen("EVE Logins", cx)),
         };
-        Some(
-            (div().flex().flex_none().flex_wrap().items_center())
-                .gap(size::S8)
-                .px(size::S12)
-                .pb(size::S8)
-                .text_size(text::BODY)
-                .child(Note::new(lacks.says(), Tone::Normal))
-                .child(link),
-        )
+        Some(line(lacks.says(), link))
     }
 
     fn body(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -737,7 +893,7 @@ fn middle(
         .p(size::S12)
         .text_center()
         .child(
-            Icon::new(icons::EVE)
+            Icon::new(icons::NOTIFICATIONS)
                 .size(size::NAV_ICON)
                 .text_color(color(t.text_secondary)),
         )

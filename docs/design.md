@@ -920,6 +920,8 @@ taken:
 | Close … ("Close V-3YG7") | puts away a window, a tab or a panel; one a Show … button opened is put away by Hide … ("Hide Intel List") | its cross, at its top right (on a tab, at its right end); a box opened by a button: where that button was ("Close the Box"); several at once ("Close Other Scans", "Close All Scans"): the window's `⋮` |
 | Dismiss | puts away a message once read | its cross, or after the message |
 | Set Destination, Add Waypoint, Clear Route | change the route in the game of the characters ticked in their submenu | the menu of a system (map, its list, its card) and of a place in Assets or Opportunities, in that order; the first with the `map-pin` icon. Set Destination alone is also a button on a project's page: with one place and one character in the game it does it at once, or else it opens this menu |
+| Copy Text | copies a mail without its links | the menu of an opened mail, first, with the `copy` icon |
+| Open in Browser, Copy Address | follow a link in a mail, or copy where it leads | the menu of that link, in that order |
 | Copy Name | copies a system's name, or a mining session's, for a bookmark in EVE | a system's menu, or the session's tab's, with the `copy` icon |
 | Rename | lets the player type another name in the place of the one there is | the menu of a mining session's tab, first, with the `edit` icon |
 | It's Another Site, Same Site | answer whether a scan is of the session's site: the first puts what came since in a tab of its own | the line that asks, under the tabs |
@@ -2456,7 +2458,7 @@ notification about one system opens it on that system's messages.
 - **Every piece says where it's from**, by an icon of 14 px in
   `text-secondary` before it, and its name: a speech bubble for chat, a bar
   over a triangle for zKillboard, the shield of the In-Game Threat alert for
-  Threats, an envelope for Structures Attacked, a tower with an eye for an
+  Threats, an inbox for Structures Attacked, a tower with an eye for an
   intel watcher (a website that watches Local), the scanner's sign for
   Scans and Jumps (the wormholes that the player's characters found),
   Dopamisk's logo for its own.
@@ -2530,8 +2532,10 @@ All that EVE has told the characters who are logged in, as far back as EVE
 still has it, in a window of its own: a list to look things up in. Intel is
 for what's near and now, and only has the attacks among these.
 
-- **Its icon** is the envelope, which stands for what EVE notifies of
-  everywhere. The number on its corner is how many are new, of those the
+- **Its icon** is the bell, in the dock and the tray too. In Kinds the bell
+  beside a kind means its alert: it's small, at the end of the row, under
+  "Alert". What came from EVE is the inbox where nothing says more of it. The
+  number on its corner is how many are new, of those the
   window's filters let in: all of them, as there's nothing else in it.
 - **Bands** of 24 px part the days, by EVE time: Today, Yesterday, then the
   date. Over them, **Under Attack** has what goes on, one row for each
@@ -2541,13 +2545,29 @@ for what's near and now, and only has the attacks among these.
 - **What happened** is in the game's own words, shortened to fit a row:
   "Standings decreased", "Under attack", "Ownership transferred".
 - **A row** is 48 px: a dot if it's new, the picture of what it's about
-  (32 px: the structure, a logo or a portrait, or the envelope), what happened
+  (32 px: the structure, a logo or a portrait, or the inbox), what happened
   in `text-strong`, to what, and the system in `primary`, which leads to the
   map; the picture is of whoever sent it if it's about no thing, such as the
   logo of a faction or an NPC corporation that changed a standing; below it its name, by whom and the rest in `text-secondary`. At the
   right how long until what's next ("**1d 4h** until attackable"), whom it was
   told, as portraits of 20 px, and when. One told to several characters is
   one row.
+- **Contracts** are rows like the others: "Contract accepted Drake in Jita".
+  One that holds several things is called by the first, a ship if there's one,
+  with the rest in its tooltip: "Sabre and 11 more". Below are the other one's
+  name and the ISK. A courier says where it goes, and "**2d 22h** to complete".
+  A failed one has what happened in `negative`. A row leads nowhere yet.
+- **Mail** has its subject for what happened, and below it who it's from and, if
+  it isn't only to the character, to whom. A press opens it under its row, one
+  at a time, as long as it is, so that there's one thing to scroll. No mail
+  stands for another. What the character sent isn't listed.
+- **What a mail says** is in `text`, with bold in `text-strong`: colours, sizes
+  and pictures of its own are left out. Links are in `primary` and underlined,
+  and only pilots, corporations, alliances, systems and websites are any, with
+  at most 300 letters. After
+  a website's comes its name in brackets, unless the link says it: a stranger
+  wrote it. Its tooltip is the whole address. The text is one tab stop, whose
+  menu has Copy Text and the links, a website by its address.
 - **What's in danger** has the alert icon and what happened in `negative`. What
   goes on also has a 2 px edge and a ground that's a bit red, and only `text`
   and `text-strong` beside the red.
@@ -2569,7 +2589,7 @@ for what's near and now, and only has the attacks among these.
   between: "Ownership transferred to Example Corp", with "5 structures" and
   the picture of their type if it's the same. Opened, each has its name and
   system. "Group Similar Notifications" in the window menu turns it off.
-- **Under 640 px** the time that's left has no words, so that what happened
+- **Under 680 px** the time that's left has no words, so that what happened
   isn't cut: its tooltip says them. **Under 520 px** the filters are under the
   search. **Under 480 px** one portrait stands for those told, and the type of
   a structure is left to its picture. A row that stands for several has only
@@ -2584,7 +2604,8 @@ for what's near and now, and only has the attacks among these.
 - **A text that Dopamisk can't read** shows its title alone: never a number that
   may be wrong.
 - **What's been seen** is kept as one time for each character's ID, nothing
-  else. The first time, all that's there counts as seen.
+  else, apart for notifications, contracts and mail. A mail that was read in
+  the game isn't new. The first time, all that's there counts as seen.
 - **With nothing to list** it says so in the middle: that EVE is being asked,
   didn't answer or has nothing yet, that the keyring is locked, with "Unlock
   Keyring", or that nobody is logged in, with "Log In with EVE". If EVE stops

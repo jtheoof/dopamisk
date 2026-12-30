@@ -70,6 +70,8 @@ impl Timer {
             "Gone" => "until gone",
             "Ends" => "until it ends",
             "Open until" => "left to answer",
+            "Expires" => "until it expires",
+            "Complete by" => "to complete",
             _ => "until due",
         }
     }
@@ -78,28 +80,32 @@ impl Timer {
 impl Raw {
     /// When it was sent, in Unix time.
     pub fn time(&self) -> Option<i64> {
-        // "2026-12-19T20:20:00Z".
-        let (date, time) = self.at.split_once('T')?;
-        let mut date = date.splitn(3, '-').map(|n| n.parse::<i64>().ok());
-        let (year, month, day) = (date.next()??, date.next()??, date.next()??);
-        let mut time = time.get(..8)?.splitn(3, ':').map(|n| n.parse::<i64>().ok());
-        let (h, m, s) = (time.next()??, time.next()??, time.next()??);
-        let fits = (2000..3000).contains(&year)
-            && (1..=12).contains(&month)
-            && (1..=31).contains(&day)
-            && (0..24).contains(&h)
-            && (0..60).contains(&m)
-            && (0..=60).contains(&s);
-        if !fits {
-            return None;
-        }
-        // Days since 1970-01-01 (Howard Hinnant's algorithm).
-        let year = year - i64::from(month <= 2);
-        let (era, yoe) = (year.div_euclid(400), year.rem_euclid(400));
-        let doy = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-        let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
-        Some(days * 86_400 + h * 3600 + m * 60 + s)
+        unix_time(&self.at)
     }
+}
+
+/// A time as ESI writes it, "2026-12-19T20:20:00Z", in Unix time.
+pub fn unix_time(at: &str) -> Option<i64> {
+    let (date, time) = at.split_once('T')?;
+    let mut date = date.splitn(3, '-').map(|n| n.parse::<i64>().ok());
+    let (year, month, day) = (date.next()??, date.next()??, date.next()??);
+    let mut time = time.get(..8)?.splitn(3, ':').map(|n| n.parse::<i64>().ok());
+    let (h, m, s) = (time.next()??, time.next()??, time.next()??);
+    let fits = (2000..3000).contains(&year)
+        && (1..=12).contains(&month)
+        && (1..=31).contains(&day)
+        && (0..24).contains(&h)
+        && (0..60).contains(&m)
+        && (0..=60).contains(&s);
+    if !fits {
+        return None;
+    }
+    // Days since 1970-01-01 (Howard Hinnant's algorithm).
+    let year = year - i64::from(month <= 2);
+    let (era, yoe) = (year.div_euclid(400), year.rem_euclid(400));
+    let doy = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    Some(days * 86_400 + h * 3600 + m * 60 + s)
 }
 
 /// The names of what texts only have the IDs of.
@@ -139,7 +145,7 @@ impl Is {
 impl Names {
     /// The page of whoever has this ID, if there's one. Agents and factions
     /// have none.
-    fn page(&self, id: u64) -> Option<Page> {
+    pub fn page(&self, id: u64) -> Option<Page> {
         let by_number = || match picture_of(id)? {
             Picture::Corporation(_) => Some(Is::Corporation),
             Picture::Alliance(_) => Some(Is::Alliance),
@@ -158,7 +164,7 @@ impl Names {
     }
 
     /// Whoever has this ID, by name.
-    fn of(&self, id: u64) -> Option<Words> {
+    pub fn of(&self, id: u64) -> Option<Words> {
         Words::named(self.all.get(&id)?, self.page(id))
     }
 }
@@ -239,6 +245,10 @@ pub struct Message {
     pub change: Option<i32>,
     /// What it's about, as EVE draws it.
     pub picture: Option<Picture>,
+    /// What's in a contract, if it's more than `what` says.
+    pub contents: Vec<String>,
+    /// A mail that was read in the game.
+    pub is_read: bool,
     /// Those of my characters it was told to.
     pub to: Vec<(u64, String)>,
     /// The IDs of the same, as told to others of them.
@@ -356,7 +366,7 @@ pub fn signed(change: i32) -> String {
 
 /// The logo or portrait of a pilot, corporation or alliance, where the ID says
 /// which it is.
-fn picture_of(id: u64) -> Option<Picture> {
+pub fn picture_of(id: u64) -> Option<Picture> {
     match id {
         // Factions have theirs among the corporations.
         500_000..600_000 | 1_000_000..2_000_000 | 98_000_000..99_000_000 => {
@@ -388,7 +398,7 @@ fn moment(ticks: i64) -> Option<i64> {
 }
 
 /// The name of a type, by its ID.
-fn type_name(id: u64) -> Option<String> {
+pub fn type_name(id: u64) -> Option<String> {
     match id {
         // Not among those we have, or called defunct there.
         2233 => return Some("Customs Office".into()),
@@ -421,7 +431,7 @@ fn short_clock(at: i64) -> String {
 }
 
 /// "1,234,567".
-fn grouped(n: f64) -> String {
+pub fn grouped(n: f64) -> String {
     let digits = format!("{:.0}", n.abs());
     let mut said = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -493,15 +503,12 @@ const PILOT_NAMED: Who = Who {
 };
 
 impl Message {
-    /// What `raw`, told to `to`, says. None if it has no time.
-    pub fn new(raw: &Raw, names: &Names, to: (u64, String)) -> Option<Message> {
-        let time = raw.time()?;
-        let known = kinds::find(&raw.kind);
-        let kind = raw.kind.trim();
+    /// One of a type that's known, of which nothing else is yet.
+    pub fn bare(id: u64, time: i64, kind: &str, to: (u64, String)) -> Message {
+        let known = kinds::find(kind);
         let short = known.map_or_else(|| kinds::in_words(kind), |k| k.short.to_string());
-        let read = text::read(&raw.text);
-        let mut message = Message {
-            id: raw.id,
+        Message {
+            id,
             time,
             group: known.map_or_else(|| kinds::guess(kind), |k| k.group),
             kind: tidy(kind, LONGEST),
@@ -515,14 +522,24 @@ impl Message {
             by: None,
             by_unnamed: false,
             more: Vec::new(),
-            unread: read.is_none(),
+            unread: false,
             about: None,
             new_owner: None,
             change: None,
             picture: None,
+            contents: Vec::new(),
+            is_read: false,
             to: vec![to],
             also: Vec::new(),
-        };
+        }
+    }
+
+    /// What `raw`, told to `to`, says. None if it has no time.
+    pub fn new(raw: &Raw, names: &Names, to: (u64, String)) -> Option<Message> {
+        let time = raw.time()?;
+        let read = text::read(&raw.text);
+        let mut message = Message::bare(raw.id, time, raw.kind.trim(), to);
+        message.unread = read.is_none();
         message.danger = message.is_danger();
         let Some(text) = read else {
             return Some(message);
@@ -925,6 +942,22 @@ impl Message {
         Some(eve_data::universe().systems[system].id)
     }
 
+    /// What's between it and its system: a courier takes things there.
+    pub fn toward(&self) -> &'static str {
+        let courier = self.group == Group::Contracts
+            && self.what.as_deref() == Some(crate::contracts::COURIER);
+        if courier {
+            "to"
+        } else {
+            "in"
+        }
+    }
+
+    /// It's bad news, for its title to warn.
+    pub fn is_bad(&self) -> bool {
+        self.danger || self.kind == "ContractFailed"
+    }
+
     pub fn system_name(&self) -> Option<&'static str> {
         let system = self.system?;
         Some(eve_data::universe().systems[system].name.as_str())
@@ -934,7 +967,9 @@ impl Message {
     pub fn title(&self) -> String {
         let short = &self.short;
         match (&self.what, self.system_name()) {
-            (Some(what), Some(system)) => format!("{short}: {what} in {system}"),
+            (Some(what), Some(system)) => {
+                format!("{short}: {what} {} {system}", self.toward())
+            }
             (Some(what), None) => format!("{short}: {what}"),
             (None, Some(system)) => format!("{short} in {system}"),
             (None, None) => short.clone(),
@@ -946,13 +981,15 @@ impl Message {
         let mut short = self.short.clone();
         // Not "CEO", nor what has a name.
         let goes_on = short.chars().nth(1).is_some_and(|c| !c.is_uppercase());
+        // Those are somebody's own words.
+        let goes_on = goes_on && self.group != Group::Mail;
         let named = ["Low Power", "Full Power", "Blockade Unit", "HyperNet"];
         let goes_on = goes_on && !named.iter().any(|name| short.starts_with(name));
         if let Some(first) = short.get_mut(..1).filter(|_| goes_on) {
             first.make_ascii_lowercase();
         }
         match (&self.what, self.system_name()) {
-            (Some(what), Some(system)) => format!("{what} {short} in {system}"),
+            (Some(what), Some(system)) => format!("{what} {short} {} {system}", self.toward()),
             (Some(what), None) => format!("{short}, {what}"),
             (None, Some(system)) => format!("{short} in {system}"),
             (None, None) => short,
@@ -1064,7 +1101,8 @@ impl Message {
         let label = match self.group {
             Group::Wars => "War",
             Group::Corporation => "Corporation",
-            Group::Other => "About",
+            Group::Contracts => "Contract",
+            Group::Other | Group::Mail => "About",
             _ => "Structure",
         };
         let mut rows = Vec::new();
@@ -1096,7 +1134,7 @@ impl Message {
         let thing = [what, self.name.clone()];
         let thing = thing.into_iter().flatten().collect::<Vec<_>>().join(" ");
         match (thing.is_empty(), self.system_name()) {
-            (false, Some(system)) => format!("{thing} in {system}"),
+            (false, Some(system)) => format!("{thing} {} {system}", self.toward()),
             (true, Some(system)) => format!("in {system}"),
             (false, None) => thing,
             (true, None) => format!("for {}", self.told_to()),
@@ -1111,6 +1149,7 @@ impl Message {
     /// It's the same as `other`: this one is for all who were told.
     pub fn take_in(&mut self, other: Message) {
         other.to.into_iter().for_each(|to| self.tell(to));
+        self.is_read |= other.is_read;
         let ids = [other.id].into_iter().chain(other.also);
         for id in ids {
             if !self.has_id(id) {
@@ -1163,6 +1202,7 @@ fn in_title_case(what: &'static str) -> &'static str {
         "Fighting starts" => "Fight Starts",
         "Fighting ends" => "Fight Ends",
         "Open until" => "Open Until",
+        "Complete by" => "Complete By",
         other => other,
     }
 }

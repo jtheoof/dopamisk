@@ -12,6 +12,7 @@ use crate::eve_data;
 use crate::eve_notifications::kinds::Group;
 use crate::eve_notifications::message::{signed, Message};
 use crate::eve_notifications::words::Words;
+use crate::mail::load::Reading;
 use crate::pilots::pictures::Picture;
 use crate::pilots::Page;
 
@@ -36,6 +37,8 @@ pub struct Asked<'a> {
     pub now: i64,
     /// The groups that are open, and whether with all that's in them.
     pub open: &'a HashMap<u64, bool>,
+    /// The mail that's open, by its message's ID.
+    pub reading: Option<(u64, Reading)>,
 }
 
 /// The rows that say the same, as one. `Debug` says nothing of whom they name.
@@ -85,6 +88,8 @@ pub enum Line {
     Day(i64),
     Attack(Attack),
     One(Rc<Message>),
+    /// What the mail above it says.
+    Text(Rc<Message>, Reading),
     Similar(Similar),
     /// One of those above it.
     Of {
@@ -130,6 +135,7 @@ impl Line {
             Line::Of { message, .. } => (4, message.id),
             Line::More { group, .. } => (5, *group),
             Line::Attack(attack) => (6, attack.key),
+            Line::Text(message, _) => (7, message.id),
         };
         hash(&kind) as usize
     }
@@ -188,6 +194,13 @@ fn hash(of: &impl Hash) -> u64 {
 
 /// What makes two of them say the same, whatever the time and the amount.
 fn sameness(message: &Message) -> u64 {
+    // Each contract is another, but some say the same.
+    if message.group == Group::Contracts {
+        return hash(&(
+            (&message.kind, &message.what, &message.contents),
+            (message.system, &message.more),
+        ));
+    }
     // Whichever structure it is, and wherever.
     if let Some(owner) = &message.new_owner {
         return hash(&(&message.kind, &**owner));
@@ -201,7 +214,8 @@ fn sameness(message: &Message) -> u64 {
 /// Those that are one row, with what tells it from the others.
 fn groups<'a>(messages: impl Iterator<Item = &'a Rc<Message>>) -> Vec<(u64, Vec<&'a Rc<Message>>)> {
     let mut same: HashMap<u64, Vec<&Rc<Message>>> = HashMap::new();
-    for message in messages {
+    // No mail stands for another.
+    for message in messages.filter(|m| m.group != Group::Mail) {
         same.entry(sameness(message)).or_default().push(message);
     }
     let mut groups = Vec::new();
@@ -349,7 +363,11 @@ fn says(all: &[&Rc<Message>]) -> Option<Words> {
     }
     let more = &all[0].more;
     let same = !more.is_empty() && all.iter().all(|m| m.more == *more);
-    same.then(|| Words::join(more.iter().cloned(), " · "))
+    let mut said = same.then(|| Words::join(more.iter().cloned(), " · "))?;
+    if all[0].group == Group::Contracts {
+        said.add(" each");
+    }
+    Some(said)
 }
 
 /// What all the structures of a batch have in common.
@@ -513,7 +531,13 @@ pub fn list(all: &[Rc<Message>], asked: &Asked) -> Listed {
             // They're where the newest of them is.
             Some((_, all)) if all[0].id != message.id => continue,
             Some((key, all)) => similar(*key, all, asked),
-            None => vec![Line::One(message.clone())],
+            None => {
+                let open = asked.reading.as_ref().filter(|(of, _)| *of == message.id);
+                let text = open.map(|(_, r)| Line::Text(message.clone(), r.clone()));
+                std::iter::once(Line::One(message.clone()))
+                    .chain(text)
+                    .collect()
+            }
         };
         let day = day(message.time);
         if last != Some(day) {
@@ -601,12 +625,14 @@ mod tests {
                 term,
                 now,
                 open,
+                reading: None,
             },
         );
         let line = |line: &Line| match line {
             Line::UnderAttack => "attack".into(),
             Line::Day(day) => day_words(*day, NOW),
             Line::One(message) => message.id.to_string(),
+            Line::Text(message, _) => format!("text of {}", message.id),
             Line::Attack(a) => a.first.id.to_string(),
             Line::Similar(s) => format!("{} x", s.count),
             Line::Of { message, .. } => format!("- {}", message.id),
@@ -716,6 +742,7 @@ mod tests {
                 term: "",
                 now: NOW,
                 open,
+                reading: None,
             };
             list(&some, &asked).lines
         };
@@ -784,6 +811,7 @@ mod tests {
                 term,
                 now,
                 open,
+                reading: None,
             };
             list(messages, &asked).lines
         };
@@ -848,6 +876,7 @@ mod tests {
             term: "",
             now: NOW,
             open: &open,
+            reading: None,
         };
         let listed = list(&some, &asked);
         assert_eq!((listed.shown, listed.all), (1, 2));
@@ -865,6 +894,66 @@ mod tests {
             (1, "1m"),
         ] {
             assert_eq!(left(secs), wanted);
+        }
+    }
+
+    fn contract(id: u64, ago: i64) -> Message {
+        let mut message = told(id, "ContractExpired", id, ago);
+        (message.group, message.what) = (Group::Contracts, Some("Caracal".into()));
+        message.more = vec!["14,000,000 ISK".into()];
+        message
+    }
+
+    #[test]
+    fn contracts_that_say_the_same_are_one_row_and_mails_never() {
+        let own = NotificationSettings::default();
+        let mail = |id| {
+            let mut mail = told(id, "MailPersonal", 9, 60);
+            (mail.group, mail.short) = (Group::Mail, "Hello".into());
+            mail
+        };
+        let mut other = contract(4, 50);
+        other.more = vec!["15,000,000 ISK".into()];
+        let mut some: Vec<Message> = (1..4).map(|id| contract(id, id as i64)).collect();
+        some.extend([other, mail(5), mail(6), mail(7)]);
+        let some = all(some);
+        assert_eq!(lines(&some, &own, ""), ["Today", "3 x", "4", "5", "6", "7"]);
+        let same: Vec<&Rc<Message>> = some.iter().take(3).collect();
+        assert_eq!(says(&same).unwrap(), "14,000,000 ISK each");
+        assert_eq!(lines(&some, &own, "hello"), ["Today", "5", "6", "7"]);
+    }
+
+    #[test]
+    fn a_mail_opens_under_its_row_whichever_is_first() {
+        let mail = |id, ago| {
+            let mut mail = told(id, "MailPersonal", id, ago);
+            mail.group = Group::Mail;
+            mail
+        };
+        let some = all(vec![mail(1, 60), mail(2, 120)]);
+        for (newest_last, wanted) in [
+            (false, ["Today", "1", "2", "text"]),
+            (true, ["Today", "2", "text", "1"]),
+        ] {
+            let own = NotificationSettings {
+                newest_last,
+                ..NotificationSettings::default()
+            };
+            let asked = Asked {
+                own: &own,
+                term: "",
+                now: NOW,
+                open: &HashMap::new(),
+                reading: Some((2, Reading::Gone)),
+            };
+            let listed = list(&some, &asked);
+            let line = |line: &Line| match line {
+                Line::One(m) => m.id.to_string(),
+                Line::Text(..) => "text".into(),
+                _ => "Today".into(),
+            };
+            let lines: Vec<String> = listed.lines.iter().map(line).collect();
+            assert_eq!(lines, wanted);
         }
     }
 }

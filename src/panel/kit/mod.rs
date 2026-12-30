@@ -127,8 +127,13 @@ pub mod icons {
     pub const MOVE_RIGHT: IconName = IconName::ChevronRight;
     pub const INTEL: IconName = IconName::Radio;
     pub const REPORTS: IconName = IconName::MessageSquareText;
-    /// What EVE notifies of.
-    pub const EVE: IconName = IconName::Mail;
+    /// What came from EVE, if nothing says more of it.
+    pub const EVE: IconName = IconName::Inbox;
+    /// The Notifications window.
+    pub const NOTIFICATIONS: IconName = IconName::Bell;
+    pub const MAIL: IconName = IconName::Mail;
+    /// A contract, as EVE draws one.
+    pub const CONTRACT: IconName = IconName::ScrollText;
     /// Show it in a window of its own.
     pub const WINDOW: IconName = IconName::AppWindow;
     /// A window's options.

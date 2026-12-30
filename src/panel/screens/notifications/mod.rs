@@ -33,7 +33,7 @@ fn edit(shared: &Shared, cx: &mut App, set: impl Fn(&mut NotificationSettings) +
 
 impl Screen for Notifications {
     const TITLE: &'static str = "Notifications";
-    const ICON: IconName = icons::EVE;
+    const ICON: IconName = icons::NOTIFICATIONS;
     const DEFAULT_SIZE: (u32, u32) = (760, 640);
     type View = NotificationsView;
 

@@ -23,8 +23,8 @@ const HELP: &str = "Some things only a character can see, so EVE tells them to D
      doesn't count any more.";
 
 const SUMMARY: &str =
-    "Reads your location, ship, contacts, notifications, assets, fleet role and corporation \
-     projects, and sets destinations.";
+    "Reads your location, ship, contacts, notifications, contracts, mail, assets, fleet role and \
+     corporation projects, and sets destinations.";
 
 const STAYS: &str = "Your login stays on this computer, in your system's keyring. What EVE sends \
      back is used only here: Dopamisk has no server, and sends none of it to us or anyone else. \
@@ -40,7 +40,7 @@ struct Permission {
     uses: &'static [Use],
 }
 
-const PERMISSIONS: [Permission; 9] = [
+const PERMISSIONS: [Permission; 11] = [
     Permission {
         what: "Where you are, and whether you're docked",
         used_by: "Alerts, Overview Threats, Map",
@@ -58,6 +58,18 @@ const PERMISSIONS: [Permission; 9] = [
         used_by: "Notifications, Alerts, Intel",
         short: "notifications",
         uses: &[Use::Notifications],
+    },
+    Permission {
+        what: "Your contracts",
+        used_by: "Notifications, Alerts",
+        short: "contracts",
+        uses: &[Use::Contracts],
+    },
+    Permission {
+        what: "Your mail",
+        used_by: "Notifications, Alerts",
+        short: "mail",
+        uses: &[Use::Mail],
     },
     Permission {
         what: "Your assets, home station and jump clones",
@@ -380,7 +392,7 @@ mod tests {
         let (used, tone) = says(&login, |_| true);
         assert_eq!(
             used,
-            "Log in again for EVE's notifications, assets, home station and jump clones, names of structures, structures of \
+            "Log in again for EVE's notifications, contracts, mail, assets, home station and jump clones, names of structures, structures of \
              a system, setting destinations, telling friends from hostiles, marking fleet commanders, the ship you fly (Tackled Alert, holds in Mining, Hold Reminder) and corporation projects."
         );
         assert!(tone == Tone::Normal);

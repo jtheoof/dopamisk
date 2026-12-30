@@ -891,11 +891,10 @@ fn way(note: &Notification, intel: Option<&(usize, Rc<card::Card>)>) -> Option<R
 }
 
 pub fn send_to_desktop(alert: &Alert) {
-    let note = &alert.note;
-    let lines = note.lines(positions::now()).join("\n");
-    match note.good {
-        true => notify::send_good(&note.title, &lines, alert.urgency),
-        false => notify::send(&note.title, &lines, alert.urgency),
+    let (title, lines) = alert.note.on_desktop(positions::now());
+    match alert.note.good {
+        true => notify::send_good(&title, &lines, alert.urgency),
+        false => notify::send(&title, &lines, alert.urgency),
     }
 }
 

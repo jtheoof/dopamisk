@@ -155,17 +155,6 @@ impl Book {
         &self.messages
     }
 
-    /// The last ones that are asked for. If there's none, the last of any, and
-    /// false.
-    pub fn latest(&self, asks: impl Fn(&Message) -> bool) -> (Vec<Rc<Message>>, bool) {
-        let asked = self.messages.iter().filter(|m| asks(m));
-        let asked: Vec<Rc<Message>> = asked.take(LATEST).cloned().collect();
-        match asked.is_empty() {
-            true => (self.messages.first().cloned().into_iter().collect(), false),
-            false => (asked, true),
-        }
-    }
-
     /// Whether EVE has answered for anybody.
     pub fn has_answers(&self) -> bool {
         !self.answered.is_empty()
@@ -207,6 +196,17 @@ impl Book {
                 ..Learned::default()
             },
         };
+    }
+}
+
+/// The last ones of `all` that are asked for. If there's none, the last of any,
+/// and false.
+pub fn latest(all: &[Rc<Message>], asks: impl Fn(&Message) -> bool) -> (Vec<Rc<Message>>, bool) {
+    let asked = all.iter().filter(|m| asks(m));
+    let asked: Vec<Rc<Message>> = asked.take(LATEST).cloned().collect();
+    match asked.is_empty() {
+        true => (all.first().cloned().into_iter().collect(), false),
+        false => (asked, true),
     }
 }
 
@@ -303,7 +303,7 @@ mod tests {
         book.take(answer(&[1, 2], new), NOW);
         assert!(book.keep_only(&HashSet::from([1, 2])).is_empty());
         assert_eq!(book.keep_only(&HashSet::from([2])), HashSet::from([1]));
-        let (left, _) = book.latest(|m| m.group == Group::Attacked);
+        let (left, _) = latest(book.all(), |m| m.group == Group::Attacked);
         let left: Vec<String> = left.iter().map(|m| m.told_to()).collect();
         assert_eq!(left, ["Pilot 2"]);
         assert_eq!(book.before().known, HashSet::from([2]));
@@ -345,7 +345,7 @@ mod tests {
     #[test]
     fn the_latest_are_there_on_a_quiet_day() {
         let mut book = Book::default();
-        assert_eq!(book.latest(|_| true).0.len(), 0);
+        assert_eq!(latest(book.all(), |_| true).0.len(), 0);
         let old = |id| message(id, Group::RunningLow, NOW - id as i64 * DAY, &[1]);
         let new = (2..9).map(old).chain([message(9, Group::Other, NOW, &[1])]);
         book.take(answer(&[1], new.collect()), NOW);
@@ -353,11 +353,11 @@ mod tests {
             (all.iter().map(|m| m.id).collect::<Vec<u64>>(), asked)
         };
         assert_eq!(
-            ids(book.latest(|m| m.group == Group::RunningLow)),
+            ids(latest(book.all(), |m| m.group == Group::RunningLow)),
             (vec![2, 3, 4], true)
         );
         assert_eq!(
-            ids(book.latest(|m| m.group == Group::Wars)),
+            ids(latest(book.all(), |m| m.group == Group::Wars)),
             (vec![9], false)
         );
     }

@@ -7,6 +7,9 @@
 //! - `seen` keeps up to when the player has seen them.
 //! - `text` reads their texts, which are YAML, `message` puts them into
 //!   words, and `kinds` has every type there is, in a few groups.
+//! - `personal` is what contracts and mail have in common, which EVE has
+//!   apart from these: `crate::contracts` and `crate::mail` make messages of
+//!   them that are listed with the rest.
 //! - `examples` are made up, to see what they look like.
 //!
 //! They're private: nothing of what's in them is logged, also not by
@@ -21,6 +24,7 @@ pub mod examples;
 pub mod kinds;
 pub mod load;
 pub mod message;
+pub mod personal;
 pub mod seen;
 #[cfg(test)]
 mod tests;
