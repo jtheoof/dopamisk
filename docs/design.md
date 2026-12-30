@@ -1327,7 +1327,8 @@ Others' numbers have a "~", and their tooltip says "as of the last scan": nobody
 between two. Without room beside what's left, the three numbers are in a line under it.
 A line under the tabs says once how it knows the site, with a `×`; if it can't know, its
 left edge is orange and it asks, with "It's Another Site" and "Same Site", and nothing
-is lost if nobody answers.
+is lost if nobody answers. With fewer than ten rocks left it doesn't ask, as long as
+each may be one of the last scan's.
 
 **What a full site holds** (Mining) can be corrected by the player. Where a scan could
 tell something new and nothing was mined yet, the line under the tabs offers it, with

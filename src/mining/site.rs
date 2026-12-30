@@ -16,6 +16,8 @@ use std::collections::BTreeMap;
 /// scan is from.
 const ROCKS: usize = 2;
 const ROCKS_ANYWHERE: usize = 3;
+/// With fewer left there may be none that nobody touched.
+const FEW: usize = 10;
 /// Mined less than one in so many of an ore: that it's all there says
 /// nothing.
 const LITTLE: u64 = 20;
@@ -24,6 +26,9 @@ const LITTLE: u64 = 20;
 pub enum Verdict {
     /// With so many untouched rocks.
     Same(usize),
+    /// It's the same as far as anybody can tell: of the few rocks left, each
+    /// may be one of those before. Untouched rocks elsewhere say more.
+    Fits,
     Another,
     /// The same rocks, but it came back since: that's another.
     Back,
@@ -152,7 +157,8 @@ impl<'a> Ledger<'a> {
         // or since the first.
         let is_full = |gone: &Units, before: &Units| {
             let before = |ore: &u32| before.get(ore).copied().unwrap_or(0);
-            gone.iter().any(|(ore, n)| n * LITTLE >= before(ore).max(1))
+            gone.iter()
+                .any(|(ore, n)| n.saturating_mul(LITTLE) >= before(ore).max(1))
                 && gone.keys().all(|ore| has(ore) >= before(ore))
         };
         let gone = self.at_first.iter().map(|(ore, n)| {
@@ -179,6 +185,7 @@ impl<'a> Ledger<'a> {
             [Some(this), Some(that)] if this != that => Verdict::Another,
             _ if grown => Verdict::Another,
             [Some(_), Some(_)] => Verdict::Same(rocks),
+            _ if known && !later && fits(&was.each, survey) => Verdict::Fits,
             _ if known => Verdict::Unsure,
             _ => Verdict::Another,
         }
@@ -264,6 +271,26 @@ fn untouched(before: &[(u32, u64)], now: &[(u32, u64)]) -> usize {
         }
     }
     rocks
+}
+
+/// Whether few rocks are left in `now`, and each may be one of those before,
+/// mined or not: none is bigger, and none is two.
+fn fits(before: &[(u32, u64)], now: &Survey) -> bool {
+    // How many are in a closed group isn't known.
+    if now.each.is_empty() || now.each.len() >= FEW || !now.closed.is_empty() {
+        return false;
+    }
+    let of = |rocks: &[(u32, u64)], ore: u32| {
+        let units = rocks.iter().filter(|rock| rock.0 == ore).map(|rock| rock.1);
+        let mut units: Vec<u64> = units.collect();
+        units.sort_unstable_by(|a, b| b.cmp(a));
+        units
+    };
+    // The biggest that's left was the biggest or bigger, and so on.
+    now.ores.keys().all(|ore| {
+        let (before, now) = (of(before, *ore), of(&now.each, *ore));
+        now.len() <= before.len() && now.iter().zip(&before).all(|(now, was)| now <= was)
+    })
 }
 
 /// A session from its beginning, with the breaks in it.
@@ -394,6 +421,55 @@ mod tests {
         assert_eq!(verdict(&[], &less, [a, b]), Verdict::Another);
         assert_eq!(verdict(&[], &less, [a, None]), Verdict::Unsure);
         assert_eq!(verdict(&[], &less, [None, None]), Verdict::Unsure);
+    }
+
+    #[test]
+    fn the_last_few_rocks_only_have_to_fit() {
+        let in_session = |before: &[(&str, u64)], next: Survey, ids| {
+            let before = [stretch(survey(100, before), &[])];
+            Ledger::of(&before).compare(&next, system("HED-GP"), ids, false)
+        };
+        let next = |rocks: &[(&str, u64)]| in_session(&FIRST, survey(200, rocks), [None; 2]);
+        // Three smaller, then one gone and all smaller, then one left.
+        let less = [
+            ("Veldspar", 1_000),
+            ("Veldspar", 900),
+            ("Scordite", 400),
+            ("Scordite", 10),
+        ];
+        assert_eq!(next(&less), Verdict::Fits);
+        assert_eq!(next(&less[1..]), Verdict::Fits);
+        assert_eq!(next(&less[3..]), Verdict::Fits);
+        // Two of one, though there's less ore: it can't be.
+        assert_eq!(
+            next(&[("Veldspar", 1_100), ("Veldspar", 1_050)]),
+            Verdict::Unsure
+        );
+        let three = [("Scordite", 300), ("Scordite", 200), ("Scordite", 100)];
+        assert_eq!(next(&three), Verdict::Unsure);
+        // One that's bigger than any was.
+        assert_eq!(next(&[("Veldspar", 2_500)]), Verdict::Unsure);
+        // A rock or an ore too many is more ore.
+        assert_eq!(next(&[("Scordite", 1_300)]), Verdict::Another);
+        assert_eq!(next(&[("Mercoxit", 1)]), Verdict::Another);
+        // How many there are isn't known.
+        let mut closed = survey(200, &less[3..]);
+        closed.closed.push(ore("Veldspar"));
+        assert_eq!(in_session(&FIRST, closed, [None; 2]), Verdict::Unsure);
+        // The IDs say otherwise, or it's not known where.
+        let ids = [Some("ABC-123"), Some("DEF-456")];
+        let last = || survey(200, &less[3..]);
+        assert_eq!(in_session(&FIRST, last(), ids), Verdict::Another);
+        let before = [stretch(survey(100, &FIRST), &[])];
+        let nowhere = Ledger::of(&before).compare(&last(), None, [None; 2], false);
+        assert_eq!(nowhere, Verdict::Another);
+        // It may have come back since.
+        assert_eq!(verdict(&[], &less[3..], [None; 2]), Verdict::Unsure);
+        // Many that changed.
+        let (many, smaller) = ([("Veldspar", 500); FEW], [("Veldspar", 400); FEW]);
+        let left = |n: usize| in_session(&many, survey(200, &smaller[..n]), [None; 2]);
+        assert_eq!(left(FEW), Verdict::Unsure);
+        assert_eq!(left(FEW - 1), Verdict::Fits);
     }
 
     #[test]

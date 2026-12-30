@@ -817,11 +817,11 @@ impl Sessions {
             // Back in one of before, whose rocks say so.
             let back = || matches!(self.of_before(&scan), Some((_, Verdict::Same(_))));
             let verdict = match verdict {
-                Verdict::Unsure if back() => Verdict::Another,
+                Verdict::Unsure | Verdict::Fits if back() => Verdict::Another,
                 verdict => verdict,
             };
             match verdict {
-                Verdict::Same(_) => {}
+                Verdict::Same(_) | Verdict::Fits => {}
                 Verdict::Unsure => {
                     self.until = self.until.max(active);
                     self.before = all;
@@ -1343,9 +1343,9 @@ mod tests {
     fn if_unsure_it_goes_on_and_asks() {
         let make = || {
             let mut s = Sessions::default();
-            s.scanned(rocks(10, &[10_000, 20_000]));
+            s.scanned(rocks(10, &[3_000; 10]));
             s.add(&mines(60, 1_000));
-            s.scanned(rocks(3 * BREAK, &[8_000, 7_000]));
+            s.scanned(rocks(3 * BREAK, &[1_500; 10]));
             s.add(&mines(60 + 3 * BREAK, 2_000));
             s
         };
@@ -1381,19 +1381,49 @@ mod tests {
         }
         // Days later nobody is asked.
         let mut s = Sessions::default();
-        s.scanned(rocks(10, &[10_000, 20_000]));
-        s.scanned(rocks(2 * DAY, &[8_000, 7_000]));
+        s.scanned(rocks(10, &[3_000; 10]));
+        s.scanned(rocks(2 * DAY, &[1_500; 10]));
         assert_eq!(titles(&s).len(), 2);
+    }
+
+    #[test]
+    fn the_last_few_rocks_ask_nothing() {
+        let mut s = Sessions::default();
+        s.scanned(rocks(10, &[10_000, 20_000, 30_000, 40_000]));
+        s.add(&mines(60, 1_000));
+        // Three of them smaller, then one gone, then one left.
+        s.scanned(rocks(300, &[9_000, 20_000, 25_000, 35_000]));
+        s.scanned(rocks(600, &[15_000, 20_000, 30_000]));
+        s.scanned(rocks(900, &[12_000]));
+        assert_eq!((s.told(0, START + 901), titles(&s).len()), (None, 1));
+        // Another full one has more ore.
+        s.scanned(rocks(1_200, &[11_000, 21_000]));
+        assert_eq!(titles(&s).len(), 2);
+    }
+
+    #[test]
+    fn back_in_one_of_before_with_few_rocks_left() {
+        let mut s = Sessions::default();
+        s.scanned(rocks(10, &[1_000, 2_000, 3_000]));
+        s.add(&mines(20, 500));
+        // More ore: another site.
+        s.scanned(rocks(300, &[10_000, 20_000, 30_000]));
+        s.add(&mines(310, 500));
+        assert_eq!((titles(&s).len(), s.current()), (2, Some(1)));
+        // These fit both, but the first has two of them as they were.
+        s.scanned(rocks(600, &[500, 2_000, 3_000]));
+        assert_eq!((titles(&s).len(), s.current()), (2, Some(0)));
+        assert!(matches!(s.told(0, START + 601), Some(Told::Again { .. })));
     }
 
     #[test]
     fn the_pace_goes_on_while_it_asks() {
         let mut s = Sessions::default();
-        s.scanned(rocks(10, &[100_000, 200_000]));
+        s.scanned(rocks(10, &[30_000; 10]));
         (1..=20).for_each(|i| s.add(&mines(i * 60, 1_000)));
         let pace = |s: &Sessions| s.summary(START + 1_210, prices()).rate.unwrap().m3;
         let before = pace(&s);
-        s.scanned(rocks(1_205, &[50_000, 60_000]));
+        s.scanned(rocks(1_205, &[11_000; 10]));
         assert_eq!(s.told(0, START + 1_210), Some(Told::Asks));
         assert_eq!(pace(&s), before);
         assert_eq!(sums(&s, 0, 1_210)[3], 2_000.);
