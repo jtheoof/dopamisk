@@ -3,6 +3,7 @@
 
 use crate::eve_api::Api;
 use crate::eve_data::universe::Universe;
+use crate::notifications::tidy;
 use crate::pilots::Page;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -12,6 +13,8 @@ use std::time::{Duration, Instant};
 const FRESH: Duration = Duration::from_secs(3600);
 /// After no answer.
 const RETRY: Duration = Duration::from_secs(300);
+/// Players name their alliances.
+const LONGEST_NAME: usize = 100;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Activity {
@@ -154,6 +157,13 @@ fn holders(by_id: &HashMap<u32, usize>, sovereignty: &Sovereignty) -> HashMap<us
         .collect()
 }
 
+/// Those of `unnamed` that EVE's `names` have, by their ID.
+fn named(unnamed: &[Holder], names: &HashMap<u64, String>) -> HashMap<Holder, String> {
+    let named = |h: &Holder| Some((*h, tidy(names.get(&h.id())?, LONGEST_NAME)));
+    let named = unnamed.iter().filter_map(named);
+    named.filter(|(_, name)| !name.is_empty()).collect()
+}
+
 impl Status {
     /// Ask EVE: it takes a while, so from a worker thread. What it doesn't
     /// answer stays as in `last`.
@@ -177,8 +187,7 @@ impl Status {
             if !unnamed.is_empty() {
                 let ids: Vec<u64> = unnamed.iter().map(|h| h.id()).collect();
                 let names = api.names(&ids);
-                let named = |h: Holder| Some((h, names.get(&h.id())?.clone()));
-                status.names.extend(unnamed.into_iter().filter_map(named));
+                status.names.extend(named(&unnamed, &names));
             }
             status.holders = Some(holders);
         }
@@ -240,6 +249,31 @@ mod tests {
             "https://evemaps.dotlan.net/npc#A%2Fb%3Fc%23d_%22%C3%A9"
         );
         assert_eq!(faction(""), None);
+    }
+
+    #[test]
+    fn names_are_on_one_line_and_short() {
+        let [faction, alliance, hidden, unknown] = [
+            Holder::Faction(500_018),
+            Holder::Alliance(1),
+            Holder::Alliance(2),
+            Holder::Alliance(3),
+        ];
+        let long = format!("Example\n\u{202e}Alliance {}", "x".repeat(200));
+        let names = HashMap::from([
+            (500_018, "Mordu's Legion Command".to_string()),
+            (1, long),
+            (2, "\u{200b}".to_string()),
+        ]);
+        let named = named(&[faction, alliance, hidden, unknown], &names);
+        assert_eq!(named.len(), 2);
+        assert!(named[&alliance].starts_with("Example Alliance xxx"));
+        assert_eq!(named[&alliance].chars().count(), LONGEST_NAME + 1);
+        // It leads to the same place as before.
+        assert_eq!(
+            faction.on_dotlan(&named[&faction]).unwrap(),
+            "https://evemaps.dotlan.net/npc#Mordu's_Legion_Command"
+        );
     }
 
     #[test]
