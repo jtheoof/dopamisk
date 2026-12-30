@@ -68,6 +68,12 @@ pub(super) const STUB: f32 = 70.0;
 /// A ring goes this far around a system, and is at least this big.
 const RING: f32 = 4.0;
 const SMALLEST_RING: f32 = 6.0;
+/// How far the ring of the player's things is outside of the characters', and
+/// of that of intel. Within the corners of what's picked.
+const OWN_RING: f32 = 3.0;
+const OWN_ON_INTEL: f32 = 1.5;
+/// Pieces of a gate, for icons to keep off it.
+const GATE_PIECE: f32 = 8.0;
 /// Nothing of the map is so near to a glow: busy systems are yellow and
 /// orange as well, and intel is told from them by its shape.
 const INTEL_GAP: f32 = 2.0;
@@ -344,6 +350,8 @@ pub struct OnTop {
     /// Nor the rings of what's reported: where, their radius,
     /// their width and their colour.
     rings: Vec<(XY, f32, f32, Hsla)>,
+    /// Around the systems with something of the player's.
+    own: Vec<OwnRing>,
     ring: Option<(XY, f32, Hsla)>,
     marks: Vec<Mark>,
 }
@@ -365,7 +373,7 @@ impl OnTop {
                 label.paint_plate(background, window);
             }
         });
-        self.paint_dots(window);
+        self.paint_dots(t, window);
         window.paint_layer(|window| {
             for label in &self.labels {
                 label.paint_text(t, window, cx);
@@ -373,14 +381,15 @@ impl OnTop {
         });
         if let Some(label) = &self.pointed {
             window.paint_layer(|window| label.paint_plate(background, window));
-            self.paint_dots(window);
+            self.paint_dots(t, window);
             window.paint_layer(|window| label.paint_text(t, window, cx));
         }
     }
 
-    fn paint_dots(&self, window: &mut Window) {
+    fn paint_dots(&self, t: &Tokens, window: &mut Window) {
         window.paint_layer(|window| {
             self.dots.iter().for_each(|dot| dot.paint(window));
+            self.own.iter().for_each(|own| own.paint(t, window));
             for &(at, r, width, ink) in &self.rings {
                 ring(at, r, width, ink, window);
             }
@@ -1106,6 +1115,26 @@ fn ring(at: XY, r: f32, width: f32, ink: Hsla, window: &mut Window) {
     window.paint_quad(ring);
 }
 
+/// The ring of a system with something of the player's.
+struct OwnRing {
+    at: XY,
+    r: f32,
+    /// How far the characters' ring goes, if any are there.
+    who: Option<f32>,
+}
+
+impl OwnRing {
+    /// Edged with the background, to be told from gates and another ring.
+    fn paint(&self, t: &Tokens, window: &mut Window) {
+        let (at, r, wide) = (self.at, self.r, f32::from(size::MAP_RING));
+        ring(at, r + 1.0, wide + 2.0, color(t.map_background), window);
+        ring(at, r, wide, color(t.text_strong), window);
+        if let Some(r) = self.who {
+            ring(at, r, 2.0, color(t.primary), window);
+        }
+    }
+}
+
 /// A straight line as one sprite: the picture of a line, stretched along
 /// and turned.
 pub(super) fn line(stroke: Stroke, a: XY, b: XY, ink: Rgb, window: &mut Window, cx: &App) {
@@ -1550,8 +1579,30 @@ impl Scene {
             .filter(|(_, middle)| near.contains(&pt(*middle)))
             .collect();
         let map = (origin, (origin.0 + w, origin.1 + h));
-        let (labels, pointed, plates) =
-            self.labels(&places, &seen, &stubs, &regions, gap, map, shaped, window);
+        // Where the lines are, for icons to keep off them.
+        let mut lines = Taken::default();
+        if gap >= APART && !self.own.is_empty() {
+            let ways = chart.gates.iter().map(|g| (places[g.a], places[g.b]));
+            let ways = ways.chain(stubs.iter().map(|s| (s.0, s.1)));
+            let bridges = self.bridges.lines.iter().flat_map(|way| {
+                let at = move |i: u8| place(way.at(f32::from(i) / 8.0));
+                (0..8).map(move |i| (at(i), at(i + 1)))
+            });
+            for (a, b) in ways.chain(bridges).filter(|(a, b)| touches(*a, *b, &near)) {
+                let pieces = (length(a, b) / GATE_PIECE).ceil().max(1.0);
+                for i in 0..=pieces as usize {
+                    let part = i as f32 / pieces;
+                    let at = (a.0 + (b.0 - a.0) * part, a.1 + (b.1 - a.1) * part);
+                    if near.contains(&pt(at)) {
+                        lines.add(square(at, 1.5));
+                    }
+                }
+            }
+        }
+        let (labels, pointed, plates) = self.labels(
+            &places, &seen, &stubs, &regions, &lines, gap, map, shaped, window,
+        );
+        let own = self.own_rings(&places, &seen, &plates, gap);
         let background = color(t.map_background);
         let opens = |l: &Label| Some((l.region?, l.area()));
         let opens = labels.iter().filter_map(opens).collect();
@@ -1601,8 +1652,9 @@ impl Scene {
         });
         window.paint_layer(|window| {
             for plate in &plates {
-                let (from, to) = plate.line();
-                line(Stroke::Solid, from, to, t.text_secondary, window, cx);
+                if let Some((from, to)) = plate.line() {
+                    line(Stroke::Solid, from, to, t.text_secondary, window, cx);
+                }
             }
         });
         // Systems are close together from afar: the rings go over all of
@@ -1641,16 +1693,14 @@ impl Scene {
             }
         });
         window.paint_layer(|window| {
+            // The others that share the icons: rings would be one over the
+            // other.
             for plate in plates.iter().filter(|_| gap < NAMES) {
-                for &n in &plate.group.nodes {
+                for &n in &plate.group.nodes[1..] {
                     disc(places[n], MARKED, color(t.text_strong), window);
                 }
             }
-        });
-        window.paint_layer(|window| {
-            for plate in &plates {
-                plate.paint_ground(t, window);
-            }
+            own.iter().for_each(|own| own.paint(t, window));
         });
         // After all that has a ground: nothing covers a ring.
         let ring_of = |&(intel, at): &(&Intel, XY)| {
@@ -1667,11 +1717,18 @@ impl Scene {
             for label in &under {
                 label.paint_text(t, window, cx);
             }
+        });
+        window.paint_layer(|window| {
+            for plate in &plates {
+                plate.paint_outline(t, window, cx);
+            }
+        });
+        window.paint_layer(|window| {
             for plate in &plates {
                 plate.paint_signs(t, window, cx);
             }
         });
-        let ring = self.ring(&places, r);
+        let ring = self.ring(&places, gap);
         let marks = self.marks(&places, origin, gap);
         (
             names,
@@ -1680,6 +1737,7 @@ impl Scene {
                 labels: over,
                 pointed,
                 rings,
+                own,
                 ring,
                 marks,
             },
@@ -1699,7 +1757,9 @@ impl Scene {
         let dot = |&n: &usize| {
             let (system, (x, y)) = (self.chart.nodes[n].system, places[n]);
             let area = ((x - r, y - r), (x + r, y + r));
-            let dimmed = self.speaks(system) && !covered.is_free(area);
+            // Nor an empty ring.
+            let speaks = self.speaks(system) || self.own.contains_key(&system);
+            let dimmed = speaks && !covered.is_free(area);
             dimmed.then(|| self.dot(system, places[n], r))
         };
         seen.iter().filter_map(dot).collect()
@@ -1761,13 +1821,47 @@ impl Scene {
         }
     }
 
+    /// How far the ring of the player's things in a system goes, if there are
+    /// any: around the others it has. Not where ships go around it.
+    fn own_radius(&self, system: usize, gap: f32) -> Option<f32> {
+        if !self.own.contains_key(&system) || self.room_for_ships(system, gap) > 0.0 {
+            return None;
+        }
+        let r = radius(gap);
+        let mine = (r + RING).max(SMALLEST_RING);
+        let there = self.positions.iter().any(|(_, s)| *s == system);
+        Some(match self.intel.get(&system) {
+            Some(intel) if !intel.only_friends => glow_radius(r) + OWN_ON_INTEL,
+            _ if there => mine + OWN_RING,
+            _ => mine,
+        })
+    }
+
+    /// Where they are: around each system, but one of those that share icons.
+    fn own_rings(&self, places: &[XY], seen: &[usize], plates: &[Plate], gap: f32) -> Vec<OwnRing> {
+        let others = plates.iter().flat_map(|plate| &plate.group.nodes[1..]);
+        let others: HashSet<usize> = others.copied().collect();
+        let around = |&n: &usize| {
+            let system = self.chart.nodes[n].system;
+            let who = self.positions.iter().any(|(_, s)| *s == system);
+            Some(OwnRing {
+                at: places[n],
+                r: self.own_radius(system, gap)?,
+                who: who.then(|| (radius(gap) + RING).max(SMALLEST_RING)),
+            })
+        };
+        let alone = seen.iter().filter(|n| !others.contains(n));
+        alone.filter_map(around).collect()
+    }
+
     /// Around the system pointed at.
-    fn ring(&self, places: &[XY], r: f32) -> Option<(XY, f32, Hsla)> {
+    fn ring(&self, places: &[XY], gap: f32) -> Option<(XY, f32, Hsla)> {
         let at = *places.get(self.hovered?)?;
         // Its popup, or being picked, marks it already.
         let system = self.chart.nodes[self.hovered?].system;
         let marked = self.hovered == self.picked || self.linked.iter().any(|l| l.system == system);
-        let size = (r + RING).max(SMALLEST_RING) + RING;
+        let size = (radius(gap) + RING).max(SMALLEST_RING);
+        let size = size.max(self.own_radius(system, gap).unwrap_or_default()) + RING;
         (!marked).then(|| (at, size, color(self.tokens.text_secondary)))
     }
 
@@ -1961,6 +2055,7 @@ impl Scene {
         seen: &[usize],
         stubs: &[(XY, XY, usize)],
         regions: &[(u32, XY)],
+        lines: &Taken,
         gap: f32,
         map: Area,
         shaped: &mut Shaped,
@@ -2060,6 +2155,7 @@ impl Scene {
                 let system = self.chart.nodes[n].system;
                 let ringed = pilots.contains_key(&system) || self.intel.contains_key(&system);
                 let around = if ringed { r + RING } else { r };
+                let around = around.max(self.own_radius(system, gap).unwrap_or_default());
                 taken.add(square(places[n], around + self.room_for_ships(system, gap)));
             }
             stubs
@@ -2088,6 +2184,12 @@ impl Scene {
         let glows: Vec<Ring> = seen.iter().filter_map(ring).collect();
         for &(at, around) in glows.iter().filter(|_| gap < NAMES) {
             dots.add(square(at, around));
+        }
+        // So do those of the player's things.
+        for &n in seen.iter().filter(|_| gap < NAMES) {
+            if let Some(around) = self.own_radius(self.chart.nodes[n].system, gap) {
+                dots.add(square(places[n], around + 1.0));
+            }
         }
         // What an eye alone keeps off, and those with a ring.
         let mut eye_dots = Taken::default();
@@ -2179,7 +2281,12 @@ impl Scene {
         // Assets are in many places: the names stay where they are for them.
         let first = groups.iter().filter(|g| !g.is_assets());
         let first: Vec<usize> = first.flat_map(|g| g.nodes.iter().copied()).collect();
-        let around = |n: usize| square(places[n], r.max(MARKED) + 1.0);
+        let heads: HashSet<usize> = groups.iter().map(|g| g.nodes[0]).collect();
+        let around = |n: usize| {
+            let own = heads.contains(&n);
+            let own = own.then(|| self.own_radius(self.chart.nodes[n].system, gap));
+            square(places[n], own.flatten().unwrap_or(r.max(MARKED)) + 1.0)
+        };
         let mut marked = Taken::default();
         for &n in &first {
             marked.add(around(n));
@@ -2206,16 +2313,13 @@ impl Scene {
                 taken.add(around(n));
             }
             for group in these().filter(|g| seen.contains(&g.nodes[0])) {
-                let dots = (gap >= APART).then_some(&eye_dots);
-                let plate = self.plate(
-                    group.clone(),
-                    (r, gap),
-                    &taken,
-                    &glows,
-                    dots,
-                    shaped,
-                    window,
-                );
+                let way = InTheWay {
+                    taken: &taken,
+                    rings: &glows,
+                    dots: (gap >= APART).then_some(&eye_dots),
+                    gates: lines,
+                };
+                let plate = self.plate(group.clone(), (r, gap), &way, shaped, window);
                 taken.add(plate.area);
                 plates.push(plate);
             }
@@ -2286,14 +2390,11 @@ impl Scene {
     }
 
     /// The plate of a group, where there's room. `r` is a system's radius.
-    #[allow(clippy::too_many_arguments)]
     fn plate(
         &self,
         group: plates::Group,
         (r, gap): (f32, f32),
-        taken: &Taken,
-        rings: &[Ring],
-        dots: Option<&Taken>,
+        way: &InTheWay,
         shaped: &mut Shaped,
         window: &Window,
     ) -> Plate {
@@ -2306,28 +2407,31 @@ impl Scene {
         let faces = faces.into_iter().flatten().take(own::FACES);
         let faces: Vec<Face> = faces.cloned().collect();
         let count = |&(sign, n): &(Sign, usize)| {
-            let (said, ink) = match sign {
+            let said = match sign {
                 Sign::Characters if !faces.is_empty() => {
                     let more = n.saturating_sub(faces.len());
-                    ((more > 0).then(|| format!("+{more}")), t.primary)
+                    (more > 0).then(|| format!("+{more}"))
                 }
-                Sign::Characters => ((n > 1).then(|| n.to_string()), t.primary),
                 // That there are any is all it says.
-                Sign::Own(Own::Assets) => (None, t.text),
-                Sign::Own(_) => ((n > 1).then(|| n.to_string()), t.text),
+                Sign::Own(Own::Assets) => None,
+                _ => (n > 1).then(|| n.to_string()),
             };
-            said.map(|said| (said, ink))
+            said.map(|said| (said, sign.ink(t)))
         };
         let counts = group.signs.iter().map(count).collect::<Vec<_>>();
         let counts = counts.into_iter().map(|said| {
-            said.map(|(said, ink)| shaped.shape(said.into(), text::COUNT, ink, window))
+            said.map(|(said, ink)| {
+                [ink, t.map_background]
+                    .map(|ink| shaped.shape(said.clone().into(), text::COUNT, ink, window))
+            })
         });
-        let has_ring = rings.iter().any(|(at, _)| *at == group.at);
+        let has_ring = way.rings.iter().any(|(at, _)| *at == group.at);
         let r = match self.positions.iter().any(|(_, s)| *s == system) {
             _ if has_ring => glow_radius(r) + INTEL_GAP,
             true => (r + RING).max(SMALLEST_RING),
             false => r,
         } + self.room_for_ships(system, gap);
+        let r = r.max(self.own_radius(system, gap).unwrap_or_default());
         let mut plate = Plate {
             counts: counts.collect(),
             faces,
@@ -2335,8 +2439,7 @@ impl Scene {
             group,
             r,
         };
-        let way = InTheWay { taken, rings, dots };
-        plate.area = plates::place(plate.group.at, r, plate.size(), &way);
+        plate.area = plates::place(plate.group.at, r, plate.size(), way);
         plate
     }
 
