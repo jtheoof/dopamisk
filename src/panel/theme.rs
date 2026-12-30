@@ -148,6 +148,8 @@ pub mod size {
     pub const KEY_FIELD: Pixels = px(160.);
     /// A number input (a few digits and the spinner).
     pub const NUMBER_FIELD: Pixels = px(96.);
+    /// "100%", beside a slider.
+    pub const PERCENT: Pixels = px(40.);
     /// An entry of the Main Window: its pitch, its inset from the window's
     /// edges, its icon.
     pub const NAV_ROW: Pixels = px(44.);

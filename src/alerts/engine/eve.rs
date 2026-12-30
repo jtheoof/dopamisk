@@ -106,7 +106,7 @@ impl Engine {
         let tokens = self.tokens;
         for (note, rules) in notes {
             let rules: Vec<&Rule> = rules.iter().collect();
-            told.alerts.extend(self.alert(&rules, note, now));
+            told.alerts.extend(self.alert(&rules, &[], note, now));
         }
         self.tokens = tokens;
         // One sound for all of them.
@@ -169,7 +169,7 @@ fn counting(messages: Vec<Rc<Message>>) -> Notification {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::alerts::rules::{AlertSettings, BuiltIn, Eve, Sound};
+    use crate::alerts::rules::{AlertSettings, BuiltIn, Eve};
     use crate::eve_notifications::examples;
     use crate::notify::Urgency;
 
@@ -223,7 +223,7 @@ mod tests {
         let first = engine.notified(&[attacked(1, 500), attacked(1, 300)], NOW);
         assert_eq!(first.alerts.len(), 1);
         let alert = &first.alerts[0];
-        assert_eq!(alert.sound, Some(Sound::BuiltIn(BuiltIn::Warning)));
+        assert_eq!(alert.sound, Some(BuiltIn::Warning.into()));
         assert_eq!(alert.urgency, Urgency::Critical);
         let held: Vec<bool> = first.asked.iter().map(|a| a.held_back).collect();
         assert_eq!(held, [false, true]);

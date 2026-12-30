@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::message::{DISCORD, FLEET};
 use super::New;
 use crate::alerts::engine::Alert;
-use crate::alerts::rules::{BuiltIn, Sound};
+use crate::alerts::rules::{loud, BuiltIn, Cue, Sound};
 
 /// How many lines of what to do there's room for.
 pub const STEPS: usize = 5;
@@ -47,6 +47,12 @@ pub struct Tackled {
     /// Off, with `false` in the file.
     #[serde(with = "or_off", skip_serializing_if = "is_alarm")]
     pub sound: Option<Sound>,
+    /// Unset, as loud as all alerts.
+    #[serde(
+        deserialize_with = "loud::one",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub volume: Option<u8>,
     /// The edge of the screen turns red for a moment.
     #[serde(skip_serializing_if = "is_true")]
     pub red_edge: bool,
@@ -133,7 +139,7 @@ pub mod or_off {
 pub struct Does {
     pub desktop: bool,
     /// The first of them that can be played. None for what's no alarm.
-    pub sounds: Vec<Sound>,
+    pub sounds: Vec<Cue>,
 }
 
 impl Tackled {
@@ -147,11 +153,13 @@ impl Tackled {
         new: New,
         cards: bool,
         rule: Option<&Alert>,
-        its_sound: Option<Sound>,
+        its_sound: Option<Cue>,
     ) -> Does {
         let is_player = new == New::Player;
         let desktop = self.desktop && is_player || self.popup && !cards;
-        let sounds = its_sound.into_iter().chain(self.sound.clone());
+        let sounds = its_sound
+            .into_iter()
+            .chain(Cue::of(self.sound.clone(), self.volume));
         Does {
             desktop: desktop && !rule.is_some_and(|a| a.desktop),
             sounds: sounds.filter(|_| is_player).collect(),
@@ -173,6 +181,7 @@ impl Default for Tackled {
             popup: true,
             desktop: false,
             sound: Some(Sound::BuiltIn(BuiltIn::Alarm)),
+            volume: None,
             red_edge: true,
             only_players: false,
             fleet_message: FLEET.into(),
@@ -294,6 +303,7 @@ mod tests {
         let text = toml::to_string(&settings).unwrap();
         assert_eq!(toml::from_str::<Tackled>(&text).unwrap(), settings);
         settings.sound = Some(Sound::BuiltIn(BuiltIn::Bell));
+        settings.volume = Some(40);
         let text = toml::to_string(&settings).unwrap();
         assert_eq!(toml::from_str::<Tackled>(&text).unwrap(), settings);
     }
@@ -304,7 +314,7 @@ mod tests {
         let (alarm, bell) = (BuiltIn::Alarm, BuiltIn::Bell);
         let does = |desktop, sounds: &[BuiltIn]| Does {
             desktop,
-            sounds: sounds.iter().map(|s| Sound::BuiltIn(*s)).collect(),
+            sounds: sounds.iter().map(|s| (*s).into()).collect(),
         };
         let mut rule = Alert {
             note: Notification::new(0, Origin::Game, ""),
@@ -312,13 +322,13 @@ mod tests {
             popup: true,
             desktop: false,
             urgency: Urgency::Normal,
-            sound: Some(Sound::BuiltIn(bell)),
+            sound: Some(bell.into()),
         };
         assert_eq!(
             usual.does(New::Player, true, None, None),
             does(false, &[alarm])
         );
-        let its = || Some(Sound::BuiltIn(bell));
+        let its = || Some(bell.into());
         let by_rule = |rule: &Alert, cards| usual.does(New::Player, cards, Some(rule), its());
         // One about any attack isn't enough.
         let attacked = usual.does(New::Player, true, Some(&rule), None);

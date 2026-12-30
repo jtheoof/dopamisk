@@ -168,6 +168,8 @@ pub mod icons {
     pub const NO_ALERTS: IconName = IconName::BellOff;
     /// Try what an alert does.
     pub const TRY: IconName = IconName::Play;
+    /// Back to what it was at first.
+    pub const RESET: IconName = IconName::RotateCcw;
     pub const EDIT: IconName = IconName::Pencil;
     /// A row's drag handle.
     pub const GRIP: IconName = IconName::GripVertical;
@@ -356,6 +358,7 @@ pub mod assets {
             MapPin,
             Pin,
             EyeOff,
+            RotateCcw,
             RotateCw,
             ListRestart,
             FoldVertical,

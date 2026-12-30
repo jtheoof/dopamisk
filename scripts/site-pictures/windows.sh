@@ -2,6 +2,7 @@
 # The windows, after the clients: sourced by inside.sh.
 size "$W" 1100 620
 click 435 23 "$W"; sleep 2; shot alerts "$W"
+click 477 364 "$W"; sleep 1; size "$W" 700 840; sleep 1; shot alerts-sounds "$W"
 away "$W"
 
 # News for the map, or its card would have gone by now.

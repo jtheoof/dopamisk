@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::Watch;
 use crate::alerts::engine;
-use crate::alerts::rules::{AlertSettings, Rule, Sound};
+use crate::alerts::rules::{AlertSettings, Cause, Cue, Rule};
 use crate::notify::Urgency;
 
 /// The same sound isn't played twice within this.
@@ -20,7 +20,7 @@ pub struct Does {
     pub names: bool,
     pub desktop: bool,
     pub urgency: Urgency,
-    pub sound: Option<Sound>,
+    pub sound: Option<Cue>,
     /// The rules, a sentence each.
     pub because: Vec<String>,
 }
@@ -41,7 +41,7 @@ fn sentences<'a>(rules: impl Iterator<Item = &'a Rule>) -> Vec<String> {
 pub struct Judge {
     /// When a rule last alerted, for each watcher and place.
     rests: Vec<(Rule, Watch, String, Instant)>,
-    sounded: Option<(Instant, Sound)>,
+    sounded: Option<(Instant, Cue)>,
 }
 
 impl Judge {
@@ -70,8 +70,10 @@ impl Judge {
             return None;
         }
         let because = sentences(rules.iter().copied());
-        let mut sound = rules.iter().find_map(|r| r.sound.clone());
-        let played = |(at, last): &(Instant, Sound)| {
+        // One at volume 0 doesn't stand in for one that's heard.
+        let mut sounds = rules.iter().filter_map(|r| r.cue(&[Cause::Threat(watch)]));
+        let mut sound = sounds.find(|cue| cue.is_heard(settings.volume));
+        let played = |(at, last): &(Instant, Cue)| {
             now.duration_since(*at) < SOUND_GAP && sound.as_ref() == Some(last)
         };
         if self.sounded.as_ref().is_some_and(played) {
@@ -141,7 +143,7 @@ mod tests {
         let does = does.unwrap();
         assert!(does.popup && does.desktop);
         assert_eq!(does.urgency, Urgency::Critical);
-        assert_eq!(does.sound, Some(Sound::BuiltIn(BuiltIn::Chime)));
+        assert_eq!(does.sound, Some(BuiltIn::Chime.into()));
         assert_eq!(does.because.len(), 2);
         let none = AlertSettings::default();
         assert_eq!(
@@ -179,6 +181,16 @@ mod tests {
         let mut judge = Judge::default();
         let mut names = || Some(judge.judge(&settings, Watch::Local, &jita, now)?.names);
         assert_eq!((names(), names()), (Some(true), Some(false)));
+    }
+
+    #[test]
+    fn one_at_volume_0_leaves_it_to_the_next() {
+        let mut quiet = rule(&[Watch::Local], BuiltIn::Bell);
+        quiet.volume = Some(0);
+        let settings = settings(vec![quiet, rule(&[Watch::Local], BuiltIn::Alarm)]);
+        let (now, jita) = (Instant::now(), ["Jita".to_string()]);
+        let does = Judge::default().judge(&settings, Watch::Local, &jita, now);
+        assert_eq!(does.unwrap().sound, Some(BuiltIn::Alarm.into()));
     }
 
     #[test]

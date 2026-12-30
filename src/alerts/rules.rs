@@ -8,6 +8,7 @@ use crate::notifications::reason;
 use crate::notify::Urgency;
 use crate::tackled::Tackled;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
@@ -15,7 +16,7 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(from = "Written", into = "Written")]
 pub struct AlertSettings {
-    /// How loud the sounds are, 0 to 100.
+    /// How loud the sounds are that have no volume of their own, 0 to 100.
     pub volume: u8,
     /// The groups switched off, by name.
     pub groups_off: Vec<String>,
@@ -52,7 +53,7 @@ struct Written {
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
 enum WrittenRule {
-    Read(Rule),
+    Read(Box<Rule>),
     Unread(toml::Value),
 }
 
@@ -75,7 +76,7 @@ impl From<Written> for AlertSettings {
         };
         for rule in written.rules {
             match rule {
-                WrittenRule::Read(rule) => settings.rules.push(rule),
+                WrittenRule::Read(rule) => settings.rules.push(*rule),
                 WrittenRule::Unread(value) => settings.unread.push(value),
             }
         }
@@ -85,7 +86,8 @@ impl From<Written> for AlertSettings {
 
 impl From<AlertSettings> for Written {
     fn from(settings: AlertSettings) -> Self {
-        let rules = settings.rules.into_iter().map(WrittenRule::Read);
+        let rules = settings.rules.into_iter();
+        let rules = rules.map(|rule| WrittenRule::Read(Box::new(rule)));
         let unread = settings.unread.into_iter().map(WrittenRule::Unread);
         Written {
             volume: settings.volume.into(),
@@ -131,6 +133,12 @@ pub struct GoodNews {
     /// Off, with `false` in the file.
     #[serde(with = "good_or_off")]
     pub sound: Option<Sound>,
+    /// Unset, as loud as all alerts.
+    #[serde(
+        deserialize_with = "loud::one",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub volume: Option<u8>,
 }
 
 impl Default for GoodNews {
@@ -138,13 +146,37 @@ impl Default for GoodNews {
         GoodNews {
             show: true,
             sound: Some(Sound::BuiltIn(BuiltIn::TwoNotes)),
+            volume: None,
         }
     }
 }
 
 impl GoodNews {
+    pub fn cue(&self) -> Option<Cue> {
+        Cue::of(self.sound.clone(), self.volume)
+    }
+
     pub fn is_untouched(&self) -> bool {
         *self == GoodNews::default()
+    }
+}
+
+/// Volumes, 0 to 100 whatever the file says.
+pub mod loud {
+    use serde::{Deserialize, Deserializer};
+    use std::collections::BTreeMap;
+
+    fn within(volume: u32) -> u8 {
+        volume.min(100) as u8
+    }
+
+    pub fn one<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u8>, D::Error> {
+        Ok(Option::<u32>::deserialize(d)?.map(within))
+    }
+
+    pub fn each<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, u8>, D::Error> {
+        let all = BTreeMap::<String, u32>::deserialize(d)?.into_iter();
+        Ok(all.map(|(key, volume)| (key, within(volume))).collect())
     }
 }
 
@@ -307,10 +339,136 @@ pub struct Rule {
     pub urgency: Urgency,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sound: Option<Sound>,
+    /// How loud that is, 0 to 100. Unset, as loud as all alerts.
+    #[serde(
+        default,
+        deserialize_with = "loud::one",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub volume: Option<u8>,
     /// For how long it isn't repeated, in seconds; 0 to alert each time.
     #[serde(default = "a_minute")]
     pub repeat_secs: u32,
+    /// `[alerts.rules.sounds]`: by what sets it off ([`Cause::key`]), where
+    /// that has another sound than `sound`, or none, with `false`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sounds: BTreeMap<String, OrOff>,
+    /// `[alerts.rules.volumes]`: the same for `volume`.
+    #[serde(
+        default,
+        deserialize_with = "loud::each",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub volumes: BTreeMap<String, u8>,
     pub when: When,
+}
+
+/// A sound, or `false` for none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrOff(#[serde(with = "crate::tackled::settings::or_off")] pub Option<Sound>);
+
+/// A sound, and how loud it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cue {
+    pub sound: Sound,
+    /// 0 to 100. None: as loud as all alerts.
+    pub volume: Option<u8>,
+}
+
+impl Cue {
+    pub fn of(sound: Option<Sound>, volume: Option<u8>) -> Option<Cue> {
+        sound.map(|sound| Cue { sound, volume })
+    }
+
+    /// 0 to 100, where all alerts are as loud as `shared`.
+    pub fn loud(&self, shared: u8) -> u8 {
+        self.volume.unwrap_or(shared)
+    }
+
+    pub fn is_heard(&self, shared: u8) -> bool {
+        self.loud(shared) > 0
+    }
+}
+
+impl From<BuiltIn> for Cue {
+    fn from(sound: BuiltIn) -> Self {
+        Cue {
+            sound: Sound::BuiltIn(sound),
+            volume: None,
+        }
+    }
+}
+
+/// What sets an alert off, of those that can have a sound each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    /// All that sets off one that has a single sound.
+    Any,
+    Game(Happening),
+    Threat(Watch),
+    Mining(MiningEvent),
+}
+
+impl Cause {
+    /// As the alert's `of` has it in the file.
+    fn key(self) -> String {
+        let value = match self {
+            Cause::Any => return String::new(),
+            Cause::Game(what) => toml::Value::try_from(what),
+            Cause::Threat(what) => toml::Value::try_from(what),
+            Cause::Mining(what) => toml::Value::try_from(what),
+        };
+        let value = value.ok();
+        value
+            .and_then(|v| v.as_str().map(Into::into))
+            .unwrap_or_default()
+    }
+
+    /// In Title Case, for the row of its sound.
+    pub fn label(self) -> &'static str {
+        match self {
+            Cause::Any => "Sound",
+            // Its room is narrow.
+            Cause::Game(Happening::Invited) => "Invited",
+            Cause::Game(what) => what.label(),
+            Cause::Threat(Watch::Local) => "Hostile in Local",
+            Cause::Threat(Watch::Grid) => "New on the Overview",
+            Cause::Mining(MiningEvent::NearlyFull) => "Hold Nearly Full",
+            Cause::Mining(MiningEvent::Every) => "Minutes of Mining",
+            Cause::Mining(MiningEvent::CrystalDestroyed) => "Crystal Destroyed",
+            Cause::Mining(MiningEvent::AsteroidDepleted) => "Asteroid Depleted",
+        }
+    }
+}
+
+impl When {
+    /// What sets it off, for a sound each. Never empty: intel, a chat and what
+    /// EVE notifies of have one for all.
+    pub fn causes(&self) -> Vec<Cause> {
+        let game = |of: &[Happening]| {
+            let mut all = of.to_vec();
+            all.sort_by_key(|h| *h as u8);
+            all.dedup();
+            all.into_iter().map(Cause::Game).collect::<Vec<Cause>>()
+        };
+        let causes = match self {
+            When::Game(g) => game(&g.of),
+            When::Threat(t) => {
+                let seen = Watch::ALL.into_iter().filter(|w| t.of.contains(w));
+                let happens = game(&t.happens.of).into_iter();
+                happens.chain(seen.map(Cause::Threat)).collect()
+            }
+            When::Mining(m) => {
+                let all = MiningEvent::ALL.into_iter().filter(|e| m.of.contains(e));
+                all.map(Cause::Mining).collect()
+            }
+            When::Intel(_) | When::Watchers(_) | When::Chat(_) | When::Eve(_) => Vec::new(),
+        };
+        match causes.is_empty() {
+            true => vec![Cause::Any],
+            false => causes,
+        }
+    }
 }
 
 fn normal() -> Urgency {
@@ -331,7 +489,51 @@ fn a_minute() -> u32 {
 
 impl Rule {
     pub fn does_something(&self) -> bool {
-        self.popup || self.desktop || self.sound.is_some()
+        self.popup || self.desktop || self.has_sound()
+    }
+
+    pub fn has_sound(&self) -> bool {
+        let mut causes = self.when.causes().into_iter();
+        causes.any(|cause| self.sound_of(cause).is_some())
+    }
+
+    /// The sound for `cause`, which is one of its own.
+    pub fn sound_of(&self, cause: Cause) -> Option<&Sound> {
+        match self.sounds.get(&cause.key()) {
+            Some(OrOff(own)) => own.as_ref(),
+            None => self.sound.as_ref(),
+        }
+    }
+
+    pub fn volume_of(&self, cause: Cause) -> Option<u8> {
+        self.volumes.get(&cause.key()).copied().or(self.volume)
+    }
+
+    /// What it plays for the first of `causes` that sets it off.
+    pub fn cue(&self, causes: &[Cause]) -> Option<Cue> {
+        let own = self.when.causes();
+        let cause = causes.iter().find(|c| own.contains(c));
+        let cause = *cause.unwrap_or(&own[0]);
+        Cue::of(self.sound_of(cause).cloned(), self.volume_of(cause))
+    }
+
+    /// Each of all that sets it off with its sound, and its volume if it has
+    /// its own. An older Dopamisk only knows `sound`.
+    pub fn set_cues(&mut self, cues: &[(Cause, Option<Sound>, Option<u8>)]) {
+        self.sound = cues.iter().find_map(|(_, sound, _)| sound.clone());
+        let others = cues.iter().filter(|(_, sound, _)| *sound != self.sound);
+        self.sounds = others
+            .map(|(cause, sound, _)| (cause.key(), OrOff(sound.clone())))
+            .collect();
+        // A volume of no sound is of no use.
+        let loud = || cues.iter().filter(|(_, sound, _)| sound.is_some());
+        let first = loud().next().and_then(|(.., volume)| *volume);
+        let all = loud().all(|(.., volume)| *volume == first);
+        self.volume = first.filter(|_| all);
+        let own = loud().filter(|_| !all);
+        self.volumes = own
+            .filter_map(|(cause, _, volume)| Some((cause.key(), (*volume)?)))
+            .collect();
     }
 
     /// Whether who they are is looked up: only where it can be shown.
@@ -359,7 +561,10 @@ impl Rule {
             desktop: false,
             urgency: when.usual_urgency(),
             sound: Some(Sound::BuiltIn(sound)),
+            volume: None,
             repeat_secs: when.usual_pause(),
+            sounds: BTreeMap::new(),
+            volumes: BTreeMap::new(),
             when,
         }
     }
@@ -1286,8 +1491,13 @@ impl Rule {
                 Urgency::Critical => "send a critical desktop notification".to_string(),
             });
         }
-        if let Some(sound) = &self.sound {
-            what.push(format!("play {}", sound.name()));
+        let mut sounds: Vec<String> = Vec::new();
+        for cause in self.when.causes() {
+            let name = self.sound_of(cause).map(Sound::name);
+            sounds.extend(name.filter(|name| !sounds.contains(name)));
+        }
+        if !sounds.is_empty() {
+            what.push(format!("play {}", any_of(&sounds)));
         }
         let what = match &what[..] {
             [] => "do nothing".to_string(),
@@ -1339,7 +1549,11 @@ mod tests {
         assert!(!toml::to_string(&read("")).unwrap().contains("good_news"));
         for sound in [None, Some(Sound::BuiltIn(BuiltIn::SoftChime))] {
             let settings = AlertSettings {
-                good_news: GoodNews { show: false, sound },
+                good_news: GoodNews {
+                    show: false,
+                    sound,
+                    volume: Some(30),
+                },
                 ..Default::default()
             };
             let again = read(&toml::to_string(&settings).unwrap());
@@ -1347,6 +1561,59 @@ mod tests {
         }
         let named = read("[good_news]\nsound = \"two notes\"").good_news;
         assert_eq!(named, GoodNews::default());
+    }
+
+    #[test]
+    fn a_sound_and_a_volume_for_each() {
+        let when = r#"when = { what = "mining", of = ["nearly-full", "crystal-destroyed"] }"#;
+        let read = |text: &str| toml::from_str::<Rule>(&format!("{text}\n{when}")).unwrap();
+        let [hold, crystal] =
+            [MiningEvent::NearlyFull, MiningEvent::CrystalDestroyed].map(Cause::Mining);
+        let (rise, bell) = (Sound::BuiltIn(BuiltIn::Rise), Sound::BuiltIn(BuiltIn::Bell));
+        // From before each had its own.
+        let old = read("sound = \"rise\"");
+        assert_eq!(old.cue(&[crystal]), Some(BuiltIn::Rise.into()));
+        assert_eq!(old.then(), "Play Rise, at most once in 1 minute");
+        let written = toml::to_string(&old).unwrap();
+        assert!(!written.contains("volume") && !written.contains("sounds"));
+        // By hand: what isn't said is as `sound` and `volume` are.
+        let own = "sound = \"rise\"\nvolume = 300\nsounds = { crystal-destroyed = \"bell\" }\n\
+                   volumes = { nearly-full = 20 }";
+        let own = read(own);
+        assert_eq!(own.cue(&[hold]), Cue::of(Some(rise.clone()), Some(20)));
+        assert_eq!(own.cue(&[crystal]), Cue::of(Some(bell.clone()), Some(100)));
+        assert_eq!(own.then(), "Play Rise or Bell, at most once in 1 minute");
+        let none = read("sound = \"rise\"\nsounds = { crystal-destroyed = false }");
+        assert_eq!(none.cue(&[crystal]), None);
+        assert!(none.has_sound() && none.cue(&[hold]).is_some());
+
+        for cues in [
+            [(hold, Some(rise.clone()), None), (crystal, None, None)],
+            [(hold, None, None), (crystal, Some(bell.clone()), Some(0))],
+            [
+                (hold, Some(rise.clone()), None),
+                (crystal, Some(bell.clone()), Some(40)),
+            ],
+            [
+                (hold, Some(rise.clone()), Some(40)),
+                (crystal, Some(rise.clone()), Some(40)),
+            ],
+        ] {
+            let mut rule = old.clone();
+            rule.set_cues(&cues);
+            let again: Rule = toml::from_str(&toml::to_string(&rule).unwrap()).unwrap();
+            assert_eq!(again, rule);
+            for (cause, sound, volume) in cues {
+                assert_eq!(again.cue(&[cause]), Cue::of(sound, volume), "{again:?}");
+            }
+        }
+        // One for all needs no table.
+        let mut rule = old.clone();
+        rule.set_cues(&[
+            (hold, Some(bell.clone()), Some(9)),
+            (crystal, Some(bell), Some(9)),
+        ]);
+        assert!(rule.sounds.is_empty() && rule.volumes.is_empty() && rule.volume == Some(9));
     }
 
     #[test]

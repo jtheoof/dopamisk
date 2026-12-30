@@ -141,6 +141,16 @@ popup = true
 sound = "warning"
 repeat_secs = 60
 when = { what = "intel", of = ["pilots", "gate-camp"], near = { system = "HED-GP" }, to = 5 }
+[[alerts.rules]]
+popup = true
+sound = "rise"
+repeat_secs = 0
+when = { what = "mining", of = ["nearly-full", "crystal-destroyed", "asteroid-depleted"] }
+[alerts.rules.sounds]
+crystal-destroyed = "crystal"
+asteroid-depleted = false
+[alerts.rules.volumes]
+crystal-destroyed = 85
 """)
 # --- what EVE would have answered
 c = home / ".cache/dopamisk"

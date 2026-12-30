@@ -12,14 +12,14 @@ use gpui_component::Icon;
 use super::popup::Popups;
 use super::{is_narrow, Alerts};
 
-use crate::alerts::sound;
+use crate::alerts::rules::{AlertSettings, Cue};
 use crate::eve_login::{Reach, Use};
 use crate::panel::kit::{
-    column, columns, icons, row, set_text, Button, Checkbox, Choice, Choices, Dropdown, FormRow,
-    HelpIcon, InputEvent, InputState, Note, Section, TextArea, TextInput, Tone,
+    column, columns, icons, row, set_text, Button, Checkbox, Choice, Choices, Dropdown, HelpIcon,
+    InputEvent, InputState, Note, Section, TextArea, TextInput, Tone,
 };
 use crate::panel::screens::logins::lacks;
-use crate::panel::screens::sound_picker::{Picked, SoundPicker};
+use crate::panel::screens::sound_picker::{Kept, Picked, SoundPicker};
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, size, text, tokens};
 use crate::tackled::message::{DISCORD, FLEET};
@@ -30,6 +30,15 @@ use crate::tackled::{Ship, Tackled};
 const MAIN: &str = "Main";
 /// How many lines there's room for in the message for Discord.
 const LINES: usize = 5;
+
+/// What's kept of its sound.
+fn sound_kept(alerts: &AlertSettings) -> Kept {
+    Kept {
+        sound: alerts.tackled.sound.clone(),
+        volume: alerts.tackled.volume,
+        shared: alerts.volume,
+    }
+}
 
 pub struct TackledPage {
     state: Entity<Alerts>,
@@ -161,8 +170,8 @@ impl TackledPage {
                 this.show(window, cx);
             },
         );
-        let now = shared.config(cx).alerts.tackled.sound.clone();
-        let sound = cx.new(|cx| SoundPicker::new(now, true, window, cx));
+        let now = sound_kept(&shared.config(cx).alerts);
+        let sound = cx.new(|cx| SoundPicker::new(now, window, cx));
         let subs = vec![
             pick,
             pick_text,
@@ -184,7 +193,7 @@ impl TackledPage {
                 this.pick_sound(picked, cx)
             }),
             cx.observe_in(&shared.store, window, |this, _, window, cx| {
-                let now = this.shared.config(cx).alerts.tackled.sound.clone();
+                let now = sound_kept(&this.shared.config(cx).alerts);
                 this.sound.update(cx, |s, cx| s.show(now, window, cx));
                 cx.notify();
             }),
@@ -285,22 +294,14 @@ impl TackledPage {
     }
 
     fn pick_sound(&mut self, picked: &Picked, cx: &mut Context<Self>) {
-        match picked {
-            Picked::Chosen(sound) => {
-                let kept = sound.clone();
-                self.edit(cx, move |t| t.sound.clone_from(&kept));
-                self.state.update(cx, |s, cx| match sound {
-                    Some(sound) => s.try_sound(sound, cx),
-                    None => sound::hush(),
-                });
-            }
-            Picked::Typed(sound) => {
-                let sound = Some(sound.clone());
-                self.edit(cx, move |t| t.sound.clone_from(&sound));
-            }
-            Picked::Left => {}
+        match picked.clone() {
+            Picked::Chosen(sound) => self.edit(cx, move |t| t.sound.clone_from(&sound)),
+            Picked::Typed(sound) => self.edit(cx, move |t| t.sound = Some(sound.clone())),
+            Picked::Volume(volume) => return self.edit(cx, move |t| t.volume = volume),
+            Picked::Left | Picked::Try => {}
         }
-        self.state.update(cx, |s, cx| s.find_gone(cx));
+        let of = |a: &AlertSettings| Cue::of(a.tackled.sound.clone(), a.tackled.volume);
+        self.state.update(cx, |s, cx| s.hear(picked, of, cx));
     }
 
     fn reach(&self, cx: &Context<Self>) -> Reach {
@@ -454,7 +455,7 @@ impl TackledPage {
 
 impl TackledPage {
     /// What it does.
-    fn does(&self, narrow: bool, cx: &mut Context<Self>) -> Section {
+    fn does(&self, narrow: bool, window: &Window, cx: &mut Context<Self>) -> Section {
         let settings = self.shared.config(cx).alerts.tackled.clone();
         let supported = Popups::supported(cx) != Some(false);
         let check =
@@ -469,21 +470,8 @@ impl TackledPage {
         let try_it = Button::new("try", "Try It")
             .disabled(nothing && !settings.red_edge)
             .on_click(move |_, _, cx| state.update(cx, |s, cx| s.try_tackled(cx)));
-        let (field, trouble) = {
-            let picker = self.sound.read(cx);
-            (picker.field(), picker.trouble())
-        };
         let gone = self.state.read(cx).gone(settings.sound.as_ref());
         let said = self.state.read(cx).trouble.clone();
-        let line = |label: &'static str| {
-            let line = FormRow::new(label);
-            if narrow {
-                line.stacked()
-            } else {
-                line
-            }
-        };
-        let filling = |field: AnyElement| div().flex_1().min_w_0().child(field);
         Section::new("What to Do")
             .subtitle(
                 "When a player scrambles or disrupts one of your characters. It's there until it \
@@ -535,14 +523,14 @@ impl TackledPage {
                     Tone::Secondary,
                 ))
             })
-            .child(
-                line("Sound")
-                    .child(filling(self.sound.read(cx).dropdown().into_any_element()))
-                    .child(SoundPicker::button(&self.sound)),
-            )
-            .children(field.map(|f| line("Sound File").child(filling(f.into_any_element()))))
-            .children(gone.map(|gone| Note::new(gone, Tone::Negative)))
-            .children(trouble)
+            .children(SoundPicker::rows(
+                &self.sound,
+                "Sound",
+                narrow || SoundPicker::is_narrow(window),
+                gone,
+                window,
+                cx,
+            ))
     }
 
     /// Back to how `part` was at first, and once it was, to how it was
@@ -708,7 +696,7 @@ impl Render for TackledPage {
             .child(back)
             .child(Icon::new(icons::ALERT).size(size::ICON_BARE))
             .child("Tackled");
-        let does = self.does(is_narrow(window), cx).into_any_element();
+        let does = self.does(is_narrow(window), window, cx).into_any_element();
         let words = self.words(cx).into_any_element();
         let body = div()
             .id("tackled")

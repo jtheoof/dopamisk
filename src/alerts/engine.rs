@@ -12,8 +12,8 @@ pub mod eve;
 
 use super::game_log::{Event, Happened};
 use super::rules::{
-    AlertSettings, Chat, Game, GoodNews, Happening, Intel, MiningEvent, Near, Reported, Rule, Sees,
-    Sound, Watchers, When,
+    AlertSettings, Cause, Chat, Cue, Game, GoodNews, Happening, Intel, MiningEvent, Near, Reported,
+    Rule, Sees, Watchers, When,
 };
 use crate::eve_data;
 use crate::feed::entry::lost_by;
@@ -63,7 +63,7 @@ pub struct Alert {
     pub desktop: bool,
     /// How urgent the desktop's is.
     pub urgency: Urgency,
-    pub sound: Option<Sound>,
+    pub sound: Option<Cue>,
 }
 
 /// When a rule last alerted, and about what.
@@ -143,9 +143,9 @@ pub struct Engine {
     told: VecDeque<(i64, String, Alert)>,
     tokens: u32,
     refilled: i64,
-    sounded: Option<(i64, Sound)>,
+    sounded: Option<(i64, Cue)>,
     /// The same for holds.
-    reminded: Option<(i64, Sound)>,
+    reminded: Option<(i64, Cue)>,
     /// The sentences of the rules that the last report or kill fits, also
     /// when they rest or there's no room for another alert.
     fits: Vec<String>,
@@ -154,12 +154,14 @@ pub struct Engine {
     /// By the system's index.
     stories: HashMap<usize, Story>,
     good_news: GoodNews,
+    /// How loud all alerts are that have no volume of their own.
+    volume: u8,
     cleared: Vec<Cleared>,
     /// When each system was last said to be clear: a kill from before that is
     /// part of what's over.
     clears: HashMap<usize, i64>,
     /// See [`Engine::take_sound_of_tackle`].
-    of_tackle: Option<Sound>,
+    of_tackle: Option<Cue>,
     /// Whose rest a clear system ended, where and when.
     ended: Vec<(Rule, usize, i64)>,
     /// By their EVE IDs: see [`Engine::take_hostile`].
@@ -188,6 +190,7 @@ impl Engine {
             asked: None,
             stories: HashMap::new(),
             good_news: GoodNews::default(),
+            volume: AlertSettings::default().volume,
             cleared: Vec::new(),
             clears: HashMap::new(),
             ended: Vec::new(),
@@ -226,7 +229,7 @@ impl Engine {
 
     /// The sound of what just [`Engine::happened`], if one of those that alert
     /// asks for being scrambled itself, not for any attack.
-    pub fn take_sound_of_tackle(&mut self) -> Option<Sound> {
+    pub fn take_sound_of_tackle(&mut self) -> Option<Cue> {
         self.of_tackle.take()
     }
 
@@ -244,6 +247,7 @@ impl Engine {
         self.rests.retain(|r| rules.contains(&r.rule));
         self.fights.retain(|f| rules.contains(&f.rule));
         self.good_news.clone_from(&settings.good_news);
+        self.volume = settings.volume;
         self.stories.retain(|_, story| {
             story.rules.retain(|r| rules.contains(r));
             !story.rules.is_empty()
@@ -572,7 +576,7 @@ impl Engine {
         note.asked = found.iter().filter(asked).cloned().collect();
         let rules: Vec<&Rule> = hits.iter().map(|h| &h.rule).collect();
         self.told_of(first.system, &rules, note.time);
-        self.alert(&rules, note, now)
+        self.alert(&rules, &[], note, now)
     }
 
     /// What was `found` is in `systems`, as said at `time`, if it's more than
@@ -666,7 +670,7 @@ impl Engine {
             desktop: good.show && rules.iter().any(|r| r.desktop),
             // Nothing that has to stay until it's seen.
             urgency: urgency(&rules.iter().collect::<Vec<_>>()).min(Urgency::Normal),
-            sound: (good.sound.clone()).filter(|_| rules.iter().any(|r| r.sound.is_some())),
+            sound: good.cue().filter(|_| rules.iter().any(Rule::has_sound)),
         };
         self.cleared.push(Cleared {
             system: there.id,
@@ -832,7 +836,7 @@ impl Engine {
         if matches!(watch, Watch::Local { .. }) {
             self.told_of(first.system, &rules, time);
         }
-        self.alert(&rules, note, now)
+        self.alert(&rules, &[], note, now)
     }
 
     /// What of `watch` a rule about intel watchers is for, if anything.
@@ -922,7 +926,7 @@ impl Engine {
             channel: Some(message.channel.clone()),
             ..Notification::new(message.time, Origin::Chat, message.text.clone())
         };
-        let alert = self.unless_resting(rules, None, note, now)?;
+        let alert = self.unless_resting(rules, None, &[], note, now)?;
         let said = format!("{}: {}", message.author, message.text);
         self.once(message.time, &said, alert)
     }
@@ -935,11 +939,10 @@ impl Engine {
         }
         self.fight(happened, now);
         let character = &happened.character;
+        let causes = happened.event.causes();
         let mut rules: Vec<Rule> = (self.rules.iter())
             .filter(|r| match &r.when {
-                When::Mining(mining) => {
-                    (happened.event.of_mining()).is_some_and(|event| mining.of.contains(&event))
-                }
+                When::Mining(_) => r.when.causes().iter().any(|c| causes.contains(c)),
                 when => when.happens().is_some_and(|game| game.matches(happened)),
             })
             .cloned()
@@ -952,7 +955,7 @@ impl Engine {
             };
             // The first one's sound is played.
             rules.sort_by_key(|r| !asks(r));
-            of_tackle.extend(rules.iter().filter(|r| asks(r)).map(|r| r.sound.clone()));
+            of_tackle.extend(rules.iter().filter(|r| asks(r)).map(|r| r.cue(&causes)));
         }
         let (title, line) = happened.event.words(character);
         let note = Notification {
@@ -965,7 +968,7 @@ impl Engine {
         };
         // What's of another sort is news, also right after this.
         let sort = (happened.event.sort().to_string(), 0);
-        let alert = self.unless_resting(rules, Some((character, sort)), note, now);
+        let alert = self.unless_resting(rules, Some((character, sort)), &causes, note, now);
         let sound = alert.as_ref().map(|a| a.sound.clone());
         self.of_tackle = sound.filter(|s| of_tackle.contains(s)).flatten();
         alert
@@ -977,6 +980,7 @@ impl Engine {
     pub fn reminded(
         &mut self,
         rules: &[Rule],
+        cause: MiningEvent,
         who: Option<&String>,
         (title, text): (String, String),
         now: i64,
@@ -1006,10 +1010,10 @@ impl Engine {
             }),
             ..Notification::new(now, Origin::Game, text)
         };
-        let mut alert = self.alert(&rules, note, now)?;
+        let mut alert = self.alert(&rules, &[Cause::Mining(cause)], note, now)?;
         self.tokens = tokens;
         if let Some(sound) = alert.sound.clone() {
-            let played = |(at, last): &(i64, Sound)| now - at < HOLDS_GAP && *last == sound;
+            let played = |(at, last): &(i64, Cue)| now - at < HOLDS_GAP && *last == sound;
             match self.reminded.as_ref().is_some_and(played) {
                 true => alert.sound = None,
                 false => self.reminded = Some((now, sound)),
@@ -1025,6 +1029,7 @@ impl Engine {
         &mut self,
         mut rules: Vec<Rule>,
         character: Option<(&String, (String, u64))>,
+        causes: &[Cause],
         note: Notification,
         now: i64,
     ) -> Option<Alert> {
@@ -1051,7 +1056,7 @@ impl Engine {
                 system: None,
             });
         }
-        let alert = self.alert(&rules.iter().collect::<Vec<_>>(), note, now);
+        let alert = self.alert(&rules.iter().collect::<Vec<_>>(), causes, note, now);
         if only_mining {
             self.tokens = tokens;
         }
@@ -1122,7 +1127,8 @@ impl Engine {
                 good: true,
                 ..Notification::new(now, Origin::Game, last)
             };
-            alerts.extend(self.alert(&rules, note, now));
+            let over = [Cause::Game(Happening::CombatOver)];
+            alerts.extend(self.alert(&rules, &over, note, now));
         }
         alerts
     }
@@ -1165,8 +1171,14 @@ impl Engine {
     }
 
     /// One alert that does what all of `rules` say, with the first's
-    /// sound.
-    fn alert(&mut self, rules: &[&Rule], mut note: Notification, now: i64) -> Option<Alert> {
+    /// sound for any of `causes`, the one that matters most first.
+    fn alert(
+        &mut self,
+        rules: &[&Rule],
+        causes: &[Cause],
+        mut note: Notification,
+        now: i64,
+    ) -> Option<Alert> {
         note.because = rules.iter().map(|r| r.when.sentence()).collect();
         // Rules that differ in what they do say the same.
         note.because.dedup();
@@ -1176,11 +1188,12 @@ impl Engine {
             popup: rules.iter().any(|r| r.popup),
             desktop: rules.iter().any(|r| r.desktop),
             urgency: urgency(rules),
-            sound: rules.iter().find_map(|r| r.sound.clone()),
+            // One at volume 0 doesn't stand in for one that's heard.
+            sound: (rules.iter().filter_map(|r| r.cue(causes)))
+                .find(|cue| cue.is_heard(self.volume)),
         };
-        let played = |(at, sound): &(i64, Sound)| {
-            now - at < SOUND_GAP && alert.sound.as_ref() == Some(sound)
-        };
+        let played =
+            |(at, sound): &(i64, Cue)| now - at < SOUND_GAP && alert.sound.as_ref() == Some(sound);
         if self.sounded.as_ref().is_some_and(played) {
             alert.sound = None;
         }
@@ -1548,32 +1561,17 @@ impl Game {
 
     fn matches(&self, happened: &Happened) -> bool {
         let chooses = |who: &str| self.chooses(who, happened.shows_more);
-        let any = |of: &[Happening]| of.iter().any(|h| self.of.contains(h));
-        match &happened.event {
-            // Being held is being attacked, too.
-            Event::ScrambledBy(who) => {
-                any(&[
-                    Happening::Scrambled,
-                    Happening::Attacked,
-                    Happening::InCombat,
-                ]) && chooses(who)
+        let causes = happened.event.causes();
+        let asks = (self.of.iter()).any(|h| causes.contains(&Cause::Game(*h)));
+        asks && match &happened.event {
+            Event::ScrambledBy(who) | Event::AttackedBy(who) | Event::Attacking(who) => {
+                chooses(who)
             }
-            Event::AttackedBy(who) => {
-                any(&[Happening::Attacked, Happening::InCombat]) && chooses(who)
-            }
-            Event::Attacking(whom) => any(&[Happening::InCombat]) && chooses(whom),
             Event::DecloakedBy(what) => {
                 let what = what.to_lowercase();
-                any(&[Happening::Decloaked])
-                    && !(self.decloaked_not_by.iter()).any(|w| what.contains(&w.to_lowercase()))
+                !(self.decloaked_not_by.iter()).any(|w| what.contains(&w.to_lowercase()))
             }
-            Event::OutOfCharges(_) => any(&[Happening::OutOfCharges]),
-            Event::AsteroidDepleted(_) => any(&[Happening::AsteroidDepleted]),
-            Event::InvitedBy(_) => any(&[Happening::Invited]),
-            // For the tackled alert alone.
-            Event::JumpedTo(_) => false,
-            // Only for who mines.
-            Event::CrystalDestroyed { .. } => false,
+            _ => true,
         }
     }
 }
@@ -1586,12 +1584,26 @@ impl Event {
         }
     }
 
-    fn of_mining(&self) -> Option<MiningEvent> {
-        match self {
-            Event::AsteroidDepleted(_) => Some(MiningEvent::AsteroidDepleted),
-            Event::CrystalDestroyed { .. } => Some(MiningEvent::CrystalDestroyed),
-            _ => None,
-        }
+    /// What it sets off alerts as, what matters most first.
+    fn causes(&self) -> Vec<Cause> {
+        use Happening::*;
+        let of: &[Happening] = match self {
+            Event::ScrambledBy(_) => &[Scrambled, Attacked, InCombat],
+            Event::AttackedBy(_) => &[Attacked, InCombat],
+            Event::Attacking(_) => &[InCombat],
+            Event::DecloakedBy(_) => &[Decloaked],
+            Event::OutOfCharges(_) => &[OutOfCharges],
+            Event::AsteroidDepleted(_) => {
+                let mined = Cause::Mining(MiningEvent::AsteroidDepleted);
+                return vec![Cause::Game(AsteroidDepleted), mined];
+            }
+            Event::CrystalDestroyed { .. } => {
+                return vec![Cause::Mining(MiningEvent::CrystalDestroyed)];
+            }
+            Event::InvitedBy(_) => &[Invited],
+            Event::JumpedTo(_) => &[],
+        };
+        of.iter().map(|h| Cause::Game(*h)).collect()
     }
 
     /// What rests together: a fight is one thing.
@@ -1651,6 +1663,7 @@ impl Event {
 mod tests {
     use super::super::rules::BuiltIn;
     use super::*;
+    use crate::alerts::rules::Sound;
     use crate::eve_api::{Activity, Affiliation, Pilot};
     use crate::eve_data::{types, universe};
     use crate::intel::kills;
@@ -1768,7 +1781,7 @@ mod tests {
         let there = &universe().systems[at("HED-GP")];
         assert_eq!((alert.note.system, alert.note.time), (Some(there.id), 1001));
         assert!(alert.popup && !alert.desktop);
-        assert_eq!(alert.sound, Some(Sound::BuiltIn(BuiltIn::Chime)));
+        assert_eq!(alert.sound, Some(BuiltIn::Chime.into()));
         for (from, to, jumps, alerts) in [
             (0, 2, 2, true),
             (0, 2, 3, false),
@@ -2472,6 +2485,60 @@ mod tests {
     }
 
     #[test]
+    fn each_thing_that_happens_has_its_sound() {
+        use Happening::*;
+        let of = [Attacked, InCombat, OutOfCharges];
+        let mut fight = rule(When::Game(super::Game {
+            of: of.to_vec(),
+            ..Default::default()
+        }));
+        let (bell, ping) = (BuiltIn::Bell, BuiltIn::Ping);
+        fight.set_cues(&[
+            (Cause::Game(Attacked), Some(Sound::BuiltIn(bell)), Some(90)),
+            (Cause::Game(InCombat), Some(Sound::BuiltIn(ping)), None),
+            (Cause::Game(OutOfCharges), None, None),
+        ]);
+        let sound = |event: Event| {
+            let mut game = game(vec![fight.clone()]);
+            let alert = game.engine.happened(&happened("Mia", event, 1001), 1001);
+            alert.unwrap().sound.map(|cue| (cue.sound, cue.volume))
+        };
+        let who = || "Sabre [CORP] [Rook Dane]".to_string();
+        let attacked = Some((Sound::BuiltIn(bell), Some(90)));
+        assert_eq!(sound(Event::AttackedBy(who())), attacked);
+        assert_eq!(sound(Event::ScrambledBy(who())), attacked);
+        let shoots = Some((Sound::BuiltIn(ping), None));
+        assert_eq!(sound(Event::Attacking(who())), shoots);
+        assert_eq!(sound(Event::OutOfCharges("Burst".into())), None);
+    }
+
+    #[test]
+    fn of_two_rules_the_one_that_is_heard_sounds() {
+        let game = |sound, volume| {
+            let mut rule = rule(When::Game(super::Game {
+                of: vec![Happening::Attacked],
+                ..Default::default()
+            }));
+            (rule.sound, rule.volume) = (Some(Sound::BuiltIn(sound)), volume);
+            rule
+        };
+        let (bell, alarm) = (game(BuiltIn::Bell, None), game(BuiltIn::Alarm, Some(80)));
+        for (shared, sounds) in [(0, BuiltIn::Alarm), (60, BuiltIn::Bell)] {
+            let mut engine = Engine::new(START);
+            engine.set_rules(&AlertSettings {
+                rules: vec![bell.clone(), alarm.clone()],
+                volume: shared,
+                ..Default::default()
+            });
+            engine.mine = ["Mia".to_string()].into();
+            let shot = Event::AttackedBy("Sabre [CORP] [Rook Dane]".into());
+            let alert = engine.happened(&happened("Mia", shot, 1001), 1001);
+            let sound = alert.unwrap().sound.map(|cue| cue.sound);
+            assert_eq!(sound, Some(Sound::BuiltIn(sounds)));
+        }
+    }
+
+    #[test]
     fn an_asteroid_is_one_alert_for_old_and_new_rules() {
         let old = rule(When::Game(super::Game {
             of: vec![Happening::AsteroidDepleted],
@@ -2491,7 +2558,8 @@ mod tests {
             let rules = std::slice::from_ref(&hold);
             let who = who.to_string();
             let says = ("Full".into(), "80%".into());
-            game.engine.reminded(rules, Some(&who), says, time)
+            game.engine
+                .reminded(rules, MiningEvent::NearlyFull, Some(&who), says, time)
         };
         assert!(fills("0", 1001).unwrap().sound.is_some());
         for i in 1..10 {
@@ -2503,7 +2571,10 @@ mod tests {
         game.engine.set_rules(&AlertSettings::default());
         let rules = std::slice::from_ref(&hold);
         let says = ("Time to compress".into(), String::new());
-        assert!(game.engine.reminded(rules, None, says, 2000).is_none());
+        assert!(game
+            .engine
+            .reminded(rules, MiningEvent::Every, None, says, 2000)
+            .is_none());
     }
 
     #[test]
@@ -2568,7 +2639,7 @@ mod tests {
         let scrambled = || of(&[Scrambled], bell);
         assert_eq!(sound(vec![attacked()], Event::ScrambledBy), None);
         let both = sound(vec![attacked(), scrambled()], Event::ScrambledBy);
-        assert_eq!(both, Some(Sound::BuiltIn(bell)));
+        assert_eq!(both, Some(bell.into()));
         assert_eq!(
             sound(vec![attacked(), scrambled()], Event::AttackedBy),
             None
@@ -2840,7 +2911,7 @@ mod tests {
         assert_eq!(alert.note.text, "No hostiles in Local");
         assert!(alert.note.good && alert.note.is_clear());
         assert!(alert.popup && !alert.desktop);
-        assert_eq!(alert.sound, Some(Sound::BuiltIn(BuiltIn::TwoNotes)));
+        assert_eq!(alert.sound, Some(BuiltIn::TwoNotes.into()));
         assert_eq!(alert.urgency, Urgency::Normal);
         assert_eq!(clears(&mut game, &clear, 1004), [], "once");
     }

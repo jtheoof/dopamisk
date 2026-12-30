@@ -883,6 +883,7 @@ taken:
 
 | Name | What it does | Where |
 |---|---|---|
+| Use the Shared Volume | an alert is as loud as all the others again | an arrow back after its volume, only while that is its own |
 | Try It | shows or plays one, as a notification or a sound would come | right of its section's title; in a row, the play icon |
 | Preview | says in a box what Apply would change | before Apply |
 | Previews ("Show Previews") | the live views of the EVE clients; never "preview windows" | Display, the tray menu and the shortcut |
@@ -1571,6 +1572,15 @@ The card of hostiles there turns into it, in place, and its time starts anew; wi
 Good News off in Settings it goes instead. Nothing changes under the pointer. It's
 only told where an alert told of the system, and once. Its sound is a sign, under half a
 second and far quieter than an alert's, and silent for 5 seconds after one of those.
+
+**The sound of an alert** is a row: the sound, its volume with a 96 px slider and the percent,
+and Try It. What several things can set off has a row for each that's ticked, in the order of the
+ticks, under "Sounds"; with one it's called "Sound". A volume nobody touched is in
+`text-secondary` and follows the one for all alerts; once moved it's in `text`, with an arrow
+back after it, whose room is always kept. With "No Sound" the volume and Try It are disabled.
+"Chosen File" has the path and its button in a row below. Where the label and the controls
+don't fit beside each other, the label is above them. Intel, a chat, intel watchers and what
+EVE notifies of have one sound for all of theirs.
 
 **Tackled.** The notification of a character who's held, the one that must not be
 missed, yet as calm as the others: it has their frame, width and place, and the
@@ -2810,6 +2820,8 @@ focused or not. Dopamisk must be usable from the keyboard, so:
   along their own edge. Text inputs and dropdowns show focus by their
   border instead, since typing goes there. No ring while the window isn't
   focused, and none after a mouse click.
+- When pressing a control makes it go, as the arrow back after a volume,
+  the focus moves to the next one in its row.
 - Text meant to be read keeps a contrast of at least 4.5 against its
   surface. `text-disabled` and decorative caps labels are exempt, and a
   card of the map in its last ten seconds: pointing at it brings it back.
