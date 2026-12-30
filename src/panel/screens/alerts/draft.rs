@@ -32,6 +32,23 @@ impl Kind {
         Kind::Chat,
     ];
 
+    /// Where such an alert is made and listed.
+    pub fn of(when: &When) -> Kind {
+        match when {
+            When::Intel(_) => Kind::Intel,
+            When::Watchers(_) => Kind::Watchers,
+            When::Threat(_) => Kind::Threat,
+            // From before threats had a place of their own.
+            When::Game(game) if !game.of.is_empty() && game.of.iter().all(|h| h.is_threat()) => {
+                Kind::Threat
+            }
+            When::Game(_) => Kind::Game,
+            When::Mining(_) => Kind::Mining,
+            When::Eve(_) => Kind::Eve,
+            When::Chat(_) => Kind::Chat,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Kind::Intel => "Intel Is Reported",
@@ -199,11 +216,9 @@ impl Draft {
             own_pause: false,
             rule: rule.clone(),
         };
-        let kind = match rule.when {
-            When::Intel(intel) => {
-                draft.intel = intel;
-                Kind::Intel
-            }
+        let kind = Kind::of(&rule.when);
+        match rule.when {
+            When::Intel(intel) => draft.intel = intel,
             When::Watchers(watchers) => {
                 let intel = watchers.as_intel();
                 let Intel {
@@ -225,36 +240,20 @@ impl Draft {
                     ..draft.intel
                 };
                 draft.watchers = watchers;
-                Kind::Watchers
             }
-            // From before threats had a place of their own.
-            When::Game(game) if !game.of.is_empty() && game.of.iter().all(|h| h.is_threat()) => {
+            When::Game(game) if kind == Kind::Threat => {
                 draft.threat.happens = game;
                 draft.sort = Some(Sort::Any);
-                Kind::Threat
             }
-            When::Game(game) => {
-                draft.game = game;
-                Kind::Game
-            }
-            When::Chat(chat) => {
-                draft.chat = chat;
-                Kind::Chat
-            }
+            When::Game(game) => draft.game = game,
+            When::Chat(chat) => draft.chat = chat,
             When::Threat(threat) => {
                 draft.threat = threat;
                 draft.sort = Some(Sort::Any);
-                Kind::Threat
             }
-            When::Eve(eve) => {
-                draft.eve = eve;
-                Kind::Eve
-            }
-            When::Mining(mining) => {
-                draft.mining = mining;
-                Kind::Mining
-            }
-        };
+            When::Eve(eve) => draft.eve = eve,
+            When::Mining(mining) => draft.mining = mining,
+        }
         draft.kind = Some(kind);
         draft.start = Some(draft.chosen());
         draft

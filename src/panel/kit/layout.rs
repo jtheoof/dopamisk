@@ -206,11 +206,21 @@ impl RenderOnce for FormRow {
 #[derive(IntoElement)]
 pub struct GroupHeader {
     text: SharedString,
+    icon: Option<Icon>,
 }
 
 impl GroupHeader {
     pub fn new(text: impl Into<SharedString>) -> Self {
-        GroupHeader { text: text.into() }
+        GroupHeader {
+            text: text.into(),
+            icon: None,
+        }
+    }
+
+    /// Before the text, in its colour.
+    pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
+        self.icon = Some(icon.into());
+        self
     }
 }
 
@@ -222,6 +232,10 @@ impl RenderOnce for GroupHeader {
             .pb(size::S4)
             .text_size(text::DETAIL)
             .text_color(color(t.text_secondary))
+            .flex()
+            .items_center()
+            .gap(size::S8)
+            .children(self.icon.map(|icon| icon.size(size::ICON).flex_none()))
             .child(self.text)
     }
 }
