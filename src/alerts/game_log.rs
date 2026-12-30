@@ -37,6 +37,11 @@ pub enum Event {
     OutOfCharges(String),
     /// The module that has nothing left to mine.
     AsteroidDepleted(String),
+    /// A mining crystal, and the module it was in.
+    CrystalDestroyed {
+        crystal: String,
+        module: String,
+    },
     InvitedBy(String),
     /// Through a stargate, to this system.
     JumpedTo(String),
@@ -158,6 +163,16 @@ fn notify(text: &str) -> Option<Event> {
     let near = "Your cloak deactivates due to proximity to a nearby ";
     if let Some(what) = text.strip_prefix(near) {
         return Some(Event::DecloakedBy(what.trim_end_matches('.').to_string()));
+    }
+    // "Modulated Strip Miner II deactivates due to the destruction of the
+    // Simple Asteroid Mining Crystal Type A II it was fitted with."
+    if let Some((module, what)) = text.split_once(" deactivates due to the destruction of the ") {
+        let crystal = what.strip_suffix(" it was fitted with.")?;
+        // Another charge that breaks isn't mined with.
+        return (crystal.contains("Mining Crystal")).then(|| Event::CrystalDestroyed {
+            crystal: crystal.to_string(),
+            module: module.to_string(),
+        });
     }
     let (module, why) = text.split_once(" deactivates as it")?;
     let depleted = [
@@ -482,6 +497,15 @@ mod tests {
                 "notify",
                 "Miner II deactivates as its target has been depleted.",
                 Event::AsteroidDepleted("Miner II".into()),
+            ),
+            (
+                "notify",
+                "Modulated Strip Miner II deactivates due to the destruction of the Variegated \
+                 Asteroid Mining Crystal Type A II it was fitted with.",
+                Event::CrystalDestroyed {
+                    crystal: "Variegated Asteroid Mining Crystal Type A II".into(),
+                    module: "Modulated Strip Miner II".into(),
+                },
             ),
             (
                 "None",

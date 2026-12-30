@@ -2,8 +2,8 @@
 //! Without widgets.
 
 use crate::alerts::rules::{
-    AlertSettings, BuiltIn, Chat, Eve, Game, Happening, Intel, Near, Reported, Rule, Sees, Sound,
-    Threat, Watchers, When,
+    AlertSettings, BuiltIn, Chat, Eve, Game, Happening, Intel, Mining, MiningEvent, Near, Reported,
+    Rule, Sees, Sound, Threat, Watchers, When,
 };
 use crate::eve_data;
 use crate::eve_notifications::kinds::{self, Group, Pick};
@@ -16,16 +16,18 @@ pub enum Kind {
     Watchers,
     Threat,
     Game,
+    Mining,
     Eve,
     Chat,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [
+    pub const ALL: [Kind; 7] = [
         Kind::Intel,
         Kind::Watchers,
         Kind::Threat,
         Kind::Game,
+        Kind::Mining,
         Kind::Eve,
         Kind::Chat,
     ];
@@ -36,6 +38,7 @@ impl Kind {
             Kind::Watchers => "Intel Watchers See",
             Kind::Threat => "In-Game Threat",
             Kind::Game => "While You Play",
+            Kind::Mining => "While You Mine",
             Kind::Eve => "EVE Notifies You",
             Kind::Chat => "Somebody Writes",
         }
@@ -47,7 +50,10 @@ impl Kind {
             Kind::Intel => "Pilots, ships or a gate camp, near you or near a system.",
             Kind::Watchers => "Hostiles come and go where an intel watcher reads Local.",
             Kind::Threat => "You're tackled, attacked or decloaked, or a hostile shows up.",
-            Kind::Game => "Combat is over, a rock is depleted, you're out of charges.",
+            Kind::Game => "Combat is over, you're out of charges or invited to a conversation.",
+            Kind::Mining => {
+                "A hold is nearly full, a mining crystal is destroyed or an asteroid depleted."
+            }
             Kind::Eve => "A structure is attacked, fuel runs low or a war is declared.",
             Kind::Chat => "A message from somebody, or with a word you choose.",
         }
@@ -103,6 +109,7 @@ pub struct Draft {
     /// What intel watchers see, and which.
     pub watchers: Watchers,
     pub game: Game,
+    pub mining: Mining,
     pub chat: Chat,
     pub threat: Threat,
     /// Which sort of threat; none until it's chosen.
@@ -121,7 +128,7 @@ pub struct Draft {
     start: Option<Chosen>,
 }
 
-type Chosen = (Intel, Game, Chat, Threat, Eve, Rule, Watchers);
+type Chosen = (Intel, Game, Chat, Threat, Eve, Rule, Watchers, Mining);
 
 impl Draft {
     /// To change `rule`.
@@ -152,6 +159,7 @@ impl Draft {
             intel: hostiles(Near::AnyCharacter, 5),
             watchers: Watchers::default(),
             game: Game::default(),
+            mining: Mining::default(),
             chat: Chat::default(),
             threat: Threat::default(),
             sort: None,
@@ -214,6 +222,10 @@ impl Draft {
                 draft.eve = eve;
                 Kind::Eve
             }
+            When::Mining(mining) => {
+                draft.mining = mining;
+                Kind::Mining
+            }
         };
         draft.kind = Some(kind);
         draft.start = Some(draft.chosen());
@@ -239,6 +251,7 @@ impl Draft {
             self.eve.clone(),
             does,
             self.watchers.clone(),
+            self.mining.clone(),
         )
     }
 
@@ -423,6 +436,7 @@ impl Draft {
                 })
             }
             Kind::Game => When::Game(tidied(&self.game)),
+            Kind::Mining => When::Mining(self.mining.clone().tidied()),
             Kind::Chat => When::Chat(self.chat.clone()),
             // In whichever order they were ticked.
             Kind::Threat => {
@@ -504,6 +518,11 @@ fn suits(when: &When) -> BuiltIn {
             });
             loudest(sounds)
         }
+        When::Mining(m) => match m.of[..] {
+            [MiningEvent::CrystalDestroyed] => BuiltIn::Crystal,
+            [MiningEvent::AsteroidDepleted] => BuiltIn::Bell,
+            _ => BuiltIn::Rise,
+        },
         When::Chat(_) => BuiltIn::Ping,
         When::Threat(_) => BuiltIn::Warning,
         When::Eve(eve) => {
@@ -965,6 +984,13 @@ mod tests {
         draft.game.of = vec![Happening::Scrambled, Happening::Invited];
         draft.suit();
         assert_eq!(built_in(&draft), BuiltIn::Alarm);
+        draft.pick(Kind::Mining);
+        draft.mining.of = vec![MiningEvent::CrystalDestroyed];
+        draft.suit();
+        assert_eq!(built_in(&draft), BuiltIn::Crystal);
+        draft.mining.of.push(MiningEvent::NearlyFull);
+        draft.suit();
+        assert_eq!(built_in(&draft), BuiltIn::Rise);
         draft.set_sound(Some(Sound::BuiltIn(BuiltIn::Bell)));
         draft.pick(Kind::Chat);
         assert_eq!(built_in(&draft), BuiltIn::Bell);

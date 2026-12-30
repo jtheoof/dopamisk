@@ -8,6 +8,7 @@ use crate::notifications::reason;
 use crate::notify::Urgency;
 use crate::tackled::Tackled;
 use serde::{Deserialize, Serialize};
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 /// `[alerts]` table.
@@ -242,6 +243,19 @@ impl AlertSettings {
         self.rules.iter().filter(|r| self.is_on(r))
     }
 
+    /// The rules that count for who mines.
+    pub fn mining(&self) -> impl Iterator<Item = (&Rule, &Mining)> {
+        self.active().filter_map(|r| match &r.when {
+            When::Mining(mining) => Some((r, mining)),
+            _ => None,
+        })
+    }
+
+    /// From how many percent on a hold is nearly full, if an alert asks.
+    pub fn nearly_full(&self) -> Option<u32> {
+        self.mining().filter_map(|(_, m)| m.nearly_full()).min()
+    }
+
     /// The rules that count for what `watch` sees.
     pub fn threats(&self, watch: Watch) -> impl Iterator<Item = &Rule> {
         self.active()
@@ -375,6 +389,94 @@ pub enum When {
     Threat(Threat),
     /// EVE notifies one of my characters of something.
     Eve(Eve),
+    /// Something happens to one of my characters who mines.
+    Mining(Mining),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MiningEvent {
+    NearlyFull,
+    /// So many minutes of mining are over.
+    Every,
+    CrystalDestroyed,
+    AsteroidDepleted,
+}
+
+impl MiningEvent {
+    pub const ALL: [MiningEvent; 4] = [
+        MiningEvent::NearlyFull,
+        MiningEvent::Every,
+        MiningEvent::CrystalDestroyed,
+        MiningEvent::AsteroidDepleted,
+    ];
+}
+
+fn within(range: RangeInclusive<u32>, n: u32) -> u32 {
+    n.clamp(*range.start(), *range.end())
+}
+
+/// Any of `of` happens to one of my characters who mines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mining {
+    pub of: Vec<MiningEvent>,
+    /// How full a hold is then.
+    pub percent: u32,
+    /// In minutes of mining.
+    pub every: u32,
+}
+
+impl Default for Mining {
+    fn default() -> Self {
+        Mining {
+            of: Vec::new(),
+            percent: 75,
+            every: 10,
+        }
+    }
+}
+
+impl Mining {
+    pub const PERCENT: RangeInclusive<u32> = 50..=95;
+    pub const EVERY: RangeInclusive<u32> = 1..=60;
+
+    // The file may say anything.
+
+    /// At how many percent it alerts, if it does for a hold.
+    pub fn nearly_full(&self) -> Option<u32> {
+        let asks = self.of.contains(&MiningEvent::NearlyFull);
+        asks.then(|| within(Self::PERCENT, self.percent))
+    }
+
+    /// Every how many minutes, if it does for that.
+    pub fn minutes(&self) -> Option<u32> {
+        let asks = self.of.contains(&MiningEvent::Every);
+        asks.then(|| within(Self::EVERY, self.every))
+    }
+
+    /// With the numbers as they count.
+    pub fn tidied(mut self) -> Self {
+        self.percent = within(Self::PERCENT, self.percent);
+        self.every = within(Self::EVERY, self.every);
+        self
+    }
+
+    fn words(&self) -> Vec<String> {
+        let words = MiningEvent::ALL.into_iter().filter(|e| self.of.contains(e));
+        let words = words.map(|event| match event {
+            MiningEvent::NearlyFull => {
+                format!("a hold is {}% full", self.nearly_full().unwrap_or_default())
+            }
+            MiningEvent::Every => match self.minutes() {
+                Some(1) => "a minute of mining is over".into(),
+                n => format!("{} minutes of mining are over", n.unwrap_or_default()),
+            },
+            MiningEvent::CrystalDestroyed => "a mining crystal is destroyed".into(),
+            MiningEvent::AsteroidDepleted => "an asteroid is depleted".into(),
+        });
+        words.collect()
+    }
 }
 
 /// Intel: any of `of`, `pilots` and `ship_classes`, near a place.
@@ -777,10 +879,11 @@ impl Happening {
     ];
 
     /// The others, that one waits for.
-    pub const WHILE_PLAYING: [Happening; 4] = [
+    /// [`Happening::AsteroidDepleted`] is [`Mining`]'s since: a rule from before
+    /// keeps it.
+    pub const WHILE_PLAYING: [Happening; 3] = [
         Happening::CombatOver,
         Happening::OutOfCharges,
-        Happening::AsteroidDepleted,
         Happening::Invited,
     ];
 
@@ -853,14 +956,16 @@ pub enum BuiltIn {
     Rise,
     TwoNotes,
     SoftChime,
+    Crystal,
 }
 
 impl BuiltIn {
     /// From the quietest to what can't be missed.
-    pub const ALL: [BuiltIn; 9] = [
+    pub const ALL: [BuiltIn; 10] = [
         BuiltIn::TwoNotes,
         BuiltIn::SoftChime,
         BuiltIn::Ping,
+        BuiltIn::Crystal,
         BuiltIn::Rise,
         BuiltIn::Chime,
         BuiltIn::Bell,
@@ -880,6 +985,7 @@ impl BuiltIn {
             BuiltIn::Rise => "Rise",
             BuiltIn::TwoNotes => "Two Notes",
             BuiltIn::SoftChime => "Soft Chime",
+            BuiltIn::Crystal => "Crystal",
         }
     }
 }
@@ -969,6 +1075,7 @@ impl When {
         match self {
             When::Threat(t) if t.happens.of.is_empty() => 0,
             When::Eve(_) => 3600,
+            When::Mining(_) => 0,
             _ => a_minute(),
         }
     }
@@ -1007,6 +1114,8 @@ impl When {
             When::Threat(_) => None,
             When::Eve(e) if e.is_empty() => Some("Choose what EVE notifies you of."),
             When::Eve(_) => None,
+            When::Mining(m) if m.of.is_empty() => Some("Choose what happens."),
+            When::Mining(_) => None,
         }
     }
 
@@ -1085,6 +1194,8 @@ impl When {
                 format!("When {who} {what} in {channel}")
             }
             When::Game(g) => format!("When {}", g.words()),
+            When::Mining(m) if m.of.is_empty() => "When …".into(),
+            When::Mining(m) => format!("When {}", any_of(&m.words())),
             When::Threat(t) => {
                 let seen = [
                     (Watch::Local, "a hostile shows up in Local"),
@@ -1236,6 +1347,33 @@ mod tests {
         }
         let named = read("[good_news]\nsound = \"two notes\"").good_news;
         assert_eq!(named, GoodNews::default());
+    }
+
+    #[test]
+    fn mining_reads_as_a_sentence() {
+        let says = |text: &str| toml::from_str::<Rule>(text).unwrap().when.sentence();
+        let of = |of: &str| says(&format!("when = {{ what = \"mining\", {of} }}"));
+        assert_eq!(
+            of("of = [\"nearly-full\"], percent = 80"),
+            "When a hold is 80% full"
+        );
+        assert_eq!(
+            of("of = [\"crystal-destroyed\", \"every\"]"),
+            "When 10 minutes of mining are over or a mining crystal is destroyed"
+        );
+        // What the file says out of range is kept within.
+        assert_eq!(
+            of("of = [\"nearly-full\"], percent = 7"),
+            "When a hold is 50% full"
+        );
+        let wild = Mining {
+            of: vec![MiningEvent::Every],
+            every: 0,
+            ..Mining::default()
+        };
+        assert_eq!(wild.minutes(), Some(1));
+        assert_eq!(wild.nearly_full(), None);
+        assert!(When::Mining(Mining::default()).problem().is_some());
     }
 
     #[test]

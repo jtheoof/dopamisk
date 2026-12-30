@@ -3,16 +3,10 @@
 //! and when the minutes are over here: one timer for all of my characters, as
 //! one ship compresses for the fleet.
 
-use std::ops::RangeInclusive;
-
 use serde::{Deserialize, Serialize};
 
-use crate::alerts::rules::{BuiltIn, Sound};
+use crate::alerts::rules::{self, BuiltIn, Mining, MiningEvent, Rule, Sound};
 use crate::mining::log::{Line, Mined};
-
-/// Every how many minutes it can come, and at how many percent of a hold.
-pub const EVERY: RangeInclusive<u32> = 1..=60;
-pub const PERCENT: RangeInclusive<u32> = 50..=95;
 
 /// So long after the last ore they're still mining: a strip miner tells what
 /// it got every few minutes.
@@ -22,63 +16,55 @@ const BREAK: i64 = 3600;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum When {
+enum When {
     #[default]
     Off,
     NearlyFull,
     Every,
 }
 
-/// `[mining.hold_reminder]` in config.toml.
+/// `[mining.hold_reminder]`, up to 1.x: an alert since.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Reminder {
-    pub when: When,
-    /// How full a hold is then.
-    pub percent: u32,
-    /// In minutes of mining.
-    pub every: u32,
-    pub sound: Sound,
-    /// In percent.
-    pub volume: u8,
-    /// A small notification says whose it is.
-    pub card: bool,
-    /// Whose holds it isn't for.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub left_out: Vec<String>,
+pub struct OldReminder {
+    when: When,
+    percent: u32,
+    every: u32,
+    sound: Sound,
+    card: bool,
 }
 
-impl Default for Reminder {
+impl Default for OldReminder {
     fn default() -> Self {
-        Reminder {
+        OldReminder {
             when: When::Off,
             percent: 75,
             every: 10,
             sound: Sound::BuiltIn(BuiltIn::Rise),
-            volume: 70,
             card: true,
-            left_out: Vec::new(),
         }
     }
 }
 
-// The file may say anything.
-impl Reminder {
-    pub fn is_default(&self) -> bool {
-        *self == Reminder::default()
-    }
-
-    fn secs(&self) -> i64 {
-        i64::from(self.every.clamp(*EVERY.start(), *EVERY.end())) * 60
-    }
-
-    /// 0 to 1.
-    pub fn share(&self) -> f64 {
-        f64::from(self.percent.clamp(*PERCENT.start(), *PERCENT.end())) / 100.
-    }
-
-    pub fn is_for(&self, who: &str) -> bool {
-        !self.left_out.iter().any(|left| left == who)
+impl OldReminder {
+    /// The alert that does the same, if it was on. It's as loud as all alerts,
+    /// and for all of my characters.
+    pub fn alert(self) -> Option<Rule> {
+        let of = match self.when {
+            When::Off => return None,
+            When::NearlyFull => MiningEvent::NearlyFull,
+            When::Every => MiningEvent::Every,
+        };
+        let when = rules::When::Mining(Mining {
+            of: vec![of],
+            percent: self.percent,
+            every: self.every,
+        });
+        Some(Rule {
+            popup: self.card,
+            sound: Some(self.sound),
+            ..Rule::new(when, BuiltIn::Rise)
+        })
     }
 }
 
@@ -141,19 +127,19 @@ impl Timer {
 
     /// What was mined before Dopamisk started, by time: it goes on from there,
     /// without a reminder for then.
-    pub fn earlier(&mut self, lines: &[Mined], settings: &Reminder, now: i64) {
+    pub fn earlier(&mut self, lines: &[Mined], every: u32, now: i64) {
         *self = Timer::default();
         for line in lines {
             self.add(line);
         }
         self.count(now);
-        self.mined %= settings.secs();
+        self.mined %= i64::from(every) * 60;
     }
 
-    /// Whether it's due now: once, for the sound.
-    pub fn tick(&mut self, settings: &Reminder, now: i64) -> bool {
+    /// Whether `every` so many minutes are over now: once.
+    pub fn tick(&mut self, every: u32, now: i64) -> bool {
         self.count(now);
-        let reminds = self.has_ore && self.mined >= settings.secs();
+        let reminds = self.has_ore && self.mined >= i64::from(every) * 60;
         if reminds {
             self.remind(now);
         }
@@ -191,13 +177,13 @@ mod tests {
     }
 
     /// When it reminded, second by second, with `lines` as they came.
-    fn reminds(settings: &Reminder, lines: &[(i64, Line)], until: i64) -> Vec<i64> {
+    fn reminds(every: u32, lines: &[(i64, Line)], until: i64) -> Vec<i64> {
         let mut timer = Timer::default();
         let one = |s: i64| {
             for (_, line) in lines.iter().filter(|(at, _)| *at == s) {
                 timer.add(&at(s, line.clone()));
             }
-            timer.tick(settings, START + s).then_some(s)
+            timer.tick(every, START + s).then_some(s)
         };
         (0..=until).filter_map(one).collect()
     }
@@ -209,65 +195,60 @@ mod tests {
 
     #[test]
     fn every_ten_minutes_of_mining() {
-        let settings = Reminder::default();
-        assert!(settings.when == When::Off && reminds(&settings, &[], 5_000).is_empty());
+        assert!(reminds(10, &[], 5_000).is_empty());
         let all = mines(0, 1_800);
-        assert_eq!(reminds(&settings, &all, 1_900), [600, 1_200, 1_800]);
+        assert_eq!(reminds(10, &all, 1_900), [600, 1_200, 1_800]);
     }
 
     #[test]
     fn not_again_while_nothing_is_mined() {
-        let settings = Reminder {
-            every: 1,
-            ..Reminder::default()
-        };
-        assert_eq!(reminds(&settings, &[(0, ore())], 5_000), [60]);
+        assert_eq!(reminds(1, &[(0, ore())], 5_000), [60]);
         // A pause isn't counted, but what was mined before it is.
-        let settings = Reminder::default();
         let mut all = mines(0, 300);
         all.extend(mines(1_500, 1_800));
-        assert_eq!(reminds(&settings, &all, 3_000), [600, 2_100]);
+        assert_eq!(reminds(10, &all, 3_000), [600, 2_100]);
         let mut all = mines(0, 150);
         all.extend(mines(1_500, 1_800));
-        assert_eq!(reminds(&settings, &all, 3_000), [1_650]);
+        assert_eq!(reminds(10, &all, 3_000), [1_650]);
         // After an hour it is another matter.
         let mut all = mines(0, 150);
         all.extend(mines(5_000, 5_600));
-        assert_eq!(reminds(&settings, &all, 5_700), [5_600]);
+        assert_eq!(reminds(10, &all, 5_700), [5_600]);
     }
 
     #[test]
     fn a_compression_starts_it_over() {
-        let settings = Reminder::default();
         let mut all = mines(0, 1_500);
         all.push((590, compressed()));
-        assert_eq!(reminds(&settings, &all, 1_600), [1_190]);
+        assert_eq!(reminds(10, &all, 1_600), [1_190]);
         // With nothing mined since.
         let mut all = mines(0, 450);
         all.push((590, compressed()));
-        assert!(reminds(&settings, &all, 5_000).is_empty());
+        assert!(reminds(10, &all, 5_000).is_empty());
     }
 
     #[test]
     fn goes_on_from_the_logs() {
-        let settings = Reminder::default();
         let all: Vec<Mined> = mines(0, 900).into_iter().map(|(s, l)| at(s, l)).collect();
         let mut r = Timer::default();
-        r.earlier(&all, &settings, START + 900);
-        assert!(!r.tick(&settings, START + 901));
+        r.earlier(&all, 10, START + 900);
+        assert!(!r.tick(10, START + 901));
         r.add(&at(1_050, ore()));
-        assert!(!r.tick(&settings, START + 1_199));
-        assert!(r.tick(&settings, START + 1_200));
+        assert!(!r.tick(10, START + 1_199));
+        assert!(r.tick(10, START + 1_200));
     }
 
     #[test]
-    fn settings_are_kept() {
-        let some: Reminder = toml::from_str("when = \"nearly-full\"\npercent = 10").unwrap();
-        assert!(some.when == When::NearlyFull && some.card && !some.is_default());
-        assert_eq!(some.share(), 0.5, "the least there is");
-        assert!(some.is_for("Ana"));
-        let text = toml::to_string(&Reminder::default()).unwrap();
-        assert!(text.contains("sound = \"rise\""), "{text}");
-        assert!(toml::from_str::<Reminder>(&text).unwrap().is_default());
+    fn becomes_an_alert() {
+        let of = |text: &str| toml::from_str::<OldReminder>(text).unwrap().alert();
+        assert_eq!(of("percent = 60\ncard = false"), None, "it was off");
+        let text = "when = \"nearly-full\"\npercent = 80\nsound = \"bell\"\nvolume = 30\n\
+                    left_out = [\"Ana Prime\"]";
+        let rule = of(text).unwrap();
+        assert_eq!(rule.when.sentence(), "When a hold is 80% full");
+        assert_eq!(rule.then(), "Show a notification and play Bell, each time");
+        let rule = of("when = \"every\"\nevery = 5\ncard = false").unwrap();
+        assert_eq!(rule.when.sentence(), "When 5 minutes of mining are over");
+        assert_eq!(rule.then(), "Play Rise, each time");
     }
 }

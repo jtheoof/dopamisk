@@ -273,6 +273,8 @@ const ROUND: &[(f32, f32)] = &[(2., 0.1)];
 const SHARP: &[(f32, f32)] = &[(2., 0.4), (3., 0.35), (5., 0.15)];
 /// Two of nearly the same height, that beat slowly.
 const DOUBLED: &[(f32, f32)] = &[(1.006, 0.7), (2.01, 0.12)];
+/// A glass's own overtones aren't multiples.
+const GLASS: &[(f32, f32)] = &[(2.32, 0.35), (4.25, 0.16)];
 const METAL: &[(f32, f32)] = &[(2.0, 0.5), (2.76, 0.35), (5.4, 0.15)];
 
 fn tones(sound: BuiltIn) -> Vec<Tone> {
@@ -300,6 +302,20 @@ fn tones(sound: BuiltIn) -> Vec<Tone> {
     };
     match sound {
         BuiltIn::Ping => vec![ring(0., 0.35, 1175., 0.8, SOFT)],
+        // It cracks twice, then rings.
+        BuiltIn::Crystal => vec![
+            Tone {
+                to: 2400.,
+                swells: 0.001,
+                ..ring(0., 0.045, 3700., 0.8, GLASS)
+            },
+            Tone {
+                to: 2100.,
+                swells: 0.001,
+                ..ring(0.035, 0.05, 3100., 0.6, GLASS)
+            },
+            ring(0.08, 0.48, 1397., 0.75, GLASS),
+        ],
         BuiltIn::Chime => vec![
             ring(0., 0.5, 659., 0.7, SOFT),
             ring(0.14, 0.7, 988., 0.7, SOFT),

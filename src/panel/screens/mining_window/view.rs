@@ -588,9 +588,8 @@ impl MiningWindowView {
                             ),
                         )
                         .button(
-                            button("hold-reminder", icons::ALERTS, "Hold Reminder").on_click(
-                                |_, _, cx| crate::panel::app::show_screen("Hold Reminder", cx),
-                            ),
+                            button("mining-alerts", icons::ALERTS, "Mining Alerts")
+                                .on_click(|_, _, cx| crate::panel::app::show_screen("Alerts", cx)),
                         ),
                 ),
             )

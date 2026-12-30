@@ -3,7 +3,7 @@
 //! who show them have it from here (the Mining window, the tackled alert, the
 //! notifications), and it reminds the player to compress.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -14,7 +14,7 @@ use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription, Ta
 use super::logins::Logins;
 use super::mining::Mining;
 use super::store::Store;
-use crate::alerts::sound;
+use crate::alerts::rules::{Mining as Asks, MiningEvent, Rule};
 use crate::assets::load::{self, Disk, Esi, Prices};
 use crate::eve_api::in_parallel;
 use crate::eve_data::{sites, types};
@@ -26,7 +26,7 @@ use crate::mining::full::ungraded;
 use crate::mining::holds::{self, Holds, Inside, Not, Stacks, Unloading};
 use crate::mining::log::Mined;
 use crate::mining::price::{self, Terms};
-use crate::mining::reminder::{Reminder, Timer, When};
+use crate::mining::reminder::Timer;
 use crate::mining::rows::room;
 use crate::mining::tally::Summary;
 use crate::mining::words::{name, percent};
@@ -40,18 +40,57 @@ const PRICES_AGAIN: i64 = 60;
 const PLAYED: Duration = Duration::from_secs(7 * 24 * 3600);
 /// How often EVE is asked what ship those with a client fly.
 const ROUND: Duration = Duration::from_secs(60);
-/// Holds that get there within this many seconds have one sound.
-const ONE_SOUND: i64 = 60;
 /// How long the Mining window offers to undo what was done to a hold.
 const HOLD_SAID: i64 = 10;
-/// What the reminder's card shows when it's tried: a Hulk.
+/// What an alert's card shows when it's tried: a Hulk.
 const SAMPLE_SHIP: u32 = 22544;
+const SAMPLE_CRYSTAL: &str = "Variegated Asteroid Mining Crystal Type A II";
+const SAMPLE_MODULE: &str = "Modulated Strip Miner II";
+/// From here on a hold is nearly full if no alert says so any more.
+const NEARLY_FULL: u32 = 75;
 
 /// What a small notification says, that nobody has to do something with.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Whisper {
     Says(String),
     Hold(HoldSays),
+    Crystal(CrystalSays),
+    Asteroid(AsteroidSays),
+}
+
+/// A mining crystal that's destroyed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CrystalSays {
+    pub who: String,
+    pub crystal: String,
+    /// Its type, for its picture.
+    pub id: Option<u32>,
+    /// What it was in.
+    pub module: String,
+    /// Only shows what one looks like.
+    pub sample: bool,
+}
+
+impl CrystalSays {
+    pub fn new(who: &str, crystal: &str, module: &str) -> Self {
+        CrystalSays {
+            who: who.to_string(),
+            crystal: crystal.to_string(),
+            id: types().called(crystal).map(|t| t.id),
+            module: module.to_string(),
+            sample: false,
+        }
+    }
+}
+
+/// An asteroid that somebody mined to its end.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AsteroidSays {
+    pub who: String,
+    /// What mined it.
+    pub module: String,
+    /// Only shows what one looks like.
+    pub sample: bool,
 }
 
 /// How full a hold is.
@@ -74,6 +113,8 @@ impl Whisper {
     pub fn says(&self) -> String {
         match self {
             Whisper::Says(says) => says.clone(),
+            Whisper::Crystal(c) => format!("{}'s mining crystal is destroyed", c.who),
+            Whisper::Asteroid(a) => format!("{} depleted an asteroid", a.who),
             Whisper::Hold(hold) if hold.is_full => format!("{}'s hold is full", hold.who),
             Whisper::Hold(hold) => format!("{}'s hold is nearly full", hold.who),
         }
@@ -87,6 +128,9 @@ impl Whisper {
     pub fn is_of(&self, other: &Whisper) -> bool {
         match (self, other) {
             (Whisper::Hold(a), Whisper::Hold(b)) => a.who == b.who,
+            // Two miners of a ship may lose the same at once.
+            (Whisper::Crystal(a), Whisper::Crystal(b)) => a.sample && b.sample,
+            (Whisper::Asteroid(a), Whisper::Asteroid(b)) => a.sample && b.sample,
             _ => self == other,
         }
     }
@@ -126,6 +170,15 @@ pub struct Whispers(pub Vec<Whisper>);
 
 impl EventEmitter<Whispers> for Crew {}
 
+/// What these alerts ask for is there, by the count: it's for the Alerts
+/// screen to do what they say.
+pub struct Due {
+    pub rules: Vec<Rule>,
+    pub says: Whisper,
+}
+
+impl EventEmitter<Due> for Crew {}
+
 /// Something that was copied was taken.
 pub struct Took;
 
@@ -135,16 +188,14 @@ pub struct Crew {
     store: Entity<Store>,
     mining: Entity<Mining>,
     logins: Entity<Logins>,
-    /// When it's time to compress, by the minutes...
-    timer: Timer,
-    /// ...or by how full the holds are.
+    /// When so many minutes of mining are over, for each number that an alert
+    /// asks for.
+    timers: BTreeMap<u32, Timer>,
     holds: Holds,
     /// A copied hold nobody knows the pilot of: the player has to say.
     pub asking: Option<Stacks>,
     /// What was done to a hold last, and since when that's said.
     said: Option<(HoldSaid, i64)>,
-    /// When the sound last came for a hold.
-    sounded: i64,
     /// What my characters fly.
     ships: Ships,
     /// Asks about it now and then, while something needs it.
@@ -186,7 +237,7 @@ impl Crew {
                 store: store.clone(),
                 mining: mining.clone(),
                 logins: logins.clone(),
-                timer: Timer::default(),
+                timers: BTreeMap::new(),
                 // Small, and it has to be there before the logs are.
                 holds: match enabled {
                     true => Holds::load(&Self::holds_file()),
@@ -194,7 +245,6 @@ impl Crew {
                 },
                 asking: None,
                 said: None,
-                sounded: 0,
                 ships: Ships::default(),
                 round: None,
                 prices: Arc::default(),
@@ -212,8 +262,11 @@ impl Crew {
     }
 
     fn settings_changed(&mut self, cx: &mut Context<Self>) {
-        if self.reminder(cx).when != When::Every {
-            self.timer = Timer::default();
+        let alerts = &self.store.read(cx).config().alerts;
+        let wanted: HashSet<u32> = (alerts.mining()).filter_map(|(_, m)| m.minutes()).collect();
+        self.timers.retain(|every, _| wanted.contains(every));
+        for every in wanted {
+            self.timers.entry(every).or_default();
         }
         self.keep_asking(cx);
         self.look(cx);
@@ -236,11 +289,9 @@ impl Crew {
             let hold = self.holds.inside(&miner.name);
             miner.full = !hold.is_some_and(|h| h.said.is_some() && !h.is_full);
         }
-        let reminder = self.reminder(cx);
-        if reminder.when == When::NearlyFull {
+        if let Some(percent) = self.nearly_full(cx) {
             for miner in &mut summary.miners {
-                miner.nearly_full = reminder.is_for(&miner.name)
-                    && self.holds.is_nearly_full(&miner.name, reminder.share());
+                miner.nearly_full = self.holds.is_nearly_full(&miner.name, share(percent));
             }
         }
         summary
@@ -302,7 +353,8 @@ impl Crew {
 
     /// Look again each second: nobody tells of ore.
     fn keep_time(&mut self, cx: &mut Context<Self>) {
-        let wanted = self.enabled && self.reminder(cx).when != When::Off;
+        let wanted = self.nearly_full(cx).is_some() || !self.timers.is_empty();
+        let wanted = self.enabled && wanted;
         if !wanted {
             self.tick = None;
         } else if self.tick.is_none() {
@@ -450,10 +502,11 @@ impl Crew {
         cx.notify();
     }
 
-    // ---- the reminder to compress -----------------------------------------
+    // ---- what the alerts for who mines ask --------------------------------
 
-    pub fn reminder<'a>(&self, cx: &'a App) -> &'a Reminder {
-        &self.store.read(cx).config().mining.hold_reminder
+    /// From how many percent on a hold is nearly full, if an alert asks.
+    fn nearly_full(&self, cx: &App) -> Option<u32> {
+        self.store.read(cx).config().alerts.nearly_full()
     }
 
     fn holds_file() -> PathBuf {
@@ -466,7 +519,7 @@ impl Crew {
         if !self.enabled {
             return;
         }
-        // Also while it's off: it's known once it's on.
+        // Also without an alert: it's known once there's one.
         match self.holds.add(mined) {
             Some(Unloading::Emptied) => {
                 let says = self.unloaded_says();
@@ -483,13 +536,13 @@ impl Crew {
             }
             None => {}
         }
-        if self.reminder(cx).when == When::Every {
-            self.timer.add(mined);
+        for timer in self.timers.values_mut() {
+            timer.add(mined);
         }
     }
 
     /// What was mined before Dopamisk started, by time.
-    pub fn mined_earlier(&mut self, lines: &[Mined], cx: &mut Context<Self>) {
+    pub fn mined_earlier(&mut self, lines: &[Mined]) {
         if !self.enabled {
             return;
         }
@@ -502,42 +555,52 @@ impl Crew {
             self.said = Some((HoldSaid { says, is_problem }, now()));
         }
         self.save_holds();
-        let reminder = self.reminder(cx);
-        if reminder.when == When::Every {
-            self.timer.earlier(lines, reminder, now());
+        for (every, timer) in &mut self.timers {
+            timer.earlier(lines, *every, now());
         }
     }
 
-    /// Say that it's time to compress, if it is.
+    /// Tell of what the alerts ask for, if it's there.
     fn remind(&mut self, cx: &mut Context<Self>) {
-        let (now, reminder) = (now(), self.reminder(cx).clone());
-        if !self.enabled || reminder.when == When::Off {
+        if !self.enabled {
             return;
         }
-        if reminder.when == When::Every {
-            if self.timer.tick(&reminder, now) {
-                drop(sound::play(&reminder.sound, reminder.volume));
-                if reminder.card {
-                    cx.emit(Whispers(vec![Whisper::time_to_compress()]));
-                }
+        let now = now();
+        let alerts = &self.store.read(cx).config().alerts;
+        let rules: Vec<(Rule, Asks)> = (alerts.mining())
+            .map(|(rule, asks)| (rule.clone(), asks.clone()))
+            .collect();
+        let those = |asks: &dyn Fn(&Asks) -> bool| {
+            let those = rules.iter().filter(|(_, a)| asks(a));
+            those.map(|(rule, _)| rule.clone()).collect::<Vec<Rule>>()
+        };
+        for (every, timer) in &mut self.timers {
+            if timer.tick(*every, now) {
+                cx.emit(Due {
+                    rules: those(&|a| a.minutes() == Some(*every)),
+                    says: Whisper::time_to_compress(),
+                });
             }
+        }
+        let mut percents: Vec<u32> = rules.iter().filter_map(|(_, a)| a.nearly_full()).collect();
+        percents.sort_unstable();
+        percents.dedup();
+        if percents.is_empty() {
             return;
         }
-        let mut full = self.holds.newly_nearly_full(reminder.share(), now);
+        // One may get past two of them at once.
+        let mut full: BTreeMap<String, Vec<Rule>> = BTreeMap::new();
+        for percent in percents {
+            for who in self.holds.newly_nearly_full(share(percent), now) {
+                let rules = those(&|a| a.nearly_full() == Some(percent));
+                full.entry(who).or_default().extend(rules);
+            }
+        }
         self.save_holds();
-        full.retain(|who| reminder.is_for(who));
-        if full.is_empty() {
-            return;
-        }
-        if now - self.sounded >= ONE_SOUND {
-            self.sounded = now;
-            drop(sound::play(&reminder.sound, reminder.volume));
-        }
-        if reminder.card {
-            self.find_ids(full.iter(), cx);
-            let said = full.iter().map(|who| Whisper::Hold(self.hold_says(who)));
-            let said = said.collect();
-            cx.emit(Whispers(said));
+        self.find_ids(full.keys(), cx);
+        for (who, rules) in full {
+            let says = Whisper::Hold(self.hold_says(&who));
+            cx.emit(Due { rules, says });
         }
     }
 
@@ -562,7 +625,7 @@ impl Crew {
         if says.sample {
             return Some(says.clone());
         }
-        let share = self.reminder(cx).share();
+        let share = share(self.nearly_full(cx).unwrap_or(NEARLY_FULL));
         let now = self.hold_says(&says.who);
         (now.is_full || self.holds.is_nearly_full(&says.who, share)).then_some(now)
     }
@@ -577,24 +640,33 @@ impl Crew {
         }
     }
 
-    /// The small notification, with the first of my characters.
-    pub fn try_card(&mut self, cx: &mut Context<Self>) {
-        let config = self.store.read(cx).config();
-        let who = config.characters.first();
+    /// A card such as an alert that `asks` shows, with the first of my
+    /// characters.
+    pub fn sample(&mut self, asks: &Asks, cx: &mut Context<Self>) -> Option<Whisper> {
+        let who = self.store.read(cx).config().characters.first();
         let who = who.map_or("Ana Prime", |n| n.as_str()).to_string();
-        let whisper = match config.mining.hold_reminder.when {
-            When::Every => Whisper::time_to_compress(),
-            _ => Whisper::Hold(HoldSays {
-                who: who.clone(),
+        self.find_ids([&who].into_iter(), cx);
+        let event = MiningEvent::ALL.into_iter().find(|e| asks.of.contains(e))?;
+        Some(match event {
+            MiningEvent::NearlyFull => Whisper::Hold(HoldSays {
+                who,
                 ship: Some(SAMPLE_SHIP),
                 full: Some((76, "~8.7k / 11.5k m³".to_string())),
                 is_full: false,
                 mostly: sites().ore("Veldspar").map(|id| (id, "Veldspar".into())),
                 sample: true,
             }),
-        };
-        self.find_ids([who].iter(), cx);
-        cx.emit(Whispers(vec![whisper]));
+            MiningEvent::Every => Whisper::time_to_compress(),
+            MiningEvent::CrystalDestroyed => Whisper::Crystal(CrystalSays {
+                sample: true,
+                ..CrystalSays::new(&who, SAMPLE_CRYSTAL, SAMPLE_MODULE)
+            }),
+            MiningEvent::AsteroidDepleted => Whisper::Asteroid(AsteroidSays {
+                who,
+                module: SAMPLE_MODULE.to_string(),
+                sample: true,
+            }),
+        })
     }
 
     // ---- what they need ---------------------------------------------------
@@ -657,7 +729,7 @@ impl Crew {
     /// While something needs it, know what those with a client fly: before one
     /// is held, and how much their holds take.
     fn keep_asking(&mut self, cx: &mut Context<Self>) {
-        let reminds = self.reminder(cx).when == When::NearlyFull;
+        let reminds = self.nearly_full(cx).is_some();
         let warns = self.store.read(cx).config().alerts.tackled.on;
         let wanted = self.watched || reminds || warns;
         if !self.enabled || !wanted {
@@ -717,6 +789,10 @@ impl Crew {
         })
         .detach();
     }
+}
+
+fn share(percent: u32) -> f64 {
+    f64::from(percent) / 100.
 }
 
 /// A pilot, and what EVE says they fly.

@@ -1629,6 +1629,11 @@ it does nothing, so it isn't lit under the pointer; its cross is only there then
   percent, and the m³ in `text-secondary`.
 - From three pilots on, each has one line, with a short meter and the percent; from seven on,
   five of them and "+2 more".
+- A mining crystal that's destroyed is on the same card, under the holds: "Ana Prime's mining
+  crystal is destroyed", or "3 mining crystals are destroyed" and whose each is, with the
+  crystal's picture, its name without "Mining Crystal", and the module it was in.
+- Asteroids that are depleted come last on it: "Ana Prime depleted an asteroid", or "3 asteroids
+  are depleted" and a line for each, with who mined it and the module.
 - The numbers go on while it's there. Once a hold is full, its ring, meter and percent are
   `act-on`, and so is the card's bar. One that was emptied goes.
 

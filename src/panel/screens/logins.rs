@@ -7,7 +7,6 @@ use gpui::{div, prelude::*, relative, AnyElement, App, Entity, IntoElement, Wind
 use super::Shared;
 use crate::config::Config;
 use crate::eve_login::{Known, Login, Problem, Reach, Use};
-use crate::mining::reminder::When;
 use crate::panel::app::show_screen;
 use crate::panel::kit::{
     column, row, Button, ButtonRow, Link, Note, Section, Spinner, Tip as _, Tone,
@@ -92,7 +91,7 @@ const PERMISSIONS: [Permission; 11] = [
     },
     Permission {
         what: "Which ship you fly",
-        used_by: "Tackled Alert, holds in Mining, Hold Reminder",
+        used_by: "Tackled Alert, holds in Mining, Mining Alerts",
         short: "ship type",
         uses: &[Use::Ship],
     },
@@ -305,10 +304,7 @@ pub fn renew(name: &str, known: &Known, is_used: impl Fn(Use) -> bool) -> Option
 /// Whether something that needs this permission is on. Most is always there.
 pub fn is_used(what: Use, config: &Config) -> bool {
     match what {
-        Use::Ship => {
-            let reminder = &config.mining.hold_reminder;
-            config.alerts.tackled.on || reminder.when == When::NearlyFull
-        }
+        Use::Ship => config.alerts.tackled.on || config.alerts.nearly_full().is_some(),
         Use::Fleet => config.mark_fleet_commanders,
         _ => true,
     }
@@ -393,7 +389,7 @@ mod tests {
         assert_eq!(
             used,
             "Log in again for EVE's notifications, contracts, mail, assets, home station and jump clones, names of structures, structures of \
-             a system, setting destinations, telling friends from hostiles, marking fleet commanders, the ship you fly (Tackled Alert, holds in Mining, Hold Reminder) and corporation projects."
+             a system, setting destinations, telling friends from hostiles, marking fleet commanders, the ship you fly (Tackled Alert, holds in Mining, Mining Alerts) and corporation projects."
         );
         assert!(tone == Tone::Normal);
         login.taken_back = true;
@@ -418,7 +414,7 @@ mod tests {
         config.alerts.tackled.on = true;
         assert_eq!(
             why(&config).as_deref(),
-            Some("Log in again for the ship you fly (Tackled Alert, holds in Mining, Hold Reminder).")
+            Some("Log in again for the ship you fly (Tackled Alert, holds in Mining, Mining Alerts).")
         );
     }
 
