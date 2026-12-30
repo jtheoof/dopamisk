@@ -216,6 +216,12 @@ impl Types {
         self.mining_holds.get(&ship).copied()
     }
 
+    /// The item that's called exactly that. Looks through all of them.
+    pub fn called(&self, name: &str) -> Option<&Type> {
+        let all = self.types.values().filter(|t| t.name == name);
+        all.min_by_key(|t| t.id)
+    }
+
     /// Whether an item is called exactly that.
     pub fn is_type_name(&self, name: &str) -> bool {
         self.names.contains(name)

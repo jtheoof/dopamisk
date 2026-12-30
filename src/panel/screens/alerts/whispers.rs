@@ -8,7 +8,7 @@ use std::sync::Arc;
 use gpui::{div, prelude::*, AnyElement, Div, Hsla, RenderImage, Window};
 
 use crate::eve_data;
-use crate::panel::crew::{HoldSays, Whisper};
+use crate::panel::crew::{AsteroidSays, CrystalSays, HoldSays, Whisper};
 use crate::panel::kit::{icons, picture, ringed_face, thin_meter};
 use crate::panel::pilots::{Drawn, Viewer};
 use crate::panel::screens::Shared;
@@ -25,7 +25,21 @@ const MOST: usize = 5;
 fn holds(lines: &[Whisper]) -> impl Iterator<Item = &HoldSays> {
     lines.iter().filter_map(|line| match line {
         Whisper::Hold(hold) => Some(hold),
-        Whisper::Says(_) => None,
+        _ => None,
+    })
+}
+
+fn crystals(lines: &[Whisper]) -> impl Iterator<Item = &CrystalSays> {
+    lines.iter().filter_map(|line| match line {
+        Whisper::Crystal(crystal) => Some(crystal),
+        _ => None,
+    })
+}
+
+fn asteroids(lines: &[Whisper]) -> impl Iterator<Item = &AsteroidSays> {
+    lines.iter().filter_map(|line| match line {
+        Whisper::Asteroid(asteroid) => Some(asteroid),
+        _ => None,
     })
 }
 
@@ -46,6 +60,26 @@ fn title(lines: &[Whisper]) -> Option<String> {
         (n, 1) => format!("1 hold is full, {} nearly", n - 1),
         (n, full) => format!("{full} holds are full, {} nearly", n - full),
     })
+}
+
+/// What it says of all the crystals, if there's any.
+fn broken_title(lines: &[Whisper]) -> Option<String> {
+    let all = lines.iter().filter(|l| matches!(l, Whisper::Crystal(_)));
+    counted(all, "mining crystals are destroyed")
+}
+
+/// And of all the asteroids.
+fn depleted_title(lines: &[Whisper]) -> Option<String> {
+    let all = lines.iter().filter(|l| matches!(l, Whisper::Asteroid(_)));
+    counted(all, "asteroids are depleted")
+}
+
+/// What the only one says, or how many there are.
+fn counted<'a>(mut all: impl Iterator<Item = &'a Whisper>, many: &str) -> Option<String> {
+    match (all.next()?, all.count()) {
+        (one, 0) => Some(one.says()),
+        (_, n) => Some(format!("{} {many}", n + 1)),
+    }
 }
 
 /// All of it in words, for the screen reader.
@@ -81,6 +115,13 @@ impl Pictures<'_> {
         }
         let crew = self.shared.crew.read(cx);
         let mut all = Vec::new();
+        for c in crystals(lines) {
+            all.extend(crew.id_of(&c.who).map(Picture::Pilot));
+            all.extend(c.id.map(Picture::Item));
+        }
+        for a in asteroids(lines) {
+            all.extend(crew.id_of(&a.who).map(Picture::Pilot));
+        }
         for hold in holds(lines) {
             let who = crew.id_of(&hold.who).map(Picture::Pilot);
             let ore = hold.mostly.as_ref().map(|(id, _)| Picture::Ore(*id));
@@ -144,23 +185,36 @@ pub fn content(
     };
     let said = lines.iter().filter_map(|line| match line {
         Whisper::Says(says) => Some(strong(says.clone())),
-        Whisper::Hold(_) => None,
+        _ => None,
     });
-    let count = holds(lines).count();
-    let rows = holds(lines).take(match count > MOST + 1 {
+    let more = |count: usize| {
+        (count > MOST + 1).then(|| {
+            let more = line().text_color(color(t.text_secondary));
+            more.child(format!("+{} more", count - MOST))
+        })
+    };
+    let shown = |count: usize| match count > MOST + 1 {
         true => MOST,
         false => MOST + 1,
-    });
+    };
+    let broken = crystals(lines).count();
+    let broken_rows: Vec<AnyElement> = crystals(lines)
+        .take(shown(broken))
+        .flat_map(|c| destroyed(c, broken > 1, &pictures, t, cx))
+        .collect();
+    let gone = asteroids(lines).count();
+    let gone_rows: Vec<AnyElement> = asteroids(lines)
+        .take(shown(gone))
+        .map(|a| depleted(a, gone > 1, &pictures, t, cx))
+        .collect();
+    let count = holds(lines).count();
+    let rows = holds(lines).take(shown(count));
     let rows: Vec<AnyElement> = rows
         .flat_map(|hold| match count <= ROOMY {
             true => roomy(hold, count > 1, &pictures, t, cx),
             false => vec![short(hold, &pictures, t, cx)],
         })
         .collect();
-    let more = (count > MOST + 1).then(|| {
-        let more = line().text_color(color(t.text_secondary));
-        more.child(format!("+{} more", count - MOST))
-    });
     let has_rows = !rows.is_empty();
     let rule = || div().h(size::LINE).flex_none().bg(color(t.divider));
     div()
@@ -175,7 +229,97 @@ pub fn content(
         .children(title(lines).map(strong))
         .when(has_rows, |d| d.child(rule().mb(size::S4)))
         .children(rows)
-        .children(more)
+        .children(more(count))
+        .children(broken_title(lines).map(strong))
+        .when(broken > 0, |d| d.child(rule().mb(size::S4)))
+        .children(broken_rows)
+        .children(more(broken))
+        .children(depleted_title(lines).map(strong))
+        .when(gone > 0, |d| d.child(rule().mb(size::S4)))
+        .children(gone_rows)
+        .children(more(gone))
+}
+
+/// Who mined it to its end, and with which module.
+fn depleted(
+    a: &AsteroidSays,
+    named: bool,
+    pictures: &Pictures,
+    t: &Tokens,
+    cx: &gpui::App,
+) -> AnyElement {
+    let module = module(&a.module, t);
+    let who = miner(&a.who, named, pictures, t, cx);
+    who.child(module.when(named, |d| d.ml_auto()))
+        .into_any_element()
+}
+
+/// Their portrait, and their name if the title hasn't it.
+fn miner(who: &str, named: bool, pictures: &Pictures, t: &Tokens, cx: &gpui::App) -> Div {
+    let id = pictures.shared.crew.read(cx).id_of(who);
+    let face = id.and_then(|id| pictures.there(Picture::Pilot(id), cx));
+    let face = ringed_face(face, color(t.primary), *t);
+    line().child(face).children(named.then(|| {
+        div()
+            .min_w_0()
+            .truncate()
+            .text_color(color(t.text_strong))
+            .child(who.to_string())
+    }))
+}
+
+fn module(name: &str, t: &Tokens) -> Div {
+    div()
+        // It's cut off before the pilot's name.
+        .flex_shrink(100.)
+        .min_w_0()
+        .truncate()
+        .text_color(color(t.text_secondary))
+        .child(name.to_string())
+}
+
+/// Whose, which crystal, and under it which module.
+fn destroyed(
+    c: &CrystalSays,
+    named: bool,
+    pictures: &Pictures,
+    t: &Tokens,
+    cx: &gpui::App,
+) -> [AnyElement; 2] {
+    let ink = color(t.text_secondary);
+    let seen = picture(
+        c.id.and_then(|id| pictures.there(Picture::Item(id), cx)),
+        size::POPUP_PICTURE,
+        icons::MINING,
+        ink,
+    );
+    // The title says what it is.
+    let crystal = c.crystal.replace(" Mining Crystal", "");
+    let first = miner(&c.who, named, pictures, t, cx);
+    let what = div()
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap(size::S4)
+        .child(seen)
+        .child(div().min_w_0().truncate().child(crystal));
+    let under = |d: Div| {
+        line()
+            .h(size::POPUP_TAG)
+            .pl(size::S8 + size::ROW_PICTURE + size::S4)
+            .child(d)
+    };
+    let module = module(&c.module, t);
+    match named {
+        true => [
+            first.child(module.ml_auto()).into_any_element(),
+            under(what).mb(size::S4).into_any_element(),
+        ],
+        false => [
+            first.child(what).into_any_element(),
+            under(module).into_any_element(),
+        ],
+    }
 }
 
 /// Their portrait, their name if the title hasn't it, and what they fly.
@@ -304,6 +448,24 @@ mod tests {
             mostly: None,
             sample: false,
         })
+    }
+
+    #[test]
+    fn asteroids_are_counted_apart_from_the_rest() {
+        let depleted = |who: &str| {
+            Whisper::Asteroid(AsteroidSays {
+                who: who.into(),
+                module: "Miner II".into(),
+                sample: false,
+            })
+        };
+        let lines = [depleted("Ana Prime"), hold("Cyd", true)];
+        let title = |lines: &[Whisper]| depleted_title(lines).unwrap();
+        assert_eq!(title(&lines), "Ana Prime depleted an asteroid");
+        // Also two of the same pilot.
+        let more = [&lines[..], &[depleted("Ana Prime")]].concat();
+        assert_eq!(title(&more), "2 asteroids are depleted");
+        assert!(!more[0].is_of(&more[2]) && broken_title(&more).is_none());
     }
 
     #[test]

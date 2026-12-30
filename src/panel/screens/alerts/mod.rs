@@ -52,7 +52,7 @@ use crate::local_scan::Watch;
 use crate::notifications::sighted;
 use crate::notifications::{Notification, Origin, Own};
 use crate::notify::Urgency;
-use crate::panel::crew::Whispers;
+use crate::panel::crew::{AsteroidSays, CrystalSays, Due, Whisper, Whispers};
 use crate::panel::eve_notifications as eve;
 use crate::panel::history::{Arrival, Form, Forms, Place};
 use crate::panel::intel::{AskedFor, Intel, News, Told};
@@ -184,6 +184,8 @@ impl Screen for Alerts {
             },
         )
         .detach();
+        cx.subscribe(&shared.crew, |this, _, due: &Due, cx| this.due(due, cx))
+            .detach();
         cx.observe(&shared.regions, |this, regions, cx| {
             let boxed = regions.read(cx).picking.is_some();
             this.change(|d| d.boxed = boxed, cx);
@@ -566,7 +568,6 @@ impl Alerts {
         self.engine.set_rules(&config.alerts);
         let wanted = Wanted::by(
             &config.alerts,
-            &config.mining,
             self.shared.mines(cx),
             config.eve_settings_dir.clone(),
         );
@@ -686,6 +687,8 @@ impl Alerts {
     fn came(&mut self, news: Vec<watch::News>, cx: &mut Context<Self>) {
         let now = now();
         for new in news {
+            // What a small card of its own says.
+            let mut quiet = None;
             let alert = match new {
                 watch::News::Happened(happened) => {
                     let tackled = self.shared.tackled.clone();
@@ -696,6 +699,17 @@ impl Alerts {
                     // Nor does the tackle hold back an alert of the user's: only
                     // its card isn't shown twice.
                     let alert = self.engine.happened(&happened, now);
+                    if let Event::CrystalDestroyed { crystal, module } = &happened.event {
+                        let says = CrystalSays::new(&happened.character, crystal, module);
+                        quiet = Some(Whisper::Crystal(says));
+                    }
+                    if let Event::AsteroidDepleted(module) = &happened.event {
+                        quiet = Some(Whisper::Asteroid(AsteroidSays {
+                            who: happened.character.clone(),
+                            module: module.clone(),
+                            sample: false,
+                        }));
+                    }
                     let does = told
                         .new
                         .map(|new| self.tackled(&happened, new, alert.as_ref(), cx));
@@ -722,7 +736,7 @@ impl Alerts {
                 }
                 watch::News::Earlier(lines) => {
                     let crew = &self.shared.crew;
-                    crew.update(cx, |c, cx| c.mined_earlier(&lines, cx));
+                    crew.update(cx, |c, _| c.mined_earlier(&lines));
                     let mining = &self.shared.mining;
                     mining.update(cx, |mining, cx| mining.mined_earlier(&lines, cx));
                     continue;
@@ -731,8 +745,18 @@ impl Alerts {
             if let Some(note) = self.engine.take_asked() {
                 self.keep(note, alert.is_none(), cx);
             }
-            if let Some(alert) = alert {
-                self.alert(&alert, cx);
+            match (alert, quiet) {
+                (Some(alert), Some(says)) => {
+                    if let Whisper::Crystal(CrystalSays { who, .. })
+                    | Whisper::Asteroid(AsteroidSays { who, .. }) = &says
+                    {
+                        let who = [who];
+                        (self.shared.crew).update(cx, |c, cx| c.find_ids(who.into_iter(), cx));
+                    }
+                    self.alert_quietly(&alert, says, cx);
+                }
+                (Some(alert), None) => self.alert(&alert, cx),
+                (None, _) => {}
             }
         }
         if self.engine.is_waiting() && self.tick.is_none() {
@@ -857,6 +881,36 @@ impl Alerts {
         self.alert_by(alert, Popups::show, cx);
     }
 
+    /// A hold is nearly full, or it's time to compress. Not kept with what
+    /// happened: it's over once the hold is empty.
+    fn due(&mut self, due: &Due, cx: &mut Context<Self>) {
+        let (who, text) = match &due.says {
+            Whisper::Hold(hold) => {
+                let full = hold.full.as_ref();
+                let text = full.map(|(percent, room)| format!("{percent}% full, {room}"));
+                (Some(&hold.who), text.unwrap_or_default())
+            }
+            _ => (None, String::new()),
+        };
+        let says = (due.says.says(), text);
+        if let Some(alert) = self.engine.reminded(&due.rules, who, says, now()) {
+            self.alert_quietly(&alert, due.says.clone(), cx);
+        }
+    }
+
+    /// With the small card for what needs nothing done, that `says` it.
+    fn alert_quietly(&mut self, alert: &Alert, says: Whisper, cx: &mut Context<Self>) {
+        let popup = alert.popup && Popups::supported(cx) == Some(true);
+        if popup {
+            self.popups.update(cx, |p, cx| p.whisper(&[says], cx));
+        }
+        let rest = Alert {
+            popup: alert.popup && !popup,
+            ..alert.clone()
+        };
+        self.alert(&rest, cx);
+    }
+
     /// `show`: how it comes among the notifications that are there.
     fn alert_by(
         &mut self,
@@ -970,7 +1024,11 @@ impl Alerts {
                 ..Notification::new(now(), Origin::Game, rule.when.sentence())
             },
         };
-        self.try_with(note, rule, cx);
+        let quiet = match &rule.when {
+            When::Mining(asks) => (self.shared.crew).update(cx, |c, cx| c.sample(asks, cx)),
+            _ => None,
+        };
+        self.try_with(note, quiet, rule, cx);
     }
 
     /// Show one that EVE has told, with what the rule in the form does.
@@ -985,10 +1043,17 @@ impl Alerts {
             title: format!("Shown again: {}", message.within_title()),
             ..engine::eve::note(message, &who, &positions)
         };
-        self.try_with(note, &rule, cx);
+        self.try_with(note, None, &rule, cx);
     }
 
-    fn try_with(&mut self, note: Notification, rule: &Rule, cx: &mut Context<Self>) {
+    /// `quiet`: what its small card says, if it has that one.
+    fn try_with(
+        &mut self,
+        note: Notification,
+        quiet: Option<Whisper>,
+        rule: &Rule,
+        cx: &mut Context<Self>,
+    ) {
         let alert = Alert {
             note,
             repeats: false,
@@ -997,7 +1062,10 @@ impl Alerts {
             urgency: rule.urgency,
             sound: None,
         };
-        self.alert_by(&alert, Popups::show_tried, cx);
+        match quiet {
+            Some(says) => self.alert_quietly(&alert, says, cx),
+            None => self.alert_by(&alert, Popups::show_tried, cx),
+        }
         self.trouble = None;
         if let Some(sound) = &rule.sound {
             self.try_sound(sound, cx);

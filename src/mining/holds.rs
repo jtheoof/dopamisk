@@ -60,8 +60,9 @@ struct Hold {
     is_full: bool,
     /// As the player said, and nothing came in since.
     is_exact: bool,
-    /// It was told that it's nearly full, or EVE said it's full.
-    was_told: bool,
+    /// How full it was as that was last told, 0 to 1: all of it once EVE said
+    /// it's full.
+    told: f64,
     last: i64,
 }
 
@@ -321,7 +322,7 @@ impl Holds {
         for hold in self.each.values_mut() {
             *hold = Hold {
                 ship: hold.ship,
-                was_told: hold.was_told,
+                told: hold.told,
                 ..Hold::default()
             };
         }
@@ -607,7 +608,7 @@ impl Holds {
         if std::mem::replace(&mut hold.is_full, true) {
             return;
         }
-        hold.was_told = true;
+        hold.told = 1.;
         let (known, m3, ship) = (hold.is_known, hold.m3(), hold.ship);
         if let Some(ship) = ship.filter(|_| known) {
             self.learn(who, ship, m3);
@@ -683,7 +684,8 @@ impl Holds {
             .is_some_and(|full| full >= share)
     }
 
-    /// Those that got to this share (0 to 1), once for each time it's filled.
+    /// Those that got to this share (0 to 1), once for each time it's filled:
+    /// with more than one share, from the lowest on.
     /// Not of one that nothing came into for long, as after a new start:
     /// nobody mines there any more.
     pub fn newly_nearly_full(&mut self, share: f64, now: i64) -> Vec<String> {
@@ -721,14 +723,14 @@ impl Holds {
             let is_near = self.is_nearly_full(&who, share);
             let size = self.size(&who, ship).unwrap_or(size);
             if let Some(hold) = self.each.get_mut(&who) {
-                if is_near && !hold.was_told {
-                    hold.was_told = true;
+                if is_near && hold.told < share {
+                    hold.told = share;
                     // The player was just looking at one that's exact.
                     if !hold.is_exact {
                         new.push(who);
                     }
-                } else if m3 < (share - EMPTIED) * size {
-                    hold.was_told = false;
+                } else if hold.told >= share && m3 < (share - EMPTIED) * size {
+                    hold.told = m3 / size;
                 }
             }
         }
@@ -828,6 +830,25 @@ mod tests {
         };
         add(&mut holds, 70, line);
         assert!(holds.is_nearly_full("Ana", SHARE));
+    }
+
+    #[test]
+    fn once_for_each_share() {
+        let mut holds = empty("Hulk");
+        let mut at = |time: i64, line: Line| {
+            holds.add(&Mined {
+                time: 1_800_000_000 + time,
+                character: "Ana".into(),
+                line,
+            });
+            [0.5, 0.75].map(|s| !holds.newly_nearly_full(s, 1_800_000_000 + time).is_empty())
+        };
+        assert_eq!(at(10, ore(6_000)), [true, false]);
+        assert_eq!(at(20, ore(3_000)), [false, true]);
+        assert_eq!(at(30, ore(100)), [false, false]);
+        // Down to a tenth of it: both come again.
+        assert_eq!(at(40, compressed(9_000)), [false, false]);
+        assert_eq!(at(50, ore(8_700)), [true, true]);
     }
 
     #[test]

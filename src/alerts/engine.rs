@@ -12,8 +12,8 @@ pub mod eve;
 
 use super::game_log::{Event, Happened};
 use super::rules::{
-    AlertSettings, Chat, Game, GoodNews, Happening, Intel, Near, Reported, Rule, Sees, Sound,
-    Watchers, When,
+    AlertSettings, Chat, Game, GoodNews, Happening, Intel, MiningEvent, Near, Reported, Rule, Sees,
+    Sound, Watchers, When,
 };
 use crate::eve_data;
 use crate::feed::entry::lost_by;
@@ -49,6 +49,8 @@ const REFILL: i64 = 3;
 const FORGOTTEN: i64 = 30 * 60;
 /// The same sound isn't played twice within so many seconds.
 const SOUND_GAP: i64 = 2;
+/// Nor within so many for holds: a fleet's are full one after the other.
+const HOLDS_GAP: i64 = 60;
 
 /// What to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,6 +144,8 @@ pub struct Engine {
     tokens: u32,
     refilled: i64,
     sounded: Option<(i64, Sound)>,
+    /// The same for holds.
+    reminded: Option<(i64, Sound)>,
     /// The sentences of the rules that the last report or kill fits, also
     /// when they rest or there's no room for another alert.
     fits: Vec<String>,
@@ -179,6 +183,7 @@ impl Engine {
             tokens: BURST,
             refilled: now,
             sounded: None,
+            reminded: None,
             fits: Vec::new(),
             asked: None,
             stories: HashMap::new(),
@@ -931,9 +936,11 @@ impl Engine {
         self.fight(happened, now);
         let character = &happened.character;
         let mut rules: Vec<Rule> = (self.rules.iter())
-            .filter(|r| {
-                let game = r.when.happens();
-                game.is_some_and(|game| game.matches(happened))
+            .filter(|r| match &r.when {
+                When::Mining(mining) => {
+                    (happened.event.of_mining()).is_some_and(|event| mining.of.contains(&event))
+                }
+                when => when.happens().is_some_and(|game| game.matches(happened)),
             })
             .cloned()
             .collect();
@@ -964,8 +971,56 @@ impl Engine {
         alert
     }
 
+    /// The hold of `who` is so full as those of `rules` ask, or the minutes of
+    /// all are over. It's told once by who counts, so however much comes at
+    /// once it isn't dropped.
+    pub fn reminded(
+        &mut self,
+        rules: &[Rule],
+        who: Option<&String>,
+        (title, text): (String, String),
+        now: i64,
+    ) -> Option<Alert> {
+        let event = Some(("hold".to_string(), 0));
+        let rules: Vec<&Rule> = (rules.iter())
+            .filter(|r| self.rules.contains(r) && !self.rests(r, who, &event, now))
+            .collect();
+        for rule in &rules {
+            self.rest(Rest {
+                rule: (*rule).clone(),
+                character: who.cloned(),
+                event: event.clone(),
+                at: now,
+                system: None,
+            });
+        }
+        if rules.is_empty() {
+            return None;
+        }
+        let tokens = self.tokens;
+        let note = Notification {
+            title,
+            own: who.map(|who| Own {
+                character: who.clone(),
+                danger: false,
+            }),
+            ..Notification::new(now, Origin::Game, text)
+        };
+        let mut alert = self.alert(&rules, note, now)?;
+        self.tokens = tokens;
+        if let Some(sound) = alert.sound.clone() {
+            let played = |(at, last): &(i64, Sound)| now - at < HOLDS_GAP && *last == sound;
+            match self.reminded.as_ref().is_some_and(played) {
+                true => alert.sound = None,
+                false => self.reminded = Some((now, sound)),
+            }
+        }
+        Some(alert)
+    }
+
     /// The alert of those of `rules`, which all ask for this, that don't
-    /// rest, unless it's too much at once.
+    /// rest, unless it's too much at once. Mining comes in bursts, and never
+    /// takes the room of what's dangerous.
     fn unless_resting(
         &mut self,
         mut rules: Vec<Rule>,
@@ -980,9 +1035,11 @@ impl Engine {
         asked.because = rules.iter().map(|r| r.when.sentence()).collect();
         asked.because.dedup();
         self.asked = Some(asked.tidied());
-        if !self.has_room(now) {
+        let only_mining = rules.iter().all(|r| matches!(r.when, When::Mining(_)));
+        if !only_mining && !self.has_room(now) {
             return None;
         }
+        let tokens = self.tokens;
         let (character, event) = character.unzip();
         rules.retain(|r| !self.rests(r, character, &event, now));
         for rule in &rules {
@@ -994,7 +1051,11 @@ impl Engine {
                 system: None,
             });
         }
-        self.alert(&rules.iter().collect::<Vec<_>>(), note, now)
+        let alert = self.alert(&rules.iter().collect::<Vec<_>>(), note, now);
+        if only_mining {
+            self.tokens = tokens;
+        }
+        alert
     }
 
     /// A character fights: the rules that wait for the end of it.
@@ -1511,6 +1572,8 @@ impl Game {
             Event::InvitedBy(_) => any(&[Happening::Invited]),
             // For the tackled alert alone.
             Event::JumpedTo(_) => false,
+            // Only for who mines.
+            Event::CrystalDestroyed { .. } => false,
         }
     }
 }
@@ -1523,6 +1586,14 @@ impl Event {
         }
     }
 
+    fn of_mining(&self) -> Option<MiningEvent> {
+        match self {
+            Event::AsteroidDepleted(_) => Some(MiningEvent::AsteroidDepleted),
+            Event::CrystalDestroyed { .. } => Some(MiningEvent::CrystalDestroyed),
+            _ => None,
+        }
+    }
+
     /// What rests together: a fight is one thing.
     fn sort(&self) -> &'static str {
         match self {
@@ -1530,6 +1601,7 @@ impl Event {
             Event::DecloakedBy(_) => "decloaked",
             Event::OutOfCharges(_) => "charges",
             Event::AsteroidDepleted(_) => "asteroid",
+            Event::CrystalDestroyed { .. } => "crystal",
             Event::InvitedBy(_) => "invited",
             Event::JumpedTo(_) => "jumped",
         }
@@ -1561,6 +1633,10 @@ impl Event {
             Event::AsteroidDepleted(module) => (
                 format!("{character} depleted an asteroid"),
                 format!("{module} stopped"),
+            ),
+            Event::CrystalDestroyed { crystal, module } => (
+                format!("{character}'s mining crystal is destroyed"),
+                format!("{crystal} in {module}"),
             ),
             Event::InvitedBy(who) => (
                 format!("{character} is invited to a conversation"),
@@ -2265,12 +2341,6 @@ mod tests {
             of: of.to_vec(),
             ..Default::default()
         };
-        let happened = |character: &str, event: Event, time: i64| Happened {
-            time,
-            character: character.into(),
-            event,
-            shows_more: true,
-        };
         let rat = || "Dire Guristas Infiltrator".to_string();
         let mut chosen = of(&[Happening::Attacked]);
         chosen.name = Some("dire".into());
@@ -2338,6 +2408,102 @@ mod tests {
         assert!(!hit("Mia", 1010));
         assert!(hit("Max", 1010));
         assert!(hit("Mia", 1061));
+    }
+
+    fn happened(character: &str, event: Event, time: i64) -> Happened {
+        Happened {
+            time,
+            character: character.into(),
+            event,
+            shows_more: true,
+        }
+    }
+
+    fn mines(of: &[MiningEvent]) -> Rule {
+        rule(When::Mining(crate::alerts::rules::Mining {
+            of: of.to_vec(),
+            ..Default::default()
+        }))
+    }
+
+    #[test]
+    fn each_crystal_is_told_with_one_sound() {
+        let mut game = game(vec![mines(&[MiningEvent::CrystalDestroyed])]);
+        let mut breaks = |character: &str, event: Event, time: i64| {
+            let happened = happened(character, event, time);
+            game.engine.happened(&happened, time)
+        };
+        let crystal = || Event::CrystalDestroyed {
+            crystal: "Simple Asteroid Mining Crystal Type A II".into(),
+            module: "Modulated Strip Miner II".into(),
+        };
+        let first = breaks("Mia", crystal(), 1001).unwrap();
+        assert_eq!(first.note.title, "Mia's mining crystal is destroyed");
+        assert!(first.popup && first.sound.is_some());
+        let second = breaks("Max", crystal(), 1002).unwrap();
+        assert!(second.popup && second.sound.is_none());
+        assert!(breaks("Mia", crystal(), 1010).unwrap().sound.is_some());
+        let depleted = Event::AsteroidDepleted("Miner II".into());
+        assert!(breaks("Mia", depleted, 1020).is_none(), "not ticked");
+    }
+
+    #[test]
+    fn a_burst_of_mining_leaves_room_for_the_rest() {
+        let mut shot = rule(When::Game(super::Game {
+            of: vec![Happening::Attacked],
+            ..Default::default()
+        }));
+        shot.repeat_secs = 0;
+        let digs = [MiningEvent::AsteroidDepleted, MiningEvent::CrystalDestroyed];
+        let mut game = game(vec![mines(&digs), shot]);
+        let mut tells = |event: Event| {
+            let happened = happened("Mia", event, 1001);
+            game.engine.happened(&happened, 1001).is_some()
+        };
+        for _ in 0..BURST * 2 {
+            assert!(tells(Event::AsteroidDepleted("Miner II".into())));
+        }
+        let who = || Event::AttackedBy("Sabre [CORP] [Rook Dane]".into());
+        assert!(tells(who()));
+        // The others still have their limit, and mining goes on past it.
+        let others = (0..BURST * 2).filter(|_| tells(who())).count();
+        assert_eq!(others, BURST as usize - 1);
+        assert!(tells(Event::AsteroidDepleted("Miner II".into())));
+    }
+
+    #[test]
+    fn an_asteroid_is_one_alert_for_old_and_new_rules() {
+        let old = rule(When::Game(super::Game {
+            of: vec![Happening::AsteroidDepleted],
+            ..Default::default()
+        }));
+        let mut game = game(vec![old, mines(&[MiningEvent::AsteroidDepleted])]);
+        let depleted = Event::AsteroidDepleted("Miner II".into());
+        let alert = game.engine.happened(&happened("Mia", depleted, 1001), 1001);
+        assert_eq!(alert.unwrap().note.because.len(), 2);
+    }
+
+    #[test]
+    fn no_hold_is_dropped_and_they_share_a_sound() {
+        let hold = mines(&[MiningEvent::NearlyFull]);
+        let mut game = game(vec![hold.clone()]);
+        let mut fills = |who: &str, time: i64| {
+            let rules = std::slice::from_ref(&hold);
+            let who = who.to_string();
+            let says = ("Full".into(), "80%".into());
+            game.engine.reminded(rules, Some(&who), says, time)
+        };
+        assert!(fills("0", 1001).unwrap().sound.is_some());
+        for i in 1..10 {
+            let alert = fills(&i.to_string(), 1001 + i).unwrap();
+            assert!(alert.popup && alert.sound.is_none());
+        }
+        assert!(fills("0", 1100).unwrap().sound.is_some());
+        // One that was switched off meanwhile.
+        game.engine.set_rules(&AlertSettings::default());
+        let rules = std::slice::from_ref(&hold);
+        let says = ("Time to compress".into(), String::new());
+        assert!(game.engine.reminded(rules, None, says, 2000).is_none());
     }
 
     #[test]

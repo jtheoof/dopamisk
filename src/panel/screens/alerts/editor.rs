@@ -18,22 +18,24 @@ use std::collections::HashSet;
 use super::draft::{split, typed, Draft, Kind, Step};
 use super::popup::Popups;
 use super::{is_narrow, room, Alerts, Page};
-use crate::alerts::rules::{duration, Happening, Near, Reported, Sees, Sound};
+use crate::alerts::rules::{duration, Happening, MiningEvent, Near, Reported, Sees, Sound};
 use crate::alerts::sound;
 use crate::eve_data;
-use crate::eve_login::{Known, Use};
+use crate::eve_login::{Known, Reach, Use};
 use crate::eve_notifications::kinds::{Group, Pick};
 use crate::local_scan;
 use crate::notify::Urgency;
 use crate::panel::app::show_screen;
 use crate::panel::kit::{
     column, icons, row, set_text, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown, FormRow,
-    HelpIcon, InputEvent, InputState, Link, Note, Radios, Section, Tabs, TextInput, Tone,
-    WideChoice,
+    HelpIcon, InputEvent, InputState, Link, Note, Radios, Section, StepAction, Tabs, TextInput,
+    Tone, WideChoice,
 };
+use crate::panel::screens::display::parse_number;
+use crate::panel::screens::logins::{lacks, without};
 use crate::panel::screens::sound_picker::{Picked, SoundPicker};
 use crate::panel::screens::threats::{model, Focuses};
-use crate::panel::screens::{logins::without, Shared};
+use crate::panel::screens::Shared;
 use crate::panel::theme::{color, size, text, tokens};
 use crate::panel::tokens::Tokens;
 use crate::tackled::Tackled;
@@ -50,6 +52,11 @@ const HOSTILES: [u32; 9] = [2, 3, 5, 10, 15, 20, 30, 50, 100];
 const LOGS_HELP: &str = "Dopamisk reads them from EVE's game logs, so \"Log Game Info to File\" \
                          has to be on in the game's settings, and the game in English.";
 
+const NEARLY_HELP: &str =
+    "Known once they compress, their hold is full, or you clear it in the Mining window.";
+const EVERY_HELP: &str = "Only the time your characters mine counts, for all of them together. It \
+                          starts over when one of them compresses, also for others.";
+
 const URGENCY_HELP: &str = "How the desktop shows it. Critical usually stays until dismissed and \
                             gets through Do Not Disturb; Low and Normal usually close after a \
                             few seconds and are held back by Do Not Disturb.";
@@ -63,6 +70,29 @@ enum Place {
     AnyCharacter,
     System,
     Character(String),
+}
+
+/// The numbers for who mines.
+#[derive(Clone, Copy)]
+enum Amount {
+    Percent,
+    Every,
+}
+
+impl Amount {
+    fn of(self, d: &mut Draft) -> &mut u32 {
+        match self {
+            Amount::Percent => &mut d.mining.percent,
+            Amount::Every => &mut d.mining.every,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Amount::Percent => "How full, in percent",
+            Amount::Every => "Every how many minutes",
+        }
+    }
 }
 
 pub struct Editor {
@@ -86,6 +116,8 @@ pub struct Editor {
     sender: Entity<InputState>,
     words: Entity<InputState>,
     group: Entity<InputState>,
+    percent: Entity<InputState>,
+    every: Entity<InputState>,
     /// All of the form.
     root: FocusHandle,
     /// Where what's between the steps and the buttons starts.
@@ -203,14 +235,15 @@ impl Editor {
         macro_rules! input {
             ($set:expr) => {{
                 let input = cx.new(|cx| InputState::new(window, cx));
-                subs.push(
-                    cx.subscribe(&input, |this: &mut Self, input, ev: &InputEvent, cx| {
+                subs.push(cx.subscribe(
+                    &input,
+                    move |this: &mut Self, input, ev: &InputEvent, cx| {
                         if let InputEvent::Change = ev {
                             let text = input.read(cx).value().to_string();
                             this.change(cx, |draft| $set(draft, text.as_str()));
                         }
-                    }),
-                );
+                    },
+                ));
                 input
             }};
         }
@@ -225,8 +258,31 @@ impl Editor {
         let sender = input!(|d: &mut Draft, text| d.chat.sender = typed(text));
         let words = input!(|d: &mut Draft, text| d.chat.text = split(text));
         let group = input!(|d: &mut Draft, text| d.does_mut().group = typed(text));
+        let [percent, every] = [Amount::Percent, Amount::Every].map(|amount| {
+            let input = input!(|d: &mut Draft, text: &str| {
+                if let Some(typed) = parse_number(text) {
+                    *amount.of(d) = typed;
+                }
+            });
+            subs.push(cx.subscribe_in(
+                &input,
+                window,
+                move |this: &mut Self, input, ev: &InputEvent, window, cx| {
+                    if let InputEvent::Blur | InputEvent::PressEnter { .. } = ev {
+                        // As it counts, or the one from before.
+                        this.change(cx, |d| d.mining = std::mem::take(&mut d.mining).tidied());
+                        if let Some(mut d) = this.draft(cx).cloned() {
+                            set_text(input, &amount.of(&mut d).to_string(), window, cx);
+                        }
+                    }
+                },
+            ));
+            input
+        });
         let mut editor = Editor {
             id,
+            percent,
+            every,
             state,
             shared: shared.clone(),
             near,
@@ -308,6 +364,8 @@ impl Editor {
             (&self.sender, some(&d.chat.sender)),
             (&self.words, d.chat.text.join(", ")),
             (&self.group, some(&d.does().group)),
+            (&self.percent, d.mining.percent.to_string()),
+            (&self.every, d.mining.every.to_string()),
         ] {
             set_text(input, &text, window, cx);
         }
@@ -453,6 +511,7 @@ impl Editor {
             Some(Kind::Watchers) => self.watchers(d, narrow, cx),
             Some(Kind::Game) => self.game(d, narrow, cx),
             Some(Kind::Chat) => self.chat(d, narrow),
+            Some(Kind::Mining) => self.mining(d, cx),
             Some(Kind::Threat) => self.threat(d, narrow, cx),
             Some(Kind::Eve) => self.eve(d, window, cx),
             None => Vec::new(),
@@ -754,6 +813,9 @@ impl Editor {
             (_, Some(Kind::Game)) if what.is_threat() => {
                 Some("Has a place under In-Game Threat now. It still counts here.")
             }
+            (Happening::AsteroidDepleted, _) => {
+                Some("Has a place under While You Mine now. It still counts here.")
+            }
             (Happening::Attacked, _) => {
                 Some("Somebody shoots, jams or drains one of your characters.")
             }
@@ -821,7 +883,7 @@ impl Editor {
     }
 
     fn game(&self, d: &Draft, narrow: bool, cx: &App) -> Vec<AnyElement> {
-        let had = Self::had(d, Happening::is_threat);
+        let had = Self::had(d, |h| !Happening::WHILE_PLAYING.contains(&h));
         let all = Happening::WHILE_PLAYING.iter().chain(&had);
         let rows = all.map(|h| self.happening(*h, d, false, narrow, |d| &mut d.game.of));
         let what = Section::new("What Happens")
@@ -833,6 +895,77 @@ impl Editor {
         let whom = self.by_whom(d, narrow);
         let whom = whom.map(|rows| Section::new("With Whom").children(rows).into_any_element());
         [what.into_any_element()].into_iter().chain(whom).collect()
+    }
+
+    /// A number of the draft, to type or to step.
+    fn amount(&self, amount: Amount, on: bool) -> Div {
+        let input = match amount {
+            Amount::Percent => &self.percent,
+            Amount::Every => &self.every,
+        };
+        let (state, typed) = (self.state.clone(), input.clone());
+        let field = TextInput::new(input).accessibility_label(amount.label());
+        let field = field.disabled(!on);
+        let field = field.number(move |action, window, cx| {
+            let mut now = 0;
+            state.update(cx, |s, cx| {
+                s.change(
+                    |d| {
+                        d.mining = std::mem::take(&mut d.mining).tidied();
+                        let value = amount.of(d);
+                        *value = match action {
+                            StepAction::Increment => *value + 1,
+                            StepAction::Decrement => value.saturating_sub(1),
+                        };
+                        d.mining = std::mem::take(&mut d.mining).tidied();
+                        now = *amount.of(d);
+                    },
+                    cx,
+                )
+            });
+            set_text(&typed, &now.to_string(), window, cx);
+        });
+        div().flex_none().w(size::NUMBER_FIELD).child(field)
+    }
+
+    fn mining(&self, d: &Draft, cx: &App) -> Vec<AnyElement> {
+        let of = &d.mining.of;
+        let tick = |label, what| self.ticks(label, what, of, |d| &mut d.mining.of);
+        let beside = |check: Checkbox, amount, on, unit| {
+            let row = div().flex().items_center().gap(size::S8).pb(size::S4);
+            (row.child(check))
+                .child(self.amount(amount, on))
+                .child(words(unit))
+        };
+        let full = beside(
+            tick("Hold Full to", MiningEvent::NearlyFull).accessibility_label("Hold Nearly Full"),
+            Amount::Percent,
+            of.contains(&MiningEvent::NearlyFull),
+            "%",
+        );
+        let every = beside(
+            tick("Every", MiningEvent::Every)
+                .accessibility_label("Every So Many Minutes of Mining"),
+            Amount::Every,
+            of.contains(&MiningEvent::Every),
+            "Minutes of Mining",
+        );
+        let reach = Reach::of(&self.shared.logins.read(cx).known, Use::Ship);
+        let asks = of.contains(&MiningEvent::NearlyFull);
+        let why = asks.then(|| lacks("hold", &reach)).flatten();
+        let what = Section::new("What Happens")
+            .subtitle("Any one of these sets it off, for any of your characters.")
+            .help(LOGS_HELP)
+            .children(self.rows_start(d))
+            .child(full.child(HelpIcon::new("nearly-full-help", NEARLY_HELP)))
+            .children(why.map(|why| div().pl(size::S24).pb(size::S8).child(why)))
+            .child(every.child(HelpIcon::new("every-help", EVERY_HELP)))
+            .child(tick(
+                "Mining Crystal Destroyed",
+                MiningEvent::CrystalDestroyed,
+            ))
+            .child(tick("Asteroid Depleted", MiningEvent::AsteroidDepleted));
+        vec![what.into_any_element()]
     }
 
     fn chat(&self, d: &Draft, narrow: bool) -> Vec<AnyElement> {
@@ -972,6 +1105,7 @@ fn icon(kind: Kind) -> Icon {
         Kind::Chat => icons::REPORTS,
         Kind::Threat => icons::THREATS,
         Kind::Eve => icons::EVE,
+        Kind::Mining => icons::MINING,
     })
 }
 

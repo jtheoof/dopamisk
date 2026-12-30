@@ -1825,6 +1825,7 @@ impl Config {
         let mut config: Self = toml::from_str(contents).context("Failed to parse config.toml")?;
         config.migrate_modifier_key();
         config.migrate_watchers();
+        config.migrate_hold_reminder();
         config.migrate_intel();
         config.map.migrate_homes();
         Ok(config)
@@ -1859,6 +1860,17 @@ impl Config {
                 Some(there) => there.enabled = true,
                 None => rules.push(rule),
             }
+        }
+    }
+
+    /// Up to 1.x the reminder to compress was a setting of Mining. As with
+    /// the watchers, the same rule comes out of the file until it's written.
+    fn migrate_hold_reminder(&mut self) {
+        let rule = self.mining.old_reminder.take().and_then(|old| old.alert());
+        let Some(rule) = rule else { return };
+        let rules = &mut self.alerts.rules;
+        if !rules.iter().any(|r| r.same(&rule)) {
+            rules.push(rule);
         }
     }
 
@@ -2172,6 +2184,19 @@ mod tests {
         // Once it's there, the old ones count no more.
         let again = format!("{text}\n[feed]\nintel = \"all\"\n");
         assert_eq!(Config::parse(&again).unwrap().intel.windows, [main]);
+    }
+
+    #[test]
+    fn the_hold_reminder_becomes_an_alert() {
+        let config = Config::build_default(1920, 1080);
+        let mut file = toml::to_string(&config).unwrap();
+        file += "\n[mining.hold_reminder]\nwhen = \"nearly-full\"\npercent = 85\n";
+        let config = Config::parse(&file).unwrap();
+        assert_eq!(config.alerts.nearly_full(), Some(85));
+        // Written, it's only there, and stays the one it is.
+        let text = toml::to_string(&config).unwrap();
+        assert!(!text.contains("hold_reminder"), "{text}");
+        assert_eq!(Config::parse(&text).unwrap().alerts, config.alerts);
     }
 
     #[test]
