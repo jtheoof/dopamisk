@@ -486,14 +486,28 @@ pub fn link_to(
     window: &mut Window,
     cx: &mut App,
 ) -> (Stateful<Div>, bool) {
-    let id: ElementId = SharedString::from(format!("{page:?}")).into();
+    let id = SharedString::from(format!("{page:?}"));
+    leads_to(id, page.url(), said, element, look, window, cx)
+}
+
+/// The same with any other page.
+pub fn leads_to(
+    id: impl Into<ElementId>,
+    url: String,
+    said: impl Into<SharedString>,
+    element: Div,
+    look: &Look,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Stateful<Div>, bool) {
+    let id: ElementId = id.into();
     let focus = look.keys.then(|| {
         let focus =
             window.use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle().tab_stop(true));
         focus.read(cx).clone()
     });
     let ring = focus.as_ref().is_some_and(|f| frame::shows_ring(f, window));
-    let url: Rc<str> = page.url().into();
+    let url: Rc<str> = url.into();
     let key = url.clone();
     let link = element
         .id(id)

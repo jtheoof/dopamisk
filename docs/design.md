@@ -2378,13 +2378,18 @@ The card of the system picked, one at a time:
 
 - **The card for new intel, with all there is**: the same width, first lines
   and rows, as many rows as there are up to a limit. Twelve show, and the
-  others scroll between the count above and the facts below, 20 px lines
-  with what it is in `text-secondary` and the value at the right: region,
-  distance, jumps, ships and pods destroyed and NPC kills. Who holds it is
-  in the title, in full in its tooltip, and the jumps away are in the line
-  with the count, which also says how long ago the last report was. Then
-  where to go from there. Without intel it says "No recent intel" in
-  `text-secondary`.
+  others scroll between the count above and the facts below, 20 px lines with
+  what it is in `text-secondary` and the value at the right: region, distance,
+  jumps, ships and pods destroyed and NPC kills. Who holds it is at the right
+  of the title and leads to them on Dotlan, a faction to its corporations
+  there, looking as names do that lead somewhere (see Notifications):
+  underlined, in `text-strong`, under the pointer. Its tooltip has all of the
+  name. The system's name at the left leads to its kills on zKillboard and
+  lights up on its own; what's between belongs to neither. Each is a tab stop.
+  The card for new intel has the same title, for the pointer only. The jumps
+  away are in the line with the count, which also says how long ago the last
+  report was. Then where to go from there. Without intel it says "No recent
+  intel" in `text-secondary`.
 - **Then what was there before**, only in this card: what a newer report
   replaced, or was said to be clear, under a line "Earlier" in
   `text-secondary` with when it went at the right ("replaced 4m ago",
@@ -2622,10 +2627,11 @@ for what's near and now, and only has the attacks among these.
   like the text around them, so that a row isn't full of colour, and are
   underlined, in `text-strong`, under the pointer. A right click opens their
   menu: Copy Name, then the websites, or what a system has on the map. Those
-  without a page (factions, agents) are plain text. The names of a row are one
-  tab stop, with the ring around the words: Enter opens their menu, or one that
-  has each of them if there are several. The row whose menu is open keeps
-  `hover`.
+  without a page (factions, agents) are plain text; only a system's card on the
+  map leads from a faction to its corporations on Dotlan. The names of a row
+  are one tab stop, with the ring around the words: Enter opens their menu, or
+  one that has each of them if there are several. The row whose menu is open
+  keeps `hover`.
 - **What says the same is one row**, from three on: how many there are is
   after the name, with the caret ("17 times"), in `text-secondary`; since when,
   and how much each or in all, are below. A press opens it, the last three
