@@ -1,4 +1,4 @@
-//! The list of rules, each a sentence, in their groups.
+//! The list of rules, each a sentence, under what kind it is.
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _,
@@ -6,9 +6,9 @@ use gpui::{
 };
 use gpui_component::scroll::ScrollableElement as _;
 
-use super::draft::{self, Draft, Step};
+use super::draft::{self, Draft, Kind, Step};
 use super::editor::{
-    durations, filling, kinds, line, needs_channels, needs_watchers, Editor, PICK,
+    durations, filling, icon, kinds, line, needs_channels, needs_watchers, Editor, PICK,
 };
 use super::tackled_page::TackledPage;
 use super::{Alerts, Page};
@@ -17,8 +17,8 @@ use crate::local_scan::{self, Watch};
 use crate::panel::eve_notifications::Lacks;
 use crate::panel::kit::{
     column, columns, icons, section_room, set_text, unsaved_line, Button, ButtonRow, Checkbox,
-    Choice, Choices, Dropdown, FormRow, InputEvent, InputState, Note, Section, Slider, SliderEvent,
-    SliderState, StepAction, TextInput, Tone,
+    Choice, Choices, Dropdown, FormRow, GroupHeader, InputEvent, InputState, Note, Section, Slider,
+    SliderEvent, SliderState, StepAction, TextInput, Tone,
 };
 use crate::panel::layer;
 use crate::panel::screens::sound_picker::{Kept, Picked, SoundPicker};
@@ -498,7 +498,11 @@ impl AlertsView {
                 div()
                     .text_size(text::DETAIL)
                     .text_color(color(detail))
-                    .child(rule.then()),
+                    .child(match &rule.group {
+                        Some(group) if off => format!("{}. Group: {group}, off", rule.then()),
+                        Some(group) => format!("{}. Group: {group}", rule.then()),
+                        None => rule.then(),
+                    }),
             )
             .children(lacking.map(|l| Note::new(l, Tone::Negative).dense()))
             .children(gone.map(|g| Note::new(g, Tone::Negative).dense()));
@@ -522,6 +526,11 @@ impl AlertsView {
                 .tip("Remove")
                 .on_click(act(|s, rule, cx| s.remove(rule, cx))),
             );
+        // Ticked, it still doesn't go off.
+        let said = match &rule.group {
+            Some(group) if off => format!("{sentence}. Group: {group}, off"),
+            _ => sentence,
+        };
         div()
             .flex()
             .items_start()
@@ -529,7 +538,7 @@ impl AlertsView {
             .py(size::S8)
             .child(
                 Checkbox::new(("rule", index))
-                    .accessibility_label(sentence)
+                    .accessibility_label(said)
                     .checked(rule.enabled)
                     .on_change(on),
             )
@@ -605,28 +614,39 @@ impl AlertsView {
     fn rules(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let alerts = self.shared.config(cx).alerts.clone();
         let tackled = alerts.tackled.is_there();
-        let mut list =
-            Section::new("Your Alerts").when(tackled, |list| list.child(self.tackled(window, cx)));
-        let rules = || alerts.rules.iter().enumerate();
-        for (i, rule) in rules().filter(|(_, r)| r.group.is_none()) {
-            list = list.child(self.rule(i, rule, false, window, cx));
+        let is_off = |group: &str| alerts.groups_off.iter().any(|off| off == group);
+        let mut list = Section::new("Your Alerts");
+        for kind in Kind::ALL {
+            let of_kind = alerts.rules.iter().enumerate();
+            let of_kind = of_kind.filter(|(_, r)| Kind::of(&r.when) == kind);
+            let own = (kind == Kind::Threat && tackled)
+                .then(|| self.tackled(window, cx).into_any_element());
+            let rows = own.into_iter().chain(of_kind.map(|(i, rule)| {
+                let off = rule.group.as_deref().is_some_and(is_off);
+                self.rule(i, rule, off, window, cx)
+            }));
+            let rows: Vec<AnyElement> = rows.collect();
+            if !rows.is_empty() {
+                let head = GroupHeader::new(kind.label()).icon(icon(kind));
+                list = list.child(head).children(rows);
+            }
         }
-        for (g, group) in alerts.groups().into_iter().enumerate() {
-            let on = !alerts.groups_off.iter().any(|off| off == group);
+        let groups = alerts.groups();
+        if !groups.is_empty() {
+            list = list.child(GroupHeader::new("Groups"));
+        }
+        for (g, group) in groups.into_iter().enumerate() {
+            let on = !is_off(group);
             let (state, name) = (self.state.clone(), group.to_string());
             list = list.child(
-                div().pt(size::S12).child(
-                    Checkbox::new(("group", g))
-                        .label(group.to_string())
-                        .checked(on)
-                        .on_change(move |on, _, cx| {
-                            state.update(cx, |s, cx| s.switch_group(name.clone(), on, cx))
-                        }),
-                ),
+                Checkbox::new(("group", g))
+                    .label(group.to_string())
+                    .accessibility_label(format!("Group: {group}"))
+                    .checked(on)
+                    .on_change(move |on, _, cx| {
+                        state.update(cx, |s, cx| s.switch_group(name.clone(), on, cx))
+                    }),
             );
-            let grouped = rules().filter(|(_, r)| r.group.as_deref() == Some(group));
-            let grouped = grouped.map(|(i, rule)| self.rule(i, rule, !on, window, cx));
-            list = list.child(div().pl(size::S24).children(grouped));
         }
         let unread = alerts.unread.iter().map(|rule| {
             let why = unread_because(rule);

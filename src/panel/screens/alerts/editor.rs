@@ -1127,7 +1127,7 @@ impl Editor {
     }
 }
 
-fn icon(kind: Kind) -> Icon {
+pub fn icon(kind: Kind) -> Icon {
     Icon::from(match kind {
         Kind::Watchers => return icons::website(),
         Kind::Intel => icons::INTEL,

@@ -684,6 +684,11 @@ tab scrolls to it and marks it with a 1 px `selected-bar` on its left.
 Display begins with what's about the clients, the previews' settings in a
 narrower column of up to 340 px beside their layout; Dock, System Tray,
 Startup and Theme are under both, in two equal ones.
+Your Alerts has a group header for each type of alert there is one of, with the
+icon and in the order that New Alert has them; Tackled is the first under
+In-Game Threat. The player's own groups are under the last header, "Groups", a
+checkbox each, and an alert in one ends with "Group: Home", or "Group: Home,
+off".
 Alerts' forms are one column. So is the form of an intel
 watcher, which has the whole Intel tab while it's open; the line that
 leads back to it is over both columns and doesn't scroll.
@@ -806,7 +811,8 @@ above, the controls under it across the whole width, as the client's
 
 **Group header.** A label over a group of rows, as the client's grey
 "PRESETS": detail size, `text-secondary`, a little space above. The
-words as they are (names keep their case).
+words as they are (names keep their case). It can have an icon before it, 14
+px and 8 apart, in its colour.
 
 **Dropdown.** `surface-sunken` fill, 1 px `border-field`, value at body
 size in `text`, a small `▾` at the right. The bottom-right corner is cut
