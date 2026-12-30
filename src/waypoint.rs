@@ -180,8 +180,8 @@ pub enum News {
     Bad,
 }
 
-/// How it went, in sentences.
-pub fn says(ask: &Ask, went: &Went) -> Vec<(String, News)> {
+/// How it went, in sentences. `logged_in`: whether anybody is.
+pub fn says(ask: &Ask, went: &Went, logged_in: bool) -> Vec<(String, News)> {
     // It's no more than sent: EVE only says that it heard.
     let (sent, not_sent) = match ask.way {
         Way::Set(_) => ("Destination sent to EVE for", "Destination not sent for"),
@@ -192,7 +192,12 @@ pub fn says(ask: &Ask, went: &Went) -> Vec<(String, News)> {
         ),
     };
     if went.is_empty() {
-        return vec![("No character is logged in with EVE.".into(), News::Bad)];
+        let why = match logged_in {
+            // With one open there would be somebody to send it for.
+            true => "No EVE client is open.",
+            false => "No character is logged in with EVE.",
+        };
+        return vec![(why.into(), News::Bad)];
     }
     let mut said: Vec<(&Result<(), Trouble>, Vec<&str>)> = Vec::new();
     for (name, how) in went {
@@ -346,7 +351,7 @@ mod tests {
             positions: Vec::new(),
         };
         let all = ask(Vec::new());
-        let said = says(&all, &went);
+        let said = says(&all, &went, true);
         let said: Vec<(&str, News)> = said.iter().map(|(s, n)| (s.as_str(), *n)).collect();
         assert_eq!(
             said,
@@ -357,12 +362,15 @@ mod tests {
             ]
         );
         // It's bad news when it's all there is, or of the one asked for.
-        let alone = says(&all, &went[..1].to_vec());
+        let alone = says(&all, &went[..1].to_vec(), true);
         let words = "Destination not sent for Dan: no EVE client open.";
         assert_eq!(alone, [(words.into(), News::Bad)]);
         let one = ask(vec!["Dan".into()]);
-        assert_eq!(says(&one, &went[..1].to_vec())[0].1, News::Bad);
-        assert_eq!(says(&all, &Vec::new())[0].1, News::Bad);
+        assert_eq!(says(&one, &went[..1].to_vec(), true)[0].1, News::Bad);
+        let nobody = |logged_in| says(&all, &Vec::new(), logged_in).remove(0);
+        let bad = |says: &str| (says.to_string(), News::Bad);
+        assert_eq!(nobody(true), bad("No EVE client is open."));
+        assert_eq!(nobody(false), bad("No character is logged in with EVE."));
         let many = ["Ana", "Ben", "Cid", "Dan", "Eve", "Fay"];
         assert_eq!(listed(&many), "Ana, Ben, Cid, Dan and 2 more");
         assert_eq!(listed(&many[..5]), "Ana, Ben, Cid, Dan and Eve");
