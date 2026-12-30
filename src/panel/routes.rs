@@ -16,6 +16,7 @@ use super::pilots::{Drawn, Known as Pilots, Viewer};
 use super::screens::Shared;
 use super::theme::size;
 use crate::eve_data;
+use crate::eve_focus;
 use crate::eve_login::{Known, Login, Problem, Use};
 use crate::pilots::pictures::Picture;
 use crate::structures::kinds;
@@ -44,6 +45,8 @@ struct Crew {
     lines: Vec<Line>,
     /// Everyone who's ticked, by name, in the game or not.
     ticked: Vec<String>,
+    /// The character being flown, if that's known.
+    flown: Option<String>,
 }
 
 impl Crew {
@@ -90,7 +93,13 @@ impl Crew {
             everyone: chosen.is_none(),
             lines,
             ticked,
+            flown: None,
         }
+    }
+
+    fn flown(mut self, flown: Option<String>) -> Crew {
+        self.flown = flown;
+        self
     }
 
     /// Those it's sent for now: whoever is shown in colour.
@@ -152,12 +161,38 @@ impl Crew {
         chosen
     }
 
-    /// The same of everyone: the first it can be done for is left, the main if
-    /// they're in the game.
+    /// The same of everyone, or nobody.
     fn everyone(&self, on: bool) -> Option<Vec<String>> {
-        let first = self.lines.iter().find(|l| l.cant.is_none());
-        let first = first.or(self.lines.first());
-        (!on).then(|| first.map(|l| l.name.clone()).into_iter().collect())
+        (!on).then(Vec::new)
+    }
+
+    /// Whether all are ticked that can be, one by one or not.
+    fn is_all(&self) -> bool {
+        self.everyone
+            || (self.cant().is_none() && self.lines.iter().all(|l| l.on || l.cant.is_some()))
+    }
+
+    /// Whether they're the only one ticked, also of those not in the game.
+    fn is_only(&self, name: &str) -> bool {
+        !self.everyone && matches!(&self.ticked[..], [one] if one.eq_ignore_ascii_case(name))
+    }
+
+    /// Whom the button for the one that's flown is for: them, or else the
+    /// main, or else the first, of those it can be done for.
+    fn flying(&self) -> Option<&Line> {
+        let is_flown = |l: &&Line| {
+            let flown = self.flown.as_deref();
+            flown.is_some_and(|name| l.name.eq_ignore_ascii_case(name))
+        };
+        let can = || self.lines.iter().filter(|l| l.cant.is_none());
+        (can().find(is_flown))
+            .or_else(|| can().next())
+            .or(self.lines.first())
+    }
+
+    /// What's chosen with it: nobody, not everyone, if they have all gone.
+    fn only_flying(&self) -> Vec<String> {
+        self.flying().map(|l| l.name.clone()).into_iter().collect()
     }
 }
 
@@ -234,6 +269,9 @@ const LONG: usize = 8;
 
 /// What's at the right of a place while there's nobody to send it for.
 const NOBODY: &str = "Nobody ticked";
+
+/// In the tooltip of somebody who can be ticked.
+const ONLY: &str = "Alt+Click: only this one";
 
 /// The items for one menu, from when it opens.
 #[derive(Clone)]
@@ -467,26 +505,45 @@ impl Routes {
         let everyone = Face {
             name: "Everyone in the Game".into(),
             more: SharedString::default(),
-            on: crew.everyone,
+            hint: SharedString::default(),
+            on: crew.is_all(),
             blocked: false,
             picture: None,
             switch: self.switch(Crew::everyone),
+            only: None,
+        };
+        let flying = crew.flying();
+        let name = flying.map(|l| l.name.as_str()).unwrap_or_default();
+        let flown = Face {
+            name: format!("Only {name}").into(),
+            more: flying.and_then(|l| l.cant).unwrap_or_default().into(),
+            hint: SharedString::default(),
+            on: crew.is_only(name),
+            blocked: flying.is_none_or(|l| l.cant.is_some()),
+            picture: None,
+            // Whoever is flown at the click, and a second one changes nothing.
+            switch: self.switch(|crew, _| Some(crew.only_flying())),
+            only: None,
         };
         let faces = crew.lines.iter().map(|line| {
             let system = line.system;
             let system = system.map(|s| eve_data::universe().systems[s].name.as_str());
             let more = [line.cant, system].into_iter().flatten();
-            let name = line.name.clone();
+            let hint = line.cant.is_none().then_some(ONLY);
+            let (name, routes) = (line.name.clone(), self.clone());
+            let only = vec![name.clone()];
             Face {
                 name: name.clone().into(),
                 more: more.collect::<Vec<_>>().join(" · ").into(),
+                hint: hint.unwrap_or_default().into(),
                 on: line.on,
                 blocked: line.cant.is_some(),
                 picture: line.id.and_then(|id| self.portrait(id, cx)),
                 switch: self.switch(move |crew, on| Some(crew.switched(&name, on))),
+                only: Some(Rc::new(move |_, cx| routes.choose(Some(only.clone()), cx))),
             }
         });
-        MenuItem::faces("Characters", everyone, faces.collect())
+        MenuItem::faces("Characters", everyone, flown, faces.collect())
     }
 
     fn portrait(&self, id: u64, cx: &App) -> Option<Arc<RenderImage>> {
@@ -507,6 +564,7 @@ fn crew(shared: &Shared, clients: &Option<Vec<String>>, cx: &App) -> Crew {
         config.main_character.as_deref(),
         &shared.intel.read(cx).positions,
     )
+    .flown(eve_focus::last().filter(|_| eve_focus::is_told()))
 }
 
 /// The only one in the game, if they aren't ticked: a button that sends at
@@ -596,14 +654,59 @@ mod tests {
         let all = crew(None, None);
         let left = all.switched("Ana Prime", false);
         assert_eq!(left, names(&["Ben Sample", "Cid Solace"]));
-        assert_eq!(all.everyone(false), Some(names(&["Ben Sample"])));
+        assert_eq!(all.everyone(false), Some(names(&[])));
         assert_eq!(all.everyone(true), None);
-        // All ticked by hand isn't everyone.
+        assert!(all.is_all() && !all.is_only("Ben Sample"));
+        assert_eq!(crew(None, Some(&[])).cant(), Some(NOBODY));
+        assert!(!crew(None, Some(&["Ana Prime"])).is_all());
+        // Who can't be ticked doesn't count.
+        assert!(crew(None, Some(&["Ana Prime", "Ben Sample"])).is_all());
+        // All ticked by hand isn't everyone who comes later.
         let back = crew(None, Some(&["Ben Sample", "Cid Solace"]));
         let back = back.switched("Ana Prime", true);
         let back: Vec<&str> = back.iter().map(String::as_str).collect();
         assert_eq!(back.len(), 3);
         assert!(!crew(None, Some(&back)).everyone);
+    }
+
+    #[test]
+    fn the_button_is_for_who_is_flown() {
+        let only = |clients, flown: Option<&str>| {
+            let crew = crew(clients, None).flown(flown.map(str::to_string));
+            crew.flying().unwrap().name.clone()
+        };
+        assert_eq!(only(None, Some("ana prime")), "Ana Prime");
+        assert_eq!(
+            only(None, Some("Cid Solace")),
+            "Ben Sample",
+            "needs a login"
+        );
+        assert_eq!(only(None, None), "Ben Sample", "nobody tells");
+        let open: &[&str] = &["Ben Sample", "Cid Solace"];
+        assert_eq!(only(Some(open), Some("Ana Prime")), "Ben Sample", "gone");
+        // Neither them nor the main.
+        let open: &[&str] = &["Cid Solace", "Ana Prime"];
+        assert_eq!(only(Some(open), Some("Cid Solace")), "Ana Prime");
+        assert_eq!(crew(None, None).only_flying(), names(&["Ben Sample"]));
+        assert_eq!(crew(Some(&[]), None).only_flying(), names(&[]), "all gone");
+        // Nobody can: it's said why.
+        let cid = crew(Some(&["Cid Solace", "Dan Extra"]), None);
+        assert!(cid.flying().unwrap().cant.is_some());
+    }
+
+    #[test]
+    fn only_one_is_ticked_and_can_be_unticked() {
+        let of = |chosen: &[&str]| crew(None, Some(chosen));
+        let ana = of(&["ana prime"]);
+        assert!(ana.is_only("Ana Prime") && !ana.is_only("Ben Sample") && !ana.is_all());
+        assert_eq!(ana.who(), names(&["Ana Prime"]));
+        let both = ana.switched("Ben Sample", true);
+        let both: Vec<&str> = both.iter().map(String::as_str).collect();
+        assert!(!of(&both).is_only("Ana Prime"));
+        let ben = of(&both).switched("Ana Prime", false);
+        assert_eq!(ben, names(&["Ben Sample"]));
+        // The last one ticked as well.
+        assert!(of(&["Ben Sample"]).switched("Ben Sample", false).is_empty());
     }
 
     #[test]
@@ -628,8 +731,7 @@ mod tests {
         assert_eq!(of(Some(&chosen[..])).who(), names(&["Ana Prime"]));
         let all = of(None);
         assert_eq!(all.who(), names(&["Ana Prime", "Ben Sample"]));
-        let left = all.everyone(false);
-        assert_eq!(left, Some(names(&["Ana Prime"])), "not the main");
+        assert_eq!(all.flying().unwrap().name, "Ana Prime", "not the main");
     }
 
     #[test]
@@ -645,7 +747,7 @@ mod tests {
         // Only Ben is ticked, who isn't there.
         let away = crew(Some(open), Some(&["Ben Sample"]));
         assert_eq!(away.cant(), Some("Nobody ticked"));
-        assert_eq!(away.everyone(false), Some(names(&["Ana Prime"])));
+        assert!(!away.is_all() && !away.is_only("Ana Prime"));
         // Alone in the game, she's meant.
         let ana = crew(Some(&["Ana Prime"]), Some(&["Ben Sample"]));
         assert_eq!(ana.who(), names(&["Ana Prime"]));

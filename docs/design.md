@@ -1029,11 +1029,18 @@ is in colour, in a 1.5 px `primary` ring. One that isn't is grey, at 50% and 20
 px, without the ring. One that needs a login is grey too, with an orange "!" at
 its bottom right, and can't be ticked: the route goes to the others, and Log In
 on Characters is under Clear Route. A click ticks or unticks, and leaves the
-menu open. The icon before them, in the icons' column, is everyone in the game,
-`primary` when that's chosen; pressed again it leaves the first who doesn't
-need a login, the main if they can. The tooltip has the name, and on a second
-line the system, after what's wrong if something is. Only who has a client open
-is there; the others' ticks are kept, and count again once they're in the game.
+menu open. Two icons are before them, `primary` while what they say is so. The
+first, in the icons' column, is everyone in the game: it ticks all, or nobody
+once all are ticked. Whoever comes into the game is ticked too, until somebody
+is ticked or unticked by hand. The second ticks only the character being flown,
+or else the main, or else the first, of those who don't need a login; its
+tooltip says whom ("Only Ana Prime"). That's a choice like any other: it
+doesn't follow who is flown afterwards. It's only `primary` if nobody else is
+ticked, those who aren't in the game counted. Alt and a click on a portrait, or
+Alt+Enter, ticks only that one. A portrait's tooltip has the name, on a second
+line the system, after what's wrong if something is, and last "Alt+Click: only
+this one", if they can be ticked. Only who has a client open is there; the
+others' ticks are kept, and count again once they're in the game.
 With nobody ticked the places are grey, and the first says why at its right
 ("Nobody ticked"): the submenu still opens. Clear Route has the ticked ones at
 its right, 16 px each over the end of the one before: five, then "+7". Nothing
