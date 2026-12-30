@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use gpui::{
     anchored, deferred, div, img, point, prelude::*, size as area, svg, AnyElement, App, Bounds,
-    Context, Div, FocusHandle, FontWeight, Hsla, IntoElement, KeyDownEvent, KeyUpEvent,
+    ClickEvent, Context, Div, FocusHandle, FontWeight, Hsla, IntoElement, KeyDownEvent, KeyUpEvent,
     MouseButton, MouseMoveEvent, Pixels, Point, Render, RenderImage, Role, ScrollHandle,
     SharedString, Size, Subscription, Task, Toggled, Window,
 };
@@ -77,27 +77,35 @@ pub struct Face {
     pub name: SharedString,
     /// The rest of its tooltip.
     pub more: SharedString,
+    /// Last in it, and not read out: it would be for each of them.
+    pub hint: SharedString,
     pub on: bool,
     /// It can't be ticked now: `more` says why.
     pub blocked: bool,
     pub picture: Option<Arc<RenderImage>>,
     pub switch: Switch,
+    /// Ticks no other: for Alt and a click.
+    pub only: Option<Pick>,
 }
 
-/// A row of characters to tick, after the button for all of them.
+/// A row of characters to tick, after two buttons: for all of them, and for
+/// the one that's flown.
 #[derive(Clone)]
 struct Faces {
-    all: Face,
+    buttons: [Face; Faces::BUTTONS],
     each: Vec<Face>,
 }
 
 impl Faces {
-    /// One of them, the button for all being the first.
+    const BUTTONS: usize = 2;
+
+    /// The buttons, then the characters.
+    fn all(&self) -> impl Iterator<Item = &Face> {
+        self.buttons.iter().chain(&self.each)
+    }
+
     fn at(&self, i: usize) -> Option<&Face> {
-        match i.checked_sub(1) {
-            None => Some(&self.all),
-            Some(i) => self.each.get(i),
-        }
+        self.all().nth(i)
     }
 
     fn lines(&self) -> usize {
@@ -106,13 +114,16 @@ impl Faces {
 
     /// Where an arrow key leads from `i`. None if that's out of the row.
     fn step(&self, i: usize, key: &str) -> Option<usize> {
-        let (last, line) = (self.each.len(), size::MENU_FACES);
+        let (first, line) = (Faces::BUTTONS, size::MENU_FACES);
+        let last = first + self.each.len() - 1;
+        // The buttons are on the first line.
+        let from = i.max(first);
         match key {
             "left" => i.checked_sub(1),
             "right" => Some((i + 1).min(last)),
-            "up" => i.checked_sub(line).filter(|i| *i > 0),
+            "up" => i.checked_sub(line).filter(|i| *i >= first),
             // The last line may be shorter.
-            "down" if i.max(1).div_ceil(line) < self.lines() => Some((i.max(1) + line).min(last)),
+            "down" if (from - first) / line + 1 < self.lines() => Some((from + line).min(last)),
             _ => None,
         }
     }
@@ -155,7 +166,7 @@ enum Does {
     Choose(bool, Pick),
     Open(Groups),
     /// Characters to tick, each on its own.
-    Faces(Faces),
+    Faces(Box<Faces>),
 }
 
 impl MenuItem {
@@ -243,10 +254,11 @@ impl MenuItem {
         words.iter().all(|word| says.contains(word))
     }
 
-    /// A row of characters, the first of a submenu: `all` ticks them all, and
-    /// each of `each` itself.
-    pub fn faces(label: impl Into<SharedString>, all: Face, each: Vec<Face>) -> Self {
-        Self::made(label.into(), Does::Faces(Faces { all, each }))
+    /// A row of characters, the first of a submenu: `all` ticks them all,
+    /// `flown` the one that's flown, and each of `each` itself.
+    pub fn faces(label: impl Into<SharedString>, all: Face, flown: Face, each: Vec<Face>) -> Self {
+        let buttons = [all, flown];
+        Self::made(label.into(), Does::Faces(Box::new(Faces { buttons, each })))
     }
 
     fn made(label: SharedString, does: Does) -> Self {
@@ -395,10 +407,10 @@ impl MenuItem {
             (Does::Faces(was), Does::Faces(now)) => {
                 let face = |was: &Face| now.each.iter().find(|f| f.name == was.name);
                 let each = was.each.iter().map(|f| face(f).unwrap_or(f).clone());
-                Does::Faces(Faces {
-                    all: now.all.clone(),
+                Does::Faces(Box::new(Faces {
+                    buttons: now.buttons.clone(),
                     each: each.collect(),
-                })
+                }))
             }
             (Does::Open(_), _) => return self.clone(),
             _ => new.does.clone(),
@@ -453,6 +465,8 @@ struct Open {
     by_key: bool,
     /// Enter or Space went down in it, and hasn't come up.
     held: bool,
+    /// Alt was down with it.
+    alt: bool,
     /// Where the pointer was a few pixels ago: which way it goes.
     came_from: Point<Pixels>,
     /// Where the pointer was last.
@@ -553,8 +567,8 @@ impl Open {
     fn light(&mut self, item: Option<usize>) {
         let Some((of, _)) = self.sub else { return };
         let listed = self.listed(of);
-        let is_row = |i: usize| listed.iter().flatten().nth(i)?.row().map(|_| 1);
-        self.face = item.and_then(is_row);
+        let is_row = |i: usize| listed.iter().flatten().nth(i)?.row();
+        self.face = item.and_then(is_row).map(|_| Faces::BUTTONS);
         self.by_key = true;
         self.sub = Some((of, item));
     }
@@ -806,6 +820,7 @@ impl ContextMenu {
             face: None,
             by_key: false,
             held: false,
+            alt: false,
             came_from: at,
             seen: window.mouse_position(),
             before,
@@ -886,15 +901,16 @@ impl ContextMenu {
         cx.notify();
     }
 
-    /// The one that's lit of a row of characters was clicked.
-    fn pick_face(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The one that's lit of a row of characters was clicked, with Alt or not.
+    fn pick_face(&mut self, alt: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some((row, i)) = self.open.as_ref().and_then(|open| open.on_face()) else {
             return;
         };
         if let Some(face) = row.at(i).filter(|face| !face.blocked) {
             let (on, switch) = (!face.on, face.switch.clone());
             let pick = move |window: &mut Window, cx: &mut App| switch(on, window, cx);
-            self.change(Rc::new(pick), window, cx);
+            let only = face.only.clone().filter(|_| alt);
+            self.change(only.unwrap_or(Rc::new(pick)), window, cx);
         }
     }
 
@@ -1020,9 +1036,10 @@ impl ContextMenu {
             self.catch_up(cx);
             return cx.notify();
         }
-        let presses = frame::is_press(ev);
+        let alt = is_alt_enter(ev) && open.on_face().is_some();
+        let presses = frame::is_press(ev) || alt;
         if !presses || !ev.is_held {
-            open.held = presses;
+            (open.held, open.alt) = (presses, alt);
         }
         let listed = open.sub.map(|(of, _)| open.listed(of)).unwrap_or_default();
         let inside: Vec<&MenuItem> = listed.iter().flatten().collect();
@@ -1097,7 +1114,10 @@ impl ContextMenu {
         }
         cx.notify();
         match (open.sub, open.lit) {
-            (Some((_, Some(_))), _) if open.face.is_some() => self.pick_face(window, cx),
+            (Some((_, Some(_))), _) if open.face.is_some() => {
+                let alt = open.alt;
+                self.pick_face(alt, window, cx)
+            }
             (Some((_, Some(lit))), _) => self.pick(lit, true, window, cx),
             (_, Some(lit)) => match open.items()[lit].inside().is_empty() {
                 true => self.pick(lit, false, window, cx),
@@ -1224,7 +1244,7 @@ impl ContextMenu {
             .into_any_element()
     }
 
-    /// A row of characters to tick, after the button for all of them.
+    /// A row of characters to tick, after its buttons.
     #[allow(clippy::too_many_arguments)]
     fn faces(
         &self,
@@ -1241,25 +1261,29 @@ impl ContextMenu {
         let by_key = open.is_some_and(|open| open.by_key);
         let held = open.is_some_and(|open| open.held);
         let mut each: Vec<AnyElement> = Vec::new();
-        for (i, face) in [&row.all].into_iter().chain(&row.each).enumerate() {
+        for (i, face) in row.all().enumerate() {
             let on_it = chosen == Some(i);
             let look = match i {
-                0 => {
-                    let ink = if face.on {
-                        t.primary
-                    } else {
-                        t.on_menu().text_secondary
+                0 | 1 => {
+                    let ink = match (face.blocked, face.on) {
+                        (true, _) => t.text_disabled_label,
+                        (_, true) => t.primary,
+                        _ => t.on_menu().text_secondary,
                     };
-                    let icon = Icon::new(icons::CHARACTERS).size(size::ICON);
+                    let icon = [icons::CHARACTERS, icons::PILOT][i];
+                    let icon = Icon::new(icon).size(size::ICON);
                     icon.text_color(color(ink)).into_any_element()
                 }
                 _ => portrait(face, t),
             };
-            let says = match face.more.is_empty() {
-                true => face.name.clone(),
-                false => format!("{}\n{}", face.name, face.more).into(),
+            let says = [&face.name, &face.more, &face.hint];
+            let says = says.map(|s| s.as_str());
+            let line = |says: &[&str], by| {
+                let says = says.iter().copied().filter(|s| !s.is_empty());
+                says.collect::<Vec<_>>().join(by)
             };
-            let said = says.replace('\n', ", ");
+            let said = line(&says[..2], ", ");
+            let says: SharedString = line(&says, "\n").into();
             let tip = (on_it && by_key).then(|| {
                 let tip = tip_of_chosen(&says.clone().into(), self.face_at.clone(), window, cx);
                 div()
@@ -1270,7 +1294,11 @@ impl ContextMenu {
             });
             let face = div()
                 .id(("face", i))
-                .role(Role::MenuItemCheckBox)
+                // A second click on the one for who's flown takes nothing away.
+                .role(match i {
+                    1 => Role::MenuItemRadio,
+                    _ => Role::MenuItemCheckBox,
+                })
                 .aria_toggled(if face.on && !face.blocked {
                     Toggled::True
                 } else {
@@ -1296,20 +1324,27 @@ impl ContextMenu {
                 .when(!face.blocked, |d| {
                     d.cursor_pointer()
                         .active(|s| s.bg(color(t.pressed)))
-                        .on_click(cx.listener(move |menu, _, window, cx| {
+                        .on_click(cx.listener(move |menu, ev: &ClickEvent, window, cx| {
                             // Also for a screen reader, which points at none.
                             if let Some(open) = &mut menu.open {
                                 open.sub = open.sub.map(|(of, _)| (of, Some(index)));
                                 open.face = Some(i);
                             }
-                            menu.pick_face(window, cx);
+                            // Let go of or pressed in the middle of the click,
+                            // it's meant all the same.
+                            let down = match ev {
+                                ClickEvent::Mouse(ev) => ev.down.modifiers.alt,
+                                _ => false,
+                            };
+                            menu.pick_face(down || ev.modifiers().alt, window, cx);
                         }))
                 })
                 .child(look)
                 .children(tip);
             each.push(face.into_any_element());
         }
-        let others = each.split_off(1);
+        let others = each.split_off(Faces::BUTTONS);
+        let flown = each.pop();
         div()
             .id("faces")
             .role(Role::Group)
@@ -1326,6 +1361,7 @@ impl ContextMenu {
                     .w(size::MENU_ICONS)
                     .children(each),
             )
+            .children(flown)
             .child(
                 div()
                     .flex()
@@ -1539,6 +1575,13 @@ impl ContextMenu {
     }
 }
 
+/// Whether a key does what Alt and a click do. Alt and Space opens a window's
+/// menu on some desktops.
+fn is_alt_enter(ev: &KeyDownEvent) -> bool {
+    let m = &ev.keystroke.modifiers;
+    ev.keystroke.key == "enter" && m.alt && m.number_of_modifiers() == 1
+}
+
 /// How long the pointer has to stay on `item` until its submenu, if it
 /// `opens` one, takes the place of the one open, `sub` being the item that's
 /// of. None if there's nothing to wait for. `on_its_way`: it's going to that
@@ -1736,7 +1779,7 @@ fn width(item: &MenuItem, most: Pixels, window: &Window, cx: &App) -> Pixels {
     if let Some(row) = item.row() {
         let side_by_side = row.each.len().min(size::MENU_FACES) as f32;
         // Up to the menu's edge, but for a little.
-        return size::MENU_FACE_STEP * side_by_side + size::S8 - size::MENU_ICONS;
+        return size::MENU_FACE_STEP * (side_by_side + 1.) + size::S8 - size::MENU_ICONS;
     }
     let mut width = wide(item.label.clone());
     if item.portrait.is_some() {
@@ -2031,6 +2074,7 @@ mod tests {
             lit: None,
             sub: None,
             held: false,
+            alt: false,
             came_from: point(px(0.), px(0.)),
             seen: point(px(0.), px(0.)),
             before: None,
@@ -2112,30 +2156,34 @@ mod tests {
         Face {
             name: name.to_string().into(),
             more: "".into(),
+            hint: "".into(),
             on: true,
             blocked: false,
             picture: None,
             switch: Rc::new(|_, _, _| {}),
+            only: None,
         }
     }
 
     fn row(count: usize) -> MenuItem {
         let each = (1..=count).map(|i| face(&format!("Pilot {i}")));
-        MenuItem::faces("Characters", face("Everyone"), each.collect())
+        let flown = face("Only Pilot 1");
+        MenuItem::faces("Characters", face("Everyone"), flown, each.collect())
     }
 
     #[test]
     fn arrows_go_along_the_characters_and_out_of_them() {
-        // Two lines, of 8 and 4.
+        // Two lines, of 8 and 4, after the two buttons.
         let row = row(12);
         assert_eq!(row.height(), size::MENU_FACE_STEP * 2.);
         let row = row.row().unwrap();
         let steps = |i| ["left", "right", "up", "down"].map(|key| row.step(i, key));
-        assert_eq!(steps(0), [None, Some(1), None, Some(9)]);
-        assert_eq!(steps(1), [Some(0), Some(2), None, Some(9)]);
-        assert_eq!(steps(8), [Some(7), Some(9), None, Some(12)]);
-        assert_eq!(steps(9), [Some(8), Some(10), Some(1), None]);
-        assert_eq!(steps(12), [Some(11), Some(12), Some(4), None]);
+        assert_eq!(steps(0), [None, Some(1), None, Some(10)]);
+        assert_eq!(steps(1), [Some(0), Some(2), None, Some(10)]);
+        assert_eq!(steps(2), [Some(1), Some(3), None, Some(10)]);
+        assert_eq!(steps(9), [Some(8), Some(10), None, Some(13)]);
+        assert_eq!(steps(10), [Some(9), Some(11), Some(2), None]);
+        assert_eq!(steps(13), [Some(12), Some(13), Some(5), None]);
     }
 
     #[test]
@@ -2151,7 +2199,7 @@ mod tests {
         open.enter(0);
         assert_eq!((open.sub, open.face), (Some((0, Some(1))), None));
         open.light(Some(0));
-        assert_eq!(open.on_face().unwrap().1, 1);
+        assert_eq!(open.on_face().unwrap().1, 2, "after the buttons");
         // Space ticks, whatever is typed.
         open.typed = "gate".into();
         let space = KeyDownEvent {
@@ -2173,7 +2221,7 @@ mod tests {
         open.groups = vec![vec![places(true)]];
         open.typed.clear();
         open.enter(0);
-        assert_eq!((open.sub, open.face), (Some((0, Some(0))), Some(1)));
+        assert_eq!((open.sub, open.face), (Some((0, Some(0))), Some(2)));
     }
 
     #[test]
@@ -2192,7 +2240,8 @@ mod tests {
                 on: *on,
                 ..face(name)
             });
-            let row = MenuItem::faces("Characters", face("Everyone"), each.collect());
+            let flown = face("Only Ana");
+            let row = MenuItem::faces("Characters", face("Everyone"), flown, each.collect());
             let place = |(id, name): &(u64, &str)| item(name).id(*id).disabled(cant);
             let groups = vec![vec![row], places.iter().map(place).collect()];
             let to = MenuItem::submenu_of("Set Destination", groups);
@@ -2210,7 +2259,7 @@ mod tests {
         };
         let faces = |ana, ben| vec![("Ana".to_string(), ana), ("Ben".to_string(), ben)];
         // On Ana, as a place and a character come.
-        (open.sub, open.face) = (Some((0, Some(0))), Some(1));
+        (open.sub, open.face) = (Some((0, Some(0))), Some(2));
         let three: &[_] = &[(3, "Azbel"), (2, "Fort"), (1, "Fort")];
         let news = |ana, ben| [("Cid", true), ("Ana", ana), ("Ben", ben)];
         open.take(menu(&news(false, true), three, false));
@@ -2220,14 +2269,14 @@ mod tests {
             (faces(false, true), vec![(1, true), (2, true)])
         );
         // Then on Ben, and nobody is left.
-        open.face = Some(2);
+        open.face = Some(3);
         open.take(menu(&news(false, false), three, true));
         assert_eq!(
             says(&open),
             (faces(false, false), vec![(1, false), (2, false)])
         );
         assert!(open.items()[1].blocked, "Clear Route says it, too");
-        assert_eq!((open.sub, open.face), (Some((0, Some(0))), Some(2)));
+        assert_eq!((open.sub, open.face), (Some((0, Some(0))), Some(3)));
         // An item more under the menu's others waits as well.
         let mut more = menu(&news(true, false), three, false);
         more[0].insert(2, item("Log In on Characters"));
