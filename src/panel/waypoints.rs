@@ -8,19 +8,23 @@ use std::time::Duration;
 
 use gpui::{div, prelude::*, App, Context, Div, Entity, SharedString, Task};
 
+use super::intel::Intel;
 use super::kit::{column, icons, Button, Note, Spinner, Tone};
 use super::theme::{color, size};
 use super::tokens::Tokens;
-use crate::eve_login::Logins;
-use crate::waypoint::{self, Ask, News};
+use crate::eve_login::{Logins, Problem};
+use crate::waypoint::{self, Ask, News, Routed, Went};
 
 /// One over before that isn't shown as going on: it would only flicker.
 const BUSY_AFTER: Duration = Duration::from_millis(150);
 /// How long it's said that all went well. Trouble stays until the next one.
 const GOOD_NEWS: Duration = Duration::from_secs(6);
 
-#[derive(Default)]
 pub struct Waypoints {
+    /// Where the characters are.
+    intel: Entity<Intel>,
+    /// Who was sent a route.
+    pub routed: Routed,
     /// What was clicked, in order: the first is being done.
     asked: VecDeque<Ask>,
     /// It's been going on for long enough to show it.
@@ -37,8 +41,26 @@ pub struct Waypoints {
 }
 
 impl Waypoints {
-    pub fn new(cx: &mut App) -> Entity<Waypoints> {
-        cx.new(|_| Waypoints::default())
+    pub fn new(intel: &Entity<Intel>, cx: &mut App) -> Entity<Waypoints> {
+        cx.new(|cx| {
+            cx.observe(intel, |s: &mut Waypoints, intel, cx| {
+                let positions = intel.read(cx).positions.clone();
+                if s.routed.arrived(&positions) {
+                    cx.notify();
+                }
+            })
+            .detach();
+            Waypoints {
+                intel: intel.clone(),
+                routed: Routed::default(),
+                asked: VecDeque::new(),
+                busy_shown: false,
+                clients: None,
+                in_menu: None,
+                said: Vec::new(),
+                turn: 0,
+            }
+        })
     }
 
     /// Do it, after those clicked before. A second click on the same, such
@@ -79,21 +101,27 @@ impl Waypoints {
             return;
         };
         self.later(BUSY_AFTER, |s| s.busy_shown = true, cx);
-        let said = cx.background_spawn(async move {
+        let sent = cx.background_spawn(async move {
             let clients = waypoint::open_clients();
-            match waypoint::send(Logins::shared(), &ask, clients.as_deref()) {
-                Ok(went) => waypoint::says(&ask, &went),
-                Err(problem) => vec![(problem.to_string(), News::Bad)],
-            }
+            let went = waypoint::send(Logins::shared(), &ask, clients.as_deref());
+            (ask, went)
         });
         cx.spawn(async move |this, cx| {
-            let said = said.await;
-            let _ = this.update(cx, |s, cx| s.end(said, cx));
+            let (ask, went) = sent.await;
+            let _ = this.update(cx, |s, cx| s.end(&ask, went, cx));
         })
         .detach();
     }
 
-    fn end(&mut self, said: Vec<(String, News)>, cx: &mut Context<Self>) {
+    fn end(&mut self, ask: &Ask, went: Result<Went, Problem>, cx: &mut Context<Self>) {
+        let said = match went {
+            Ok(went) => {
+                let positions = &self.intel.read(cx).positions;
+                self.routed.sent(ask, &went, positions);
+                waypoint::says(ask, &went)
+            }
+            Err(problem) => vec![(problem.to_string(), News::Bad)],
+        };
         self.asked.pop_front();
         self.busy_shown = false;
         let all_good = said.iter().all(|(_, news)| *news != News::Bad);

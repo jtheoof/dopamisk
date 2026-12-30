@@ -28,6 +28,8 @@ pub enum Way {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ask {
     pub way: Way,
+    /// The index of the system it leads to, if that's known.
+    pub end: Option<usize>,
     /// Whose routes, by name.
     pub who: Vec<String>,
     /// Where the characters are: their name, and the index of the system.
@@ -45,6 +47,47 @@ pub enum Trouble {
 
 /// How it went, by character.
 pub type Went = Vec<(String, Result<(), Trouble>)>;
+
+/// Who has a route that Dopamisk sent, by name, and the index of the system it
+/// ends in, if that's known. Only as far as it can tell: EVE doesn't say what's
+/// changed in the game. Never kept, nor in a log.
+#[derive(Default)]
+pub struct Routed(Vec<(String, Option<usize>)>);
+
+impl Routed {
+    pub fn has(&self, name: &str) -> bool {
+        self.0.iter().any(|(n, _)| n.eq_ignore_ascii_case(name))
+    }
+
+    /// EVE answered for each. `positions`: where they are by now.
+    pub fn sent(&mut self, ask: &Ask, went: &Went, positions: &[(String, usize)]) {
+        for (name, _) in went.iter().filter(|(_, how)| how.is_ok()) {
+            let is_there = ask.end.is_some() && at(positions, name) == ask.end;
+            // A waypoint where they are leaves the rest of their route.
+            if matches!(ask.way, Way::Add(_)) && is_there {
+                continue;
+            }
+            self.0.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
+            if ask.way != Way::Clear && !is_there {
+                self.0.push((name.clone(), ask.end));
+            }
+        }
+    }
+
+    /// Whoever is where their route ends has none any more. Whether that's
+    /// somebody.
+    pub fn arrived(&mut self, positions: &[(String, usize)]) -> bool {
+        let before = self.0.len();
+        (self.0).retain(|(name, end)| end.is_none() || at(positions, name) != *end);
+        self.0.len() != before
+    }
+}
+
+/// The index of the system they're in, if that's known.
+fn at(positions: &[(String, usize)], name: &str) -> Option<usize> {
+    let there = positions.iter().find(|p| p.0.eq_ignore_ascii_case(name));
+    there.map(|(_, system)| *system)
+}
 
 /// The characters with a client open on this computer, or None if there's no
 /// telling on this desktop.
@@ -103,9 +146,8 @@ pub fn send(logins: &Logins, ask: &Ask, clients: Option<&[String]>) -> Result<We
         }
         let login = known.of(name).ok_or(Trouble::Login(Problem::NotLoggedIn))?;
         let path = path(ask.way, || {
-            let at = |p: &&(String, usize)| p.0.eq_ignore_ascii_case(name);
-            let (_, system) = ask.positions.iter().find(at)?;
-            Some(eve_data::universe().systems.get(*system)?.id.into())
+            let system = at(&ask.positions, name)?;
+            Some(eve_data::universe().systems.get(system)?.id.into())
         });
         let path = path.ok_or(Trouble::NobodyKnowsWhere)?;
         logins
@@ -233,6 +275,58 @@ mod tests {
     }
 
     #[test]
+    fn remembers_who_was_sent_a_route() {
+        let send = |routed: &mut Routed, way, end, went: &[(&str, bool)], positions: &[_]| {
+            let went = went.iter().map(|&(name, ok)| {
+                let how = if ok { Ok(()) } else { Err(Trouble::NoClient) };
+                (name.to_string(), how)
+            });
+            let went: Went = went.collect();
+            let ask = Ask {
+                way,
+                end,
+                who: went.iter().map(|w| w.0.clone()).collect(),
+                positions: Vec::new(),
+            };
+            routed.sent(&ask, &went, positions);
+        };
+        let who = |routed: &Routed| ["Ana", "Ben"].map(|name| routed.has(name));
+        let at = |ana, ben| vec![("ana".to_string(), ana), ("Ben".to_string(), ben)];
+        let (set, add) = (Way::Set(1), Way::Add(1));
+        let mut routed = Routed::default();
+        // EVE heard it for one of them only.
+        let one = [("Ana", true), ("Ben", false)];
+        send(&mut routed, set, Some(7), &one, &at(1, 2));
+        assert_eq!(who(&routed), [true, false]);
+        send(&mut routed, add, Some(8), &[("Ben", true)], &at(1, 2));
+        assert_eq!(who(&routed), [true, true]);
+        send(&mut routed, Way::Clear, None, &one, &at(1, 2));
+        assert_eq!(who(&routed), [false, true], "Ben's wasn't cleared");
+        // On the way, and there.
+        assert!(!routed.arrived(&at(8, 7)));
+        assert!(routed.arrived(&at(8, 8)));
+        assert_eq!(who(&routed), [false, false]);
+        // Where they are already: nowhere to go.
+        let both = [("Ana", true), ("Ben", true)];
+        send(&mut routed, set, Some(7), &both, &at(7, 2));
+        assert_eq!(who(&routed), [false, true]);
+        // Such a waypoint doesn't end the route they have, a destination does.
+        send(&mut routed, add, Some(2), &both, &at(2, 2));
+        assert_eq!(who(&routed), [false, true]);
+        send(&mut routed, set, Some(2), &both, &at(2, 2));
+        assert_eq!(who(&routed), [false, false]);
+        // The last one counts.
+        send(&mut routed, set, Some(7), &both, &at(1, 1));
+        send(&mut routed, add, Some(8), &both, &at(1, 1));
+        assert!(!routed.arrived(&at(7, 7)));
+        assert!(routed.arrived(&at(8, 7)));
+        // Somewhere unknown: nobody can tell that they're there.
+        send(&mut routed, set, None, &both, &at(1, 1));
+        assert!(!routed.arrived(&at(8, 8)) && !routed.arrived(&[]));
+        assert_eq!(who(&routed), [true, true]);
+    }
+
+    #[test]
     fn says_how_it_went_for_each() {
         let name = |n: &str| n.to_string();
         let went = vec![
@@ -247,6 +341,7 @@ mod tests {
         ];
         let ask = |who| Ask {
             way: Way::Set(1),
+            end: None,
             who,
             positions: Vec::new(),
         };

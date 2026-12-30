@@ -657,6 +657,7 @@ fn a_destination_is_set_for_those_in_the_game() {
     world.drawer.write(&ben).unwrap();
     let ask = |way, who, positions| Ask {
         way,
+        end: None,
         who,
         positions,
     };

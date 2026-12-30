@@ -20,7 +20,7 @@ use crate::eve_focus;
 use crate::eve_login::{Known, Login, Problem, Use};
 use crate::pilots::pictures::Picture;
 use crate::structures::kinds;
-use crate::waypoint::{Ask, Way};
+use crate::waypoint::{Ask, Routed, Way};
 
 const NO_CLIENT: &str = "No client open";
 
@@ -105,6 +105,11 @@ impl Crew {
     /// Those it's sent for now: whoever is shown in colour.
     fn going(&self) -> impl Iterator<Item = &Line> {
         self.lines.iter().filter(|l| l.on && l.cant.is_none())
+    }
+
+    /// Those of them whom Dopamisk sent a route.
+    fn with_route(&self, routed: &Routed) -> Vec<&Line> {
+        self.going().filter(|l| routed.has(&l.name)).collect()
     }
 
     /// By name. If it can't be done for anybody, those it's said of then.
@@ -200,6 +205,8 @@ impl Crew {
 #[derive(Clone)]
 pub struct Goal {
     pub id: u64,
+    /// The index of the system it's in, if that's known.
+    pub system: Option<usize>,
     pub name: SharedString,
     pub icon: Option<Icon>,
     /// What of mine is there, as small icons after its name.
@@ -214,7 +221,7 @@ pub struct Goal {
 
 impl Goal {
     /// `kind`: [`kinds::SYSTEM`], [`kinds::STATIONS`] or a structure's type.
-    pub fn new(id: u64, name: impl Into<SharedString>, kind: &str) -> Goal {
+    pub fn new(id: u64, system: Option<usize>, name: impl Into<SharedString>, kind: &str) -> Goal {
         let (icon, kind) = match kind {
             kinds::SYSTEM => (icons::SYSTEM.into(), kind),
             // Its name says it.
@@ -223,6 +230,7 @@ impl Goal {
         };
         Goal {
             id,
+            system,
             name: name.into(),
             icon: Some(icon),
             marks: Vec::new(),
@@ -306,7 +314,11 @@ pub fn keep_up<V: 'static>(
     Subscription::join(
         Subscription::join(
             Subscription::join(
-                cx.observe(&shared.waypoints, move |_, _, cx| look(cx, &one)),
+                cx.observe(&shared.waypoints, move |_, _, cx| {
+                    look(cx, &one);
+                    // Who has a route may be another now.
+                    on(cx, &one);
+                }),
                 cx.observe(menu, move |_, menu, cx| left(cx, &menu)),
             ),
             cx.observe(&shared.structures, move |_, _, cx| on(cx, &four)),
@@ -374,9 +386,10 @@ impl Routes {
         (self.shared).edit(cx, move |c| c.route_characters.clone_from(&chosen));
     }
 
-    fn item(&self, label: impl Into<SharedString>, way: Way) -> MenuItem {
+    /// `end`: the index of the system it leads to, if that's known.
+    fn item(&self, label: impl Into<SharedString>, way: Way, end: Option<usize>) -> MenuItem {
         let routes = self.clone();
-        MenuItem::new(label, move |_, cx| routes.send(way, cx))
+        MenuItem::new(label, move |_, cx| routes.send(way, end, cx))
     }
 
     /// Whether there's somebody to choose: if not, a button for one place can
@@ -386,11 +399,12 @@ impl Routes {
     }
 
     /// What an item does, for a button.
-    pub fn send(&self, way: Way, cx: &mut App) {
+    pub fn send(&self, way: Way, end: Option<usize>, cx: &mut App) {
         let who = self.crew(cx).who();
         let positions = self.shared.intel.read(cx).positions.to_vec();
         let ask = Ask {
             way,
+            end,
             who,
             positions,
         };
@@ -411,15 +425,16 @@ impl Routes {
             return MenuItem::new(label, |_, _| {}).disabled(true);
         };
         let mut goals = groups.iter().flat_map(|g| &g.goals);
-        let first = goals.next().map(|goal| goal.id);
+        let first = goals.next().map(|goal| (goal.id, goal.system));
         let all = goals.count() + 1;
         let choice = crew.is_choice();
-        if let (Some(id), 1, false) = (first, all, choice) {
-            return self.item(label, way(id));
+        if let (Some((id, end)), 1, false) = (first, all, choice) {
+            return self.item(label, way(id), end);
         }
         let cant = crew.cant().filter(|_| choice);
         let goal = |goal: &Goal| {
-            let item = self.item(goal.name.clone(), way(goal.id)).id(goal.id);
+            let item = self.item(goal.name.clone(), way(goal.id), goal.system);
+            let item = item.id(goal.id);
             let item = item.right(goal.kind.clone()).finds(goal.finds.clone());
             let item = item.marks(goal.marks.clone()).more(goal.why.clone());
             let item = match &goal.icon {
@@ -427,7 +442,7 @@ impl Routes {
                 None => item,
             };
             // The first says it for them all.
-            match Some(goal.id) == first && choice {
+            match first.is_some_and(|(id, _)| goal.id == id) && choice {
                 true => item.room_for(NOBODY).blocked(cant),
                 false => item.disabled(cant.is_some()),
             }
@@ -467,18 +482,21 @@ impl Routes {
                 false => ready(item),
             }
         };
-        let people = |item: MenuItem, who: &[&Line]| {
+        let people = |item: MenuItem, says: String, who: &[&Line]| {
             let faces = who.iter().map(|l| self.portrait(l.id?, cx)).collect();
-            let names: Vec<&str> = who.iter().map(|l| l.name.as_str()).collect();
-            item.people(names.join(", "), faces, crew.lines.len())
+            item.people(says, faces, crew.lines.len())
         };
         let whose = |item: MenuItem| match crew.unticked() {
-            Some(only) => people(item, &[only]),
+            Some(only) => people(item, only.name.clone(), &[only]),
             None => item,
         };
-        let clear = self.item("Clear Route", Way::Clear);
+        let routed = &self.shared.waypoints.read(cx).routed;
+        let clear = self.item("Clear Route", Way::Clear, None);
         let clear = match crew.is_choice() {
-            true => people(clear, &crew.going().collect::<Vec<_>>()).room_for(NOBODY),
+            true => {
+                let who = crew.with_route(routed);
+                people(clear, route_sent(&who), &who).room_for(NOBODY)
+            }
             false => whose(clear),
         };
         let set = lead("Set Destination", Way::Set as fn(u64) -> Way);
@@ -565,6 +583,15 @@ fn crew(shared: &Shared, clients: &Option<Vec<String>>, cx: &App) -> Crew {
         &shared.intel.read(cx).positions,
     )
     .flown(eve_focus::last().filter(|_| eve_focus::is_told()))
+}
+
+/// Their portraits, for a screen reader.
+fn route_sent(who: &[&Line]) -> String {
+    if who.is_empty() {
+        return String::new();
+    }
+    let names: Vec<&str> = who.iter().map(|l| l.name.as_str()).collect();
+    format!("Route sent to {}", names.join(", "))
 }
 
 /// The only one in the game, if they aren't ticked: a button that sends at
@@ -692,6 +719,36 @@ mod tests {
         // Nobody can: it's said why.
         let cid = crew(Some(&["Cid Solace", "Dan Extra"]), None);
         assert!(cid.flying().unwrap().cant.is_some());
+    }
+
+    #[test]
+    fn clear_route_shows_who_has_one() {
+        let all = names(&["Ana Prime", "Ben Sample", "Cid Solace"]);
+        let ask = Ask {
+            way: Way::Set(1),
+            end: None,
+            who: all.clone(),
+            positions: Vec::new(),
+        };
+        let mut routed = Routed::default();
+        assert!(crew(None, None).with_route(&routed).is_empty());
+        let went = all.into_iter().map(|name| (name, Ok(()))).collect();
+        routed.sent(&ask, &went, &[]);
+        let shown = |crew: &Crew| {
+            let lines = crew.with_route(&routed);
+            lines.iter().map(|l| l.name.clone()).collect::<Vec<_>>()
+        };
+        // The main first, and none who can't.
+        let both = names(&["Ben Sample", "Ana Prime"]);
+        assert_eq!(shown(&crew(None, None)), both);
+        let ana = crew(None, Some(&["Ana Prime"]));
+        assert_eq!(shown(&ana), names(&["Ana Prime"]), "who's ticked");
+        let said = |crew: &Crew| route_sent(&crew.with_route(&routed));
+        assert_eq!(
+            said(&crew(None, None)),
+            "Route sent to Ben Sample, Ana Prime"
+        );
+        assert_eq!(said(&crew(None, Some(&[]))), "");
     }
 
     #[test]

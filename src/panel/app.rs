@@ -172,6 +172,7 @@ impl Panel {
         let sources = IntelSources::start(&store, &standings, &intel, !elsewhere, cx);
         let pilots = cx.new(|_| Known::default());
         let crew = Crew::start(&store, &mining, &logins, !alone, cx);
+        let waypoints = Waypoints::new(&intel, cx);
         let shared = Shared {
             tackled: Tackled::start(&store, &intel, &logins, &crew, cx),
             crew,
@@ -188,7 +189,7 @@ impl Panel {
             projects: Projects::new(&logins, cx),
             contracts: Contracts::new(&logins, cx),
             structures: Structures::new(&logins, cx),
-            waypoints: Waypoints::new(cx),
+            waypoints,
             places: Places::new(&logins, cx),
             pilots,
             regions: cx.new(|_| Regions::new(&store)),

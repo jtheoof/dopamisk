@@ -52,7 +52,7 @@ fn goal(id: u64, place: &Place) -> Goal {
         Spot::Station(_) => kinds::STATIONS,
         _ => kind,
     };
-    Goal::new(id, place.name.clone(), kind)
+    Goal::new(id, place.system, place.name.clone(), kind)
 }
 
 /// The group of a row: what's faint isn't on one that's lit up.
