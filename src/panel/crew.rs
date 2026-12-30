@@ -43,7 +43,7 @@ const ROUND: Duration = Duration::from_secs(60);
 /// Holds that get there within this many seconds have one sound.
 const ONE_SOUND: i64 = 60;
 /// How long the Mining window offers to undo what was done to a hold.
-const HOLD_SAID: i64 = 600;
+const HOLD_SAID: i64 = 10;
 /// What the reminder's card shows when it's tried: a Hulk.
 const SAMPLE_SHIP: u32 = 22544;
 
