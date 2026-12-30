@@ -220,8 +220,13 @@ impl OpportunitiesView {
                 };
                 let by_key = matches!(ev, ClickEvent::Keyboard(_));
                 let (menu, place) = (menu.clone(), place.clone());
+                // Whose portrait is beside it.
+                let (shown, all) = (routes::unticked(&shared, cx), shared.clone());
                 Routes::looked_up(&shared, window, cx, move |routes, window, cx| {
-                    if !several && !routes.is_choice(cx) {
+                    // Somebody else may be alone in the game by now: the menu
+                    // says who first.
+                    let is_shown = routes::unticked(&all, cx) == shown;
+                    if !several && !routes.is_choice(cx) && is_shown {
                         return routes.send(Way::Set(first), end, cx);
                     }
                     let make = move |cx: &App| vec![routes.items(&to, cx)];

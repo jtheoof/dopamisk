@@ -118,7 +118,8 @@ impl Waypoints {
             Ok(went) => {
                 let positions = &self.intel.read(cx).positions;
                 self.routed.sent(ask, &went, positions);
-                waypoint::says(ask, &went)
+                let logged_in = !Logins::shared().known().logins().is_empty();
+                waypoint::says(ask, &went, logged_in)
             }
             Err(problem) => vec![(problem.to_string(), News::Bad)],
         };
