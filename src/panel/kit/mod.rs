@@ -88,7 +88,7 @@ pub use menu::{content_size, ContextMenu, Face, Groups, MenuItem, Switch};
 pub use names::{MenuOn, NameStop, NamedLine};
 pub use picture::{picture, ringed_face, square};
 pub use radio::Radios;
-pub use share::{meter, paint_ring, ring, small_ring, thin_meter, Part};
+pub use share::{meter, paint_ring, ring, small_ring, split_bar, thin_meter, Part};
 pub use side_buttons::{side_buttons, takes_input};
 pub use slider::Slider;
 pub use spinner::Spinner;

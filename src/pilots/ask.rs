@@ -152,13 +152,9 @@ fn turn(asked: &mut VecDeque<Instant>, now: Instant) -> Option<Duration> {
 struct Known {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sheet: Option<(i64, i64, f32)>,
-    /// It was under `record` while the tags had rules of our own: those
-    /// are asked for again.
-    #[serde(
-        rename = "zkillboard",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
+    /// It was under `record` while the tags had rules of our own, and under
+    /// `zkillboard` without the sizes of groups: those are asked for again.
+    #[serde(rename = "stats", default, skip_serializing_if = "Option::is_none")]
     record: Option<(i64, Stats)>,
 }
 
@@ -285,12 +281,14 @@ mod tests {
         let dir = crate::test_dir::TestDir::new();
         let path = dir.join("scanner.json");
         let now = now();
-        let older = format!(
-            r#"{{"7": {{"sheet": [{now}, 1000, -2.5], "record": [{now}, {{"tags": ["Cyno"]}}]}}}}"#
-        );
-        std::fs::write(&path, older).unwrap();
-        let memory = Memory::open(&path);
-        assert!(memory.details(7, now).is_some());
-        assert_eq!(memory.stats(7, now), None);
+        for key in ["record", "zkillboard"] {
+            let older = format!(
+                r#"{{"7": {{"sheet": [{now}, 1000, -2.5], "{key}": [{now}, {{"kills": 3}}]}}}}"#
+            );
+            std::fs::write(&path, older).unwrap();
+            let memory = Memory::open(&path);
+            assert!(memory.details(7, now).is_some());
+            assert_eq!(memory.stats(7, now), None, "{key}");
+        }
     }
 }

@@ -1,5 +1,6 @@
 //! How much there is of something (docs/design.md, Share): a ring round the
-//! number, a short bar beside it, or the row itself as a bar.
+//! number, a short bar beside it, one split in parts, or the row itself as a
+//! bar.
 
 use std::f32::consts::TAU;
 
@@ -117,6 +118,25 @@ pub fn meter(share: f32, ink: Hsla, t: Tokens) -> Div {
 /// The same, no more than a line.
 pub fn thin_meter(share: f32, ink: Hsla, t: Tokens) -> Div {
     meter(share, ink, t).h(size::S2)
+}
+
+/// How the parts of something share it: side by side in a bar, each with its
+/// share, from 0 to 1. What they are is in a tooltip.
+pub fn split_bar(parts: impl IntoIterator<Item = (Hsla, f32)>) -> Div {
+    let part = |(ink, share): (Hsla, f32)| {
+        div()
+            .h_full()
+            .min_w(size::LINE)
+            .flex_shrink(1.)
+            .flex_basis(relative(share))
+            .bg(ink)
+    };
+    div()
+        .flex()
+        .gap(size::LINE)
+        .w(size::SPLIT_BAR)
+        .h(size::SPLIT_BAR_H)
+        .children(parts.into_iter().map(part))
 }
 
 /// Behind a row's cells: what's left, stronger towards its end, and so never

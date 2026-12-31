@@ -1255,6 +1255,11 @@ are links for the mouse alone.
 a ring in `positive` while they mine, `act-on` when there's something to
 act on.
 
+**Several things in a cell** (the Scanner's ships) are up to five 22 px pictures, 2 px
+apart, in a row that stays 24 px. One tooltip on the cell names them all, a line each.
+Until a picture comes, a ship's icon has its place, and with pictures off in the map's
+options the cell has the names.
+
 **Details in a table.** A caret at the left of a row, or Enter, opens what's in it
 in rows of the table's own height, on `surface-sunken`, indented to the name: where
 the numbers are from, each part, and last what can be done, as buttons. The arrow
@@ -1268,6 +1273,11 @@ keys go from one row to the next and pass over the details. Folded by default.
   numbers to stay readable over it.
 - **Meter** (40 × 6 px) in a cell, left of its words; 2 px high on a card.
   `act-on` when it's to act on.
+- **Split bar** (112 × 8 px) in a cell: what something is made of, its parts side by side
+  with 1 px between them, always in the same order. Shades of `primary` for more or less of
+  one thing (Group Size, the strongest for a pilot alone), or colours that mean the same on
+  the map (Space). Its tooltip has a square, the share and the amount of each part, the
+  largest first, and "<1%" for what's there but rounds to none.
 
 **Numbers for a glance** are rounded ("~205M ISK", "~7.8k / 11.5k"), with "~" for an
 estimate or a count and none for what's known. "6.6k+ / 11.5k" is the least there is:

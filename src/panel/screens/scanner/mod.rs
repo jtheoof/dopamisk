@@ -36,7 +36,7 @@ use crate::scanner::fleet::Fleet;
 use crate::scanner::focus::Game;
 use crate::scanner::load::{self, Loading, Update};
 use crate::scanner::parse::{self, Copied};
-use crate::scanner::pilots::{Column, LeftOut, Roster};
+use crate::scanner::pilots::{sorted_by, Column, LeftOut, Roster};
 use crate::tackled::held::Held;
 use crate::tackled::message::To;
 pub use view::ScannerView;
@@ -666,6 +666,11 @@ impl Scanner {
         self.scans.iter().any(says)
     }
 
+    /// Whether ships are pictures: the map's options have it.
+    fn has_pictures(&self, cx: &App) -> bool {
+        self.shared.config(cx).map.pictures
+    }
+
     /// The pilots' columns, left to right.
     fn columns(&self, cx: &App) -> Vec<Column> {
         Column::from_config(&self.settings(cx).columns)
@@ -673,13 +678,8 @@ impl Scanner {
 
     fn sort(&self, cx: &App) -> (Column, bool) {
         let settings = self.settings(cx);
-        match Column::from_key(&settings.sort).unwrap_or(Column::Standing) {
-            // Nothing would say why they're in that order.
-            Column::Standing if !self.columns(cx).contains(&Column::Standing) => {
-                (Column::Danger, true)
-            }
-            column => (column, settings.largest_first),
-        }
+        let column = Column::from_key(&settings.sort).unwrap_or(Column::Standing);
+        sorted_by(&self.columns(cx), (column, settings.largest_first))
     }
 
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {

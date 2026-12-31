@@ -43,6 +43,7 @@ pub struct TableColumn {
     right: bool,
     grow: bool,
     sortable: bool,
+    untitled: bool,
 }
 
 impl TableColumn {
@@ -55,6 +56,7 @@ impl TableColumn {
             right: false,
             grow: false,
             sortable: true,
+            untitled: false,
         }
     }
 
@@ -79,6 +81,13 @@ impl TableColumn {
     /// Takes the width the window has left.
     pub fn grow(mut self) -> Self {
         self.grow = true;
+        self
+    }
+
+    /// Its title is only in its tooltip and for screen readers, where the
+    /// column is no wider than an icon.
+    pub fn untitled(mut self) -> Self {
+        self.untitled = true;
         self
     }
 
@@ -445,7 +454,9 @@ impl Table {
             }
         });
         let content = |d: gpui::Div| {
-            if column.right {
+            if column.untitled {
+                d.justify_center().children(caret)
+            } else if column.right {
                 d.justify_end().children(caret).child(title)
             } else {
                 d.child(title).children(caret)
