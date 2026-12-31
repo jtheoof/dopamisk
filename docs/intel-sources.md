@@ -68,7 +68,12 @@ would a password, and only for a website you trust.
   sends are ignored.
 - A cookie's value can't have a `;`, nor a line break: Dopamisk says so
   instead of sending it.
-- Who is in which system is kept in memory, and never written to disk.
+- What a watcher saw in the last hour is kept in
+  `~/.local/state/dopamisk/intel-last-hour.json`, so that **Messages** still
+  lists it after a restart. It has the watcher's name, the systems, and the
+  hostiles who were in Local. Only your user can read the file.
+  [Your data](https://jtheoof.github.io/dopamisk/data.html) says what else is
+  in it.
 - The names it sends are looked up in EVE's API, and the pilots you look at on
   zKillboard, as with those from intel channels. Who a name is, but not where
   they were, is kept in `~/.cache/dopamisk/pilots.json`, and who they fly

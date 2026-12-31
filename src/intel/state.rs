@@ -13,6 +13,7 @@ use super::watched::{Sight, Sights};
 use crate::config::IntelKind;
 use crate::eve_data::universe::Space;
 use crate::standings::Standings;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// How long after a question another message may answer it, without
@@ -61,7 +62,7 @@ impl Report {
 }
 
 /// Something in a system. Systems are indices in the universe.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Found {
     Pilot {
         id: u64,
@@ -77,6 +78,7 @@ pub enum Found {
     },
     /// They're at the gate, or Ansiblex, to this system.
     Gate {
+        #[serde(with = "crate::eve_data::by_id")]
         to: usize,
         ansiblex: bool,
     },
@@ -410,7 +412,7 @@ fn pair(found: &mut [Found]) {
 }
 
 /// Something in a system, and when that was said.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Dated {
     pub time: i64,
     pub found: Found,

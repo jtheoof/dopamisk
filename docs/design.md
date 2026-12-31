@@ -1556,7 +1556,8 @@ each read, after its tower and the system: "3 hostiles in Local: Ana Prime
 · Sabre, Bob Prime, +1", "4 hostiles in Local, 1 joined: " with whoever
 came first, "1 left, 2 hostiles in Local: ", "1 left, 3 hostiles in Local, 1
 joined: ", "No hostiles in Local any more", "Not read for 2 minutes". A line stays for its hour, whatever comes
-after it. When
+after it. After a restart the last hour is there again, with its bells, and
+nothing marks it as kept: what was seen stays seen, and no alert goes off. When
 some are known to be reds or neutrals, the count says so: "1 red, 2
 neutrals, 1 other in Local", by EVE's flags, or the website's until EVE
 says, as the watcher's alerts do: the others are hostiles neither said

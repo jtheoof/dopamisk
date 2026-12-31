@@ -1,10 +1,11 @@
 //! Where intel comes from.
 
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use crate::config::{IntelKind, IntelWindow};
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Source {
     /// An intel channel, by its name.
     Channel(Arc<str>),
@@ -62,7 +63,7 @@ impl Source {
 }
 
 /// Who said something, and when they last did.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mention {
     pub by: Source,
     /// Unix time.

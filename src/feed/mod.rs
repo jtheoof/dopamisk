@@ -13,9 +13,11 @@
 //! intel from afar doesn't push out what's near, nor kills what was said, and
 //! another choice has something to show at once.
 //!
-//! It's kept in memory only, and goes when Dopamisk quits.
+//! The last hour of what nobody tells of again is there after a restart: see
+//! [`kept`].
 
 pub mod entry;
+pub mod kept;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -69,6 +71,8 @@ pub struct History {
     /// but no news.
     who: Rc<Standings>,
     friendly: HashSet<u64>,
+    /// From before Dopamisk started.
+    before: kept::Before,
 }
 
 impl History {
@@ -259,7 +263,8 @@ impl History {
         if self.asked_for.len() > ASKED {
             self.asked_for.pop_front();
         }
-        if let Some(id) = self.mark(system, time) {
+        let is_seen = self.before.is_seen(system, time);
+        if let Some(id) = self.mark(system, time).filter(|_| !is_seen) {
             self.unseen.insert(id);
         }
     }
@@ -398,6 +403,7 @@ impl History {
             None => {
                 let what = What::Eve(message.clone());
                 self.begin(message.system, message.time, what, is_new);
+                self.before.ask(Rc::make_mut(&mut self.kept[0]), message.id);
                 0
             }
         }
@@ -429,6 +435,23 @@ impl History {
             self.watch_entry(system, time, watched);
         }
         self.tidy();
+    }
+
+    /// The same, of what's no news: who was there already when it was asked
+    /// first. After a restart that's told since the last line about it.
+    pub fn watched_quietly(&mut self, watcher: &str, watch: &Watch) {
+        let mut watch = watch.clone();
+        if let Watch::Local { system, before, .. } = &mut watch {
+            let last = self.kept.iter().find_map(|e| match &e.what {
+                What::Watch(w) if e.system == Some(*system) && w.watcher == watcher => Some((e, w)),
+                _ => None,
+            });
+            let last = last.filter(|(e, _)| before.is_empty() && self.before.has(e));
+            if let Some((_, last)) = last {
+                *before = last.there.clone();
+            }
+        }
+        self.watched(watcher, &watch);
     }
 
     /// Alerts with these sentences went off for what a watcher saw.
@@ -584,7 +607,7 @@ impl History {
         // A gate, or that nobody was seen, says nothing alone.
         let says = |f: &Found| !matches!(f, Found::Gate { .. } | Found::NoVisual);
         let named = moved.is_some() || !sense.systems.is_empty();
-        let news = now - time < NEW;
+        let news = now - time < NEW && !self.before.is_seen(system, time);
         let of = message.clone();
         match self.going_on(system, time) {
             Some(entry) if !found.is_empty() => {
@@ -639,7 +662,7 @@ impl History {
         });
         let ships = (kill.ships.iter()).map(|&(ship, count)| Found::Ship { ship, count });
         let mut found: Vec<Found> = pilots.chain(ships).collect();
-        let news = now - time < NEW;
+        let news = now - time < NEW && !self.before.is_seen(kill.system, time);
         // What it belongs to may be over.
         let during = |e: &&mut Rc<Entry>| {
             let within = time <= e.time && time >= e.began - QUIET;

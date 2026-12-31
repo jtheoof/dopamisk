@@ -34,9 +34,9 @@ image = { version = "0.25", default-features = false, features = [
   "jpeg",
   "png",
 ] }
-serde = { version = "1.0", features = ["derive"] }
+serde = { version = "1.0", features = ["derive", "rc"] }
 # Colours are as they were once read back, to the last digit.
-serde_json = { version = "1.0", features = ["float_roundtrip"] }
+serde_json = { version = "1.0", features = ["float_roundtrip", "raw_value"] }
 toml = "0.8"
 anyhow = "1.0"
 dirs = "5.0"
