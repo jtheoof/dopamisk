@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(500);
 /// How often to look for EVE's logs where there were none.
@@ -108,6 +108,9 @@ pub struct Update {
     pub jumped: Vec<OfWormhole>,
     /// Those zKillboard got, which `known` has too.
     pub kills: Vec<Kill>,
+    /// When zKillboard is asked again, or None if it answers, if that
+    /// changed: it hasn't answered for minutes, so kills are missing.
+    pub kills_next_try: Option<Option<Instant>>,
     /// All of it, if it changed.
     pub known: Option<Known>,
     /// What newer reports replaced, if that changed.
@@ -185,6 +188,7 @@ fn run(settings: &Mutex<Settings>, updates: &UnboundedSender<Update>) {
             update.jumped = follower.jumped(now(), || clones::Disk::shared().kept());
             update.restart = restart;
             update.kills = kills;
+            update.kills_next_try = follower.next_try();
             if update != Update::default() && updates.unbounded_send(update).is_err() {
                 return;
             }
@@ -210,6 +214,8 @@ struct Follower {
     /// The kills, if they count as intel.
     watch: Option<Watch>,
     kills_from: Source,
+    /// As given last: when it's asked for them again, as it doesn't answer.
+    next_try: Option<Instant>,
     state: State,
     /// The last reports, for what comes after them.
     reports: Vec<Report>,
@@ -249,6 +255,7 @@ impl Follower {
             jumps: None,
             watch: None,
             kills_from: Source::default(),
+            next_try: None,
             state: State::default(),
             reports: Vec::new(),
             kills: Vec::new(),
@@ -273,6 +280,14 @@ impl Follower {
         let from = &self.kills_from;
         let watch = (self.watch).get_or_insert_with(|| Watch::start(past, from.clone()));
         watch.new_kills()
+    }
+
+    /// When zKillboard is asked again, if that changed.
+    fn next_try(&mut self) -> Option<Option<Instant>> {
+        let next = self.watch.as_ref().and_then(Watch::next_try);
+        let changed = next != self.next_try;
+        self.next_try = next;
+        changed.then_some(next)
     }
 
     /// What was said of wormholes for as long as they're kept: to begin with,
@@ -915,6 +930,32 @@ mod tests {
         let mut follower = Follower::after(Some(follower), dir, settings);
         follower.kills(true);
         assert!(!is_asked(), "another channel");
+    }
+
+    #[test]
+    fn that_zkillboard_does_not_answer_is_still_known_after_beginning_again() {
+        let mut settings = Settings::default();
+        let channel = |name: &str| IntelChannel {
+            name: name.into(),
+            region: None,
+        };
+        settings.intel.channels = vec![channel("north")];
+        let dir = std::env::temp_dir().join("dopamisk-no-such-logs");
+        let mut follower = Follower::new(dir.clone(), settings.clone(), Scans::default());
+        let now = Instant::now();
+        let until = now + Duration::from_secs(900);
+        follower.kills_from = Source::silent(now - Duration::from_secs(200), until);
+        follower.kills(true);
+        assert_eq!(follower.next_try(), Some(Some(until)));
+        assert_eq!(follower.next_try(), None, "told once");
+        follower.kills(false);
+        assert_eq!(follower.next_try(), Some(None), "nobody misses them");
+        follower.kills(true);
+        assert_eq!(follower.next_try(), Some(Some(until)));
+        settings.intel.channels.push(channel("south"));
+        let mut follower = Follower::after(Some(follower), dir, settings);
+        follower.kills(true);
+        assert_eq!(follower.next_try(), Some(Some(until)));
     }
 
     /// A made-up evening: what's said, by whom, and kills. One follower was

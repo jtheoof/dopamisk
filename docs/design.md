@@ -2618,6 +2618,12 @@ notification about one system opens it on that system's messages.
   can't go off says it in `negative`.
 - **Rows wait for the pointer to rest**, and stay where they are under it or
   when the list is scrolled.
+- **zKillboard without an answer** for three minutes is told in a line in
+  `text` over the list, and under "Kills from zKillboard" in Settings:
+  "zKillboard isn't answering: kills are missing. Next try in 4 min." It has
+  no icon and no button, as nobody can do anything about it, and goes once
+  there's an answer. An empty list then only speaks of chat. A window whose
+  Sources leave zKillboard out doesn't tell.
 - **With nothing to list** it says why, with one button that helps: "Show All
   Sources", "Show All of New Eden", "Choose Intel Channels" or "Open Alerts". A
   search that only matches what's farther away says that.

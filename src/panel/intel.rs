@@ -8,9 +8,10 @@ use std::hash::Hash;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
-use gpui::{prelude::*, App, Context, Entity, EventEmitter};
+use gpui::{prelude::*, App, Context, Entity, EventEmitter, Task};
 
 use super::lineup::Order;
 use super::store::Store;
@@ -60,6 +61,9 @@ pub struct Intel {
     pub channels: Rc<Vec<String>>,
     /// Whether the channels were read.
     pub reading: Reading,
+    /// When zKillboard is asked again: it hasn't answered for minutes.
+    kills_next_try: Option<Instant>,
+    _countdown: Option<Task<()>>,
     /// What's known as the follower has it, with the wormholes that were
     /// closed since.
     reported: Known,
@@ -159,6 +163,12 @@ impl Intel {
             self.flown = Rc::default();
             // They're read back from these channels.
             self.told = Wormholes::default();
+        }
+        if update.restart || update.no_logs {
+            self.count_down(None, cx);
+        }
+        if let Some(next_try) = update.kills_next_try {
+            self.count_down(next_try, cx);
         }
         let mut scanned = Vec::new();
         for one in update.scanned {
@@ -335,6 +345,54 @@ impl Intel {
             }
         }
     }
+
+    /// That kills are missing, and for how long at least, if zKillboard hasn't
+    /// answered for minutes.
+    pub fn kills_missing(&self) -> Option<String> {
+        let wanted = self.settings.lock().is_ok_and(|s| s.intel.kills);
+        let next_try = self.kills_next_try.filter(|_| wanted)?;
+        let left = next_try.saturating_duration_since(Instant::now());
+        let left = in_a_while(left);
+        Some(format!(
+            "zKillboard isn't answering: kills are missing. Next try in {left}."
+        ))
+    }
+
+    /// Whoever shows `kills_missing` hears of each minute less.
+    fn count_down(&mut self, next_try: Option<Instant>, cx: &mut Context<Self>) {
+        self.kills_next_try = next_try;
+        self._countdown = next_try.map(|next_try| {
+            cx.spawn(async move |this, cx| loop {
+                let left = next_try.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    break;
+                }
+                cx.background_executor().timer(to_next_minute(left)).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            })
+        });
+    }
+}
+
+/// "4 min", never less than what's left.
+fn in_a_while(left: Duration) -> String {
+    let minutes = left.as_secs_f64() / 60.;
+    match minutes.ceil().max(1.) {
+        minutes if minutes < 120. => format!("{minutes} min"),
+        _ => format!("{} h", (minutes / 60.).ceil()),
+    }
+}
+
+/// Until there's a minute less of it to tell.
+fn to_next_minute(left: Duration) -> Duration {
+    let over =
+        Duration::from_secs(left.as_secs() % 60) + Duration::from_nanos(left.subsec_nanos().into());
+    match over.is_zero() {
+        true => Duration::from_secs(60),
+        false => over,
+    }
 }
 
 /// Where the wormholes found are kept.
@@ -377,6 +435,19 @@ fn wanted(config: &Config) -> Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_down_in_minutes() {
+        let secs = Duration::from_secs;
+        let said = |s| in_a_while(secs(s));
+        assert_eq!([0, 1, 60].map(said), ["1 min", "1 min", "1 min"]);
+        assert_eq!([61, 240, 900].map(said), ["2 min", "4 min", "15 min"]);
+        assert_eq!([7200, 7201, 86400].map(said), ["2 h", "3 h", "24 h"]);
+        assert_eq!(to_next_minute(secs(200)), secs(20));
+        assert_eq!(to_next_minute(secs(180)), secs(60));
+        let left = Duration::from_millis(60_500);
+        assert_eq!(to_next_minute(left), Duration::from_millis(500));
+    }
 
     #[test]
     fn a_busy_channel_pushes_out_no_other() {

@@ -611,6 +611,10 @@ impl Render for IntelView {
                     .checked(self.shared.config(cx).intel.kills)
                     .on_change(move |on, _, cx| state.update(cx, |s, cx| s.set_kills(on, cx))),
             )
+            .children(
+                (self.shared.intel.read(cx).kills_missing())
+                    .map(|says| div().pl(size::S24).child(Note::new(says, Tone::Normal))),
+            )
             .child(FormRow::new("Intel Counts For").child(with_help(&self.expires, None)))
             .child(FormRow::new("Remember Ships For").child(with_help(
                 &self.ships,
