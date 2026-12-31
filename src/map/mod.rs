@@ -12,6 +12,7 @@
 //! - `intel`: the intel, system by system.
 //! - `popup`: where the popup over a system with intel goes.
 //! - `regions`: New Eden as its regions, and the way to and from there.
+//! - `rows`: the systems around one as a row per jump.
 //! - `ships`: the symbols around one.
 //! - `search`: systems and regions by name.
 //! - `watch`: the eyes on systems somebody watches.
@@ -25,6 +26,7 @@ pub mod jump_range;
 pub mod mining;
 pub mod popup;
 pub mod regions;
+pub mod rows;
 pub mod search;
 pub mod ships;
 pub mod status;

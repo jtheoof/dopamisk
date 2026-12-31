@@ -15,6 +15,7 @@ mod feed;
 pub(super) mod follow;
 pub(super) mod menu;
 mod regions;
+mod rows;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -34,7 +35,7 @@ use super::own::{self, Face, Own};
 use super::regions::Overview;
 use super::ships::Ships;
 use super::{eyes, popup};
-use super::{Map, Shared, Tab, MOST_JUMPS};
+use super::{nearby_view, Map, Shared, Tab};
 use crate::clock::ago;
 use crate::config::MapSettings;
 use crate::eve_login::{Known, Login, Use};
@@ -94,7 +95,7 @@ const ZOOM: f32 = 1.25;
 /// How far the wheel turns, in pixels, for the map to be e times bigger.
 const WHEEL: f32 = 250.0;
 const KEYS: &str = "Drag or the arrow keys move the map, the wheel or + and - zoom, \
-    Space or 0 shows all of it. Enter shows where the character you follow is (your main unless you chose another), F turns following on and off, Ctrl+F searches, Esc closes the cards \
+    Space or 0 shows all of it. In a row per jump, zoom in before you move it. Enter shows where the character you follow is (your main unless you chose another), F turns following on and off, Ctrl+F searches, Esc closes the cards \
     that opened by themselves, then the one of the system you picked, then the Intel list. \
     Click a system for its card, or a region's name to open it. On Regions, the arrow keys choose one \
     and Enter opens it. Right click a system, or press \
@@ -299,7 +300,7 @@ pub struct MapView {
     /// What the keyboard is on inside the card.
     card_focus: FocusHandle,
     /// Where the legend was drawn, from the map's corner.
-    legend_at: Rc<Cell<Option<Area>>>,
+    legend_at: feed::LegendAt,
     /// And the buttons at the bottom right.
     buttons_at: Rc<Cell<Option<Area>>>,
     drag: Option<Drag>,
@@ -317,6 +318,12 @@ pub struct MapView {
     kinds: Entity<CheckList>,
     /// Following's glide, or its wait.
     following: Option<Task<()>>,
+    /// Whether Nearby's systems are on their way to their rows.
+    sliding: bool,
+    /// The chart and the size of the last frame, and whether cards choose
+    /// their places anew: the rows are others.
+    drawn: Option<(Kind, XY)>,
+    anew: bool,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -377,7 +384,7 @@ impl MapView {
             cx.new(|_| Part { view, draw })
         };
         let ships = state.clone();
-        let (legend_at, buttons_at): (feed::Drawn, feed::Drawn) = Default::default();
+        let (legend_at, buttons_at): (feed::LegendAt, feed::Drawn) = Default::default();
         let feed = {
             let (state, view) = (state.clone(), cx.weak_entity());
             let off = (legend_at.clone(), buttons_at.clone());
@@ -443,6 +450,9 @@ impl MapView {
             menu_of: None,
             kinds: kinds.clone(),
             following: None,
+            sliding: false,
+            drawn: None,
+            anew: false,
             _subs: vec![
                 pick_mode,
                 pick_ship,
@@ -481,7 +491,7 @@ impl MapView {
         self.show_kinds(cx);
         let map = self.state.read(cx);
         let (data, mode, ship) = (map.data, map.mode, map.ship);
-        let (level, jumps) = (map.settings.jump_calibration, map.settings.nearby_jumps);
+        let (level, (jumps, most)) = (map.settings.jump_calibration, map.nearby_jumps());
         let (from, around) = (map.from, map.about.chosen());
         let (filter, stay) = (map.settings.sites, map.settings.popup_secs);
         let name = |system: Option<usize>| system.map_or("", |s| data.systems[s].name.as_str());
@@ -493,7 +503,7 @@ impl MapView {
         self.filter.set(filters.into(), Some(&filter), window, cx);
         let levels = choices((0..=5).rev(), |l| format!("Level {l}").into());
         self.level.set(levels, Some(&level), window, cx);
-        let counts = choices(1..=MOST_JUMPS, |n| match n {
+        let counts = choices(1..=most, |n| match n {
             1 => "1 Jump".into(),
             n => format!("{n} Jumps").into(),
         });
@@ -1132,10 +1142,12 @@ impl MapView {
                 )
             })
             .when(map.tab == Tab::Nearby, |d| {
-                d.child(field(&self.around, "Around")).child(
-                    wide(size::MAP_NUMBER)
-                        .child(Dropdown::new(&self.jumps).accessibility_label("Jumps Around")),
-                )
+                d.child(field(&self.around, "Around"))
+                    .child(
+                        wide(size::MAP_NUMBER)
+                            .child(Dropdown::new(&self.jumps).accessibility_label("Jumps Around")),
+                    )
+                    .child(self.nearby_views(cx))
             })
             .child(self.follow_options(cx))
             .child(
@@ -1298,7 +1310,19 @@ impl MapView {
                     s.assets = on
                 }),
             )
-            .child(self.bridge_option(cx))
+            .child(div().mr(size::S8).child(self.bridge_option(cx)))
+            .when(map.rows.is_some(), |d| {
+                let on = settings.nearby_row_gates;
+                let option = self.option("row-gates", "Gates Within a Row", on, |s, on| {
+                    s.nearby_row_gates = on
+                });
+                let says = "Lines between systems the same number of jumps away";
+                d.child(
+                    (div().id("row-gates-tip").flex_none())
+                        .tip(says)
+                        .child(option),
+                )
+            })
             .children(lacks)
     }
 
@@ -1544,7 +1568,7 @@ impl MapView {
         }
         let nothing = entries.is_empty() && hollow.is_none() && intel.is_empty();
         if nothing && eyes.is_none() && own.is_empty() && missing.is_none() {
-            self.legend_at.set(None);
+            self.legend_at.measured.set(None);
             return None;
         }
         // Holders may share a colour: it's there once, with all of them.
@@ -1622,7 +1646,10 @@ impl MapView {
             .bottom(size::S8)
             // One column above the other where there's no room for both.
             .max_w(px(room.max(0.0)))
-            .when(map.shows_regions(), |d| d.max_w(px(regions::LEGEND)))
+            // They leave it a strip.
+            .when(map.shows_regions() || map.rows.is_some(), |d| {
+                d.max_w(px(regions::LEGEND))
+            })
             .flex()
             .flex_wrap()
             .items_end()
@@ -1638,7 +1665,7 @@ impl MapView {
                 d.child(column(size::S2).children(around).children(left))
                     .children(sides)
             })
-            .child(self.measured(&self.legend_at, cx));
+            .child(self.measured(&self.legend_at.measured, cx));
         Some(list)
     }
 
@@ -1665,14 +1692,14 @@ impl MapView {
             .disabled(lost.is_some())
             .tip(said)
             .on_click(press(Self::focus_main));
-        let regions = self.state.read(cx).shows_regions();
-        let fit_says = match regions {
+        let map = self.state.read(cx);
+        let fit_says = match map.shows_regions() {
             true => "Fit to Window: all regions are in view",
             false => "Fit to Window (Space or 0)",
         };
         let fit = Button::icon_only("fit", icons::fit(), "Fit to Window")
             .bare()
-            .disabled(regions)
+            .disabled(map.shows_regions())
             .tip(fit_says)
             .on_click(press(Self::fit));
         let (_, h) = self.state.read(cx).lens.borrow().size;
@@ -1776,16 +1803,16 @@ impl MapView {
         let list = self.covered(map.lens.borrow().size, cx);
         let feed = self.feed_area(cx);
         let mut lens = map.lens.borrow_mut();
-        lens.go(&map.chart);
+        lens.go(&map.chart, map.rows.as_deref());
         let (w, h) = lens.size;
         if w <= 0.0 {
             return Default::default();
         }
-        let camera = lens.camera(&map.chart);
+        let camera = lens.settled(&map.chart);
         let gap = camera.gap(&map.chart);
         let at = |system: usize| {
-            let node = map.chart.node(system)?;
-            Some(camera.to_screen(map.chart.nodes[node].at, w, h))
+            let at = map.goes_to(system)?;
+            Some(camera.to_screen(at, w, h))
         };
         // The list, and the card of the system picked: no popup for that
         // one.
@@ -1805,20 +1832,28 @@ impl MapView {
             let near = |system| jumps.get(system).copied().unwrap_or(u32::MAX);
             let theirs = (map.intel.iter())
                 .filter(|(system, _)| map.opens_popup(**system, now, cx) && fits(system));
+            let seen = |p| contains(((0.0, 0.0), (w, h)), p);
             let in_sight = |system| {
-                let seen = |p| contains(((0.0, 0.0), (w, h)), p);
                 at(system).is_some_and(|p| seen(p) && !covered.iter().any(|&c| contains(c, p)))
             };
-            new = (theirs.map(|(s, intel)| (near(s), -intel.time, *s)))
+            new = (theirs.clone().map(|(s, intel)| (near(s), -intel.time, *s)))
                 .filter(|&(_, _, system)| in_sight(system))
                 .collect();
             new.sort_unstable();
             could = new.iter().map(|n| n.2).collect();
+            if map.rows.is_some() {
+                // The way to one that isn't in sight is lit too: the map was
+                // moved off it, or the list or a card is over it.
+                let off = |s: &usize| at(*s).is_some() && !in_sight(*s);
+                could.extend(theirs.map(|(s, _)| *s).filter(off));
+            }
             new.truncate(POPUPS);
             // That one is open already.
             new.retain(|n| Some(n.2) != pointed);
         }
-        let before: HashMap<usize, Spot> = self.popups.iter().map(|p| (p.system, p.spot)).collect();
+        // After a jump there may be better places.
+        let stay = self.popups.iter().filter(|_| !self.anew);
+        let before: HashMap<usize, Spot> = stay.map(|p| (p.system, p.spot)).collect();
         // Those there stay where they are, and the others go around them.
         let mut systems: Vec<usize> = pointed.into_iter().chain(new.iter().map(|n| n.2)).collect();
         systems.sort_by_key(|system| !before.contains_key(system));
@@ -1827,7 +1862,11 @@ impl MapView {
             .intel
             .keys()
             .chain(mine.positions.iter().map(|(_, s)| s));
-        let matter: Vec<XY> = matter.filter_map(|&s| at(s)).collect();
+        let ways = systems.iter().copied().chain(map.picked);
+        let ways = map.way_places(ways).into_iter();
+        let ways = ways.map(|at| camera.to_screen(at, w, h));
+        let matter = matter.filter_map(|&s| at(s)).chain(ways);
+        let matter: Vec<XY> = matter.collect();
         // What a popup nobody asked for never hides: what's going on
         // elsewhere, and my characters.
         let fresh = map.intel.iter().filter(|(_, i)| i.is_fresh(now));
@@ -1918,6 +1957,7 @@ impl MapView {
                 size: (w, h),
                 taken,
                 systems: &matter,
+                under: map.rows.is_some(),
             };
             let done = add(system, &room(&taken), &mut open);
             if is_pointed && !done {
@@ -1966,7 +2006,7 @@ impl MapView {
             let map = state.read(cx);
             let head = map.head(system, cx);
             let popup = open.popup.clone();
-            let (x, y) = open.area.0;
+            let (x, y) = map.along(system, open.area).0;
             let view = cx.weak_entity();
             let close = move |_: &mut Window, cx: &mut gpui::App| {
                 let _ = view.update(cx, |view, cx| view.close_popups(vec![system], cx));
@@ -2237,6 +2277,9 @@ impl MapView {
                 there.map_or(Icons::default(), |s| mining::icons(s, filter, &pictured))
             }
         };
+        let list = self.covered(map.lens.borrow().size, cx);
+        let numbers: Vec<Area> = list.into_iter().chain(self.legend_shown()).collect();
+        let numbers = rows::numbers(map, &numbers);
         let now = now();
         let notes = move |system: usize, all: bool| {
             let inputs = Inputs {
@@ -2262,12 +2305,17 @@ impl MapView {
             now,
             linked: (self.card.iter().map(|c| (c.system, c.area, 1.0)))
                 .chain(self.popups.iter().map(|p| (p.system, p.area, p.left)))
-                .map(|(system, area, left)| Linked { system, area, left })
+                .map(|(system, area, left)| Linked {
+                    system,
+                    area: map.along(system, area),
+                    left,
+                })
                 .collect(),
             beside: (self.covered(map.lens.borrow().size, cx).into_iter())
                 .chain(self.buttons_at.get())
                 .chain(self.legend_shown())
                 .chain([self.feed_area(cx)])
+                .chain(rows::taken(map, &numbers))
                 .collect(),
             origin: map.lens.borrow().origin,
             ships_around: map.settings.ships_around,
@@ -2282,6 +2330,10 @@ impl MapView {
             sites: map.sites.clone(),
             ores: self.ores.clone(),
             bridges: map.bridges.clone(),
+            rows: map.rows.clone(),
+            numbers,
+            seen: map.seen.clone(),
+            ways: self.ways_lit(t, cx),
             positions: map.shared.intel.read(cx).positions.clone(),
             hovered: (self.menu_of.map(|(system, _)| system).or(self.hovered))
                 .and_then(|s| map.chart.node(s)),
@@ -2301,6 +2353,8 @@ impl MapView {
     /// popups.
     fn under(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(window, cx);
+        self.lay_rows(cx);
+        self.room_for_legend(cx);
         self.keep_in_view(window, cx);
         self.details = self.details(window, cx);
         self.look_up_faces(window, cx);
@@ -2327,6 +2381,7 @@ impl MapView {
         let view = cx.entity_id();
         let scene = Rc::new(self.scene(&t, window, cx));
         let over = self.overview(&scene, window, cx);
+        self.room_for_legend(cx);
         // The chart comes back over where they flew to.
         let none = if self.state.read(cx).shows_regions() {
             0.0
@@ -2383,7 +2438,7 @@ impl MapView {
         let legend =
             legend.filter(|_| self.legend_at.get().is_none() || self.legend_shown().is_some());
         // It's measured all the same: another one may have room.
-        let no_legend = self.no_legend(cx);
+        let no_legend = self.legend_at.no_room.get();
         let legend = legend.map(|d| d.when(no_legend, |d| d.opacity(0.0)));
         let buttons = self.buttons(&t, cx);
         let popups = self.popups(&t, window, cx);
@@ -2403,6 +2458,7 @@ impl MapView {
                 .child(list)
         });
         let own_tip = self.own_tip(&t, cx);
+        let left_out = self.left_out_of_rows(&t, cx);
         let regions = self.spoken_regions(&t, window, cx);
         let region_tip = self.region_tip(&t, window, cx);
         let map = self.state.read(cx);
@@ -2421,6 +2477,7 @@ impl MapView {
                 frame::shows_ring(&self.focus, window) && !self.has_ring(window, cx),
                 |d| d.child(frame::edge_ring(color(t.border_primary))),
             )
+            .children(left_out)
             .children(regions)
             .children(region_tip)
             .children(own_tip)
@@ -2464,13 +2521,13 @@ impl Render for MapView {
                 });
             }
         }
-        let regions = self.state.read(cx).shows_regions();
+        let stays = self.state.read(cx).stays_put();
         let cursor = match (
             &self.drag,
             self.hovered.is_some() || self.over_region.is_some(),
         ) {
-            // The regions stay where they are.
-            (Some(drag), _) if !drag.is_click() && !regions => CursorStyle::ClosedHand,
+            // Regions stay where they are, and rows while they fit.
+            (Some(drag), _) if !drag.is_click() && !stays => CursorStyle::ClosedHand,
             (_, true) => CursorStyle::PointingHand,
             _ => CursorStyle::Arrow,
         };

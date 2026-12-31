@@ -38,6 +38,10 @@ impl Line {
         Line { a, to, b }
     }
 
+    pub fn straighten(&mut self) {
+        *self = Line::new(self.a, self.b, 0.0);
+    }
+
     /// Where it is at `t`, from 0 to 1.
     pub fn at(&self, t: f32) -> XY {
         let (p, q, r) = ((1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t);

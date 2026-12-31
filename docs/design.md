@@ -322,7 +322,7 @@ the shadow optional anyway.
 | `friend` | `#6ea8ff` | who's with the player, and how many: ours, as EVE's blues are too dark to read. Near `primary` in some themes, so a name in it always has its flag |
 | `mine`, `others` | `#b48cf0`, `#a3a8aa` | what the player's characters and others mined of a site, beside what's left of it in `primary`; always with a word. The violet is the same in every theme, or `#5fd39a` where `primary` is much like it |
 | `warning` | theme `warning` seed | caution, destructive menu items (the orange `!` on Close) |
-| `act-on`, `act-on-ink` | `#f39058`, `#0b0e14` | what to act on, such as a full hold, and words on a ground of it; the same in every theme, as a theme's `warning` can be too dark to read. With a sign or words, never the colour alone |
+| `act-on`, `act-on-ink` | `#f39058`, `#0b0e14` | what to act on, such as a full hold, the way to hostiles in Nearby's rows, and words on a ground of it; the same in every theme, as a theme's `warning` can be too dark to read. With a sign or words, never the colour alone |
 | `alarm` | `#ff5056` | one of the player's characters is held; the same in every theme |
 | standing colours | from the overview rows: blue `#141b2b`, green `#0b130c` row tints | threat lists |
 
@@ -2237,8 +2237,8 @@ A name never has less room for them: names are placed first, and each has its
 icons only if nothing is where they'd go; if not, they're beside the system.
 The system pointed at shows them in any case. The options have a line for
 them, Show, a checkbox each: Home Station, Characters' Portraits, Jump
-Clones, Assets, and the legend has the same order. Ansiblex Routes comes last, and is disabled without
-a login that allows it. If a login doesn't allow one of those that are on, a
+Clones, Assets, and the legend has the same order. Ansiblex Routes comes last,
+but for what's only there in Nearby's rows, and is disabled without a login that allows it. If a login doesn't allow one of those that are on, a
 warning at the end says whose, with the way to Characters. If no login finds
 Ansiblexes, it's silent about them: the disabled option says why itself.
 The icon for assets is the only one of them that a press does something with,
@@ -2347,6 +2347,52 @@ lines.
   way back. At once when the desktop asks for less motion, and to the other
   tabs.
 
+**Nearby has two views**, ours as well: two icon buttons after the number of
+jumps, the one shown pressed, "As in the Game" and "A Row per Jump". The
+choice is kept, and each view has its own number of jumps: 5 of 10 at most as
+in the game, 3 of 5 at most in rows.
+
+- **A row per jump**: the system Nearby is about is in row 0, those a jump
+  away in row 1, and so on, by gates: an Ansiblex never makes a row shorter.
+  Each row's number is at both its ends, 20 px in `text-secondary`, and a 1 px
+  line is between two rows.
+- **It opens fitted** to what the list leaves, and that's the furthest out it
+  goes. The wheel, + and -, dragging, the arrow keys and Fit to Window are as on
+  the other maps, but the rows never leave the window's edges. Zoomed in, the
+  lines, the numbers and "+4" go up and down with their rows, and the numbers
+  stay at both sides of the window, on a ground, whichever way it's moved, and
+  beside the list and the legend only where those are. The way to hostiles stays
+  lit when they're out of sight. No more systems come in than those that fit.
+  The zoom stays after a jump, with another character or system, and when the
+  window or the list changes; another number of jumps, or the other view, starts
+  fitted.
+- **The legend** has a strip of its own at the left, and isn't shown if that
+  leaves too little for the rows. Systems are 52 to 126 px apart. Under 84 px
+  every other one is 26 px lower. Where there's no room for names beside systems
+  they go under them.
+- **A row that's too wide** is cut at its right end, where "+4" says how many
+  are left out; its tooltip has a name per line, and says which have
+  hostiles. A system with intel, with a character or that's picked is never
+  left out, nor is what's on the way there: another one goes instead. If even
+  those have no room, "+4" has the ring of the newest intel in it.
+- **The way is lit** to each system with a card open, also if there's only
+  room for its name: 3 px in `act-on`, the same orange however old the intel
+  is. To a system without hostiles it's `text-strong`, once it's picked, or
+  pointed at if that opens a card. Two ways of the same length are both lit.
+  Names on the way are `text-strong` and always there. Meanwhile the other
+  gates have 60% of their strength: with that and their 1.5 px, an orange gate
+  of 0.4 space isn't taken for a way. Rings and cards keep the colours of the intel's age.
+- **Cards go under their system** if they can, as the way comes from above, and
+  keep off the other ways.
+- **A gate along a row** bends over the systems between its ends. "Gates Within
+  a Row", at the end of Show in the map's options and only there in this view,
+  leaves out all gates between two systems of the same row; nothing else moves.
+- **After a jump, systems slide** to their new rows in 300 ms, fast then slowing
+  down, and their cards with them; those that come or go fade. Another jump
+  meanwhile goes on from where they are. Those behind the same gate keep
+  their order from left to right. At once when the desktop asks for less
+  motion, and when the window or the list changes the room there is.
+
 **Focus Current Location** and **Fit to Window** are at the bottom
 right, as in the client: bare icons, 20 px in `text-secondary`, with
 `hover` behind them and `text-strong` when pointed at. They're ours: a
@@ -2377,7 +2423,9 @@ no map, Nearby shows New Eden and a note says why. Jump Range's From has nothing
 to do with it: it may be a system of its own while following.
 
 **The character followed stays in view** on a region's map and New Eden;
-Nearby is about them already. When their system is within 15% of an edge
+Nearby is about them already, and only its rows move, once they're zoomed in:
+their system is always at the same place there, so they glide only if it's out
+of sight. When their system is within 15% of an edge
 (at least 90 × 50 px) of what the list leaves, or out of it, the map
 brings it to where Focus Current Location would, at the same zoom: a
 glide of 300 ms, fast then slowing down; at once on a chart that wasn't
@@ -2891,16 +2939,17 @@ late feels sluggish even when nothing is slow.
   at once: no fade, slide or show delay, a toolkit's defaults included.
   Only a submenu waits a moment on hover, or each one the pointer passes
   would open (Context menu).
-  Six things move, and all say something: the spinner, or a button's icon, while a
+  Seven things move, and all say something: the spinner, or a button's icon, while a
   job runs, the light that passes once over a button that's done (see "A button says
   what it did"), the ships around a system with fresh intel on the map, the
   map itself when it brings the character followed back into view (see
-  Map: a short glide says which way they went), the map's regions on the way
-  into one or back (see Map), and what blinks in EVE, on
-  the Overview page: there it shows a setting, has a button that pauses it,
-  and stands still when the desktop asks for less motion. One
-  thing fades, the map's cards that opened by themselves, to say that
-  they're about to go. And one window moves as the game's does, because
+  Map: a short glide says which way they went), the systems of Nearby's
+  rows, which slide to their new rows after a jump while those that come or
+  go fade (see Map), the map's regions on the way into one or back (see
+  Map), and what blinks in EVE, on the Overview page: there it shows a
+  setting, has a button that pauses it, and stands still when the desktop
+  asks for less motion. One other thing fades, the map's cards that opened
+  by themselves, to say that they're about to go. And one window moves as the game's does, because
   it's a copy of it: Opportunities, whose movements are listed there. No
   other window takes them over.
 - **Nothing slow on the UI thread.** Writing files, reading more than a

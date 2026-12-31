@@ -183,6 +183,9 @@ pub mod icons {
     pub const HIDE: IconName = IconName::EyeOff;
     /// The player's filters.
     pub const FILTER: IconName = IconName::Funnel;
+    /// Nearby as on the game's map, and as a row per jump.
+    pub const GAME_MAP: IconName = IconName::Waypoints;
+    pub const ROWS: IconName = IconName::Rows3;
     pub const RELOAD: IconName = IconName::RotateCw;
     /// Close all that's open in a list.
     pub const CLOSE_ALL: IconName = IconName::FoldVertical;
@@ -366,6 +369,8 @@ pub mod assets {
             FoldVertical,
             Globe,
             Funnel,
+            Waypoints,
+            Rows3,
             // The pages of the EVE tab.
             Drone,
             Star,

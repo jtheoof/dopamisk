@@ -397,9 +397,9 @@ impl MapView {
         let (size, at, gap) = {
             let lens = map.lens.borrow();
             let (w, h) = lens.size;
-            let node = map.chart.node(card.system)?;
-            let camera = lens.camera(&map.chart);
-            let at = camera.to_screen(map.chart.nodes[node].at, w, h);
+            let on_chart = map.goes_to(card.system)?;
+            let camera = lens.settled(&map.chart);
+            let at = camera.to_screen(on_chart, w, h);
             (lens.size, at, camera.gap(&map.chart))
         };
         let ships = map.settings.ships_around
@@ -477,7 +477,7 @@ impl MapView {
         let (beside, feed) = (self.beside(cx), self.feed_area(cx));
         let list = self.covered(map.lens.borrow().size, cx);
         let mut lens = map.lens.borrow_mut();
-        lens.go(&map.chart);
+        lens.go(&map.chart, map.rows.as_deref());
         let (w, h) = lens.size;
         if w <= 0.0 {
             return None;
@@ -493,10 +493,10 @@ impl MapView {
         let other =
             last.is_some_and(|l| (listing && !l.listing) || l.size != size || l.kind != kind);
         let asked = lens.settle.take();
-        let node = map.chart.node(picked)?;
-        let mut camera = lens.camera(&map.chart);
+        let mut camera = lens.settled(&map.chart);
+        let glides = camera != lens.camera(&map.chart);
         let gap = camera.gap(&map.chart);
-        let on_chart = map.chart.nodes[node].at;
+        let on_chart = map.goes_to(picked)?;
         let at = camera.to_screen(on_chart, w, h);
         let seen = contains(((0.0, 0.0), (w, h)), at);
         let settle = asked.unwrap_or(other && seen);
@@ -532,14 +532,18 @@ impl MapView {
         let mine = map.shared.intel.read(cx);
         let matter = (map.intel.keys()).chain(mine.positions.iter().map(|(_, s)| s));
         let matter = matter.filter(|s| **s != picked).filter_map(|&s| {
-            let node = map.chart.node(s)?;
-            Some(camera.to_screen(map.chart.nodes[node].at, w, h))
+            let at = map.goes_to(s)?;
+            Some(camera.to_screen(at, w, h))
         });
-        let matter: Vec<XY> = matter.collect();
+        let others = self.popups.iter().map(|p| p.system);
+        let ways = map.way_places(others.chain([picked]));
+        let ways = ways.into_iter().map(|at| camera.to_screen(at, w, h));
+        let matter: Vec<XY> = matter.chain(ways).collect();
         let room = |taken| Room {
             size,
             taken,
             systems: &matter,
+            under: map.rows.is_some(),
         };
         let card = |(spot, area)| Card {
             system: picked,
@@ -550,7 +554,8 @@ impl MapView {
 
         // Where it was, or its popup.
         let popup = self.popups.iter().find(|p| p.system == picked);
-        let old = self.card.filter(|c| c.system == picked);
+        // After a jump there may be a better place.
+        let old = (self.card).filter(|c| c.system == picked && !self.anew);
         let before = match old {
             Some(card) => card.spot,
             None => popup.map(|p| p.spot),
@@ -597,14 +602,17 @@ impl MapView {
         if let Some(found) = as_it_is(natural).filter(|_| there) {
             return Some(card(found));
         }
-        if settle {
+        if settle && !glides {
             let reach = canvas::clearance(gap, ships);
             let go = |high: f32| make_room(at, aside, (wide, high), reach, &room(&off));
             if let Some((to, found)) = heights.clone().find_map(go) {
                 camera.centre.0 += (at.0 - to.0) / camera.scale;
                 camera.centre.1 += (at.1 - to.1) / camera.scale;
-                lens.cameras.insert(kind, camera);
-                return Some(card(found));
+                // Rows don't go past their edges.
+                if camera.held(&map.chart) == camera {
+                    lens.cameras.insert(kind, camera);
+                    return Some(card(found));
+                }
             }
         }
         if !there {
@@ -807,7 +815,7 @@ impl MapView {
             }),
         );
         let dragged = self.drag.as_ref().is_some_and(|d| !d.is_click());
-        let ((x, y), (right, bottom)) = area;
+        let ((x, y), (right, bottom)) = self.state.read(cx).along(system, area);
         let card = div()
             .id(("card", system))
             .on_hover(cx.listener(|view, over: &bool, _, cx| {
@@ -900,11 +908,7 @@ impl MapView {
                 })),
             );
         }
-        let around = Kind::Nearby {
-            centre: system,
-            jumps: map.settings.nearby_jumps,
-        };
-        if map.chart.kind != around {
+        if map.chart.kind != map.around(system) {
             buttons.push(
                 Button::new("nearby", "Nearby").on_click(go(|map, system, cx| {
                     map.open(Tab::Nearby, cx);

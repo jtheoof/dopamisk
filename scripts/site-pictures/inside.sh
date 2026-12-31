@@ -151,6 +151,18 @@ if [ "${THEME:-}" = wormholes ]; then
     shot map-wormholes "$W"
     exit
 fi
+if [ "${THEME:-}" = rows ]; then
+    panel
+    open 78 Map
+    size "$W" 1200 760
+    click 194 66 "$W"
+    # A row per jump. Off the button: the one under the pointer is lit.
+    click 710 106 "$W"
+    click 600 66 "$W"
+    sleep 8
+    shot map-rows "$W"
+    exit
+fi
 if [ "${THEME:-}" = opportunities ]; then
     python3 -I /kit/opportunities.py "$HOME/.cache/dopamisk/pictures"
     panel

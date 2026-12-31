@@ -112,6 +112,9 @@ if sys.argv[4] == "wormholes":
         (now - 9900, "Watch Example", "Keberz wh"),
         (now - 2500, "Scout Example", "D-GTMI  wh to nullsec"),
     ]
+# Some jumps away, for the picture of the way there.
+if sys.argv[4] == "rows":
+    intel = [(now - 15, "Scout Example", "D-GTMI  Rook Mockup  Vex Placeholder  Loki  Sabre")]
 for n in WHO:
     chat("Local", n, [(start + 5, "EVE System", "Channel changed to Local : HED-GP")])
     chat("example.intel", n, intel)
