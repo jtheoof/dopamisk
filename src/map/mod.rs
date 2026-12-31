@@ -1,6 +1,7 @@
 //! The map, behind the `map` feature: what it knows and works out, with
 //! no gpui. Its window is `panel::screens::map`.
 //!
+//! - `about`: whom or what Nearby is about.
 //! - `chart`: what's shown (all of New Eden, a region, or the systems
 //!   around one), where, and the camera over it.
 //! - `bridges`: the lines of Ansiblexes over it.
@@ -15,6 +16,7 @@
 //! - `search`: systems and regions by name.
 //! - `watch`: the eyes on systems somebody watches.
 
+pub mod about;
 pub mod bridges;
 pub mod chart;
 pub mod colors;

@@ -145,7 +145,7 @@ fn choices<V>(
     values.into_iter().map(choice).collect()
 }
 
-/// A field that takes a system; empty for the main's.
+/// A field that takes a system; empty for where the main is.
 struct SystemField {
     input: Entity<InputState>,
     /// What the state had when last shown here: what's being typed stays
@@ -482,7 +482,7 @@ impl MapView {
         let map = self.state.read(cx);
         let (data, mode, ship) = (map.data, map.mode, map.ship);
         let (level, jumps) = (map.settings.jump_calibration, map.settings.nearby_jumps);
-        let (from, around) = (map.from, map.around);
+        let (from, around) = (map.from, map.about.chosen());
         let (filter, stay) = (map.settings.sites, map.settings.popup_secs);
         let name = |system: Option<usize>| system.map_or("", |s| data.systems[s].name.as_str());
         let modes = choices(Mode::ALL, |m| m.name().into());
@@ -705,7 +705,7 @@ impl MapView {
             "enter" if self.focus.is_focused(window) => self.focus_main(cx),
             "space" if self.focus.is_focused(window) => self.fit(cx),
             "f" => {
-                let follow = !self.state.read(cx).follow;
+                let follow = !self.state.read(cx).about.follows();
                 self.state.update(cx, |map, cx| map.set_follow(follow, cx));
             }
             _ => return,
@@ -2430,7 +2430,11 @@ impl MapView {
             .children(card)
             .children(list)
             .when(lost, |d| {
-                let said = "Type a system above, or log a character in, to see what's around it.";
+                let why = map
+                    .lost(cx)
+                    .map(|why| format!("{why} "))
+                    .unwrap_or_default();
+                let said = format!("{why}Type a system above to see what's around it.");
                 d.child(
                     div()
                         .absolute()

@@ -174,12 +174,12 @@ impl MapView {
         let blind = map.settings.following == Following::Flying && !eve_focus::is_told();
         // As wide as the ship's, for the longest names.
         let whom = Dropdown::new(&self.following_whom)
-            .disabled(!map.follow)
+            .disabled(!map.about.follows())
             .menu_width(size::MAP_SHIP)
             .accessibility_label("Whom to Follow");
         let follow = Checkbox::new("follow")
             .label("Follow")
-            .checked(map.follow)
+            .checked(map.about.follows())
             .on_change(move |on, _, cx| state.update(cx, |map, cx| map.set_follow(on, cx)));
         let why = "This Dopamisk can't tell which EVE client has the focus: it runs without \
                    its previews (started apart from its daemon, or they couldn't start), \

@@ -49,6 +49,7 @@ use crate::intel::source::Source;
 use crate::intel::state::{with_own, with_sights, Known, Said};
 use crate::intel::watched::Sights;
 use crate::intel::wormholes::Wormhole;
+use crate::map::about::About;
 use crate::map::bridges::Lines;
 use crate::map::chart::{Camera, Chart, Kind};
 use crate::map::colors::{Hollow, Inputs, Mode, Painted};
@@ -122,10 +123,9 @@ impl LeftAs {
         if self.tab != before.tab {
             to.tab = self.tab.clone();
         }
-        if self.follow != before.follow {
+        // One goes with the other.
+        if (self.follow, &self.around) != (before.follow, &before.around) {
             to.follow = self.follow;
-        }
-        if self.around != before.around {
             to.around = self.around.clone();
         }
         if self.from != before.from {
@@ -147,6 +147,14 @@ struct At {
     /// As it was when one left: another of these is no other place.
     follow: bool,
     camera: Option<Camera>,
+}
+
+impl At {
+    /// Whether what Nearby is about may be another here than on `tab`, with
+    /// the system `chosen` there. Only Nearby says which one it is.
+    fn is_about_another(&self, tab: Tab, chosen: Option<usize>) -> bool {
+        self.tab != tab || (tab == Tab::Nearby && self.around != chosen)
+    }
 }
 
 impl PartialEq for At {
@@ -232,19 +240,20 @@ pub struct Map {
     regions: Vec<u32>,
     /// The region's tab that following opened: it goes when they leave.
     followed: Option<u32>,
-    follow: bool,
+    /// Whom or what Nearby is about, and so whether the map follows.
+    about: About,
     /// The character flown last, as the preview managers tell it.
     flying: Option<String>,
     _flown: Task<()>,
     /// How often following opened another tab by itself.
     led: usize,
-    /// The system Nearby is about, and the one jumps start from: where
-    /// the main is unless one was typed.
-    around: Option<usize>,
+    /// The system jumps start from: where the main is unless one was typed.
     from: Option<usize>,
     picked: Option<usize>,
     /// Where the main was when last looked at.
     home: Option<usize>,
+    /// Whether that was ever known: until then the map is starting.
+    located: bool,
     chart: Rc<Chart>,
     /// Where the last chart of Nearby was moved to, if it was.
     nearby: Option<Camera>,
@@ -390,14 +399,14 @@ impl Screen for Map {
             all_regions: Arc::new(Regions::new(data, &new_eden)),
             regions,
             followed,
-            follow: settings.follow,
+            about: About::new(settings.follow, system(&settings.around)),
             flying: eve_focus::last(),
             _flown: flown,
             led: 0,
-            around: system(&settings.around),
             from: system(&settings.from),
             picked: None,
             home: None,
+            located: false,
             chart: new_eden.clone(),
             nearby: None,
             bridges: Rc::default(),
@@ -454,9 +463,9 @@ impl Screen for Map {
     fn place(&self, _: &gpui::App) -> Place {
         let at = At {
             tab: self.tab,
-            around: self.around.filter(|_| self.tab == Tab::Nearby),
+            around: self.about.chosen().filter(|_| self.tab == Tab::Nearby),
             picked: self.picked,
-            follow: self.follow,
+            follow: self.about.follows(),
             camera: None,
         };
         Place::new(at).led(self.led)
@@ -487,17 +496,20 @@ impl Screen for Map {
         if !self.tabs().contains(&at.tab) {
             return Arrival::Gone;
         }
-        self.by_hand(cx, |map, _| {
-            if at.tab != map.tab {
-                // Not to a region that my main has left.
-                let home = map.home.map(|h| Tab::Region(map.region_of(h)));
-                let away = matches!(at.tab, Tab::Region(_)) && home != Some(at.tab);
-                map.follow = (map.follow || at.follow) && !away;
+        self.by_hand(cx, |map, cx| {
+            let follows = map.about.follows();
+            if at.is_about_another(map.tab, map.about.chosen()) {
+                map.about.back(at.follow, at.around);
+            }
+            if map.about.follows() != follows {
+                map.set_home(map.main(cx).map(|(_, system)| system), cx);
+            }
+            // Not to a region that my main has left.
+            let home = map.home.map(|h| Tab::Region(map.region_of(h)));
+            if at.tab != map.tab && matches!(at.tab, Tab::Region(_)) && home != Some(at.tab) {
+                map.stay();
             }
             map.tab = at.tab;
-            if at.tab == Tab::Nearby {
-                map.around = at.around;
-            }
         });
         self.pick(at.picked, cx);
         self.work_out();
@@ -575,10 +587,10 @@ impl Screen for Map {
         let UiRequest::ShowOnMap(at) = request else {
             return;
         };
-        if at.is_some() && self.home.is_none() {
+        if at.is_some() && !self.located {
             // `dopamisk map NAME`: where the main is comes out later, and
             // mustn't take its place.
-            self.follow = false;
+            self.stay();
         }
         match at {
             // As it was left.
@@ -614,7 +626,7 @@ impl Map {
     /// The character followed by name, while it isn't the main. Whoever
     /// is flown is the main until one is, or where nothing tells.
     fn chosen(&self) -> Option<&str> {
-        if !self.follow {
+        if !self.about.follows() {
             return None;
         }
         match &self.settings.following {
@@ -626,9 +638,14 @@ impl Map {
 
     /// The player switched to another EVE client.
     fn flown(&mut self, name: String, cx: &mut Context<Self>) {
+        let other = self.flying.as_ref() != Some(&name);
         self.flying = Some(name);
-        if self.follow && self.settings.following == Following::Flying {
+        if self.about.follows() && self.settings.following == Following::Flying {
             let home = self.home;
+            if other && self.main(cx).is_none() {
+                // Not where the one before them is.
+                self.set_home(None, cx);
+            }
             self.arrived(cx);
             if home != self.home {
                 self.changed(cx);
@@ -798,9 +815,9 @@ impl Map {
         if home == self.home {
             return;
         }
-        let first = self.home.is_none();
+        let first = !self.located;
         self.set_home(home, cx);
-        if self.follow {
+        if self.about.follows() {
             let before = self.tab;
             // Unless it's as they left it.
             self.go_home(first && self.settings.tab.is_none());
@@ -812,10 +829,17 @@ impl Map {
     }
 
     fn set_home(&mut self, home: Option<usize>, cx: &mut Context<Self>) {
+        self.about.known(home.filter(|&h| self.is_on_map(h)));
+        self.located |= home.is_some();
         if home != self.home {
             self.home = home;
             self.look_ahead(cx);
         }
+    }
+
+    /// Stop following: Nearby stays about where they are now.
+    fn stay(&mut self) {
+        self.about.stay(self.home.filter(|&h| self.is_on_map(h)));
     }
 
     /// Have the menu of the system they're in ready, once they stay there:
@@ -891,6 +915,12 @@ impl Map {
     /// on no map.
     fn lost(&self, cx: &gpui::App) -> Option<String> {
         match self.main(cx) {
+            // They're in a client: it's only that nothing says where.
+            None if let (Some(name), Following::Flying) =
+                (self.chosen(), &self.settings.following) =>
+            {
+                Some(format!("{name}'s location isn't known."))
+            }
             None if let Some(name) = self.chosen() => Some(format!(
                 "{name} isn't in the game, so there's no location to show."
             )),
@@ -922,19 +952,27 @@ impl Map {
 
     fn set_follow(&mut self, on: bool, cx: &mut Context<Self>) {
         self.by_hand(cx, |map, cx| {
-            map.follow = on;
+            match on {
+                true => map.about = About::Following,
+                false => map.stay(),
+            }
             // Whom, as following another than the main starts or stops.
             map.set_home(map.main(cx).map(|(_, system)| system), cx);
             if on {
-                map.go_home(true);
+                // Nearby is about them.
+                map.go_home(map.tab != Tab::Nearby);
                 map.keep_home();
             } else {
-                // The region it opened stays, as those opened by hand.
-                map.followed = None;
-                map.save_regions(cx);
+                map.keep_followed(cx);
             }
         });
         self.changed(cx);
+    }
+
+    /// The region that following opened stays, as those opened by hand.
+    fn keep_followed(&mut self, cx: &mut Context<Self>) {
+        self.followed = None;
+        self.save_regions(cx);
     }
 
     /// Follow another character, or the main.
@@ -945,7 +983,7 @@ impl Map {
         self.settings.following = following.clone();
         self.shared
             .edit(cx, move |c| c.map.following = following.clone());
-        if self.follow {
+        if self.about.follows() {
             self.set_follow(true, cx);
         }
     }
@@ -963,7 +1001,7 @@ impl Map {
                 self.regions.push(region);
             }
             if self.home.map(|h| self.region_of(h)) != Some(region) {
-                self.follow = false;
+                self.stay();
                 // Theirs now, not the one following would replace.
                 if self.followed == Some(region) {
                     self.followed = None;
@@ -986,7 +1024,7 @@ impl Map {
                 // Its neighbour; New Eden when there's none.
                 let next = map.regions.get(at).or(map.regions.last());
                 map.tab = next.map_or(Tab::NewEden, |&r| Tab::Region(r));
-                map.follow = false;
+                map.stay();
             }
         });
         self.lens.borrow_mut().cameras.remove(&Kind::Region(region));
@@ -1032,8 +1070,8 @@ impl Map {
                 Tab::Nearby => Some(NEARBY.into()),
                 Tab::Region(id) => self.data.region(id).map(|r| r.name.clone()),
             },
-            follow: self.follow,
-            around: name(self.around),
+            follow: self.about.follows(),
+            around: name(self.about.chosen()),
             from: name(self.from),
             feed_open: self.listing,
         }
@@ -1053,7 +1091,7 @@ impl Map {
             } else {
                 Tab::NewEden
             };
-            self.follow = false;
+            self.stay();
         }
         self.pick(Some(system), cx);
         let mut lens = self.lens.borrow_mut();
@@ -1297,9 +1335,16 @@ impl Map {
         self.changed(cx);
     }
 
-    /// Show the systems around one; None for around the main.
+    /// Show the systems around one, and stop following; with None, follow.
     fn set_around(&mut self, system: Option<usize>, cx: &mut Context<Self>) {
-        self.by_hand(cx, |map, _| map.around = system);
+        if system.is_none() {
+            return self.set_follow(true, cx);
+        }
+        self.by_hand(cx, |map, cx| {
+            map.about.choose(system);
+            map.set_home(map.main(cx).map(|(_, system)| system), cx);
+            map.keep_followed(cx);
+        });
         self.changed(cx);
     }
 
@@ -1342,7 +1387,7 @@ impl Map {
 
     /// Where Nearby is about, if anywhere.
     fn centre(&self) -> Option<usize> {
-        self.around.or(self.home).filter(|&s| self.is_on_map(s))
+        (self.about.centre(self.home)).filter(|&s| self.is_on_map(s))
     }
 
     /// Which chart a tab has now.
@@ -1486,6 +1531,24 @@ mod tests {
     }
 
     #[test]
+    fn back_in_the_same_tab_leaves_follow_as_it_is() {
+        // Left on New Eden while following, to pick a system.
+        let at = |tab, around| At {
+            tab,
+            around,
+            picked: None,
+            follow: true,
+            camera: None,
+        };
+        // Follow was unticked there since: it's about a system now.
+        let chosen = Some(7);
+        assert!(!at(Tab::NewEden, None).is_about_another(Tab::NewEden, chosen));
+        assert!(at(Tab::NewEden, None).is_about_another(Tab::Nearby, chosen));
+        assert!(at(Tab::Nearby, None).is_about_another(Tab::Nearby, chosen));
+        assert!(!at(Tab::Nearby, chosen).is_about_another(Tab::Nearby, chosen));
+    }
+
+    #[test]
     fn only_what_the_player_changed_is_kept() {
         // A link led to Catch, away from the main.
         let led = LeftAs {
@@ -1511,6 +1574,14 @@ mod tests {
         picked.put_changes(&listed, &mut kept);
         assert_eq!(kept.tab.as_deref(), Some(NEARBY));
         assert_eq!(kept.around.as_deref(), Some("Jita"));
-        assert!(kept.follow);
+        // The link's too, but it would win over the system chosen.
+        assert!(!kept.follow);
+        let following = LeftAs {
+            follow: true,
+            around: None,
+            ..picked.clone()
+        };
+        following.put_changes(&picked, &mut kept);
+        assert!(kept.follow && kept.around.is_none());
     }
 }

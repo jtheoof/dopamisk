@@ -2368,6 +2368,14 @@ the main is followed. Followed, a character is the map's "you are here":
 Nearby, the jump range and Focus Current Location are about them, and the
 fields' placeholders say their name.
 
+**Follow or Around, one of them**: Nearby is about whoever is followed, or about
+the system in Around. A system typed there, or a card's Nearby, unticks Follow.
+Unticking it, or going to another region than theirs, puts the system they're in
+into Around, and Nearby stays there; clearing Around ticks Follow again, and
+ticked on Nearby it stays on Nearby. When nobody knows where they are, or it's on
+no map, Nearby shows New Eden and a note says why. Jump Range's From has nothing
+to do with it: it may be a system of its own while following.
+
 **The character followed stays in view** on a region's map and New Eden;
 Nearby is about them already. When their system is within 15% of an edge
 (at least 90 × 50 px) of what the list leaves, or out of it, the map
