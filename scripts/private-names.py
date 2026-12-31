@@ -6,8 +6,8 @@ name that a later commit takes out is still there for all to read. So this
 looks through every commit's added lines, new file names and message.
 
 It looks for the names in Dopamisk's own config, which is only on your
-computer: characters, accounts, chat channels, the pilots in alerts, mining
-and intel sources and IDs; and for the path of your home folder. Not for
+computer: characters, accounts, chat channels, the pilots in alerts and in
+the fleet left out of scans, mining and intel sources and IDs; and for the path of your home folder. Not for
 your corporation, alliance or systems, which the config doesn't name: make
 sure of those yourself. Without a config there's nothing to look for, and
 nothing is checked.
@@ -114,6 +114,11 @@ def config_dir():
     return Path(base) / "dopamisk"
 
 
+def state_dir():
+    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state"
+    return Path(base) / "dopamisk"
+
+
 def read(path, parse):
     """What's in a file, or None if there's no such file. What a parser
     says of an error can quote the file, so it isn't passed on."""
@@ -134,7 +139,7 @@ def items(value):
 
 
 def config_names():
-    """The names in Dopamisk's config files, each with where it is."""
+    """The names in Dopamisk's own files, each with where it is."""
     folder = config_dir()
     found = []
 
@@ -150,6 +155,8 @@ def config_names():
     for scan in ("local_scan", "grid_scan"):
         add(f"config.toml: {scan}.regions", *table(table(config.get(scan)).get("regions")))
     add("config.toml: scanner.left_out", *items(table(config.get("scanner")).get("left_out")))
+    fleet = state_dir() / "scanner-fleet.json"
+    add("scanner-fleet.json", *items(read(fleet, json.loads)))
     for channel in items(table(config.get("intel")).get("channels")):
         add("config.toml: intel.channels", table(channel).get("name"))
     for rule in items(table(config.get("alerts")).get("rules")):

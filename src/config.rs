@@ -1016,7 +1016,8 @@ pub struct ScannerSettings {
     /// in good standing.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub leave_out_friends: bool,
-    /// Pilots, corporations and alliances left out, by name.
+    /// Pilots, corporations, alliances and militias left out, by name. The
+    /// fleet isn't here: see `scanner::fleet`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<String>,
     /// The pilots' table's columns, left to right; empty for the usual

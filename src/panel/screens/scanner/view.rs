@@ -36,7 +36,7 @@ pub(super) const DSCAN_LINK: &str = "Generate dscan.info Link";
 /// The same, for a scan that has one.
 const DSCAN_LINK_AGAIN: &str = "Copy dscan.info Link";
 /// The group of a line: what's faint isn't on the lit up one.
-const LINE: &str = "line";
+pub(super) const LINE: &str = "line";
 
 /// How far one looked into a scan.
 #[derive(Default)]
@@ -52,6 +52,8 @@ pub struct ScannerView {
     pub(super) state: Entity<Scanner>,
     /// The name to leave out, being typed.
     pub(super) name: Entity<InputState>,
+    /// What the columns are moved by.
+    pub(super) grips: HashMap<Column, FocusHandle>,
     /// The scan drawn last, by ID.
     shown: Option<u64>,
     /// How the others were left. A new one starts at its top.
@@ -105,6 +107,9 @@ impl ScannerView {
         ScannerView {
             state,
             name,
+            grips: (Column::ALL.into_iter())
+                .map(|c| (c, cx.focus_handle().tab_stop(true)))
+                .collect(),
             shown: None,
             left: HashMap::new(),
             looked: Looked::default(),
@@ -131,7 +136,7 @@ impl ScannerView {
         }
     }
 
-    fn on(
+    pub(super) fn on(
         &self,
         f: impl Fn(&mut Scanner, &mut Context<Scanner>) + 'static,
     ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
@@ -319,7 +324,8 @@ impl ScannerView {
             .selected
             .and_then(|pilot| roster.order.iter().position(|&i| i == pilot));
         let now = pilots::now();
-        let (draw, sort, open, hold) = (
+        let (draw, sort, open, hold, says) = (
+            self.state.clone(),
             self.state.clone(),
             self.state.clone(),
             self.state.clone(),
@@ -356,6 +362,11 @@ impl ScannerView {
             if let Some((page, _)) = pilot {
                 cx.open_url(&page.url());
             }
+        })
+        .labels(move |row, cx| {
+            let roster = self::roster(says.read(cx))?;
+            let pilot = roster.pilots.get(*roster.order.get(row)?)?;
+            Some(pilot.name.clone().into())
         })
         .on_hover(move |over, _, cx| hold.update(cx, |s, cx| s.hold(over, cx)));
         let totals = self.totals(roster, window, cx);
@@ -398,10 +409,8 @@ impl ScannerView {
     /// How many pilots there are, and of which alliances and corporations.
     fn totals(&self, roster: &Roster, window: &Window, cx: &App) -> AnyElement {
         let t = tokens(window, cx);
-        let pilots = match roster.order.len() {
-            1 => "1 pilot".to_string(),
-            n => format!("{} pilots", thousands(n as u64)),
-        };
+        let left_out = roster.left_out();
+        let pilots = count(roster);
         let line = || {
             div()
                 .flex()
@@ -437,7 +446,11 @@ impl ScannerView {
             .flex()
             .flex_col()
             .child(line().child(pilots).when(roster.waiting > 0, |d| {
-                let left = format!("{} to look up", thousands(roster.waiting as u64));
+                // There's no room for the words after those left out.
+                let left = match (thousands(roster.waiting as u64), left_out) {
+                    (n, 0) => format!("{n} to look up"),
+                    (n, _) => n,
+                };
                 d.child(div().flex_1())
                     .child(div().text_color(color(t.text_secondary)).child(left))
                     .child(Spinner::new())
@@ -861,6 +874,18 @@ fn tags_column(roster: &Roster, window: &Window, cx: &App) -> Pixels {
 /// The page of one of a kind, by its ID: a militia has none.
 type PageOf = Option<fn(u64) -> Page>;
 
+/// "15 pilots, 33 left out"
+fn count(roster: &Roster) -> String {
+    let pilots = match roster.order.len() {
+        1 => "1 pilot".to_string(),
+        n => format!("{} pilots", thousands(n as u64)),
+    };
+    match roster.left_out() {
+        0 => pilots,
+        n => format!("{pilots}, {} left out", thousands(n as u64)),
+    }
+}
+
 /// The totals one under the other: each kind's title, then its lines,
 /// and an empty one.
 fn total_groups(roster: &Roster) -> impl Iterator<Item = (&'static str, &[Total], PageOf)> {
@@ -961,6 +986,8 @@ impl RenderOnce for Secondary {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(window, cx);
         div()
+            // For the hover colour: without an ID, words don't get it.
+            .id(self.id.clone())
             .text_color(color(t.text_secondary))
             .group_hover(LINE, |s| s.text_color(color(t.text)))
             .child(Truncated::new(self.id, self.text))
@@ -990,7 +1017,7 @@ impl Render for ScannerView {
             self.show(id, cx);
         }
         let body = if options {
-            self.options(narrow, cx).into_any_element()
+            self.options(narrow, window, cx).into_any_element()
         } else if pilots {
             self.pilots(narrow, window, cx)
         } else {

@@ -32,6 +32,7 @@ use crate::panel_bridge::{self, UiRequest};
 use crate::pilots;
 use crate::scanner::clipboard::{Clipboard, Found, Pasted, Watched};
 use crate::scanner::dscan::{DScan, Filter, Section};
+use crate::scanner::fleet::Fleet;
 use crate::scanner::focus::Game;
 use crate::scanner::load::{self, Loading, Update};
 use crate::scanner::parse::{self, Copied};
@@ -61,6 +62,7 @@ pub struct Scanner {
     game: Game,
     /// Who's left out, as of the last scan or change.
     left_out: LeftOut,
+    fleet: Fleet,
     /// The pointer is over the pilots: they stay in their places.
     held: bool,
     /// Friends are to be left out once it isn't.
@@ -170,6 +172,7 @@ impl Screen for Scanner {
             clipboard,
             game,
             left_out: LeftOut::default(),
+            fleet: Fleet::read(&crate::paths::log_dir()),
             held: false,
             waits: false,
             problem: None,
@@ -597,22 +600,25 @@ impl Scanner {
 
     fn refresh_left_out(&mut self, cx: &App) {
         let config = self.shared.config(cx);
-        let mut names: HashSet<String> = config
+        let names = config
             .scanner
             .left_out
             .iter()
             .map(|n| n.to_lowercase())
             .collect();
+        let fleet = self.fleet.names().iter();
+        let mut pilots: HashSet<String> = fleet.map(|n| n.to_lowercase()).collect();
         if config.scanner.leave_out_own {
             let accounts = self.shared.accounts(cx).unwrap_or_default();
             let listed = accounts.list.into_iter().flat_map(|a| a.characters);
             let own = config.characters.iter().chain(&config.main_character);
-            names.extend(own.cloned().chain(listed).map(|n| n.to_lowercase()));
+            pilots.extend(own.cloned().chain(listed).map(|n| n.to_lowercase()));
         }
         let who = || (*self.shared.standings.read(cx).known()).clone();
         self.left_out = LeftOut {
             friends: config.scanner.leave_out_friends.then(who),
             names,
+            pilots,
         };
     }
 
@@ -761,6 +767,11 @@ impl Scanner {
         cx.notify();
     }
 
+    /// Back to the usual ones, whatever those are in a later version.
+    fn reset_columns(&mut self, cx: &mut Context<Self>) {
+        self.set_columns(&[], cx);
+    }
+
     fn show_column(&mut self, column: Column, on: bool, cx: &mut Context<Self>) {
         let mut columns = self.columns(cx);
         columns.retain(|&c| c != column);
@@ -803,6 +814,34 @@ impl Scanner {
     fn remove_left_out(&mut self, name: String, cx: &mut Context<Self>) {
         self.shared
             .edit(cx, move |c| c.scanner.left_out.retain(|n| *n != name));
+        self.leave_out_again(cx);
+    }
+
+    /// How many of the scan shown, also of those left out, aren't in the
+    /// fleet yet. None: it has no pilots.
+    fn not_in_fleet(&self) -> Option<usize> {
+        match &self.scan()?.content {
+            Content::Pilots { roster, .. } => {
+                let names = roster.pilots.iter().map(|p| p.name.as_str());
+                Some(self.fleet.new_ones(names).len())
+            }
+            Content::DScan { .. } => None,
+        }
+    }
+
+    /// All the pilots of the scan shown are the player's fleet.
+    fn add_fleet(&mut self, cx: &mut Context<Self>) {
+        let Some(Content::Pilots { roster, .. }) = self.scans.get(self.active).map(|s| &s.content)
+        else {
+            return;
+        };
+        self.fleet
+            .add(roster.pilots.iter().map(|p| p.name.as_str()));
+        self.leave_out_again(cx);
+    }
+
+    fn clear_fleet(&mut self, cx: &mut Context<Self>) {
+        self.fleet.clear();
         self.leave_out_again(cx);
     }
 
