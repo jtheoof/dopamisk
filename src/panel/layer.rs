@@ -87,12 +87,17 @@ impl Screens {
         pick(self.choices(), chosen)
     }
 
-    /// How high the screen `name` is. gpui's own measure is wrong for one
-    /// that's turned, or whose scale isn't whole.
-    pub fn height(&self, name: &str) -> Option<Pixels> {
+    /// Where the screen `name` is and how big. gpui's own measure is wrong for
+    /// one that's turned, or whose scale isn't whole.
+    pub fn rect(&self, name: &str) -> Option<Rect> {
         let found = self.found.as_ref()?;
         let i = found.screens.iter().position(|s| s.name == name)?;
-        Some(gpui::px(found.rects.get(i)?.h as f32))
+        found.rects.get(i).copied()
+    }
+
+    /// How high the screen `name` is.
+    pub fn height(&self, name: &str) -> Option<Pixels> {
+        self.rect(name).map(|rect| px(rect.h as f32))
     }
 
     /// The screens with their place on the desktop, left to right.

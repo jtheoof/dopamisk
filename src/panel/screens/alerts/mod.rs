@@ -9,6 +9,7 @@
 pub mod details;
 mod draft;
 mod editor;
+mod place;
 mod popup;
 mod route;
 mod tackled;

@@ -28,6 +28,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
 
 use super::details;
+use super::place;
 use super::route::{self, Mark, Way};
 use super::tackled;
 use super::whispers;
@@ -791,21 +792,24 @@ impl Popups {
     fn open_on(&mut self, screen: Option<String>, settings: PopupSettings, cx: &mut Context<Self>) {
         let screens = layer::screens(cx);
         let screen = screens.read(cx).pick(screen.as_deref()).cloned();
-        let high = (screen.as_ref()).and_then(|s| screens.read(cx).height(&s.name));
+        let room = (screen.as_ref()).and_then(|s| screens.read(cx).rect(&s.name));
         let Some(display) = screen.and_then(|s| layer::display(&s.name, cx)) else {
             self.failed("no monitor to show it on", cx);
             return;
         };
-        let (side, edge) = (px(settings.side as f32), px(settings.edge as f32));
+        // It may be smaller than the one they were placed on.
+        let at = room.map_or(settings.clone(), |room| place::within(&settings, room));
+        let (side, edge) = (px(at.side as f32), px(at.edge as f32));
         let margin = Edges {
             top: edge,
             bottom: edge,
             left: side,
             right: side,
         };
-        // On a low screen, for what's at the end to be on it.
-        let room = high.map_or(size::POPUP_H, |high| high - edge * 2.);
-        let high = size::POPUP_H.min(room).max(size::POPUP_H_MIN);
+        // For what's at the end to be on it, too.
+        let high = room.map_or(size::POPUP_H, |room| {
+            px(place::window_height(room.h, at.edge as i32) as f32)
+        });
         let size = gpui::size(size::POPUP_W, high);
         let options = layer::options(
             "dopamisk-alerts",
