@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use futures::StreamExt as _;
 use gpui::{prelude::*, App, Context, Entity, EventEmitter};
 
+use super::lineup::Order;
 use super::store::Store;
 use crate::config::Config;
 use crate::eve_data;
@@ -50,8 +51,9 @@ pub struct Intel {
     pub earlier: Rc<Earlier>,
     /// The last ship each pilot was seen in: only a hint of what they fly.
     pub flown: Rc<Flown>,
-    /// Where each character is.
+    /// Where each character is, in the order of the Characters page.
     pub positions: Rc<Vec<(String, usize)>>,
+    order: Order,
     /// Jumps from the nearest character to each system it can reach.
     pub jumps: Rc<HashMap<usize, u32>>,
     /// The channels there are logs of, to choose from.
@@ -209,7 +211,8 @@ impl Intel {
         if let Some(flown) = update.flown {
             self.flown = Rc::new(flown);
         }
-        if let Some(positions) = update.positions {
+        if let Some(mut positions) = update.positions {
+            self.order.sort(&mut positions, |(name, _)| name);
             let from = positions.iter().map(|&(_, system)| system);
             self.jumps = Rc::new(eve_data::universe().jumps(from, u32::MAX));
             self.positions = Rc::new(positions);
@@ -222,6 +225,16 @@ impl Intel {
             cx.emit(news);
         }
         cx.notify();
+    }
+
+    pub fn set_order(&mut self, order: Order, cx: &mut Context<Self>) {
+        self.order = order;
+        let mut positions = self.positions.to_vec();
+        self.order.sort(&mut positions, |(name, _)| name);
+        if *self.positions != positions {
+            self.positions = Rc::new(positions);
+            cx.notify();
+        }
     }
 
     /// From when on a wormhole counts, in Unix time.

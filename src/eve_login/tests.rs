@@ -945,3 +945,18 @@ fn what_may_not_be_there_is_no_trouble() {
     );
     assert_eq!(find("universe/structures/1"), Err(Problem::Forbidden));
 }
+
+#[test]
+fn another_order_is_no_other_login() {
+    let ana = Login::made_up(1, "Ana Prime", &Use::ALL);
+    let ben = Login::made_up(2, "Ben Sample", &Use::ALL);
+    let read = |logins: &[&Login]| Known::Read(logins.iter().copied().cloned().collect());
+    let both = read(&[&ana, &ben]);
+    assert!(both.same_as(&read(&[&ben, &ana])));
+    assert!(!both.same_as(&read(&[&ana])) && !read(&[&ana]).same_as(&both));
+    let mut out = ben.clone();
+    out.taken_back = true;
+    assert!(!both.same_as(&read(&[&out, &ana])));
+    assert!(!read(&[]).same_as(&Known::Unread));
+    assert!(Known::Unread.same_as(&Known::Unread));
+}

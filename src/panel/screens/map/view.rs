@@ -303,7 +303,7 @@ pub struct MapView {
     /// And the buttons at the bottom right.
     buttons_at: Rc<Cell<Option<Area>>>,
     drag: Option<Drag>,
-    /// The portraits of who's in each system, the main first.
+    /// The portraits of who's in each system.
     faces: HashMap<usize, Vec<Face>>,
     /// Pictures of what's mined at the sites, by its type, as big as by a
     /// system's name.
@@ -2024,13 +2024,12 @@ impl MapView {
             return;
         }
         let positions = shared.intel.read(cx).positions.clone();
-        let main = map.main(cx).map(|(name, _)| name);
         let logins = shared.logins.read(cx).known.logins();
         let id = |name: &str| logins.iter().find(|l| l.name == name).map(|l| l.id);
         let side = (canvas::FACE * window.scale_factor()).round() as u32;
         let pilots = shared.pilots.read(cx);
         let mut pictures = Vec::new();
-        for (system, names) in own::there(&positions, main.as_deref()) {
+        for (system, names) in own::there(&positions) {
             let face = |name: &&str| {
                 let picture = Picture::Pilot(id(name)?);
                 pictures.push((picture, side));
@@ -2111,9 +2110,7 @@ impl MapView {
     /// several systems a line each.
     fn plate_says(&self, system: usize, cx: &gpui::App) -> String {
         let map = self.state.read(cx);
-        let main = map.main(cx).map(|(name, _)| name);
-        let positions = &map.shared.intel.read(cx).positions;
-        let mut there = own::there(positions, main.as_deref());
+        let mut there = own::there(&map.shared.intel.read(cx).positions);
         if !map.settings.portraits {
             there.clear();
         }
@@ -2155,7 +2152,7 @@ impl MapView {
             Shown::Faces => {
                 let main = map.main(cx).map(|(name, _)| name);
                 let positions = &map.shared.intel.read(cx).positions;
-                let there = own::there(positions, main.as_deref());
+                let there = own::there(positions);
                 let name = |name: &&str| match Some(*name) == main.as_deref() {
                     true => format!("{name} (your main)"),
                     false => name.to_string(),
@@ -2286,7 +2283,6 @@ impl MapView {
             ores: self.ores.clone(),
             bridges: map.bridges.clone(),
             positions: map.shared.intel.read(cx).positions.clone(),
-            main: map.main(cx).map(|(name, _)| name),
             hovered: (self.menu_of.map(|(system, _)| system).or(self.hovered))
                 .and_then(|s| map.chart.node(s)),
             picked: map.picked.and_then(|s| map.chart.node(s)),

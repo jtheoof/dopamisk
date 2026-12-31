@@ -289,6 +289,16 @@ impl Known {
         }
     }
 
+    /// Whether `other` says the same, in whatever order the logins are.
+    pub fn same_as(&self, other: &Known) -> bool {
+        match (self, other) {
+            (Known::Read(ours), Known::Read(theirs)) => {
+                ours.len() == theirs.len() && ours.iter().all(|l| theirs.contains(l))
+            }
+            _ => self == other,
+        }
+    }
+
     /// The login of the character so called.
     pub fn of(&self, name: &str) -> Option<&Login> {
         let same = |l: &&Login| l.name.eq_ignore_ascii_case(name);

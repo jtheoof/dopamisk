@@ -415,7 +415,7 @@ impl Files {
                     }
                     Err(e) => (f.loaded, f.problem) = (None, Some(e)),
                 }
-                f.order_menus(cx);
+                f.order_others(cx);
                 cx.notify();
             });
         })
@@ -455,14 +455,14 @@ impl Files {
         .detach();
     }
 
-    /// The menus have the characters in the same order.
-    fn order_menus(&self, cx: &mut Context<Self>) {
-        (self.shared.waypoints).update(cx, |w, cx| w.look_at_order(cx));
+    /// All other lists have the characters in the same order.
+    fn order_others(&self, cx: &mut Context<Self>) {
+        self.shared.lineup.update(cx, |l, cx| l.look(cx));
     }
 
     /// Put them in order by what's known now.
     fn arrange(&mut self, cx: &mut Context<Self>) {
-        self.order_menus(cx);
+        self.order_others(cx);
         self.births = Births::shared().known();
         if let Some(loaded) = &mut self.loaded {
             loaded.arrange(&self.births);

@@ -11,9 +11,12 @@
 //! [`Choices`] to hold one and keep it in step with the screen's state.
 //! A long list can be in named [`Group`]s.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Pixels,
-    RenderOnce, SharedString, Subscription, Window,
+    div, prelude::*, AnyElement, App, Context, DismissEvent, Entity, FocusHandle, Focusable,
+    IntoElement, Pixels, RenderOnce, SharedString, Subscription, Window,
 };
 use gpui_component::select::{Select, SelectDelegate, SelectEvent, SelectItem, SelectState};
 use gpui_component::{Icon, IndexPath, Sizable};
@@ -281,6 +284,20 @@ impl<V: Clone + PartialEq + 'static> SelectItem for Choice<V> {
 pub struct Choices<T: SelectItem + 'static> {
     state: Entity<SelectState<Groups<T>>>,
     groups: Vec<Group<T>>,
+    /// What has the keyboard while the list is closed.
+    field: FocusHandle,
+    /// The same items in another order, for once the list is closed.
+    waiting: Rc<RefCell<Option<Vec<Group<T>>>>>,
+}
+
+/// Whether all that differs is the order of the items.
+fn only_moved<T: PartialEq>(before: &[Group<T>], now: &[Group<T>]) -> bool {
+    let same = |a: &Group<T>, b: &Group<T>| {
+        a.title == b.title
+            && a.items.len() == b.items.len()
+            && a.items.iter().all(|item| b.items.contains(item))
+    };
+    before.len() == now.len() && before.iter().zip(now).all(|(a, b)| same(a, b))
 }
 
 impl<T: SelectItem + 'static> Choices<T> {
@@ -316,12 +333,25 @@ impl<T: SelectItem + PartialEq + Clone + 'static> Choices<T> {
                 }
             },
         );
+        let waiting: Rc<RefCell<Option<Vec<Group<T>>>>> = Rc::default();
+        let put = waiting.clone();
+        let closed = cx.subscribe_in(
+            &state,
+            window,
+            move |_, state, _: &DismissEvent, window, cx| {
+                if let Some(groups) = put.take() {
+                    state.update(cx, |s, cx| s.set_items(Groups(groups), window, cx));
+                }
+            },
+        );
         (
             Choices {
+                field: state.read(cx).focus_handle(cx),
                 state,
                 groups: Vec::new(),
+                waiting,
             },
-            sub,
+            Subscription::join(sub, closed),
         )
     }
 
@@ -351,9 +381,15 @@ impl<T: SelectItem + PartialEq + Clone + 'static> Choices<T> {
         T::Value: PartialEq,
     {
         if self.groups != groups {
+            let is_open = self.focus_handle(cx) != self.field;
+            // No row moves under the pointer.
+            let waits = is_open && only_moved(&self.groups, &groups);
             self.groups = groups.clone();
-            self.state
-                .update(cx, |s, cx| s.set_items(Groups(groups), window, cx));
+            self.waiting.replace(waits.then(|| groups.clone()));
+            if !waits {
+                self.state
+                    .update(cx, |s, cx| s.set_items(Groups(groups), window, cx));
+            }
         }
         let current = self.state.read(cx).selected_value().cloned();
         if current.as_ref() != selected {
@@ -362,5 +398,25 @@ impl<T: SelectItem + PartialEq + Clone + 'static> Choices<T> {
                 None => s.set_selected_index(None, window, cx),
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tells_a_new_order_from_new_items() {
+        let of =
+            |title: &str, items: &[&'static str]| Group::new(title.to_string(), items.to_vec());
+        let before = [of("General", &["Main"]), of("Characters", &["Ana", "Bram"])];
+        let moved = [of("General", &["Main"]), of("Characters", &["Bram", "Ana"])];
+        assert!(only_moved(&before, &moved));
+        let new = [
+            of("General", &["Main"]),
+            of("Characters", &["Bram", "Cleo"]),
+        ];
+        assert!(!only_moved(&before, &new));
+        assert!(!only_moved(&before, &moved[..1]));
     }
 }

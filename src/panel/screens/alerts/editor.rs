@@ -160,6 +160,9 @@ impl Editor {
                 this.sync(window, cx)
             }),
             cx.observe(&shared.logins, |_, _, cx| cx.notify()),
+            cx.observe_in(&shared.lineup, window, |this, _, window, cx| {
+                this.sync(window, cx)
+            }),
             cx.observe(&shared.eve, |_, _, cx| cx.notify()),
             cx.observe_in(&shared.regions, window, |this, _, window, cx| {
                 this.regions_changed(window, cx)
@@ -436,7 +439,8 @@ impl Editor {
                 Place::Character(name.clone())
             }
         };
-        names.sort();
+        let order = &self.shared.lineup.read(cx).order;
+        order.sort(&mut names, |n| n);
         names.dedup();
         let mut places = vec![
             Choice::new(Place::AnyCharacter, "Any Character of Yours"),
@@ -808,7 +812,8 @@ impl Editor {
                 };
                 let able = logins.iter().filter(|l| l.allows(Use::Docked));
                 let able: Vec<&str> = able.map(|l| l.name.as_str()).collect();
-                let without = without(&able, &characters);
+                let mut without = without(&able, &characters);
+                (self.shared.lineup.read(cx).order).sort(&mut without, |n| n);
                 let says = match &without[..] {
                     [] if !characters.is_empty() => return None,
                     [] => "A character without an EVE login counts as undocked.".to_string(),

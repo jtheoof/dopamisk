@@ -16,6 +16,7 @@ use crate::panel::kit::{
     colors, column, row, set_text, Act, Button, ButtonRow, Checkbox, Choice, Choices, Dropdown,
     FormRow, InputEvent, InputState, Note, Radios, Section, TextInput, Tip as _, Tone,
 };
+use crate::panel::lineup::Order;
 use crate::panel::screens::Shared;
 use crate::panel::theme::{self, size, tokens, InGame};
 use crate::panel::tokens::{Rgb, Seeds, PRESETS};
@@ -96,6 +97,9 @@ impl ThemePage {
         let mut subs = vec![
             pick,
             cx.observe_in(&shared.store, window, |this, _, window, cx| {
+                this.show(window, cx)
+            }),
+            cx.observe_in(&shared.lineup, window, |this, _, window, cx| {
                 this.show(window, cx)
             }),
             cx.subscribe_in(&name, window, |this, _, ev: &InputEvent, window, cx| {
@@ -382,8 +386,8 @@ impl ThemePage {
         while self.edits.len() < config.window_theme.custom.len() {
             self.edits.push(cx.focus_handle());
         }
-        self.who
-            .set(who(&config), Some(&followed(&config)), window, cx);
+        let who = who(&config, &self.shared.lineup.read(cx).order);
+        self.who.set(who, Some(&followed(&config)), window, cx);
         self.fill(false, window, cx);
         cx.notify();
     }
@@ -651,13 +655,9 @@ fn revealed(reveal: Rc<Cell<bool>>, scroll: ScrollHandle) -> impl IntoElement {
     .inset_0()
 }
 
-/// Who can be followed: the main, and the others Dopamisk knows.
-fn who(config: &Config) -> Vec<Choice<Option<String>>> {
-    let main = match &config.main_character {
-        Some(name) => format!("{name} (Main)"),
-        None => "Main".into(),
-    };
-    let mut all = vec![Choice::new(None, main)];
+/// Who can be followed: the main, and the others Dopamisk knows, in the order
+/// of the Characters page.
+fn who(config: &Config, order: &Order) -> Vec<Choice<Option<String>>> {
     let is_main = |name: &str| {
         (config.main_character.as_deref()).is_some_and(|main| main.eq_ignore_ascii_case(name))
     };
@@ -667,8 +667,16 @@ fn who(config: &Config) -> Vec<Choice<Option<String>>> {
         let other = config.window_theme.follow.as_ref()?;
         (!config.characters.contains(other)).then_some(other)
     }));
-    all.extend((names.into_iter()).map(|name| Choice::new(Some(name.clone()), name.clone())));
-    all
+    names.extend(&config.main_character);
+    order.sort(&mut names, |name| name);
+    // Whoever that will be.
+    let nobody = config.main_character.is_none();
+    let main = nobody.then(|| Choice::new(None, "Main"));
+    let names = names.into_iter().map(|name| match is_main(name) {
+        true => Choice::new(None, format!("{name} (Main)")),
+        false => Choice::new(Some(name.clone()), name.clone()),
+    });
+    main.into_iter().chain(names).collect()
 }
 
 /// The one that's followed or would be, as [`who`] has it: None for the main.
@@ -714,11 +722,13 @@ mod tests {
         let mut config = Config::build_default(1920, 1080);
         config.main_character = Some("Ana Prime".into());
         config.characters = vec!["Ana Prime".into(), "Bram Testpilot".into()];
+        let order = ["Bram Testpilot", "Ana Prime", "Cleo Prime"].map(String::from);
+        let order = Order::from(order.to_vec());
         let labels = |config: &Config| -> Vec<String> {
-            let all = who(config).into_iter();
+            let all = who(config, &order).into_iter();
             all.map(|c| c.label.to_string()).collect()
         };
-        assert_eq!(labels(&config), ["Ana Prime (Main)", "Bram Testpilot"]);
+        assert_eq!(labels(&config), ["Bram Testpilot", "Ana Prime (Main)"]);
         config.window_theme.follow = Some("Cleo Prime".into());
         assert_eq!(labels(&config)[2], "Cleo Prime");
         assert_eq!(followed(&config).as_deref(), Some("Cleo Prime"));
@@ -726,6 +736,8 @@ mod tests {
         config.window_theme.follow = Some("ana prime".into());
         assert_eq!(followed(&config), None);
         assert_eq!(labels(&config).len(), 2);
+        config.main_character = None;
+        assert_eq!(labels(&config)[0], "Main");
     }
 
     #[test]

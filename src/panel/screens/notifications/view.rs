@@ -35,6 +35,7 @@ use crate::panel::kit::{
     content_size, frame, icons, Bell, Button, CheckItem, CheckLine, CheckList, Checked,
     ContextMenu, Foot, Groups, InputEvent, InputState, Link, MenuItem, Note, TextInput, Tone,
 };
+use crate::panel::lineup::stay;
 use crate::panel::pilots::{Drawn, Known, Viewer};
 use crate::panel::routes;
 use crate::panel::screens::intel_pictures::{self, Pictured};
@@ -79,6 +80,8 @@ pub struct NotificationsView {
     characters: Entity<CheckList>,
     /// Those in its list, in order.
     listed: Vec<u64>,
+    /// They're in another order, once it's closed.
+    waits: bool,
     rows: Rows<Line>,
     /// Those in the list, to keep the ones that say the same.
     lines: HashMap<usize, Rc<Line>>,
@@ -137,6 +140,11 @@ impl NotificationsView {
             cx.subscribe(&characters, |this, _, ev: &Checked, cx| {
                 this.character_checked(*ev, cx)
             }),
+            cx.observe(&characters, |this, list, cx| {
+                if !list.read(cx).is_open() && std::mem::take(&mut this.waits) {
+                    this.show_characters(cx);
+                }
+            }),
             cx.observe(&shared.eve, |this, _, cx| this.changed(cx)),
             cx.observe(&shared.store, |this, _, cx| this.configured(cx)),
             cx.observe(&shared.logins, |this, _, cx| this.update(cx)),
@@ -174,6 +182,7 @@ impl NotificationsView {
             kinds_open: HashSet::new(),
             characters,
             listed: Vec::new(),
+            waits: false,
             lines: HashMap::new(),
             counts: Listed::default(),
             open: HashMap::new(),
@@ -382,7 +391,11 @@ impl NotificationsView {
     /// The Characters field and its list.
     fn show_characters(&mut self, cx: &mut Context<Self>) {
         let known = self.shared.pilots.read(cx);
-        let who = able(&self.shared.logins.read(cx).known);
+        let mut who = able(&self.shared.logins.read(cx).known);
+        self.waits = self.characters.read(cx).is_open()
+            && stay(&mut who, |who| {
+                self.listed.iter().position(|id| *id == who.id)
+            });
         let left_out = &self.own.left_out_characters;
         let lines = who.iter().map(|who| {
             CheckItem::Line(CheckLine {
@@ -757,6 +770,7 @@ impl NotificationsView {
                 known,
                 who: &who,
                 own: &this.own,
+                order: &this.shared.lineup.read(cx).order,
                 unseen: &this.unseen,
                 now: now(),
                 narrow,

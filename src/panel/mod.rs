@@ -20,6 +20,7 @@
 //!   EVE's Neocom.
 //! - `order`: the order of the features' icons, there and in the Main
 //!   Window.
+//! - `lineup`: the order of the player's characters, in every list of them.
 //! - `logins`: who is logged in with EVE, and logging in and out.
 //! - `structures`: the structures of the systems looked at on the map.
 //! - `waypoints`: setting destinations in the game, and how it went.
@@ -104,6 +105,7 @@ mod intel_sources;
 mod kit;
 mod layer;
 mod leave;
+mod lineup;
 #[cfg(test)]
 mod literals;
 mod logins;

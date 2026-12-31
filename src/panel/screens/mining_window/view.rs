@@ -39,6 +39,7 @@ use crate::panel::kit::{
     Choice, Choices, ContextMenu, InputState, Legend, Link, Note, Page, Part, Table, TableCell,
     TableColumn, TableScroll, Tabs, Tip as _, Tone, Truncated, ROW,
 };
+use crate::panel::lineup::stay;
 use crate::panel::mining::{Mining, FULL, SITES};
 use crate::panel::pilots::{Drawn, Viewer};
 use crate::panel::screens::ore_prices::OrePrices;
@@ -171,6 +172,10 @@ impl MiningWindowView {
             }),
             cx.observe(&state, |this, _, cx| this.look(cx)),
             cx.observe(&shared.store, |this, _, cx| this.look(cx)),
+            cx.observe_in(&shared.lineup, window, |this, _, window, cx| {
+                this.look(cx);
+                this.sync_fields(window, cx);
+            }),
             // The portraits' and the ores' pictures.
             cx.observe(&shared.pilots, |_, _, cx| cx.notify()),
         ];
@@ -220,6 +225,8 @@ impl MiningWindowView {
                 names.push(miner.of.name.clone());
             }
         }
+        let order = &self.shared.lineup.read(cx).order;
+        order.sort(&mut names, |n| n);
         let names = names.into_iter().map(|n| Choice::new(n.clone(), n));
         self.whose.set(names.collect(), None, window, cx);
         for (who, (field, _)) in &self.sizes {
@@ -324,6 +331,7 @@ impl MiningWindowView {
         }
         let sorts = &self.shared.config(cx).mining;
         Ore::sort(&mut ores, sorts.ores);
+        (self.shared.lineup.read(cx).order).sort(&mut miners, |m| &m.of.name);
         Miner::sort(&mut miners, sorts.miners);
         let tab = tabs.iter().position(|tab| Some(tab.id) == id);
         let is_same = tab.map(|i| tabs[i].id) == self.shown.tabs.get(self.shown.tab).map(|t| t.id);
@@ -1344,11 +1352,6 @@ fn which_of(mining: &Mining) -> Option<usize> {
 fn asks_whose(crew: &Crew) -> Option<String> {
     let m3 = short(volume(crew.asking.as_ref()?));
     Some(format!("Whose hold is this? {m3} m³ of ore"))
-}
-
-/// Those there were stay where they were, and new ones come after them.
-fn stay<T>(all: &mut [T], place: impl Fn(&T) -> Option<usize>) {
-    all.sort_by_key(|one| place(one).unwrap_or(usize::MAX));
 }
 
 /// "18:04", EVE time.

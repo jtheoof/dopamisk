@@ -54,6 +54,7 @@ use super::history::{Arrival, Place};
 use super::intel::Intel;
 use super::intel_sources::IntelSources;
 use super::kit::Groups;
+use super::lineup::Lineup;
 use super::logins::Logins;
 use super::mining::Mining;
 use super::pilots::Known;
@@ -258,6 +259,8 @@ pub struct Shared {
     pub happened: Entity<Happened>,
     /// Who is logged in with EVE.
     pub logins: Entity<Logins>,
+    /// The order of my characters, in every list of them.
+    pub lineup: Entity<Lineup>,
     /// Who's a friend, and who isn't.
     pub standings: Entity<Standings>,
     /// What EVE notifies my characters of.

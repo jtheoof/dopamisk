@@ -264,7 +264,9 @@ impl Assets {
 
     fn logins_changed(&mut self, cx: &mut Context<Self>) {
         let known = self.shared.logins.read(cx).known.clone();
-        if known == self.logins {
+        if known.same_as(&self.logins) {
+            // Maybe in another order.
+            self.logins = known;
             return;
         }
         self.logins = known;

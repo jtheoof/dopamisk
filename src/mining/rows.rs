@@ -460,14 +460,16 @@ impl Miner {
         }
     }
 
+    /// They come in the characters' order: that's the one by miner, and of
+    /// those that are the same in another column.
     pub fn sort(all: &mut [Miner], sort: Sort<MinerColumn>) {
-        all.sort_by(|a, b| {
-            let by = match sort.by {
-                MinerColumn::Pilot => sort.words(&a.of.name, &b.of.name),
-                MinerColumn::Ship => sort.words(a.ship.unwrap_or(""), b.ship.unwrap_or("")),
-                by => sort.order(a.number(by), b.number(by)),
-            };
-            by.then_with(|| a.of.name.cmp(&b.of.name))
+        if sort.by == MinerColumn::Pilot && sort.largest_first {
+            all.reverse();
+        }
+        all.sort_by(|a, b| match sort.by {
+            MinerColumn::Pilot => Ordering::Equal,
+            MinerColumn::Ship => sort.words(a.ship.unwrap_or(""), b.ship.unwrap_or("")),
+            by => sort.order(a.number(by), b.number(by)),
         });
     }
 }
@@ -568,6 +570,23 @@ mod tests {
         assert_eq!(names(&all), ["Arkonor", "Veldspar", "Bistot"]);
         Ore::sort(&mut all, usual.picked(OreColumn::Ore));
         assert_eq!(names(&all), ["Arkonor", "Bistot", "Veldspar"]);
+    }
+
+    #[test]
+    fn miners_that_are_the_same_stay_in_order() {
+        let mut all = ["Cleo", "Ana", "Bram"].map(|name| Miner {
+            of: Miner::who(name.into()),
+            ship: Some("Hulk"),
+            hold: None,
+        });
+        let names = |all: &[Miner]| all.iter().map(|m| m.of.name.clone()).collect::<Vec<_>>();
+        let by = |by, largest_first| Sort { by, largest_first };
+        Miner::sort(&mut all, by(MinerColumn::Ship, false));
+        assert_eq!(names(&all), ["Cleo", "Ana", "Bram"]);
+        Miner::sort(&mut all, by(MinerColumn::Pilot, false));
+        assert_eq!(names(&all), ["Cleo", "Ana", "Bram"], "not by name");
+        Miner::sort(&mut all, by(MinerColumn::Pilot, true));
+        assert_eq!(names(&all), ["Bram", "Ana", "Cleo"]);
     }
 
     #[test]
