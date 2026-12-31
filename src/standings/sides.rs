@@ -4,6 +4,7 @@
 
 use super::{Flag, Standing, Standings};
 use crate::intel::state::Found;
+use std::collections::BTreeMap;
 
 /// How many there are, by side.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -30,14 +31,15 @@ impl Standings {
     pub fn crowd<'a>(&self, there: impl Iterator<Item = &'a Found> + Clone) -> Crowd {
         let (mut pilots, mut ships, mut friends) = (0, 0, 0);
         let mut alarm = false;
+        // Two may have told of the same type.
+        let mut types: BTreeMap<u32, u32> = BTreeMap::new();
         for found in there.clone() {
             match found {
                 Found::Pilot { id, .. } if self.is_friend(*id) => friends += 1,
                 Found::Pilot { .. } => pilots += 1,
                 Found::Others(n) => pilots += n,
                 Found::Ship { ship, count } => {
-                    let count = (*count).max(1);
-                    ships += count - self.whose(there.clone(), *ship, count).friends;
+                    *types.entry(*ship).or_default() += (*count).max(1);
                 }
                 Found::Kill { victim, .. } => {
                     alarm |= victim.as_ref().is_some_and(|(id, _)| self.is_friend(*id));
@@ -45,6 +47,9 @@ impl Standings {
                 Found::Gate { .. } | Found::NoVisual => {}
                 _ => alarm = true,
             }
+        }
+        for (ship, count) in types {
+            ships += count - self.whose(there.clone(), ship, count).friends;
         }
         Crowd {
             // The same ones, told twice.

@@ -147,7 +147,14 @@ impl Popup {
                     others += n;
                     others_said.push(dated);
                 }
-                Found::Ship { ship, count } => ships.push((dated, *ship, (*count).max(1))),
+                Found::Ship { ship, count } => {
+                    let count = (*count).max(1);
+                    // Two may have told of the same type.
+                    match ships.iter_mut().find(|s| s.1 == *ship) {
+                        Some(same) => same.2 += count,
+                        None => ships.push((dated, *ship, count)),
+                    }
+                }
                 Found::GateCamp => alert("Gate camp"),
                 Found::Bubbles => alert("Bubbles"),
                 Found::Spike => alert("Spike"),

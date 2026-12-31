@@ -2150,7 +2150,9 @@ with the same bell, crossed out always, but the bell itself only on the
 row pointed at or with the keyboard in it: elsewhere in that list a bell
 says an alert asked for the row. Pressing it doesn't press the row. Without
 intel it says "No hostiles" in `positive`, or "Unknown". Reads come every
-few seconds, so they open no card by themselves.
+few seconds, so they open no card by themselves. Once the read is old, those
+it named stay on its line with its age, also when somebody else is reported
+there.
 
 **Hostiles in the player's own Local**, as Threats counts them, show like
 those of a watched system: the tower with its eye full, and on the card
