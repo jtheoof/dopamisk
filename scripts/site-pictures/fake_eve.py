@@ -1,4 +1,4 @@
-# A made-up EVE inside the box: it only knows which ship the made-up characters fly, in the box for the Notifications window what it told them, in the one for Contracts those, and in the one for Opportunities their corporations' projects. Its key is made here, at each start.
+# A made-up EVE inside the box: it only knows which ship the made-up characters fly, in the box for the Notifications window what it told them, in the one for Contracts those, in the one for the Intel Scanner a Local full of pilots, and in the one for Opportunities their corporations' projects. Its key is made here, at each start.
 import json, os, sys, time, base64, http.server, pathlib
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 from cryptography.hazmat.primitives import hashes
@@ -47,6 +47,9 @@ if os.environ.get("THEME") == "contracts":
 if os.environ.get("THEME") == "notifications":
     import notifications as notes
     import personal
+pilots = None
+if os.environ.get("THEME") == "scanner":
+    import local as pilots
 projects = None
 if os.environ.get("THEME") == "opportunities":
     import opportunities as projects
@@ -98,6 +101,8 @@ class H(http.server.BaseHTTPRequestHandler):
             return s.out(200, notes.told(p[-2]))
         if notes and (said := personal.get(p)) is not None:
             return s.out(200, said)
+        if pilots and (said := pilots.get(p)) is not None:
+            return s.out(200, said)
         if p[-1] == "ship":
             return s.out(200, dict(ship_item_id=1, ship_name="Example", ship_type_id=SHIP[p[-2]]))
         s.out(404, dict(error="not here"))
@@ -106,6 +111,10 @@ class H(http.server.BaseHTTPRequestHandler):
         d = s.rfile.read(int(s.headers.get("content-length", 0))).decode()
         if notes and s.path.split("?")[0].rstrip("/").endswith("/names"):
             return s.out(200, notes.names(json.loads(d)))
+        if pilots and "/oauth/" not in s.path and (d.startswith("[")):
+            said = pilots.post(s.path.split("?")[0].rstrip("/"), json.loads(d))
+            if said is not None:
+                return s.out(200, said)
         told = projects and projects.post(s.path.split("?")[0].rstrip("/"), d)
         if told:
             return s.out(200, told)

@@ -379,6 +379,12 @@ pub mod size {
     pub const SWATCH: Pixels = px(10.);
     /// A ship in it, as big as on the map.
     pub const SHIP: Pixels = px(16.);
+    /// The scanner's table: the flag's column, a bar and how high it is, and
+    /// the picture of a ship.
+    pub const FLAG_COLUMN: Pixels = px(28.);
+    pub const SPLIT_BAR: Pixels = px(112.);
+    pub const SPLIT_BAR_H: Pixels = px(8.);
+    pub const CELL_PICTURE: Pixels = px(22.);
     /// The scanner's totals, beside the pilots, and above them in a
     /// window narrower than `NARROW`.
     pub const TOTALS_W: Pixels = px(220.);

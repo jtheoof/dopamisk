@@ -210,7 +210,7 @@ impl Loader<'_> {
         let alliances: HashSet<u64> = ids
             .iter()
             .filter_map(|&id| self.ask.memory.stats(id, now()))
-            .flat_map(|s| s.affiliates.into_iter().map(|(id, _)| id))
+            .flat_map(|s| s.fights_alongside().collect::<Vec<_>>())
             .collect();
         if alliances.is_empty() || self.ask.is_stopped() {
             return;

@@ -14,7 +14,7 @@ use crate::pilots;
 use crate::scanner::clipboard::{Clipboard, Put};
 use crate::scanner::dscan::{distance, Filter, Section};
 use crate::scanner::picture::{Colours, Look, Picture, Table};
-use crate::scanner::pilots::{Column, Roster, Total};
+use crate::scanner::pilots::{sorted_by, Column, Roster, Total};
 use crate::scanner::thousands;
 use crate::text_render::TextFont;
 
@@ -34,10 +34,7 @@ impl Scanner {
         let mut columns = self.columns(cx);
         columns.retain(|c| *c != Column::Standing);
         // Sorted here: the rows shown may be in an order from before.
-        let order = match self.sort(cx) {
-            (Column::Standing, _) => (Column::Danger, true),
-            order => order,
-        };
+        let order = sorted_by(&columns, self.sort(cx));
         let Some(scan) = self.scan() else { return };
         let id = scan.id;
         let picture = Picture {

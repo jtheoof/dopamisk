@@ -168,6 +168,15 @@ if [ "${THEME:-}" = opportunities ]; then
     shot opportunities-narrow "$W"
     exit
 fi
+if [ "${THEME:-}" = scanner ]; then
+    python3 -I /kit/local.py "$HOME"
+    panel
+    wl-copy <"$HOME/local.txt"
+    open 166 Scanner
+    size "$W" 1100 480
+    . /kit/scanner.sh
+    exit
+fi
 if [ -n "${THEME:-}" ]; then
     panel
     open 254 Mining

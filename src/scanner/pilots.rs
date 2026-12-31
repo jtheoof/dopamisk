@@ -7,7 +7,7 @@ use super::thousands;
 use crate::eve_api::Affiliation;
 use crate::eve_data::types;
 use crate::pilots::ask::Details;
-use crate::pilots::stats::{self, Stats};
+use crate::pilots::stats::{self, Space, Stats, GROUPS};
 use crate::pilots::tags::Mark;
 use crate::pilots::Page;
 use crate::standings::{sides, Flag, Standing, Standings};
@@ -15,6 +15,8 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 const DAY: i64 = 24 * 3600;
+/// Ships shown of a pilot's.
+pub const SHIPS: usize = 5;
 
 /// A corporation or an alliance.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,6 +199,7 @@ pub enum Column {
     Tags,
     Cynos,
     FleetCommander,
+    GroupSize,
     Space,
     RecentShips,
     TopShips,
@@ -206,23 +209,24 @@ pub enum Column {
 
 impl Column {
     /// In the order they're first listed.
-    pub const ALL: [Column; 20] = [
+    pub const ALL: [Column; 21] = [
         Column::Standing,
         Column::Pilot,
         Column::Corporation,
         Column::Alliance,
         Column::Tags,
         Column::Danger,
+        Column::RecentShips,
         Column::Gang,
-        Column::Solo,
         Column::Kills,
         Column::Losses,
-        Column::RecentShips,
         Column::Age,
+        Column::Solo,
         Column::Security,
+        Column::GroupSize,
+        Column::Space,
         Column::Cynos,
         Column::FleetCommander,
-        Column::Space,
         Column::TopShips,
         Column::Affiliates,
         Column::Partners,
@@ -230,7 +234,7 @@ impl Column {
     ];
 
     /// How many of `ALL` show until the user chooses.
-    const SHOWN: usize = 13;
+    const SHOWN: usize = 11;
 
     pub fn defaults() -> Vec<Column> {
         Self::ALL[..Self::SHOWN].to_vec()
@@ -254,6 +258,7 @@ impl Column {
             Column::Tags => "tags",
             Column::Cynos => "cynos",
             Column::FleetCommander => "fleet-commander",
+            Column::GroupSize => "group-size",
             Column::Space => "space",
             Column::RecentShips => "recent-ships",
             Column::TopShips => "top-ships",
@@ -301,6 +306,7 @@ impl Column {
             Column::Tags => "Tags",
             Column::Cynos => "Cynos",
             Column::FleetCommander => "FC Score",
+            Column::GroupSize => "Group Size",
             Column::Space => "Space",
             Column::RecentShips => "Recent Ships",
             Column::TopShips => "Top Ships",
@@ -326,7 +332,8 @@ impl Column {
             Column::Tags => "What zKillboard tags the pilot with",
             Column::Cynos => "Ships lost with a cyno fitted",
             Column::FleetCommander => "How likely the pilot commands fleets",
-            Column::Space => "Where most of the pilot's kills are",
+            Column::GroupSize => "Kills by how many took part",
+            Column::Space => "Kills by kind of space",
             Column::RecentShips => "Ships flown and lost lately",
             Column::TopShips => "Ships flown and lost most",
             Column::Affiliates => "Alliances the pilot fights alongside",
@@ -638,7 +645,15 @@ impl Roster {
             Column::Tags => some(stats?.marks().len() as u32),
             Column::RecentShips => some(uses(&stats?.recent_ships)),
             Column::TopShips => some(uses(&stats?.top_ships)),
-            Column::Affiliates => some(stats?.affiliates.iter().map(|a| a.1).sum()),
+            Column::Affiliates => some(stats?.fights_alongside().count() as u32),
+            // From alone to with many.
+            Column::GroupSize => {
+                let sizes = stats?.group_sizes;
+                let sizes = sizes.map(u64::from);
+                let all: u64 = sizes.iter().sum();
+                let sum: u64 = (0..).zip(sizes).map(|(i, n)| i * n).sum();
+                (all > 0).then_some(Key::Number(sum as f64 / all as f64))
+            }
             Column::Partners => Some(Key::Number(pilot.partners?.0 as f64)),
             _ => match self.cell(pilot, column, now) {
                 Cell::Text(text) => Some(Key::Text(text.to_lowercase())),
@@ -737,17 +752,17 @@ impl Roster {
                 stats.cynos.all, stats.cynos.covert
             )),
             Column::FleetCommander => count(stats.fleet_commander).filter(|n| n != "0"),
-            Column::Space => stats.space.first().map(|&(space, kills)| {
-                let all: u32 = stats.space.iter().map(|s| s.1).sum();
-                format!("{} {}%", space.name(), kills * 100 / all.max(1))
-            }),
+            Column::GroupSize | Column::Space => {
+                let parts = parts(column, stats);
+                let all = parts.iter().map(|p| u64::from(p.1)).sum();
+                let most = parts.into_iter().rev().max_by_key(|p| p.1);
+                most.map(|(name, kills)| format!("{name}: {}", percent(kills, all)))
+            }
             Column::RecentShips => Some(ships(&stats.recent_ships)),
             Column::TopShips => Some(ships(&stats.top_ships)),
             Column::Affiliates => Some(list(
-                stats
-                    .affiliates
-                    .iter()
-                    .filter_map(|(id, _)| self.names.get(id))
+                (stats.fights_alongside())
+                    .filter_map(|id| self.names.get(&id))
                     .map(String::as_str),
             )),
             _ => None,
@@ -831,11 +846,55 @@ fn uses(ships: &[stats::Ship]) -> u32 {
     ships.iter().map(|s| s.kills + s.losses).sum()
 }
 
+/// The kills in a column that's drawn as a bar, by what it splits them by, in
+/// the order of the bar. Only what there is.
+pub fn parts(column: Column, stats: &Stats) -> Vec<(&'static str, u32)> {
+    let mut parts: Vec<(&str, u32)> = match column {
+        Column::GroupSize => {
+            let names = GROUPS.iter().map(|(name, _)| *name);
+            names.zip(stats.group_sizes).collect()
+        }
+        Column::Space => {
+            let of = |space| stats.space.iter().find(|(s, _)| *s == space);
+            let all = Space::ALL.iter();
+            all.filter_map(|(space, _)| Some((space.name(), of(*space)?.1)))
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    parts.retain(|(_, kills)| *kills > 0);
+    parts
+}
+
+/// What pilots are sorted by, `by` if it's one of `columns`: nothing else
+/// would say why they're in that order.
+pub fn sorted_by(columns: &[Column], by: (Column, bool)) -> (Column, bool) {
+    if columns.contains(&by.0) {
+        by
+    } else if columns.contains(&Column::Danger) {
+        (Column::Danger, true)
+    } else {
+        (Column::Pilot, false)
+    }
+}
+
+/// "71%", and "<1%" for what's there but rounds to none.
+pub fn percent(part: u32, all: u64) -> String {
+    let all = all.max(1);
+    match (u64::from(part) * 100 + all / 2) / all {
+        0 if part > 0 => "<1%".into(),
+        // Not all of them.
+        100 if u64::from(part) < all => "99%".into(),
+        n => format!("{n}%"),
+    }
+}
+
 fn ships(ships: &[stats::Ship]) -> String {
     let data = types();
     list(
         ships
             .iter()
+            .take(SHIPS)
             .filter_map(|s| data.get(s.type_id))
             .map(|t| t.name.as_str()),
     )
@@ -1103,6 +1162,8 @@ mod tests {
                 losses: 0,
             }],
             affiliates: vec![(9, 5), (10, 1)],
+            group_sizes: [1, 0, 0, 1588],
+            space: vec![(Space::Nullsec, 900), (Space::Highsec, 689)],
             associates: vec![1, 77],
             ..Stats::default()
         };
@@ -1123,6 +1184,8 @@ mod tests {
             (Column::Tags, "Cyno (4), FC (High)"),
             (Column::RecentShips, "Sabre"),
             (Column::Affiliates, "Friends"),
+            (Column::GroupSize, "10 or more: 99%"),
+            (Column::Space, "Null: 57%"),
             (Column::Age, "2 years"),
             (Column::Security, "-0.0"),
             (Column::Partners, "A (2)"),
@@ -1242,6 +1305,35 @@ mod tests {
         for column in Column::ALL {
             assert_eq!(Column::from_key(column.key()), Some(column));
         }
+    }
+
+    #[test]
+    fn is_sorted_by_what_shows() {
+        let by = (Column::Kills, false);
+        let shown = |columns: &[Column]| sorted_by(columns, by);
+        assert_eq!(shown(&[Column::Pilot, Column::Kills]), by);
+        let danger = [Column::Pilot, Column::Danger];
+        assert_eq!(shown(&danger), (Column::Danger, true));
+        assert_eq!(shown(&[Column::Pilot]), (Column::Pilot, false));
+    }
+
+    #[test]
+    fn bars_have_what_there_is() {
+        let stats = Stats {
+            group_sizes: [1, 0, 0, 1588],
+            space: vec![(Space::Nullsec, 900), (Space::Highsec, 689)],
+            ..Stats::default()
+        };
+        let sizes = parts(Column::GroupSize, &stats);
+        assert_eq!(sizes, [("Solo", 1), ("10 or more", 1588)]);
+        assert_eq!(parts(Column::Space, &stats), [("High", 689), ("Null", 900)]);
+        assert!(parts(Column::Kills, &stats).is_empty());
+        assert_eq!(percent(1, 1589), "<1%");
+        assert_eq!(
+            (percent(796, 1000), percent(999, 1000)),
+            ("80%".into(), "99%".into())
+        );
+        assert_eq!((percent(0, 0), percent(5, 5)), ("0%".into(), "100%".into()));
     }
 
     #[test]

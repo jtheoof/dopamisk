@@ -2,39 +2,50 @@
 //! the parts of a d-scan.
 
 use gpui::{
-    div, prelude::*, uniform_list, AnyElement, App, Context, ElementId, Entity, FocusHandle,
-    IntoElement, Pixels, Render, ScrollHandle, SharedString, Subscription, UniformListScrollHandle,
-    Window,
+    div, prelude::*, uniform_list, AnyElement, App, Context, ElementId, Entity, FocusHandle, Hsla,
+    IntoElement, Pixels, Render, ScrollHandle, SharedString, Subscription, Task,
+    UniformListScrollHandle, Window,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
 
 use super::{Content, Scan, Scanner};
+use crate::eve_data;
 use crate::panel::kit::{
-    column, fit_column, flag, frame, icons, middle, scroll_by_key, Act, ActLine, Badge, Button,
-    ButtonRow, GroupHeader, InputEvent, InputState, NameLink, Note, Radios, Spinner, Table,
-    TableCell, TableColumn, TableScroll, Tabs, Tip as _, Tone, Truncated,
+    column, fit_column, flag, frame, icons, middle, picture, scroll_by_key, split_bar, Act,
+    ActLine, Badge, Button, ButtonRow, GroupHeader, InputEvent, InputState, Legend, NameLink, Note,
+    Radios, Spinner, Table, TableCell, TableColumn, TableScroll, Tabs, Tip as _, Tone, Truncated,
 };
+use crate::panel::pilots::{Drawn, Viewer};
+use crate::panel::screens::intel_pictures::{look, Pictured};
 use crate::panel::screens::intel_rows::{on_zkillboard, options_label};
 use crate::panel::screens::Shared;
 use crate::panel::theme::{self, color, size, text, tokens};
-use crate::panel::tokens::{Tokens, HELD_SHIP};
+use crate::panel::tokens::{Rgb, Tokens, HELD_SHIP};
 use crate::pilots;
-use crate::pilots::stats::Stats;
+use crate::pilots::pictures::Picture;
+use crate::pilots::stats::{Ship, Space, Stats, GROUPS};
 use crate::pilots::tags::Mark;
 use crate::pilots::Page;
 use crate::scanner::dscan::{distance, DScan, Filter, Line, Section};
 use crate::scanner::parse::Copied;
-use crate::scanner::pilots::{Cell, Column, Roster, Total};
+use crate::scanner::pilots::{parts, percent, Cell, Column, Pilot, Roster, Total, SHIPS};
 use crate::scanner::thousands;
 use crate::standings::sides;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 /// The lines shown of a part of a d-scan that lists things one by one.
 const LINES: usize = 100;
 pub(super) const DSCAN_LINK: &str = "Generate dscan.info Link";
 /// The same, for a scan that has one.
 const DSCAN_LINK_AGAIN: &str = "Copy dscan.info Link";
+/// Rows beyond those in sight, on either side, that get their pictures.
+const AHEAD: usize = 10;
+/// How strong `primary` is for each of [`GROUPS`]: the more there are, the
+/// less one did.
+const GROUP_INKS: [f32; GROUPS.len()] = [1., 0.7, 0.45, 0.25];
 /// The group of a line: what's faint isn't on the lit up one.
 pub(super) const LINE: &str = "line";
 
@@ -63,6 +74,11 @@ pub struct ScannerView {
     /// came since may need them wider.
     widths: Vec<(Column, Pixels)>,
     stale: bool,
+    /// The rows of the table drawn last, and while it looks which are.
+    drawn: Rc<RefCell<Vec<usize>>>,
+    looking: Option<Task<()>>,
+    /// How many pixels a side those have.
+    side: u32,
     totals_focus: FocusHandle,
     parts_focus: FocusHandle,
     _subs: Vec<Subscription>,
@@ -88,7 +104,7 @@ impl ScannerView {
             // The pictures of ships.
             cx.observe(&shared.pilots, |this, _, cx| {
                 let scan = this.state.read(cx).scan();
-                if scan.is_some_and(|s| s.held.is_some()) {
+                if scan.is_some_and(|s| s.held.is_some()) || this.has_pilots(cx) {
                     cx.notify();
                 }
             }),
@@ -115,10 +131,19 @@ impl ScannerView {
             looked: Looked::default(),
             widths: Vec::new(),
             stale: true,
+            drawn: Rc::default(),
+            looking: None,
+            side: side(window),
             totals_focus: cx.focus_handle().tab_stop(true),
             parts_focus: cx.focus_handle().tab_stop(true),
             _subs: subs,
         }
+    }
+
+    /// Whether pilots are shown.
+    pub(super) fn has_pilots(&self, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        !state.options && roster(state).is_some()
     }
 
     /// A scan is as it was left, if it isn't the one that was shown.
@@ -270,12 +295,27 @@ impl ScannerView {
         let columns = state.columns(cx);
         let mut widths = Vec::new();
         for (i, &column) in columns.iter().enumerate() {
-            let drawn = column == Column::Standing;
+            if column == Column::Standing {
+                widths.push((column, size::FLAG_COLUMN));
+                continue;
+            }
+            // How wide what's drawn there gets, if it isn't words.
+            let art = match column {
+                Column::RecentShips | Column::TopShips if state.has_pictures(cx) => {
+                    Some(size::CELL_PICTURE * SHIPS as f32 + size::S2 * (SHIPS - 1) as f32)
+                }
+                Column::GroupSize | Column::Space => Some(size::SPLIT_BAR),
+                _ => None,
+            };
+            let drawn = art.is_some();
             let cells = roster.order.iter().filter(|_| !drawn).map(|&p| {
                 let cell = roster.row_cell(&roster.pilots[p], &columns, i, now);
                 SharedString::from(cell.text().to_string())
             });
             let mut width = fit_column(column.title(), cells, window, cx);
+            if let Some(art) = art {
+                width = width.max(art + size::S8 * 2.);
+            }
             if column == Column::Tags {
                 width = width.max(tags_column(roster, window, cx));
             }
@@ -311,11 +351,12 @@ impl ScannerView {
             .widths
             .iter()
             .map(|&(column, width)| {
-                let c = TableColumn::new(column.title(), width).tip(column.help());
-                if column.is_number() {
-                    c.right()
-                } else {
-                    c
+                let c = TableColumn::new(column.title(), width);
+                match column {
+                    // Its title isn't there to be read.
+                    Column::Standing => c.untitled().tip("Standing"),
+                    _ if column.is_number() => c.right().tip(column.help()),
+                    _ => c.tip(column.help()),
                 }
             })
             .collect();
@@ -333,12 +374,17 @@ impl ScannerView {
         );
         let view = cx.weak_entity();
         let shown = columns.clone();
+        self.drawn.borrow_mut().clear();
+        let drawn = self.drawn.clone();
         let table = Table::new(
             "pilots",
             table_columns,
             roster.order.len(),
             &self.looked.scroll,
             move |row, col, window, cx| {
+                if col == 0 {
+                    drawn.borrow_mut().push(row);
+                }
                 let look = (&*window, &*cx);
                 cell(draw.read(cx), row, &shown, col, now, look)
             },
@@ -794,6 +840,14 @@ fn cell(
         (Column::Tags, Cell::Text(_)) if pilot.stats().is_some() => {
             badges(row, pilot.stats().unwrap_or(&Stats::default()), window, cx)
         }
+        (column @ (Column::RecentShips | Column::TopShips), Cell::Text(_))
+            if state.has_pictures(cx) =>
+        {
+            ship_pictures(state, row, column, pilot, window, cx)
+        }
+        (column @ (Column::GroupSize | Column::Space), Cell::Text(_)) => {
+            split(row, column, pilot, window, cx)
+        }
         (column, Cell::Text(text)) => match pilot.page(column) {
             Some((page, name)) => TableCell::Link {
                 text: text.into(),
@@ -805,6 +859,96 @@ fn cell(
         (_, Cell::Empty) => TableCell::Empty,
         (_, other) => TableCell::Secondary(other.text().to_string().into()),
     }
+}
+
+fn ships_of(pilot: &Pilot, column: Column) -> &[Ship] {
+    let ships = pilot.stats().map(|stats| match column {
+        Column::RecentShips => &stats.recent_ships[..],
+        Column::TopShips => &stats.top_ships[..],
+        _ => &[],
+    });
+    let ships = ships.unwrap_or_default();
+    &ships[..ships.len().min(SHIPS)]
+}
+
+/// How many pixels a side the picture of a ship has.
+fn side(window: &Window) -> u32 {
+    (f32::from(size::CELL_PICTURE) * window.scale_factor()).round() as u32
+}
+
+/// A pilot's ships, most flown first, with their names in a tooltip.
+fn ship_pictures(
+    state: &Scanner,
+    row: usize,
+    column: Column,
+    pilot: &Pilot,
+    window: &Window,
+    cx: &App,
+) -> TableCell {
+    let t = tokens(window, cx);
+    let (known, types) = (state.shared.pilots.read(cx), eve_data::types());
+    let ships = ships_of(pilot, column).iter();
+    let ships = ships.filter_map(|s| Some((s, types.get(s.type_id)?)));
+    let (mut pictures, mut said) = (Vec::new(), Vec::new());
+    for (ship, about) in ships {
+        let there = match known.drawn(Picture::Item(ship.type_id), side(window)) {
+            Drawn::There(there) => Some(there),
+            Drawn::Nothing | Drawn::Waiting => None,
+        };
+        let ink = color(t.text_secondary);
+        pictures.push(picture(there, size::CELL_PICTURE, icons::SHIP, ink));
+        let flown = thousands(u64::from(ship.kills + ship.losses));
+        said.push(match ship.losses {
+            0 => format!("{} {flown}", about.name),
+            n => format!("{} {flown}, {} lost", about.name, thousands(n.into())),
+        });
+    }
+    let said = said.join("\n");
+    let cell = div()
+        .id((column.key(), row))
+        .flex()
+        .items_center()
+        .gap(size::S2)
+        .children(pictures)
+        .aria_label(said.replace('\n', ", "))
+        .tip(said);
+    TableCell::Element(cell.into_any_element())
+}
+
+/// What a pilot's kills are split by, as a bar. Its tooltip has the numbers,
+/// the most first.
+fn split(row: usize, column: Column, pilot: &Pilot, window: &Window, cx: &App) -> TableCell {
+    let t = tokens(window, cx);
+    let Some(stats) = pilot.stats() else {
+        return TableCell::Empty;
+    };
+    let ink = |name: &str| -> Hsla {
+        let group = GROUPS.iter().position(|(group, _)| *group == name);
+        let space = Space::ALL.iter().find(|(space, _)| space.name() == name);
+        match (group, space) {
+            (Some(i), _) => color(t.primary).opacity(GROUP_INKS[i]),
+            (None, Some((space, _))) => color(Rgb(space.color())),
+            (None, None) => color(t.text_secondary),
+        }
+    };
+    let mut parts = parts(column, stats);
+    let all: u64 = parts.iter().map(|p| u64::from(p.1)).sum();
+    let bar = split_bar((parts.iter()).map(|(name, n)| (ink(name), *n as f32 / all as f32)));
+    parts.sort_by_key(|p| std::cmp::Reverse(p.1));
+    let lines = parts.into_iter().map(|(name, n)| {
+        let says = format!("{name}: {}, {}", percent(n, all), thousands(n.into()));
+        (Some(ink(name)), says)
+    });
+    let says = Legend::new(column.title(), lines.collect());
+    let cell = div()
+        .id((column.key(), row))
+        .flex()
+        .items_center()
+        .h_full()
+        .aria_label(says.spoken())
+        .child(bar)
+        .legend(says);
+    TableCell::Element(cell.into_any_element())
 }
 
 /// A pilot's tags, side by side: those there's room for, the greatest
@@ -994,6 +1138,50 @@ impl RenderOnce for Secondary {
     }
 }
 
+impl Pictured for ScannerView {
+    fn looking(&mut self) -> &mut Option<Task<()>> {
+        &mut self.looking
+    }
+
+    fn drawn(&self) -> Vec<usize> {
+        let mut drawn = self.drawn.borrow().clone();
+        drawn.sort_unstable();
+        drawn.dedup();
+        drawn
+    }
+
+    /// Of the pilots in sight, then of some around them.
+    fn want_pictures(&self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let Some(roster) = roster(state).filter(|_| !state.options) else {
+            return;
+        };
+        let mut rows = self.drawn();
+        let (first, last) = (rows.first().copied(), rows.last().copied());
+        if let (Some(first), Some(last)) = (first, last) {
+            rows.extend(last + 1..=last + AHEAD);
+            rows.extend(first.saturating_sub(AHEAD)..first);
+        }
+        let pilots = (rows.iter()).filter_map(|&row| roster.pilots.get(*roster.order.get(row)?));
+        let columns = state.columns(cx);
+        let mut wanted: Vec<(Picture, u32)> = Vec::new();
+        for pilot in pilots.filter(|_| state.has_pictures(cx)) {
+            for ship in columns.iter().flat_map(|c| ships_of(pilot, *c)) {
+                let ship = (Picture::Item(ship.type_id), self.side);
+                if !wanted.contains(&ship) {
+                    wanted.push(ship);
+                }
+            }
+        }
+        let pilots = state.shared.pilots.clone();
+        pilots.update(cx, |known, cx| {
+            if let Some(missing) = known.missing_pictures(Viewer::Scanner, wanted) {
+                known.want(Viewer::Scanner, missing, cx);
+            }
+        });
+    }
+}
+
 impl Render for ScannerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(window, cx);
@@ -1031,7 +1219,11 @@ impl Render for ScannerView {
             }
         };
         let held = self.held(width < size::TAB_LABELS, window, cx);
-        self.ask_ships(window, cx);
+        self.side = side(window);
+        match self.has_pilots(cx) {
+            true => look(self, cx),
+            false => self.ask_ships(window, cx),
+        }
         let says = match (problem, elsewhere) {
             (Some(problem), _) => {
                 let problem = Note::new(problem, Tone::Negative);
