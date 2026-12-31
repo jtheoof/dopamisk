@@ -23,6 +23,7 @@ use crate::panel::screens::Shared;
 use crate::panel::theme::{self, color, size, text, tokens};
 use crate::panel::tokens::{Rgb, Tokens, HELD_SHIP};
 use crate::pilots;
+use crate::pilots::groups::GroupId;
 use crate::pilots::pictures::Picture;
 use crate::pilots::stats::{Ship, Space, Stats, GROUPS};
 use crate::pilots::tags::Mark;
@@ -74,6 +75,8 @@ pub struct ScannerView {
     /// came since may need them wider.
     widths: Vec<(Column, Pixels)>,
     stale: bool,
+    /// The window has no room for whole names.
+    narrow: bool,
     /// The rows of the table drawn last, and while it looks which are.
     drawn: Rc<RefCell<Vec<usize>>>,
     looking: Option<Task<()>>,
@@ -131,6 +134,7 @@ impl ScannerView {
             looked: Looked::default(),
             widths: Vec::new(),
             stale: true,
+            narrow: false,
             drawn: Rc::default(),
             looking: None,
             side: side(window),
@@ -307,17 +311,23 @@ impl ScannerView {
                 Column::GroupSize | Column::Space => Some(size::SPLIT_BAR),
                 _ => None,
             };
-            let drawn = art.is_some();
+            let ticker = self.narrow && is_group(column);
+            // The words of all tags are wider than the one badge shown of them.
+            let one_tag = self.narrow && column == Column::Tags;
+            let drawn = art.is_some() || ticker || one_tag;
             let cells = roster.order.iter().filter(|_| !drawn).map(|&p| {
                 let cell = roster.row_cell(&roster.pilots[p], &columns, i, now);
                 SharedString::from(cell.text().to_string())
             });
-            let mut width = fit_column(column.title(), cells, window, cx);
+            let mut width = fit_column(title(column, self.narrow), cells, window, cx);
             if let Some(art) = art {
                 width = width.max(art + size::S8 * 2.);
             }
+            if ticker {
+                width = width.max(size::TICKER_COLUMN);
+            }
             if column == Column::Tags {
-                width = width.max(tags_column(roster, window, cx));
+                width = width.max(tags_column(roster, self.narrow, window, cx));
             }
             let before = self.widths.iter().find(|(c, _)| *c == column);
             widths.push((column, before.map_or(width, |(_, w)| width.max(*w))));
@@ -326,6 +336,11 @@ impl ScannerView {
     }
 
     fn pilots(&mut self, narrow: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.narrow != narrow {
+            self.narrow = narrow;
+            self.widths.clear();
+            self.stale = true;
+        }
         if self.stale {
             self.measure(window, cx);
         }
@@ -351,7 +366,7 @@ impl ScannerView {
             .widths
             .iter()
             .map(|&(column, width)| {
-                let c = TableColumn::new(column.title(), width);
+                let c = TableColumn::new(title(column, narrow), width);
                 match column {
                     // Its title isn't there to be read.
                     Column::Standing => c.untitled().tip("Standing"),
@@ -386,7 +401,7 @@ impl ScannerView {
                     drawn.borrow_mut().push(row);
                 }
                 let look = (&*window, &*cx);
-                cell(draw.read(cx), row, &shown, col, now, look)
+                cell(draw.read(cx), row, &shown, col, now, narrow, look)
             },
         )
         .sorted(sorted)
@@ -415,12 +430,20 @@ impl ScannerView {
             Some(pilot.name.clone().into())
         })
         .on_hover(move |over, _, cx| hold.update(cx, |s, cx| s.hold(over, cx)));
-        let totals = self.totals(roster, window, cx);
         let t = tokens(window, cx);
         if narrow {
+            let open = state.settings(cx).show_totals;
+            let line = self.totals_line(roster, open, t);
+            let totals = match open {
+                false => line,
+                true => self.totals(roster, Some(line), window, cx),
+            };
             // A third at most: the table is what it's about.
             let most = window.viewport_size().height / 3.;
-            let height = most.min(size::TOTALS_H).max(size::TABLE_ROW);
+            let height = match open {
+                false => size::TABLE_ROW,
+                true => most.min(size::TOTALS_H).max(size::TABLE_ROW),
+            };
             return div()
                 .flex()
                 .flex_col()
@@ -436,6 +459,7 @@ impl ScannerView {
                 )
                 .into_any_element();
         }
+        let totals = self.totals(roster, None, window, cx);
         div()
             .flex()
             .size_full()
@@ -452,8 +476,102 @@ impl ScannerView {
             .into_any_element()
     }
 
-    /// How many pilots there are, and of which alliances and corporations.
-    fn totals(&self, roster: &Roster, window: &Window, cx: &App) -> AnyElement {
+    /// In a narrow window: how many pilots there are, and whom most of them
+    /// fly for, as far as there's room. It opens the rest.
+    fn totals_line(&self, roster: &Roster, open: bool, t: Tokens) -> AnyElement {
+        const MOST: usize = 4;
+        let state = self.state.clone();
+        let of = match roster.alliances.is_empty() {
+            true => &roster.corporations,
+            false => &roster.alliances,
+        };
+        let one = |total: &Total| {
+            div()
+                .flex()
+                .max_w_full()
+                .min_w_0()
+                .items_center()
+                .h(size::TABLE_ROW)
+                .child(
+                    div()
+                        .flex_none()
+                        .child(flag(total.standing.map(|s| s.flag))),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .ml(size::S8)
+                        .truncate()
+                        .child(total.name.clone()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .ml(size::S4)
+                        .child(thousands(total.count as u64)),
+                )
+        };
+        // The first ends in "…" if it doesn't fit. Any other that doesn't is
+        // on a line that's out of sight.
+        let most = div()
+            .flex()
+            .flex_1()
+            .flex_wrap()
+            .justify_end()
+            .min_w_0()
+            .h(size::TABLE_ROW)
+            .overflow_hidden()
+            .gap_x(size::S16)
+            .text_color(color(t.text))
+            .when(!open, |d| d.children(of.iter().take(MOST).map(one)));
+        let title = FoldTitle::new("totals-line", count(roster), open, move |cx| {
+            state.update(cx, Scanner::toggle_totals)
+        });
+        let title = div().flex_1().min_w_0().child(title.trailing(most));
+        let failed = roster.unanswered;
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(size::TABLE_ROW)
+            .text_size(text::DETAIL)
+            .child(title)
+            .when(roster.waiting > 0, |d| {
+                let left = format!("{} to look up", thousands(roster.waiting as u64));
+                let spinner = div().id("waiting").px(size::S8).child(Spinner::new());
+                d.child(spinner.tip(left))
+            })
+            // Opened, it has a line of its own.
+            .when(!open && failed > 0 && roster.waiting == 0, |d| {
+                d.child(self.retry(failed).small())
+            })
+            .into_any_element()
+    }
+
+    /// Asks again about those without an answer.
+    fn retry(&self, failed: usize) -> Button {
+        let failed = thousands(failed as u64);
+        let ask = self.on(|s, cx| {
+            if let Some(id) = s.scan().map(|s| s.id) {
+                s.ask(id, cx);
+                cx.notify();
+            }
+        });
+        // As Assets' Reload: the line keeps its room.
+        Button::icon_only("retry", icons::RELOAD, "Reload")
+            .tip(format!("Ask again: {failed} without an answer"))
+            .on_click(ask)
+    }
+
+    /// How many pilots there are, unless `line_above` says it, and of which
+    /// alliances and corporations.
+    fn totals(
+        &self,
+        roster: &Roster,
+        line_above: Option<AnyElement>,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
         let t = tokens(window, cx);
         let left_out = roster.left_out();
         let pilots = count(roster);
@@ -481,17 +599,8 @@ impl ScannerView {
         .track_scroll(&self.looked.totals)
         .size_full();
         let failed = roster.unanswered;
-        let retry = self.on(|s, cx| {
-            if let Some(id) = s.scan().map(|s| s.id) {
-                s.ask(id, cx);
-                cx.notify();
-            }
-        });
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(line().child(pilots).when(roster.waiting > 0, |d| {
+        let first = line_above.unwrap_or_else(|| {
+            let first = line().child(pilots).when(roster.waiting > 0, |d| {
                 // There's no room for the words after those left out.
                 let left = match (thousands(roster.waiting as u64), left_out) {
                     (n, 0) => format!("{n} to look up"),
@@ -500,7 +609,14 @@ impl ScannerView {
                 d.child(div().flex_1())
                     .child(div().text_color(color(t.text_secondary)).child(left))
                     .child(Spinner::new())
-            }))
+            });
+            first.into_any_element()
+        });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(first)
             .when(failed > 0 && roster.waiting == 0, |d| {
                 let failed = format!("{} without an answer", thousands(failed as u64));
                 d.child(
@@ -512,12 +628,7 @@ impl ScannerView {
                                 .min_w_0()
                                 .child(Truncated::new("failed", failed)),
                         )
-                        .child(
-                            // As Assets' Reload: the line keeps its room.
-                            Button::icon_only("retry", icons::RELOAD, "Reload")
-                                .tip("Ask EVE again about those without an answer")
-                                .on_click(retry),
-                        ),
+                        .child(self.retry(roster.unanswered)),
                 )
             })
             .child(
@@ -842,6 +953,7 @@ fn cell(
     columns: &[Column],
     i: usize,
     now: i64,
+    narrow: bool,
     (window, cx): (&Window, &App),
 ) -> TableCell {
     let shown = roster(state).and_then(|roster| {
@@ -861,9 +973,13 @@ fn cell(
             let flag = flag(pilot.standing.map(|s| s.flag));
             TableCell::Element(flag.id(("standing", row)).tip(words).into_any_element())
         }
-        (Column::Tags, Cell::Text(_)) if pilot.stats().is_some() => {
-            badges(row, pilot.stats().unwrap_or(&Stats::default()), window, cx)
-        }
+        (Column::Tags, Cell::Text(_)) if pilot.stats().is_some() => badges(
+            row,
+            pilot.stats().unwrap_or(&Stats::default()),
+            narrow,
+            window,
+            cx,
+        ),
         (column @ (Column::RecentShips | Column::TopShips), Cell::Text(_))
             if state.has_pictures(cx) =>
         {
@@ -874,7 +990,10 @@ fn cell(
         }
         (column, Cell::Text(text)) => match pilot.page(column) {
             Some((page, name)) => TableCell::Link {
-                text: text.into(),
+                text: match group(pilot, column).filter(|_| narrow) {
+                    None => text.into(),
+                    Some(id) => ticker(state, id, text, cx),
+                },
                 tip: on_zkillboard(name).into(),
                 url: page.url().into(),
             },
@@ -882,6 +1001,39 @@ fn cell(
         },
         (_, Cell::Empty) => TableCell::Empty,
         (_, other) => TableCell::Secondary(other.text().to_string().into()),
+    }
+}
+
+/// Whether it names a corporation or an alliance, which have tickers.
+fn is_group(column: Column) -> bool {
+    matches!(column, Column::Corporation | Column::Alliance)
+}
+
+/// The column's title: "Corp." over tickers, which are no wider.
+fn title(column: Column, narrow: bool) -> &'static str {
+    match column {
+        Column::Corporation if narrow => "Corp.",
+        _ => column.title(),
+    }
+}
+
+/// The corporation or alliance in a column.
+fn group(pilot: &Pilot, column: Column) -> Option<GroupId> {
+    let found = pilot.found()?;
+    match column {
+        Column::Corporation => Some(GroupId::Corporation(found.corporation.as_ref()?.id)),
+        Column::Alliance => Some(GroupId::Alliance(found.alliance.as_ref()?.id)),
+        _ => None,
+    }
+}
+
+/// The ticker, or the `name` if EVE doesn't tell it.
+fn ticker(state: &Scanner, id: GroupId, name: String, cx: &App) -> SharedString {
+    let known = state.shared.pilots.read(cx);
+    match known.group(id) {
+        Some(group) => group.ticker.clone().into(),
+        None if known.is_answered(id) => name.into(),
+        None => "…".into(),
     }
 }
 
@@ -975,13 +1127,14 @@ fn split(row: usize, column: Column, pilot: &Pilot, window: &Window, cx: &App) -
     TableCell::Element(cell.into_any_element())
 }
 
-/// A pilot's tags, side by side: those there's room for, the greatest
+/// A pilot's tags, side by side: those there's room for, one in a narrow window, the greatest
 /// threat first, and how many more. What they mean is in a tooltip.
-fn badges(row: usize, stats: &Stats, window: &Window, cx: &App) -> TableCell {
+fn badges(row: usize, stats: &Stats, narrow: bool, window: &Window, cx: &App) -> TableCell {
     let t = tokens(window, cx);
     let marks = stats.marks();
     let room = size::COLUMN_MAX - size::S8 * 2. - size::LINE;
-    let mut fits = marks.len();
+    let mut fits = if narrow { 1 } else { marks.len() };
+    fits = fits.min(marks.len());
     while fits > 1 {
         let more = match marks.len() - fits {
             0 => Pixels::ZERO,
@@ -1031,10 +1184,16 @@ fn badges_wide(marks: &[Mark], window: &Window, cx: &App) -> Pixels {
 }
 
 /// How wide the tags' column is to be for the pilot with most of them.
-fn tags_column(roster: &Roster, window: &Window, cx: &App) -> Pixels {
+fn tags_column(roster: &Roster, narrow: bool, window: &Window, cx: &App) -> Pixels {
     let pilots = roster.order.iter().map(|&i| &roster.pilots[i]);
     let tags: HashSet<Vec<Mark>> = pilots.filter_map(|p| Some(p.stats()?.marks())).collect();
-    let widest = tags.iter().map(|marks| badges_wide(marks, window, cx));
+    let widest = tags.iter().map(|marks| match (narrow, marks.len()) {
+        (true, 2..) => {
+            let more = wide(format!("+{}", marks.len() - 1), window, cx);
+            badges_wide(&marks[..1], window, cx) + size::S4 + more
+        }
+        _ => badges_wide(marks, window, cx),
+    });
     let widest = widest.fold(Pixels::ZERO, Pixels::max);
     (widest.ceil() + size::LINE + size::S8 * 2.).min(size::COLUMN_MAX)
 }
@@ -1189,7 +1348,17 @@ impl Pictured for ScannerView {
         let pilots = (rows.iter()).filter_map(|&row| roster.pilots.get(*roster.order.get(row)?));
         let columns = state.columns(cx);
         let mut wanted: Vec<(Picture, u32)> = Vec::new();
-        for pilot in pilots.filter(|_| state.has_pictures(cx)) {
+        let mut groups: Vec<GroupId> = Vec::new();
+        let has_pictures = state.has_pictures(cx);
+        for pilot in pilots {
+            for id in columns.iter().filter_map(|c| group(pilot, *c)) {
+                if self.narrow && !groups.contains(&id) {
+                    groups.push(id);
+                }
+            }
+            if !has_pictures {
+                continue;
+            }
             for ship in columns.iter().flat_map(|c| ships_of(pilot, *c)) {
                 let ship = (Picture::Item(ship.type_id), self.side);
                 if !wanted.contains(&ship) {
@@ -1199,7 +1368,9 @@ impl Pictured for ScannerView {
         }
         let pilots = state.shared.pilots.clone();
         pilots.update(cx, |known, cx| {
-            if let Some(missing) = known.missing_pictures(Viewer::Scanner, wanted) {
+            if let Some(missing) =
+                known.missing_groups_and_pictures(Viewer::Scanner, groups, wanted)
+            {
                 known.want(Viewer::Scanner, missing, cx);
             }
         });
