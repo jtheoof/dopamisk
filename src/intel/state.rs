@@ -131,7 +131,7 @@ impl Found {
     }
 
     /// The same thing, maybe in another number.
-    fn same(&self, other: &Found) -> bool {
+    pub fn same(&self, other: &Found) -> bool {
         match (self, other) {
             (Found::Pilot { id: a, .. }, Found::Pilot { id: b, .. }) => a == b,
             (Found::Ship { ship: a, .. }, Found::Ship { ship: b, .. }) => a == b,

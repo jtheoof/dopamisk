@@ -9,7 +9,7 @@ use std::rc::Rc;
 use super::crowds::{self, groups, Group};
 use crate::config::{IntelWindow, Near};
 use crate::eve_data::{self, types, universe::Space};
-use crate::feed::entry::{self, Entry, Kind, What};
+use crate::feed::entry::{self, Entry, What};
 use crate::intel::follow::Heard;
 use crate::intel::kills::Kill;
 use crate::intel::range::Range;
@@ -22,10 +22,6 @@ use crate::panel::screens::intel_search::Flying;
 use crate::pilots::pictures::Picture;
 use crate::standings::Standings;
 
-/// How long what's over stays listed, in seconds, and what EVE notified of.
-/// What an alert asked for stays as long as Dopamisk runs.
-const EARLIER: i64 = 3600;
-const EVE_EARLIER: i64 = 86_400;
 /// The most of what happened to my characters, or EVE notified of, that a
 /// system's row says. All of it is in Messages.
 const EVENTS: usize = 2;
@@ -246,12 +242,7 @@ impl Asked<'_> {
     }
 
     fn is_over(&self, entry: &Entry) -> bool {
-        let lasts = match entry.kind() {
-            _ if entry.alerted.is_some() => return false,
-            Kind::Eve => EVE_EARLIER,
-            _ => EARLIER,
-        };
-        self.now - entry.time >= lasts
+        entry.alerted.is_none() && entry.is_old(self.now)
     }
 
     /// What an entry says, in a few words.
@@ -1090,7 +1081,7 @@ mod tests {
         entry.system = None;
         assert!(lists(&all, &entry));
         entry.alerted = None;
-        entry.time = NOW - EARLIER;
+        entry.time = NOW - 3600;
         assert!(!lists(&all, &entry), "it's over");
     }
 
@@ -1145,5 +1136,162 @@ mod tests {
         assert!(there.ships.is_empty(), "not counted");
         // What was said, as it was said.
         assert_eq!(format!("{:?}", all.messages(None).rows), messages);
+    }
+
+    /// Whatever happens: a line that was listed is there until it's an hour
+    /// old, while its system is in the range.
+    #[test]
+    fn no_line_goes_before_its_hour_is_over() {
+        use crate::config::Config;
+        use crate::feed::{History, Message as Said};
+        use crate::intel::kills::Pilot;
+        use crate::intel::state::Sense;
+        use crate::intel::website::{Sides, Watch};
+        use crate::standings::Standings;
+
+        // The same numbers each time.
+        let mut seed = 7u64;
+        let mut any = |n: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) as usize % n
+        };
+        let places = ["HED-GP", "SV5-8N", "GE-8JV", "V-3YG7", "Keberz", "Jita"].map(at);
+        let mut config = Config::build_default(1920, 1080);
+        config.main_character = Some("Ana Prime".into());
+        config.map.regions = vec!["Catch".into()];
+        let mut history = History::default();
+        let (mut heard_all, mut kills) = (Vec::new(), Vec::new());
+        let mut there: HashMap<usize, Vec<Found>> = HashMap::new();
+        let mut positions = vec![("Ana Prime".to_string(), places[0])];
+        let mut jumps = Rc::new(universe().jumps([places[0]], u32::MAX));
+        let mut listed: HashMap<usize, Rc<Message>> = HashMap::new();
+        let mut most = 0;
+        let pilot = |id: usize| Found::Pilot {
+            id: id as u64,
+            name: format!("Pilot {id}"),
+            ship: None,
+        };
+        // Two hours and more, with something every few seconds.
+        let mut now = NOW;
+        for step in 0..4000 {
+            now += any(5) as i64;
+            let system = places[any(places.len())];
+            match any(40) {
+                0 => {
+                    let near = [Near::Map, Near::Regions, Near::Jumps, Near::Everywhere];
+                    config.intel.windows[0].near = near[any(4)];
+                    config.intel.windows[0].jumps = any(8) as u32;
+                }
+                1 => {
+                    config.map.regions = match any(2) {
+                        0 => vec!["Catch".into()],
+                        _ => vec!["The Forge".into()],
+                    }
+                }
+                2 => {
+                    positions[0].1 = system;
+                    jumps = Rc::new(universe().jumps([system], u32::MAX));
+                }
+                3 => {
+                    let who = match any(2) {
+                        0 => Standings::default(),
+                        _ => crate::standings::tests::ana_and(),
+                    };
+                    history.know(Rc::new(who));
+                }
+                4 => history.restart(now - 600),
+                5..=9 => {
+                    let sense = Sense {
+                        systems: vec![system],
+                        found: (any(3) > 0).then(|| pilot(any(6))).into_iter().collect(),
+                        clear: any(3) == 0,
+                        ..Default::default()
+                    };
+                    let said = Said {
+                        time: now,
+                        author: "Scout".into(),
+                        channel: "test.intel".into(),
+                        text: "As it was said".into(),
+                    };
+                    history.report(said, system, &sense, now);
+                    let name = &universe().systems[system].name;
+                    heard_all.push(heard(now, "Scout", name));
+                }
+                10 => {
+                    let kill = Kill {
+                        id: step,
+                        time: now,
+                        system,
+                        lost: types().ship("Loki").unwrap().id,
+                        victim: None,
+                        attackers: vec![Pilot::made_up(1, "Pilot 1")],
+                        ships: Vec::new(),
+                    };
+                    history.kill(&kill, true, now);
+                    kills.push(Rc::new(kill));
+                }
+                11 => {
+                    let blind = Watch::Blind {
+                        systems: vec![system],
+                        since: now,
+                    };
+                    history.watched("Tower", &blind);
+                }
+                _ => {
+                    let before = there.remove(&system).unwrap_or_default();
+                    let mut found: Vec<Found> = Vec::new();
+                    for id in 0..any(4) {
+                        found.push(pilot(id + any(3) * 4));
+                    }
+                    there.insert(system, found.clone());
+                    let watch = Watch::Local {
+                        system,
+                        read: now,
+                        before,
+                        there: found,
+                        came: Vec::new(),
+                        said: Sides::new(),
+                    };
+                    history.watched("Tower", &watch);
+                    if any(4) == 0 {
+                        history.asked_watch("Tower", &watch, &["Near".into()]);
+                    }
+                }
+            }
+            let range = Range::main(&config, &positions);
+            history.choose(range.clone(), vec![range.clone()], &jumps, now);
+            history.settle(now);
+            let window = config.intel.main();
+            let asked = Asked {
+                window: &window,
+                term: "",
+                flying: &Flying::default(),
+                jumps: &jumps,
+                range: &range,
+                who: &Standings::default(),
+                now,
+                expires: 600,
+            };
+            let told = Told {
+                known: &Known::new(),
+                flown: &Flown::new(),
+                entries: history.kept(),
+                heard: &heard_all,
+                kills: &kills,
+                wormholes: &[],
+                alerts_for: &|_, _| Vec::new(),
+            };
+            let rows = messages(&told, None, &asked).rows;
+            let here: HashMap<usize, Rc<Message>> =
+                (rows.into_iter()).map(|m| (m.key(), Rc::new(m))).collect();
+            listed.retain(|_, m| now - m.time < 3600);
+            for (key, line) in &listed {
+                let near = asked.is_near(&line.systems(), !line.alerts.is_empty());
+                assert!(!near || here.contains_key(key), "step {step}: {line:?}");
+            }
+            most = most.max(here.values().filter(|m| m.entry().is_some()).count());
+            listed.extend(here);
+        }
+        assert!(most > 500, "only {most} lines at once");
     }
 }

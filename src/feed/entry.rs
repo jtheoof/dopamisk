@@ -72,11 +72,14 @@ pub enum What {
 pub struct Watched {
     /// The watcher, by its name.
     pub watcher: String,
-    /// Hostiles appeared, one joined, it's clear again, or blind.
+    /// Hostiles are there, some joined, it's clear again, or blind.
     pub change: Sees,
-    /// The hostiles there now, and those of them who came.
+    /// The hostiles there now, and those of them who came, by name.
     pub there: Vec<Found>,
     pub came: Vec<Found>,
+    /// How many came to those who were there, and how many left.
+    pub joined: u32,
+    pub left: u32,
     /// What the website says those pilots are, until EVE does.
     pub said: Sides,
 }
@@ -95,7 +98,7 @@ impl Watched {
     }
 
     /// What changed, before who's there: "1 red, 3 neutrals in Local, 1
-    /// joined:". Reds and neutrals by EVE's flags, or as the website said
+    /// joined:", or "1 left, 2 neutrals in Local:". Reds and neutrals by EVE's flags, or as the website said
     /// until EVE does; hostiles if neither said.
     pub fn first(&self, who: &Standings) -> String {
         let sides = judged(&self.there, &self.said, who);
@@ -103,6 +106,10 @@ impl Watched {
         let there = there.unwrap_or_else(|| "0 hostiles".into());
         // Who they are follows, if anybody's named.
         let colon = if self.is_named() { ":" } else { "" };
+        let left = match self.left {
+            0 => String::new(),
+            n => format!("{n} left, "),
+        };
         match self.change {
             Sees::Clear => "No hostiles in Local any more".into(),
             Sees::Blind => {
@@ -110,10 +117,9 @@ impl Watched {
                 format!("Not read for {minutes} minutes")
             }
             Sees::Joins => {
-                let came = hostiles(&self.came);
-                format!("{there} in Local, {came} joined{colon}")
+                format!("{left}{there} in Local, {} joined{colon}", self.joined)
             }
-            Sees::Hostiles | Sees::AtLeast => format!("{there} in Local{colon}"),
+            Sees::Hostiles | Sees::AtLeast => format!("{left}{there} in Local{colon}"),
         }
     }
 
@@ -247,7 +253,21 @@ impl Said {
     }
 }
 
+/// How long an entry is listed, in seconds, and one of EVE's.
+const LASTS: i64 = 3600;
+const EVE_LASTS: i64 = 86_400;
+
 impl Entry {
+    /// Whether it's as old as it's listed for. What an alert asked for is
+    /// listed for longer.
+    pub fn is_old(&self, now: i64) -> bool {
+        let lasts = match self.kind() {
+            Kind::Eve => EVE_LASTS,
+            _ => LASTS,
+        };
+        now - self.time >= lasts
+    }
+
     pub fn kind(&self) -> Kind {
         match &self.what {
             What::Intel(i) if i.message.is_none() && !i.clear => Kind::Kill,

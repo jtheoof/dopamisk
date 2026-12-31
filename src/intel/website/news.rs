@@ -1,11 +1,12 @@
 //! What changed between a website's answers that may be worth an alert:
 //! somebody in a system where nobody was, a pilot more, more of them, a
 //! system clear again, or one that isn't read any more. What it said again
-//! isn't news, nor what was there when it was first asked.
+//! isn't news, nor what was there when it was first asked. What else changed
+//! is told too, apart from the news: Messages has a line for it.
 
 use super::{Local, Named, Sides};
 use crate::intel::state::Found;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// For so long, in seconds, who was in a system is remembered when the
 /// website no longer says: one that comes and goes doesn't alert again for
@@ -40,6 +41,10 @@ pub struct Change {
     pub others: u32,
     /// Those of them who came: all of them, if nobody was there.
     pub came: Vec<Named>,
+    /// It may be worth an alert. Else it's only for Messages: who was there
+    /// already, or what changed while the website couldn't be asked, or who
+    /// left as another came back.
+    pub news: bool,
 }
 
 /// What an intel watcher saw, as alerts judge it.
@@ -71,6 +76,23 @@ struct There {
     seen: i64,
 }
 
+/// Who a website said last is in a system, while somebody is.
+#[derive(Debug, Clone, Default)]
+struct Known {
+    pilots: Vec<Named>,
+    others: u32,
+    seen: i64,
+}
+
+impl Known {
+    fn says(&self, local: &Local) -> bool {
+        let names = |pilots: &[Named]| -> BTreeSet<String> {
+            pilots.iter().map(|p| p.name.to_lowercase()).collect()
+        };
+        self.others == local.others && names(&self.pilots) == names(&local.pilots)
+    }
+}
+
 /// A system that was read lately.
 #[derive(Debug, Clone, Copy)]
 struct Sight {
@@ -85,11 +107,14 @@ struct Sight {
 pub struct Seen {
     there: BTreeMap<usize, There>,
     sights: BTreeMap<usize, Sight>,
+    /// For what isn't news, for as long as Messages has a line.
+    known: BTreeMap<usize, Known>,
 }
 
 impl Seen {
-    /// Take in what an answer says at `now`, and give what changed. Nothing
-    /// did at a `baseline`: the first answer, or one after a time without.
+    /// Take in what an answer says at `now`, and give what changed. Nothing of
+    /// it is news at a `baseline`: the first answer, or one after a time
+    /// without.
     pub fn take(
         &mut self,
         watched: &BTreeMap<usize, Local>,
@@ -97,6 +122,7 @@ impl Seen {
         baseline: bool,
     ) -> Vec<Change> {
         self.there.retain(|_, t| now - t.seen <= MEMORY);
+        self.known.retain(|_, k| now - k.seen < FORGET);
         let mut news = Vec::new();
         for (&system, local) in watched {
             let last = self.sights.get(&system).map_or(i64::MIN, |s| s.read);
@@ -107,6 +133,7 @@ impl Seen {
                 };
                 self.sights.insert(system, sight);
             }
+            let known = self.know(system, local, now);
             let count = count(local);
             let was = self.there.get(&system).map_or(0, |t| t.count);
             let (before, before_others) =
@@ -124,8 +151,12 @@ impl Seen {
                     pilots: Vec::new(),
                     others: 0,
                     came: Vec::new(),
+                    news: true,
                 };
-                news.extend((was > 0 && !baseline).then_some(clear));
+                match was > 0 && !baseline {
+                    true => news.push(clear),
+                    false => news.extend(quiet(system, local, known)),
+                }
                 continue;
             }
             let there = self.there.entry(system).or_default();
@@ -149,6 +180,7 @@ impl Seen {
                 }
             }
             if baseline || (count == was && came.is_empty()) {
+                news.extend(quiet(system, local, known));
                 continue;
             }
             news.push(Change {
@@ -161,9 +193,26 @@ impl Seen {
                 pilots: local.pilots.clone(),
                 others: local.others,
                 came,
+                news: true,
             });
         }
         news
+    }
+
+    /// Remember what's said of a system. Gives what was known of it, if that's
+    /// something else.
+    fn know(&mut self, system: usize, local: &Local, now: i64) -> Option<Known> {
+        let says = Known {
+            pilots: local.pilots.clone(),
+            others: local.others,
+            seen: now,
+        };
+        let known = match count(local) {
+            0 => self.known.remove(&system),
+            _ => self.known.insert(system, says),
+        };
+        let known = known.unwrap_or_default();
+        (!known.says(local)).then_some(known)
     }
 
     /// Nothing is asked for a while: nothing it saw is blind for that, and
@@ -186,6 +235,25 @@ impl Seen {
         }
         blind
     }
+}
+
+/// What changed in a system since what was `known` of it, if it did, though
+/// it's no news.
+fn quiet(system: usize, local: &Local, known: Option<Known>) -> Option<Change> {
+    let known = known?;
+    let named = u32::try_from(known.pilots.len()).unwrap_or(u32::MAX);
+    Some(Change {
+        system,
+        read: local.read,
+        was: named.saturating_add(known.others),
+        count: count(local),
+        before: known.pilots,
+        before_others: known.others,
+        pilots: local.pilots.clone(),
+        others: local.others,
+        came: Vec::new(),
+        news: false,
+    })
 }
 
 /// How many are in Local.
@@ -213,6 +281,7 @@ mod tests {
     }
 
     type Said<'a> = &'a [(&'a str, &'a [&'a str], u32)];
+    type News = Vec<(usize, u32, u32, Vec<String>)>;
 
     /// An answer: who is in each system, read at `now`.
     fn answer(now: i64, systems: Said) -> BTreeMap<usize, Local> {
@@ -235,8 +304,64 @@ mod tests {
         news.iter().map(said).collect()
     }
 
-    fn take(seen: &mut Seen, now: i64, systems: Said) -> Vec<(usize, u32, u32, Vec<String>)> {
-        said(&seen.take(&answer(now, systems), now, false))
+    /// The news alone, as alerts have it.
+    fn news_of(seen: &mut Seen, answer: &BTreeMap<usize, Local>, now: i64, first: bool) -> News {
+        let mut all = seen.take(answer, now, first);
+        all.retain(|change| change.news);
+        said(&all)
+    }
+
+    fn take(seen: &mut Seen, now: i64, systems: Said) -> News {
+        news_of(seen, &answer(now, systems), now, false)
+    }
+
+    /// What's told without being news: who was there before, by name, and is
+    /// now.
+    fn quietly(changes: &[Change]) -> Vec<(Vec<&str>, Vec<&str>)> {
+        fn names(pilots: &[Named]) -> Vec<&str> {
+            pilots.iter().map(|p| p.name.as_str()).collect()
+        }
+        let quiet = changes.iter().filter(|c| !c.news);
+        quiet
+            .map(|c| (names(&c.before), names(&c.pilots)))
+            .collect()
+    }
+
+    #[test]
+    fn what_was_there_at_first_is_told_quietly() {
+        let mut seen = Seen::default();
+        let ana = answer(100, &[("HED-GP", &["Ana Prime"], 1), ("GE-8JV", &[], 0)]);
+        let first = seen.take(&ana, 100, true);
+        assert_eq!(quietly(&first), [(vec![], vec!["Ana Prime"])]);
+        assert_eq!((first[0].was, first[0].count), (0, 2));
+        // Not again, also when the website works again after a while.
+        assert!(seen.take(&ana, 104, false).is_empty());
+        assert!(seen.take(&ana, 100 + 2 * MEMORY, true).is_empty());
+        // But when it's another one then, or nobody.
+        let bob = answer(1400, &[("HED-GP", &["Bob Prime"], 1)]);
+        let other = seen.take(&bob, 1400, true);
+        assert_eq!(quietly(&other), [(vec!["Ana Prime"], vec!["Bob Prime"])]);
+        assert_eq!(other.len(), 1);
+        let nobody = seen.take(&answer(1500, &[("HED-GP", &[], 0)]), 1500, true);
+        assert_eq!(quietly(&nobody), [(vec!["Bob Prime"], vec![])]);
+        assert!(!nobody[0].news);
+    }
+
+    #[test]
+    fn one_who_comes_back_for_another_is_told_quietly() {
+        let mut seen = Seen::default();
+        let (ana, bob): (Said, Said) = (
+            &[("HED-GP", &["Ana Prime"], 0)],
+            &[("HED-GP", &["Bob Prime"], 0)],
+        );
+        seen.take(&answer(100, ana), 100, true);
+        assert_eq!(take(&mut seen, 104, bob).len(), 1);
+        let back = seen.take(&answer(108, ana), 108, false);
+        assert_eq!(quietly(&back), [(vec!["Bob Prime"], vec!["Ana Prime"])]);
+        assert_eq!(back.len(), 1);
+        // However it's written.
+        let same = answer(112, &[("HED-GP", &["ana prime"], 0)]);
+        assert!(seen.take(&same, 112, false).is_empty());
     }
 
     fn came(system: &str, was: u32, count: u32, came: &[&str]) -> (usize, u32, u32, Vec<String>) {
@@ -248,7 +373,7 @@ mod tests {
     fn what_was_there_at_first_is_no_news() {
         let mut seen = Seen::default();
         let first = answer(100, &[("HED-GP", &["Ana Prime"], 2), ("GE-8JV", &[], 0)]);
-        assert!(seen.take(&first, 100, true).is_empty());
+        assert!(news_of(&mut seen, &first, 100, true).is_empty());
         // Nor is it when it's said again.
         assert!(seen.take(&first, 104, false).is_empty());
     }

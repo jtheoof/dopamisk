@@ -14,7 +14,7 @@ use super::standings::Standings;
 use super::store::Store;
 use crate::alerts::engine::eve::Asked;
 use crate::config::Near;
-use crate::feed::{History, Message, Threat};
+use crate::feed::{History, Message, Threat, LIMIT};
 use crate::intel::follow::{Heard, HISTORY};
 use crate::intel::kills::Kill;
 use crate::intel::positions::now;
@@ -26,8 +26,6 @@ use crate::notifications::Notification;
 /// Kills count as reported within so many jumps of my characters, if the
 /// main Intel window has all of New Eden: they come from all of New Eden.
 const NEAR: u32 = 9;
-/// How many kills are kept.
-const KILLS: usize = 1000;
 
 pub struct Happened {
     history: History,
@@ -98,7 +96,7 @@ impl Happened {
         let main = Range::main(config, &intel.positions);
         let windows = config.intel.windows.iter();
         let windows = windows.map(|w| Range::of(w.near, w.jumps, config, &intel.positions));
-        (self.history).choose(main, windows.collect(), &intel.jumps)
+        (self.history).choose(main, windows.collect(), &intel.jumps, now())
     }
 
     /// Reports and kills came.
@@ -143,7 +141,7 @@ impl Happened {
         let since = now() - HISTORY;
         kills.retain(|k| k.time >= since);
         kills.push(Rc::new(kill.clone()));
-        let old = kills.len().saturating_sub(KILLS);
+        let old = kills.len().saturating_sub(LIMIT);
         kills.drain(..old);
     }
 
@@ -202,7 +200,7 @@ impl Happened {
 
     /// An intel watcher saw Local change.
     fn saw(&mut self, saw: &Saw, cx: &mut Context<Self>) {
-        for watch in &saw.watched {
+        for watch in saw.watched.iter().chain(&saw.quiet) {
             self.history.watched(&saw.name, watch);
         }
         self.settled(cx);
@@ -288,7 +286,7 @@ impl Happened {
     }
 
     fn settled(&mut self, cx: &mut Context<Self>) {
-        self.history.settle();
+        self.history.settle(now());
         cx.notify();
     }
 }
