@@ -69,6 +69,7 @@ use crate::eve_settings::accounts::Accounts;
 use crate::feed::News;
 use crate::panel_bridge::UiRequest;
 use crate::version_check::UpdateStatus;
+pub use eve_settings::files::{names_in_order, others, Other};
 pub use eve_settings::Unsaved;
 use group::Group;
 pub use threats::Regions;

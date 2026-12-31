@@ -1035,24 +1035,25 @@ under its item, or over it.
 **Whose route.** Set Destination, Add Waypoint and Clear Route are for the
 characters that are ticked: one choice for all of Dopamisk, kept, and everyone
 in the game at first. They're a row of portraits at the top of the submenus of
-Set Destination and Add Waypoint, over the places and the field, and stay there
-when those scroll: 26 px round on places of 30, 8 on a line. One that's ticked
-is in colour, in a 1.5 px `primary` ring. One that isn't is grey, at 50% and 20
-px, without the ring. One that needs a login is grey too, with an orange "!" at
-its bottom right, and can't be ticked: the route goes to the others, and Log In
-on Characters is under Clear Route. A click ticks or unticks, and leaves the
-menu open. Two icons are before them, `primary` while what they say is so. The
-first, in the icons' column, is everyone in the game: it ticks all, or nobody
-once all are ticked. Whoever comes into the game is ticked too, until somebody
-is ticked or unticked by hand. The second ticks only the character being flown,
-or else the main, or else the first, of those who don't need a login; its
-tooltip says whom ("Only Ana Prime"). That's a choice like any other: it
-doesn't follow who is flown afterwards. It's only `primary` if nobody else is
-ticked, those who aren't in the game counted. Alt and a click on a portrait, or
-Alt+Enter, ticks only that one. A portrait's tooltip has the name, on a second
-line the system, after what's wrong if something is, and last "Alt+Click: only
-this one", if they can be ticked. Only who has a client open is there; the
-others' ticks are kept, and count again once they're in the game.
+Set Destination and Add Waypoint, in the order of the Characters page, over the
+places and the field, and stay there when those scroll: 26 px round on places of
+30, 8 on a line. One that's ticked is in colour, in a 1.5 px `primary` ring. One
+that isn't is grey, at 50% and 20 px, without the ring. One that needs a login
+is grey too, with an orange "!" at its bottom right, and can't be ticked: the
+route goes to the others, and Log In on Characters is under Clear Route. A click
+ticks or unticks, and leaves the menu open. Two icons are before them, `primary`
+while what they say is so. The first, in the icons' column, is everyone in the
+game: it ticks all, or nobody once all are ticked. Whoever comes into the game
+is ticked too, until somebody is ticked or unticked by hand. The second ticks
+only the character being flown, or else the main, or else the first, of those
+who don't need a login; its tooltip says whom ("Only Ana Prime"). That's a
+choice like any other: it doesn't follow who is flown afterwards. It's only
+`primary` if nobody else is ticked, those who aren't in the game counted. Alt
+and a click on a portrait, or Alt+Enter, ticks only that one. A portrait's
+tooltip has the name, on a second line the system, after what's wrong if
+something is, and last "Alt+Click: only this one", if they can be ticked. Only
+who has a client open is there; the others' ticks are kept, and count again once
+they're in the game.
 With nobody ticked the places are grey, and the first says why at its right
 ("Nobody ticked"): the submenu still opens. Clear Route has at its right those
 of the ticked ones whom Dopamisk sent a route, 16 px each over the end of the

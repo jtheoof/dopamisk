@@ -45,16 +45,18 @@ struct Crew {
     lines: Vec<Line>,
     /// Everyone who's ticked, by name, in the game or not.
     ticked: Vec<String>,
+    main: Option<String>,
     /// The character being flown, if that's known.
     flown: Option<String>,
 }
 
 impl Crew {
-    /// The main is first. `clients`: who has one open, if that's known.
-    /// `chosen`: by name, or everyone.
+    /// `clients`: who has one open, if that's known. `order`: all by name, as
+    /// the Characters page has them. `chosen`: by name, or everyone.
     fn new(
         logins: &[Login],
         clients: Option<&[String]>,
+        order: &[String],
         chosen: Option<&[String]>,
         main: Option<&str>,
         positions: &[(String, usize)],
@@ -82,7 +84,9 @@ impl Crew {
         let mut lines: Vec<Line> = (logins.iter().map(|l| line(&l.name, Some(l))))
             .chain(others.map(|name| line(name, None)))
             .collect();
-        lines.sort_by_key(|l| Some(l.name.as_str()) != main);
+        let place = |l: &Line| order.iter().position(|n| n.eq_ignore_ascii_case(&l.name));
+        // Who isn't on that page is last.
+        lines.sort_by_key(|l| place(l).unwrap_or(usize::MAX));
         let ticked = match chosen {
             Some(chosen) => chosen.to_vec(),
             None => lines.iter().map(|l| l.name.clone()).collect(),
@@ -93,6 +97,7 @@ impl Crew {
             everyone: chosen.is_none(),
             lines,
             ticked,
+            main: main.map(str::to_string),
             flown: None,
         }
     }
@@ -185,12 +190,13 @@ impl Crew {
     /// Whom the button for the one that's flown is for: them, or else the
     /// main, or else the first, of those it can be done for.
     fn flying(&self) -> Option<&Line> {
-        let is_flown = |l: &&Line| {
-            let flown = self.flown.as_deref();
-            flown.is_some_and(|name| l.name.eq_ignore_ascii_case(name))
-        };
         let can = || self.lines.iter().filter(|l| l.cant.is_none());
-        (can().find(is_flown))
+        let one = |who: &Option<String>| {
+            let who = who.as_deref()?;
+            can().find(|l| l.name.eq_ignore_ascii_case(who))
+        };
+        one(&self.flown)
+            .or_else(|| one(&self.main))
             .or_else(|| can().next())
             .or(self.lines.first())
     }
@@ -360,7 +366,10 @@ impl Routes {
     }
 
     fn known(shared: &Shared, window: &Window, cx: &mut App) -> Routes {
-        (shared.waypoints).update(cx, |w, _| w.in_menu.clone_from(&w.clients));
+        shared.waypoints.update(cx, |w, _| {
+            w.in_menu.clone_from(&w.clients);
+            w.order_in_menu.clone_from(&w.order);
+        });
         let side = f32::from(size::MENU_FACE) * window.scale_factor();
         let routes = Routes {
             shared: shared.clone(),
@@ -379,7 +388,13 @@ impl Routes {
     }
 
     fn crew(&self, cx: &App) -> Crew {
-        crew(&self.shared, &self.shared.waypoints.read(cx).in_menu, cx)
+        let waypoints = self.shared.waypoints.read(cx);
+        crew(
+            &self.shared,
+            &waypoints.in_menu,
+            &waypoints.order_in_menu,
+            cx,
+        )
     }
 
     fn choose(&self, chosen: Option<Vec<String>>, cx: &mut App) {
@@ -573,11 +588,12 @@ impl Routes {
     }
 }
 
-fn crew(shared: &Shared, clients: &Option<Vec<String>>, cx: &App) -> Crew {
+fn crew(shared: &Shared, clients: &Option<Vec<String>>, order: &[String], cx: &App) -> Crew {
     let config = shared.config(cx);
     Crew::new(
         shared.logins.read(cx).known.logins(),
         clients.as_deref(),
+        order,
         config.route_characters.as_deref(),
         config.main_character.as_deref(),
         &shared.intel.read(cx).positions,
@@ -597,7 +613,8 @@ fn route_sent(who: &[&Line]) -> String {
 /// The only one in the game, if they aren't ticked: a button that sends at
 /// once shows whose route it is. Their ID and name.
 pub fn unticked(shared: &Shared, cx: &App) -> Option<(u64, String)> {
-    let crew = crew(shared, &shared.waypoints.read(cx).clients, cx);
+    let waypoints = shared.waypoints.read(cx);
+    let crew = crew(shared, &waypoints.clients, &waypoints.order, cx);
     let only = crew.unticked()?;
     Some((only.id?, only.name.clone()))
 }
@@ -632,7 +649,10 @@ mod tests {
         let (clients, chosen) = (clients.map(names), chosen.map(names));
         let main = Some("Ben Sample");
         let at = [("Ana Prime".to_string(), 7)];
-        Crew::new(&logins(), clients.as_deref(), chosen.as_deref(), main, &at)
+        // Neither as they logged in, nor by name, nor the main first.
+        let order = names(&["Dan Extra", "Cid Solace", "ben sample", "Ana Prime"]);
+        let (clients, chosen) = (clients.as_deref(), chosen.as_deref());
+        Crew::new(&logins(), clients, &order, chosen, main, &at)
     }
 
     #[test]
@@ -640,18 +660,34 @@ mod tests {
         let crew = crew(Some(&["ana prime", "Cid Solace", "Dan Extra"]), None);
         let lines = crew.lines.iter().map(|l| (l.name.as_str(), l.cant, l.on));
         let want = [
-            ("Ana Prime", None, true),
-            ("Cid Solace", Some("Log in again"), true),
             ("Dan Extra", Some("Not logged in"), true),
+            ("Cid Solace", Some("Log in again"), true),
+            ("Ana Prime", None, true),
         ];
         assert_eq!(lines.collect::<Vec<_>>(), want, "without Ben");
-        assert_eq!(crew.lines[0].system, Some(7));
+        assert_eq!(crew.lines[2].system, Some(7));
         assert_eq!(crew.who(), names(&["Ana Prime"]), "not who can't");
         assert_eq!(crew.cant(), None);
         // Before it's known who has one open, everyone may.
         let all = self::crew(None, None);
-        assert_eq!((all.lines.len(), all.lines[0].cant), (3, None));
-        assert_eq!(all.lines[0].name, "Ben Sample", "the main first");
+        assert_eq!((all.lines.len(), all.lines[1].cant), (3, None));
+    }
+
+    #[test]
+    fn is_in_the_order_of_the_characters_page() {
+        let of = |order: &[&str]| -> Vec<String> {
+            let open = names(&["Ana Prime", "Ben Sample", "Cid Solace", "Dan Extra"]);
+            let main = Some("Ben Sample");
+            let crew = Crew::new(&logins(), Some(&open), &names(order), None, main, &[]);
+            assert_eq!(crew.flying().unwrap().name, "Ben Sample", "the main");
+            crew.lines.into_iter().map(|l| l.name).collect()
+        };
+        // Neither the main first nor who has no login last.
+        let page = ["Cid Solace", "Dan Extra", "Ana Prime", "Ben Sample"];
+        assert_eq!(of(&page), names(&page));
+        let some = of(&["Zed Gone", "cid solace"]);
+        let want = names(&["Cid Solace", "Ana Prime", "Ben Sample", "Dan Extra"]);
+        assert_eq!(some, want, "who isn't there is last");
     }
 
     #[test]
@@ -680,7 +716,7 @@ mod tests {
     fn ticks_change_what_is_chosen() {
         let all = crew(None, None);
         let left = all.switched("Ana Prime", false);
-        assert_eq!(left, names(&["Ben Sample", "Cid Solace"]));
+        assert_eq!(left, names(&["Cid Solace", "Ben Sample"]));
         assert_eq!(all.everyone(false), Some(names(&[])));
         assert_eq!(all.everyone(true), None);
         assert!(all.is_all() && !all.is_only("Ben Sample"));
@@ -738,7 +774,7 @@ mod tests {
             let lines = crew.with_route(&routed);
             lines.iter().map(|l| l.name.clone()).collect::<Vec<_>>()
         };
-        // The main first, and none who can't.
+        // In their order, and none who can't.
         let both = names(&["Ben Sample", "Ana Prime"]);
         assert_eq!(shown(&crew(None, None)), both);
         let ana = crew(None, Some(&["Ana Prime"]));
@@ -777,14 +813,14 @@ mod tests {
             let now = crew(Some(open), ticked.as_deref());
             chosen = Some(now.switched(name, false));
         }
-        assert_eq!(chosen, Some(names(&["Cid Solace", "Dan Extra"])));
+        assert_eq!(chosen, Some(names(&["Dan Extra", "Cid Solace"])));
     }
 
     #[test]
     fn who_cannot_go_is_left_out() {
         let main = Some("Cid Solace");
         let chosen = names(&["Cid Solace", "Ana Prime"]);
-        let of = |chosen| Crew::new(&logins(), None, chosen, main, &[]);
+        let of = |chosen| Crew::new(&logins(), None, &[], chosen, main, &[]);
         assert_eq!(of(Some(&chosen[..])).who(), names(&["Ana Prime"]));
         let all = of(None);
         assert_eq!(all.who(), names(&["Ana Prime", "Ben Sample"]));
@@ -800,7 +836,7 @@ mod tests {
         assert_eq!(cid, names(&["Ana Prime", "Ben Sample", "Cid Solace"]));
         // Of everyone, too.
         let all = crew(Some(open), None).switched("Ana Prime", false);
-        assert_eq!(all, names(&["Ben Sample", "Cid Solace"]));
+        assert_eq!(all, names(&["Cid Solace", "Ben Sample"]));
         // Only Ben is ticked, who isn't there.
         let away = crew(Some(open), Some(&["Ben Sample"]));
         assert_eq!(away.cant(), Some("Nobody ticked"));
@@ -818,7 +854,7 @@ mod tests {
         let one = &logins()[..1];
         let not_them = names(&["Ben Sample"]);
         let open = names(&["Ana Prime", "Dan Extra"]);
-        let crew = Crew::new(one, Some(&open), Some(&not_them), None, &[]);
+        let crew = Crew::new(one, Some(&open), &[], Some(&not_them), None, &[]);
         assert_eq!(crew.who(), names(&["Ana Prime"]));
         assert_eq!(crew.cant(), None);
     }

@@ -3,22 +3,37 @@
 //! entity. Only a click may call [`Waypoints::send`]. Who it's for is chosen
 //! in the menus: see `routes`.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{div, prelude::*, App, Context, Div, Entity, SharedString, Task};
 
 use super::intel::Intel;
 use super::kit::{column, icons, Button, Note, Spinner, Tone};
+use super::logins::Logins as LoggedIn;
+use super::screens::{names_in_order, others, Other};
+use super::store::Store;
 use super::theme::{color, size};
 use super::tokens::Tokens;
 use crate::eve_login::{Logins, Problem};
+use crate::eve_settings::accounts::Accounts;
+use crate::pilots::births::Births;
 use crate::waypoint::{self, Ask, News, Routed, Went};
 
 /// One over before that isn't shown as going on: it would only flicker.
 const BUSY_AFTER: Duration = Duration::from_millis(150);
 /// How long it's said that all went well. Trouble stays until the next one.
 const GOOD_NEWS: Duration = Duration::from_secs(6);
+
+/// What the order of the characters depends on.
+#[derive(Clone, PartialEq)]
+struct OrderedBy {
+    dir: Option<PathBuf>,
+    others: Vec<Other>,
+    accounts: Accounts,
+    births: HashMap<u64, i64>,
+}
 
 pub struct Waypoints {
     /// Where the characters are.
@@ -34,6 +49,16 @@ pub struct Waypoints {
     /// The same, as the menu that's open shows it: whoever comes waits while
     /// something is lit in its submenu, and a route goes to those shown.
     pub in_menu: Option<Vec<String>>,
+    /// All characters by name, in the order of the Characters page. Empty
+    /// until it's known.
+    pub order: Vec<String>,
+    /// The same, from when the menu that's open did: no row moves in it.
+    pub order_in_menu: Vec<String>,
+    store: Entity<Store>,
+    logins: Entity<LoggedIn>,
+    /// What the order was last made from.
+    ordered_by: Option<OrderedBy>,
+    ordering: Task<()>,
     /// How the last one went.
     pub said: Vec<(SharedString, Tone)>,
     /// Counts what was begun and said, to tell whether it's still the same.
@@ -41,8 +66,18 @@ pub struct Waypoints {
 }
 
 impl Waypoints {
-    pub fn new(intel: &Entity<Intel>, cx: &mut App) -> Entity<Waypoints> {
+    pub fn new(
+        store: &Entity<Store>,
+        logins: &Entity<LoggedIn>,
+        intel: &Entity<Intel>,
+        cx: &mut App,
+    ) -> Entity<Waypoints> {
         cx.new(|cx| {
+            cx.observe(logins, |s: &mut Waypoints, _, cx| s.look_at_order(cx))
+                .detach();
+            // The cycle order and the accounts.
+            cx.observe(store, |s: &mut Waypoints, _, cx| s.look_at_order(cx))
+                .detach();
             cx.observe(intel, |s: &mut Waypoints, intel, cx| {
                 let positions = intel.read(cx).positions.clone();
                 if s.routed.arrived(&positions) {
@@ -50,16 +85,24 @@ impl Waypoints {
                 }
             })
             .detach();
-            Waypoints {
+            let mut waypoints = Waypoints {
                 intel: intel.clone(),
                 routed: Routed::default(),
                 asked: VecDeque::new(),
                 busy_shown: false,
                 clients: None,
                 in_menu: None,
+                order: Vec::new(),
+                order_in_menu: Vec::new(),
+                store: store.clone(),
+                logins: logins.clone(),
+                ordered_by: None,
+                ordering: Task::ready(()),
                 said: Vec::new(),
                 turn: 0,
-            }
+            };
+            waypoints.look_at_order(cx);
+            waypoints
         })
     }
 
@@ -88,6 +131,39 @@ impl Waypoints {
                 }
             });
         })
+    }
+
+    /// See again which order the characters are in, as what it depends on may
+    /// have changed. It reads EVE's settings if it did: not for a menu.
+    pub fn look_at_order(&mut self, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        let accounts = store.accounts_path();
+        let dir = store.config().eve_settings_dir.clone();
+        let logins = self.logins.read(cx).known.logins();
+        let others = others(logins, &store.config().characters);
+        let before = self.ordered_by.clone();
+        let look = cx.background_spawn(async move {
+            let by = OrderedBy {
+                dir,
+                others,
+                accounts: Accounts::load_from(&accounts).unwrap_or_default(),
+                births: Births::shared().known(),
+            };
+            (before.as_ref() != Some(&by)).then(|| {
+                let order = names_in_order(by.dir.as_deref(), &by.others, &by.accounts, &by.births);
+                (by, order)
+            })
+        });
+        // One that's still under way is given up for it.
+        self.ordering = cx.spawn(async move |this, cx| {
+            let Some((by, order)) = look.await else {
+                return;
+            };
+            let _ = this.update(cx, |s, _| {
+                s.ordered_by = Some(by);
+                s.order = order;
+            });
+        });
     }
 
     /// The user read it.
