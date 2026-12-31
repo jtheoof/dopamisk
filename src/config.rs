@@ -888,8 +888,9 @@ pub struct MapSettings {
     pub follow: bool,
     #[serde(skip_serializing_if = "Following::is_main")]
     pub following: Following,
-    /// The systems that Nearby is about, and that jumps are counted from, by
-    /// name. Unset, it's where the main character is.
+    /// The system that Nearby is about while the map doesn't follow, and the
+    /// one that jumps are counted from, by name. Unset, the first is where the
+    /// main character is at the start, and the second wherever they are.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub around: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
