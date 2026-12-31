@@ -20,7 +20,7 @@ use gpui::{
 use gpui_kit_assets::IconName;
 
 mod canvas;
-mod layout;
+pub mod layout;
 mod theme;
 
 use super::logins::lacks;

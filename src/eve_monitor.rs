@@ -1,6 +1,7 @@
 //! Which monitor the EVE client used last is on, by its connector's name
 //! ("DP-1"), as far as each desktop says. It's only asked when something is
-//! about to show there: nothing is watched in between.
+//! about to show there, and while the settings draw that monitor: nothing is
+//! watched in between.
 //!
 //! - **Hyprland** keeps the order its windows were focused in: the answer
 //!   is exact.
@@ -18,9 +19,71 @@ use crate::window_manager::{
 };
 use anyhow::{Context, Result};
 use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use x11rb::connection::Connection as _;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
+
+/// How much of a monitor's edges bars and docks keep for themselves, in
+/// logical pixels.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Taken {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+/// What the desktop says of its monitors.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Desk {
+    /// The one EVE is on, as [`last_used`] has it.
+    pub eves: Option<String>,
+    /// By the monitor's name, where the desktop tells: KDE Plasma doesn't.
+    pub taken: HashMap<String, Taken>,
+    /// It doesn't tell what's taken.
+    pub is_silent: bool,
+}
+
+/// The last try to ask failed: said once, as it's asked again and again.
+static FAILED: AtomicBool = AtomicBool::new(false);
+
+/// All of it, asked once. Not for the UI thread either.
+pub fn desk() -> Desk {
+    if detect_display_server() != DisplayServer::Wayland {
+        return Desk::default();
+    }
+    let found = match detect_wayland_compositor() {
+        WaylandCompositor::Hyprland => ask_hyprctl("monitors").and_then(|monitors| {
+            Ok(Desk {
+                eves: on_hyprland(&ask_hyprctl("clients")?, &monitors, is_client),
+                taken: taken_on_hyprland(&monitors),
+                is_silent: false,
+            })
+        }),
+        WaylandCompositor::Sway => SwayManager::new().and_then(|sway| {
+            let tree = sway.get_tree()?;
+            Ok(Desk {
+                eves: on_sway(&tree, is_client),
+                taken: taken_on_sway(&tree),
+                is_silent: false,
+            })
+        }),
+        _ => Ok(Desk {
+            eves: last_used(),
+            is_silent: true,
+            ..Desk::default()
+        }),
+    };
+    let failed_before = FAILED.swap(found.is_err(), Ordering::Relaxed);
+    found.unwrap_or_else(|e| {
+        if !failed_before {
+            eprintln!("Couldn't ask about the monitors: {e:#}");
+        }
+        Desk::default()
+    })
+}
 
 /// The monitor's name. `None` without a client, or where there's no
 /// telling. Not for the UI thread: it waits for the compositor.
@@ -40,12 +103,49 @@ pub fn last_used() -> Option<String> {
     })
 }
 
+fn ask_hyprctl(what: &str) -> Result<Vec<Value>> {
+    let out = run_hyprctl(&[what.into(), "-j".into()])?;
+    serde_json::from_slice(&out).context("parse hyprctl's answer")
+}
+
 fn ask_hyprland() -> Result<Option<String>> {
-    let ask = |what: &str| -> Result<Vec<Value>> {
-        let out = run_hyprctl(&[what.into(), "-j".into()])?;
-        serde_json::from_slice(&out).context("parse hyprctl's answer")
+    let (clients, monitors) = (ask_hyprctl("clients")?, ask_hyprctl("monitors")?);
+    Ok(on_hyprland(&clients, &monitors, is_client))
+}
+
+/// It says so itself: from the left, the top, the right and the bottom.
+fn taken_on_hyprland(monitors: &[Value]) -> HashMap<String, Taken> {
+    let of = |m: &Value| {
+        let long = |i: usize| i32::try_from(m["reserved"][i].as_i64()?).ok();
+        let taken = Taken {
+            left: long(0)?,
+            top: long(1)?,
+            right: long(2)?,
+            bottom: long(3)?,
+        };
+        Some((m["name"].as_str()?.to_string(), taken))
     };
-    Ok(on_hyprland(&ask("clients")?, &ask("monitors")?, is_client))
+    monitors.iter().filter_map(of).collect()
+}
+
+/// What the workspace shown leaves of its output. Gaps around the windows
+/// count too: there's no telling them from a bar.
+fn taken_on_sway(tree: &Value) -> HashMap<String, Taken> {
+    let of = |output: &Value| {
+        let mut spaces = output["nodes"].as_array()?.iter();
+        let shown = spaces.find(|s| s["name"] == output["current_workspace"])?;
+        let long = |of: &Value, what: &str| i32::try_from(of["rect"][what].as_i64()?).ok();
+        let far = |of: &Value, from: &str, by: &str| Some(long(of, from)? + long(of, by)?);
+        let taken = Taken {
+            left: long(shown, "x")? - long(output, "x")?,
+            top: long(shown, "y")? - long(output, "y")?,
+            right: far(output, "x", "width")? - far(shown, "x", "width")?,
+            bottom: far(output, "y", "height")? - far(shown, "y", "height")?,
+        };
+        Some((output["name"].as_str()?.to_string(), taken))
+    };
+    let outputs = tree["nodes"].as_array().into_iter().flatten();
+    outputs.filter_map(of).collect()
 }
 
 fn ask_sway() -> Result<Option<String>> {
@@ -219,6 +319,29 @@ mod tests {
             on([10, 20, 30], vec![window(22, false, true)], vec![]),
             None
         );
+    }
+
+    #[test]
+    fn bars_take_room_from_a_monitor() {
+        let taken = Taken {
+            top: 40,
+            right: 100,
+            ..Taken::default()
+        };
+        let there = HashMap::from([("DP-1".to_string(), taken)]);
+        let monitors = [json!({"name": "DP-1", "reserved": [0, 40, 100, 0]})];
+        assert_eq!(taken_on_hyprland(&monitors), there);
+        let rect = |x, y, w, h| json!({"x": x, "y": y, "width": w, "height": h});
+        let spaces = [
+            json!({"name": "1", "rect": rect(0, 0, 0, 0)}),
+            json!({"name": "2", "rect": rect(1920, 40, 3740, 2120)}),
+        ];
+        let output = json!({"name": "DP-1", "current_workspace": "2", "nodes": spaces,
+            "rect": rect(1920, 0, 3840, 2160)});
+        // Where minimized windows go is no monitor.
+        let minimized = json!({"name": "__i3", "nodes": []});
+        let tree = json!({"nodes": [minimized, output]});
+        assert_eq!(taken_on_sway(&tree), there);
     }
 
     #[test]

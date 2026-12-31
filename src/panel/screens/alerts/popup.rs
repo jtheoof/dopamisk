@@ -37,7 +37,7 @@ use crate::alerts::rules::{PopupSettings, Spot};
 use crate::alerts::sound;
 use crate::clock::ago;
 use crate::eve_data;
-use crate::eve_monitor;
+use crate::eve_monitor::{self, Desk, Taken};
 use crate::eve_notifications::book::without;
 use crate::intel::popup::Popup;
 use crate::intel::positions;
@@ -242,6 +242,17 @@ impl Popups {
         self.cards.retain(|c| !c.sample);
         self.trouble = None;
         self.add(alert, true, None, cx);
+    }
+
+    /// It's about to go elsewhere.
+    pub fn hide_sample(&mut self, cx: &mut Context<Self>) {
+        self.cards.retain(|c| !c.sample);
+        let there = |id: &mut usize| !self.cards.iter().any(|c| c.id == *id);
+        self.open.take_if(there);
+        if self.is_empty() {
+            self.close(cx);
+        }
+        cx.notify();
     }
 
     /// Somebody wants to see it now.
@@ -761,18 +772,19 @@ impl Popups {
         self.placed.clone_from(&settings);
         if settings.screen.is_some() {
             let screen = settings.screen.clone();
-            self.open_on(screen, settings, cx);
+            // Chosen where there was room for it: not worth the wait to ask.
+            self.open_on(screen, &HashMap::new(), settings, cx);
             return;
         }
         // Asked each time they show, and not in between: EVE may have
         // moved, and it costs nothing meanwhile.
         self.opening = true;
-        let asked = cx.background_spawn(async { eve_monitor::last_used() });
+        let asked = cx.background_spawn(async { eve_monitor::desk() });
         let late = cx.background_executor().timer(ANSWER);
         cx.spawn(async move |this, cx| {
-            let screen = match select(asked, pin!(late)).await {
-                Either::Left((screen, _)) => screen,
-                Either::Right(_) => None,
+            let desk = match select(asked, pin!(late)).await {
+                Either::Left((desk, _)) => desk,
+                Either::Right(_) => Desk::default(),
             };
             let _ = this.update(cx, |p, cx| {
                 p.opening = false;
@@ -780,7 +792,7 @@ impl Popups {
                 if std::mem::take(&mut p.moved) || p.is_empty() {
                     p.place(cx);
                 } else {
-                    p.open_on(screen, settings, cx);
+                    p.open_on(desk.eves, &desk.taken, settings, cx);
                 }
             });
         })
@@ -789,10 +801,21 @@ impl Popups {
 
     /// Open them on the monitor `screen`, or on the first one if it isn't
     /// there.
-    fn open_on(&mut self, screen: Option<String>, settings: PopupSettings, cx: &mut Context<Self>) {
+    /// `taken`: by bars, by the screen's name, as far as it's known. The margins
+    /// count from there.
+    fn open_on(
+        &mut self,
+        screen: Option<String>,
+        taken: &HashMap<String, Taken>,
+        settings: PopupSettings,
+        cx: &mut Context<Self>,
+    ) {
         let screens = layer::screens(cx);
         let screen = screens.read(cx).pick(screen.as_deref()).cloned();
-        let room = (screen.as_ref()).and_then(|s| screens.read(cx).rect(&s.name));
+        let room = screen.as_ref().and_then(|s| {
+            let taken = taken.get(&s.name).copied().unwrap_or_default();
+            Some(place::left_of(screens.read(cx).rect(&s.name)?, taken))
+        });
         let Some(display) = screen.and_then(|s| layer::display(&s.name, cx)) else {
             self.failed("no monitor to show it on", cx);
             return;
