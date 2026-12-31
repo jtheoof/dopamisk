@@ -58,8 +58,8 @@ use crate::panel::history::{self, Arrival};
 use crate::panel::intel::Reading;
 use crate::panel::kit::{
     content_size, icons, Button, CheckItem, CheckLine, CheckList, Checked, Choice, Choices,
-    ContextMenu, Dropdown, Foot, Groups, InputEvent, InputState, Link, MenuItem, TextInput,
-    Tip as _,
+    ContextMenu, Dropdown, Foot, Groups, InputEvent, InputState, Link, MenuItem, Note, TextInput,
+    Tip as _, Tone,
 };
 use crate::panel::pilots::{Known, Viewer};
 use crate::panel::theme::{color, size, text, tokens};
@@ -414,6 +414,9 @@ pub struct IntelWindowView {
     lines: HashMap<usize, Rc<Line>>,
     said: HashMap<usize, Rc<Message>>,
     counts: Counts,
+    /// That zKillboard doesn't answer, if its kills are shown here: over the
+    /// list, so it waits for the pointer as the rows do.
+    kills_missing: Option<String>,
     /// What wasn't seen since the window opened, whether it was meanwhile.
     unseen: HashSet<u64>,
     /// Over the map, the menu of its `⋮`, and where that was drawn.
@@ -559,6 +562,7 @@ impl IntelWindowView {
             lines: HashMap::new(),
             said: HashMap::new(),
             counts: Counts::default(),
+            kills_missing: None,
             unseen: HashSet::new(),
             menu,
             menu_at: Rc::default(),
@@ -729,6 +733,13 @@ impl IntelWindowView {
     /// Show what there is now.
     fn update(&mut self, cx: &mut Context<Self>) {
         self.pointer.waiting = None;
+        let kills = Source::Kind(IntelKind::ZKillboard).is_shown(&self.own);
+        let missing = self.shared.intel.read(cx).kills_missing();
+        let missing = missing.filter(|_| kills);
+        if missing != self.kills_missing {
+            self.kills_missing = missing;
+            cx.notify();
+        }
         self.range = self.range(cx);
         self.listed = self.all_sources(cx);
         let term = self.term(cx);
@@ -1220,6 +1231,11 @@ impl Render for IntelWindowView {
             .children(head)
             .when(!over_map, |d| d.pt(size::S8))
             .child(toolbar)
+            .children(self.kills_missing.clone().map(|says| {
+                (div().flex_none().px(size::S12).pb(size::S8))
+                    .text_size(text::BODY)
+                    .child(Note::new(says, Tone::Normal))
+            }))
             .children(self.chip(cx))
             .child(line())
             .child(self.body(window, cx))
@@ -1507,6 +1523,9 @@ impl IntelWindowView {
             return instead(note, Some(choose));
         }
         match self.shared.intel.read(cx).reading {
+            Reading::Done if self.kills_missing.is_some() => {
+                instead("Nothing was reported in chat in the last hour.", None)
+            }
             Reading::Done => instead("Nothing was reported in the last hour.", None),
             _ => intel_rows::no_intel(&self.shared, cx)
                 .unwrap_or_else(|| instead("Reading the chat logs…", None)),

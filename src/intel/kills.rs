@@ -31,6 +31,8 @@ const MAX_ASKED: Duration = Duration::from_secs(24 * 3600);
 /// With no new kill for this long, the count may have moved on. Asking for
 /// the count more than every few minutes gets one blocked too.
 const STALLED: Duration = Duration::from_secs(300);
+/// Without an answer for this long, kills are missing.
+const MISSING: Duration = Duration::from_secs(180);
 /// How far back to read to begin with, at most, in seconds.
 const MAX_PAST: i64 = 900;
 /// Answers for a kill that can't be read before going on without it.
@@ -160,10 +162,11 @@ pub struct Source {
     refusals: Arc<Mutex<Refusals>>,
 }
 
-/// Failures in a row, and until when nothing at all is asked.
+/// Failures in a row, since when, and until when nothing at all is asked.
 #[derive(Default)]
 struct Refusals {
     failed: u32,
+    since: Option<Instant>,
     quiet_until: Option<Instant>,
 }
 
@@ -188,11 +191,32 @@ impl Source {
     pub fn quiet_until(&self) -> Option<Instant> {
         self.refusals().quiet_until
     }
+
+    /// When it's asked again, if it hasn't answered for so long that kills are
+    /// missing.
+    fn next_try(&self, now: Instant) -> Option<Instant> {
+        let refusals = self.refusals();
+        let long = now.saturating_duration_since(refusals.since?) >= MISSING;
+        refusals.quiet_until.filter(|_| long)
+    }
+
+    /// One that nobody answers at, and that has been refusing.
+    #[cfg(test)]
+    pub fn silent(since: Instant, quiet_until: Instant) -> Source {
+        let source = Source::at("http://127.0.0.1:1");
+        *source.refusals() = Refusals {
+            failed: 9,
+            since: Some(since),
+            quiet_until: Some(quiet_until),
+        };
+        source
+    }
 }
 
 /// Follows the kills on a thread of its own, until dropped.
 pub struct Watch {
     kills: Receiver<Kill>,
+    source: Source,
     _running: Arc<()>,
 }
 
@@ -203,14 +227,16 @@ impl Watch {
         let running = Arc::new(());
         let wanted = Arc::downgrade(&running);
         let since = now() - past.min(MAX_PAST);
+        let from = source.clone();
         let spawned = std::thread::Builder::new()
             .name("kills".into())
-            .spawn(move || run(&wanted, &sender, since, source));
+            .spawn(move || run(&wanted, &sender, since, from));
         if let Err(e) = spawned {
             eprintln!("Kills: couldn't start: {e}");
         }
         Watch {
             kills,
+            source,
             _running: running,
         }
     }
@@ -218,6 +244,11 @@ impl Watch {
     /// Those since the last call.
     pub fn new_kills(&self) -> Vec<Kill> {
         self.kills.try_iter().collect()
+    }
+
+    /// When zKillboard is asked again, if it hasn't answered for minutes.
+    pub fn next_try(&self) -> Option<Instant> {
+        self.source.next_try(Instant::now())
     }
 }
 
@@ -425,7 +456,9 @@ impl Feed {
         let wait = (RETRY * 2u32.pow(refusals.failed.min(10))).min(MAX_RETRY);
         let wait = wait.max(asked.unwrap_or_default().min(MAX_ASKED));
         refusals.failed += 1;
-        let until = now() + wait;
+        let failed_at = now();
+        let until = failed_at + wait;
+        refusals.since.get_or_insert(failed_at);
         refusals.quiet_until = Some(until);
         // The kills of the meantime come first, not a look at the count: that's
         // after them all.
@@ -564,6 +597,36 @@ mod tests {
         let start = feed.next_at;
         follow(&mut feed, &asked, start, 1);
         assert_eq!(feed.look_at(), start + MAX_ASKED);
+    }
+
+    #[test]
+    fn kills_are_missing_after_minutes_until_it_answers() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        // Refused seven times, the last for as long as it says.
+        let refusals = AtomicU32::new(0);
+        let (mut feed, asked) =
+            server(
+                move |name| match (refusals.fetch_add(1, Ordering::Relaxed), name) {
+                    (..6, _) => ("429 No", String::new()),
+                    (6, _) => ("429 No\r\nRetry-After: 900", String::new()),
+                    (_, "sequence") => count(50),
+                    _ => (NONE, String::new()),
+                },
+            );
+        let start = feed.next_at;
+        let secs = Duration::from_secs;
+        let next_try = |feed: &Feed, at: u64| {
+            let next = feed.source.next_try(start + secs(at))?;
+            Some(next.duration_since(start).as_secs())
+        };
+        assert_eq!(next_try(&feed, 1000), None, "nothing failed yet");
+        follow(&mut feed, &asked, start, 300);
+        assert_eq!(next_try(&feed, 179), None, "it may be back soon");
+        assert_eq!(next_try(&feed, 180), Some(310));
+        follow(&mut feed, &asked, start, 611);
+        assert_eq!(next_try(&feed, 611), Some(610 + 900), "as it asked for");
+        follow(&mut feed, &asked, start, 1511);
+        assert_eq!(next_try(&feed, 1511), None, "it answered");
     }
 
     #[test]
