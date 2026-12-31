@@ -22,6 +22,7 @@ mod logins;
 mod map;
 mod mining;
 mod mining_window;
+mod monitor_canvas;
 mod notifications;
 mod opportunities;
 mod ore_prices;
