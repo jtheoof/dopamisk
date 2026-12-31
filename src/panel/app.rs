@@ -662,8 +662,9 @@ impl Panel {
         });
     }
 
-    /// Write an edit still waiting for its debounce.
+    /// Write an edit still waiting for its debounce, and what else waits.
     pub fn flush(&self, cx: &mut App) {
+        self.shared.happened.update(cx, |h, _| h.keep_now());
         self.shared.store.update(cx, |s, _| {
             let _ = s.flush();
         });

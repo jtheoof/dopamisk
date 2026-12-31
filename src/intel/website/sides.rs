@@ -4,10 +4,11 @@
 
 use crate::intel::state::Found;
 use crate::standings::{Flag, Standings};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// What a pilot who isn't a friend is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Side {
     /// A bad or terrible standing.
     Red,

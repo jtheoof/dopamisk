@@ -1,8 +1,11 @@
 //! What happened lately (`crate::feed`), kept on the UI thread for as long
-//! as the app runs: one for all who show it. Screens observe the entity.
+//! as the app runs, and its last hour over a restart: one for all who show it. Screens observe the entity.
 
 use std::ops::Deref;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use futures::StreamExt as _;
 use gpui::{prelude::*, App, Context, Entity, Subscription, Task};
@@ -14,8 +17,10 @@ use super::mining::{sources::Stopped, Mining};
 use super::standings::Standings;
 use super::store::Store;
 use crate::alerts::engine::eve::Asked;
+use crate::assets::load::write_text;
 use crate::config::Near;
 use crate::eve_focus;
+use crate::feed::kept::Kept;
 use crate::feed::{History, Message, Threat, LIMIT};
 use crate::intel::follow::{Heard, HISTORY};
 use crate::intel::kills::Kill;
@@ -24,10 +29,17 @@ use crate::intel::range::Range;
 use crate::intel::website::Watch;
 use crate::map::intel::kills_begin_within;
 use crate::notifications::Notification;
+use crate::paths::log_dir;
 
 /// Kills count as reported within so many jumps of my characters, if the
 /// main Intel window has all of New Eden: they come from all of New Eden.
 const NEAR: u32 = 9;
+
+/// The last hour, for the next start, and how long after a change it's written.
+const FILE: &str = "intel-last-hour";
+const KEEP_AFTER: Duration = Duration::from_secs(3);
+/// Not more often than this.
+const KEEP_EVERY: Duration = Duration::from_secs(30);
 
 pub struct Happened {
     history: History,
@@ -38,6 +50,12 @@ pub struct Happened {
     intel: Entity<Intel>,
     _subs: Vec<Subscription>,
     _flown: Task<()>,
+    /// What's in the file, how often it was to be written, and what's
+    /// writing it. `changed`: there's more to write.
+    on_disk: Arc<Mutex<OnDisk>>,
+    turn: u64,
+    changed: bool,
+    writing: Option<Task<()>>,
 }
 
 /// To look at it: what changes it is here.
@@ -90,8 +108,16 @@ impl Happened {
                     cx.subscribe(eve, |h, _, event: &eve::Event, cx| h.notified(event, cx)),
                 ],
                 _flown: flown,
+                on_disk: Arc::default(),
+                turn: 0,
+                changed: false,
+                writing: None,
             };
+            let kept = Kept::read(&file()).unwrap_or_default();
+            happened.history.begin_with(kept, now());
             happened.choose(cx);
+            // What's old goes from the file as well.
+            happened.keep(cx);
             happened
         })
     }
@@ -213,8 +239,11 @@ impl Happened {
 
     /// An intel watcher saw Local change.
     fn saw(&mut self, saw: &Saw, cx: &mut Context<Self>) {
-        for watch in saw.watched.iter().chain(&saw.quiet) {
+        for watch in &saw.watched {
             self.history.watched(&saw.name, watch);
+        }
+        for watch in &saw.quiet {
+            self.history.watched_quietly(&saw.name, watch);
         }
         self.settled(cx);
     }
@@ -287,6 +316,7 @@ impl Happened {
     /// The player saw these entries.
     pub fn see(&mut self, ids: impl IntoIterator<Item = u64>, cx: &mut Context<Self>) {
         if self.history.see(ids) {
+            self.keep(cx);
             cx.notify();
         }
     }
@@ -294,6 +324,7 @@ impl Happened {
     /// The player saw a notification, or put it away.
     pub fn see_note(&mut self, note: &Notification, cx: &mut Context<Self>) {
         if self.history.see_note(note) {
+            self.keep(cx);
             cx.notify();
         }
     }
@@ -301,7 +332,76 @@ impl Happened {
     fn settled(&mut self, cx: &mut Context<Self>) {
         self.history.settle(now());
         cx.notify();
+        self.keep(cx);
     }
+
+    /// Write what's to be there after a restart, soon: more may come.
+    fn keep(&mut self, cx: &mut Context<Self>) {
+        self.changed = true;
+        if self.writing.is_some() {
+            return;
+        }
+        self.writing = Some(cx.spawn(async move |h, cx| loop {
+            cx.background_executor().timer(KEEP_AFTER).await;
+            let Ok(write) = h.update(cx, |h, _| h.writes()) else {
+                return;
+            };
+            cx.background_spawn(async move { write() }).await;
+            cx.background_executor()
+                .timer(KEEP_EVERY - KEEP_AFTER)
+                .await;
+            let done = h.update(cx, |h, _| {
+                if !h.changed {
+                    h.writing = None;
+                }
+                !h.changed
+            });
+            if done.unwrap_or(true) {
+                return;
+            }
+        }));
+    }
+
+    /// The same at once, on this thread: Dopamisk stops.
+    pub fn keep_now(&mut self) {
+        self.writes()();
+    }
+
+    /// Writes what there is now, unless something newer was written.
+    fn writes(&mut self) -> impl FnOnce() + Send + 'static {
+        self.changed = false;
+        self.turn += 1;
+        let (kept, turn, on_disk) = (self.history.to_keep(now()), self.turn, self.on_disk.clone());
+        move || {
+            let mut on_disk = on_disk.lock().unwrap_or_else(PoisonError::into_inner);
+            if turn < on_disk.turn {
+                return;
+            }
+            on_disk.turn = turn;
+            let written = serde_json::to_vec(&kept).map_err(std::io::Error::from);
+            let written = written.and_then(|text| {
+                if text != on_disk.text {
+                    write_text(&log_dir(), FILE, &text)?;
+                    on_disk.text = text;
+                }
+                Ok(())
+            });
+            if let Err(e) = written {
+                eprintln!("Couldn't keep the last hour of Intel: {e}");
+            }
+        }
+    }
+}
+
+/// What was written last.
+#[derive(Default)]
+struct OnDisk {
+    turn: u64,
+    text: Vec<u8>,
+}
+
+fn file() -> PathBuf {
+    log_dir().join(format!("{FILE}.json"))
 }
 
 fn message(heard: &Heard) -> Message {

@@ -18,6 +18,7 @@ use crate::eve_notifications::message::Message;
 use crate::eve_notifications::words::Words;
 use crate::intel::source::Source;
 use crate::intel::state::Found;
+use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 
 /// The longest title, and the longest text on a card, in characters.
@@ -28,7 +29,7 @@ const LONGEST_TEXT: usize = 1000;
 const REASONS: usize = 5;
 
 /// Where it's from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Origin {
     /// Said in an intel channel.
     Intel,
@@ -52,7 +53,7 @@ pub enum Origin {
     Dopamisk,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notification {
     /// When it happened or was said, in Unix time.
     pub time: i64,
@@ -79,8 +80,10 @@ pub struct Notification {
     /// Which of my characters it happened to, or whose client it was seen in.
     pub own: Option<Own>,
     /// What EVE notified of, if it did: one, or several that are counted.
+    #[serde(skip)]
     pub eve: Vec<Rc<Message>>,
     /// What's known of that, each with what it is in Title Case.
+    #[serde(skip)]
     pub facts: Vec<(&'static str, String)>,
     /// Good news, such as a system that's clear again: it mustn't look like a
     /// threat.
@@ -92,15 +95,16 @@ pub struct Notification {
 
 /// The nearest of my characters to what a notification is about, or the
 /// system an alert asked about.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Nearest {
     pub name: String,
     /// Where they are, by its index.
+    #[serde(with = "crate::eve_data::by_id")]
     pub system: usize,
     pub character: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Own {
     pub character: String,
     /// They may lose their ship.

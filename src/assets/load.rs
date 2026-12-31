@@ -390,7 +390,11 @@ pub fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
 
 /// Only the user may read it, or see whose it is.
 pub fn write(dir: &Path, name: &str, what: &impl Serialize) -> std::io::Result<()> {
-    let written = serde_json::to_vec(what)?;
+    write_text(dir, name, &serde_json::to_vec(what)?)
+}
+
+/// The same, of what's JSON already.
+pub fn write_text(dir: &Path, name: &str, written: &[u8]) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let mut file = std::fs::OpenOptions::new();
     file.write(true).create_new(true);
@@ -405,7 +409,7 @@ pub fn write(dir: &Path, name: &str, what: &impl Serialize) -> std::io::Result<(
     let _ = std::fs::remove_file(&tmp);
     let done = file
         .open(&tmp)
-        .and_then(|mut f| f.write_all(&written))
+        .and_then(|mut f| f.write_all(written))
         .and_then(|()| std::fs::rename(&tmp, dir.join(format!("{name}.json"))));
     if done.is_err() {
         let _ = std::fs::remove_file(&tmp);

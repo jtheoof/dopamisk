@@ -12,6 +12,7 @@ use crate::intel::website::{judged, Count, Sides};
 use crate::map::intel::{self, friendly};
 use crate::notifications::{Notification, Origin};
 use crate::standings::Standings;
+use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 
 /// What it's about, for its icon, and to choose which are listed.
@@ -33,15 +34,17 @@ pub enum Kind {
     Watcher,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     /// Tells it from the others, as long as Dopamisk runs.
+    #[serde(skip)]
     pub id: u64,
     /// When it was last told of, Unix time.
     pub time: i64,
     /// When it was first.
     pub began: i64,
     /// Where, by its index in the universe.
+    #[serde(with = "crate::eve_data::by_id::maybe")]
     pub system: Option<usize>,
     /// The alerts that ask for what was told here, in their sentences, and
     /// when the last of it was: whether they said so or were resting.
@@ -50,12 +53,14 @@ pub struct Entry {
     pub what: What,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum What {
     Intel(Intel),
     /// What an alert was for, if that isn't intel.
     Note(Box<Notification>),
     Threat(Box<Threat>),
+    /// Never on disk: EVE tells of it again.
+    #[serde(skip)]
     Eve(Rc<eve::Message>),
     Dopamisk {
         title: String,
@@ -68,7 +73,7 @@ pub enum What {
 
 /// What an intel watcher saw change in a system's Local: only what it said,
 /// with the names looked up.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Watched {
     /// The watcher, by its name.
     pub watcher: String,
@@ -169,7 +174,7 @@ fn names<'a>(found: impl Iterator<Item = &'a Found>) -> Vec<String> {
 }
 
 /// What goes on in a system, however many tell of it.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Intel {
     /// The system was said to be clear, of what the entry before has.
     pub clear: bool,
@@ -193,7 +198,7 @@ impl Intel {
 }
 
 /// Said by a stranger.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
     pub time: i64,
     pub author: String,
@@ -203,10 +208,11 @@ pub struct Message {
 
 /// Who was seen in my own client, in Local or on the overview, when an
 /// alert went off for them.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Threat {
     /// The alerts that went off for them, by their numbers, the last one
-    /// last.
+    /// last. They begin again with Dopamisk.
+    #[serde(skip)]
     pub alerts: Vec<u64>,
     /// Who they are was found out for the last one.
     pub identified: bool,
@@ -254,8 +260,8 @@ impl Said {
 }
 
 /// How long an entry is listed, in seconds, and one of EVE's.
-const LASTS: i64 = 3600;
-const EVE_LASTS: i64 = 86_400;
+pub(super) const LASTS: i64 = 3600;
+pub(super) const EVE_LASTS: i64 = 86_400;
 
 impl Entry {
     /// Whether it's as old as it's listed for. What an alert asked for is
