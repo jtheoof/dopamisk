@@ -46,7 +46,7 @@ use crate::intel::kills::Kill;
 use crate::intel::own_local::{Here, Heres};
 use crate::intel::positions::now;
 use crate::intel::source::Source;
-use crate::intel::state::{with_own, with_sights, Known};
+use crate::intel::state::{with_own, with_sights, Known, Said};
 use crate::intel::watched::Sights;
 use crate::intel::wormholes::Wormhole;
 use crate::map::bridges::Lines;
@@ -263,6 +263,7 @@ pub struct Map {
     painted: Rc<Painted>,
     /// What was reported, and who is in Local where somebody watches.
     reported: Rc<Known>,
+    said: Rc<Said>,
     sights: Rc<Sights>,
     /// Who's in Local with the player's own characters.
     local: Rc<Heres>,
@@ -412,6 +413,7 @@ impl Screen for Map {
                 hollow: Hollow::default(),
             }),
             reported: Rc::default(),
+            said: Rc::default(),
             sights: Rc::default(),
             local: Rc::default(),
             known: Rc::default(),
@@ -654,9 +656,10 @@ impl Map {
 
     /// Something was heard, or a character moved.
     fn heard(&mut self, cx: &mut Context<Self>) {
-        let known = self.shared.intel.read(cx).known.clone();
-        if !Rc::ptr_eq(&known, &self.reported) {
-            self.reported = known;
+        let intel = self.shared.intel.read(cx);
+        let (known, said) = (intel.known.clone(), intel.said.clone());
+        if !Rc::ptr_eq(&known, &self.reported) || !Rc::ptr_eq(&said, &self.said) {
+            (self.reported, self.said) = (known, said);
             self.lay(cx);
             let news = &self.news;
             (self.closed).retain(|system, _| news.contains_key(system));
@@ -696,7 +699,7 @@ impl Map {
             self.known = self.reported.clone();
             self.intel = news.clone();
         } else {
-            let known = with_sights(&self.reported, &self.sights);
+            let known = with_sights(&self.reported, &self.sights, &self.said);
             let read = |here: &Here| here.read;
             self.known = Rc::new(with_own(&known, &self.local, &self.sights, &who, read));
             self.intel = Rc::new(layer(&self.known));

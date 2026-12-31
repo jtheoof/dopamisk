@@ -3,7 +3,7 @@
 
 use crate::config::MapSettings;
 use crate::eve_data::{types::Types, universe::Universe};
-use crate::intel::state::{Dated, Found, Known};
+use crate::intel::state::{one_of_each_ship, Dated, Found, Known};
 use crate::map::ships::{self, Ship};
 use crate::standings::sides::Crowd;
 use crate::standings::Standings;
@@ -84,9 +84,9 @@ impl Intel {
     }
 
     pub fn new(found: &[Dated], data: &Universe, types: &Types, who: &Standings) -> Intel {
-        let there: Vec<&Found> = (found.iter().filter(|d| d.cleared.is_none()))
-            .map(|d| &d.found)
-            .collect();
+        let there = found.iter().filter(|d| d.cleared.is_none());
+        let there = one_of_each_ship(there.map(|d| &d.found));
+        let there: Vec<&Found> = there.iter().collect();
         let crowd = who.crowd(there.iter().copied());
         // What's as bad as more of them.
         let more = there.iter().map(|found| match found {
@@ -113,7 +113,8 @@ impl Intel {
         types: &Types,
         who: &Standings,
     ) -> (Crowd, Vec<String>) {
-        let there: Vec<&Found> = found.iter().map(|d| &d.found).collect();
+        let there = one_of_each_ship(found.iter().map(|d| &d.found));
+        let there: Vec<&Found> = there.iter().collect();
         let words = words(&there, data, types, who);
         let what = words.rest.into_iter().chain(words.lost);
         let what = what.chain(words.ships).chain(words.pilots);

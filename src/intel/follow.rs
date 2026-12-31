@@ -9,7 +9,7 @@ use super::lookback::{self, OfWormhole};
 use super::positions::{self, now};
 use super::read::{self, Kind};
 use super::scans::Scans;
-use super::state::{Earlier, Flown, Known, Report, Sense, State, CONTEXT_WITHIN};
+use super::state::{Earlier, Flown, Known, Report, Said, Sense, State, CONTEXT_WITHIN};
 use crate::clones::{self, Clones};
 use crate::config::IntelSettings;
 use crate::dscan_site::Link;
@@ -115,6 +115,8 @@ pub struct Update {
     pub known: Option<Known>,
     /// What newer reports replaced, if that changed.
     pub earlier: Option<Earlier>,
+    /// What was last said of systems and pilots, if that changed.
+    pub said: Option<Said>,
     /// The last ship each pilot was seen in, if that changed.
     pub flown: Option<Flown>,
     /// Where each character is, if one moved.
@@ -227,6 +229,7 @@ struct Follower {
     /// As given last.
     known: Known,
     earlier: Earlier,
+    said: Said,
     flown: Flown,
     positions: Vec<(String, usize)>,
     channels: Vec<String>,
@@ -263,6 +266,7 @@ impl Follower {
             linking: Vec::new(),
             known: Known::new(),
             earlier: Earlier::new(),
+            said: Said::default(),
             flown: Flown::new(),
             positions: Vec::new(),
             channels: Vec::new(),
@@ -472,6 +476,10 @@ impl Follower {
         if *self.state.earlier() != self.earlier {
             self.earlier = self.state.earlier().clone();
             update.earlier = Some(self.earlier.clone());
+        }
+        if *self.state.said() != self.said {
+            self.said = self.state.said().clone();
+            update.said = Some(self.said.clone());
         }
         if *self.state.flown() != self.flown {
             self.flown = self.state.flown().clone();
@@ -1178,6 +1186,7 @@ mod tests {
                 };
                 check("known", live.known == started.known);
                 check("earlier", live.earlier == started.earlier);
+                check("said", live.said == started.said);
                 check("flown", live.flown == started.flown);
                 let since = now - 24 * 3600;
                 let open = |all: &Wormholes| -> Vec<(usize, i64)> {

@@ -54,7 +54,7 @@ pub fn eyes(sights: &Sights, own: &Heres, who: &Standings, intel: &Layer) -> Eye
 mod tests {
     use super::*;
     use crate::intel::state::Found;
-    use crate::intel::state::{with_sights, Dated, Known};
+    use crate::intel::state::{with_sights, Dated, Known, Said};
     use crate::intel::watched::Read;
     use crate::map::intel::layer;
 
@@ -83,7 +83,12 @@ mod tests {
         let mut see = |time| {
             known.insert(1, vec![Dated::new(time, Found::Others(1))]);
             let (data, types) = (crate::eve_data::universe(), crate::eve_data::types());
-            let intel = layer(&with_sights(&known, &sights), data, types, &who);
+            let intel = layer(
+                &with_sights(&known, &sights, &Said::default()),
+                data,
+                types,
+                &who,
+            );
             eyes(&sights, &Heres::new(), &who, &intel)
         };
         assert_eq!(see(110)[&1], Eye::Unknown);

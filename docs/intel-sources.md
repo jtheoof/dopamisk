@@ -18,7 +18,11 @@ A system without a tower isn't watched by anyone Dopamisk knows of. All of New
 Eden seen from afar has rings around systems with hostiles, and a tower only
 where a system's name is shown.
 A system's card on the map says when Local was last read, who was in it, and
-which watcher says so. When the watcher says what a pilot flies, the ship is
+which watcher says so. When the read is old,
+the card still lists those it named, with its age, even if somebody else is
+reported there. They go when Local is read again, when the system is said to be
+clear, when they're seen elsewhere or lose their ship, or when intel's time is
+over. When the watcher says what a pilot flies, the ship is
 on their row and counted as a report's would be, and it's the last ship
 they were seen in, for as long as Intel's **Remember Ships For** says. The systems with somebody in Local are also in
 Intel's **Systems**, over the map, with a tower before the watcher's name,

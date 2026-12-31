@@ -49,7 +49,7 @@ use crate::intel::own_local::Heres;
 use crate::intel::positions::now;
 use crate::intel::range::{label, Range};
 use crate::intel::source::Source;
-use crate::intel::state::{with_own, with_sights, Known as Said};
+use crate::intel::state::{with_own, with_sights, Known as Reported, Said};
 use crate::intel::watched::Sights;
 use crate::intel::wormholes::Wormhole;
 use crate::panel::app::show_screen;
@@ -380,7 +380,7 @@ pub enum Event {
 impl EventEmitter<Event> for IntelWindowView {}
 
 /// What's reported, read by the websites and by Threats, and who's a friend.
-type From = (Rc<Said>, Rc<Sights>, Rc<Heres>, Rc<Standings>);
+type From = (Rc<Reported>, Rc<Said>, Rc<Sights>, Rc<Heres>, Rc<Standings>);
 
 pub struct IntelWindowView {
     state: Entity<IntelWindow>,
@@ -404,7 +404,7 @@ pub struct IntelWindowView {
     /// Who's in Local with the player's own characters.
     local: Rc<Heres>,
     /// What was put together last, and what of.
-    read: Option<(From, Rc<Said>)>,
+    read: Option<(From, Rc<Reported>)>,
     systems: Rows<Line>,
     column: systems::Column,
     /// The rows changed since the column was fitted to them.
@@ -704,7 +704,7 @@ impl IntelWindowView {
     }
 
     /// What's known, with who the websites read in Local, and Threats.
-    fn known(&mut self, cx: &App) -> Rc<Said> {
+    fn known(&mut self, cx: &App) -> Rc<Reported> {
         let reported = self.shared.intel.read(cx).known.clone();
         let sources = self.shared.sources.read(cx);
         (self.sights, self.local) = (sources.sights.clone(), sources.own.clone());
@@ -713,18 +713,20 @@ impl IntelWindowView {
             return reported;
         }
         let who = self.shared.standings.read(cx).known();
-        let from = (reported, self.sights.clone(), self.local.clone(), who);
+        let said = self.shared.intel.read(cx).said.clone();
+        let from = (reported, said, self.sights.clone(), self.local.clone(), who);
         if let Some((before, known)) = &self.read {
             let same = Rc::ptr_eq(&before.0, &from.0)
                 && Rc::ptr_eq(&before.1, &from.1)
                 && Rc::ptr_eq(&before.2, &from.2)
-                && Rc::ptr_eq(&before.3, &from.3);
+                && Rc::ptr_eq(&before.3, &from.3)
+                && Rc::ptr_eq(&before.4, &from.4);
             if same {
                 return known.clone();
             }
         }
-        let (reported, sights, local, who) = &from;
-        let known = with_sights(reported, sights);
+        let (reported, said, sights, local, who) = &from;
+        let known = with_sights(reported, sights, said);
         let known = Rc::new(with_own(&known, local, sights, who, |here| here.read));
         self.read = Some((from, known.clone()));
         known

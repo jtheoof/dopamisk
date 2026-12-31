@@ -22,7 +22,7 @@ use crate::intel::follow::{self, wormhole_secs, Heard, Settings, Update, HISTORY
 use crate::intel::kills::Kill;
 use crate::intel::positions::now;
 use crate::intel::source::{Mention, Source};
-use crate::intel::state::{Earlier, Flown, Known};
+use crate::intel::state::{Earlier, Flown, Known, Said};
 use crate::intel::wormholes::{Closed, Wormhole, Wormholes};
 use crate::scanner::dscan::DScan;
 use crate::scanner::probes::Found;
@@ -50,6 +50,8 @@ pub struct Intel {
     pub wormholes: Rc<Wormholes>,
     /// What newer reports replaced there: only to be shown as it was.
     pub earlier: Rc<Earlier>,
+    /// What was last said of systems and pilots, for old reads of Local.
+    pub said: Rc<Said>,
     /// The last ship each pilot was seen in: only a hint of what they fly.
     pub flown: Rc<Flown>,
     /// Where each character is, in the order of the Characters page.
@@ -160,6 +162,7 @@ impl Intel {
             self.known = Rc::default();
             self.reported = Known::new();
             self.earlier = Rc::default();
+            self.said = Rc::default();
             self.flown = Rc::default();
             // They're read back from these channels.
             self.told = Wormholes::default();
@@ -217,6 +220,9 @@ impl Intel {
         self.set_wormholes(known);
         if let Some(earlier) = update.earlier {
             self.earlier = Rc::new(earlier);
+        }
+        if let Some(said) = update.said {
+            self.said = Rc::new(said);
         }
         if let Some(flown) = update.flown {
             self.flown = Rc::new(flown);
