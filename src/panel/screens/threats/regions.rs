@@ -17,6 +17,7 @@ use crate::alerts::docked::whether_docked;
 use crate::config::{OverviewTab, ScanRegion};
 use crate::eve_login::Logins;
 use crate::local_scan::{self, Watch};
+use crate::panel::lineup::Lineup;
 use crate::panel::screens::Screen;
 use crate::panel::store::Store;
 use crate::panel_bridge::UiRequest;
@@ -30,6 +31,7 @@ const ASK_DOCKED: Duration = Duration::from_secs(10);
 
 pub struct Regions {
     store: Entity<Store>,
+    lineup: Entity<Lineup>,
     /// The box is open, for this watcher.
     pub picking: Option<Watch>,
     /// The screen it's opened from, by its title: it goes with it.
@@ -57,9 +59,16 @@ pub struct Regions {
 }
 
 impl Regions {
-    pub fn new(store: &Entity<Store>) -> Self {
+    pub fn new(store: &Entity<Store>, lineup: &Entity<Lineup>, cx: &mut Context<Self>) -> Self {
+        cx.observe(lineup, |s: &mut Regions, _, cx| {
+            if s.watching() {
+                s.refresh(cx);
+            }
+        })
+        .detach();
         Regions {
             store: store.clone(),
+            lineup: lineup.clone(),
             picking: None,
             from: "",
             note: None,
@@ -200,7 +209,8 @@ impl Regions {
     /// Read what the scanner sees now, and the tabs' pictures not loaded
     /// yet; redraw if anything changed.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let seen = Seen::read(local_scan::shared().as_deref(), &self.docked);
+        let order = &self.lineup.read(cx).order;
+        let seen = Seen::read(local_scan::shared().as_deref(), &self.docked, order);
         // The next time they have none, it may be for another reason.
         let has_none = |name: &String| seen.no_tab.iter().any(|(n, _)| n == name);
         self.docked.retain(|name, _| has_none(name));

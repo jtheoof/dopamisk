@@ -313,6 +313,10 @@ impl AssetsView {
                 }
                 cx.notify();
             }),
+            cx.observe_in(&shared.lineup, window, |this, _, window, cx| {
+                this.fill_dropdowns(window, cx);
+                cx.notify();
+            }),
             cx.observe_in(&shared.intel, window, |this, _, window, cx| {
                 this.fill_dropdowns(window, cx);
                 this.move_characters(cx);
@@ -379,7 +383,8 @@ impl AssetsView {
     fn fill_dropdowns(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let sort = state.choices.sort;
-        let owners = state.tree.owners.clone();
+        let mut owners = state.tree.owners.clone();
+        self.shared.lineup.read(cx).order.sort(&mut owners, |n| n);
         let positions = self.shared.intel.read(cx).positions.clone();
         let owner = state.choices.owner.clone();
         self.owner = owner.filter(|o| owners.contains(o) && !self.everyone);
@@ -993,6 +998,7 @@ impl AssetsView {
                 problem => others.push(format!("{}: {problem}", names.join(", "))),
             }
         }
+        (self.shared.lineup.read(cx).order).sort(&mut again, |n| n);
         let names: Vec<&str> = again.iter().map(String::as_str).collect();
         let again = (!again.is_empty()).then(|| {
             format!(
@@ -1430,7 +1436,12 @@ impl AssetsView {
             volume(all.volume),
             format!("{} Est. Value", isk(all.value)),
         ];
-        let holdings = &state.kept.holdings;
+        let mut holdings: Vec<_> = state.kept.holdings.iter().collect();
+        self.shared
+            .lineup
+            .read(cx)
+            .order
+            .sort(&mut holdings, |h| &h.name);
         let oldest = holdings.iter().map(|h| h.modified).min();
         let each = holdings.iter();
         let each = each.map(|h| format!("{}: {} ago", h.name, ago(now() - h.modified)));

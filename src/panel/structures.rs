@@ -80,7 +80,9 @@ impl Structures {
     /// them goes at once.
     fn logins_changed(&mut self, cx: &mut Context<Self>) {
         let logged = self.logins.read(cx).known.clone();
-        if logged == self.logged {
+        if logged.same_as(&self.logged) {
+            // Maybe in another order.
+            self.logged = logged;
             return;
         }
         self.logged = logged;

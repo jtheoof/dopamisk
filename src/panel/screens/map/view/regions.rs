@@ -127,8 +127,9 @@ impl MapView {
         let regions = map.all_regions.clone();
         let chart = map.new_eden.clone();
         let places = map.shared.places.read(cx).known.clone();
+        let order = &map.shared.lineup.read(cx).order;
         let mut over = Overview {
-            there: there(scene, &regions, &chart, &map.painted.legend, &places),
+            there: there(scene, &regions, &chart, &map.painted.legend, &places, order),
             into: into.and_then(|id| regions.find(id)),
             regions,
             chart,

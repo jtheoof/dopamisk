@@ -150,6 +150,7 @@ impl OpportunitiesView {
             }),
             cx.observe(&shared.pilots, |_, _, cx| cx.notify()),
             cx.observe(&shared.waypoints, |_, _, cx| cx.notify()),
+            cx.observe(&shared.lineup, |_, _, cx| cx.notify()),
             cx.observe(&menu, |_, _, cx| cx.notify()),
             cx.subscribe(&search, |this, _, ev: &InputEvent, cx| {
                 if let InputEvent::Change = ev {
@@ -825,6 +826,12 @@ impl OpportunitiesView {
             let name = self.names.get(&id).cloned().unwrap_or_default();
             (self.face_of(id, cx), name)
         });
+        let mut faces: Vec<_> = faces.collect();
+        self.shared
+            .lineup
+            .read(cx)
+            .order
+            .sort(&mut faces, |(_, name)| name);
         // One for each project there is: see `list`.
         let focus = self.focuses.get(&one.id).cloned();
         let place = model::nearest(&one.spots, self.jumps.get(&of.id));
@@ -832,7 +839,7 @@ impl OpportunitiesView {
             corporation: of.id,
             one,
             place,
-            faces: faces.collect(),
+            faces,
             note,
             focus: focus.unwrap_or_else(|| cx.focus_handle()),
         }

@@ -24,6 +24,7 @@ use crate::mail::text::{Goal, Part, Text};
 use crate::panel::kit::{
     self, frame, icons, Link, MenuOn, NameLink, NameStop, NamedLine, Tip as _,
 };
+use crate::panel::lineup::Order;
 use crate::panel::pilots::Known;
 use crate::panel::screens::intel_window::messages::clock;
 use crate::panel::theme::{color, size, text};
@@ -70,6 +71,7 @@ pub struct Drawing<'a> {
     pub known: &'a Known,
     pub who: &'a Standings,
     pub own: &'a NotificationSettings,
+    pub order: &'a Order,
     pub unseen: &'a HashSet<u64>,
     pub now: i64,
     pub narrow: bool,
@@ -703,6 +705,8 @@ impl Drawing<'_> {
     /// are the tooltip.
     fn faces(&self, id: u64, to: &[(u64, String)]) -> impl IntoElement {
         let t = self.t;
+        let mut to: Vec<&(u64, String)> = to.iter().collect();
+        self.order.sort(&mut to, |(_, name)| name);
         let room = if self.narrow { 1 } else { FACES };
         // The last place is no wider with one more than with how many.
         let shown = if to.len() == room + 1 { room + 1 } else { room };

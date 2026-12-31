@@ -24,6 +24,7 @@ use crate::map::colors::{self, age_color};
 use crate::map::intel::Age;
 use crate::map::regions::{between, plate, shares, Regions};
 use crate::panel::kit::{assets, Legend, Sign};
+use crate::panel::lineup::Order;
 use crate::panel::screens::intel_card;
 use crate::panel::theme::{color, size, text};
 use crate::panel::tokens::{Rgb, Tokens};
@@ -124,7 +125,7 @@ pub struct There {
     pub reported: usize,
     pub last: i64,
     pub wormholes: usize,
-    /// Characters, the main first.
+    /// Characters, in the order of the Characters page, as below.
     pub who: Vec<(String, Face)>,
     /// What else is the player's, how many there are, and whose.
     pub own: Vec<(Own, usize, Vec<String>)>,
@@ -779,6 +780,7 @@ pub fn there(
     chart: &Chart,
     legend: &[(u32, String)],
     places: &Places,
+    order: &Order,
 ) -> Vec<There> {
     let data = scene.data;
     let mut all: Vec<There> = (regions.all.iter())
@@ -829,21 +831,19 @@ pub fn there(
         }
     }
     for (_, _, whose) in all.iter_mut().flat_map(|there| &mut there.own) {
-        whose.sort();
+        order.sort(whose, |name| name);
     }
-    // The main's system first.
-    let mut systems: Vec<(usize, Vec<&str>)> = own::there(&scene.positions, scene.main.as_deref())
-        .into_iter()
-        .collect();
-    let main = scene.main.as_deref();
-    systems.sort_by_key(|(system, who)| (who.first().copied() != main, *system));
-    for (system, who) in systems.into_iter().filter(|_| scene.portraits) {
+    let systems = own::there(&scene.positions).into_iter();
+    for (system, who) in systems.filter(|_| scene.portraits) {
         let Some(region) = of(system) else { continue };
         let faces = scene.faces.get(&system).map_or(&[][..], Vec::as_slice);
         for (i, name) in who.into_iter().enumerate() {
             let face = faces.get(i).cloned().flatten();
             all[region].who.push((name.to_string(), face));
         }
+    }
+    for there in &mut all {
+        order.sort(&mut there.who, |(name, _)| name);
     }
     all
 }

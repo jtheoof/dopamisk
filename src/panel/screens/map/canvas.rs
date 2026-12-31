@@ -178,7 +178,8 @@ pub struct Scene {
     pub wormholes: HashMap<usize, i64>,
     /// Characters are on the plates from afar.
     pub portraits: bool,
-    /// The portraits of who's in each, the main first; none if they're off.
+    /// The portraits of who's in each, as `positions` has them; none if
+    /// they're off.
     pub faces: HashMap<usize, Vec<Face>>,
     /// The sites by a system's name that an icon says enough of.
     pub icons: Box<dyn Fn(usize) -> Icons>,
@@ -191,8 +192,6 @@ pub struct Scene {
     pub bridges: Rc<Lines>,
     /// Each character and their system.
     pub positions: Rc<Vec<(String, usize)>>,
-    /// The one followed, named first.
-    pub main: Option<String>,
     /// Nodes of the chart.
     pub hovered: Option<usize>,
     pub picked: Option<usize>,
@@ -2062,7 +2061,7 @@ impl Scene {
         window: &Window,
     ) -> (Vec<Label>, Option<Label>, Vec<Plate>) {
         let t = &self.tokens;
-        let pilots = own::there(&self.positions, self.main.as_deref());
+        let pilots = own::there(&self.positions);
         let r = radius(gap);
         let mut labels: Vec<(XY, Label)> = Vec::new();
         // Placed as if nothing was pointed at, so that names stay put under

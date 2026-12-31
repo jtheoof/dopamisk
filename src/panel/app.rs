@@ -19,6 +19,7 @@ use super::happened::Happened;
 use super::intel::Intel;
 use super::intel_sources::IntelSources;
 use super::leave::Leave;
+use super::lineup::Lineup;
 use super::logins::Logins;
 use super::mining::Mining;
 use super::pilots::Known;
@@ -174,7 +175,8 @@ impl Panel {
         let sources = IntelSources::start(&store, &standings, &intel, !elsewhere, cx);
         let pilots = cx.new(|_| Known::default());
         let crew = Crew::start(&store, &mining, &logins, !alone, cx);
-        let waypoints = Waypoints::new(&store, &logins, &intel, cx);
+        let waypoints = Waypoints::new(&intel, cx);
+        let lineup = Lineup::start(&store, &logins, &intel, cx);
         let shared = Shared {
             tackled: Tackled::start(&store, &intel, &logins, &crew, cx),
             crew,
@@ -192,9 +194,10 @@ impl Panel {
             contracts: Contracts::new(&logins, cx),
             structures: Structures::new(&logins, cx),
             waypoints,
-            places: Places::new(&logins, cx),
+            places: Places::new(&logins, &lineup, cx),
             pilots,
-            regions: cx.new(|_| Regions::new(&store)),
+            regions: cx.new(|cx| Regions::new(&store, &lineup, cx)),
+            lineup,
         };
         let screens = screens::all(&shared, cx);
         let features = screens::windows(&shared, cx);

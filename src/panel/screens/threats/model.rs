@@ -13,6 +13,7 @@ use crate::alerts::rules::{Rule, When};
 use crate::config::{Config, OverviewTab, ScanRegion, ScanSettings};
 use crate::local_scan::{self, overview, ClientStatus, GridStatus, GridView, SeenTab, Watch};
 use crate::panel::kit::Tone;
+use crate::panel::lineup::Order;
 
 /// One client in a watcher's list: its character, its system, and what
 /// the watcher sees there, in words and a tone.
@@ -27,12 +28,12 @@ pub struct ClientLine {
 /// What the scanner sees right now, as the screen shows it.
 #[derive(Default, PartialEq, Eq)]
 pub struct Seen {
-    /// Every client's Local, by character name.
+    /// Every client's Local, in the characters' order.
     pub local: Vec<ClientLine>,
-    /// Every client's overview, by character name.
+    /// Every client's overview, in the characters' order.
     pub grid: Vec<ClientLine>,
     /// For each overview tab (by its place from the left), the clients
-    /// where it is selected now, by name.
+    /// where it is selected now, in the characters' order.
     pub selected_in: HashMap<usize, Vec<String>>,
     /// Why the names in Local, and those on grid, can't be read.
     pub unnamed: [Option<&'static str>; 2],
@@ -46,17 +47,21 @@ pub struct Seen {
 
 impl Seen {
     /// What the scanner's shared state says now. `docked`: whether each
-    /// character is, for those EVE told of.
-    pub fn read(shared: Option<&local_scan::Shared>, docked: &HashMap<String, bool>) -> Seen {
+    /// character is, for those EVE told of. `order`: the characters'.
+    pub fn read(
+        shared: Option<&local_scan::Shared>,
+        docked: &HashMap<String, bool>,
+        order: &Order,
+    ) -> Seen {
         let Some(shared) = shared else {
             return Seen::default();
         };
         let local = shared.status();
         let grid = shared.grid_status();
         Seen {
-            local: sorted(&local, local_line),
-            grid: sorted(&grid, |n, s| grid_line(n, s, docked.get(n).copied())),
-            selected_in: selected_in(&grid),
+            local: sorted(&local, order, local_line),
+            grid: sorted(&grid, order, |n, s| grid_line(n, s, docked.get(n).copied())),
+            selected_in: selected_in(&grid, order),
             trouble: [local_trouble(&local), grid_trouble(&grid)],
             no_tab: no_tab(&grid),
             #[cfg(unix)]
@@ -67,13 +72,14 @@ impl Seen {
     }
 }
 
-/// One line per client, by name.
+/// One line per client, in the characters' `order`.
 fn sorted<S>(
     status: &HashMap<String, S>,
+    order: &Order,
     line: impl Fn(&str, &S) -> ClientLine,
 ) -> Vec<ClientLine> {
     let mut lines: Vec<ClientLine> = status.iter().map(|(n, s)| line(n, s)).collect();
-    lines.sort_by(|a, b| a.name.cmp(&b.name));
+    order.sort(&mut lines, |l| &l.name);
     lines
 }
 
@@ -217,8 +223,12 @@ pub fn grid_trouble(status: &HashMap<String, GridStatus>) -> Option<String> {
     trouble(&status.values().map(wrong).collect::<Vec<_>>())
 }
 
-/// For each tab, the clients where it is selected right now, by name.
-pub fn selected_in(status: &HashMap<String, GridStatus>) -> HashMap<usize, Vec<String>> {
+/// For each tab, the clients where it is selected right now, in the
+/// characters' `order`.
+pub fn selected_in(
+    status: &HashMap<String, GridStatus>,
+    order: &Order,
+) -> HashMap<usize, Vec<String>> {
     let mut by_tab: HashMap<usize, Vec<String>> = HashMap::new();
     for (name, s) in status {
         if let (true, GridView::Tab { index, .. }) = (s.fresh(), &s.view) {
@@ -226,7 +236,7 @@ pub fn selected_in(status: &HashMap<String, GridStatus>) -> HashMap<usize, Vec<S
         }
     }
     for names in by_tab.values_mut() {
-        names.sort();
+        order.sort(names, |n| n);
     }
     by_tab
 }
@@ -609,11 +619,23 @@ mod tests {
             ),
             ("Off".to_string(), grid(GridView::NoTab, now)),
         ]);
-        let by_tab = selected_in(&status);
+        let by_tab = selected_in(&status, &Order::default());
         assert_eq!(by_tab[&0], ["Amy", "Zed"]);
         assert_eq!(by_tab[&2], ["Bob"]);
         assert!(!by_tab.contains_key(&1));
         assert_eq!(by_tab.len(), 2);
+    }
+
+    #[test]
+    fn clients_are_in_the_characters_order() {
+        let status: HashMap<String, GridStatus> = ["Amy", "Bob", "Zed"]
+            .map(|n| (n.into(), grid(tab_view(0, true, 0), Duration::ZERO)))
+            .into();
+        let order = vec!["Zed".to_string(), "Amy".to_string()].into();
+        let lines = sorted(&status, &order, |n, s| grid_line(n, s, None));
+        let names: Vec<&str> = lines.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["Zed", "Amy", "Bob"]);
+        assert_eq!(selected_in(&status, &order)[&0], names);
     }
 
     #[test]

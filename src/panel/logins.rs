@@ -10,6 +10,7 @@ use std::time::Duration;
 use gpui::{prelude::*, App, Context, Entity, SharedString};
 
 use super::kit::Tone;
+use super::lineup::Order;
 use crate::eve_login::{Known, Logins as Kept, Problem};
 
 /// Where the user sees, and takes back, what they allowed.
@@ -35,7 +36,9 @@ pub enum Doing {
 
 #[derive(Default)]
 pub struct Logins {
+    /// In the order of the Characters page.
     pub known: Known,
+    order: Order,
     pub doing: Doing,
     /// It's been going on for long enough to show it.
     pub busy_shown: bool,
@@ -65,11 +68,27 @@ impl Logins {
 
     /// Take in what changed meanwhile.
     pub fn sync(&mut self, cx: &mut Context<Self>) {
-        let known = Kept::shared().known();
+        let known = self.sorted(Kept::shared().known());
         if self.known != known {
             self.known = known;
             cx.notify();
         }
+    }
+
+    pub fn set_order(&mut self, order: Order, cx: &mut Context<Self>) {
+        self.order = order;
+        let known = self.sorted(self.known.clone());
+        if self.known != known {
+            self.known = known;
+            cx.notify();
+        }
+    }
+
+    fn sorted(&self, mut known: Known) -> Known {
+        if let Known::Read(logins) = &mut known {
+            self.order.sort(logins, |l| &l.name);
+        }
+        known
     }
 
     fn is_busy(&self) -> bool {
@@ -107,7 +126,7 @@ impl Logins {
         self.busy_shown = false;
         self.untold = false;
         self.said = said.map(|(text, tone)| (text.into(), tone));
-        self.known = Kept::shared().known();
+        self.known = self.sorted(Kept::shared().known());
         match self.said {
             Some((_, Tone::Positive)) => self.later(GOOD_NEWS, |s| s.said = None, cx),
             // Trouble stays until the next thing is done.

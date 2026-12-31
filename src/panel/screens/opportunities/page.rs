@@ -331,8 +331,10 @@ impl OpportunitiesView {
             .text_color(quiet);
         let limit = one.terms.participation_limit.filter(|l| *l > 0);
         let ring = color(t.card(false, 0., false).ring);
-        let rows = of.members.iter().map(|id| {
-            let name = self.names.get(id).cloned().unwrap_or_default();
+        let name = |id: &u64| self.names.get(id).cloned().unwrap_or_default();
+        let mut members: Vec<(&u64, String)> = of.members.iter().map(|id| (id, name(id))).collect();
+        (self.shared.lineup.read(cx).order).sort(&mut members, |(_, name)| name);
+        let rows = members.into_iter().map(|(id, name)| {
             let who = div()
                 .flex()
                 .items_center()

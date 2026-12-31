@@ -779,6 +779,15 @@ account by its oldest character, and by name until that's known. An account in
 a list of accounts has its characters' names under its own. The order doesn't
 change under the pointer.
 
+**One order for the player's characters.** Every list of them, and every row of
+their portraits, is in the order of the Characters page, the main in its place
+among them. Other players come after them, by name. A menu or a list that's
+open changes its order once it's closed. Only three things have another: what
+follows the cycle order (cycling and the previews), what's sorted by a column,
+a value, a distance or a time, and a notification's "Told To", in the order it
+came to them. The Mining window's Miner column sorts by this order as well,
+not by name.
+
 Each character that can be moved has a grip at the left of its row, always
 there, in `text-secondary` (`text` on the picked row, `text-strong` under the
 pointer), with the tooltip "Drag to another account, right click for more".
@@ -2163,8 +2172,8 @@ crowd.
 and a wormhole if there's one, icons of 14 px in `text`, in this order: a house for a home
 station, two figures for a jump clone, `boxes` for assets (off at first: they
 may be in hundreds of systems). Their characters there are on the line below: one has its portrait, round, 18 px,
-and its name in `primary`; of several there are only portraits, the main
-first, four at most, then "+2". Without a portrait it's a plain pilot. They
+and its name in `primary`; of several there are only portraits, in
+the order of the Characters page, four at most, then "+2". Without a portrait it's a plain pilot. They
 have a tooltip with what it is, where and whose, and the picked card has a
 line for each kind with the same icon.
 
@@ -2295,8 +2304,8 @@ and its tooltip says why.
 **Follow**, in the row over the map after Colours, is a checkbox and
 beside it whom: under General Main and Active Character (the
 character of the EVE client that had the focus last), then under
-Characters each one in the game, a chosen one who left first as "Name
-(not in the game)". The choice is disabled while the box is unticked, as
+Characters each one in the game, a chosen one who left in their place, as
+"Name (not in the game)". The choice is disabled while the box is unticked, as
 Card Duration is, and F ticks and unticks it. Where Dopamisk can't tell
 which client has the focus, a problem icon after the choice says so, and
 the main is followed. Followed, a character is the map's "you are here":

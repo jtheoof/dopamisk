@@ -309,8 +309,10 @@ impl DroneGroups {
 
     fn logins_changed(&mut self, cx: &mut Context<Self>) {
         let logins = self.shared.logins.read(cx).known.clone();
-        if logins != self.logins {
-            self.logins = logins;
+        let same = logins.same_as(&self.logins);
+        // Maybe in another order.
+        self.logins = logins;
+        if !same {
             self.next = 0;
             self.check(cx);
         }

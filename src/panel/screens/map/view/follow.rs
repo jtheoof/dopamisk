@@ -18,6 +18,7 @@ use crate::eve_focus;
 use crate::map::chart::{Camera, Kind};
 use crate::map::popup::{Area, XY};
 use crate::panel::kit::{row, Checkbox, Choice, Dropdown, Group, HelpIcon, Tip as _};
+use crate::panel::lineup::Order;
 use crate::panel::theme::size;
 
 /// How long the map stays where the player put it before following moves
@@ -116,33 +117,44 @@ pub fn bring_in(camera: Camera, at: XY, ((x0, y0), (x1, y1)): Area, middle: XY) 
 }
 
 /// Whom the map can follow: the main, whoever is flown, and each
-/// character in the game, the one chosen first if they aren't.
+/// character in the game, and the one chosen if they aren't.
 fn whom(map: &Map, cx: &gpui::App) -> Vec<Group<Choice<Following>>> {
     let general = vec![
         Choice::new(Following::Main, "Main"),
         Choice::new(Following::Flying, "Active Character"),
     ];
     let positions = &map.shared.intel.read(cx).positions;
-    let mut names: Vec<&str> = positions.iter().map(|(name, _)| name.as_str()).collect();
-    names.sort_unstable_by_key(|name| name.to_lowercase());
-    names.dedup();
-    let mut characters = Vec::new();
-    if let Following::Character(name) = &map.settings.following {
-        if !positions.iter().any(|(n, _)| n == name) {
-            let gone = format!("{name} (not in the game)");
-            characters.push(Choice::new(map.settings.following.clone(), gone));
-        }
-    }
-    characters.extend(
-        names
-            .into_iter()
-            .map(|name| Choice::new(Following::Character(name.into()), name.to_string())),
-    );
+    let chosen = match &map.settings.following {
+        Following::Character(name) => Some(name.as_str()),
+        _ => None,
+    };
+    let order = &map.shared.lineup.read(cx).order;
+    let names = characters(positions, chosen, order).into_iter();
+    let characters: Vec<_> = names
+        .map(|(name, label)| Choice::new(Following::Character(name.into()), label))
+        .collect();
     let mut groups = vec![Group::new("General", general)];
     if !characters.is_empty() {
         groups.push(Group::new("Characters", characters));
     }
     groups
+}
+
+/// Those in the game and the one `chosen`, each with what they're called.
+fn characters<'a>(
+    positions: &'a [(String, usize)],
+    chosen: Option<&'a str>,
+    order: &Order,
+) -> Vec<(&'a str, String)> {
+    let there = |name: &str| positions.iter().any(|(n, _)| n == name);
+    let gone = chosen.filter(|name| !there(name));
+    let gone = gone.map(|name| (name, format!("{name} (not in the game)")));
+    let names = positions.iter().map(|(name, _)| name.as_str());
+    let mut all: Vec<_> = names.map(|name| (name, name.to_string())).collect();
+    all.extend(gone);
+    order.sort(&mut all, |(name, _)| name);
+    all.dedup();
+    all
 }
 
 impl MapView {
@@ -309,6 +321,24 @@ mod tests {
             centre: (0.0, 0.0),
             scale: 2.0,
         }
+    }
+
+    #[test]
+    fn whom_to_follow_is_in_the_order_of_the_characters_page() {
+        let at = |name: &str| (name.to_string(), 3);
+        let order = ["Cleo Prime", "Bram Testpilot", "Ana Prime"].map(String::from);
+        let order = Order::from(order.to_vec());
+        let positions = [at("Ana Prime"), at("Cleo Prime")];
+        let says = |chosen| -> Vec<String> {
+            let all = characters(&positions, chosen, &order).into_iter();
+            all.map(|(_, label)| label).collect()
+        };
+        assert_eq!(says(Some("Ana Prime")), ["Cleo Prime", "Ana Prime"]);
+        let gone = "Bram Testpilot (not in the game)";
+        assert_eq!(
+            says(Some("Bram Testpilot")),
+            ["Cleo Prime", gone, "Ana Prime"]
+        );
     }
 
     #[test]

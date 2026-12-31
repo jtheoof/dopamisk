@@ -12,6 +12,7 @@ use gpui_component::Icon;
 
 use super::app::show_screen;
 use super::kit::{glyphs, icons, ContextMenu, Face, MenuItem, Switch};
+use super::lineup::Order;
 use super::pilots::{Drawn, Known as Pilots, Viewer};
 use super::screens::Shared;
 use super::theme::size;
@@ -56,7 +57,7 @@ impl Crew {
     fn new(
         logins: &[Login],
         clients: Option<&[String]>,
-        order: &[String],
+        order: &Order,
         chosen: Option<&[String]>,
         main: Option<&str>,
         positions: &[(String, usize)],
@@ -84,9 +85,7 @@ impl Crew {
         let mut lines: Vec<Line> = (logins.iter().map(|l| line(&l.name, Some(l))))
             .chain(others.map(|name| line(name, None)))
             .collect();
-        let place = |l: &Line| order.iter().position(|n| n.eq_ignore_ascii_case(&l.name));
-        // Who isn't on that page is last.
-        lines.sort_by_key(|l| place(l).unwrap_or(usize::MAX));
+        order.sort(&mut lines, |l| &l.name);
         let ticked = match chosen {
             Some(chosen) => chosen.to_vec(),
             None => lines.iter().map(|l| l.name.clone()).collect(),
@@ -366,9 +365,10 @@ impl Routes {
     }
 
     fn known(shared: &Shared, window: &Window, cx: &mut App) -> Routes {
+        let order = shared.lineup.read(cx).order.clone();
         shared.waypoints.update(cx, |w, _| {
             w.in_menu.clone_from(&w.clients);
-            w.order_in_menu.clone_from(&w.order);
+            w.order_in_menu = order;
         });
         let side = f32::from(size::MENU_FACE) * window.scale_factor();
         let routes = Routes {
@@ -588,7 +588,7 @@ impl Routes {
     }
 }
 
-fn crew(shared: &Shared, clients: &Option<Vec<String>>, order: &[String], cx: &App) -> Crew {
+fn crew(shared: &Shared, clients: &Option<Vec<String>>, order: &Order, cx: &App) -> Crew {
     let config = shared.config(cx);
     Crew::new(
         shared.logins.read(cx).known.logins(),
@@ -614,7 +614,8 @@ fn route_sent(who: &[&Line]) -> String {
 /// once shows whose route it is. Their ID and name.
 pub fn unticked(shared: &Shared, cx: &App) -> Option<(u64, String)> {
     let waypoints = shared.waypoints.read(cx);
-    let crew = crew(shared, &waypoints.clients, &waypoints.order, cx);
+    let order = &shared.lineup.read(cx).order;
+    let crew = crew(shared, &waypoints.clients, order, cx);
     let only = crew.unticked()?;
     Some((only.id?, only.name.clone()))
 }
@@ -650,7 +651,7 @@ mod tests {
         let main = Some("Ben Sample");
         let at = [("Ana Prime".to_string(), 7)];
         // Neither as they logged in, nor by name, nor the main first.
-        let order = names(&["Dan Extra", "Cid Solace", "ben sample", "Ana Prime"]);
+        let order = names(&["Dan Extra", "Cid Solace", "ben sample", "Ana Prime"]).into();
         let (clients, chosen) = (clients.as_deref(), chosen.as_deref());
         Crew::new(&logins(), clients, &order, chosen, main, &at)
     }
@@ -678,7 +679,8 @@ mod tests {
         let of = |order: &[&str]| -> Vec<String> {
             let open = names(&["Ana Prime", "Ben Sample", "Cid Solace", "Dan Extra"]);
             let main = Some("Ben Sample");
-            let crew = Crew::new(&logins(), Some(&open), &names(order), None, main, &[]);
+            let order = names(order).into();
+            let crew = Crew::new(&logins(), Some(&open), &order, None, main, &[]);
             assert_eq!(crew.flying().unwrap().name, "Ben Sample", "the main");
             crew.lines.into_iter().map(|l| l.name).collect()
         };
@@ -820,7 +822,7 @@ mod tests {
     fn who_cannot_go_is_left_out() {
         let main = Some("Cid Solace");
         let chosen = names(&["Cid Solace", "Ana Prime"]);
-        let of = |chosen| Crew::new(&logins(), None, &[], chosen, main, &[]);
+        let of = |chosen| Crew::new(&logins(), None, &Order::default(), chosen, main, &[]);
         assert_eq!(of(Some(&chosen[..])).who(), names(&["Ana Prime"]));
         let all = of(None);
         assert_eq!(all.who(), names(&["Ana Prime", "Ben Sample"]));
@@ -854,7 +856,8 @@ mod tests {
         let one = &logins()[..1];
         let not_them = names(&["Ben Sample"]);
         let open = names(&["Ana Prime", "Dan Extra"]);
-        let crew = Crew::new(one, Some(&open), &[], Some(&not_them), None, &[]);
+        let order = Order::default();
+        let crew = Crew::new(one, Some(&open), &order, Some(&not_them), None, &[]);
         assert_eq!(crew.who(), names(&["Ana Prime"]));
         assert_eq!(crew.cant(), None);
     }

@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use gpui::{prelude::*, App, Context, Entity, Task};
 
+use super::lineup::Lineup;
 use super::logins::Logins;
 use crate::assets::load::{self, Disk, Esi};
 use crate::assets::tree::Tree;
@@ -31,6 +32,7 @@ pub struct Wanted {
 pub struct Places {
     pub known: Rc<Known>,
     logins: Entity<Logins>,
+    lineup: Entity<Lineup>,
     /// Who there was when last looked.
     logged: Logged,
     /// None while no map is shown.
@@ -46,13 +48,18 @@ pub struct Places {
 }
 
 impl Places {
-    pub fn new(logins: &Entity<Logins>, cx: &mut App) -> Entity<Places> {
+    pub fn new(logins: &Entity<Logins>, lineup: &Entity<Lineup>, cx: &mut App) -> Entity<Places> {
         cx.new(|cx| {
             cx.observe(logins, |this: &mut Places, _, cx| this.logins_changed(cx))
                 .detach();
+            cx.observe(lineup, |this: &mut Places, _, cx| {
+                this.learn((*this.known).clone(), cx)
+            })
+            .detach();
             Places {
                 known: Rc::default(),
                 logins: logins.clone(),
+                lineup: lineup.clone(),
                 logged: Logged::Unread,
                 wanted: None,
                 reading: false,
@@ -91,7 +98,9 @@ impl Places {
     /// map open as well.
     fn logins_changed(&mut self, cx: &mut Context<Self>) {
         let logged = self.logins.read(cx).known.clone();
-        if logged == self.logged {
+        if logged.same_as(&self.logged) {
+            // Maybe in another order.
+            self.logged = logged;
             return;
         }
         let before = std::mem::replace(&mut self.logged, logged);
@@ -170,7 +179,9 @@ impl Places {
         .detach();
     }
 
-    fn learn(&mut self, known: Known, cx: &mut Context<Self>) {
+    fn learn(&mut self, mut known: Known, cx: &mut Context<Self>) {
+        let order = &self.lineup.read(cx).order;
+        known.arrange(|names| order.sort(names, |n| n));
         if *self.known != known {
             self.known = Rc::new(known);
             cx.notify();

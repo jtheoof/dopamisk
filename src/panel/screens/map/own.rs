@@ -149,18 +149,11 @@ pub fn counts(wanted: &[Own], places: &Places) -> HashMap<usize, Vec<(Own, usize
     all
 }
 
-/// Who's in each system, the main first.
-pub fn there<'a>(
-    positions: &'a [(String, usize)],
-    main: Option<&str>,
-) -> HashMap<usize, Vec<&'a str>> {
+/// Who's in each system, in the order of `positions`.
+pub fn there(positions: &[(String, usize)]) -> HashMap<usize, Vec<&str>> {
     let mut there: HashMap<usize, Vec<&str>> = HashMap::new();
     for (name, system) in positions {
-        let names = there.entry(*system).or_default();
-        match Some(name.as_str()) == main {
-            true => names.insert(0, name),
-            false => names.push(name),
-        }
+        there.entry(*system).or_default().push(name);
     }
     there
 }
@@ -315,10 +308,10 @@ mod tests {
     }
 
     #[test]
-    fn the_main_is_first() {
+    fn who_is_where_is_in_the_order_given() {
         let at = |name: &str, system| (name.to_string(), system);
-        let positions = [at("Ana Prime", 3), at("Ben Sample", 3), at("Cid Solace", 4)];
-        let there = there(&positions, Some("Ben Sample"));
+        let positions = [at("Ben Sample", 3), at("Cid Solace", 4), at("Ana Prime", 3)];
+        let there = there(&positions);
         assert_eq!(there[&3], ["Ben Sample", "Ana Prime"]);
         assert_eq!(there[&4], ["Cid Solace"]);
     }

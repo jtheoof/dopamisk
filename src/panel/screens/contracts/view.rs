@@ -32,6 +32,7 @@ use crate::panel::kit::{
     content_size, icons, Button, CheckItem, CheckLine, CheckList, Checked, ContextMenu, Foot,
     InputEvent, InputState, Link, MenuItem, Note, TableScroll, TextInput, Tone,
 };
+use crate::panel::lineup::stay;
 use crate::panel::pilots::{Drawn, Known, Viewer};
 use crate::panel::routes;
 use crate::panel::screens::intel_pictures::{self, Pictured};
@@ -59,6 +60,8 @@ pub struct ContractsView {
     characters: Entity<CheckList>,
     /// Those in its list, in order.
     who: Vec<Who>,
+    /// They're in another order, once their list is closed.
+    waits: bool,
     /// The names of the player's characters, by ID.
     pub(super) names: HashMap<u64, String>,
     rows: Rows<Line>,
@@ -140,6 +143,11 @@ impl ContractsView {
                     tick(&mut c.left_out_characters, &all, ev)
                 });
             }),
+            cx.observe(&characters, |this, list, cx| {
+                if !list.read(cx).is_open() && std::mem::take(&mut this.waits) {
+                    this.update(cx);
+                }
+            }),
             cx.observe(&shared.contracts, |this, _, cx| this.changed(cx)),
             cx.subscribe_in(
                 &shared.contracts,
@@ -192,6 +200,7 @@ impl ContractsView {
             types,
             characters,
             who: Vec::new(),
+            waits: false,
             names: HashMap::new(),
             rows: Rows::new(false, cx),
             lines: HashMap::new(),
@@ -240,7 +249,12 @@ impl ContractsView {
         match &self.shared.logins.read(cx).known {
             known @ Logged::Read(logins) => {
                 self.names = logins.iter().map(|l| (l.id, l.name.clone())).collect();
-                self.who = able(known);
+                let mut who = able(known);
+                self.waits = self.characters.read(cx).is_open()
+                    && stay(&mut who, |who| {
+                        self.who.iter().position(|one| one.id == who.id)
+                    });
+                self.who = who;
             }
             // Those there were are still the player's.
             _ => model::add_told(&mut self.names, contracts.all(), contracts.learned()),

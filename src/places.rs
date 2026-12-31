@@ -108,6 +108,16 @@ impl Places {
         places
     }
 
+    /// Have `sort` put all names in order: whose things are there, and who has
+    /// a clone or their home there.
+    pub fn arrange(&mut self, sort: impl Fn(&mut [String])) {
+        for place in self.0.values_mut().flatten() {
+            for names in [&mut place.owners, &mut place.home, &mut place.clones] {
+                sort(names);
+            }
+        }
+    }
+
     /// The systems with any, and those in each.
     pub fn all(&self) -> impl Iterator<Item = (usize, &[Place])> {
         self.0.iter().map(|(system, places)| (*system, &places[..]))
@@ -228,6 +238,23 @@ mod tests {
     use crate::assets::tree::Place as Held;
 
     const JITA_4_4: u64 = 60003760;
+
+    #[test]
+    fn names_are_put_in_order() {
+        let names = || ["Ana", "Bram"].map(String::from).to_vec();
+        let place = Place {
+            owners: names(),
+            home: names(),
+            clones: names(),
+            ..Place::default()
+        };
+        let mut places = Places::from([(3, vec![place])]);
+        places.arrange(|names| names.reverse());
+        let there = &places.known_in(3)[0];
+        for names in [&there.owners, &there.home, &there.clones] {
+            assert_eq!(names[..], ["Bram", "Ana"]);
+        }
+    }
 
     #[test]
     fn names_are_cut_and_in_the_order_of_the_planets() {

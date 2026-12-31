@@ -19,6 +19,7 @@ use crate::panel::kit::{
     always_there, column, content_size, icons, set_text, Button, ButtonRow, Choice, Choices,
     Dropdown, Group, InputEvent, InputState, Note, Radios, TextInput, Tone,
 };
+use crate::panel::lineup::Lineup;
 use crate::panel::screens::Shared;
 use crate::panel::theme::{color, size, text, tokens};
 
@@ -29,6 +30,7 @@ type Names = Choices<Choice<String>>;
 
 pub struct Form {
     state: Entity<Assets>,
+    lineup: Entity<Lineup>,
     lines: Vec<Widgets>,
     /// Adds a condition about what's picked.
     add: Choices<Choice<What>>,
@@ -146,6 +148,9 @@ impl Form {
         let mut subs = vec![
             added,
             cx.observe_in(&state, window, |this, _, window, cx| this.sync(window, cx)),
+            cx.observe_in(&shared.lineup, window, |this, _, window, cx| {
+                this.sync(window, cx)
+            }),
             cx.observe(&shared.store, |_, _, cx| cx.notify()),
             cx.subscribe(&name, |this: &mut Self, name, ev: &InputEvent, cx| {
                 if let InputEvent::Change = ev {
@@ -166,6 +171,7 @@ impl Form {
         }));
         let mut form = Form {
             state,
+            lineup: shared.lineup.clone(),
             lines: Vec::new(),
             add,
             name,
@@ -224,13 +230,15 @@ impl Form {
         }
         self.lines
             .retain(|widgets| draft.lines.iter().any(|line| line.id == widgets.id));
+        let mut owners = self.of.owners.clone();
+        self.lineup.read(cx).order.sort(&mut owners, |n| n);
         for line in &draft.lines {
             let at = self.lines.iter().position(|w| w.id == line.id);
             let at = at.unwrap_or_else(|| {
                 self.lines.push(Widgets::new(line.id, window, cx));
                 self.lines.len() - 1
             });
-            self.lines[at].show(line, &self.have, &self.of.owners, window, cx);
+            self.lines[at].show(line, &self.have, &owners, window, cx);
         }
         self.add.set_groups(whats(), None, window, cx);
         set_text(&self.name, &draft.name, window, cx);
