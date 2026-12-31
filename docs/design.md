@@ -1265,6 +1265,12 @@ in rows of the table's own height, on `surface-sunken`, indented to the name: wh
 the numbers are from, each part, and last what can be done, as buttons. The arrow
 keys go from one row to the next and pass over the details. Folded by default.
 
+**Pilots in a narrow window** (the Scanner, under 720 px): tickers in place of the names of
+corporations and alliances, whole in their tooltips, and one tag, the worst, with "+2" for
+the rest. The other columns stay and scroll sideways. The totals are in one line over the
+table, a folding title with the alliances most fly for at its right end, as many as fit
+whole; opened, they take a third of the window at most.
+
 **Folding titles** (the Scanner's d-scan). The title of a group of rows has a caret before
 it (`▸` closed, `▾` open) and the count after it, which is there when it's folded too:
 "Celestials (38)". The rows line up with the title's words. A click anywhere on the title,

@@ -422,8 +422,21 @@ impl Known {
         viewer: Viewer,
         groups: impl IntoIterator<Item = GroupId>,
     ) -> Option<Missing> {
+        self.missing_groups_and_pictures(viewer, groups, Vec::new())
+    }
+
+    /// The same, and of pictures.
+    pub fn missing_groups_and_pictures(
+        &self,
+        viewer: Viewer,
+        groups: impl IntoIterator<Item = GroupId>,
+        pictures: Vec<(Picture, u32)>,
+    ) -> Option<Missing> {
         let now = Instant::now();
-        let mut wanted = Wanted::default();
+        let mut wanted = Wanted {
+            pictures,
+            ..Default::default()
+        };
         let due = |id: &GroupId| self.groups.is_due(id, now);
         wanted.groups = groups.into_iter().filter(due).collect();
         self.but_what_is_known(viewer, wanted, 0)

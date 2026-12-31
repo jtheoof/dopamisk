@@ -1027,6 +1027,9 @@ pub struct ScannerSettings {
     /// The column the pilots are sorted by.
     pub sort: String,
     pub largest_first: bool,
+    /// In a narrow window, also how many fly for whom, not in one line.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub show_totals: bool,
     /// What's shown of a d-scan: `all`, `on-grid` or `off-grid`.
     pub grid: dscan::Filter,
     /// The parts of a d-scan that were opened or folded by hand, by
@@ -1046,6 +1049,7 @@ impl Default for ScannerSettings {
             columns: Vec::new(),
             sort: "standing".into(),
             largest_first: true,
+            show_totals: false,
             grid: dscan::Filter::All,
             folded: BTreeMap::new(),
         }

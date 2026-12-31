@@ -773,6 +773,14 @@ impl Scanner {
         cx.notify();
     }
 
+    fn toggle_totals(&mut self, cx: &mut Context<Self>) {
+        // The pointer can't leave what's gone.
+        self.keep_totals(false);
+        self.shared
+            .edit(cx, |c| c.scanner.show_totals = !c.scanner.show_totals);
+        cx.notify();
+    }
+
     fn set_columns(&mut self, columns: &[Column], cx: &mut Context<Self>) {
         let keys: Vec<String> = columns.iter().map(|c| c.key().to_string()).collect();
         self.shared

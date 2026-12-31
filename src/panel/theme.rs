@@ -385,6 +385,8 @@ pub mod size {
     pub const SPLIT_BAR: Pixels = px(112.);
     pub const SPLIT_BAR_H: Pixels = px(8.);
     pub const CELL_PICTURE: Pixels = px(22.);
+    /// A ticker of five letters.
+    pub const TICKER_COLUMN: Pixels = px(60.);
     /// The scanner's totals, beside the pilots, and above them in a
     /// window narrower than `NARROW`.
     pub const TOTALS_W: Pixels = px(220.);
