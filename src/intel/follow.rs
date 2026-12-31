@@ -4,7 +4,7 @@
 
 use super::chat_log::{ChatLogs, EVE_SYSTEM};
 use super::jumps::Jumps;
-use super::kills::{Kill, Watch};
+use super::kills::{Kill, Source, Watch};
 use super::lookback::{self, OfWormhole};
 use super::positions::{self, now};
 use super::read::{self, Kind};
@@ -159,9 +159,7 @@ fn run(settings: &Mutex<Settings>, updates: &UnboundedSender<Update>) {
             match Layout::discover(wanted.eve_settings_dir.as_deref()) {
                 Ok(layout) => {
                     let logs = SystemTracker::chatlogs_dir(&layout.logs);
-                    // What was read of the scans stays so.
-                    let scans = follower.take().map(|f| f.scans).unwrap_or_default();
-                    follower = Some(Follower::new(logs, wanted.clone(), scans));
+                    follower = Some(Follower::after(follower.take(), logs, wanted.clone()));
                 }
                 Err(_) => {
                     let update = Update {
@@ -211,6 +209,7 @@ struct Follower {
     jumps: Option<Jumps>,
     /// The kills, if they count as intel.
     watch: Option<Watch>,
+    kills_from: Source,
     state: State,
     /// The last reports, for what comes after them.
     reports: Vec<Report>,
@@ -228,6 +227,16 @@ struct Follower {
 }
 
 impl Follower {
+    /// In place of `before`, for other channels. What was read of the scans
+    /// stays so, and zKillboard is still left alone if it asked for that.
+    fn after(before: Option<Follower>, logs: PathBuf, settings: Settings) -> Self {
+        let (scans, kills_from) = before.map(|f| (f.scans, f.kills_from)).unwrap_or_default();
+        Follower {
+            kills_from,
+            ..Follower::new(logs, settings, scans)
+        }
+    }
+
     fn new(logs: PathBuf, settings: Settings, scans: Scans) -> Self {
         Follower {
             settings,
@@ -239,6 +248,7 @@ impl Follower {
             tracker: SystemTracker::new(logs),
             jumps: None,
             watch: None,
+            kills_from: Source::default(),
             state: State::default(),
             reports: Vec::new(),
             kills: Vec::new(),
@@ -260,7 +270,8 @@ impl Follower {
             return Vec::new();
         }
         let past = i64::from(self.expire_secs());
-        let watch = self.watch.get_or_insert_with(|| Watch::start(past));
+        let from = &self.kills_from;
+        let watch = (self.watch).get_or_insert_with(|| Watch::start(past, from.clone()));
         watch.new_kills()
     }
 
@@ -861,6 +872,49 @@ mod tests {
         assert_eq!(known[&hed][0].found, ships);
         assert!(follower.linking.is_empty());
         assert_eq!(follower.poll(now, &[], nobody), Update::default());
+    }
+
+    #[test]
+    fn zkillboard_is_left_alone_whoever_begins_again() {
+        use std::io::{BufRead, BufReader, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        let mut settings = Settings::default();
+        let channel = |name: &str| IntelChannel {
+            name: name.into(),
+            region: None,
+        };
+        settings.intel.channels = vec![channel("north")];
+        let dir = std::env::temp_dir().join("dopamisk-no-such-logs");
+        let mut follower = Follower::new(dir.clone(), settings.clone(), Scans::default());
+        follower.kills_from = Source::at(&url);
+        follower.kills(true);
+        // It's asked at once, and refuses.
+        let mut asked = BufReader::new(server.accept().unwrap().0);
+        let _ = std::io::Read::by_ref(&mut asked)
+            .lines()
+            .map_while(Result::ok)
+            .find(|l| l.is_empty());
+        // Closed, or it would be asked again without a new connection.
+        let refusal = "HTTP/1.1 429 No\r\nRetry-After: 900\r\nConnection: close\r\n\r\n";
+        asked.get_mut().write_all(refusal.as_bytes()).unwrap();
+        drop(asked);
+        while follower.kills_from.quiet_until().is_none() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The same without the kills for a while, and with other channels.
+        server.set_nonblocking(true).unwrap();
+        let is_asked = || {
+            std::thread::sleep(Duration::from_millis(300));
+            server.accept().is_ok()
+        };
+        follower.kills(false);
+        follower.kills(true);
+        assert!(!is_asked(), "turned off and on");
+        settings.intel.channels.push(channel("south"));
+        let mut follower = Follower::after(Some(follower), dir, settings);
+        follower.kills(true);
+        assert!(!is_asked(), "another channel");
     }
 
     /// A made-up evening: what's said, by whom, and kills. One follower was
