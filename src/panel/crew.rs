@@ -730,7 +730,7 @@ impl Crew {
     /// is held, and how much their holds take.
     fn keep_asking(&mut self, cx: &mut Context<Self>) {
         let reminds = self.nearly_full(cx).is_some();
-        let warns = self.store.read(cx).config().alerts.tackled.on;
+        let warns = self.store.read(cx).config().alerts.is_tackled_on();
         let wanted = self.watched || reminds || warns;
         if !self.enabled || !wanted {
             self.round = None;

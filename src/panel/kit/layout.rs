@@ -14,6 +14,7 @@ use gpui::{
 use gpui_component::{window_paddings, Icon};
 use gpui_kit_assets::IconName;
 
+use super::button::Button;
 use super::frame::{self, Cut};
 use super::link::Link;
 use crate::panel::theme::{color, size, text, tokens};
@@ -207,6 +208,7 @@ impl RenderOnce for FormRow {
 pub struct GroupHeader {
     text: SharedString,
     icon: Option<Icon>,
+    switch: Option<AnyElement>,
 }
 
 impl GroupHeader {
@@ -214,12 +216,20 @@ impl GroupHeader {
         GroupHeader {
             text: text.into(),
             icon: None,
+            switch: None,
         }
     }
 
     /// Before the text, in its colour.
     pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
         self.icon = Some(icon.into());
+        self
+    }
+
+    /// A small button for all of the group, over the last one of its rows.
+    pub fn switch(mut self, button: Button) -> Self {
+        let place = div().w(size::CONTROL).flex().justify_center();
+        self.switch = Some(place.flex_none().child(button).into_any_element());
         self
     }
 }
@@ -236,7 +246,8 @@ impl RenderOnce for GroupHeader {
             .items_center()
             .gap(size::S8)
             .children(self.icon.map(|icon| icon.size(size::ICON).flex_none()))
-            .child(self.text)
+            .child(div().flex_1().min_w_0().child(self.text))
+            .children(self.switch)
     }
 }
 

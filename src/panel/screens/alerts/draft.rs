@@ -558,7 +558,8 @@ pub fn eve(pick: Pick) -> Rule {
     suited(When::Eve(Eve::of(pick)))
 }
 
-/// An alert that's on and covers some of what `draft` would be for: which.
+/// An alert that covers some of what `draft` would be for: which. It's on, or
+/// only its kind is off.
 pub fn already<'a>(settings: &'a AlertSettings, draft: &Draft) -> Option<(&'a Rule, Vec<Watch>)> {
     let others = |r: &&Rule| !draft.original.as_ref().is_some_and(|o| o.same(r));
     let covers = |r: &'a Rule| {
@@ -569,7 +570,8 @@ pub fn already<'a>(settings: &'a AlertSettings, draft: &Draft) -> Option<(&'a Ru
         let both: Vec<Watch> = Watch::ALL.into_iter().filter(both).collect();
         (!both.is_empty()).then_some((r, both))
     };
-    settings.active().filter(others).find_map(covers)
+    let on = settings.rules.iter().filter(|r| settings.is_on_itself(r));
+    on.filter(others).find_map(covers)
 }
 
 /// Keep `rule`, in the place of `original` if it's still there.

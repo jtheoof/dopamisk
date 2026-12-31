@@ -1,6 +1,6 @@
 //! The Shortcuts screen: cycling through the EVE clients with the keyboard
-//! and the mouse, and the keys that toggle the previews and pause the
-//! threat watch.
+//! and the mouse, and the keys that toggle the previews and the In-Game
+//! Threat alerts.
 //!
 //! Every value is a key code the daemon reads from config.toml (Linux
 //! evdev codes), with an optional modifier held with it. Nothing goes
@@ -12,12 +12,13 @@ use gpui::{
 use gpui_kit_assets::IconName;
 
 use super::{Screen, Shared};
+use crate::alerts::shortcut::THREATS;
 use crate::config::Config;
 use crate::keys::ModifierChoice;
 use crate::panel::app::show_screen;
 use crate::panel::kit::{
     column, columns, icons, modifier_items, Checkbox, Choices, Dropdown, FormRow, KeyRecorder,
-    Link, Section,
+    Link, Note, Section, Tone,
 };
 use crate::panel::theme::{color, size, text, tokens};
 
@@ -44,7 +45,7 @@ impl Binding {
             Binding::Forward => "Forward",
             Binding::Backward => "Backward",
             Binding::TogglePreviews => "Show or Hide Previews",
-            Binding::ToggleThreats => "Pause Threat Watch",
+            Binding::ToggleThreats => "Threat Alerts On or Off",
         }
     }
 
@@ -298,15 +299,19 @@ impl Render for ShortcutsView {
             .child(self.binding_row(Binding::Backward, &config))
             .child(mouse);
         let toggles = Section::new("Toggle Shortcuts")
-            .subtitle("One key to hide the previews, or to pause the threat watch.")
+            .subtitle("One key to hide the previews, or to turn threat alerts off.")
             .help(
-                "Show or Hide Previews hides every preview, or shows them again. Pause \
-                         Threat Watch stops and restarts both threat watchers (Local and the \
-                         overview), with a desktop notification each time; restarting Dopamisk \
-                         resumes them. Both work with keyboard cycling off.",
+                "Show or Hide Previews hides every preview, or shows them again. \
+                         Threat Alerts On or Off does the same as the bell of In-Game Threat in \
+                         Your Alerts, with a desktop notification each time. Both work with \
+                         keyboard cycling off.",
             )
             .child(self.binding_row(Binding::TogglePreviews, &config))
-            .child(self.binding_row(Binding::ToggleThreats, &config));
+            .child(self.binding_row(Binding::ToggleThreats, &config))
+            .child(Note::new(
+                format!("All In-Game Threat alerts: {THREATS}."),
+                Tone::Secondary,
+            ));
         let all = Section::new("All Shortcuts")
             .subtitle("Every keyboard shortcut, the characters' own included.")
             .help(

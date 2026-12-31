@@ -9,6 +9,8 @@ use gpui_component::input::TextareaState;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::Icon;
 
+use super::draft::Kind;
+use super::editor::kind_off;
 use super::popup::Popups;
 use super::{is_narrow, Alerts};
 
@@ -704,7 +706,11 @@ impl Render for TackledPage {
             .p(size::S16)
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .child(columns([does, words]));
+            .child(
+                column(size::S16)
+                    .children(kind_off(Kind::Threat, &self.shared, cx))
+                    .child(columns([does, words])),
+            );
         div()
             .flex()
             .flex_col()

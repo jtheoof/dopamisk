@@ -46,7 +46,6 @@ impl Editor {
     }
 
     pub(super) fn threat(&self, d: &Draft, narrow: bool, cx: &Context<Self>) -> Vec<AnyElement> {
-        let regions = self.shared.regions.read(cx);
         // One that's changed is of the other sort: this one has its page.
         let sorts = d.is_new().then(|| self.sorts(d, cx));
         // The ticks are there to be seen, whichever is chosen.
@@ -107,11 +106,9 @@ impl Editor {
         let watches = !off && !d.threat.of.is_empty();
         let blocked = local_scan::blocked().filter(|_| watches);
         let blocked = blocked.map(|why| Note::new(why, Tone::Negative));
-        let paused = (watches && regions.seen.paused).then(|| threats::paused(&self.shared));
         let top = column(size::S16)
             // In line with what's under the bar.
             .children(blocked.map(|note| div().px(size::S8).child(note)))
-            .children(paused.map(|note| div().px(size::S8).child(note)))
             .child(section.children(already));
         [top.into_any_element()].into_iter().chain(whom).collect()
     }
@@ -166,7 +163,7 @@ impl Editor {
         let blocked = local_scan::blocked().is_some();
         if model::lacks(config, watch).is_none() {
             let trouble = regions.seen.trouble[index(watch)].clone();
-            let trouble = trouble.filter(|_| !blocked && !regions.seen.paused);
+            let trouble = trouble.filter(|_| !blocked);
             let where_ = match watch {
                 // A region may be of one character only, by hand.
                 Watch::Local => settings.region.map(|_| "All characters.".into()),

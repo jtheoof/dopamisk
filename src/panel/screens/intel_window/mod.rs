@@ -38,6 +38,7 @@ use super::intel_pictures::{self, Pictured, Pictures};
 use super::intel_rows::{self, elsewhere, instead, nothing_near, part, source_icon, Pointer, Rows};
 use super::intel_search::{Flying, STILL_ASKING};
 use super::{Screen, Shared};
+use crate::alerts::kind;
 use crate::alerts::rules::{Rule, When};
 use crate::clock::ago;
 use crate::config::{IntelKind, IntelWindow as Filters, Near};
@@ -1597,6 +1598,7 @@ fn watching(
         id: source.id.clone(),
         name: source.name.clone().into(),
         alerts: source.alerts_in(system),
+        kind_on: shared.config(cx).alerts.is_kind_on(kind::Kind::Watchers),
         sources: shared.sources.clone(),
     })
 }

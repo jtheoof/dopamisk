@@ -681,16 +681,23 @@ Mining, EVE. The first time it opens on Characters. EVE has what the game keeps 
 A tab that's wide enough, 960 px as it opens the first time, has its
 sections in two columns, and one under the other else: first those of the
 left column. What belongs together stays in one column, and what's about
-the whole tab, such as a pause, is above both. A link to a part of a
+the whole tab, such as an alert that can't be read, is above both. A link to a part of a
 tab scrolls to it and marks it with a 1 px `selected-bar` on its left.
 Display begins with what's about the clients, the previews' settings in a
 narrower column of up to 340 px beside their layout; Dock, System Tray,
 Startup and Theme are under both, in two equal ones.
 Your Alerts has a group header for each type of alert there is one of, with the
 icon and in the order that New Alert has them; Tackled is the first under
-In-Game Threat. The player's own groups are under the last header, "Groups", a
-checkbox each, and an alert in one ends with "Group: Home", or "Group: Home,
-off".
+In-Game Threat. At the right of each header, over the rows' last button, a small
+bell turns all alerts of that type off, or on again. Off, it's crossed out, the
+header ends with ", off", the rows are in `text-secondary` and their buttons are
+disabled, with "Turn on In-Game Threat first." as the tooltip. Each keeps its own
+tick, which can be changed meanwhile. An alert's page still opens from elsewhere, as
+from a notification, and says first, in `negative`, "In-Game Threat is off: this
+alert does nothing for now." The shortcut "Threat Alerts On or Off" does the
+same as In-Game Threat's bell, and says so in a desktop notification. The
+player's own groups are under the last header, "Groups", a checkbox each, and
+an alert in one ends with "Group: Home", or "Group: Home, off".
 Alerts' forms are one column. So is the form of an intel
 watcher, which has the whole Intel tab while it's open; the line that
 leads back to it is over both columns and doesn't scroll.
@@ -937,6 +944,7 @@ taken:
 | It's Another Site, Same Site | answer whether a scan is of the session's site: the first puts what came since in a tab of its own | the line that asks, under the tabs |
 | Use Site's Name | gives a renamed session the name Dopamisk makes again | under Rename, only when it was renamed |
 | Clear | empties a field, or an optional key binding | its `×`, at its right end, with the tooltip "Clear" |
+| Turn Off Alerts, Turn On Alerts | silences alerts without changing them, and lets them through again | a bell, crossed out while they're off: on a type's header in Your Alerts, and beside a system that an intel watcher watches |
 | Clear Hold, Clear All Holds | says that a mining hold was emptied, or that all of them were | the icon of a level that goes down: after the hold, in the row's menu, at the end of the miners' header and in the window's `⋮` |
 | Intel watcher ("Intel Watchers") | a thing, not an action: a website that says who is in Local where it watches; never "source" or "website" to the player, but in its form for the website at its address. Mining's websites are another thing | Settings' Intel tab, Intel's Sources list, Alerts |
 
@@ -1452,7 +1460,7 @@ the others. What's new is ticked. A line may have others under it, indented
 together: with only some of them on it has a dash in `primary`. Such a list
 needs no icons. Where there are many under each (Kinds in Notifications) a
 caret before the box shows them, and Right does. A **bell** at a line's end, in
-`primary` if there's an alert for all of it, leads to that alert ("Edit
+`primary` if there's an alert for all of it and EVE Notifies You is on, leads to that alert ("Edit
 Alert"), or to a new one for it ("New Alert"). Two words over the lines say
 then what the boxes and the bells are for. Below a `divider`, a link, if there's one, leads to where
 the things are set up, with notes in `text-secondary`: where else the choice

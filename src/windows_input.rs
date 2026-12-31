@@ -374,7 +374,7 @@ fn run_listener(
         // Threat watch toggle hotkey? (Nothing to toggle on Windows yet:
         // the watchers capture on Wayland only, but the binding is kept.)
         if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HOTKEY_TOGGLE_THREATS_ID {
-            crate::local_scan::toggle_paused();
+            crate::alerts::shortcut::toggle_threats();
             continue;
         }
 

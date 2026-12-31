@@ -42,6 +42,19 @@ impl Kind {
         }
     }
 
+    /// As config.toml has it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Kind::Intel => "intel",
+            Kind::Watchers => "watchers",
+            Kind::Threat => "threat",
+            Kind::Game => "game",
+            Kind::Mining => "mining",
+            Kind::Eve => "eve",
+            Kind::Chat => "chat",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Kind::Intel => "Intel Is Reported",

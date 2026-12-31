@@ -33,7 +33,9 @@ use super::tackled::Tackled;
 use super::waypoints::Waypoints;
 use super::windows::{Feature, FeatureId, Own, Owned};
 use super::{kit, layer, motion, theme};
+use crate::alerts::{kind::Kind, shortcut};
 use crate::config::{self, Config, DockSide, LiveSettings};
+use crate::local_scan;
 use crate::panel_bridge::{self, UiRequest};
 use crate::ui_font;
 
@@ -207,6 +209,9 @@ impl Panel {
             // And the dock moved, or its screen unplugged.
             cx.observe(&store, move |panel, _, cx| {
                 let config = panel.shared.config(cx);
+                if let Some(scanner) = local_scan::shared() {
+                    scanner.set_alerts(&config.alerts, true);
+                }
                 let now = (config.theme.clone(), config.preview_colors.clone());
                 if now != previews {
                     previews = now;
@@ -319,6 +324,12 @@ impl Panel {
                 crate::tray::refresh();
                 self.last_live = show;
                 self.shared.edit(cx, move |c| c.show_previews = show);
+            }
+            UiRequest::ToggleThreats => {
+                if let Some(on) = shortcut::flip(&self.shared.config(cx).alerts) {
+                    self.shared
+                        .edit(cx, move |c| c.alerts.switch_kind(Kind::Threat, on));
+                }
             }
             UiRequest::HandOver => self.hand_over(cx),
             UiRequest::TrayChanged => self.sync_dock(cx),

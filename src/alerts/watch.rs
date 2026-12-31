@@ -41,7 +41,7 @@ impl Wanted {
         let any = |of: fn(&When) -> bool| settings.active().any(|r| of(&r.when));
         Wanted {
             game: any(|w| w.happens().is_some())
-                || settings.tackled.on
+                || settings.is_tackled_on()
                 || any(|w| matches!(w, When::Mining(_)))
                 || mines,
             chat: any(|w| matches!(w, When::Chat(_))),
@@ -153,6 +153,7 @@ impl Follower {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::alerts::kind::Kind;
     use crate::alerts::rules::{BuiltIn, Chat, Game, Happening, Mining, Rule};
     use std::io::Write;
 
@@ -161,6 +162,9 @@ mod tests {
         let mut settings = AlertSettings::default();
         // Its own is on from the start.
         assert!(Wanted::by(&settings, false, None).game);
+        settings.switch_kind(Kind::Threat, false);
+        assert_eq!(Wanted::by(&settings, false, None), Wanted::default());
+        settings.switch_kind(Kind::Threat, true);
         settings.tackled.on = false;
         assert_eq!(Wanted::by(&settings, false, None), Wanted::default());
         let chat = When::Chat(Chat::default());

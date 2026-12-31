@@ -2,6 +2,7 @@
 //! how it reads as a sentence.
 
 use super::installed;
+use super::kind::Kind;
 use crate::eve_notifications::kinds::{self, Group, Pick};
 use crate::local_scan::Watch;
 use crate::notifications::reason;
@@ -20,6 +21,9 @@ pub struct AlertSettings {
     pub volume: u8,
     /// The groups switched off, by name.
     pub groups_off: Vec<String>,
+    /// The kinds switched off, by [`Kind::key`]. One from a later version
+    /// stays there.
+    pub kinds_off: Vec<String>,
     /// `[alerts.popup]`.
     pub popup: PopupSettings,
     /// `[alerts.tackled]`: the one there's from the start.
@@ -41,6 +45,8 @@ struct Written {
     volume: u32,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     groups_off: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    kinds_off: Vec<String>,
     popup: PopupSettings,
     #[serde(skip_serializing_if = "Tackled::is_untouched")]
     tackled: Tackled,
@@ -68,6 +74,7 @@ impl From<Written> for AlertSettings {
         let mut settings = AlertSettings {
             volume: written.volume.min(100) as u8,
             groups_off: written.groups_off,
+            kinds_off: written.kinds_off,
             popup: written.popup,
             tackled: written.tackled,
             good_news: written.good_news,
@@ -92,6 +99,7 @@ impl From<AlertSettings> for Written {
         Written {
             volume: settings.volume.into(),
             groups_off: settings.groups_off,
+            kinds_off: settings.kinds_off,
             popup: settings.popup,
             tackled: settings.tackled,
             good_news: settings.good_news,
@@ -113,6 +121,7 @@ impl Default for AlertSettings {
         AlertSettings {
             volume: 70,
             groups_off: Vec::new(),
+            kinds_off: Vec::new(),
             popup: PopupSettings::default(),
             tackled: Tackled::default(),
             good_news: GoodNews::default(),
@@ -264,10 +273,32 @@ impl Spot {
 }
 
 impl AlertSettings {
-    /// Whether a rule counts: it's on, and so is its group.
+    /// Whether a rule counts: it's on, and so are its kind and its group.
     pub fn is_on(&self, rule: &Rule) -> bool {
+        self.is_on_itself(rule) && self.is_kind_on(Kind::of(&rule.when))
+    }
+
+    /// Whether it would count with its kind on.
+    pub fn is_on_itself(&self, rule: &Rule) -> bool {
         let off = |group: &String| self.groups_off.contains(group);
         rule.enabled && !rule.group.as_ref().is_some_and(off)
+    }
+
+    /// Whether Tackled counts, which is no rule: it's on, and so are threats.
+    pub fn is_tackled_on(&self) -> bool {
+        self.tackled.on && self.is_kind_on(Kind::Threat)
+    }
+
+    pub fn is_kind_on(&self, kind: Kind) -> bool {
+        !self.kinds_off.iter().any(|off| off == kind.key())
+    }
+
+    /// Switch all alerts of a kind on or off. Each keeps its own switch.
+    pub fn switch_kind(&mut self, kind: Kind, on: bool) {
+        self.kinds_off.retain(|off| off != kind.key());
+        if !on {
+            self.kinds_off.push(kind.key().to_string());
+        }
     }
 
     /// The rules that count.
@@ -294,9 +325,10 @@ impl AlertSettings {
             .filter(move |r| matches!(&r.when, When::Threat(t) if t.of.contains(&watch)))
     }
 
-    /// The rule that counts for all of `pick`, of what EVE notifies of.
+    /// The rule for all of `pick`, of what EVE notifies of: it counts, or would
+    /// with its kind on.
     pub fn for_eve(&self, pick: Pick) -> Option<&Rule> {
-        self.active()
+        (self.rules.iter().filter(|r| self.is_on_itself(r)))
             .find(|r| matches!(&r.when, When::Eve(eve) if eve.how_much(pick) == Some(true)))
     }
 
@@ -1939,6 +1971,67 @@ mod tests {
     }
 
     #[test]
+    fn a_kind_is_switched_off_as_a_whole() {
+        let threat = |of: Vec<Watch>| {
+            let threat = Threat {
+                of,
+                ..Default::default()
+            };
+            Rule::new(When::Threat(threat), BuiltIn::Alarm)
+        };
+        let from_before = When::Game(Game {
+            of: vec![Happening::Attacked],
+            ..Default::default()
+        });
+        let mut settings = AlertSettings {
+            rules: vec![
+                threat(vec![Watch::Local]),
+                threat(vec![Watch::Grid]),
+                Rule::new(from_before, BuiltIn::Alarm),
+                Rule::new(When::Chat(Chat::default()), BuiltIn::Ping),
+            ],
+            ..Default::default()
+        };
+        settings.rules[1].enabled = false;
+        let before = settings.clone();
+        assert!(settings.is_tackled_on());
+        settings.switch_kind(Kind::Threat, false);
+        settings.switch_kind(Kind::Threat, false);
+        assert_eq!(settings.kinds_off, ["threat"]);
+        let left: Vec<_> = settings.active().map(|r| Kind::of(&r.when)).collect();
+        assert_eq!(left, [Kind::Chat]);
+        assert!(!settings.is_tackled_on() && settings.tackled.on);
+        assert!(Watch::ALL
+            .into_iter()
+            .all(|w| settings.threats(w).next().is_none()));
+        // All is as it was: also what was off by itself.
+        settings.switch_kind(Kind::Threat, true);
+        assert_eq!(settings, before);
+        settings.tackled.on = false;
+        assert!(!settings.is_tackled_on());
+    }
+
+    #[test]
+    fn a_kind_from_a_later_version_is_kept() {
+        let text = r#"
+            kinds_off = ["sovereignty", "mining"]
+            [[rules]]
+            when = { what = "game", of = ["attacked"] }
+        "#;
+        let mut read: AlertSettings = toml::from_str(text).unwrap();
+        assert_eq!(read.active().count(), 1);
+        assert!(!read.is_kind_on(Kind::Mining));
+        read.switch_kind(Kind::Mining, true);
+        let written = toml::to_string(&read).unwrap();
+        assert!(
+            written.contains(r#"kinds_off = ["sovereignty"]"#),
+            "{written}"
+        );
+        read.kinds_off.clear();
+        assert!(!toml::to_string(&read).unwrap().contains("kinds_off"));
+    }
+
+    #[test]
     fn a_notification_leads_to_its_rule() {
         let rule = |of: Happening| {
             let of = vec![of];
@@ -1953,6 +2046,8 @@ mod tests {
             ..Default::default()
         };
         let because = [reason(&settings.rules[1].when.sentence())];
+        assert_eq!(settings.rule_for(&because), Some(&settings.rules[1]));
+        settings.switch_kind(Kind::Threat, false);
         assert_eq!(settings.rule_for(&because), Some(&settings.rules[1]));
         assert_eq!(settings.rule_for(&[]), None);
         settings.rules[1] = rule(Happening::Invited);
@@ -2105,6 +2200,9 @@ mod tests {
         };
         assert_eq!(settings.for_eve(fuel), Some(&rule));
         assert_eq!(settings.for_eve(Pick::Group(Group::RunningLow)), None);
+        // It's still the one with all of its kind off.
+        settings.switch_kind(Kind::Eve, false);
+        assert_eq!(settings.for_eve(fuel), Some(&rule));
         settings.rules[0].enabled = false;
         assert_eq!(settings.for_eve(fuel), None);
     }

@@ -129,10 +129,6 @@ impl AnyScreen for Group {
         News::default()
     }
 
-    fn above(&self, _: &App) -> Option<AnyElement> {
-        None
-    }
-
     fn has_the_tab(&self, _: &App) -> bool {
         false
     }
@@ -296,9 +292,6 @@ impl Render for GroupView {
         let unsaved: Vec<AnyElement> = (self.parts.iter())
             .filter_map(|p| p.screen.unsaved(cx))
             .collect();
-        let above: Vec<AnyElement> = (self.parts.iter())
-            .filter_map(|p| p.screen.above(cx))
-            .collect();
         let mut each: Vec<Div> = Vec::new();
         for part in &self.parts {
             let part_view = part.landing.around(part.view.clone(), window, cx);
@@ -308,10 +301,7 @@ impl Render for GroupView {
             let last = each.pop().expect("its column");
             each.push(last.child(part_view));
         }
-        let page = column(size::SECTION_GAP)
-            .p(size::S16)
-            .children((!above.is_empty()).then(|| column(size::S8).px(size::S8).children(above)))
-            .child(columns(each));
+        let page = column(size::SECTION_GAP).p(size::S16).child(columns(each));
         let page = div()
             .id("parts")
             .size_full()

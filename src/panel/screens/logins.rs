@@ -304,7 +304,7 @@ pub fn renew(name: &str, known: &Known, is_used: impl Fn(Use) -> bool) -> Option
 /// Whether something that needs this permission is on. Most is always there.
 pub fn is_used(what: Use, config: &Config) -> bool {
     match what {
-        Use::Ship => config.alerts.tackled.on || config.alerts.nearly_full().is_some(),
+        Use::Ship => config.alerts.is_tackled_on() || config.alerts.nearly_full().is_some(),
         Use::Fleet => config.mark_fleet_commanders,
         _ => true,
     }
