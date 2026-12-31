@@ -13,7 +13,7 @@ use super::{Content, Scan, Scanner};
 use crate::eve_data;
 use crate::panel::kit::{
     column, fit_column, flag, frame, icons, middle, picture, scroll_by_key, split_bar, Act,
-    ActLine, Badge, Button, ButtonRow, GroupHeader, InputEvent, InputState, Legend, NameLink, Note,
+    ActLine, Badge, Button, ButtonRow, FoldTitle, InputEvent, InputState, Legend, NameLink, Note,
     Radios, Spinner, Table, TableCell, TableColumn, TableScroll, Tabs, Tip as _, Tone, Truncated,
 };
 use crate::panel::pilots::{Drawn, Viewer};
@@ -606,6 +606,7 @@ impl ScannerView {
             .child(div().text_color(color(t.text_secondary)).child(what));
 
         // Each part under the shortest column so far.
+        let narrow = width < size::NARROW;
         let inner = width - size::S12 * 2.;
         let count = ((inner + size::S24) / (size::PART_MIN + size::S24)).floor();
         let count = (count.max(1.) as usize).min(sections.len().max(1));
@@ -613,8 +614,10 @@ impl ScannerView {
         for part in sections {
             let shortest = (0..count).min_by_key(|&i| stacks[i].0).unwrap_or(0);
             let stack = &mut stacks[shortest];
-            stack.0 += part.lines.len().min(LINES) + 2;
-            stack.1.push(self.part(part, scan, window, cx));
+            let folded = self.state.read(cx).is_folded(part, narrow, cx);
+            let lines = if folded { 0 } else { part.lines.len() };
+            stack.0 += lines.min(LINES) + 2;
+            stack.1.push(self.part(part, folded, scan, window, cx));
         }
         let stacks = stacks.into_iter().map(|(_, parts)| {
             column(size::S12)
@@ -666,9 +669,30 @@ impl ScannerView {
             .into_any_element()
     }
 
-    /// A part of a d-scan: its title and count, then its lines.
-    fn part(&self, part: &Section, scan: &DScan, window: &Window, cx: &App) -> AnyElement {
+    /// A part of a d-scan: its title and count, then its lines, unless it's
+    /// folded.
+    fn part(
+        &self,
+        part: &Section,
+        folded: bool,
+        scan: &DScan,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
         let t = tokens(window, cx);
+        let (state, key) = (self.state.clone(), part.key());
+        let title = FoldTitle::new(
+            SharedString::from(format!("fold-{key}")),
+            format!("{} ({})", part.title, thousands(part.count.all as u64)),
+            !folded,
+            move |cx| state.update(cx, |s, cx| s.fold(key.clone(), !folded, cx)),
+        );
+        let title = div().mx(-size::S8).pt(size::S8).child(title);
+        if folded {
+            return title.into_any_element();
+        }
+        // Under the title's words, not its caret.
+        let indent = size::ICON_SMALL + size::S4;
         let hover = color(t.hover);
         let some_on_grid = |l: &Line| l.count.is_some_and(|c| c.on_grid > 0 && c.on_grid < c.all);
         let grids = part.lines.iter().any(some_on_grid);
@@ -704,7 +728,8 @@ impl ScannerView {
                 .items_center()
                 .gap(size::S8)
                 .h(size::TABLE_ROW)
-                .px(size::S8)
+                .pl(size::S8 + indent)
+                .pr(size::S8)
                 .mx(-size::S8)
                 .text_size(text::DETAIL)
                 .hover(|s| s.bg(hover))
@@ -773,16 +798,15 @@ impl ScannerView {
         div()
             .flex()
             .flex_col()
-            .child(GroupHeader::new(format!(
-                "{} ({})",
-                part.title,
-                thousands(part.count.all as u64)
-            )))
+            .child(title)
             .children(part.lines.iter().take(LINES).enumerate().map(line))
             .when(more > 0, |d| {
-                d.child(Note::new(format!("and {more} more"), Tone::Secondary))
+                let more = Note::new(format!("and {more} more"), Tone::Secondary);
+                d.child(div().pl(indent).child(more))
             })
-            .when_some(mass, |d, mass| d.child(Note::new(mass, Tone::Secondary)))
+            .when_some(mass, |d, mass| {
+                d.child(div().pl(indent).child(Note::new(mass, Tone::Secondary)))
+            })
             .into_any_element()
     }
 

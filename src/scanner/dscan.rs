@@ -96,6 +96,23 @@ pub struct Section {
     pub mass: Option<f64>,
 }
 
+impl Section {
+    /// Its name in config.toml: "ships-by-class".
+    pub fn key(&self) -> String {
+        self.title.to_lowercase().replace(' ', "-")
+    }
+
+    /// Whether only its title shows until it's opened: what's always there,
+    /// or adds little, and more of that in a `narrow` window.
+    pub fn starts_folded(&self, narrow: bool) -> bool {
+        match self.title {
+            "Starbase" | "Stations" | "Stargates" | "Celestials" => true,
+            "Ships by Class" | "Drones" | "Wrecks" => narrow,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct DScan {
     pub items: Vec<Item>,
@@ -380,6 +397,22 @@ mod tests {
 
     fn scan(text: &str) -> DScan {
         copied_in(None, text)
+    }
+
+    #[test]
+    fn what_starts_folded() {
+        let folded = |title, narrow| {
+            let part = Section {
+                title,
+                count: Count::default(),
+                lines: Vec::new(),
+                mass: None,
+            };
+            part.starts_folded(narrow)
+        };
+        assert!(!folded("Ships", true) && !folded("Structures", true));
+        assert!(!folded("Drones", false) && folded("Drones", true));
+        assert!(folded("Celestials", false) && folded("Celestials", true));
     }
 
     #[test]

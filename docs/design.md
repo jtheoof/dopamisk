@@ -1265,6 +1265,13 @@ in rows of the table's own height, on `surface-sunken`, indented to the name: wh
 the numbers are from, each part, and last what can be done, as buttons. The arrow
 keys go from one row to the next and pass over the details. Folded by default.
 
+**Folding titles** (the Scanner's d-scan). The title of a group of rows has a caret before
+it (`▸` closed, `▾` open) and the count after it, which is there when it's folded too:
+"Celestials (38)". The rows line up with the title's words. A click anywhere on the title,
+Enter or Space folds or opens it, and it stays that way for the next scan. What's always
+there or adds little starts folded: Starbase, Stations, Stargates and Celestials, and in a
+narrow window also Ships by Class, Drones and Wrecks.
+
 **Shares.** How much is left or full, never by colour alone: the number is there too.
 - **Ring** (66 px, 5.5 px thick): the share a window is about, in `primary` on a
   faint `text-strong`, from the top clockwise, with the percentage in it. One to a window.

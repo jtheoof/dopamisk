@@ -172,6 +172,8 @@ asks EVE's public API and zKillboard about the pilots copied.
 - [x] keep: several scans in tabs; sort; choose and order the columns
 - [x] keep: leave out your own characters and those you name
 - [x] keep: share a scan as an image; affiliates; faction warfare
+- [x] not from Rift: leave out your fleet, group size and space as bars, fold
+  the parts of a d-scan
 
 ## 7. Dock
 
