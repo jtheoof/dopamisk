@@ -5,6 +5,7 @@
 //! - `parse`: whether a text is one of the two, and what's in it.
 //! - `dscan`: a d-scan by ship class, ship, structure and the rest.
 //! - `pilots`: who the pilots are, the table's columns, the totals.
+//! - `fleet`: whom the player left out as their fleet.
 //! - `load`: asks EVE's public API and zKillboard, in steps (with
 //!   `crate::pilots`).
 //! - `clipboard`: tells when a list or a d-scan is copied in the game.
@@ -15,6 +16,7 @@
 
 pub mod clipboard;
 pub mod dscan;
+pub mod fleet;
 pub mod focus;
 pub mod load;
 pub mod parse;

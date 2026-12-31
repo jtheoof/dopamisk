@@ -38,20 +38,31 @@ impl Found {
 /// Who isn't shown.
 #[derive(Debug, Clone, Default)]
 pub struct LeftOut {
-    /// Pilots, corporations and alliances, lowercase.
+    /// Pilots, corporations, alliances and militias, lowercase.
     pub names: HashSet<String>,
+    /// Pilots only, lowercase: a corporation may have the name of one.
+    pub pilots: HashSet<String>,
     /// Those who are friends by these.
     pub friends: Option<Standings>,
 }
 
 impl LeftOut {
+    /// Whether a pilot is by their name alone.
     pub fn has_name(&self, name: &str) -> bool {
-        self.names.contains(&name.to_lowercase())
+        let name = name.to_lowercase();
+        self.names.contains(&name) || self.pilots.contains(&name)
     }
 
     pub fn has(&self, name: &str, found: Option<&Found>) -> bool {
-        let named = |n: &Option<Named>| n.as_ref().is_some_and(|n| self.has_name(&n.name));
-        let groups = found.is_some_and(|f| named(&f.corporation) || named(&f.alliance));
+        let named = |n: &Option<Named>| {
+            let name = n.as_ref().map(|n| n.name.to_lowercase());
+            name.is_some_and(|name| self.names.contains(&name))
+        };
+        let groups = found.is_some_and(|f| {
+            [&f.corporation, &f.alliance, &f.faction]
+                .into_iter()
+                .any(named)
+        });
         let friend = || {
             let standing = self.friends.as_ref()?.of_one(&found?.who()?)?;
             Some(standing.flag.is_friend())
@@ -300,26 +311,26 @@ impl Column {
 
     pub fn help(self) -> &'static str {
         match self {
-            Column::Standing => "The flag EVE shows for the pilot, once their standing is known",
-            Column::Pilot => "The pilot's name. Click a name to open its page on zKillboard, or double-click the pilot's row",
+            Column::Standing => "The flag EVE shows for the pilot",
+            Column::Pilot => "The pilot's name",
             Column::Corporation => "The pilot's corporation",
-            Column::Alliance => "The alliance of the pilot's corporation",
-            Column::Militia => "The faction the pilot fights for in Faction Warfare",
-            Column::Age => "How long ago the pilot was made",
+            Column::Alliance => "The alliance of that corporation",
+            Column::Militia => "The faction fought for in Faction Warfare",
+            Column::Age => "How long ago the pilot was created",
             Column::Security => "The pilot's security status",
-            Column::Danger => "How often the pilot comes out on top, from zKillboard",
-            Column::Gang => "How much of the killing is done in a gang, and how large it is on average",
+            Column::Danger => "How often the pilot comes out on top",
+            Column::Gang => "Kills made in a gang, and its size",
             Column::Solo => "Ships destroyed alone",
             Column::Kills => "Ships the pilot helped destroy",
             Column::Losses => "Ships the pilot lost",
-            Column::Tags => "What zKillboard tags the pilot with, the greatest threat first. Point at them for what they mean",
-            Column::Cynos => "Ships lost with a cyno fitted: any, then covert ones",
-            Column::FleetCommander => "How likely the pilot is to command fleets, out of 100, from zKillboard",
+            Column::Tags => "What zKillboard tags the pilot with",
+            Column::Cynos => "Ships lost with a cyno fitted",
+            Column::FleetCommander => "How likely the pilot commands fleets",
             Column::Space => "Where most of the pilot's kills are",
-            Column::RecentShips => "Ships seen on killmails lately, the most flown first",
-            Column::TopShips => "Ships seen most on killmails since the start",
+            Column::RecentShips => "Ships flown and lost lately",
+            Column::TopShips => "Ships flown and lost most",
             Column::Affiliates => "Alliances the pilot fights alongside",
-            Column::Partners => "Pilots of this scan who fight together share a letter, with how many they are",
+            Column::Partners => "Pilots of this scan who fight together",
         }
     }
 
@@ -497,8 +508,8 @@ impl Roster {
         self.pilots.iter_mut().find(is)
     }
 
-    /// Leave out the pilots named, and those of the corporations and
-    /// alliances named, and only them.
+    /// Leave out the pilots named, and those of the corporations, alliances
+    /// and militias named, and only them.
     pub fn leave_out(&mut self, left_out: &LeftOut) {
         for pilot in &mut self.pilots {
             pilot.hidden = left_out.has(&pilot.name, pilot.found());
@@ -533,6 +544,11 @@ impl Roster {
 
     fn shown(&self) -> impl Iterator<Item = &Pilot> {
         self.pilots.iter().filter(|p| !p.hidden)
+    }
+
+    /// How many are left out.
+    pub fn left_out(&self) -> usize {
+        self.pilots.len() - self.shown().count()
     }
 
     /// Leave the totals as they are while the pointer is `over` them.
@@ -944,7 +960,7 @@ mod tests {
     fn named(names: &[&str]) -> LeftOut {
         LeftOut {
             names: names.iter().map(|n| n.to_string()).collect(),
-            friends: None,
+            ..LeftOut::default()
         }
     }
 
@@ -972,8 +988,8 @@ mod tests {
         assert_eq!(r.pilots[1].standing.unwrap().flag, Flag::Corporation);
         assert!(r.corporations[1].standing.is_some() && r.alliances[0].standing.is_none());
         r.leave_out(&LeftOut {
-            names: HashSet::new(),
             friends: Some(who),
+            ..LeftOut::default()
         });
         r.settle(Some((Column::Standing, true)), NOW);
         assert_eq!(names(&r), ["Ana Prime", "Cy"]);
@@ -1141,16 +1157,38 @@ mod tests {
     }
 
     #[test]
-    fn leaves_out_by_pilot_corporation_or_alliance() {
+    fn a_pilot_left_out_is_no_alliance_of_that_name() {
         let mut r = roster();
+        r.leave_out(&LeftOut {
+            pilots: ["reds", "bob"].map(String::from).into(),
+            ..LeftOut::default()
+        });
+        r.settle(None, NOW);
+        // Dee flies for the alliance Reds.
+        assert!(names(&r).contains(&"Dee") && !names(&r).contains(&"Bob"));
+        assert!(r.alliances.iter().any(|a| a.name == "Reds"));
+    }
+
+    #[test]
+    fn leaves_out_by_pilot_or_whom_they_fly_for() {
+        let mut r = roster();
+        let State::Found(bob) = &mut r.pilots[1].state else {
+            panic!("Bob is known");
+        };
+        bob.faction = Some(Named {
+            id: 500_001,
+            name: "Caldari State".into(),
+        });
         let mut left = |names: &[&str]| {
             r.leave_out(&named(names));
             r.settle(None, NOW);
+            assert_eq!(r.left_out() + r.order.len(), 4);
             r.order.len()
         };
         assert_eq!(left(&[]), 4);
         assert_eq!(left(&["bob"]), 3);
         assert_eq!(left(&["reds"]), 2);
+        assert_eq!(left(&["caldari state"]), 3);
         assert_eq!(left(&["blue", "red"]), 1);
         // They come back.
         assert_eq!(left(&[]), 4);
