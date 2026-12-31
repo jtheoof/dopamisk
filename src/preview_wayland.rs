@@ -34,6 +34,8 @@
 //!
 //! Chrome is rendered at scale 1.
 
+mod windows;
+
 use anyhow::{Context, Result};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::os::fd::AsFd;
@@ -584,16 +586,6 @@ pub fn output_choice(name: &str, model: &str, size: (i32, i32)) -> OutputChoice 
     }
 }
 
-#[derive(Default)]
-struct WlrToplevel {
-    title: String,
-    activated: bool,
-    /// Outputs the window is currently on (output_enter/leave).
-    outputs: Vec<WlOutput>,
-    pending_title: Option<String>,
-    pending_activated: Option<bool>,
-}
-
 struct Manager {
     registry_state: RegistryState,
     seat_state: SeatState,
@@ -616,7 +608,7 @@ struct Manager {
     dmabuf_disabled: bool,
     /// Kept bound so its toplevel events keep flowing.
     wlr_manager: Option<ZwlrForeignToplevelManagerV1>,
-    wlr_toplevels: HashMap<wayland_client::backend::ObjectId, WlrToplevel>,
+    wlr_toplevels: windows::WlrWindows<wayland_client::backend::ObjectId>,
     /// Themed so previews can show a hand cursor (and a grab cursor while
     /// dragging): `wp_cursor_shape_v1` where the compositor has it, the
     /// XCursor theme otherwise.
@@ -752,7 +744,7 @@ impl Manager {
             gbm: None,
             dmabuf_disabled,
             wlr_manager,
-            wlr_toplevels: HashMap::new(),
+            wlr_toplevels: windows::WlrWindows::new(),
             pointer: None,
             pointer_over_us: false,
             conn: conn.clone(),
@@ -1224,11 +1216,9 @@ impl Manager {
     /// output_enter events.
     fn eve_output(&self, name: &str) -> Option<OutRect> {
         let title = format!("EVE - {name}");
-        let window = self.wlr_toplevels.values().find(|t| t.title == title)?;
+        let on = self.wlr_toplevels.outputs(&title)?;
         let outputs = self.output_rects();
-        window
-            .outputs
-            .iter()
+        on.iter()
             .find_map(|wo| outputs.iter().find(|(o, _)| o == wo).map(|(_, r)| *r))
     }
 
@@ -1416,6 +1406,20 @@ impl Manager {
         surface.damage_buffer(0, 0, w, h);
         surface.commit();
         p.chrome_buf = Some(buffer);
+    }
+
+    /// The previews, and what follows the focus, go by the window that has
+    /// it now.
+    fn focus_changed(&mut self) {
+        let title = self.wlr_toplevels.focused_title();
+        let active = title.and_then(|t| t.strip_prefix("EVE - "));
+        let active = active.map(str::to_string);
+        let keeps = focus_keeps_previews(title);
+        crate::eve_focus::focused(title);
+        self.set_active_character(active);
+        if self.focus_gate.update(keeps) {
+            self.needs_reconcile = true;
+        }
     }
 
     fn set_active_character(&mut self, name: Option<String>) {
@@ -2968,13 +2972,16 @@ impl Dispatch<WlBuffer, BufTag> for Manager {
 
 impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for Manager {
     fn event(
-        _: &mut Self,
+        state: &mut Self,
         _: &ZwlrForeignToplevelManagerV1,
-        _: zwlr_foreign_toplevel_manager_v1::Event,
+        event: zwlr_foreign_toplevel_manager_v1::Event,
         _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if let zwlr_foreign_toplevel_manager_v1::Event::Toplevel { toplevel } = event {
+            state.wlr_toplevels.added(toplevel.id());
+        }
     }
 
     event_created_child!(Manager, ZwlrForeignToplevelManagerV1, [
@@ -2995,7 +3002,7 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for Manager {
         let key = handle.id();
         match event {
             Event::Title { title } => {
-                state.wlr_toplevels.entry(key).or_default().pending_title = Some(title);
+                state.wlr_toplevels.title(&key, title);
             }
             Event::State { state: raw } => {
                 let activated = raw
@@ -3004,48 +3011,18 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for Manager {
                     .iter()
                     .map(|c| u32::from_ne_bytes(*c))
                     .any(|s| s == WLR_STATE_ACTIVATED);
-                state
-                    .wlr_toplevels
-                    .entry(key)
-                    .or_default()
-                    .pending_activated = Some(activated);
+                state.wlr_toplevels.activated(&key, activated);
             }
             Event::Done => {
-                let t = state.wlr_toplevels.entry(key).or_default();
-                if let Some(title) = t.pending_title.take() {
-                    t.title = title;
-                }
-                if let Some(a) = t.pending_activated.take() {
-                    t.activated = a;
-                }
-                let focused = state.wlr_toplevels.values().find(|t| t.activated);
-                let active = focused
-                    .and_then(|t| t.title.strip_prefix("EVE - "))
-                    .map(str::to_string);
-                let keeps = focus_keeps_previews(focused.map(|t| t.title.as_str()));
-                crate::eve_focus::focused(focused.map(|t| t.title.as_str()));
-                state.set_active_character(active);
-                if state.focus_gate.update(keeps) {
-                    state.needs_reconcile = true;
-                }
+                state.wlr_toplevels.done(&key);
+                state.focus_changed();
             }
-            Event::OutputEnter { output } => {
-                let t = state.wlr_toplevels.entry(key).or_default();
-                if !t.outputs.contains(&output) {
-                    t.outputs.push(output);
-                }
-            }
-            Event::OutputLeave { output } => {
-                state
-                    .wlr_toplevels
-                    .entry(key)
-                    .or_default()
-                    .outputs
-                    .retain(|o| *o != output);
-            }
+            Event::OutputEnter { output } => state.wlr_toplevels.entered(&key, output),
+            Event::OutputLeave { output } => state.wlr_toplevels.left(&key, &output),
             Event::Closed => {
-                state.wlr_toplevels.remove(&key);
+                state.wlr_toplevels.closed(&key);
                 handle.destroy();
+                state.focus_changed();
             }
             _ => {}
         }
@@ -3504,13 +3481,6 @@ mod tests {
             println!("toplevel: app_id={app_id:?} title={title:?}");
         }
         println!("active EVE character (wlr): {:?}", m.active_character);
-        for t in m
-            .wlr_toplevels
-            .values()
-            .filter(|t| t.title.starts_with("EVE - "))
-        {
-            println!("wlr {:?}: {} output(s) entered", t.title, t.outputs.len());
-        }
         let (title, _, handle) = toplevels
             .into_iter()
             .find(|(t, _, _)| t.starts_with("EVE - "))
