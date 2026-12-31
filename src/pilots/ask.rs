@@ -15,7 +15,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// The most asked of zKillboard in a minute.
+/// From one question to zKillboard to the next: 8 a second, and never many at
+/// once, which it asks not to be sent.
+const APART: Duration = Duration::from_millis(125);
+/// The most asked of it in any minute, when one Local follows another.
 const PER_MINUTE: usize = 240;
 const MINUTE: Duration = Duration::from_secs(60);
 /// How long an answer is good for, in seconds.
@@ -90,7 +93,7 @@ impl<'a> Asker<'a> {
     pub fn insist<T>(&self, ask: impl Fn() -> Option<T>) -> Option<T> {
         for _ in 0..TRIES {
             while let Some(wait) = self.api.quiet_for() {
-                if !self.sleep(wait) {
+                if !sleep(wait, self.stopped) {
                     return None;
                 }
             }
@@ -106,44 +109,36 @@ impl<'a> Asker<'a> {
 
     /// Wait until zKillboard may be asked again. False: stopped.
     fn wait_turn(&self) -> bool {
-        static ASKED: Mutex<VecDeque<Instant>> = Mutex::new(VecDeque::new());
-        loop {
-            let wait = turn(&mut ASKED.lock().unwrap(), Instant::now());
-            match wait {
-                None => return true,
-                Some(wait) if !self.sleep(wait) => return false,
-                Some(_) => {}
-            }
-        }
-    }
-
-    /// In short naps, so that it stops when it's told to. False: it was.
-    fn sleep(&self, time: Duration) -> bool {
-        let until = Instant::now() + time;
-        while Instant::now() < until {
-            if self.is_stopped() {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(100).min(time));
-        }
-        !self.is_stopped()
+        static TURNS: Mutex<VecDeque<Instant>> = Mutex::new(VecDeque::new());
+        let wait = turn(&mut TURNS.lock().unwrap(), Instant::now());
+        sleep(wait, self.stopped)
     }
 }
 
-/// Take a turn now if fewer than `PER_MINUTE` were in the last minute,
-/// else how long to wait before trying again.
-fn turn(asked: &mut VecDeque<Instant>, now: Instant) -> Option<Duration> {
-    while asked
-        .front()
-        .is_some_and(|&t| now.saturating_duration_since(t) >= MINUTE)
-    {
-        asked.pop_front();
+/// In short naps, so that it stops when it's told to. False: it was.
+fn sleep(time: Duration, stopped: &AtomicBool) -> bool {
+    let until = Instant::now() + time;
+    while !stopped.load(Ordering::Relaxed) {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return true;
+        }
+        // No longer than what's left: turns are 125 ms apart.
+        std::thread::sleep(Duration::from_millis(100).min(left));
     }
-    if asked.len() < PER_MINUTE {
-        asked.push_back(now);
-        return None;
+    false
+}
+
+/// Take the next turn there is: how long until then. `turns` are the last
+/// `PER_MINUTE` taken, some of them still to come.
+fn turn(turns: &mut VecDeque<Instant>, now: Instant) -> Duration {
+    let mut mine = turns.back().map_or(now, |&last| now.max(last + APART));
+    if turns.len() == PER_MINUTE {
+        mine = mine.max(turns[0] + MINUTE);
+        turns.pop_front();
     }
-    Some(MINUTE - now.saturating_duration_since(asked[0]))
+    turns.push_back(mine);
+    mine - now
 }
 
 /// What's remembered of a pilot, with when it was asked, in seconds since
@@ -240,15 +235,53 @@ mod tests {
 
     #[test]
     fn takes_turns() {
-        let mut asked = VecDeque::new();
+        let mut turns = VecDeque::new();
         let start = Instant::now();
-        for _ in 0..PER_MINUTE {
-            assert_eq!(turn(&mut asked, start), None);
+        // 25 seconds for a full Local.
+        for n in 0..200 {
+            assert_eq!(turn(&mut turns, start), APART * n);
         }
-        let later = start + Duration::from_secs(20);
-        assert_eq!(turn(&mut asked, later), Some(Duration::from_secs(40)));
-        assert_eq!(turn(&mut asked, start + MINUTE), None);
-        assert_eq!(asked.len(), 1);
+        // A second one straight after it gets what's left of the minute, and
+        // goes on when the first one's turns are a minute ago.
+        let after = Duration::from_secs(25);
+        for n in 0..200 {
+            let at = match n {
+                0..40 => after + APART * n,
+                _ => MINUTE + APART * (n - 40),
+            };
+            assert_eq!(turn(&mut turns, start + after), at - after, "{n}");
+        }
+        assert_eq!(turns.len(), PER_MINUTE);
+        // No turns are saved up while nobody asks.
+        let later = start + MINUTE * 5;
+        assert_eq!(turn(&mut turns, later), Duration::ZERO);
+        assert_eq!(turn(&mut turns, later), APART);
+    }
+
+    #[test]
+    fn wakes_when_its_time() {
+        let stopped = AtomicBool::new(false);
+        let time = Duration::from_millis(110);
+        // A busy computer may be late, but not every time.
+        let in_time = || {
+            let start = Instant::now();
+            assert!(sleep(time, &stopped) && start.elapsed() >= time);
+            start.elapsed() < Duration::from_millis(160)
+        };
+        assert!((0..10).any(|_| in_time()));
+    }
+
+    #[test]
+    fn stops_while_it_waits() {
+        let stopped = AtomicBool::new(false);
+        let start = Instant::now();
+        std::thread::scope(|s| {
+            let waits = s.spawn(|| sleep(MINUTE, &stopped));
+            std::thread::sleep(Duration::from_millis(50));
+            stopped.store(true, Ordering::Relaxed);
+            assert!(!waits.join().unwrap());
+        });
+        assert!(start.elapsed() < MINUTE / 2);
     }
 
     #[test]
